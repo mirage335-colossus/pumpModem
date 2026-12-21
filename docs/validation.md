@@ -58,6 +58,45 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix satellite spacecraft conditions, 20 December 2026
+
+The [spacecraft study](../_ref/satellite/Astra-6.3/spacecraft-health.md)
+records the assumptions and individual outcomes for eight modes on seven
+spacecraft. The Release build on the Ryzen 5 PRO 5650U with 15 GiB RAM
+exercised Reference, Variable and Stressed separately from orbital age.
+Of 24 directional self-return cases, 16 recovered the intended DATA and
+scored closure, one missed and seven had no admissible train. There was
+no wrong DATA. AO-73 missed despite 43.76 dB-Hz with a modeled 1,172 Hz
+shift, and lost service to low voltage under stress. The GEO oscillator
+search exceeded the configured work budget in all three QO-100 cases.
+TO-108 lacked continuous airtime in all three. The GEO results held on
+rechecking after the thermal correction. These single attempts do not
+estimate reliability or qualify an omnidirectional installation.
+
+An early check assumed every shadowed LEO bus would trip. The tested RS-44
+day did not. JO-97, AO-73 and TO-108 did trip and recover under stress.
+The AO-7 cutoff case was partial sunlight, about 2.1% of the disk. A weak
+beacon orbit-recovery fixture now isolates the Reference condition. Separate
+checks cover rotation fades, translation drift through USB audio, amplifier
+loading, eclipse survival, sunlit shutdown, a mode change during a train,
+and loss of an otherwise decodable FT4 signal outside the passband. A
+matched QO-100 beacon test distinguishes ground uplink motion, warmer
+oscillator, compression and loss of relay from an onboard RS-44 reference.
+The Cedar Park JO-97 sensitivity shortfall in the panel fixture increased
+from 0.25 dB in Reference to 0.75 dB in Variable. Both are checked.
+
+The initial Matrix group passed 33/34. A fresh-noise, zero-shift, 164 dB
+reserve replay missed at 8.055 versus 8.5 with no wrong DATA. The unchanged
+executable passed in isolation. The subsequent Matrix group passed 34/34
+without a receiver threshold change. Retain this miss alongside the earlier
+one below. Contract passed 26/26 and the shared Fast GUI check passed.
+After the last QO-100 and label changes, all 21 satellite tests, Matrix
+frequency and four GUI checks passed, as did 14 native source bundle and
+three WebAssembly packaging checks. An isolated 1260 × 840 simulated GUI
+showed the controls and state readout. The offline source check passed.
+This is CPU and simulated audio evidence only. No physical RF, measured
+spacecraft service, accelerated throughput or release qualification follows.
+
 ## Matrix satellite drive, sensitivity and station time, 20 December 2026
 
 The [current terminal budget and gain perturbations](../_ref/satellite/Astra-6.3/transponder-budget.md)

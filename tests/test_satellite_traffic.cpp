@@ -247,56 +247,167 @@ void power(const Mode& mode) {
     check(power&&!decoded,"CW should produce power evidence without an FT decode");
 }
 void conditional(const std::span<const Mode> modes) {
-    // AO-7's example mode alternates; TO-108's example is on 2 s in 7 s.
-    auto relay_present=[](const Mode& mode,double utc) {
-        return scene(mode,1000,utc,.5)!=scene(mode,1000,utc,.5,false);
+    // The health model owns mode and duty decisions. Exercise the audio
+    // receiver independently with a fixed physical state.
+    auto scene_state=[](const Mode& mode,double utc,SpacecraftState health,bool beacon_dial=false) {
+        Traffic traffic;
+        std::array<float,1000> audio{};
+        TrafficFrame f{mode,utc,(beacon_dial?mode.beacon_hz:listening_center_hz(mode))-1500,
+                       0,0,1000,90,true,0,0};
+        f.health=health;
+        traffic.render(f,audio);
+        return audio;
     };
-    check(!relay_present(modes[3],epoch+15)&&relay_present(modes[4],epoch+15),"AO-7 mode B schedule");
-    check(relay_present(modes[3],epoch+5415)&&!relay_present(modes[4],epoch+5415),"AO-7 mode A schedule");
-    check(!simulated_relay_active(modes[3],epoch+15)&&simulated_relay_active(modes[4],epoch+15)&&
-          simulated_relay_active(modes[3],epoch+5415)&&!simulated_relay_active(modes[4],epoch+5415),
-          "AO-7 availability differs from the audio");
-    const double on=std::ceil((epoch+66)/7)*7;
-    check(relay_present(modes[7],on)&&!relay_present(modes[7],on+2),"TO-108 duty cycle");
-    check(simulated_relay_active(modes[7],on+1.875)&&!simulated_relay_active(modes[7],on+2)&&
-          !simulated_relay_active(modes[7],on+6.875)&&simulated_relay_active(modes[7],on+7),
-          "TO-108 interrupted path was available continuously");
+    SpacecraftState off;off.relay=false;off.beacon=false;
+    auto relay_only=off;relay_only.relay=true;
+    auto beacon_only=off;beacon_only.beacon=true;
+    check(scene_state(modes[0],epoch+1,relay_only)!=scene_state(modes[0],epoch+1,off),
+          "enabled relay produced no audio");
+    check(scene_state(modes[0],epoch+1,beacon_only)==scene_state(modes[0],epoch+1,off),
+          "disabled relay leaked at the traffic frequency");
+    check(scene_state(modes[0],epoch+1.5,beacon_only,true)!=scene_state(modes[0],epoch+1.5,off,true),
+          "beacon suppressed by disabled relay");
+    check(scene_state(modes[0],epoch+1.5,relay_only,true)==scene_state(modes[0],epoch+1.5,off,true),
+          "disabled beacon leaked");
+    check(scene_state(modes[1],epoch+1.5,beacon_only,true)==scene_state(modes[1],epoch+1.5,off,true),
+          "invented a beacon on a telemetry-less relay");
+    check(scene_state(modes[7],epoch+3.5,beacon_only,true)!=scene_state(modes[7],epoch+3.5,off,true),
+          "TO-108 continuous carrier was keyed or independently gated");
+    // Demand is a separate input to the common amplifier, independent of
+    // the receiver and the relay state.
+    check(traffic_demand(modes[0],epoch)==1&&traffic_demand(modes[0],epoch+4*3600)==0&&
+          traffic_demand(modes[5],epoch)==.38&&traffic_demand(modes[0],NAN)==0,
+          "invalid competing demand");
     auto current=scene(modes[6],1000,epoch,1);
     auto quiet=scene(modes[6],1000,epoch,1,false);
     auto historical=scene(modes[6],1000,epoch,1,true,90,true);
     check(current==quiet&&historical!=quiet,"historical FO-29 digital must be opt-in");
-    check(concurrent_caller(modes[0],epoch)&&!concurrent_caller(modes[0],epoch+120)&&
-          !concurrent_caller(modes[6],epoch),"simultaneous calls not intermittent");
-    check(!relay_present(modes[0],epoch+90),"lost quiet interval");
-    const auto sparse=epoch+2*3600;
-    const auto silent=epoch+4*3600;
-    check(!relay_present(modes[0],sparse+1)&&relay_present(modes[0],sparse+61)&&
-          !relay_present(modes[0],sparse+120+15+61),"missing sparse CW regime");
-    check(!relay_present(modes[0],silent+1)&&!relay_present(modes[0],silent+61)&&
-          !relay_present(modes[0],silent+1200+1)&&simulated_relay_active(modes[0],silent+1),
-          "no-caller window confused with disabled transponder");
-    check(!relay_present(modes[5],epoch+3600+31)&&relay_present(modes[0],epoch+3600+31),
-          "all satellites shared the same active hour");
-    auto beacon=[&](double elevation) {
-        std::array<float,1000> audio;
-        Traffic traffic;
-        traffic.render({modes[0],silent+1.5,modes[0].beacon_hz-1500,0,0,1000,elevation,false,0,0},audio);
-        return audio;
-    };
-    check(beacon(90)!=beacon(-1),"no callers suppressed the direct beacon");
     check(listening_center_hz(modes[2])-1550==10489540000.,"QO-100 digital USB tuning");
     check(traffic_peer(modes[0],epoch+16)==traffic_peer(modes[0],epoch+28)&&
           traffic_peer(modes[0],epoch+1)!=traffic_peer(modes[0],epoch+9),
           "callers did not alternate on complete slot boundaries");
 }
+void beacon_paths(const std::span<const Mode> modes) {
+    auto render=[](const Mode& m,SpacecraftState h,double rate=0.) {
+        std::array<float,4000> pcm{};
+        Traffic traffic;
+        for(int n=0;n<4000;n+=1000) {
+            TrafficFrame f{m,epoch+.1+n/8000.,m.beacon_hz-1500,0,0,
+                           m.norad==43700?38000.:1000.,60,false,0,0};
+            f.gain_db=m.norad==43700?36.:0.;
+            f.health=h;
+            f.beacon_up.rate_km_s=rate;
+            traffic.render(f,std::span(pcm).subspan(n,1000));
+        }
+        return pcm;
+    };
+    SpacecraftState h;h.dynamic=true;
+    auto muted=h;muted.beacon=false;
+    auto shifted=h;shifted.frequency_hz=8;
+    check(render(modes[0],h)==render(modes[0],shifted),
+          "onboard RS-44 beacon inherited transponder drift");
+    const auto& geo=modes[2];
+    const auto floor=render(geo,muted);
+    auto off=h;off.relay=false;
+    check(render(geo,off)==floor,"QO-100 beacon bypassed an unavailable relay");
+    auto power=[&](const auto& pcm,double hz) {
+        double x=0,y=0;
+        for(std::size_t i=300;i<pcm.size();++i) {
+            const double phase=2*std::acos(-1.)*hz*i/8000;
+            const double sample=pcm[i]-floor[i];
+            x+=sample*std::cos(phase);y+=sample*std::sin(phase);
+        }
+        return x*x+y*y;
+    };
+    const auto base=render(geo,h),hot=render(geo,shifted);
+    const auto receding=render(geo,shifted,8*299792.458/2400000000.);
+    check(power(base,1500)>50*power(base,1508)&&power(hot,1508)>50*power(hot,1500)&&
+          power(receding,1500)>50*power(receding,1508),"QO-100 beacon omitted translator or independent uplink");
+    h.available=.1;h.background=1;
+    const auto weak=power(render(geo,h),1500);
+    check(weak>0&&power(base,1500)>5*weak,"QO-100 beacon ignored shared compression");
+}
+void shared_load(const Mode& mode) {
+    // Compare the same received samples with identical noise. Competing
+    // traffic affects wanted audio through common spacecraft gain reduction.
+    auto sample=[&](SpacecraftState health) {
+        Traffic traffic;
+        std::array<float,1000> audio{};
+        TrafficFrame frame{mode,epoch+1,listening_center_hz(mode)-1500,0,0,1000,90,true,0,0};
+        frame.health=health;
+        const auto budget=traffic_budget(frame);
+        traffic.render(frame,audio);
+        return std::pair{audio,budget.cn0_db_hz};
+    };
+    SpacecraftState off;off.relay=false;off.beacon=false;
+    SpacecraftState light;light.beacon=false;light.dynamic=true;
+    auto heavy=light;heavy.background=1;heavy.available=.1;
+    const auto [floor,unused]=sample(off);
+    const auto [a,cn_a]=sample(light);
+    const auto [b,cn_b]=sample(heavy);
+    double pa=0,pb=0;
+    for(std::size_t i=0;i<a.size();++i) {
+        const double x=a[i]-floor[i],y=b[i]-floor[i];
+        pa+=x*x;pb+=y*y;
+    }
+    check(pa>0&&pb>0&&cn_a-cn_b>5&&
+          std::abs(10*std::log10(pb/pa)-(cn_b-cn_a))<.02,
+          "shared amplifier load did not reach wanted audio");
+}
+void hardware_drift(const Mode& mode) {
+    // Measure the chirp in generated USB audio. Each 125 ms block carries
+    // the frequency at its start, and phase must continue across blocks.
+    constexpr double start=epoch+65.125,offset=75,rate=40;
+    constexpr std::size_t count=4000;
+    std::array<float,count> actual{},noise{};
+    auto render=[&](std::span<float> out,bool off,double shift,double slope) {
+        Traffic traffic;
+        for(std::size_t i=0;i<out.size();i+=1000) {
+            const double dt=double(i)/8000;
+            TrafficFrame f{mode,start+dt,listening_center_hz(mode)-1500,0,0,1000,90,true,0,0};
+            f.health.relay=!off;f.health.beacon=false;
+            f.health.frequency_hz=shift+slope*dt;
+            f.health.frequency_rate_hz_s=slope;
+            traffic.render(f,out.subspan(i,std::min<std::size_t>(1000,out.size()-i)));
+        }
+    };
+    render(actual,false,offset,rate);
+    render(noise,true,0,0);
+    double c=0,s=0,power=0;
+    for(std::size_t i=300;i<count;++i) {
+        const double t=double(i)/8000;
+        const double phase=2*std::acos(-1.)*((1200+offset)*t+.5*rate*t*t);
+        const double x=actual[i]-noise[i];
+        c+=x*std::cos(phase);s+=x*std::sin(phase);power+=x*x;
+    }
+    check(power>0&&2*(c*c+s*s)/((count-300)*power)>.90,
+          "spacecraft frequency chirp lost phase or sign across blocks");
+    // A large passband shift must disappear from USB rather than alias
+    // back into the audio passband. A valid FT frame becomes undecodable.
+    auto burst=[&](double shift) {
+        Traffic traffic;
+        Detector detector;
+        std::array<float,1000> pcm{};
+        unsigned decodes=0,inside=0;
+        for(std::size_t i=0;i<6*8000;i+=pcm.size()) {
+            const double t=epoch+double(i)/8000;
+            TrafficFrame f{mode,t,listening_center_hz(mode)-1500,0,0,1000,90,true,0,0};
+            f.health.beacon=false;f.health.frequency_hz=shift;
+            const auto b=traffic.render(f,pcm);
+            inside+=b.in_band;
+            for(const auto& d:detector.push(pcm,8000,t,0))decodes+=d.kind==Detection::ft4;
+        }
+        return std::pair{decodes,inside};
+    };
+    const auto nominal=burst(0),shifted=burst(15000);
+    check(nominal.first&&nominal.second&&!shifted.first&&!shifted.second,
+          "large hardware offset remained decodable or counted in band");
+}
+
 }
 int main() {
     try {
         auto modes=catalog();
-        check(simulated_relay_covers(modes[7],7,2)&&!simulated_relay_covers(modes[7],7,448)&&
-              !simulated_relay_covers(modes[7],8.5,1),"TO-108 cycle aliasing");
-        check(!simulated_relay_covers(modes[3],5399,2)&&simulated_relay_covers(modes[4],5400,2),
-              "AO-7 mode change");
         decode(modes[0]); // RS-44 includes occasional FT8.
         decode(modes[2]); // QO-100 digital segment.
         callers(modes);
@@ -307,6 +418,9 @@ int main() {
         curved(modes[0]);
         power(modes[0]);
         conditional(modes);
+        beacon_paths(modes);
+        hardware_drift(modes[0]);
+        shared_load(modes[0]);
         std::cout<<"Satellite traffic checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

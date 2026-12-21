@@ -6,6 +6,8 @@
 
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 
+**Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
+
 **Pass diagnostics and direct radio control.** See [raw orbital Doppler and open-loop uplink limits](pass-readouts.md), [whole-pass sensitivity shortfalls](pass-deficit.md), [IC-7100 percentage control and metering limits](ic7100-power.md) and [offline station time](station-time.md). These update the earlier descriptions of UTC-only presentation, peak-only airtime and manual power settings.
 
 **[Finding a satellite again with one radio and UTC](single-radio-recovery.md)** — A receive-only procedure using ordinary SSB audio, FT4 and other signals after days or weeks without updates. The [search guide](ft4-search.md) includes a native WSJT-X decoder experiment. The [outage replay](recovery-replay.md) shows how a repeating sweep can miss every burst and how sender tuning can change the orbit estimate. The guide covers both moving the receiver and arranging a later contact with a distant peer.

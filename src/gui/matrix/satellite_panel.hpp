@@ -109,7 +109,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;

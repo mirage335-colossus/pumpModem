@@ -1,5 +1,7 @@
 # Satellite receiver noise and two-leg C/N₀
 
+**Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
+
 **Current implementation.** The [per-mode transponder budget](transponder-budget.md) replaces the original carrier and uplink reference powers used below. The temperature model and independent noise combination still apply.
 
 This December 2026 update accompanies the native `satellite/noise.hpp` model, Matrix satellite planning and transfer levels, and passive traffic audio. It corrects the common 500 K ground temperature, fixed −30 dB/K spacecraft G/T, unrelated audio amplitudes and arbitrary +15 dB relay SNR ceiling previously used in different paths. Preserve the former numerical exercises in [pass-link-budget.md](pass-link-budget.md) and [traffic-power.md](traffic-power.md) as results under their stated assumptions. Their values do not describe the new defaults.

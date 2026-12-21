@@ -1,5 +1,7 @@
 # Satellite pass replay, evidence and remaining limits
 
+**Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
+
 **Later comparison.** See [the revised regional sweep](region-replay-update.md) for the current Listen only dwell, whole-burst counters, paired pass measurements and CPU timings. The original scenarios below remain useful comparisons.
 
 20 December 2026 · Implementation study, native desktop build. These checks

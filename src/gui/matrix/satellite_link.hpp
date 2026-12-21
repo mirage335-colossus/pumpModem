@@ -10,6 +10,8 @@ struct SatelliteSettings {
     double watts=40,gain_db=0,margin_db=13;
     satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
     bool automatic_power=false;
+    satellite::SpacecraftScenario scenario=satellite::SpacecraftScenario::reference;
+    satellite::SpacecraftState health{};
 };
 
 struct SatelliteLink {
@@ -22,6 +24,8 @@ struct SatelliteLink {
     satellite::RelayBudget relay;
 };
 
+satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
+                    const satellite::Position& down,SatelliteSettings);
 // Common illustrative relay model for the forecast, active plan and simulated
 // signal level. Both stations are assumed to have the selected antenna gain.
 double satellite_cn0(const satellite::Mode&,const satellite::Position& up,

@@ -256,6 +256,16 @@ struct SurveyScene::Impl {
         // a gradual drift. Do not assume a 10 GHz converter shares this LO.
         const double if_hz=m.norad==43700?144e6:down;
         const double oscillator_hz=if_hz*1e-6*(.045+.005*std::sin(t/120.));
+        const auto health=spacecraft_state(orbit,m,t,config.scenario);
+        BeaconUplink beacon_up;
+        if(m.norad==43700) {
+            // Bochum generates the NB beacon independently of the caller.
+            constexpr Site bochum{51.428,7.194,0};
+            const auto b=actual(t,bochum),bn=actual(t+step_seconds,bochum);
+            if(b&&bn)beacon_up={b->range_km,b->elevation_deg,b->range_rate_km_s,
+                                (bn->range_rate_km_s-b->range_rate_km_s)/step_seconds};
+            else beacon_up.elevation_deg=-90;
+        }
         const auto render=[&](Traffic& channel,unsigned who,bool extra,std::span<float> out) {
             const auto caller=senders.caller(m,t,who);
             const auto sender=caller.site;
@@ -265,7 +275,7 @@ struct SurveyScene::Impl {
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
                 historical,sender,who,config.gain_db,tx->range_km,extra,caller.id,
-                config.noise,rx->altitude_km,tx->elevation_deg},out);
+                config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up},out);
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
             if(frame.in_band) {

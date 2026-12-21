@@ -1,0 +1,219 @@
+#include "datapump/satellite/health.hpp"
+#include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/traffic.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <optional>
+
+namespace datapump::satellite {
+namespace {
+// Engineering scenarios, not measured present-day state or life forecasts.
+// Array and battery units are relative to one hour at mean bus demand.
+// See _ref/satellite/Astra-6.3/spacecraft-health.md.
+struct Bus {
+    double array,capacity,thermal_minutes,output,gain,background;
+};
+Bus parameters(int id,bool stressed) {
+    switch(id) {
+    case 44909:return stressed?Bus{1.55,.40,15,.53,-2,.96}:Bus{2.0,1.4,15,.94,0,.62};
+    case 43803:return stressed?Bus{1.45,.22,9,.42,-3,1.1}:Bus{1.93,.86,9,.82,-.6,.7};
+    case 43700:return stressed?Bus{1.55,1.8,38,.72,-3,1.25}:Bus{2.1,2.4,38,1,0,.82};
+    case 7530:return stressed?Bus{.78,0,18,.29,4,1.15}:Bus{1.,0,18,.58,1.8,.79};
+    case 39444:return stressed?Bus{1.42,.28,12,.42,-2,1.05}:Bus{1.87,.62,12,.77,-.4,.74};
+    case 24278:return stressed?Bus{.70,.10,17,.19,-3,1.05}:Bus{1.44,.28,17,.48,-1,.72};
+    case 44881:return stressed?Bus{1.18,.14,8,.29,-4,1.2}:Bus{1.69,.52,8,.66,-1,.82};
+    default:return {};
+    }
+}
+constexpr double step=spacecraft_step_seconds,day=86400;
+constexpr int block=720;
+constexpr double tau=2*std::numbers::pi;
+double within(double utc,double interval) {return utc-interval*std::floor(utc/interval);}
+bool awaiting_command(double t,bool stress) {
+    return within(t,stress?21600.:43200.)<(stress?18000.:3600.);
+}
+bool maintenance(double t,bool stress) {
+    return within(t,stress?day:7*day)<(stress?14400.:3600.);
+}
+struct Sample {
+    double sun=0,warm=0,charge=1;
+    bool powered=true,valid=false,reset=false;
+};
+struct History {
+    Orbit orbit;
+    SpacecraftScenario scenario;
+    double begin;
+    std::array<Sample,block+1> rows{};
+    History(const Orbit& o,const Mode& mode,SpacecraftScenario s,double first)
+        :orbit(o),scenario(s),begin(first) {
+        // Replay on an absolute UTC grid. Bound initialization and storage
+        // even after a jump of several years or a backwards history query.
+        const bool stress=s==SpacecraftScenario::stressed;
+        const auto bus=parameters(mode.norad,stress);
+        const double memory=std::exp(-step/(bus.thermal_minutes*60));
+        double dark=first-2*day;
+        Sample v;
+        const int prior=mode.norad==7530?2880:2*block;
+        for(int i=-prior;i<=block;++i) {
+            const double t=first+step*i;
+            const auto p=o.at(t,{});
+            v.valid=p.has_value();
+            v.sun=p?sunlight_fraction(*p,t):0;
+            if(v.sun<.15)dark=t;
+            v.reset=t-dark<day;
+            if(i>=0)rows[i]=v;
+            const bool idle=mode.norad==24278&&awaiting_command(t,stress);
+            const bool telemetry=mode.norad==39444&&maintenance(t,stress);
+            const double load=idle?0:telemetry?1.:traffic_demand(mode,t);
+            if(bus.capacity>0) {
+                // Unloaded bus remains alive after the RF undervoltage trip.
+                // Resume only after material recharge. This is hysteretic.
+                const double demand=!v.powered||idle?.24:.84+.35*load;
+                v.charge=std::clamp(v.charge+(v.sun*bus.array-demand)*step/(3600*bus.capacity),0.,1.);
+                if(v.charge<=.08)v.powered=false;
+                else if(v.charge>=.43)v.powered=true;
+            } else v.charge=-1;
+            const double equilibrium=.88*v.sun+(v.powered?.12*load:0);
+            v.warm=memory*v.warm+(1-memory)*equilibrium;
+        }
+    }
+};
+const History& history(const Orbit& o,const Mode& mode,double t,SpacecraftScenario s) {
+    // At most one six-hour tile per spacecraft per thread. Sharing by
+    // NORAD alone would accidentally retain a replaced element set.
+    static thread_local std::array<std::optional<History>,8> cache;
+    const auto modes=catalog();
+    const auto i=std::ranges::find(modes,o.norad(),&Mode::norad)-modes.begin();
+    auto& item=cache.at(i);
+    const double first=t-within(t,step*block);
+    if(!item||item->begin!=first||!item->orbit.same_propagator(o)||item->scenario!=s)
+        item.emplace(o,mode,s,first);
+    return *item;
+}
+SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenario scenario) {
+    SpacecraftState h;
+    const auto stop=[&](Service why,bool beacon=false) {
+        h.service=why;h.relay=false;h.beacon=beacon&&mode.beacon_hz>0;
+        return h;
+    };
+    if(!std::isfinite(t)||t< -2208988800.||t>=4133980800.||orbit.norad()!=mode.norad||
+       !parameters(mode.norad,false).array)return stop(Service::unknown);
+    const auto& tile=history(orbit,mode,t,scenario);
+    const double row=(t-tile.begin)/step;
+    const auto i=std::min(int(row),block-1);
+    const auto& v=tile.rows[i];
+    const auto& next=tile.rows[i+1];
+    if(!v.valid)return stop(Service::unknown);
+    h.sunlight=v.sun;
+    h.warmth=std::lerp(v.warm,next.warm,row-i);
+    h.charge=std::lerp(v.charge,next.charge,row-i);
+    h.beacon=mode.beacon_hz>0;
+    const bool stress=scenario==SpacecraftScenario::stressed;
+    const bool dynamic=scenario!=SpacecraftScenario::reference;
+    h.dynamic=dynamic;
+    if(mode.norad==7530) {
+        if(v.sun<.15)return stop(Service::eclipse);
+        // Unobserved timer phase. During eclipse seasons assume the
+        // historically favoured B reset, otherwise a daily A/B clock.
+        const bool b=v.reset||within(t,2*day)>=day;
+        if(b!=mode.inverting)return stop(Service::other_mode);
+    }
+    if(dynamic&&!v.powered)return stop(Service::undervoltage);
+    if(mode.norad==44881&&within(t,7)>=2)return stop(Service::intermittent);
+    if(!dynamic)return h;
+
+    const auto bus=parameters(mode.norad,stress);
+    const double load=traffic_demand(mode,t);
+    const double cold=1-h.warmth;
+    const double low=h.charge<0?0:std::max(0.,1-h.charge/.5);
+    h.available=bus.output*(1-.45*low);
+    h.background=bus.background*load;
+    h.gain_db=bus.gain;
+    switch(mode.norad) {
+    case 7530: {
+        // A single unbuffered bus powers the selected converter. An
+        // increase in small-signal gain can accompany a lower output limit.
+        const double spin=.89+.11*std::sin(tau*t/48);
+        h.available*=v.sun*bus.array*spin;
+        if(!mode.inverting)h.gain_db=stress?-1.:0.;
+        const double sag=std::min(2.,h.background/std::max(.02,h.available));
+        const double key=.5+.5*std::sin(tau*t/2.4);
+        h.load_response_hz=(mode.inverting?1.:.24)*(stress?13.:3.)*key;
+        h.frequency_hz=h.load_response_hz*sag+(mode.inverting?1.:.24)*1.3*cold;
+        break;
+    }
+    case 44909: {
+        // Occasional deep pattern nulls, independent of an energy trip.
+        const double spin=.5+.5*std::sin(tau*t/83.);
+        h.fade_db=-(stress?23.:12.)*std::pow(spin,18);
+        h.frequency_hz=(stress?6.:1.2)*cold;
+        break;
+    }
+    case 43803:
+        // The telemetry failure alone gives no reason to silence the relay.
+        h.beacon=false;
+        h.frequency_hz=(stress?24.:2.)*cold+(stress&&low>.35?90.:0.);
+        break;
+    case 43700:
+        // Buffered commercial host. Earth shadow changes temperature,
+        // without imposing a solar-only outage or a LEO attitude fade.
+        // Hotter gives a positive residual in the cited LO hypothesis.
+        h.frequency_hz=(stress?10.:5.)*h.warmth+(stress?4.:1.5)*std::sin(tau*t/1080.);
+        break;
+    case 39444:
+        // Short illustrative maintenance windows, not a UTC command plan.
+        if(maintenance(t,stress))
+            return stop(Service::telemetry,true);
+        // Higher cold uplink centre on an inverting relay shifts a fixed
+        // uplink higher at the output. Direct telemetry is independent.
+        h.frequency_hz=(stress?15000.:1800.)*cold;
+        break;
+    case 24278:
+        // A powered bus alone does not assert an enabling command.
+        if(awaiting_command(t,stress))
+            return stop(Service::uncommanded);
+        h.frequency_hz=(stress?42.:7.)*cold+(stress?15.:3.)*low*load;
+        break;
+    case 44881:
+        h.frequency_hz=(stress?60.:9.)*cold+low*12;
+        break;
+    }
+    return h;
+}
+}
+SpacecraftState spacecraft_state(const Orbit& o,const Mode& m,double t,SpacecraftScenario s) {
+    auto h=at(o,m,t,s);
+    if(h.dynamic&&h.relay) {
+        const auto next=at(o,m,t+.125,s);
+        if(next.relay) {
+            h.frequency_rate_hz_s=8*(next.frequency_hz-h.frequency_hz);
+            h.load_response_hz_s=8*(next.load_response_hz-h.load_response_hz);
+        }
+    }
+    return h;
+}
+bool spacecraft_covers(const Orbit& o,const Mode& m,double t,double duration,SpacecraftScenario s) {
+    if(!(duration>0&&duration<=day&&std::isfinite(t))||!at(o,m,t,s).relay)return false;
+    // Test every discontinuity of the bus and command schedule. The fast
+    // repeating mode must never be checked only at equally spaced samples.
+    if(m.norad==44881&&duration>2.-within(t,7))return false;
+    for(double next=t-within(t,step)+step;next<t+duration;next+=step)
+        if(!at(o,m,next,s).relay)return false;
+    return true;
+}
+const char* service_description(Service reason) {
+    switch(reason) {
+    case Service::active:return "relay on";
+    case Service::eclipse:return "eclipse · solar only";
+    case Service::undervoltage:return "low voltage · RF off";
+    case Service::other_mode:return "other mode active";
+    case Service::telemetry:return "telemetry only";
+    case Service::uncommanded:return "waiting for command";
+    case Service::intermittent:return "duty cycle off";
+    default:return "state unavailable";
+    }
+}
+}

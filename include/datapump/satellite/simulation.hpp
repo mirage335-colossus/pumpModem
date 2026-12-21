@@ -78,6 +78,7 @@ struct SurveySetup {
     std::vector<ReferenceProgress> references;
     std::vector<RelayTracking> relay_tracks;
     NoiseEnvironment noise=NoiseEnvironment::typical;
+    SpacecraftScenario scenario=SpacecraftScenario::typical;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;

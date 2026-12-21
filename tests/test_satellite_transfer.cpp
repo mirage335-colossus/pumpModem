@@ -157,6 +157,72 @@ void test() {
     require(std::isfinite(geo_power)&&geo_power>0&&geo_power<=4,
             "continuous-pass power target is invalid");
 }
+void physical_scenarios() {
+    constexpr double midnight=1797724800.;
+    const auto elements=builtin_elements();
+    const auto modes=catalog();
+    for(std::size_t i=0;i<modes.size();++i) {
+        const auto& m=modes[i];
+        const auto& tle=elements.at(m.norad);
+        Orbit o(tle.line1,tle.line2);
+        const double t=midnight+(i==3?86400:0)+(i==6?18240:i==5?1800:5700);
+        const auto p=o.at(t,{});
+        require(p.has_value(),"missing subpoint");
+        const Site site{p->latitude_deg,p->longitude_deg,0};
+        const auto windows=predict_common_passes(o,site,site,t-330,660);
+        require(!windows.empty(),"missing overhead path");
+        const SatelliteOpportunity op{i,windows.front(),0,{},0};
+        SatelliteSettings settings{i==2?.01:.1,i==2?36.:16.,8};
+        const auto live=plan_transfer(o,op,site,site,settings,t-330,1,1,0,SatelliteSchedule::conditional);
+        for(auto scenario:{SpacecraftScenario::reference,SpacecraftScenario::typical,SpacecraftScenario::stressed}) {
+            settings.scenario=scenario;
+            const auto transfer=plan_transfer(o,op,site,site,settings,t-330,1,1,0);
+            const auto same=plan_transfer(o,op,site,site,settings,t-330,1,1,0,SatelliteSchedule::conditional);
+            require(bool(same)==bool(live)&&(!same||(same->frequencies.empty()&&
+                    same->start_utc==live->start_utc&&same->link.cn0_db_hz==live->link.cn0_db_hz)),
+                    "synthetic state changed the live forecast");
+            if(i==7)require(!transfer,"interrupted TO-108 opportunity admitted a whole train");
+            if(i!=2&&i!=7&&scenario!=SpacecraftScenario::stressed)
+                require(bool(transfer),"reference or variable overhead case failed");
+            if(!transfer)continue;
+            require(spacecraft_covers(o,m,transfer->start_utc,transfer->end_utc-transfer->start_utc,scenario),
+                    "scheduled train crossed an outage");
+            matrix::Simulation sim;
+            apply_transfer(sim,*transfer);
+            if(scenario==SpacecraftScenario::reference) {
+                require(sim.path_frequencies.empty(),"reference injected a hardware trajectory");
+                continue;
+            }
+            require(sim.path_frequencies.size()>=2&&sim.path_frequencies.front().seconds==0&&
+                    std::abs(sim.path_frequencies.back().seconds-(transfer->end_utc-transfer->start_utc))<1e-6,
+                    "hardware trajectory missing from emitted train");
+            if(i==5)require(sim.path_frequencies.front().hz>500,"AO-73 cold shift omitted from transfer");
+        }
+        if(i==6) {
+            // The relay is uncommanded through 01:00. Its first usable
+            // interval begins after the geometry peak at this station.
+            const auto sub=o.at(midnight+3470,{});
+            const Site ground{sub->latitude_deg,sub->longitude_deg,0};
+            const auto pass=predict_common_passes(o,ground,ground,midnight+3200,600);
+            settings.scenario=SpacecraftScenario::typical;
+            require(!pass.empty()&&pass[0].peak_utc<midnight+3600,"command transition fixture");
+            const auto delayed=plan_transfer(o,{i,pass[0],0,{},0},ground,ground,settings,midnight+3200,1,1,0);
+            require(delayed&&delayed->start_utc>=midnight+3600,"lost powered portion after uncommanded peak");
+        }
+        if(i==0) {
+            settings.margin_db=1;
+            settings.scenario=SpacecraftScenario::typical;
+            auto sweep=plan_transfer(o,op,site,site,settings,t-330,85,1,0);
+            require(sweep&&sweep->end_utc-sweep->start_utc>=83&&sweep->gains.size()==64,
+                    "missing full RS-44 spin interval");
+            double low=100,high=-100;
+            for(const auto& g:sweep->gains)if(g.gain_db) {
+                low=std::min(low,*g.gain_db);high=std::max(high,*g.gain_db);
+            }
+            require(high-low>11.5,"long train averaged away RS-44's short null");
+        }
+    }
+}
 void conditional_schedule() {
     // Put the station under a genuine AO-7 position while the illustrative
     // alternating schedule has mode A off. The live forecast cannot infer
@@ -177,8 +243,8 @@ void conditional_schedule() {
             live.transfer->schedule==SatelliteSchedule::conditional&&
             live.transfer->gains.empty()&&live.transfer->residual_hz==0,
             "conditional AO-7 forecast inherited a simulated duty or physical path");
-    require(!simulated_relay_covers(catalog()[3],live.transfer->start_utc,
-                live.transfer->end_utc-live.transfer->start_utc),
+    require(!spacecraft_covers(orbit,catalog()[3],live.transfer->start_utc,
+                live.transfer->end_utc-live.transfer->start_utc,settings.scenario),
             "AO-7 regression did not exercise the suppressed simulation mode");
     const auto simulated=assess_transfer(orbit,op,station,station,settings,at-600,1,1,{},
         SatelliteSchedule::simulated);
@@ -191,5 +257,5 @@ void conditional_schedule() {
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
 }
-int main() try {test();conditional_schedule();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();conditional_schedule();physical_scenarios();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

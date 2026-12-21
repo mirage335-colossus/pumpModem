@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/noise.hpp"
+#include "datapump/satellite/health.hpp"
 #include <array>
 #include <memory>
 #include <span>
@@ -19,11 +20,9 @@ double listening_center_hz(const Mode&);
 unsigned traffic_peer(const Mode&,double utc,bool historical_digital=false);
 // Some active LEO intervals also have an independently moving second caller.
 bool concurrent_caller(const Mode&,double utc);
-// Illustrative availability at an instant, independent of whether anyone
-// is calling. Test the full interval when scheduling a transmission.
-bool simulated_relay_active(const Mode&,double utc);
-// Require uninterrupted simulated service for [utc, utc + duration).
-bool simulated_relay_covers(const Mode&,double utc,double duration);
+// Illustrative competing-user demand, excluding the wanted carrier.
+// Independent of spacecraft availability and the receiver's observations.
+double traffic_demand(const Mode&,double utc);
 
 struct Caller {
     Site site;
@@ -39,6 +38,12 @@ public:
 private:
     std::array<Site,3> fallback_;
     std::array<std::vector<Caller>,3> nearby_,distant_;
+};
+
+// QO-100's beacon has a separate, fixed transmitting station. Standalone
+// audio fixtures default to a static reference uplink.
+struct BeaconUplink {
+    double range_km=38000,elevation_deg=30,rate_km_s=0,accel_km_s2=0;
 };
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
@@ -67,6 +72,10 @@ struct TrafficFrame {
     NoiseEnvironment noise=NoiseEnvironment::typical;
     double altitude_km=0; // Zero uses the mode's stated reference altitude.
     double uplink_elevation_deg=90;
+    // Physical scenario at the start of this block. RF drift is independent
+    // of orbit Doppler and is deliberately unknown to the receiver.
+    SpacecraftState health{};
+    BeaconUplink beacon_up{};
 };
 
 // Conditional wanted-carrier scenario using the same two-leg thermal model

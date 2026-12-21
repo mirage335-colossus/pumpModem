@@ -28,6 +28,8 @@ class Orbit {
 public:
     // Throws std::invalid_argument for malformed, unsupported, or invalid TLEs.
     Orbit(std::string_view line1, std::string_view line2);
+    // Copies of one initialized SGP4 object may share a computed solar history.
+    bool same_propagator(const Orbit& other) const {return impl_==other.impl_;}
     int norad() const;
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period

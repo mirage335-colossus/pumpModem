@@ -31,20 +31,22 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,waveform,plan});
     return plan;
 }
-}
-namespace {
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
                                   const satellite::Position& down,SatelliteSettings settings,double watts) {
     if(!(watts>0&&std::isfinite(watts)))return {};
     const satellite::RelaySignal signal{10*std::log10(watts)+settings.gain_db,satellite::transponder(mode)};
-    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise);
+    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise,settings.health);
 }
+}
+satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
+                    const satellite::Position& down,SatelliteSettings settings) {
+    const double watts=settings.automatic_power?
+        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
+    return path_budget(mode,up,down,settings,watts);
 }
 double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings settings,double rx_improvement_db) {
-    const double watts=settings.automatic_power?
-        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
-    return path_budget(mode,up,down,settings,watts).with_rx_improvement(rx_improvement_db);
+    return satellite_budget(mode,up,down,settings).with_rx_improvement(rx_improvement_db);
 }
 double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsigned repeats,
                          unsigned quiet_slots,std::uint64_t first_ordinal) {

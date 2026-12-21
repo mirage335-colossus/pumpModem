@@ -229,25 +229,27 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto action=[&](C cmd,int x,int y,int width) {shared(F::count,cmd,{x,y,width,28});};
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
-    setting(Kind::choice,F::satellite_operation,{0,22,134,28},"Operation",
+    setting(Kind::choice,F::satellite_operation,{0,22,120,28},"Operation",
         "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. No operation keys the radio.");
-    setting(Kind::choice,F::satellite_target,{134,22,135,28},"Target",
+    setting(Kind::choice,F::satellite_target,{120,22,127,28},"Target",
         "Auto schedules enabled modes on one radio. Choose one to hold it even below the predicted horizon.");
-    setting(Kind::choice,F::satellite_rig,{269,22,132,28},"Radio control",
+    setting(Kind::choice,F::satellite_rig,{247,22,126,28},"Radio control",
         "IC-7100 USB serial, CI-V address 88h, 19200 baud. Enter the port and Apply. Manual displays dials only.");
-    setting(Kind::text,F::satellite_serial,{401,22,140,28},"IC-7100 USB port",
+    setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
         "Local USB serial port, for example /dev/ttyUSB0 or COM4. Disable RTS/DTR keying. Select Apply station.");
-    setting(Kind::choice,F::satellite_gain,{541,22,111,28},"Antenna gain",
+    setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Antenna gain in dBi at each ground station. Also sets the local gain for simulated listening.");
-    setting(Kind::choice,F::satellite_power,{652,22,86,28},"TX power",
+    setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
         "USB uses up to 4 W or your lower limit. Range and antenna gain can reduce it further. Verify actual output and relay level. Manual dials use the declared power.");
-    setting(Kind::choice,F::satellite_margin,{738,22,84,28},"Margin",
+    setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
-    setting(Kind::choice,F::satellite_noise,{822,22,102,28},"RX noise",
+    setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",
         "Ground receive noise scenario for planning and synthetic audio. No change to radio hardware or gain.");
-    setting(Kind::choice,F::satellite_excellent,{924,22,119,28},"Excellent pass",
+    setting(Kind::choice,F::satellite_health,{837,22,112,28},"Spacecraft",
+        "Simulation only. Reference keeps basic service and eclipse limits. Variable adds power, shared loading, fades and drift. Stressed tests weaker hardware. None predicts actual availability.");
+    setting(Kind::choice,F::satellite_excellent,{949,22,105,28},"High pass",
         "Minimum peak elevation for the local pass countdown. No effect on listening or transmitting.");
-    button(C::satellite_full_map,{1043,22,157,28},"Full screen map",
+    button(C::satellite_full_map,{1054,22,146,28},"Full screen map",
         "Show the interactive map across the whole window. Back or Escape returns here.");
 
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",

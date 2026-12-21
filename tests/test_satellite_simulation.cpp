@@ -176,6 +176,7 @@ void passive_learning() {
     const auto& orbit=s.orbits.at(mode.norad);
     check(direct_carrier(mode)&&!direct_carrier(catalog()[1])&&!direct_carrier(catalog()[2])&&
           !direct_carrier(catalog()[5])&&!direct_carrier(catalog()[7]),"ineligible reference accepted");
+    s.scenario=SpacecraftScenario::reference; // isolate orbital recovery from spin fading
     // The earlier 500 K fixture is about 2.5 dB quieter. Keep both the
     // weaker 0 dBi control and the matched-SNR success/retirement checks.
     for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {

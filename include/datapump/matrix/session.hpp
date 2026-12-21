@@ -116,6 +116,12 @@ struct SimulationPathGain {
     std::optional<double> gain_db; // An empty value is a complete RF blackout.
 };
 
+struct SimulationFrequency {
+    // Emitted time relative to the first DATA sample. Linear interpolation
+    // between knots, constant endpoint extrapolation, continuous phase.
+    double seconds = 0, hz = 0;
+};
+
 struct SimulationImpulse {
     SimulationInterval interval;
     double excess_db = 0; // Added broadband power relative to the background.
@@ -199,6 +205,9 @@ struct Simulation {
     std::optional<SimulationOscillators> oscillators;
     // Optional capture-domain stress controls, independent of the modem search.
     std::vector<SimulationPathGain> path_gains = {};
+    // Additional transmitter/translator error before propagation. Independent
+    // of receiver search declarations and the capture-domain path gain origin.
+    std::vector<SimulationFrequency> path_frequencies = {};
     std::vector<SimulationImpulse> impulses = {};
     double common_doppler_hz = 0; // Separate constant propagation offset, in received Hz.
     std::optional<SimulationRadioRestart> radio_restart = {};

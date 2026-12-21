@@ -133,6 +133,9 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return rows.at(i).cells[3].text;};
+    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.75 dB"),
+          "variable payload did not affect the JO-97 sensitivity estimate "+line(1));
+    panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
     check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.25 dB"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     check(line(2).ends_with("no path")&&line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
@@ -259,6 +262,7 @@ void listening_forecast() {
     get(F::matrix_source).selected="simulation";
     panel.select(F::satellite_rig,"manual"); // Match the previous dense waveform bin.
     panel.select(F::satellite_margin,"22");
+    panel.select(F::satellite_health,"reference");
     constexpr double t=1797778980;
     panel.poll(t,true,false,false);
     panel.select(F::satellite_place,"Cedar Park TX");
@@ -595,6 +599,11 @@ void application() {
     const auto old_power=app.field(F::matrix_radio_fsk).text;
     const auto old_unit=app.field(F::matrix_radio_fsk_unit).selected;
     const auto old_margin=app.field(F::matrix_link_reserve).text;
+    check(app.field(F::satellite_health).selected=="typical"&&app.field(F::satellite_health).options.size()==3,
+          "missing independent spacecraft scenarios");
+    app.select(control(F::satellite_health),"stressed");
+    check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
+    app.select(control(F::satellite_health),"reference");
     for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="40"&&

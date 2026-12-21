@@ -22,6 +22,7 @@ struct SatelliteTransfer {
     std::vector<matrix::SimulationPathGain> gains;
     double residual_hz=0;
     SatelliteSchedule schedule=SatelliteSchedule::simulated;
+    std::vector<matrix::SimulationFrequency> frequencies{};
 };
 // Minimum quantized automatic uplink target over the remaining predicted
 // pass, including any sampled closest-approach root. Zero is unachievable.

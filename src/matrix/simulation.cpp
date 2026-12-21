@@ -15,6 +15,7 @@
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/fhss_loss.hpp"
+#include "matrix/frequency_path.hpp"
 #include "matrix/message_train.hpp"
 #include "matrix/observation.hpp"
 #include "matrix/scoring.hpp"
@@ -2279,6 +2280,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto track_steps = requested.tracking_radius_steps(profile);
     const auto iq_rate = profile.iq_rate_hz();
     const auto render_block_samples = simulation_chunk_samples(profile);
+    const detail::FrequencyPath emitted_frequency(settings.path_frequencies);
     const auto& endurance = settings.false_admission;
     const auto streamed_source = endurance || uses_streamed_source(profile);
     if (settings.fhss_loss_percent > 99 ||
@@ -2297,7 +2299,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             requested.configured_start || requested.acquisition_window_samples ||
             settings.channel != Channel::flat || !settings.oscillators || settings.wrong_key_control ||
             settings.helper || settings.carrier || settings.cover_power_ratio || settings.radio_restart || !settings.data_outages.empty() ||
-            !settings.impulses.empty() || !settings.path_gains.empty() || settings.inter_message_quiet_slots ||
+            !settings.impulses.empty() || !settings.path_gains.empty() || !emitted_frequency.empty() || settings.inter_message_quiet_slots ||
             observe || observe_tone || observe_received)
             throw std::invalid_argument("Matrix false-admission simulation requires continuous blind UTC flat-channel capture");
         if (endurance->compute_limit.count() < 0)
@@ -2441,6 +2443,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         throw std::invalid_argument("Flat Matrix simulation cannot add delay or Doppler spread");
     if (!update) throw std::invalid_argument("Matrix simulation needs a result observer");
     const auto has_oscillator_effect = [&] {
+        if (!emitted_frequency.empty()) return true;
         if (settings.common_doppler_hz != 0.) return true;
         if (!declared) return settings.carrier_hz != 0 || settings.drift_hz_per_second != 0 || settings.clock_ppm != 0;
         const auto& model = declared->settings;
@@ -2764,7 +2767,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             // before sampling so far-off RF cannot alias into tuner evidence.
             const auto edge = std::max(std::abs(residual(0.)), std::abs(residual(count))) +
                 tone_edge + ray_edge + settings.spread_hz;
-            block.source_finished = tuner->settling() || (!radio && edge >= profile.capture_iq_edge_hz());
+            block.source_finished = tuner->settling() ||
+                (emitted_frequency.empty() && !radio && edge >= profile.capture_iq_edge_hz());
         }
         return block;
     };
@@ -2776,33 +2780,52 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             return declared ? double(absolute) + block.clock.at(double(i)) - arrival :
                 double(absolute) * clock_scale - arrival;
         };
-        const auto wanted = [&](double index) -> std::complex<double> {
+        const auto wanted = [&](double index, double common_hz, double source_scale) -> std::complex<double> {
             if (lane.fhss_loss && lane.fhss_loss->at(index - double(source.data_start)) == detail::FhssLoss::attenuated)
                 return {};
-            const auto value = emitted(index);
+            auto value = emitted(index);
+            if (!emitted_frequency.empty()) {
+                const double seconds = (index - double(source.data_start)) / iq_rate;
+                const double frequency = common_hz + emitted_frequency.frequency(seconds) * source_scale;
+                const double footprint = tone_edge * std::abs(source_scale) + ray_edge + settings.spread_hz;
+                // The virtual analog IF rejects the full shifted footprint
+                // before sampling. Large translator errors cannot alias back
+                // into the modeled receiver or its automatic-tuning evidence.
+                if (std::abs(frequency) + footprint >=
+                    std::min(iq_rate / 2., double(profile.capture_iq_edge_hz()))) return {};
+                value *= std::polar(1., tau * emitted_frequency.cycles(seconds));
+            }
             return block.radio ? value * block.radio->at(index).transmitter : value;
         };
         const auto propagated = [&](std::size_t i) {
             if (block.source_finished) return std::complex<double>{};
             const double tx_index = source_index(i);
             const double tx_seconds = tx_index / iq_rate;
-            if (tuner && block.radio && !block.in_band(tx_index, i, iq_rate, passband))
+            if (emitted_frequency.empty() && tuner && block.radio && !block.in_band(tx_index, i, iq_rate, passband))
                 return std::complex<double>{};
-            auto value = wanted(tx_index);
+            double common_hz=0.,source_scale=1.;
+            if (!emitted_frequency.empty()) {
+                source_scale = declared ? 1. + block.clock.derivative(double(i)) : clock_scale;
+                common_hz = declared ? block.carrier.derivative(double(i)) * iq_rate / tau :
+                    settings.carrier_hz + settings.common_doppler_hz + settings.drift_hz_per_second * tx_seconds;
+                if (block.radio) common_hz += (block.radio->at(tx_index).ratio - 1.) *
+                    block.radio->rf.derivative(double(i)) * iq_rate / tau;
+            }
+            auto value = wanted(tx_index, common_hz, source_scale);
             if (tx_index >= 0 && tx_index < support_end) {
                 if (lane.direct) {
                     const auto d = lane.direct->value(tx_seconds);
                     const auto r = lane.delayed->value(tx_seconds);
-                    const auto echo = wanted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples, common_hz, source_scale);
                     value = (value * d + echo * r) * .7071067811865475244;
                 } else if (settings.channel == Channel::diffuse) {
-                    const auto echo = wanted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples, common_hz, source_scale);
                     value = (value * static_direct + echo * static_delayed) * .7071067811865475244;
                 } else if (two_ray) {
-                    const auto delayed_sample = wanted(tx_index - delay_samples);
+                    const auto delayed_sample = wanted(tx_index - delay_samples, common_hz, source_scale);
                     value = two_ray->process(value, delayed_sample);
                 } else if (settings.channel == Channel::bounded_rays) {
-                    const auto echo = wanted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples, common_hz, source_scale);
                     const auto rotation = std::polar(1., std::numbers::pi * settings.spread_hz * tx_seconds);
                     value = (value * std::conj(rotation) + echo * bounded_echo_phase * rotation) * .7071067811865475244;
                 }
@@ -3205,7 +3228,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const bool gpu_required = search.compute == Compute::gpu;
     if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
-        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
+        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty() || !emitted_frequency.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
         } else if (static_cast<long double>(source.physical_end) <= detail::simulation_vulkan_maximum_source_samples &&
                    static_cast<long double>(output_count) <= detail::simulation_vulkan_coordinate_limit &&

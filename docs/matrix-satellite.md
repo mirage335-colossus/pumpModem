@@ -93,7 +93,7 @@ Leaving Satellite, moving the station, switching audio source or replacing
 predictions clears this history. The scrollbar does not replay audio.
 
 - **El** is the current local elevation. **High** counts hours to culmination
-  of the next local pass reaching **Excellent pass**, initially 60°. Change the
+  of the next local pass reaching **High pass**, initially 60°. Change the
   threshold without altering which satellites the radio can use. **Always**
   indicates continuously visible qualifying geometry. **None** means no
   qualifying peak in the cached six-to-seven-day forecast.
@@ -225,6 +225,49 @@ signal levels and the repeating schedule are illustrative. Public spots
 do not determine the rate a particular station will hear. The simulator
 cannot establish permission or current activity.
 See [pass replay and limits](../_ref/satellite/Astra-6.3/pass-replay.md).
+
+### Compare spacecraft conditions
+
+**Spacecraft** is available in Simulation. **Variable** is the default.
+At a fixed site and target, compare these three settings.
+
+| Setting | What it simulates |
+|---|---|
+| Reference | The nominal link budget with basic service limits, including AO-7 sunlight and mode selection and TO-108's intermittent relay. |
+| Variable | Adds solar power and battery state where applicable, command windows, sharing with other users, antenna fades and thermal or supply-related frequency changes. |
+| Stressed | Challenges each payload with a different combination of reduced capacity, gain change, loading, outages and frequency instability. |
+
+Changing the setting clears the simulated observation history, including
+its learned corrections. The orbital elements and current simulated time
+stay in place. These choices are independent of orbital prediction age.
+The modeled schedules have no control over live reception, RF POWER or
+transmission. A live forecast assumes the selected service is operating.
+
+**Pass and radio** reports the simulated relay state, sunlight, and battery
+estimate for a buffered spacecraft. **Output available** and **load** are
+percentages of the assumed full shared output. Load is background demand
+before limiting. **Shared gain reduction** also accounts for the wanted
+carrier and forwarded passband noise. **Relay shift** is the simulated
+hardware contribution on relayed signals. A separate **Own load shift**
+can appear for AO-7. Neither is an orbital correction. A shift beyond
+carrier search can defeat reception even when the ten-bit airtime fits.
+A power-only detection or a direct beacon can remain while the relay is off.
+
+For example, AO-7 uses one solar-only bus for both modes. It can lose
+power in eclipse. Its nominal timer switches daily during continuous
+sunlight. AO-73 can have a strong telemetry signal during maintenance,
+or a cold receiver that shifts relayed signals. JO-97 can relay without
+working telemetry. FO-29 can shut down even in sunlight. RS-44 can fade
+briefly during an excellent pass. QO-100's modeled battery can carry
+the host through eclipse. Its ground-generated beacon passes through
+the same translator as other signals and cannot serve as a direct
+one-way Doppler reference. The TO-108 example has only two seconds of
+continuous service in each seven-second cycle.
+
+These are reproducible **what-if cases**, with no current health feed or
+calibrated availability probabilities. The [spacecraft study](../_ref/satellite/Astra-6.3/spacecraft-health.md)
+lists the evidence, equations, estimated parameters and test results.
+Do not use a simulated success as an assurance of emergency delivery.
 
 ### Send a simulated Matrix message
 

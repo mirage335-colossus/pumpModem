@@ -1,5 +1,7 @@
 # How much signal reaches the spacecraft and the distant receiver?
 
+**Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
+
 20 December 2026 in Cedar Park. This update supersedes the generic carrier scale in the [first pass study](pass-link-budget.md), the original drive rule in [pass diagnostics](pass-readouts.md) and the worked examples in the [receiver shortfall study](pass-deficit.md). Their original assumptions and results remain available for comparison. The implementation is an engineering scenario for an analog frequency-translating repeater. **No satellite in this table has a verified current compression curve in Data Pump.** A catalog entry, predicted path or strong modeled input cannot establish that a relay is operating.
 
 ## Power and detection answer different questions
