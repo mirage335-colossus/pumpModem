@@ -36,6 +36,12 @@ void ft_hold() {
           "FT slot hold moved mid-burst or crossed a UTC boundary");
     check(!center(2.,201)&&!center(2.,199.99,1e11)&&!center(2.,-1),
           "large site or motion error authorized a dial hold");
+    const auto beacon=[&](double dt,double error) {
+        return beacon_receive_center(all.at(62391),site,epoch+dt,436925000.,error);
+    };
+    const auto cw=beacon(.01,30.);
+    check(cw&&cw==beacon(2.99,30.)&&cw!=beacon(3.,30.)&&!beacon(1.,200.),
+          "direct beacon hold crossed its boundary or exhausted filter guard");
 }
 SurveySetup setup() {
     SurveySetup s;
@@ -76,14 +82,31 @@ void selection() {
         const auto index=static_cast<std::size_t>(beacon-catalog().begin());
         const Candidate mixed[]={{index,70,0},{0,20,20}};
         check(select_window(mixed,100,false,index,90).index==0&&
-              select_window(mixed,100,true,{},0).index==0,
-              "beacon-only target displaced a communication relay");
+              select_window(mixed,100,true,{},0).index==index,
+              "listen priority or blind scan coverage changed");
         const auto one=select_window(std::span(mixed,1),100,true,{},0);
         check(one.index==index&&one.beacon_tile,"beacon-only scan attempted a passband");
         const Candidate below[]={{0,-30,0},{index,25,20}};
-        const auto visible=select_window(below,100,true,{},0);
+        const auto visible=select_window(below,120,true,{},0);
         check(visible.index==index&&visible.beacon_tile,
               "visible beacon was skipped for a below-horizon relay");
+    }
+    // Run several cycles with an always-visible GEO, then no predicted
+    // visibility. Intervening horizon crossings must not change a dwell.
+    std::vector<Candidate> full;
+    for(std::size_t i=0;i<catalog().size();++i)full.push_back({i,-45,0});
+    for(int visit=0;visit<8;++visit)for(std::size_t i=0;i<full.size();++i) {
+        const double t=40.*(visit*full.size()+i);
+        full[2].elevation=visit<4?60:-20;
+        const auto chosen=select_window(full,t,true,{},0);
+        full.back().elevation=visit%2?-30:30;
+        const auto end=select_window(full,t+39.99,true,i,t);
+        const auto& mode=catalog()[i];
+        const bool split=!mode.receive_only()&&mode.beacon_hz>0&&mode.norad!=43700;
+        check(chosen.index==i&&chosen.index==end.index&&chosen.tile_time==end.tile_time&&
+              chosen.beacon_tile==end.beacon_tile&&chosen.tile_time==40.*(split?visit/2:visit)&&
+              chosen.beacon_tile==(mode.beacon_only||(split&&visit%2==0)),
+              "visibility starved a scan tile or interrupted its dwell");
     }
     check(listening_anchor(89.999)==60&&listening_anchor(90)==90&&
           listening_offset(4000,0)==0&&listening_offset(4000,30)==1800&&
@@ -533,11 +556,11 @@ void fm_receive() {
               !state.relay_tracks[index].samples(),
               "FM receive target produced no power or false linear/beacon evidence");
         const Candidate mixed[]={{index,30,0},{0,-20,0}};
-        const auto selected=select_window(mixed,start,true,{},0);
+        const auto selected=select_window(mixed,80,true,{},0);
         check(selected.index==index&&!selected.beacon_tile,"below-horizon relay blocked FM scan");
         const Candidate relay[]={{index,30,0},{0,15,0}};
         check(select_window(relay,start,false,{},0).index==0&&
-              select_window(relay,start,true,{},0).index==0,
+              select_window(relay,120,true,{},0).index==0,
               "FM target displaced an available linear relay");
     }
 }

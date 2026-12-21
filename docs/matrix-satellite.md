@@ -359,6 +359,14 @@ The **Relay model** subtab also has two simulation controls.
   planning and receiver continue to work from the available prediction.
   GEO is unchanged. These are stress tests with no assigned likelihood.
 
+The midpoint residual describes a frequency error on the simulated
+Matrix path. If it exceeds the configured receiver search, the signal
+can go undetected. Larger errors beyond ±31.25 Hz shift the simulated
+frequencies along the entire path. The receiver still uses the original
+search range. A signal outside the audio capture band can disappear
+altogether. Neither a good planning margin nor a visible pass guarantees
+acquisition.
+
 To compare runs, keep the same site, antenna, relay, elements and start
 time. A missing pass can be a real consequence of choosing the wrong time
 to listen. **Search bands** can sample outside predicted visibility. One
@@ -448,8 +456,13 @@ link settings. This scheduler does not queue or initiate a live transmission.
    port blank for one connected radio or select its A interface explicitly,
    for example `/dev/ttyUSB0`. Live direct control pairs that radio with
    the input and output of the PCM2901 USB codec on the same internal hub.
-   It will wait if identification fails or is ambiguous. Blank-port selection
-   can follow a renumbered radio. **Legacy Monitor** shares this capture.
+   It will wait if identification fails or is ambiguous. Once identified,
+   the app follows that radio's serial even if the initial port was explicit
+   and Linux reassigns it to another radio. To change radios, enter the new
+   port and apply the station. If the replacement uses the same explicit
+   port, first clear **USB port** and select **Apply station**, then enter
+   the port again and apply. Check the resolved port before transmitting.
+   **Legacy Monitor** shares this capture.
    A missing radio or an input retry leaves the monitor waiting with no
    fallback to the computer microphone. A prior capture is stopped on
    takeover. Shared key generation also uses the paired input when directly
@@ -464,6 +477,13 @@ link settings. This scheduler does not queue or initiate a live transmission.
    connection, Data Pump checks for receive, selects VFO mode once, then
    reads both dials and the split again. It restores those VFOs on release
    and leaves VFO mode selected. It never writes a memory channel.
+
+   A confirmed disconnect during receive can make the previous settings
+   impossible to restore. On a clean receive-only reconnect the app checks
+   the current dials and borrows a fresh set of settings. Check frequency,
+   mode and split yourself if the warning appears. A timeout, an uncertain
+   write or an unresolved keying state cannot authorize that recovery.
+   Reconnection never starts a transmission.
 3. Direct tuning sets and checks **USB-D** with FIL1, at least 3 kHz
    receive width, demodulated AF and open USB audio. It restores muted RX
    audio to a working level for the session. It temporarily switches off
@@ -703,7 +723,12 @@ Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
 visible plans on one radio. They start enabled. Automatic listening gives
 relay candidates priority over receive-only targets. Automatic Matrix
-tracking skips receive-only targets entirely. Auto favors the least
+tracking skips receive-only targets. Automatic Matrix tracking and
+automatic simulated message scheduling also skip FO-29 because of
+[the published SSB/CW restriction](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
+It remains available for listening and explicit selection. Pinning a plan
+does not grant permission to transmit. Overlap with a different plan
+still counts for courtesy. Auto favors the least
 recently served plan, using elevation to break ties. It can change targets
 after 180 seconds or on loss of visibility. If the center is below the
 horizon but part of the region might still see the relay, Auto reconsiders
@@ -748,8 +773,11 @@ engineering choice. Instantaneous transmitter tuning, oscillator offsets
 and radio filter response can still move a caller out of the passband.
 
 **Search bands** uses 40-second UTC windows across enabled plans and
-their Doppler envelopes, even outside predicted passes. It alternates a
-separate LEO beacon search where a known reference is available.
+their Doppler envelopes, even outside predicted passes. With a stable
+selection each supported plan gets a turn, including the receive-only
+entries when a relay is continuously visible. A plan with a separate
+LEO reference alternates beacon and passband visits. Each successive
+visit to the same band advances its own search window.
 **Follow beacon** tunes the predicted reference for
 passive measurements. These and **Listen only** are receive-only surveys. A survey
 pauses during Matrix transmission. A single radio cannot observe every
@@ -807,8 +835,17 @@ station coordinates even though the on-screen path abbreviates your home.
 
 The passive recovery path can estimate a bounded local phase correction from
 candidate direct-beacon measurements. Automatic USB control supplies
-the dial history. The live listener compares the absolute RF track with
-both the predicted trajectory and a stationary interferer. Repeated
+the dial history. With enough room in the filter, **3 s dial hold** means
+that the receiver holds the physical dial for a direct beacon while software
+continues correcting Doppler. This reduces tuning interruptions and gives
+a moving signal time to change pitch relative to a local audio tone.
+
+The live listener compares the absolute RF track with the predicted
+trajectory and checks for stationary RF and fixed audio interference.
+It gives more weight to persistent peaks when many weaker lines appear
+around a keyed signal. Slow motion or very sparse marks can leave several
+explanations indistinguishable. A decoded Morse identifier helps identify
+the source but cannot calibrate either oscillator by itself. Repeated
 consistent moving peaks can recenter just that beacon's receive window for
 up to a day. **RX center** shows the offset in Hz. A later moving arc
 after a gap of at least 30 minutes checks the previous center before updating
@@ -837,11 +874,29 @@ store measurements and a validated correction. With automatic USB control,
 receiver. At Exact site or 5 miles, the app can reconstruct a center
 from these observations on restart. Look for **(restored)**. This requires
 a matching USB serial fingerprint, station, radius, mode, beacon, elements
-and enough motion after thinning the data. Search hits and older untagged
-samples cannot restore a center. Changing receiver hardware or the site
-radius clears active learned corrections. A recalibration of the same
-receiver may be invisible to the app. Check the reported error on the next
-pass. Neither this center nor a simulated signal can retune the uplink.
+and enough motion after thinning the data. If no center survives the
+initial replay, the last saved arc can still qualify when it contains
+at least four independent measurements, all consistent with the same
+median offset. Sparse or conflicting marks can leave the receiver on
+the geometric prediction. Search hits and older untagged
+samples cannot restore a center. Snapshots also keep a receiver fingerprint
+with learned data when available, even after a fit consumes the center
+evidence. A different identified receiver clears those observations and
+corrections. Older files without a fingerprint cannot establish continuity.
+Neither this center nor a simulated signal can retune the uplink.
+
+After recalibration or a receiver change the app cannot detect, use
+**Gpredict → Reset learning** with the live source. This clears the live
+measurements, fits and diagnostic marks in memory. It keeps the site,
+elements and existing files. Use **Save predictions** to make a clean
+snapshot for the next start. In Simulation, Reset learning clears only
+the simulated survey and its history. Finish or cancel a pending transfer
+first.
+
+Check the computer clock before saving. At startup and after a backward
+clock jump of more than two seconds, the live receiver drops observations
+and fit references dated in the future. A running transmission defers
+this check. An adjustment only applies from its reference time onward.
 
 Changing the station or
 importing revised elements invalidates

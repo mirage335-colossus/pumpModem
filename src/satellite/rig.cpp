@@ -68,7 +68,9 @@ class Serial final : public CivTransport {
 public:
     explicit Serial(std::string device) : device_(std::move(device)) {}
     ~Serial() override { close(); }
+    bool disconnected() const noexcept override { return lost_; }
     bool open(std::string& error) override {
+        lost_=false;
         if (!valid_device(device_)) { error = "Select a local USB serial device"; return false; }
 #if defined(__EMSCRIPTEN__)
         error = "Serial control is unavailable in this build";
@@ -170,7 +172,7 @@ public:
             if (!wait(POLLOUT, end)) return false;
             const auto n = ::write(fd_, data.data(), data.size());
             if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            if (n <= 0) return false;
+            if (n <= 0) { if(n<0)note_error(); return false; }
             data = data.subspan(static_cast<std::size_t>(n));
         }
         return true;
@@ -190,13 +192,16 @@ public:
         while (wait(POLLIN, end)) {
             const auto n = ::read(fd_, &byte, 1);
             if (n == 1) return true;
-            if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) return false;
+            if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                note_error();return false;
+            }
         }
         return false;
 #endif
     }
 private:
     std::string device_;
+    bool lost_=false;
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
     HANDLE handle_ = INVALID_HANDLE_VALUE;
     bool io(bool writing, std::uint8_t* data, DWORD size, DWORD& count, Deadline end) {
@@ -214,11 +219,18 @@ private:
                 ok = FALSE;
             }
         }
+        if(!ok) {
+            const auto error=GetLastError();
+            if(error==ERROR_DEVICE_NOT_CONNECTED||error==ERROR_INVALID_HANDLE)lost_=true;
+        }
         CloseHandle(op.hEvent);
         return ok != FALSE;
     }
 #elif !defined(__EMSCRIPTEN__)
     int fd_ = -1;
+    void note_error() noexcept {
+        if(errno==EIO||errno==ENODEV||errno==ENXIO||errno==EBADF)lost_=true;
+    }
     bool wait(short events, Deadline end) {
         if (fd_ < 0) return false;
         for (;;) {
@@ -227,6 +239,8 @@ private:
             pollfd p{fd_, events, 0};
             const int n = poll(&p, 1, ms);
             if (n < 0 && errno == EINTR) continue;
+            if(n<0)note_error();
+            if(n>0&&(p.revents&(POLLHUP|POLLNVAL)))lost_=true;
             return n > 0 && !(p.revents & (POLLERR | POLLHUP | POLLNVAL)) && (p.revents & events);
         }
     }
@@ -275,6 +289,7 @@ struct Rig::Impl {
     std::vector<Setting> audio;
 
     bool opened = false, configured = false, uncertain = false, cat_keyed = false, manual_session = false, key_failed = false;
+    bool snapshot_lost=false;
     Deadline next_check{};
 
     void disconnect() {
@@ -587,6 +602,7 @@ struct Rig::Impl {
 
 Rig::Rig(std::string device) : Rig(std::make_unique<Serial>(std::move(device))) {}
 Rig::Rig(std::unique_ptr<CivTransport> transport) : impl_(std::make_unique<Impl>(std::move(transport))) {}
+bool Rig::previous_state_lost() const noexcept { return impl_->snapshot_lost; }
 Rig::~Rig() {
     try { release(); } catch (...) {} // Impl still closes the local transport.
 }
@@ -692,6 +708,7 @@ std::string Rig::release(bool restore) {
     r.audio.clear();
     r.manual_session=false;
     r.key_failed=false;
+    r.snapshot_lost=false;
     return error;
 }
 
@@ -726,7 +743,22 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
             r.return_rx(false,Clock::now()+std::chrono::seconds(1),cleanup);
             error=cause+(cleanup.empty()?"":" · "+cleanup);
         }
-        r.disconnect();return error;
+        // A lost read-only connection invalidates the old snapshot. Do not
+        // restore it after reopening: the radio may have rebooted, and the
+        // operator may have changed its settings. A write in progress leaves
+        // uncertain set and must retain the existing fail-closed behavior.
+        const bool fresh=plan.receive_only&&!transmitting&&r.configured&&
+            !r.uncertain&&!r.cat_keyed&&!r.manual_session&&!r.key_failed&&
+            r.transport->disconnected();
+        r.disconnect();
+        if(fresh) {
+            r.snapshot_lost=true;
+            r.configured=false;
+            r.power.reset();
+            r.audio.clear();
+            error+=" · radio disconnected. Previous settings cannot be restored. Checking fresh state on reconnect";
+        }
+        return error;
     };
     const auto rx = frequency_bytes(std::llround(plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));

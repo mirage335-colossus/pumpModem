@@ -58,6 +58,49 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite field integration and restart, 21 December 2026 UTC
+
+The [streaming CW check](../tests/test_satellite_cw.cpp) uses both retained
+LASARsat excerpts with 200 and 250 ms callbacks. The first replay initially
+decoded `OK0LSR` but erased a useful +306 Hz center when weaker peaks also
+appeared to move. Comparing peak levels by UTC second alone still let a
+late group shift the 250 ms estimate to +327 Hz. With the additional
+within-arc support check, both callbacks retain +306.7 Hz on the first
+recording and +304.2 Hz on the second at the public city preset.
+
+After thinning the first recording, the 250 ms replay originally lost
+the center on restart. The [sparse recheck](../_ref/satellite/Astra-6.3/passive-tuning.md#rechecking-sparse-receive-history)
+now recovers +306.59 and +305.42 Hz respectively. Three thinned points
+from the later recording alone remain insufficient. In the separate
+historical-elements experiment the two-day parent previously gave no
+restored center. Restoring +331.00 Hz reduces later RMS from 332.39
+to 3.22 Hz. Only those two restart fields changed. All 11 updated beacon
+rows, 10 FT4 replay rows and 56 caller-simulation rows reproduced.
+
+[Motion tests](../tests/test_satellite_beacon_track.cpp) cover stationary
+RF, a fixed audio tone riding a stepped dial, crossings at four power
+levels in both arrival orders, signed offsets and competing tracks.
+[Storage](../tests/test_satellite_storage.cpp) and
+[panel](../tests/test_satellite_panel.cpp) checks cover receiver changes,
+future measurements, separate source resets and FO-29 target selection.
+[Survey](../tests/test_satellite_simulation.cpp) and
+[transfer](../tests/test_satellite_transfer.cpp) checks include three-second
+beacon holds, full search rotation and severe signed frequency errors.
+[USB pairing](../tests/test_satellite_usb.cpp) and
+[CI-V recovery](../tests/test_satellite_rig.cpp) use local fixtures.
+
+The local Release build linked `datapump-gui`. The 43 focused satellite
+and GUI checks passed. The named `contract` group passed 28/28 and
+`matrix` passed 39/39. Counts overlap. The two beacon test translation
+units also passed with AddressSanitizer and UndefinedBehaviorSanitizer
+against the existing Release libraries. LeakSanitizer could not run
+under the traced environment and was disabled for this extra check.
+The linked libraries were not rebuilt with instrumentation.
+
+No on-air transmission, physical reconnect or new station calibration
+was performed. This is evidence for local receive tuning. It does not
+establish an independently fitted orbit, RF power or a two-way link.
+
 ## Passive satellite prediction and tuning, 21 December 2026 UTC
 
 The [chronological experiment](../_ref/satellite/Astra-6.3/passive-tuning.md)
@@ -65,7 +108,9 @@ used two retained LASARsat beacon clips, one RS-44 FT4 slot, one JO-97 FT4
 slot and twelve earlier element sets. At the public preset the frozen
 LASARsat receive center lowered later RMS from 305.20 to 3.00 Hz.
 Replaying four sparse measurements gave 4.70 Hz. The two-day parent
-improved in-session but failed sparse restoration. At five days the
+improved in-session but originally failed sparse restoration. The
+[later check](#satellite-field-integration-and-restart-21-december-2026-utc)
+records the revised result. At five days the
 nominal passband missed the reference peaks. This is conditional tuning
 evidence. No independent new orbit or oscillator calibration was obtained.
 

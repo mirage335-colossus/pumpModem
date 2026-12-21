@@ -80,6 +80,8 @@ private:
         satellite::BeaconTrack beacon, auxiliary;
         satellite::Adjustment beacon_parent{};
         bool restored_center=false;
+        double beacon_slot=-1;
+        std::optional<double> held_bias;
         satellite::Recovery recovery;
         satellite::RelayTracking relay_track;
         satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
@@ -89,6 +91,8 @@ private:
     ui::FieldState& field(ui::Field f) const {return fields_[static_cast<std::size_t>(f)];}
     void initialize();
     void rebuild();
+    void restore_history(double utc);
+    void clear_diagnostics();
     void reset_observations();
     void reset_receiver(bool hardware_changed=true);
     void restore_centers(double utc);
@@ -151,7 +155,7 @@ private:
         std::map<std::size_t,Row> rows;
     };
     std::map<int,Forecast> forecasts_;
-    double forecast_utc_=0;
+    double forecast_utc_=0,last_live_utc_=0;
     std::optional<SatelliteTransfer> transfer_;
     std::vector<satellite::Detection> fixes_;
     std::string link_summary_,handoff_warning_;

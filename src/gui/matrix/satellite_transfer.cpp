@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace datapump::gui::matrix_ui {
 namespace {
@@ -315,6 +316,27 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
 void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     if(transfer.schedule!=SatelliteSchedule::simulated)
         throw std::invalid_argument("Conditional satellite forecast has no simulated physical path.");
+    if(!std::isfinite(transfer.residual_hz))
+        throw std::invalid_argument("Invalid satellite Doppler residual.");
+    auto frequencies=transfer.frequencies;
+    double common=transfer.residual_hz;
+    if(std::abs(common)>31.25) {
+        // The scalar channel field is bounded to 31.25 Hz. A stale orbit can
+        // physically shift the entire signal much farther. The emitted
+        // frequency path admits such shifts and the renderer rejects signal
+        // outside the capture bandwidth before sampling. Keep receiver
+        // search limits unchanged. Source-clock scaling can differ from
+        // received Hz by the modeled clock error.
+        if(frequencies.empty())frequencies.push_back({0,common});
+        else for(auto& knot:frequencies) {
+            knot.hz+=common;
+            if(!std::isfinite(knot.hz)||std::abs(knot.hz)>1.e6)
+                throw std::invalid_argument("Satellite Doppler path exceeds the Matrix frequency path range.");
+        }
+        if(std::abs(common)>1.e6)
+            throw std::invalid_argument("Satellite Doppler residual exceeds the Matrix frequency path range.");
+        common=0;
+    }
     const auto& profile=transfer.link.plan.profile;
     sim.scheduled_data_utc=transfer.opening;
     sim.courtesy=transfer.link.courtesy;
@@ -322,9 +344,7 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     sim.block_en0_db=transfer.link.cn0_db_hz+10*std::log10(profile.data_energy_samples()/profile.iq_rate_hz());
     sim.path_gains_from_data=true;
     sim.path_gains=transfer.gains;
-    sim.path_frequencies=transfer.frequencies;
-    if(std::abs(transfer.residual_hz)>31.25)
-        throw std::invalid_argument("Satellite Doppler residual exceeds the Matrix simulation range. Check station, radius and predictions.");
-    sim.common_doppler_hz=transfer.residual_hz;
+    sim.path_frequencies=std::move(frequencies);
+    sim.common_doppler_hz=common;
 }
 }

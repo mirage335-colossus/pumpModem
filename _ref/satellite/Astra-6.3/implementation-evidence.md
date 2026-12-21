@@ -276,3 +276,58 @@ exercises a failed open and one complete Matrix word through the production
 panel, playback callback and serial owner. No real transmitter was keyed
 in these application checks. Neither the software watchdog nor a meter
 readback replaces independent supervision and RF measurement.
+
+## From the December recordings to the operating software
+
+The [all-peak replay](passive-tuning.md#later-check-with-every-detected-peak-21-december-2026)
+identified a failure that survived both a successful Morse decode and
+the earlier strongest-per-second calculation. In a streaming replay the
+receiver could discard a useful center while still reporting the correct
+identifier. The tests now check **both** outputs. They also exercise a
+fixed audio interferer that crosses a moving keyed signal at four relative
+levels, in both arrival orders. The three-second physical dial cadence
+comes from the later LASARsat pass. The new midpoint rule and ambiguity
+screen have not been tested with a live radio. Retune settling, AGC and
+hardware latency remain potential sources of error.
+
+The other transfers from observations to software have different
+evidence limits.
+
+* **USB recovery.** The [field setup](ic-7100.md) and Linux renumbering
+  motivated a retained A-interface identity. The [USB fixture](../../../tests/test_satellite_usb.cpp)
+  simulates that change with a second device occupying a former port.
+  The [CI-V fixture](../../../tests/test_satellite_rig.cpp) distinguishes a
+  disconnected receiving radio from a timeout, unexpected VFO change or
+  uncertain write. A clean receive-only restart borrows the newly read
+  state. The original may have been lost. A warning survives that session.
+  These fixtures do not exercise a real disconnect while transmitting.
+* **Prediction recovery.** A matching fingerprint no longer depends on
+  whether a recent peak can still recenter a dial. Mismatched learned
+  data and observations dated after a clock rollback are discarded in
+  memory. Reset learning lets the operator invalidate a calibration the
+  software cannot observe. No radio supplies a known absolute frequency
+  solely by having the same serial number.
+* **Blind search.** A continuously visible relay could indefinitely
+  displace receive-only candidates. Search now rotates over every
+  supported enabled plan in the [survey scheduler](../../../src/satellite/simulation.cpp).
+  Each gets 40 s per cycle when selection is stable. Narrow single-radio
+  time sharing can still miss entire transmissions. With ten enabled
+  plans the revisit interval for one plan is 400 s, or 800 s between
+  consecutive passband visits if beacon and passband alternate. Reaching
+  the same frequency tile can take much longer. Pinning a known beacon
+  remains valuable with stale elements.
+* **Error bounds.** The [simulated transfer](../../../src/gui/matrix/satellite_transfer.cpp)
+  now carries midpoint errors beyond ±31.25 Hz on the frequency path.
+  This retains the existing frequency variation and finite ±1 MHz path
+  limit. The source-clock scaling of those large shifts can change the
+  received offset by the fractional clock error times the shift. A
+  signal can fall outside the capture band or receiver search. Planning
+  assumptions and receiver search limits are unchanged.
+* **Deliberate target selection.** The [AMSAT notice](https://www.amsat.org/ans-081-amsat-news-service-bulletins/)
+  identifies FO-29 as SSB/CW only. Automatic Matrix targeting skips it.
+  Listening, explicitly selected plans and courtesy calculations for
+  overlapping inputs remain distinct. Historical test traffic is not
+  evidence of an operating permission. There is no online lookup.
+
+See the [operating guide](../../../docs/matrix-satellite.md) for the
+controls and [validation record](../../../docs/validation.md) for scope.

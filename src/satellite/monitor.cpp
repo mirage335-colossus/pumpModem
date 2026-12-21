@@ -60,6 +60,7 @@ struct Monitor::Impl {
     std::atomic<bool> dropped{false};
     bool closing=false, requested=false, automatic=false, ready=false, radio_busy=false, transmitting=false;
     bool detector_failed=false, radio_failed=false, radio_owned=false, restore_on_stop=true;
+    bool snapshot_lost=false;
     bool key_requested=false, key_actions=false, keyed=false, manual_key=false, manual_checked=false, tx_fault=false, finish_requested=false;
     std::uint64_t key_ticket=0, key_done=0, finish_ticket=0, finish_done=0;
     std::stop_token key_stop;
@@ -204,7 +205,9 @@ struct Monitor::Impl {
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
+                    const bool lost_snapshot=rig->previous_state_lost();
                     lock.lock();radio_busy=false;
+                    snapshot_lost|=lost_snapshot;
                     if(arming) {
                         verify_done=verification;
                         if(!error.empty())tx_error=error;
@@ -456,6 +459,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         if(s.transmitting||s.key_actions){s.tx_error=s.state;s.tx_fault=true;}
         s.wake.notify_all();return;
     }
+    if(!s.requested||device!=s.device)s.snapshot_lost=false;
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
     if(new_window&&!s.requested&&!s.key_actions)s.tx_fault=false;
@@ -630,7 +634,7 @@ std::optional<unsigned> Monitor::usb_mod_level() const {
 }
 std::string Monitor::status() const {
     std::lock_guard lock(impl_->mutex);
-    return impl_->state;
+    return impl_->state+(impl_->snapshot_lost?" · previous radio settings could not be restored, check dials and split":"");
 }
 #else
 struct Monitor::Impl {};

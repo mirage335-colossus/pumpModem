@@ -20,7 +20,9 @@ struct Adjustment {
     double reference_utc = 0;
     static constexpr double lifetime = 7 * 86400.;
     bool current(double utc) const {
-        return utc >= reference_utc - lifetime && utc < reference_utc + lifetime;
+        // Live applicability begins at validation. The fitter explicitly
+        // evaluates older training samples with adjusted_position().
+        return utc >= reference_utc && utc < reference_utc + lifetime;
     }
     bool operator==(const Adjustment&) const = default;
 };

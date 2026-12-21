@@ -26,6 +26,9 @@ struct BeaconSample {
 };
 
 struct Predictions {
+    // Local receiver fingerprint for all learned evidence, including fits
+    // and relay records without individual receiver tags. Zero is unknown.
+    std::uint64_t receiver_tag = 0;
     std::map<int, Elements> elements;
     std::map<int, Adjustment> adjustments;
     // At most 96 samples per object, in strictly increasing UTC order.
@@ -40,6 +43,11 @@ struct Predictions {
     unsigned radius_miles = 5;
     // Diagnostics from skipped snapshots. These are never saved as orbital data.
     std::vector<std::string> warnings;
+
+    // Bind to a known receiver. A changed receiver invalidates learned data
+    // and fits. An unknown receiver leaves the existing binding untouched.
+    // Returns true when learned data was removed.
+    bool bind_receiver(std::uint64_t tag);
 
     // Only call for a completed fit against this exact site and orbit.
     // A rejected later validation retires a previously accepted trajectory.

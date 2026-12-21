@@ -106,7 +106,7 @@ changes the inferred frequency offset by about 16 Hz.
 | Parent age at first clip | Later reference peaks in predicted USB, above horizon | Raw later RMS | Acquired earlier center | Later RMS after centering | Restart RMS |
 |---|---:|---:|---:|---:|---:|
 | 0.66 d | 14/14 | 305.20 Hz | +305.45 Hz | 3.00 Hz | 4.70 Hz |
-| 2.01 d | 14/14 | 332.39 Hz | +334.65 Hz | 3.70 Hz | No center |
+| 2.01 d | 14/14 | 332.39 Hz | +334.65 Hz | 3.70 Hz | 3.22 Hz |
 | 4.95 d | 0/14 | 1,224.40 Hz | None | — | — |
 | 10.13 d | 0/14 | 3,382.28 Hz | None | — | — |
 | 12.12 d | 0/14 | 4,538.86 Hz | None | — | — |
@@ -114,8 +114,11 @@ changes the inferred frequency offset by about 16 Hz.
 | 24.93 d | 0/14 | 11,075.19 Hz | None | — | — |
 
 See [all rows](calculations/beacon-holdout.csv). The two-day case
-retained four sparse points but failed the restart trajectory check.
-It would be misleading to promise that any four points suffice. At
+originally retained four sparse points but failed the restart trajectory
+check. The original restored offset and RMS fields were both unavailable.
+The [later sparse check](#rechecking-sparse-receive-history) restored
++331.00 Hz and gave 3.22 Hz on the same later reference peaks. These
+were the only two fields to change in the 11 rows. At
 4.95 days the earlier gate still found three candidate peaks, while
 **none** of the reference peaks would have been in the intended passband.
 The two oldest solutions also place both excerpts below the horizon.
@@ -151,6 +154,116 @@ a wide offset. The simulator holds the receive center across a dwell,
 includes it exactly once when reconstructing RF and leaves the generated
 trajectory independent of the estimated correction.
 
+#### Later check with every detected peak, 21 December 2026
+
+There is a consequential difference between the strongest-per-second
+experiment above and streaming USB reception. The latter supplies **all**
+qualified detector peaks. In the first LASARsat recording the receiver
+initially learned about +306.5 Hz. Multiple weaker lines also moved with
+the predicted Doppler. In the 200 ms replay one such group caused the
+old consistency test to discard the center about 11 seconds into the
+recording. The receiver could still read `OK0LSR`. Recovering text alone
+would have missed this failure.
+
+The [native replay test](../../../tests/test_satellite_cw.cpp) now splits
+at logged tuning changes, interpolates the virtual dial, and uses the
+[same midpoint association](../../../src/satellite/dial_history.hpp) as
+the live listener. It sends every detected power peak inside the ±500 Hz
+gate to the [motion test](../../../include/datapump/satellite/beacon_track.hpp).
+No identifier, peak selection from the other pass, or known offset is
+given to this estimator. The public Cedar Park preset, recorded commands
+and original elements are common to both callback sizes.
+
+| UTC excerpt | 200 ms callback | 250 ms callback | CW result in both |
+|---|---:|---:|---|
+| 04:24:24 | +306.70 Hz | +306.70 Hz | OK0LSR |
+| 06:02:23 | +304.20 Hz | +304.20 Hz | OK0LSR |
+
+These are **separate estimates** from the two existing excerpts. The
+small difference tests repeatability of the tuning neighborhood. The
+chronological experiment above remains the test of an earlier frozen
+center applied to later measurements. The estimates at the public preset
+need not equal the +290 Hz used at the actual station. This regression
+was developed on these recordings. Independent recordings would be
+needed to estimate performance on unseen stations, signals or radios.
+
+The moving hypothesis retains peaks within 3 dB of the strongest
+eligible peak seen so far in each UTC second. An arc with fewer
+independent votes than the existing track cannot displace it within
+the 90 s history. This addresses a second failure where using the
+strongest peak alone still let a late group shift the first recording's
+250 ms result to +327.10 Hz. Comparable competing tracks can still
+invalidate a center. This is a streaming heuristic. A vote already
+acted on cannot be withdrawn retrospectively. A weaker real carrier can
+lose to interference, and closely spaced spectral components need not
+represent independent transmitters. The comparison leaves the detector
+threshold, FT4/FT8 processing and wide-search acquisition unchanged.
+
+There is a second ambiguity. A stationary audio tone added *after* the
+tuner rides the commanded dial when converted back to RF. Following the
+predicted frequency continuously can make that tone look like a beacon.
+Live controlled reception of a direct beacon can hold the physical dial
+for three UTC seconds, following the cadence of the
+[later field pass](lasarsat-live-reception.md#held-out-pass-0602-utc).
+The midpoint frequency is used when endpoint excursions plus site
+allowance fit the 200 Hz guard. Software continues to follow Doppler.
+The simulator currently represents continuous compensation and does
+not reproduce physical CI-V settling delays.
+
+The live test compares every nearby peak against a fixed-audio rival,
+including weaker peaks between dial steps. It needs three observations
+at least 0.9 s apart within 12 Hz of the current audio peak, while
+predicted **physical** audio spans at least 32 Hz. Such a peak does not
+train the receiver. With insufficient relative motion the original RF
+comparison remains in effect. A perfectly tracked local tone can still
+be indistinguishable from a spacecraft. This check needs the actual
+physical dial at the measurement epoch. Sparse stored RF and simulated
+virtual audio alone cannot supply it.
+
+The literature supports checking the trajectory and controlling outliers.
+[Vierinen et al.](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1002/2014RS005434)
+combine predicted Doppler with an outlier-screened spectral track for a
+dual-channel beacon receiver. A
+[2026 Iridium and Orbcomm study](https://www.mdpi.com/1424-8220/26/24/7833)
+uses robust fitting for receiver positioning and explicitly retains
+ambiguity between receiver, spacecraft and ephemeris errors at Doppler
+crossings. These different instruments and estimation problems do not
+establish our numerical thresholds. In particular the LASARsat offset
+is unsuitable as an absolute calibration for another satellite's uplink.
+
+#### Rechecking sparse receive history
+
+The two callback sizes exposed another failure in the original receiver.
+Replaying the early clip through the streaming detector and four-second
+measurement thinning produced the following results. Measurements have
+been rounded here. The calculations use the original unrounded Hz.
+
+| Callback | Saved residuals at the public site, Hz | Original restart | Revised restart |
+|---|---|---:|---:|
+| 200 ms | 306.400, 298.676, 316.298, 306.787 | +306.59 Hz | +306.59 Hz |
+| 250 ms | 306.399, 298.682, 304.431, 311.183 | No center | +305.42 Hz |
+
+The earlier comparison required three points to be within 12 Hz of
+the final point. In the second row one difference was 12.5 Hz. All
+four observations lie within 7 Hz of their common median. After normal
+chronological replay, a receiver still lacking a center can recheck the
+last 90 seconds of eligible saved measurements. It requires at least
+four independent epochs, resolved intermediate motion and the original
+32 Hz excursions in both predicted and measured RF. Every retained
+point in that arc must be within 12 Hz of the median and within 500 Hz
+of its own geometric prediction. A stationary rival, dispute or existing
+lock precludes this fallback. The last observation sets the expiration
+clock. No synthetic measurement enters orbit fitting.
+
+In the separate strongest-per-second calculation above the two-day
+parent gave +326.23, +324.39, +335.77 and +338.40 Hz. A common center
+now survives despite a 14 Hz span. Such a short arc could also contain
+real drift. Its independent later score is useful for this geometry
+alone. The later recording by itself gave only three thinned live peaks
+for each callback size. Neither set restores a center. The
+[streaming regression](../../../tests/test_satellite_cw.cpp) checks both
+outcomes, independent of the [historical-element calculation](calculations/beacon-holdout.cpp).
+
 [Receiver history](../../../include/datapump/satellite/beacon_history.hpp)
 replays recent, matching, above-horizon, unexpired observations at the
 same nominal site and radius up to five miles. The snapshot binds the
@@ -161,6 +274,14 @@ a conflicting track, a changed orbit fit and stale evidence invalidate
 reuse. The same serial after external recalibration is a remaining
 ambiguity. Legacy untagged `OBS` data can support the original orbit
 estimator only. Neither path writes new mean elements.
+
+The independent `RECEIVER` snapshot field now retains a known receiver
+fingerprint for the learned data after validation retires peak eligibility.
+Older tagged peaks can supply a missing fingerprint. Conflicting tags
+invalidate the snapshot. Entirely untagged history has unknown provenance.
+**Reset learning** covers same-device recalibration. Save a new snapshot
+to preserve a reset. This retains the source elements. A clock rollback
+requires rechecking the UTC order of observations and fits as well.
 
 The direct comparison applies to the eligible AO-7, FO-29 and RS-44
 beacon modes as well as LASARsat. It excludes the ground-fed QO-100

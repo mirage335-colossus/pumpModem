@@ -120,8 +120,36 @@ void saved_height() {
     const auto unchanged=apply();
     check(unchanged.site&&unchanged.site->altitude_m==prior.site->altitude_m&&
           !unchanged.adjustments.empty()&&!unchanged.observations.empty(),"rounded height invalidated saved fit");
-    panel.edit_position(F::satellite_altitude,"301.50");
-    const auto changed=apply();
+    // Resetting a synthetic survey must never erase the live snapshot.
+    fields[static_cast<unsigned>(F::matrix_source)].selected="simulation";
+    check(panel.activate(C::satellite_reset_learning)&&panel.activate(C::satellite_save)&&
+          !load_latest(dir).observations.empty(),"simulation reset erased live training");
+    fields[static_cast<unsigned>(F::matrix_source)].selected="live";
+    check(panel.activate(C::satellite_reset_learning)&&!load_latest(dir).observations.empty(),
+          "reset deleted a prior snapshot");
+    check(panel.activate(C::satellite_save),"save clean receiver context");
+    const auto cleared=load_latest(dir);
+    check(cleared.observations.empty()&&cleared.adjustments.empty()&&cleared.site&&
+          cleared.elements.at(mode.norad).line1==prior.elements.at(mode.norad).line1&&
+          cleared.site->altitude_m==prior.site->altitude_m,"reset lost orbital elements or kept previous fit");
+    // Repopulate before exercising both a real clock rollback and a site change.
+    save_predictions(dir,prior,SatellitePanel::now());
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> other{};
+    SatellitePanel rewound(other);
+    other[static_cast<unsigned>(F::matrix_source)].selected="live";
+    rewound.poll(1700000100.,true,false,false);
+    rewound.poll(1699999900.,true,false,false);
+    check(other[static_cast<unsigned>(F::satellite_feedback)].text.find("backward")!=std::string::npos,
+          "UTC rollback did not recheck learned observations");
+    check(rewound.activate(C::satellite_save)&&load_latest(dir).adjustments.empty()&&
+          load_latest(dir).observations.empty(),"retained future samples or adjustment after rewind");
+    save_predictions(dir,prior,SatellitePanel::now());
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> original{};
+    SatellitePanel resized(original);
+    check(resized.activate(C::satellite_show_pass),"restore prior height");
+    resized.edit_position(F::satellite_altitude,"301.50");
+    check(resized.activate(C::satellite_set_site)&&resized.activate(C::satellite_save),"edit restored height");
+    const auto changed=load_latest(dir);
     check(changed.site&&changed.site->altitude_m==274.25&&changed.adjustments.empty()&&changed.observations.empty(),
           "height override lost geoid conversion or reused old beacon context");
 }
@@ -590,6 +618,24 @@ void courtesy() {
         check(panel.select(F::satellite_courtesy,value)&&panel.transmit_power().current()==level,
               "manual courtesy not respected");
     }
+    // Leave only FO-29 enabled during a visible pass. Auto Matrix selection
+    // respects the published mode request without suppressing passive RX
+    // or precluding an explicit operator selection.
+    for(std::size_t i=0;i<catalog().size();++i)
+        if(i!=3)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+    panel.select(F::satellite_target,"auto");
+    panel.select(F::satellite_operation,"track");
+    const double pass=1797730500.;
+    panel.poll(pass,true,false,false);
+    check(!panel.channel()&&status.find("Auto skips FO-29")!=std::string::npos,"Auto targeted FO-29 "+status);
+    panel.select(F::satellite_operation,"listen");
+    panel.poll(pass,true,false,false);
+    check(status.find("FO-29 V/u")!=std::string::npos,"FO-29 missing from passive survey "+status);
+    panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_target,"mode-6");
+    panel.poll(pass,true,false,false);
+    check(panel.channel().has_value()&&status.find("FO-29 V/u")!=std::string::npos,
+          "explicit operator selection unavailable "+status);
 }
 void scheduled_contact(bool automatic,bool reduced=false) {
     using namespace std::chrono_literals;
@@ -887,7 +933,7 @@ void application() {
     check(app.control(noise).visible&&!app.control(noise).enabled,"Gpredict changed noise availability");
     check(!app.control(control(F::satellite_status)).visible&&app.control(control(F::satellite_import)).visible&&
           app.control(control(F::satellite_directory)).visible,"Gpredict subtab not shown");
-    for(auto cmd:{C::satellite_open,C::satellite_load,C::satellite_save})
+    for(auto cmd:{C::satellite_open,C::satellite_load,C::satellite_reset_learning,C::satellite_save})
         check(app.control(action(cmd)).visible,"missing Gpredict action");
     app.edit(control(F::satellite_import),"pending elements");
     app.edit(control(F::matrix_message_text),"Orbital test");

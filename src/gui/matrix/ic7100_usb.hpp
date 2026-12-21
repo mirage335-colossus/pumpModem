@@ -47,7 +47,10 @@ inline Ic7100Usb ic7100_usb(std::string_view requested,std::string_view previous
             const auto name=entry.path().filename().string();
             if(!name.starts_with("ttyUSB")||!digits(std::string_view(name).substr(6)))continue;
             const auto port="/dev/"+name;
-            if(!requested.empty()&&requested!=port)continue;
+            // The requested port identifies the initial device. Once its
+            // serial is known, USB may assign that device a different port
+            // and reuse the old port for another radio.
+            if(previous_serial.empty()&&!requested.empty()&&requested!=port)continue;
             const auto tty=fs::canonical(entry.path(),ec);
             if(ec)continue;
             const auto usb=tty.parent_path().parent_path().parent_path().parent_path();
@@ -55,8 +58,8 @@ inline Ic7100Usb ic7100_usb(std::string_view requested,std::string_view previous
             if(!local_access::detail::ic7100_identity(read(usb/"idVendor"),read(usb/"idProduct"),serial))
                 continue;
             std::ranges::replace(serial,' ','_');
-            // Stick to the same station across hotplug. An empty field lets
-            // the tty number change without grabbing a second radio.
+            // Stick to the same station across hotplug, including when an
+            // explicit initial port has since been reassigned.
             if(!previous_serial.empty()&&previous_serial!=serial)continue;
             if(!found.port.empty())return fail("Multiple IC-7100 radios · enter the A port and Apply.");
             found.port=port;
@@ -64,6 +67,10 @@ inline Ic7100Usb ic7100_usb(std::string_view requested,std::string_view previous
             found.generation=read(usb/"devnum");
             hub=usb.parent_path();
         }
+        if(found.port.empty()&&!previous_serial.empty())
+            return fail(requested.empty()?
+                "Previous IC-7100 absent · to change radios, enter its A port and Apply station.":
+                "Previous IC-7100 absent · to replace it on this port, clear USB port and Apply station first.");
         if(found.port.empty())return fail("IC-7100 A port unavailable · check USB or select Manual dials.");
         for(const auto& entry:fs::directory_iterator(sys/"class/sound")) {
             const auto name=entry.path().filename().string();

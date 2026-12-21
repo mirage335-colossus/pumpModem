@@ -36,6 +36,11 @@ double listening_anchor(double utc);
 // site uncertainty or the predicted excursion would consume the edge guard.
 std::optional<double> ft_receive_center(const Orbit&,Site,double utc,double rf_hz,
                                         double site_error_hz,Adjustment={});
+// Short physical holds for direct CW references. Continue tracking at the
+// instantaneous Doppler rate in the audio processor.
+inline constexpr double beacon_dwell_seconds=3.;
+std::optional<double> beacon_receive_center(const Orbit&,Site,double utc,double rf_hz,
+                                            double site_error_hz,Adjustment={});
 // A rotating set of overlapping diagnostic windows. The center correction
 // stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);

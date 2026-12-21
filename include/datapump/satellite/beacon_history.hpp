@@ -33,6 +33,7 @@ inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode&
         track.observe(s.utc,s.received_rf_hz,mode.beacon_hz*(1-p->range_rate_km_s/299792.458));
         last=s.utc;
     }
+    track.recheck_saved_arc();
     return track;
 }
 }

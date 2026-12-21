@@ -37,6 +37,12 @@ void leo() {
     const auto far=predict_common_passes(o,site,{-site.latitude_deg,
         std::remainder(site.longitude_deg+180.,360.),0},now,7200);
     check(far.empty(),"opposite sites cannot share this LEO pass");
+    const Adjustment later{100.,0,now+600};
+    const auto before=predict_common_passes(o,site,site,now,7200,later);
+    check(!later.current(now)&&later.current(now+600)&&
+          !later.current(now+600+Adjustment::lifetime)&&!before.empty()&&
+          std::abs(before.front().peak_utc-excellent->peak_utc)<.1,
+          "future validation leaked into earlier planning or survived expiry");
     const double expiry=now+600;
     const Adjustment ending{100.,0,expiry-Adjustment::lifetime};
     const auto split=predict_common_passes(o,site,site,now,7200,ending);

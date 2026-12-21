@@ -60,12 +60,32 @@ void run() {
     f.tty("hub1","ttyUSB0","IC-7100_12345678_A");
     const auto next=ic7100_usb({},first.serial,f.sys);
     check(next.port=="/dev/ttyUSB0"&&next.pcm==first.pcm,"reconnect did not follow USB A serial");
+    // The operator originally selected USB1. A second radio can claim it
+    // after the first reappears at USB0.
+    f.tty("hub2","ttyUSB1","IC-7100 87654321 A");
+    f.codec("hub2","5","CODEC_5");
+    const auto followed=ic7100_usb(first.port,first.serial,f.sys);
+    check(followed.port==next.port&&followed.serial==first.serial&&followed.pcm==first.pcm,
+          "explicit initial port prevented following the original radio");
+    const auto selected=ic7100_usb(first.port,{},f.sys);
+    check(selected.port==first.port&&selected.pcm=="hw:CARD=CODEC_5,DEV=0",
+          "initial explicit selection ignored the requested port");
+    const auto absent=ic7100_usb(first.port,"IC-7100_11111111_A",f.sys);
+    check(!absent&&absent.error.find("clear USB port")!=std::string::npos,
+          "missing remembered radio fell back to the requested port or omitted replacement instructions");
+    const auto omitted=ic7100_usb({},"IC-7100_11111111_A",f.sys);
+    check(!omitted&&omitted.error.find("enter its A port")!=std::string::npos,
+          "missing automatic radio fell back or omitted replacement instructions");
     std::ofstream(card.parent_path().parent_path().parent_path()/"devnum")<<"19\n";
     check(auto_pair()!=next,"same-index reconnect kept stale stream");
     f.tty("hub0","ttyUSB3","IC-7100 87654321 A");
     check(!auto_pair(),"ambiguous automatic radio selection");
     check(ic7100_usb({},first.serial,f.sys).port==next.port,"second radio stole an existing selection");
     check(ic7100_usb("/dev/ttyUSB3",{},f.sys).pcm=="hw:CARD=CODEC,DEV=0","explicit station lost matching codec");
+    f.tty("hub3","ttyUSB4",first.serial);
+    check(!ic7100_usb(first.port,first.serial,f.sys),
+          "duplicate remembered serial selected an ambiguous radio");
+    fs::remove(f.sys/"class/tty/ttyUSB4");
     const auto target=[&]{return ic7100_usb(next.port,{},f.sys);};
     fs::remove(card/"pcmC2D0p/dev");
     check(!target(),"one-way codec accepted");

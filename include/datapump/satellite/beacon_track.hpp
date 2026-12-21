@@ -5,12 +5,13 @@
 #include <cmath>
 #include <cstddef>
 #include <deque>
+#include <iterator>
 #include <optional>
 #include <utility>
 
 namespace datapump::satellite {
 
-// Short, local comparison of a narrow peak with two competing trajectories.
+// Local comparison against orbital motion, stationary RF and stationary audio.
 // Supply the *absolute* received RF and the geometric Doppler prediction,
 // before any dial-centering bias. Use one tracker per mode and receiver.
 // Neither a moving peak nor a stable offset establishes spacecraft identity.
@@ -40,7 +41,10 @@ public:
     // short-pass coverage without accepting an isolated early detection.
     std::optional<std::pair<double,double>> onset() const {return onset_;}
 
-    Motion observe(double utc, double rf, double predicted, bool wide_scan=false) {
+    // physical_audio is measured against the actual receiver dial at the
+    // peak time. A virtually dechirped tone cannot serve as this witness.
+    Motion observe(double utc, double rf, double predicted, bool wide_scan=false,
+                   std::optional<double> physical_audio={},std::optional<double> peak_db={}) {
         onset_.reset();
         if (!std::isfinite(utc) || utc<0 || !valid_rf(rf) || !valid_rf(predicted))
             return Motion::provisional;
@@ -52,20 +56,46 @@ public:
         while (!history_.empty() && utc-history_.front().utc>window)
             history_.pop_front();
 
-        const Sample now{utc,rf,predicted};
+        if (wide_scan || (physical_audio&&!std::isfinite(*physical_audio))) physical_audio.reset();
+        if (wide_scan || (peak_db&&!std::isfinite(*peak_db))) peak_db.reset();
+        Sample now{utc,rf,predicted,physical_audio,peak_db};
+        // A local audio spur rides every dial step in reconstructed RF.
+        // Use all independent hits at this audio frequency, including
+        // those between steps that disagree with the moving RF hypothesis.
+        double last_audio=utc,low=now.expected_audio(),high=low;
+        std::size_t audio_votes=1,incumbent_votes=0;
+        double last_incumbent=utc;
+        const bool challenge=peak_db && bias_ && utc-bias_utc_<=window &&
+            std::abs(now.residual()-*bias_)>tolerance;
         Support fixed(now), moving(now);
         // At most one vote per epoch, independent of the number of FFT
         // peaks, duplicates, or repeated events for a single tone.
         for (auto it=history_.rbegin();it!=history_.rend();++it) {
+            if (physical_audio && it->audio && last_audio-it->utc>=.9 &&
+                std::abs(*it->audio-*physical_audio)<=tolerance) {
+                ++audio_votes;
+                last_audio=it->utc;
+                low=std::min(low,it->expected_audio());
+                high=std::max(high,it->expected_audio());
+            }
             if (std::abs(it->rf-rf)<=tolerance) fixed.add(*it);
+            if (!it->candidate) continue;
             if (std::abs(it->residual()-now.residual())<=tolerance) moving.add(*it);
+            if (challenge && last_incumbent-it->utc>=.9 && std::abs(it->residual()-*bias_)<=tolerance) {
+                ++incumbent_votes;
+                last_incumbent=it->utc;
+            }
         }
         Motion result=Motion::provisional;
-        if (fixed.count>=3 && (fixed.expected_span>=excursion ||
-                              (wide_scan && fixed.seconds>=15))) {
+        const bool stationary_audio=audio_votes>=3 && high-low>=excursion;
+        if (stationary_audio || (fixed.count>=3 && (fixed.expected_span>=excursion ||
+                              (wide_scan && fixed.seconds>=15)))) {
             // Suppress ambiguous crossings of an already persistent carrier.
             result=Motion::stationary;
-        } else if (moving.count>=3 && moving.expected_span>=excursion &&
+            now.stationary=true;
+            if (peak_db) now.candidate=false;
+        } else if (prefer_peak(now) && moving.count>=3 && moving.count>=incumbent_votes &&
+                   moving.expected_span>=excursion &&
                    moving.rf_span>=excursion && moving.interior()) {
             result=Motion::moving;
             if(!wide_scan && utc-last_moving_>window && std::abs(now.residual())<=500.)
@@ -81,6 +111,27 @@ public:
         return result;
     }
 
+    // Only for the last arc of previously screened sparse measurements.
+    // The final sample may sit near one edge of a coherent cluster. Test
+    // the whole arc against its median, with no point selection or new
+    // timestamp. Never override a prior lock or a disputed solution.
+    void recheck_saved_arc() {
+        if (scanning_ || bias_ || history_.size()<4) return;
+        const auto& last=history_.back();
+        if (disputed(last.utc)) return;
+        Support arc(last);
+        for (auto it=std::next(history_.rbegin());it!=history_.rend();++it)
+            arc.add(*it);
+        if (arc.count!=history_.size() || arc.rf_span<excursion ||
+            arc.expected_span<excursion || !arc.interior()) return;
+        const double center=arc.median();
+        for (const auto& s:history_) {
+            if (s.peak_db || s.audio || s.stationary || std::abs(s.residual())>500. ||
+                std::abs(s.residual()-center)>tolerance) return;
+        }
+        learn(last.utc,center);
+    }
+
 private:
     // Screening tolerances in Hz, against 7.8125 Hz FFT bins. Require motion
     // beyond both sides of the matching window before choosing a trajectory.
@@ -88,8 +139,25 @@ private:
     static constexpr std::size_t max_samples=192;
     struct Sample {
         double utc,rf,predicted;
+        std::optional<double> audio,peak_db;
+        bool candidate=true,stationary=false;
+        double expected_audio() const { return audio.value_or(0.)-residual(); }
         double residual() const { return rf-predicted; }
     };
+    // Strong keyed signals produce many weaker, short-lived spectral peaks.
+    // Compare peaks within a UTC second. Keep contenders within 3 dB of
+    // the strongest so that two comparable moving lines can still dispute
+    // the lock. Preserve every hit for the competing RF/AF tests.
+    // Sparse restored measurements already passed the live selection.
+    bool prefer_peak(Sample& now) {
+        if (!now.peak_db) return true;
+        for(auto it=history_.rbegin();it!=history_.rend()&&it->utc>=std::floor(now.utc);++it) {
+            if(!it->candidate||!it->peak_db) continue;
+            if(*it->peak_db>*now.peak_db+3.) now.candidate=false;
+            if(*now.peak_db>*it->peak_db+3.) it->candidate=false;
+        }
+        return now.candidate;
+    }
     struct Support {
         Sample current,earliest;
         std::array<double,max_samples+1> residuals;

@@ -1,5 +1,6 @@
 #include "datapump/satellite/beacon_history.hpp"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -36,6 +37,40 @@ void competing_lines() {
           "older pass supplied motion evidence");
     check(track.observe(start,uhf+300,uhf)==Motion::provisional && !track.bias(start+500),
           "clock rewind retained state");
+}
+
+void stationary_audio() {
+    BeaconTrack spur,real,unresolved;
+    std::array<BeaconTrack,8> crossing;
+    for(int i=0;i<24;++i) {
+        const double t=start+i;
+        const double predicted=uhf-i*25.;
+        const double dial=uhf-25.*(i/3*3+1)-1550.;
+        // Every third peak from this local tone fits the *same* moving RF
+        // trajectory. Intervening epochs resolve it in physical audio.
+        const double af=1720.+i%3;
+        const auto m=spur.observe(t,dial+af,predicted,false,af);
+        check(m!=Motion::moving&&(i<2||m==Motion::stationary),"audio spur followed the stepped dial");
+        const double rf=predicted+290+i%2;
+        real.observe(t,rf,predicted,false,rf-dial);
+        // One of the three physical AF levels coincides with a steady
+        // spur. Sparse marks elsewhere still support the moving carrier.
+        for(std::size_t j=0;j<crossing.size();++j) {
+            const double db=std::array{11.,16.,25.,40.}[j/2];
+            auto local=[&]{crossing[j].observe(t,dial+1840.,predicted,false,1840.,db);};
+            if(j%2)local();
+            if(i%4)crossing[j].observe(t,rf,predicted,false,rf-dial,16.);
+            if(!(j%2))local();
+        }
+        // A perfectly tracked transmission can also have constant audio.
+        // Without relative motion the rival supplies no contrary evidence.
+        unresolved.observe(t,rf,predicted,false,1550.+i%2);
+    }
+    check(!spur.bias(start+24)&&!spur.onset(),"fixed audio trained receiver");
+    for(const auto& track:crossing)
+        check(std::abs(track.bias(start+24).value_or(0)-290)<=1,"audio interference displaced carrier");
+    for(auto* track:{&real,&unresolved})
+        check(std::abs(track->bias(start+24).value_or(0)-290)<=1,"valid carrier vetoed by audio screen");
 }
 
 void insufficient_evidence() {
@@ -139,7 +174,48 @@ void restart() {
     check(!restore(tag,start).bias(start),"legacy observations restored calibration");
 }
 
+void sparse_arc() {
+    for(double sign:{1.,-1.}) {
+        BeaconTrack track;
+        constexpr std::array errors={1.,-7.,-1.,6.};
+        for(int i=0;i<4;++i) {
+            const double f=uhf-i*42;
+            track.observe(start+4*i,f+sign*(290+errors[i]),f);
+            check(!track.bias(start+4*i),"insufficient endpoint agreement");
+            track.recheck_saved_arc();
+            if(i<3)check(!track.bias(start+4*i),"short saved arc restored");
+        }
+        check(track.bias(start+12)==sign*290&&!track.bias(start+12+86400),"median center or expiry");
+    }
+    BeaconTrack fixed,competing,wide,split;
+    for(int i=0;i<4;++i) {
+        const double f=uhf-i*40,t=start+4*i;
+        const double step=uhf-(i<2?0:40);
+        fixed.observe(t,step,step);
+        competing.observe(t,f+(i%2?50:-50),f);
+        wide.observe(t,f+290,f,true);
+        split.observe(t+(i>=2?120:0),f+290,f);
+    }
+    for(auto* t:{&fixed,&competing,&wide,&split}) {
+        t->recheck_saved_arc();
+        check(!t->bias(start+150),"inadmissible arc learned during restart");
+    }
+}
 void competing_offsets() {
+    BeaconTrack ranked;
+    for (int i=0;i<10;++i) {
+        const double f=vhf-i*30;
+        ranked.observe(start+i,f-160,f,false,{},18.);
+        ranked.observe(start+i,f+220,f,false,{},16.);
+    }
+    check(!ranked.bias(start+10)&&ranked.disputed(start+10),"comparable moving lines need arbitration");
+    ranked.reset();
+    for (int i=0;i<12;++i) {
+        const double f=vhf-i*30;
+        ranked.observe(start+i,f-160,f,false,{},16.);
+        ranked.observe(start+i,f+220,f,false,{},11.);
+    }
+    check(ranked.bias(start+12)==-160,"weaker sidelobe displaced the persistent carrier");
     BeaconTrack track;
     for (int i=0;i<10;++i) {
         const double f=vhf-i*30;
@@ -163,8 +239,10 @@ void competing_offsets() {
 
 int main() try {
     competing_lines();
+    stationary_audio();
     insufficient_evidence();
     stale_prediction();
+    sparse_arc();
     competing_offsets();
     restart();
     std::cout<<"Satellite beacon motion checks passed\n";

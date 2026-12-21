@@ -34,6 +34,9 @@ public:
     virtual void close() noexcept = 0;
     virtual bool write(std::span<const std::uint8_t>, Deadline) = 0;
     virtual bool read(std::uint8_t&, Deadline) = 0;
+    // True only after a confirmed transport loss. An ordinary timeout or
+    // malformed CI-V reply must not be treated as a new radio session.
+    virtual bool disconnected() const noexcept { return false; }
 };
 
 // One worker owns a Rig. Calls are synchronous and bounded. The device must
@@ -73,6 +76,9 @@ public:
     // owned CI-V PTT is still removed first. Passive sessions send no commands
     // on release(false). Destruction defaults to best-effort restore.
     std::string release(bool restore = true);
+    // A transport loss discarded a borrowed RX snapshot. The old settings
+    // cannot safely be restored even after a successful reconnection.
+    bool previous_state_lost() const noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

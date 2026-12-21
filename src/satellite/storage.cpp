@@ -94,6 +94,26 @@ std::uint64_t receiver_tag_value(const std::string& token) {
     return value;
 }
 
+// A snapshot may predate the independent receiver record. Infer its
+// binding from tagged peaks when possible, and reject contradictory tags.
+std::uint64_t effective_receiver_tag(const Predictions& p) {
+    auto tag = p.receiver_tag;
+    for (const auto& [id, samples] : p.observations) {
+        (void)id;
+        for (const auto& sample : samples) {
+            if (!sample.receiver_tag) continue;
+            if (tag && tag != sample.receiver_tag)
+                invalid("Conflicting satellite receiver contexts");
+            tag = sample.receiver_tag;
+        }
+    }
+    return tag;
+}
+
+bool has_learned_data(const Predictions& p) {
+    return !p.adjustments.empty() || !p.observations.empty() || !p.relay_observations.empty();
+}
+
 bool direct_beacon(int id, double frequency) {
     const auto modes = catalog();
     return std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
@@ -178,7 +198,7 @@ Predictions parse_snapshot(std::string_view text) {
     const auto ls = lines(text);
     if (ls.size() < 3 || ls.front() != magic) invalid("Unknown satellite snapshot format");
     Predictions p;
-    bool site_seen = false, radius_seen = false, ended = false;
+    bool site_seen = false, radius_seen = false, receiver_seen = false, ended = false;
     std::size_t relay_total = 0;
     for (std::size_t i = 1; i < ls.size(); ++i) {
         if (ended) {
@@ -199,6 +219,12 @@ Predictions parse_snapshot(std::string_view text) {
             validate_site(s);
             p.site = s;
             site_seen = true;
+        } else if (tag == "RECEIVER") {
+            std::string value;
+            if (receiver_seen || !(in >> value) || (in >> extra))
+                invalid("Invalid or duplicate satellite receiver context");
+            p.receiver_tag = receiver_tag_value(value);
+            receiver_seen = true;
         } else if (tag == "RADIUS") {
             // Read the exact decimal spelling. Unsigned stream extraction
             // accepts negative values and can wrap them into a valid radius.
@@ -338,6 +364,9 @@ Predictions parse_snapshot(std::string_view text) {
         (void)a;
         if (!p.elements.contains(id)) invalid("Adjustment has no matching TLE");
     }
+    if (receiver_seen && (!p.site || !has_learned_data(p)))
+        invalid("Satellite receiver context requires learned data and a ground station");
+    p.receiver_tag = effective_receiver_tag(p);
     return p;
 }
 
@@ -359,6 +388,8 @@ std::string serialize(const Predictions& p) {
             << ' ' << p.site->altitude_m << '\n';
     }
     out << "RADIUS " << (p.radius_miles ? std::to_string(p.radius_miles) : "exact") << '\n';
+    if (const auto tag = effective_receiver_tag(p); tag && has_learned_data(p))
+        out << "RECEIVER " << tag << '\n';
     for (const auto& [id, e] : p.elements) {
         if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
         out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
@@ -480,6 +511,19 @@ struct Staging {
     }
 };
 } // namespace
+
+bool Predictions::bind_receiver(std::uint64_t tag) {
+    if (!tag) return false;
+    const auto previous = effective_receiver_tag(*this);
+    const bool invalidated = previous && previous != tag && has_learned_data(*this);
+    if (previous && previous != tag) {
+        adjustments.clear();
+        observations.clear();
+        relay_observations.clear();
+    }
+    receiver_tag = tag;
+    return invalidated;
+}
 
 namespace {
 std::string utf8_path(const std::filesystem::path& path) {

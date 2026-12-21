@@ -1,10 +1,13 @@
 #include "../src/gui/satellite_cw.hpp"
+#include "../src/satellite/dial_history.hpp"
+#include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/places.hpp"
 #include <array>
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -78,6 +81,9 @@ void replay(const std::filesystem::path& file,std::span<const Dial> dials) {
     // changes the demodulated phase and can erase a complete identifier.
     for(const int block:{1600,2000}) {
         Detector live;
+        BeaconTrack carrier;
+        Recovery sparse;
+        std::deque<detail::Dial> history;
         std::vector<float> pcm(input.size()+24000);
         for(std::size_t i=0;i<input.size();++i)pcm[i]=input[i]/32768.f;
         const auto predicted=[&](double t) {
@@ -96,10 +102,21 @@ void replay(const std::filesystem::path& file,std::span<const Dial> dials) {
                 auto end=std::min(i+block,pcm.size());
                 if(index+1<dials.size())end=std::min(end,j+std::size_t(std::ceil((dials[index+1].utc-t)*rate)));
                 const double v=virtual_hz+slope*(t-epoch);
+                history.push_back({t,dials[index].hz,v,slope});
                 for(const auto& e:live.push(std::span(pcm).subspan(j,end-j),8000,t,0,
                                              dials[index].hz-v,-slope,predicted(t)-v)) {
                     if(e.kind==Detection::cw&&(" "+e.text+" ").find(" OK0LSR ")!=std::string::npos)
                         matched=true;
+                    if(e.kind!=Detection::power)continue;
+                    const auto event=detail::associate(history,0,e,t+(end-j)/rate,true);
+                    if(!event)continue;
+                    const double af=event->detection.audio_hz,rf=event->dial_hz+af;
+                    const double geometric=predicted(e.utc);
+                    if(std::abs(rf-geometric)>500.||
+                       carrier.observe(e.utc,rf,geometric,false,af,e.snr_db)!=BeaconTrack::Motion::moving)continue;
+                    if(auto onset=carrier.onset())
+                        sparse.seed(orbit,site,436925000.,onset->first,onset->second);
+                    check(!sparse.prepare(orbit,site,436925000.,e.utc,rf,{},5),"single pass requested orbit fit");
                 }
                 j=end;
             }
@@ -107,6 +124,21 @@ void replay(const std::filesystem::path& file,std::span<const Dial> dials) {
         }
         std::cout<<"CW split at "<<block<<" samples matched "<<matched<<"\n";
         check(matched,"CW ID lost across live dial history");
+        std::vector<BeaconSample> samples;
+        for(const auto& [t,rf]:sparse.samples())samples.push_back({436925000.,t,rf,1});
+        const auto mode=std::ranges::find(catalog(),62391,&Mode::norad);
+        check(mode!=catalog().end(),"LASARsat reference missing");
+        const bool early=dials.front().utc==first.front().utc;
+        const double restart=early?second.front().utc:dials.front().utc+5800.;
+        const auto restored=restore_beacon_track(orbit,site,*mode,5,samples,1,{},restart).bias(restart);
+        if(early)
+            check(restored&&std::abs(*restored-305.)<12.,"first pass lost on restart");
+        else
+            check(samples.size()==3&&!restored,"insufficient sparse arc restored");
+        std::cout<<"CW sparse restart "<<samples.size()<<" samples, "<<restored.value_or(0)<<" Hz\n";
+        const auto bias=carrier.bias(dials.front().utc+28.);
+        std::cout<<"CW learned center "<<bias.value_or(0)<<" Hz\n";
+        check(bias&&std::abs(*bias-305.)<12.,"moving carrier lost across physical audio checks");
     }
 }
 void synthetic() {

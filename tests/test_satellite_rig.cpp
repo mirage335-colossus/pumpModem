@@ -36,6 +36,7 @@ public:
         {3,{0x34}}, {0x83,{0}}, {0x84,{0}},
         {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x91,{3}}};
     bool ignore_audio = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
+    bool lose_on_read=false, lose_on_dial_write=false, lost=false;
     Bytes po_meter{0,0}, alc_meter{0,0x38};
     bool unsupported_po=false, unsupported_alc=false, slow_meters=false;
     std::uint8_t rit = 0;
@@ -48,7 +49,8 @@ public:
                 (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26 || cmd[0] == 0x16));
         });
     }
-    bool open(std::string&) override { opened = true; ++opens; return true; }
+    bool open(std::string&) override { opened = true; lost=false; ++opens; return true; }
+    bool disconnected() const noexcept override { return lost; }
     void close() noexcept override {
         if (opened && on_close) on_close();
         opened = false; input.clear();
@@ -59,6 +61,9 @@ public:
               frame[2] == 0x88 && frame[3] == 0xe0 && frame.back() == 0xfd, "invalid CI-V frame");
         Bytes cmd(frame.begin()+4, frame.end()-1);
         commands.push_back(cmd);
+        if(lose_on_dial_write&&cmd.size()==7&&cmd[0]==0x25) {
+            lose_on_dial_write=false;lost=true;return false;
+        }
         // Echo from the serial interface and an unrelated transceive frame.
         input.insert(input.end(), frame.begin(), frame.end());
         const Bytes broadcast{0xfe,0xfe,0x00,0x88,0x00,0x01,0xfd};
@@ -142,12 +147,62 @@ public:
         return true;
     }
     bool read(std::uint8_t& byte, Deadline) override {
+        if(lose_on_read) {lose_on_read=false;lost=true;return false;}
         if (input.empty()) return false;
         byte = input.front(); input.pop_front(); return true;
     }
 private:
     std::deque<std::uint8_t> input;
 };
+
+void read_only_reconnect() {
+    const RigPlan plan{145950000,0,false,true};
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"initial receive setup failed");
+        f->lose_on_read=true;
+        check(!rig.tune(plan,true).empty()&&!f->opened&&rig.previous_state_lost(),"transport loss ignored");
+        // The radio rebooted while disconnected. Its current settings are
+        // the new baseline and must survive release.
+        f->freq[0]={0,0x20,0x13,0x47,0};
+        f->mode[0]={5,0,2};f->split=0x10;
+        const auto freq=f->freq;const auto mode=f->mode;const auto split=f->split;
+        f->commands.clear();
+        check(rig.tune(plan,true).empty()&&f->opens==2&&rig.previous_state_lost(),"fresh receive session failed");
+        check(rig.release().empty()&&!rig.previous_state_lost()&&f->freq==freq&&f->mode==mode&&f->split==split,
+              "reconnect restored an obsolete snapshot");
+        check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+            return c==Bytes{0x1c,0,1};
+        }),"reconnect keyed transmitter");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"operator-change fixture");
+        f->freq[0]={0,0x20,0x13,0x47,0};
+        f->commands.clear();
+        check(!rig.tune(plan,true).empty()&&!rig.tune(plan,true).empty()&&f->reads_only(),
+              "operator change was adopted as a reconnect");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"timeout fixture");
+        f->timeout=true;
+        check(!rig.tune(plan,true).empty(),"timeout accepted");
+        f->timeout=false;f->freq[0]={0,0x20,0x13,0x47,0};f->commands.clear();
+        check(!rig.tune(plan,true).empty()&&f->reads_only(),
+              "timeout authorized a fresh snapshot");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"write-loss fixture");
+        f->lose_on_dial_write=true;
+        auto next=plan;next.rx_dial_hz+=100;
+        check(!rig.tune(next).empty(),"uncertain write accepted");
+        f->commands.clear();
+        check(!rig.tune(next).empty()&&f->commands.empty()&&!rig.release().empty(),
+              "uncertain write retried or restored");
+    }
+}
 
 void blank_memory_vfo() {
     const RigPlan plan{435612123,145965123,true,false};
@@ -522,7 +577,7 @@ void handoff() {
 int main() {
     try {
         handoff();
-        blank_memory_vfo();data_profile();controlled_power();explicit_keying();
+        blank_memory_vfo();data_profile();controlled_power();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

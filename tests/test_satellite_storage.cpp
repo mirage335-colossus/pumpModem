@@ -366,6 +366,83 @@ void relay_persistence() {
     }
 }
 
+void receiver_binding() {
+    TemporaryDirectory tmp;
+    Predictions p;
+    p.elements = builtin_elements();
+    p.site = Site{40, -78, 123};
+    p.adjustments[44909] = {2, 0, 1700000100};
+    // Untagged old peaks and slope-only relay observations still belong to
+    // the snapshot's receiver once an independent binding is available.
+    p.observations[44909] = {{435605000, 1700000000, 435605100}};
+    const auto key = std::pair{43803, std::int64_t{145865000}};
+    p.relay_observations[key] = {{1700000010, -.5, .1, 123, Detection::ft4, {}, {}}};
+    require(!p.bind_receiver(42) && p.receiver_tag == 42, "Initial receiver binding");
+    require(!p.bind_receiver(42) && !p.bind_receiver(0) && p.receiver_tag == 42 &&
+            !p.adjustments.empty() && !p.observations.empty() && !p.relay_observations.empty(),
+            "Same or unknown receiver discarded evidence");
+    const auto file = save_predictions(tmp.path, p, 1700000100);
+    auto loaded = load_latest(tmp.path);
+    require(loaded.receiver_tag == 42 && !loaded.adjustments.empty() &&
+            !loaded.observations.empty() && !loaded.relay_observations.empty(),
+            "Independent receiver binding did not round trip");
+    require(!loaded.bind_receiver(42) && loaded.bind_receiver(43) && loaded.receiver_tag == 43 &&
+            loaded.adjustments.empty() && loaded.observations.empty() &&
+            loaded.relay_observations.empty() && loaded.site &&
+            loaded.elements.at(44909).line1 == p.elements.at(44909).line1,
+            "Changed receiver retained learned data or lost the parent");
+    require(!loaded.bind_receiver(43), "Repeated binding invalidated empty evidence");
+    const auto empty_file = save_predictions(tmp.path, loaded, 1700000160);
+    std::ifstream empty_in(empty_file);
+    const std::string empty_text{std::istreambuf_iterator<char>(empty_in), {}};
+    require(empty_text.find("RECEIVER ") == empty_text.npos, "Empty evidence saved a receiver tag");
+
+    std::ifstream input(file);
+    const std::string original{std::istreambuf_iterator<char>(input), {}};
+    const auto receiver = original.find("RECEIVER 42\n");
+    require(receiver != original.npos, "Missing receiver record");
+    auto reject = [&](const std::string& data) {
+        std::ofstream out(tmp.path / "2099-01-01-00_00.satpred");
+        out << data;
+        out.close();
+        const auto fallback = load_latest(tmp.path);
+        require(!fallback.warnings.empty(), "Malformed receiver binding accepted");
+    };
+    for (const std::string value : {"0", "-1", "+42", "18446744073709551616", "42 extra",
+                                    "42\nRECEIVER 42", ""}) {
+        auto bad = original;
+        bad.replace(receiver, std::string("RECEIVER 42").size(), "RECEIVER " + value);
+        reject(bad);
+    }
+
+    // Older tagged snapshots have no independent RECEIVER line.
+    p.receiver_tag = 0;
+    p.observations[44909][0].receiver_tag = 91;
+    const auto tagged_file = save_predictions(tmp.path, p, 1700000220);
+    std::ifstream tagged_in(tagged_file);
+    std::string legacy{std::istreambuf_iterator<char>(tagged_in), {}};
+    const auto binding = legacy.find("RECEIVER 91\n");
+    require(binding != legacy.npos, "Tagged evidence did not infer receiver");
+    legacy.erase(binding, std::string("RECEIVER 91\n").size());
+    {
+        std::ofstream out(tmp.path / "2099-01-01-00_00.satpred");
+        out << legacy;
+    }
+    loaded = load_latest(tmp.path);
+    require(loaded.receiver_tag == 91 && loaded.bind_receiver(92) && loaded.adjustments.empty() &&
+            loaded.relay_observations.empty() && loaded.observations.empty(),
+            "Legacy tagged snapshot lost receiver binding");
+    auto mixed = p;
+    mixed.receiver_tag = 92;
+    require_error([&] { save_predictions(tmp.path, mixed, 1700000220); }, "Mixed receiver tags saved");
+    auto bad = legacy;
+    bad.insert(bad.find("RADIUS "), "RECEIVER 92\n");
+    reject(bad);
+    mixed.receiver_tag = 0;
+    mixed.observations[44909].push_back({435605000, 1700000005, 435605101, 92});
+    require_error([&] { save_predictions(tmp.path, mixed, 1700000220); }, "Conflicting peak tags saved");
+}
+
 void tagged_observations() {
     TemporaryDirectory tmp;
     Predictions p;
@@ -433,7 +510,7 @@ void tagged_observations() {
 } // namespace
 
 int main() {
-    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); tagged_observations(); }
+    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); tagged_observations(); receiver_binding(); }
     catch (const std::exception& e) {
         std::cerr << "Satellite storage test failed: " << e.what() << '\n';
         return 1;

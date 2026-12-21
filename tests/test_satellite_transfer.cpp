@@ -3,6 +3,7 @@
 #include "datapump/satellite/traffic.hpp"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace datapump;
 using namespace datapump::satellite;
@@ -305,6 +306,67 @@ void physical_scenarios() {
         }
     }
 }
+void severe_residuals() {
+    // Reuse a real planned transfer and vary only its physical frequency
+    // trajectory. The receiver search and the planned budget remain fixed.
+    constexpr Site site{30.5129,-97.8187,0};
+    const auto el=builtin_elements().at(44909);
+    const Orbit orbit(el.line1,el.line2);
+    constexpr double now=1797778980.-1200;
+    constexpr Site peer{27.5129,-97.8187,0};
+    const auto passes=predict_common_passes(orbit,site,peer,now,2400);
+    require(!passes.empty(),"missing residual test pass");
+    const auto planned=plan_transfer(orbit,{0,passes.front(),0,{},5},site,peer,{1,6,24},now,1,1);
+    require(bool(planned),"missing residual test transfer");
+    for(double shift:{-15000.,-31.2501,-31.25,0.,31.25,31.2501,15000.}) {
+        for(bool varying:{false,true}) {
+            auto transfer=*planned;
+            transfer.residual_hz=shift;
+            transfer.frequencies=varying?std::vector<matrix::SimulationFrequency>{{0,-5},{10,7}}:
+                                          std::vector<matrix::SimulationFrequency>{};
+            matrix::Simulation sim;
+            apply_transfer(sim,transfer);
+            require(sim.path_gains.size()==transfer.gains.size()&&
+                    sim.block_en0_db==transfer.link.cn0_db_hz+
+                        10*std::log10(transfer.link.plan.profile.data_energy_samples()/
+                                      transfer.link.plan.profile.iq_rate_hz()),
+                    "residual changed the planned budget");
+            if(std::abs(shift)<=31.25) {
+                require(sim.common_doppler_hz==shift&&sim.path_frequencies.size()==transfer.frequencies.size(),
+                        "nominal scalar path changed");
+                for(std::size_t i=0;i<transfer.frequencies.size();++i)
+                    require(sim.path_frequencies[i].hz==transfer.frequencies[i].hz,"nominal knot changed");
+            } else {
+                require(sim.common_doppler_hz==0&&sim.path_frequencies.size()==(varying?2u:1u),
+                        "severe residual was not moved into emitted path");
+                for(std::size_t i=0;i<sim.path_frequencies.size();++i) {
+                    const auto knot=sim.path_frequencies[i];
+                    require(knot.seconds==(varying?transfer.frequencies[i].seconds:0)&&
+                            knot.hz==shift+(varying?transfer.frequencies[i].hz:0),
+                            "severe path lost its constant or varying component");
+                }
+            }
+        }
+    }
+    for(double bad:{std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::quiet_NaN(),1000001.}) {
+        auto transfer=*planned;
+        transfer.residual_hz=bad;
+        matrix::Simulation sim;
+        bool rejected=false;
+        try {apply_transfer(sim,transfer);}
+        catch(const std::invalid_argument&) {rejected=true;}
+        require(rejected,"invalid residual accepted");
+    }
+    auto transfer=*planned;
+    transfer.residual_hz=999999.;
+    transfer.frequencies={{0,2.}};
+    matrix::Simulation sim;
+    bool rejected=false;
+    try {apply_transfer(sim,transfer);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    require(rejected,"out-of-range combined frequency accepted");
+}
 void comparative_passes() {
     // Frozen Cedar Park geometry, default reserve, one word. The first
     // common window changes viability for several unrelated spacecraft.
@@ -367,5 +429,5 @@ void conditional_schedule() {
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
 }
-int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -52,10 +52,26 @@ Site simulated_station(Site nominal,unsigned radius_miles) {
 Selection select_window(std::span<const Candidate> candidates,double utc,bool scan,
                         std::optional<std::size_t> active,double since) {
     if(candidates.empty())return {};
-    // Receive-only targets cannot carry a message. Prefer visible relays
-    // and use visible receive-only targets before below-horizon scan entries.
-    std::vector<Candidate> relays;
+    // Visibility is untrusted during a blind search. Keep one stable
+    // per-plan rotation, including receive-only entries, even with a GEO
+    // relay above the horizon or the target predicted below it.
     const auto modes=catalog();
+    if(scan) {
+        // Increment tile number per visit to this mode, including when the
+        // mode count and the channel count have a common divisor.
+        const auto slot=static_cast<std::uint64_t>(utc/40);
+        const auto index=candidates[slot%candidates.size()].index;
+        if(index>=modes.size())return {};
+        const auto visit=slot/candidates.size();
+        const auto& mode=catalog()[index];
+        if(mode.beacon_only)return {index,40.*visit,true};
+        if(mode.fm_only)return {index,40.*visit,false};
+        const bool split=mode.beacon_hz>0&&mode.norad!=43700;
+        return {index,40.*(split?visit/2:visit),split&&visit%2==0};
+    }
+    // Receive-only targets cannot carry a message. Prefer visible relays
+    // in ordinary listening. Regional fringe entries may still be visible.
+    std::vector<Candidate> relays;
     for(const auto& candidate:candidates)
         if(candidate.index<modes.size()&&!modes[candidate.index].receive_only())
             relays.push_back(candidate);
@@ -66,18 +82,6 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
             receivers.push_back(candidate);
     if(!receivers.empty())candidates=receivers;
     else if(!relays.empty())candidates=relays;
-    if(scan) {
-        // Increment tile number per visit to this mode, including when the
-        // mode count and the channel count have a common divisor.
-        const auto slot=static_cast<std::uint64_t>(utc/40);
-        const auto index=candidates[slot%candidates.size()].index;
-        const auto visit=slot/candidates.size();
-        const auto& mode=catalog()[index];
-        if(mode.beacon_only)return {index,40.*visit,true};
-        if(mode.fm_only)return {index,40.*visit,false};
-        const bool split=mode.beacon_hz>0&&mode.norad!=43700;
-        return {index,40.*(split?visit/2:visit),split&&visit%2==0};
-    }
     if(active&&utc>=since) {
         const auto current=std::ranges::find(candidates,*active,&Candidate::index);
         // A regional fringe can still see the relay. Give it a shorter
@@ -94,21 +98,29 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
 double listening_anchor(double utc) {
     return listening_dwell_seconds*std::floor(utc/listening_dwell_seconds);
 }
-std::optional<double> ft_receive_center(const Orbit& orbit,Site site,double utc,double rf,
-                                        double error,Adjustment correction) {
-    // The recorded FT4 examples survived uninterrupted dial dwells. Hold the
-    // physical oscillator only. The virtual dial still follows the Doppler.
+static std::optional<double> receive_center(const Orbit& orbit,Site site,double utc,double rf,
+                                            double error,Adjustment correction,double duration) {
+    // Hold only the physical oscillator. The audio continues to follow
+    // Doppler. Keep the same conservative filter guard for both cadences.
     constexpr double guard=200.;
     if(!(rf>0&&error>=0&&error<guard)||!std::isfinite(utc))return {};
-    const double start=15*std::floor(utc/15);
-    const auto center=adjusted_position(orbit,start+7.5,site,correction);
+    const double start=duration*std::floor(utc/duration);
+    const auto center=adjusted_position(orbit,start+.5*duration,site,correction);
     if(!center)return {};
-    for(double t:{start,start+15.}) {
+    for(double t:{start,start+duration}) {
         auto p=adjusted_position(orbit,t,site,correction);
         if(!p||std::abs(center->range_rate_km_s-p->range_rate_km_s)*rf/light+error>guard)
             return {};
     }
     return rf*(1-center->range_rate_km_s/light);
+}
+std::optional<double> ft_receive_center(const Orbit& orbit,Site site,double utc,double rf,
+                                        double error,Adjustment correction) {
+    return receive_center(orbit,site,utc,rf,error,correction,15.);
+}
+std::optional<double> beacon_receive_center(const Orbit& orbit,Site site,double utc,double rf,
+                                            double error,Adjustment correction) {
+    return receive_center(orbit,site,utc,rf,error,correction,beacon_dwell_seconds);
 }
 bool listening_reference(const Mode& m,const Orbit& orbit,Site site,double utc,Adjustment a) {
     if(!direct_carrier(m)||!std::isfinite(utc))return false;
@@ -402,7 +414,7 @@ struct SurveyScene::Impl {
                     -base*(right->range_rate_km_s-left->range_rate_km_s)/(2*h*light),rf);
             }
             if(reference&&reference_hz==m.beacon_hz&&d.kind==Detection::power&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile))) {
-                const auto motion=ref.center.observe(d.utc,rf,reference_hz*q,scan);
+                const auto motion=ref.center.observe(d.utc,rf,reference_hz*q,scan,{},d.snr_db);
                 if(motion==BeaconTrack::Motion::stationary)continue;
                 if(motion==BeaconTrack::Motion::moving) {
                     if(auto start=ref.center.onset())observe_reference(i,start->first,start->second);

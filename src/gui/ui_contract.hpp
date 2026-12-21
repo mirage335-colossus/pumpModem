@@ -146,7 +146,7 @@ enum class Command {
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
-    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
+    satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
     satellite_listen
 };
 enum class Bitmap {
