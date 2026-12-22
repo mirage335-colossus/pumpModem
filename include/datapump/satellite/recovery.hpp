@@ -35,7 +35,7 @@ std::optional<Position> adjusted_position(const Orbit&, double utc, Site,
 // center minus 1500 Hz (300–2700 Hz USB audio). Windows include the beacon and the relay passband.
 double scan_center_hz(const Mode&, double utc);
 // Separate sweep of a known beacon and its Doppler envelope, with a 500 Hz
-// guard. Returns zero when no beacon is specified.
+// guard and known displacement range. Returns zero when no beacon is specified.
 double scan_beacon_hz(const Mode&, double utc);
 // Follow visits both reported carriers in separate 30-second windows.
 // The nearest nominal carrier assigns a delayed hit to its own window.

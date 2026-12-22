@@ -67,6 +67,10 @@ int main() {
         } else if (m.uplink_hz <= 0 || m.bandwidth_hz <= 0) return 2;
         const auto [width, beacon] = widths_and_beacons.at(m.name);
         if (m.bandwidth_hz != width || m.beacon_hz != beacon) return 8;
+        const double auxiliary=m.norad==43803?145840000.:m.norad==44881?145890000.:0.;
+        if (m.auxiliary_beacon_hz!=auxiliary||m.selected_beacon_hz()!=(beacon>0?beacon:auxiliary))return 13;
+        if (direct_carrier(m)!=(m.norad==44909||m.norad==7530||m.norad==24278||m.norad==62391))
+            return 14;
         if (centers.contains(m.norad)) {
             const auto [up, down] = centers.at(m.norad);
             if (m.uplink_hz != up || m.downlink_hz != down || m.inverting != (m.norad != 43700)) return 3;

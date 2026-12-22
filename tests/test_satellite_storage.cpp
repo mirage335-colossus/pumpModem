@@ -126,6 +126,23 @@ void radii() {
     auto p = load_latest(tmp.path);
     require(p.radius_miles == 5, "Default station radius");
     p.site = Site{40, -78, 123.5};
+    // A displaced beacon at the lower sweep edge must survive both the
+    // sparse recovery store and a round trip through a local snapshot.
+    const auto& el=p.elements.at(44909);
+    const Orbit orbit(el.line1,el.line2);
+    Recovery recovery;
+    recovery.seed(orbit,*p.site,435605000.,1700000000.,435589000.);
+    recovery.seed(orbit,*p.site,435605000.,1700000020.,435588000.);
+    require(recovery.samples().size()==1&&recovery.samples().front().second==435589000.,
+            "raw sample bounds differ from RS-44 scan");
+    p.observations[44909]={{435605000,1700000000,435589000}};
+    save_predictions(tmp.path,p,1699999920);
+    require(load_latest(tmp.path).observations.at(44909).front().received_rf_hz==435589000.,
+            "displaced RS-44 observation lost on restart");
+    for(double rf:{435588000.,435620000.}) {
+        p.observations[44909].front().received_rf_hz=rf;
+        require_error([&]{save_predictions(tmp.path,p,1699999921);},"outlying RS-44 observation saved");
+    }
     p.observations[44909] = {{435605000, 1700000000, 435605100}};
     for (unsigned radius : {0u, 5u, 10u, 25u, 50u, 100u, 250u, 500u}) {
         p.radius_miles = radius;
@@ -454,8 +471,13 @@ void tagged_observations() {
     const auto key = std::pair{43803, std::int64_t{145865000}};
     p.relay_observations[key] = {{1700000010, -.5, .1, 123, Detection::ft4, Site{40,-78,0}, 145865123.5},
                                  {1700000020, -.4, .1, 456, Detection::ft8, {}, {}}};
+    const auto rs = std::pair{44909, std::int64_t{435640000}};
+    const double field_edge=(435610000.-2642.)*(1.-30e-6);
+    p.relay_observations[rs]={{1700000010, -.5, .1, 123, Detection::ft4, {}, field_edge}};
     const auto file = save_predictions(tmp.path, p, 1700000100);
     const auto loaded = load_latest(tmp.path);
+    require(loaded.relay_observations.at(rs).front().rf_hz==field_edge,
+            "Lower RS-44 edge lost in relay observation storage");
     require(loaded.observations.at(44909)[0].receiver_tag == 0 &&
             loaded.observations.at(44909)[1].receiver_tag == UINT64_MAX &&
             loaded.relay_observations.at(key)[0].rf_hz == 145865123.5 &&

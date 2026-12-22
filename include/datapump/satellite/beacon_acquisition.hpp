@@ -1,0 +1,45 @@
+#pragma once
+
+#include "datapump/satellite/beacon_track.hpp"
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+namespace datapump::satellite {
+
+// Account for the possible *union* of Doppler and frequency errors in
+// blind search. The tracker still receives the original, absolute RF.
+inline bool beacon_candidate(int norad,double reference,double rf,double q,bool scan) {
+    if(!(reference>0&&std::isfinite(reference)&&std::isfinite(rf)&&std::isfinite(q)))return false;
+    const double delta=rf-reference*(scan?1.:q);
+    if(!scan)return beacon_bias_in_window(norad,reference,delta,beacon_search_radius_hz);
+    const double reach=reference*30e-6;
+    // The two RS-44 windows overlap after dilation by ±13 kHz. Testing
+    // only the nearest geometric offset would leave a false 900 Hz hole.
+    return delta>=beacon_search_low_hz(norad,reference)-reach&&delta<=reach+beacon_search_radius_hz;
+}
+
+// Keep listening outside the previous lock when the line has disappeared.
+// Three 30 s windows cover the displaced RS-44 cluster and one revisits
+// nominal. Stay on an active coherent arc. The search gate stays open for
+// competing evidence, even when a narrow center is available.
+inline double beacon_tuning_bias(const BeaconTrack& track,int norad,double reference,double utc) {
+    const auto arc=track.bias(utc);
+    if(track.recent(utc))return *arc;
+    const auto preferred=track.stable_bias(utc).value_or(arc.value_or(0.));
+    if(!rs44_beacon(norad,reference)||!std::isfinite(utc))return preferred;
+    const bool other=std::fmod(std::floor(utc/30.),4.)==3.;
+    if(arc&&!other)return preferred;
+    const bool field=arc?std::abs(*arc)<=500.:!other;
+    return field?-2250.:0.;
+}
+
+// Only RS-44 has a local comparison between a direct beacon and the
+// independently recorded transponder return. Transfer a repeatable
+// displaced estimate to RX only, never to an uplink or the orbit model.
+inline std::optional<double> relay_receive_bias(const BeaconTrack& track,int norad,double reference,double utc) {
+    if(!rs44_beacon(norad,reference))return {};
+    const auto stable=track.stable_bias(utc);
+    return stable&&*stable<=-1400.&&*stable>=-3100.?stable:std::nullopt;
+}
+}

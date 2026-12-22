@@ -3,6 +3,7 @@
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/simulation.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -253,6 +254,13 @@ void test() {
     require(!unsupported.transfer&&!unsupported.sensitivity_deficit_db&&
             unsupported.failure==SatellitePassAssessment::off_band,
             "off-band carrier was mislabeled sensitivity");
+    outside.offset=catalog()[0].bandwidth_hz*.5-100.;
+    SatelliteSettings trimmed_edge{40,3,13};
+    trimmed_edge.trims.set(catalog()[0],{{},125.});
+    require(assess_transfer(orbit,outside,cedar,nearby,trimmed_edge,now,1,1).failure==
+            SatellitePassAssessment::off_band&&
+            !plan_transfer(orbit,outside,cedar,nearby,trimmed_edge,now,1,1),
+            "a physical TX correction moved a scheduled carrier outside the relay");
     const auto expired=assess_transfer(orbit,rs,cedar,nearby,{40,0,13},rs.window.end_utc,1,1);
     require(!expired.transfer&&!expired.sensitivity_deficit_db&&
             expired.failure==SatellitePassAssessment::no_path,
@@ -795,7 +803,7 @@ void interval_power() {
     // An incorrect trim can fail reception without changing the TX plan.
     station.orbit_scenario=OrbitScenario::exact;
     const auto aligned=trial(peak,station,SatelliteSchedule::simulated);
-    station.rs44_rx_trim_hz=0;
+    station.trims.set(mode,{0.,0.});
     const auto nominal=trial(peak,station,SatelliteSchedule::simulated);
     matrix::Simulation missed;
     apply_transfer(missed,nominal);
@@ -804,6 +812,15 @@ void interval_power() {
             aligned.link.inputs.carrier_hz==nominal.link.inputs.carrier_hz&&
             !missed.path_frequencies.empty()&&std::abs(missed.path_frequencies.front().hz+2600)<.1,
             "changing RX trim moved the physical relay or its TX frequency");
+    station.trims.set(mode,{{-2350.},250.});
+    const auto independent=trial(peak,station,SatelliteSchedule::simulated);
+    // Inverting: a positive TX correction lowers the physical return.
+    // The +250 Hz RX correction relative to the field estimate lowers
+    // the residual by a further 250 Hz.
+    require(std::abs(independent.residual_hz+500)<.1&&
+            independent.link.inputs.carrier_hz==aligned.link.inputs.carrier_hz&&
+            independent.opening==aligned.opening,
+            "independent TX/RX corrections had the wrong physical sign or changed channel identity");
 }
 void physical_scenarios() {
     constexpr double midnight=1797724800.;
@@ -1112,6 +1129,50 @@ void conditional_schedule() {
     catch(const std::invalid_argument&) {rejected=true;}
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
+void ao7_illumination() {
+    // This fixture deliberately uses the propagated geometry as a geometric
+    // test, not a claim about AO-7's present operating mode or orbit accuracy.
+    const auto elements=builtin_elements().at(7530);
+    const Orbit orbit(elements.line1,elements.line2);
+    constexpr double dark=1811172820.,sun=1811172650.,later=1811173100.;
+    const auto p=orbit.at(dark,{});
+    const auto s=orbit.at(sun,{});
+    require(p&&s&&sunlight_fraction(*p,dark)==0&&sunlight_fraction(*s,sun)>0,
+            "AO-7 fixture must include full shadow and sunlight");
+    const Site station{p->latitude_deg,p->longitude_deg,0};
+    const SatelliteSettings settings{4,24,0};
+    for(std::size_t mode:{3u,4u}) {
+        const SatelliteOpportunity dark_pass{mode,{dark-5,dark+5,dark,90},0,{}};
+        require(!plan_transfer(orbit,dark_pass,station,station,settings,dark-5,1,1,{},
+                               SatelliteSchedule::conditional),
+                "conditional AO-7 scheduled in full shadow");
+        // The common-window peak is dark but usable sunlight exists on
+        // both sides. A complete train must fit one illuminated fragment.
+        const SatelliteOpportunity partial{mode,{sun,later,dark,90},0,{}};
+        const auto fit=plan_transfer(orbit,partial,station,station,settings,sun,1,1,{},
+                                     SatelliteSchedule::conditional);
+        require(fit.has_value(),"AO-7 lost an illuminated part of a mixed pass");
+        for(double t:{fit->start_utc,fit->latest_end_utc}) {
+            const auto sample=orbit.at(t,{});
+            require(sample&&sunlight_fraction(*sample,t)>0,
+                    "AO-7 train crossed full shadow");
+        }
+        require(live_path_fits(orbit,*fit,{},station,station,0,settings,fit->start_utc),
+                "illuminated AO-7 launch rejected");
+        auto extended=*fit;
+        extended.latest_end_utc=dark;
+        if(extended.start_utc<dark&&extended.latest_end_utc>=extended.start_utc)
+            require(!live_path_fits(orbit,extended,{},station,station,0,settings,extended.start_utc),
+                    "AO-7 launch revalidation ignored shadow");
+        else {
+            extended=*fit;
+            extended.start_utc=dark;
+            extended.latest_end_utc=dark+1;
+            require(!live_path_fits(orbit,extended,{},station,station,0,settings,dark),
+                    "AO-7 launch revalidation accepted shadow");
+        }
+    }
+}
 void geo_transfer() {
     const auto elements=builtin_elements().at(43700);
     const Orbit orbit(elements.line1,elements.line2);
@@ -1215,5 +1276,5 @@ void geo_transfer() {
             "unverified QO-100 reference was treated as stable");
 }
 }
-int main() try {test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

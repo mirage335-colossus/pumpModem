@@ -766,6 +766,11 @@ an LNB automatically. The preview never qualifies a live transmission.
   a LEILA warning. Auto centers Matrix at 2400.100 MHz up and 10489.600 MHz
   down in the 2.7 kHz digital segment. Check actual occupied bandwidth,
   local authorization and the current plan, especially with a custom offset.
+  For a fitted Matrix profile the panel estimates the DATA span from
+  the outer tone positions, hopping, a spectral allowance and TX trim.
+  It checks the 500 Hz digital and 2700 Hz digital or mixed segments.
+  An edge warning calls for another channel or a narrower allocation.
+  Verify the actual emission and any converter offsets independently.
 
 See [QO-100 assumptions and checks](../_ref/satellite/Astra-6.3/qo100-matrix.md)
 for the measurements behind the model and the limits of this example.
@@ -1308,12 +1313,30 @@ digital-segment candidate for QO-100. An explicit offset is measured in Hz
 from the spacecraft's uplink center. Check the complete occupied bandwidth
 against the current allocation and band plan.
 
-For RS-44, **RS-44 RX Hz** under the station coordinates applies a
-receive correction in the spacecraft frame before Doppler. Choose
-**Apply station** after editing. Auto or blank uses the Cedar Park
-estimate of −2600 Hz. Enter **0** for catalog tuning, or a measured
-offset in Hz. This leaves the uplink, shared Matrix carrier and orbit
-untouched. The estimate includes station-dependent errors.
+Use **Trim for** to edit the LEO mode named in that control, even when
+the tracking target is **Auto**. Enter **RX Hz** and **TX Hz** under
+the coordinates and choose **Apply station** before changing rows.
+The settings stay with that mode in this panel for the session. AO-7 A
+and B have separate entries. GEO uses its converter and reference controls.
+
+* **RX Hz** moves the physical receive window before Doppler. **Auto** or
+  blank starts at −2600 Hz for RS-44 and zero for other relays. With a
+  matching USB receiver and a five-mile site, two compatible passes can
+  refine the RS-44 receive setting. An explicit value takes priority.
+  Enter **0** for nominal Matrix tuning. Listen only shifts its measured
+  relay window by the change from the starting estimate. Direct CW searches
+  use a separate reference. On a beacon-only row, RX Hz trims that beacon.
+* **TX Hz** adds to the physical uplink before Doppler. Leave it at zero
+  unless an independently measured return supports a change. Positive
+  raises TX and lowers the return on an inverting relay. The scheduler
+  checks both the selected and corrected uplink against the relay passband.
+  Overlap checks include the correction. Receive-only targets have no TX trim.
+  For AO-73 a measured positive adjustment can follow the cold uplink
+  up to 15 kHz higher. The software never assumes that full shift is present.
+
+These settings leave the agreed Matrix channel, waveform and orbital
+elements unchanged. Received messages cannot set the transmit correction.
+See [calibration evidence and limits](../_ref/satellite/Astra-6.3/frequency-acquisition.md).
 
 RS-44 **Listen only** uses a separate center at 435.612040 MHz, or
 435.610490 MHz USB before Doppler. The two [recorded return reports](../_ref/satellite/Astra-6.3/rs44-morning-pass.md)
@@ -1351,6 +1374,23 @@ the reported 145.910 and 145.890 MHz TO-108 carriers in alternating 30-second
 windows. Search bands covers the Doppler ranges of both. These are activity
 checks only. Neither TO-108 carrier is used to adjust the orbit.
 
+Pin **JO-97** and select **Follow beacon** to check its historical
+145.840 MHz BPSK channel. Auto spends its time on the relay instead.
+The receiver can show telemetry activity without decoding BPSK packets.
+**Search bands** covers SO-50's reported alternate 436.800 MHz channel
+as well as 436.795 MHz. Use **RX Hz** for that mode to follow a displaced signal.
+RF checks in live and simulated reception include the selected receive
+window and the measured low edge of RS-44. A hit in either window can
+still belong to another station or satellite.
+
+Auto following skips AO-7 in predicted full shadow. Pinning a mode for
+reception or using **Search bands** remains useful with obsolete elements.
+Live Matrix scheduling checks sunlight during the train and launch
+allowance, tries illuminated portions of a mixed pass, and checks again
+before transmission. Sunlight alone cannot tell which mode is running.
+On TO-108, verify that relay operation lasts long enough for a full train.
+Simulated interruptions have an illustrative phase independent of live use.
+
 During live surveys Matrix message decoding pauses. The waterfall shows
 roughly 305–2,750 Hz of the detector's audio spectrum. Each 128 ms row shows
 power relative to the median bin in that row, with newest at the top.
@@ -1385,6 +1425,10 @@ is rejected without replacing the existing set. The tab warns when elements are 
 than seven days old or in the future. A fresh TLE is generally preferable to
 an extrapolation of an old one.
 
+New elements update positions and Doppler. They carry no payload status.
+Check the [mode-specific operating guidance](../_ref/satellite/Astra-6.3/operating-requirements.md)
+and the operator's latest notices. The application never fetches them.
+
 **Save predictions** creates a timestamped `YYYY-MM-DD-HH_MM.satpred` snapshot
 in the directory displayed in the editor. The timestamp is UTC. On first use
 in a session, Data Pump loads the newest valid snapshot and falls back to the compiled
@@ -1415,13 +1459,20 @@ the source but cannot calibrate either oscillator by itself. Repeated
 consistent moving peaks can recenter just that beacon's receive window for
 up to a day. **RX center** shows the offset in Hz. A later moving arc
 after a gap of at least 30 minutes checks the previous center before updating
-it. An error over 24 Hz drops the center and blocks reuse for 90 seconds.
+it. A conflict over 24 Hz drops the center and blocks reuse for 90 seconds.
+The displaced RS-44 beacon allows up to 64 Hz **between** passes because
+two Cedar Park visits differed by 37–52 Hz. Same-pass checks stay at 24 Hz.
 A single beacon cannot isolate the radio oscillator from timing, orbit or
 spacecraft errors. The offset is never
 subtracted from the observations used for fitting. For RS-44's 435.605 MHz
-CW reference, controlled following starts with the RS-44 receive cue.
-A measured center replaces that cue. Reacquisition and fitting consider
-distinct nominal and −2600 Hz neighborhoods for this beacon only. Other
+CW reference, controlled following searches −3100 through −1400 Hz and
+the nominal ±500 Hz window. Cold acquisition spends three 30-second
+windows near −2250 Hz and one near nominal per two-minute UTC cycle.
+An active arc takes priority. After 90 seconds without supporting peaks,
+the alternate window gets another turn. The multi-pass ± value describes
+observed scatter with a screening allowance, without a confidence guarantee.
+The simulation's **Reference** control keeps nominal acquisition against
+nominal hardware. The other hardware scenarios exercise displaced signals. Other
 beacons retain their original limits. Stale elements
 can also cause this filter to miss real carriers. Search bands admits a
 broader falling track for collection. The orbit fit still needs at least three training passes

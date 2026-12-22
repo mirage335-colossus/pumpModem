@@ -59,16 +59,49 @@ radio and stays in effect until you choose **Start tracking**. The
 **Voice.** Use **Voice · FM / SSB**, **FM voice** or **SSB voice** with the radio's
 speaker, microphone and physical PTT. FM sets the 67 Hz uplink access tone
 for SO-50 and the ISS cross-band repeater. SO-50 may need separate timer
-activation. Data Pump does not send an access burst. Linear transponders
+activation. Data Pump does not send an access burst. The published timer
+procedure uses 74.4 Hz for two seconds to arm a ten-minute window. If
+the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
+Linear transponders
 use USB down and LSB up when inverting, USB up otherwise. **Offset (Hz)** moves the linear channel in the satellite frame. For FM it trims RX
 only. Detected microphone PTT holds tuning until you release it, so use short
 overs when Doppler is changing rapidly.
+
+**Satellite calibration.** In **Setup**, use **Trim for** to select a
+mode, edit **RX trim Hz** and **TX trim Hz**, then **Apply** before
+switching rows. This edits the named mode even in Auto tracking. These
+session settings are local to Legacy. They cover SSB voice, Morse, PSK31,
+FT and other linear-passband data. The two AO-7 modes are independent.
+The FM rows allow RX adjustment and retain their fixed voice uplinks.
+For AO-73, the possible cold uplink extends up to 15 kHz above nominal.
+Enter a measured correction only. Legacy does not presume the cold shift.
+An RX correction leaves TX unchanged. For the distinction between
+changing channel and calibrating either dial, see the
+[frequency examples](legacy-frequencies.md) and
+[field comparison](../_ref/satellite/Astra-6.3/frequency-acquisition.md).
 
 **Radiotelegraphy and monitoring.** Choose **Morse / data** for
 700 Hz CW audio or select another modulation. Click a signal in the
 waterfall to move the audio cursor. In data mode the radio uses USB-D on
 receive and the corresponding DATA sideband on transmit. Legacy Monitor
 observes the same capture. **Beacon** listens to catalogued downlinks.
+On TO-108 a blank **Offset** alternates the 145.910 and 145.890 MHz
+carriers every 30 seconds. Enter zero to hold the primary or −20000 to
+hold the second. A tone on either frequency cannot establish sustained
+relay service. On JO-97, select the satellite explicitly for the historical
+145.840 MHz BPSK check. Auto does not depend on that telemetry returning.
+Both JO-97 and AO-73 telemetry are centered at 1550 Hz audio for inspection.
+This does not decode their telemetry packets. See the
+[operating checklist](../_ref/satellite/Astra-6.3/operating-requirements.md)
+for published limits and the distinction between orbital and service data.
+
+With blank Offset and a paired radio, **Beacon** can follow a moving CW
+line and reuse eligible local measurements saved by Matrix. Cold acquisition
+uses the middle of the audio filter, then tracks the measured line at
+700 Hz. On RS-44, consistent displaced measurements on separate passes
+can refine Auto RX for the relay. Numeric Offset or an explicit RX trim
+overrides that automatic relay adjustment. Legacy keeps new observations
+in memory. No RX measurement changes the uplink or keys the radio.
 **FT8 search** and **FT4 search** start at 1500 Hz. Selecting a LEO row in
 **Frequencies** prepares the same target. See the
 [search dials and offset examples](legacy-frequencies.md#satellite-search-presets).
@@ -184,7 +217,7 @@ targets at the relay. If the sweep exceeds the usable audio band or
 a local prediction correction expires during the burst, Setup reports
 stepped radio tuning instead. Fast passes can be harder to decode then.
 
-For JO-97, leave **Setup → JO-97 FT TX trim (Hz)** at zero until an
+For JO-97, select **Trim for → JO-97 U/v** and leave **TX trim Hz** at zero until an
 independent receiver measures your own return with downlink Doppler
 removed. If tone zero arrives 250 Hz high, enter **+250** and click
 **Apply**. This raises the uplink by 250 Hz, moving the inverted return

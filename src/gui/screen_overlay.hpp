@@ -116,11 +116,11 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     Control peer{Kind::choice,Field::satellite_peer};
     peer.scope=ScreenScope::matrix;peer.label="RX destination";peer.hide_label=true;peer.font_size=12;
     peer.help="Choose the reception center for Live and Simulation. Default clears the target and restores local live planning and the nearby simulated peer.";
-    peer.placement={.left=153,.top=86,.width=237,.height=26};peer.instance=4;
+    peer.placement={.left=153,.top=86,.width=133,.height=26};peer.instance=4;
     Control radius{Kind::choice,Field::satellite_rx_radius};
     radius.scope=ScreenScope::matrix;radius.label="Reception radius";radius.hide_label=true;
     radius.help="Wait for the entire reception area to meet the message margin. The violet circle is separate from satellite footprints.";
-    radius.placement={.left=399,.top=86,.width=144,.height=26};radius.instance=16;radius.font_size=12;
+    radius.placement={.left=295,.top=86,.width=116,.height=26};radius.instance=16;radius.font_size=12;
     Control lat{Kind::text,Field::satellite_rx_latitude};
     lat.scope=ScreenScope::matrix;lat.label="RX latitude";lat.hide_label=true;lat.byte_limit=32;
     lat.help="Reception center latitude in degrees north. Use negative values south of the equator.";

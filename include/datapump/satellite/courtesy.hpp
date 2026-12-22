@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/region.hpp"
 
@@ -49,14 +50,14 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
     const auto tx=orbits.find(selected.norad);
     // Input passband translation is not a guaranteed bound. AO-73's
     // operator reports an uplink shift up to 15 kHz when cold.
-    const auto thermal=[](const Mode& m) {return m.norad==39444?15000.:0.;};
     for(std::size_t i=0;i<modes.size();++i) {
         const auto& candidate=modes[i];
         if(!power_sensitive(candidate)) continue;
         // Two legs can differ by up to twice the assumed Earth-fixed speed.
         // Exclude distant bands even when elements or time are unavailable.
-        const double center=candidate.uplink_hz+.5*thermal(candidate);
-        const double half=candidate.bandwidth_hz*.5+1600.+.5*thermal(candidate);
+        const double half_shift=.5*cold_uplink_shift_hz(candidate.norad);
+        const double center=candidate.uplink_hz+half_shift;
+        const double half=candidate.bandwidth_hz*.5+1600.+half_shift;
         const double max_doppler=rf*(2*vmax/c)/(1-vmax/c);
         if(std::abs(rf-center)>half+max_doppler+500.) continue;
         const auto other=orbits.find(candidate.norad);

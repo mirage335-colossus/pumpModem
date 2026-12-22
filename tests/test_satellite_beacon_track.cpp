@@ -1,4 +1,5 @@
 #include "datapump/satellite/beacon_history.hpp"
+#include "datapump/satellite/beacon_acquisition.hpp"
 
 #include <array>
 #include <cmath>
@@ -262,10 +263,14 @@ void rs44_reference() {
     named.reference(44909,f);
     arc(named,start+120,0);
     check(named.bias(start+141)==0,"named reference excluded nominal center");
-    for(double delta:{-2099.,-3101.,-1300.,800.}) {
+    for(double delta:{-1399.,-3101.,-1300.,800.}) {
         named.reset();arc(named,start,delta);
         named.recheck_saved_arc();
         check(!named.bias(start+21)&&!named.onset(),"filled gap between reference windows");
+    }
+    for(double delta:{-3100.,-2600.,-2099.,-2000.,-1900.,-1400.,-500.,0.,500.}) {
+        named.reset();arc(named,start,delta);
+        check(named.bias(start+21)==delta,"field or nominal acquisition rejected");
     }
     named.reset();
     for(int i=0;i<12;++i) {
@@ -299,9 +304,137 @@ void rs44_reference() {
     check(!restore_beacon_track(orbit,site,*mode,5,samples,tag+1,{},pass+21).bias(pass+21),
           "wrong receiver restored named reference");
     check(beacon_bias_in_window(44909,f,-2600,1000)&&
+          beacon_bias_in_window(44909,f,-3600,1000)&&
+          beacon_bias_in_window(44909,f,-1900,1000)&&
           !beacon_bias_in_window(44909,f,-1300,1000)&&
           !beacon_bias_in_window(44909,f+1,-2600,1000)&&
           !beacon_bias_in_window(62391,f,-2600,1000),"recovery bias window escaped named plan");
+}
+
+void independent_passes() {
+    using namespace datapump::satellite;
+    constexpr double f=435605000.;
+    const auto arc=[](BeaconTrack& track,double t,double delta) {
+        for(int i=0;i<12;++i) {
+            const double predicted=f-40*i;
+            track.observe(t+i,predicted+delta,predicted);
+        }
+    };
+    BeaconTrack track(44909,f);
+    arc(track,start,-1902);
+    check(track.bias(start+12)==-1902&&!track.stable_bias(start+12)&&
+          !track.stable_radius_hz(start+12),"one pass narrowed acquisition");
+    arc(track,start+600,-1902);
+    check(!track.stable_bias(start+612),"nearby arc counted as independent pass");
+    // The interval runs from the last hit of the preceding arc.
+    arc(track,start+2420,-1904);
+    check(track.stable_bias(start+2432)==-1903&&
+          track.stable_radius_hz(start+2432).value_or(0)>=12.,
+          "independent compatible passes did not narrow");
+    check(!track.stable_bias(start+90000)&&!track.stable_radius_hz(start+90000),
+          "stale pass retained narrow estimate");
+    arc(track,start+4800,-2200);
+    check(track.disputed(start+4812)&&!track.stable_bias(start+4812),
+          "conflicting pass retained narrow estimate");
+    arc(track,start+5000,-2200);
+    check(track.bias(start+5012)==-2200&&!track.stable_bias(start+5012),
+          "reacquisition inherited disputed passes");
+    arc(track,start+7400,-2202);
+    check(track.stable_bias(start+7412)==-2201,"independent reacquisition failed");
+    track.reference(43803,f);
+    check(!track.stable_bias(start+7412)&&!track.bias(start+7412),
+          "changed spacecraft retained calibration");
+    arc(track,start,-1900);
+    check(!track.bias(start+12),"RS-44 field bias escaped reference scope");
+}
+
+void acquisition_windows() {
+    using namespace datapump::satellite;
+    constexpr double f=435605000.;
+    // Geometric Doppler may have either sign. The gate receives absolute
+    // RF, including the spacecraft and receiver offsets.
+    for(double rate:{-7.,0.,7.}) {
+        const double q=1.-rate/299792.458;
+        for(double offset:{-3100.,-2607.,-2603.,-2000.,-1900.,0.,500.}) {
+            check(beacon_candidate(44909,f,f*q+offset,q,false),
+                  "physical RF gate rejected supported offset");
+        }
+        for(double offset:{-3101.,-1300.,-501.,501.}) {
+            check(!beacon_candidate(44909,f,f*q+offset,q,false),
+                  "physical RF gate admitted gap or outlier");
+        }
+        check(!beacon_candidate(62391,f,f*q-2600,q,false)&&
+              !beacon_candidate(44909,f+1000,(f+1000)*q-2600,q,false),
+              "field window applied to unrelated reference");
+        // Wide scanning includes the union of possible geometric Doppler
+        // and frequency offsets. Its bounds do not depend on a stale q.
+        for(double delta:{-15000.,-14000.,-10000.,0.,10000.,13000.})
+            check(beacon_candidate(44909,f,f+delta,q,true),
+                  "wide scan omitted reachable frequency");
+        check(!beacon_candidate(44909,f,f-17000,q,true)&&
+              !beacon_candidate(44909,f,f+14000,q,true),
+              "wide scan exceeded physical envelope");
+    }
+    constexpr double nan=std::numeric_limits<double>::quiet_NaN();
+    check(!beacon_candidate(44909,f,nan,1,false)&&
+          !beacon_candidate(44909,f,f,nan,true)&&
+          !beacon_candidate(44909,0,f,1,true),"invalid RF gate input");
+}
+
+void acquisition_hypotheses() {
+    using namespace datapump::satellite;
+    constexpr double f=435605000.;
+    // Align to a full cycle. Each hypothesis is revisited without a lock.
+    const double cycle=std::floor(start/120.)*120.;
+    BeaconTrack track(44909,f);
+    for(int i=0;i<4;++i) {
+        const double b=beacon_tuning_bias(track,44909,f,cycle+i*30.+1);
+        check(b==(i==3?0.:-2250.),"cold start did not revisit both windows");
+    }
+    BeaconTrack other(62391,uhf);
+    check(beacon_tuning_bias(other,62391,uhf,cycle+1)==0.&&
+          !relay_receive_bias(other,62391,uhf,cycle+1),
+          "RS-44 acquisition prior applied to unrelated beacon");
+    const auto arc=[&](double utc,double delta) {
+        for(int i=0;i<12;++i) {
+            const double predicted=f-40*i;
+            track.observe(utc+i,predicted+delta,predicted);
+        }
+    };
+    arc(cycle,-2603.);
+    check(beacon_tuning_bias(track,44909,f,cycle+12)==-2603.&&
+          !relay_receive_bias(track,44909,f,cycle+12),
+          "single pass did not track or prematurely transferred to relay");
+    // At a later time a lost line must be searched outside the incumbent
+    // window, even before the local estimate expires.
+    check(beacon_tuning_bias(track,44909,f,cycle+121)==-2603.&&
+          beacon_tuning_bias(track,44909,f,cycle+110)==0.,
+          "lost displaced lock did not revisit nominal window");
+    arc(cycle+2420,-2607.);
+    check(relay_receive_bias(track,44909,f,cycle+2431)==-2605.&&
+          !relay_receive_bias(track,44909,f+1,cycle+2431)&&
+          !relay_receive_bias(track,62391,f,cycle+2431),
+          "qualified relay correction lost scope or precision");
+    check(!relay_receive_bias(track,44909,f,cycle+90000),
+          "expired correction transferred to relay");
+    auto drift=track;
+    for(int i=0;i<12;++i) {
+        const double predicted=f-40*i;
+        drift.observe(cycle+4800+i,predicted-2652,predicted);
+    }
+    check(drift.stable_bias(cycle+4812)==-2607&&drift.stable_radius_hz(cycle+4812)>=45&&
+          beacon_tuning_bias(drift,44909,f,cycle+4812)==-2652,
+          "inter-pass scatter hid a real change in the current CW pitch");
+    arc(cycle+4800,-2000.);
+    check(track.disputed(cycle+4811)&&!relay_receive_bias(track,44909,f,cycle+4811),
+          "conflicting arc retained relay correction");
+    // A stable nominal reference does not establish a displaced relay.
+    track.reset();
+    arc(cycle,20.);
+    arc(cycle+2420,22.);
+    check(track.stable_bias(cycle+2431)==21.&&
+          !relay_receive_bias(track,44909,f,cycle+2431),
+          "nominal beacon incorrectly moved the relay");
 }
 }
 
@@ -313,6 +446,9 @@ int main() try {
     sparse_arc();
     competing_offsets();
     rs44_reference();
+    independent_passes();
+    acquisition_windows();
+    acquisition_hypotheses();
     restart();
     std::cout<<"Satellite beacon motion checks passed\n";
 } catch (const std::exception& e) {

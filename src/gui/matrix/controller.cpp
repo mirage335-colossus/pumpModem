@@ -4817,7 +4817,7 @@ void Controller::edit(Field field,std::string value) {
             if(value.size()>128)return;
             impl_->satellites.filter_places(std::move(value));
             ++impl_->revision;
-        } else if(field==Field::satellite_import||field==Field::satellite_rs44_rx_trim||
+        } else if(field==Field::satellite_import||field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||
                   (field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
             if(value.size()>(field==Field::satellite_import?1024u*1024u:32u))return;
             if(field==Field::satellite_latitude||field==Field::satellite_longitude||field==Field::satellite_altitude)

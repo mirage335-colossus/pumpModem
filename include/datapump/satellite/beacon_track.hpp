@@ -39,6 +39,18 @@ public:
         return bias_;
     }
 
+    // Narrowing requires independent passes. Each pass contributes one
+    // center regardless of the number of FFT peaks in that pass. These are
+    // local receive residuals, and include receiver and orbit errors.
+    std::optional<double> stable_bias(double utc) const {
+        const auto estimate=stable_estimate(utc);
+        return estimate?std::optional{estimate->first}:std::nullopt;
+    }
+    std::optional<double> stable_radius_hz(double utc) const {
+        const auto estimate=stable_estimate(utc);
+        return estimate?std::optional{estimate->second}:std::nullopt;
+    }
+
     // A later arc checks the old center before updating it. This is a
     // frequency innovation in Hz, not an independent orbit measurement.
     std::optional<double> previous_error(double utc) const {
@@ -46,6 +58,7 @@ public:
         return innovation_;
     }
     bool disputed(double utc) const {return utc<ambiguous_until_;}
+    bool recent(double utc) const {return bias(utc)&&utc-bias_utc_<window;}
 
     // First measured peak of the newly confirmed narrow arc. Preserve
     // short-pass coverage without accepting an isolated early detection.
@@ -58,7 +71,7 @@ public:
         onset_.reset();
         if (!std::isfinite(utc) || utc<0 || !valid_rf(rf) || !valid_rf(predicted))
             return Motion::provisional;
-        if (!history_.empty() && utc<history_.back().utc) reset();
+        if ((!history_.empty() && utc<history_.back().utc) || (bias_ && utc<bias_utc_)) reset();
         if (wide_scan != scanning_) {
             history_.clear();
             scanning_=wide_scan;
@@ -126,7 +139,7 @@ public:
     // the whole arc against its median, with no point selection or new
     // timestamp. Never override a prior lock or a disputed solution.
     void recheck_saved_arc() {
-        if (scanning_ || bias_ || history_.size()<4) return;
+        if (scanning_ || history_.size()<4 || (bias_ && history_.back().utc-bias_utc_<=window)) return;
         const auto& last=history_.back();
         if (disputed(last.utc)) return;
         Support arc(last);
@@ -196,6 +209,53 @@ private:
     static bool valid_rf(double hz) {
         return std::isfinite(hz) && hz>=1e6 && hz<=1e11;
     }
+    struct PassCenter {double last,updated; std::deque<double> centers;};
+    static double median(std::deque<double> values) {
+        std::sort(values.begin(),values.end());
+        return .5*(values[(values.size()-1)/2]+values[values.size()/2]);
+    }
+    // Two Cedar Park visits to this specific RS-44 carrier differed by
+    // 37–52 Hz. Allow modest motion *between* passes, never between
+    // simultaneous candidates. No comparable evidence for other beacons.
+    double pass_limit(double center) const {
+        return rs44_beacon(norad_,frequency_hz_)&&center<=-1400.?64.:2*tolerance;
+    }
+    std::optional<std::pair<double,double>> stable_estimate(double utc) const {
+        if(!std::isfinite(utc)||disputed(utc)||!bias(utc))return {};
+        std::deque<double> centers;
+        for(const auto& p:passes_)
+            if(utc>=p.last&&utc-p.last<86400.)centers.push_back(median(p.centers));
+        if(centers.size()<2)return {};
+        const double center=median(centers);
+        std::deque<double> errors;
+        double max_error=0;
+        for(double x:centers) {
+            const double error=std::abs(x-center);
+            errors.push_back(error);
+            max_error=std::max(max_error,error);
+        }
+        // A disputed or drifting set should remain broad. This radius is a
+        // screening allowance, not a calibrated confidence interval.
+        if(max_error>pass_limit(center))return {};
+        return std::pair{center,tolerance+std::max(max_error,1.4826*median(errors))};
+    }
+    void record_pass(double utc,double center) {
+        while(!passes_.empty()&&utc-passes_.front().last>=86400.)passes_.pop_front();
+        if(passes_.empty()||utc-passes_.back().last>=1800.) {
+            if(passes_.size()>=8)passes_.pop_front();
+            passes_.push_back({utc,utc,{center}});
+        } else {
+            auto& pass=passes_.back();
+            pass.last=utc;
+            // Avoid overweighting densely sampled passes. Retain at most
+            // eight observations separated by ten seconds within a pass.
+            if(utc-pass.updated>=10.) {
+                if(pass.centers.size()>=8)pass.centers.pop_front();
+                pass.centers.push_back(center);
+                pass.updated=utc;
+            } else if(pass.centers.size()==1)pass.centers.back()=center;
+        }
+    }
     bool allowed_bias(double hz) const {return beacon_bias_in_window(norad_,frequency_hz_,hz,500.);}
     void learn(double utc, double center) {
         if (!allowed_bias(center)) return;
@@ -204,14 +264,17 @@ private:
             innovation_=center-*bias_;
             checked_utc_=utc;
         }
-        if (bias_ && gap<86400. && std::abs(center-*bias_)>2*tolerance) {
+        const double limit=gap>=1800.?pass_limit(center):2*tolerance;
+        if (bias_ && gap<86400. && std::abs(center-*bias_)>limit) {
             // Simultaneous moving candidates or a later arc incompatible
             // with the old center. Return to the geometric dial first.
             bias_.reset();
+            passes_.clear();
             ambiguous_until_=utc+window;
         } else if (utc>=ambiguous_until_) {
             bias_=center;
             bias_utc_=utc;
+            record_pass(utc,center);
         }
     }
     bool falling_arc(Sample now) const {
@@ -240,6 +303,7 @@ private:
     int norad_=0;
     double frequency_hz_=0;
     std::deque<Sample> history_;
+    std::deque<PassCenter> passes_;
     std::optional<double> bias_,innovation_;
     double checked_utc_=0,last_moving_=-window;
     std::optional<std::pair<double,double>> onset_;

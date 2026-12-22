@@ -2,6 +2,12 @@
 
 **17 December 2026, US Central time · Observations through early 18 December UTC**
 
+**22 December update.** Keep the dates on the historical evidence below.
+JARL subsequently reported unsuccessful FO-29 activation attempts despite
+expected continuous sunlight. See the [later cross-check](operating-requirements.md#dated-evidence-kept-out-of-live-availability-decisions)
+and [operating checklist](operating-requirements.md#frequency-and-service-checklist)
+before interpreting any of these spacecraft as available for a particular pass.
+
 **Six spacecraft have evidence of working amateur linear SSB service in this survey.** They are **RS-44, JO-97, QO-100, AO-7, AO-73 and FO-29**. Five are in low Earth orbit (LEO) and one is geostationary (GEO). There are **seven reported modes** because AO-7 has two mutually exclusive transponders. The first three spacecraft have the clearest evidence of regular availability. The others depend on illumination, mode or commands.
 
 **Also check [TO-108 and Ten-Koh 2](#intermittent-or-unconfirmed-linear-payloads)** when looking for every possible opportunity. TO-108 has a documented intermittent relay but no recent positive report in the sample. Ten-Koh 2 has a published plan without confirmed relay service. [SO-132](#a-working-ssb-input-with-an-fm-output) is a separate case for anyone searching specifically for satellites that accept an SSB uplink.

@@ -1,5 +1,5 @@
 #include "datapump/satellite/recovery.hpp"
-#include "datapump/satellite/frequency_reference.hpp"
+#include "datapump/satellite/downlink.hpp"
 
 #include <algorithm>
 #include <array>
@@ -288,26 +288,30 @@ double scan_center_hz(const Mode& mode, double utc) {
         // possible Doppler interval with the same narrow SSB receiver.
         if(!std::isfinite(utc)||utc<0||!std::isfinite(mode.downlink_hz)||
            mode.downlink_hz<1000000||mode.downlink_hz>100000000000.)return 0;
-        const double margin=mode.downlink_hz*30e-6;
-        const int tiles=static_cast<int>(std::ceil(2*margin/1800));
+        const auto span=blind_downlink(mode);
+        const double width=span.high-span.low;
+        const int tiles=static_cast<int>(std::ceil(width/1800));
         const double slot=std::floor(utc/40);
-        const int index=static_cast<int>(std::fmod(slot,tiles+1));
-        return index==0?mode.downlink_hz:
-            mode.downlink_hz-margin+(index-.5)*2*margin/tiles;
+        const double alternate=alternate_fm_shift_hz(mode);
+        const int count=tiles+(alternate?2:1);
+        const int index=static_cast<int>(std::fmod(slot+std::floor(slot/count),count));
+        if(!index)return mode.downlink_hz;
+        if(alternate&&index==1)return mode.downlink_hz+alternate;
+        return span.low+(index-(alternate?1.5:.5))*width/tiles;
     }
     if (!std::isfinite(utc) || !std::isfinite(mode.downlink_hz) ||
         !std::isfinite(mode.bandwidth_hz) || mode.downlink_hz < 1000000 ||
         mode.downlink_hz > 100000000000.0 || mode.bandwidth_hz <= 0 ||
         mode.bandwidth_hz > 100000000.0) return 0;
     // Expand the passband to cover roughly 9 km/s line-of-sight speeds.
-    const double margin = mode.downlink_hz * 30e-6;
-    const double width = mode.bandwidth_hz + 2 * margin;
-    const double low = mode.downlink_hz - width / 2;
-    const double high = mode.downlink_hz + width / 2;
+    const auto [low,high]=blind_downlink(mode);
     const bool beacon = std::isfinite(mode.beacon_hz) && mode.beacon_hz >= 1000000 &&
                         mode.beacon_hz <= 100000000000.0;
-    const double beacon_low = beacon ? mode.beacon_hz * (1 - 30e-6) : low;
-    const double beacon_high = beacon ? mode.beacon_hz * (1 + 30e-6) : high;
+    // The separate beacon has its own acquisition interval.
+    const bool displaced = rs44_beacon(mode.norad,mode.beacon_hz);
+    const double beacon_low = beacon ? mode.beacon_hz * (1 - 30e-6) +
+        (displaced?beacon_search_low_hz(mode.norad,mode.beacon_hz):0.) : low;
+    const double beacon_high = beacon ? mode.beacon_hz * (1 + 30e-6) + (displaced?500.:0.) : high;
     // Merge overlapping intervals. A beacon outside the transponder can
     // require its own full Doppler sweep, including at acquisition.
     const bool separate = beacon && (beacon_high < low || beacon_low > high);
@@ -334,14 +338,17 @@ double scan_center_hz(const Mode& mode, double utc) {
 }
 
 double follow_beacon_hz(const Mode& mode,double utc) {
+    if(!mode.beacon_hz)return mode.selected_beacon_hz();
     return mode.auxiliary_beacon_hz>0&&std::fmod(std::floor(utc/30.),2.)!=0?
         mode.auxiliary_beacon_hz:mode.beacon_hz;
 }
 double nearest_beacon_hz(const Mode& mode,double rf) {
+    if(!mode.beacon_hz)return mode.selected_beacon_hz();
     return mode.auxiliary_beacon_hz>0&&std::abs(rf-mode.auxiliary_beacon_hz)<std::abs(rf-mode.beacon_hz)?
         mode.auxiliary_beacon_hz:mode.beacon_hz;
 }
 double scan_beacon_hz(const Mode& mode, double utc) {
+    if(!mode.beacon_hz)return 0;
     if(mode.auxiliary_beacon_hz>0&&std::isfinite(utc)) {
         Mode one=mode;
         // The two carriers need independent scan indices. Advancing both
@@ -352,8 +359,9 @@ double scan_beacon_hz(const Mode& mode, double utc) {
     }
     if (!std::isfinite(utc) || !std::isfinite(mode.beacon_hz) ||
         mode.beacon_hz < 1000000 || mode.beacon_hz > 100000000000.0) return 0;
-    const double margin = mode.beacon_hz * 30e-6 + 500;
-    const int tiles = static_cast<int>(std::clamp(std::ceil(2 * margin / 1800), 1.0, 4096.0));
+    const double low=mode.beacon_hz*(1-30e-6)+beacon_search_low_hz(mode.norad,mode.beacon_hz);
+    const double high=mode.beacon_hz*(1+30e-6)+500.;
+    const int tiles = static_cast<int>(std::clamp(std::ceil((high-low) / 1800), 1.0, 4096.0));
     // Include a nominal-frequency visit. Rotate the order at every sweep to
     // avoid permanent alignment with periodic bursts.
     const int count = tiles + 1;
@@ -362,7 +370,7 @@ double scan_beacon_hz(const Mode& mode, double utc) {
     const int index = static_cast<int>(std::fmod(std::fmod(slot, count) +
                                   std::fmod(cycle, count) + 2 * count, count));
     if (index == 0) return mode.beacon_hz;
-    return mode.beacon_hz - margin + (index - 0.5) * 2 * margin / tiles;
+    return low + (index - 0.5) * (high-low) / tiles;
 }
 
 struct Recovery::Impl {
@@ -375,7 +383,7 @@ struct Recovery::Impl {
     bool store(const Orbit& orbit, Site s, double f, double utc, double rf, bool live) {
         if (!finite_site(s) || !std::isfinite(f) || f < 1000000 ||
             !std::isfinite(utc) || !std::isfinite(rf) ||
-            std::abs(rf - f) > f * 30e-6 + 1000) return false;
+            !plausible_beacon_sample(orbit.norad(),f,rf)) return false;
         if (norad != orbit.norad() || epoch != orbit.epoch_utc() ||
             frequency != f || site.latitude_deg != s.latitude_deg ||
             site.longitude_deg != s.longitude_deg || site.altitude_m != s.altitude_m) {

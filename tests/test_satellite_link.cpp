@@ -184,6 +184,62 @@ void microwave_chain() {
           a.plan.carrier_error_hz==b.plan.carrier_error_hz&&!a.inputs.receive_tuned_rf_error_hz,
           "QO-100 settings changed LEO planning");
 }
+void placement() {
+    using K=SatellitePlacementKind;
+    SatelliteSettings s;
+    matrix::Profile narrow;
+    narrow.waveform=matrix::Waveform::wide_125;
+    narrow.position_pool=matrix::PositionPool::hf_wide_offset;
+    const auto& qo=mode(43700);
+    const auto a=satellite_placement(qo,-190000,s,narrow);
+    check(a.kind==K::qo100_narrow&&a.low_hz>=2400040000.&&a.high_hz<=2400080000.&&
+          a.high_hz-a.low_hz<=500.,"QO narrow digital allocation");
+    matrix::Profile wide;
+    check(satellite_placement(qo,-190000,s,wide).kind==K::qo100_outside,
+          "wide DATA accepted in 500 Hz segment");
+    check(satellite_placement(qo,-150000,s,wide).kind==K::qo100_wide&&
+          satellite_placement(qo,200000,s,wide).kind==K::qo100_wide,
+          "QO wide digital and mixed allocation");
+    check(satellite_placement(qo,0,s,narrow).kind==K::qo100_outside&&
+          satellite_placement(qo,110000,s,narrow).kind==K::qo100_outside,
+          "QO beacon or voice-only segment accepted");
+    s.trims.set(qo,{{},20000});
+    check(satellite_placement(qo,-190000,s,narrow).kind==K::qo100_outside,
+          "TX trim across digital boundary ignored");
+    s.trims.set(qo,{});
+
+    const auto& ao=mode(39444);
+    check(satellite_placement(ao,0,s,wide).kind==K::inside&&
+          satellite_placement(ao,14000,s,wide).kind==K::thermal_only&&
+          satellite_placement(ao,25000,s,wide).kind==K::relay_edge&&
+          satellite_placement(ao,-14000,s,wide).kind==K::relay_edge,
+          "FUNcube thermal passband bounds");
+    s.trims.set(ao,{{},12000});
+    check(satellite_placement(ao,14000,s,wide).kind==K::relay_edge,
+          "thermal shift ignored TX trim");
+    const auto& rs=mode(44909);
+    const auto inverted=satellite_placement(rs,100,s,wide);
+    const double audio_delta=wide.transmit_audio_center_hz()-satellite_audio_hz(rs.uplink_hz+100);
+    const double skirt=std::max(wide.tone_spacing_hz()/2,wide.fsk_rate_hz());
+    check(inverted.kind==K::inside&&
+          std::abs(inverted.low_hz-(rs.uplink_hz+100-audio_delta-
+               wide.position_hz(wide.position_begin()+wide.position_extent()-1)-skirt))<1e-5,
+          "inverting uplink orientation");
+    wide.hopping=true;
+    const auto hopped=satellite_placement(rs,100,s,wide);
+    check(std::abs(inverted.low_hz-hopped.low_hz-6*wide.bin_spacing_hz())<1e-5&&
+          std::abs(hopped.high_hz-inverted.high_hz-6*wide.bin_spacing_hz())<1e-5,
+          "hopping range omitted");
+    wide.hopping=false;
+    const double dial=rs.uplink_hz+100+satellite_audio_hz(rs.uplink_hz+100);
+    wide.fhss={matrix::FhssMode::list,400,{dial-1000,dial+2000}};
+    const auto spread=satellite_placement(rs,100,s,wide);
+    check(std::abs(spread.low_hz-inverted.low_hz+1000)<1e-5&&
+          std::abs(spread.high_hz-inverted.high_hz-2000)<1e-5,
+          "absolute FHSS dial allocation");
+    check(satellite_placement(mode(27607),0,s,wide).kind==K::invalid,
+          "FM repeater treated as linear");
+}
 void receiver_settings() {
     using namespace satellite;
     const auto& rs=mode(44909);
@@ -191,7 +247,7 @@ void receiver_settings() {
         const auto& relay=mode(id);
         for(const double rate:{-7.,0.,7.})for(const double offset:{-800.,500.}) {
             SatelliteSettings nominal;
-            nominal.rs44_rx_trim_hz=0.;
+            nominal.trims.set(rs,{0.,0.});
             const auto base=satellite_dials(relay,offset,nominal,rate);
             const double q=1-rate/299792.458;
             const double audio=relay.geostationary()?1550.:relay.uplink_hz<300e6?1650.:1775.;
@@ -200,7 +256,7 @@ void receiver_settings() {
                   "split IF failed to reconstruct the channel after Doppler correction");
             for(const auto trim:{std::optional<double>{},std::optional{-1100.},std::optional{900.}}) {
                 auto tuned=nominal;
-                tuned.rs44_rx_trim_hz=trim;
+                tuned.trims.set(rs,{trim,0.});
                 const auto d=satellite_dials(relay,offset,tuned,rate);
                 const double expected=id==44909?trim.value_or(rs44_reference_rx_trim_hz):0.;
                 check(matrix_rx_trim_hz(relay,tuned)==expected&&d.tx_hz==base.tx_hz&&
@@ -233,11 +289,51 @@ void receiver_settings() {
     check(stronger.path_loss_db<weaker.path_loss_db&&stronger.effective_watts==weaker.effective_watts&&
           stronger.inputs.carrier_hz==weaker.inputs.carrier_hz&&stronger.inputs.carrier_hz==rs.uplink_hz+500,
           "receiver budget did not reach the planner independently of transmitter power and carrier");
-    receiver.rs44_rx_trim_hz=0.;
+    receiver.trims.set(rs,{0.,0.});
     const auto zero=satellite_link(rs,up,down,receiver,500);
     check(stronger.path_loss_db==zero.path_loss_db&&stronger.cn0_db_hz==zero.cn0_db_hz&&
           stronger.plan.profile.absolute_carrier_hz==zero.plan.profile.absolute_carrier_hz,
           "frequency translation changed modeled amplification or Matrix public carrier");
+
+    // Independent radio corrections apply to the physical split only.
+    // AO-7 A and B share a NORAD number and use different translators.
+    const auto modes=satellite::catalog();
+    const auto& ao_a=modes[3];
+    const auto& ao_b=modes[4];
+    SatelliteSettings calibrated;
+    const auto& ao73=mode(39444);
+    calibrated.trims.set(ao73,{{},15000.});
+    check(satellite_channel_in_passband(ao73,0,calibrated)&&
+          satellite_channel_in_passband(ao73,9900,calibrated)&&
+          !satellite_channel_in_passband(ao73,10100,calibrated),
+          "cold AO-73 calibration lost the nominal channel or the displaced uplink");
+    calibrated.trims.set(ao73,{{},-15000.});
+    check(!satellite_channel_in_passband(ao73,0,calibrated),"cold drift reversed its sign");
+    calibrated.trims.set(ao_a,{{-850.},125.});
+    calibrated.trims.set(ao_b,{{1800.},-275.});
+    calibrated.trims.set(rs,{{0.},-400.});
+    for(const auto& relay:{ao_a,ao_b,rs})for(const auto rate:{-6.,6.}) {
+        const auto trim=calibrated.trims.get(relay);
+        const auto d=satellite_dials(relay,500,calibrated,rate);
+        const auto nominal=satellite_dials(relay,500,{},rate);
+        const double q=1-rate/299792.458;
+        check(d.supported&&std::abs(d.rx_hz-nominal.rx_hz-
+              (*trim.rx_hz-matrix_rx_trim_hz(relay,{}))*q)<=1. &&
+              std::abs(d.tx_hz-nominal.tx_hz-trim.tx_hz/q)<=1.,
+              "independent per-mode physical correction or Doppler sign");
+    }
+    check(matrix_rx_trim_hz(rs,calibrated)==0.&&matrix_tx_trim_hz(ao_a,calibrated)==125.&&
+          matrix_tx_trim_hz(ao_b,calibrated)==-275.,"mode or explicit zero correction lost");
+    const auto& receive_only=mode(62391);
+    calibrated.trims.set(receive_only,{{300.},500.});
+    const auto rx=satellite_dials(receive_only,0,calibrated);
+    check(rx.supported&&rx.tx_hz==0&&matrix_tx_trim_hz(receive_only,calibrated)==0.,
+          "receive-only calibration introduced a transmitter");
+    const auto nominal_link=satellite_link(rs,up,down,{},500);
+    const auto trimmed_link=satellite_link(rs,up,down,calibrated,500);
+    check(nominal_link.inputs.carrier_hz==trimmed_link.inputs.carrier_hz&&
+          nominal_link.plan.profile.absolute_carrier_hz==trimmed_link.plan.profile.absolute_carrier_hz,
+          "physical corrections changed the public Matrix channel");
 }
 void indoor_receiver() {
     const auto uplink=path(1000,45),downlink=path(1000,45);
@@ -895,6 +991,7 @@ int main() {
     try {
         budget();
         microwave_chain();
+        placement();
         receiver_settings();
         indoor_receiver();
         relay_rf_reference();

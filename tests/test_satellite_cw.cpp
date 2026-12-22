@@ -1,6 +1,7 @@
 #include "../src/gui/satellite_cw.hpp"
 #include "../src/satellite/dial_history.hpp"
 #include "datapump/satellite/beacon_history.hpp"
+#include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/places.hpp"
 #include <array>
 #include <algorithm>
@@ -154,6 +155,13 @@ void isolated_ids(const std::filesystem::path& dir) {
                       "2 44909  82.5202 214.8806 0218396  65.2777 297.0885 12.79750962326377");
     for(double shift:{0.,150.}) {
         BeaconTrack track(44909,435605000.);
+        // Synthetic first arc at the observed earlier pass level. The
+        // later arc is the retained Cedar Park audio, not a second injection.
+        auto prior=track;
+        for(int i=0;i<10;++i) {
+            const double rf=435605000.-40*i;
+            prior.observe(clips.front().start-6600+i,rf-2603.,rf);
+        }
         for(const auto& clip:clips) {
             const auto samples=read_wave(dir/clip.name,96000);
             Detector detector;
@@ -178,13 +186,18 @@ void isolated_ids(const std::filesystem::path& dir) {
                     check(p.has_value(),"missing beacon replay geometry");
                     const double q=1-p->range_rate_km_s/299792.458;
                     const double rf=435601000.*q+audio;
-                    if(std::abs(rf-435602400.*q)<=500)
+                    if(beacon_candidate(44909,435605000.,rf,q,false)) {
                         track.observe(event.utc,rf,435605000.*q,false,audio,event.snr_db);
+                        prior.observe(event.utc,rf,435605000.*q,false,audio,event.snr_db);
+                    }
                 }
             }
             check(ids==1,"missing or repeated isolated RS-44 ID");
             const auto bias=track.bias(clip.start+12);
             check(bias&&std::abs(*bias+2650)<6,"RS-44 power track lost its independent receive bias");
+            const auto center=relay_receive_bias(prior,44909,435605000.,clip.start+12);
+            check(center&&std::abs(*center+2626.5)<5&&!track.stable_bias(clip.start+12),
+                  "RS-44 independent-pass cue lost or inferred from one recorded pass");
         }
     }
 }

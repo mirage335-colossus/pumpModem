@@ -134,8 +134,11 @@ permission to transmit. See the [search-window evidence](../_ref/satellite/Astra
 Leave **Offset (Hz)** blank on Satellite to follow the automatic search
 window. For FT4 and FT8 this moves the RS-44 dial to 435.610300 MHz
 (−1700 Hz) and JO-97 to 145.855800 MHz (−1200 Hz), before Doppler.
-RS-44 beacon tracking starts 2600 Hz below the catalog beacon. Other
-modes and satellites use zero. On RS-44, 79 of 82 first tones in
+RS-44's automatic relay RX reference starts at −2600 Hz for voice,
+Morse and other data. Its FT receive window is 900 Hz above that reference.
+Controlled Beacon tracking searches the displaced and nominal windows
+separately. Other relay defaults use zero apart from the JO-97 FT window.
+On RS-44, 79 of 82 first tones in
 [one tracked pass](../_ref/satellite/Astra-6.3/rs44-legacy-field.md)
 would have been below the nominal dial. The JO-97 choice places the
 [earlier low tone](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
@@ -149,7 +152,8 @@ For example, 790 Hz audio targets 145.991310 MHz at the relay. Check the
 displayed split. Receiver and relay offsets can differ between stations
 and passes. The adjustment applies only to Legacy Satellite.
 
-Enter **0** in **Offset (Hz)** and click **Apply** for the catalog pairing.
+Enter **0** in **Offset (Hz)** with RX trim on Auto and TX trim at zero,
+then click **Apply** for the catalog pairing.
 A signed number
 overrides the automatic offset even if the target changes. For example,
 −2000 places the first 1500 Hz tone near 435.611500 MHz on RS-44 before
@@ -157,12 +161,14 @@ Doppler. Clearing the box and applying restores automatic selection.
 With a numeric offset the matching uplink moves in the opposite direction
 on an inverting relay, without the automatic RS-44 translation correction.
 
-The separate **JO-97 FT TX trim (Hz)** in **Setup** adds to the JO-97
-FT4/FT8 uplink with either automatic or numeric Offset. Clear this trim
-or enter zero to remove it. The trim leaves the receive dial, scans,
-other spacecraft, voice and Morse unchanged. An adjustment that puts
-the uplink first tone outside the relay leaves reception available.
-With blank Offset and zero trim, the reference pair is 145.855800 MHz
+**Setup → Trim for** stores corrections separately for each LEO mode
+on this panel. **RX trim Hz** replaces the automatic relay reference.
+With a numeric Offset it adds to that channel instead. **TX trim Hz**
+adds to the linear uplink with either automatic or numeric Offset.
+These corrections apply across modulations. A scan uses only the receive
+correction. Clear TX trim or enter zero to remove it. An adjustment that
+puts the uplink first tone outside the relay leaves reception available.
+For JO-97 with blank Offset and zero trim, the reference pair is 145.855800 MHz
 USB-D and 435.119200 MHz LSB-D. At a 1552 Hz cursor the two first-tone
 targets are 145.857352 and 435.117648 MHz, respectively. For a live FT
 burst Legacy can move the physical TX dial and compensate in audio to

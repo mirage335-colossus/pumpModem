@@ -30,6 +30,9 @@ inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode&
         if(parent!=Adjustment{}&&(!parent.current(now)||s.utc<parent.reference_utc))continue;
         const auto p=adjusted_position(orbit,s.utc,site,parent);
         if(!p||p->elevation_deg<=0)continue;
+        // Complete the previous arc before observe() evicts its samples.
+        // Replaying each arc preserves independent-pass qualification.
+        if(last>=0&&s.utc-last>90.)track.recheck_saved_arc();
         track.observe(s.utc,s.received_rf_hz,mode.beacon_hz*(1-p->range_rate_km_s/299792.458));
         last=s.utc;
     }

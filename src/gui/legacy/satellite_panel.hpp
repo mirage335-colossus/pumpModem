@@ -5,6 +5,8 @@
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/beacon_track.hpp"
+#include "datapump/satellite/frequency_trim.hpp"
 #include <atomic>
 
 namespace datapump::gui::legacy_ui {
@@ -15,7 +17,7 @@ namespace datapump::gui::legacy_ui {
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
-    double tx_gain_dbi=0,double jo97_tx_trim_hz=0);
+    double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={});
 
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
@@ -90,7 +92,16 @@ private:
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
     std::optional<double> offset_;
-    double jo97_tx_trim_hz_=0;
+    satellite::FrequencyTrims trims_;
+    struct Reference {
+        satellite::BeaconTrack track;
+        satellite::Adjustment parent;
+        std::uint64_t receiver=0;
+    };
+    std::map<std::size_t,Reference> references_;
+    void update_references(double utc,bool observe);
+    satellite::FrequencyTrim calibration(std::size_t index,double utc,double q) const;
+    void show_trim(std::size_t);
     struct ScanRestore {
         std::string operation,target,list,trim;
         std::optional<double> offset;

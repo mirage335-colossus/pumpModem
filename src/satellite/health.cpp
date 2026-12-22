@@ -1,4 +1,5 @@
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/traffic.hpp"
 
@@ -175,7 +176,7 @@ SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenar
             return stop(Service::telemetry,true);
         // Higher cold uplink centre on an inverting relay shifts a fixed
         // uplink higher at the output. Direct telemetry is independent.
-        h.frequency_hz=(stress?15000.:1800.)*cold;
+        h.frequency_hz=(stress?cold_uplink_shift_hz(mode.norad):1800.)*cold;
         break;
     case 24278:
         // A powered bus alone does not assert an enabling command.

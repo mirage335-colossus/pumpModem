@@ -1,4 +1,5 @@
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/region.hpp"
 
 #include <algorithm>
@@ -145,9 +146,7 @@ void validate_samples(int id, const std::vector<BeaconSample>& samples) {
         if (!known_beacon || (sample.receiver_tag && !direct_beacon(id, sample.beacon_hz)) ||
             !std::isfinite(sample.utc) || sample.utc < 0 ||
             sample.utc >= 253402300800.0 || sample.utc <= previous ||
-            !std::isfinite(sample.received_rf_hz) ||
-            std::abs(sample.received_rf_hz - sample.beacon_hz) >
-                sample.beacon_hz * 30e-6 + 1000)
+            !plausible_beacon_sample(id,sample.beacon_hz,sample.received_rf_hz))
             invalid("Invalid or unordered satellite beacon observation");
         previous = sample.utc;
     }
@@ -178,9 +177,7 @@ void validate_relay(RelayKey key, const std::vector<RelayObservation>& samples) 
             std::abs(r.qth->longitude_deg) > 180 || r.qth->altitude_m != 0))
             invalid("Invalid satellite relay grid");
         // Receive RF includes the local Doppler shift and tuning error.
-        if (r.rf_hz && (!std::isfinite(*r.rf_hz) ||
-            std::abs(*r.rf_hz - mode->downlink_hz) >
-                mode->bandwidth_hz * .5 + mode->downlink_hz * 30e-6 + 1000))
+        if (r.rf_hz && !blind_downlink(*mode,1000).contains(*r.rf_hz))
             invalid("Invalid satellite relay RF");
         previous = r.utc;
     }

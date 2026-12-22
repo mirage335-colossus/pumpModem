@@ -66,7 +66,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Blank selects RS-44 FT RX −1700 Hz and TX −900 Hz, RS-44 beacon −2600 Hz, or JO-97 FT RX −1200 Hz. Enter 0 for the catalog pair. JO-97 FT TX trim and Doppler apply separately.");
+        "Blank selects the automatic search window. Enter 0 for the catalog pair. Per-satellite RX and TX trims apply separately in Setup.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
@@ -99,9 +99,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
     setting(Kind::choice,F::legacy_sat_gain,{826,132,146,28},"Net TX gain",
         "Linear satellites only. Enter antenna gain toward the satellite less feedline losses. Higher gain reduces the requested radio power for the same modeled demand.");
-    setting(Kind::text,F::legacy_sat_jo97_tx_trim,{972,132,208,28},"JO-97 FT TX trim (Hz)",
-        "JO-97 FT4/FT8 only. Enter a measured return error, positive if heard high. Raises the uplink by that amount and leaves RX alone. Blank or 0 uses the nominal inverted pair.");
-    readout(F::legacy_sat_detail,{644,188,536,127},"Station and operating notes",
+    setting(Kind::choice,F::legacy_sat_trim_target,{644,166,176,28},"Trim for",
+        "Choose the satellite mode to calibrate. Apply edits before switching. Values remain local to this Satellite panel.");
+    setting(Kind::text,F::legacy_sat_rx_trim,{820,166,180,28},"RX trim Hz",
+        "Auto uses the starting estimate. Enter a signed receive correction in Hz in the spacecraft frame. It leaves the uplink unchanged. Beacons use their own reference.");
+    setting(Kind::text,F::legacy_sat_tx_trim,{1000,166,180,28},"TX trim Hz",
+        "Signed uplink correction in Hz before Doppler for all linear modes. Use an independently measured local return. Zero leaves the automatic pairing unchanged.");
+    readout(F::legacy_sat_detail,{644,203,536,112},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");
@@ -132,7 +136,7 @@ bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
-        field==Field::legacy_sat_jo97_tx_trim;
+        field==Field::legacy_sat_trim_target||field==Field::legacy_sat_rx_trim||field==Field::legacy_sat_tx_trim;
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||

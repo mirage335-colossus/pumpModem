@@ -1,4 +1,5 @@
 #include "datapump/satellite/relay_tracking.hpp"
+#include "datapump/satellite/downlink.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -80,7 +81,7 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
     // A reported grid is only a plausibility check. A whole four-character
     // cell and a stale parent can straddle a predicted horizon.
     if(rf_hz&&(!std::isfinite(*rf_hz)||*rf_hz<1e6||*rf_hz>1e11||
-       std::abs(*rf_hz-mode.downlink_hz)>mode.bandwidth_hz*.5+mode.downlink_hz*30e-6+1000))return;
+       !blind_downlink(mode,1000).contains(*rf_hz)))return;
     if(d.qth) {
         if(!std::isfinite(d.qth->latitude_deg)||!std::isfinite(d.qth->longitude_deg)||
            std::abs(d.qth->latitude_deg)>90||std::abs(d.qth->longitude_deg)>180||

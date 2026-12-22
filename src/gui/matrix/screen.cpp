@@ -157,7 +157,8 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 bool satellite_field(Field field) {
     return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
-           field==Field::satellite_rs44_rx_trim||field==Field::satellite_peer_gain||
+           field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
+           field==Field::satellite_peer_gain||
            field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss;
 }
 bool owns(Field field) {
@@ -302,11 +303,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto peer=matrix_page(Kind::choice,F::satellite_peer,C::none,page,0,"RX destination",
         "Schedule for this destination in Live and Simulation. Choose Default to clear. Full screen map offers city search and precise coordinates.");
     peer.hide_label=true;peer.font_size=12;
-    add(peer,{145,76,245,25});
+    add(peer,{145,76,141,25});
     auto radius=matrix_page(Kind::choice,F::satellite_rx_radius,C::none,page,0,"Reception radius",
         "After setting a destination, require the entire circle to meet the link margin for the message. Satellite range rings stay unchanged.");
     radius.hide_label=true;radius.font_size=12;
-    add(radius,{391,76,152,25});
+    add(radius,{287,76,124,25});
+    auto trim_target=matrix_page(Kind::choice,F::satellite_trim_target,C::none,page,0,"Trim for",
+        "Choose which satellite's RX and TX trims to edit, independent of the tracking target. Apply station saves the pair for this session.");
+    trim_target.hide_label=true;trim_target.font_size=12;
+    add(trim_target,{412,76,131,25});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
         "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
@@ -334,9 +339,11 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
     setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
         "Actual low-side upconverter LO in Hz. The radio supplies IF to the converter. Set the measured converter and antenna gain in Relay model.");
-    setting(Kind::text,F::satellite_rs44_rx_trim,{953,170,123,28},"RS-44 RX Hz",
-        "Track Matrix receive correction in the spacecraft frame. Auto starts at the local field estimate of -2600 Hz. Enter 0 for nominal tuning, or a measured correction, then Apply station. Uplink and orbital elements are independent.");
-    setting(Kind::choice,F::satellite_peer_gain,{1076,170,124,28},"Peer RX gain",
+    setting(Kind::text,F::satellite_rx_trim,{953,170,76,28},"RX Hz",
+        "Receiver correction for the Trim selection. Auto uses the RS-44 field estimate or an eligible multi-pass measurement. Other relay defaults are zero. Enter 0 for nominal tuning, then Apply station.");
+    setting(Kind::text,F::satellite_tx_trim,{1029,170,76,28},"TX Hz",
+        "Signed correction for the Trim selection, applied to the physical uplink only. Use an independently measured return. Positive raises TX and lowers an inverted return. Apply station to use it.");
+    setting(Kind::choice,F::satellite_peer_gain,{1105,170,95,28},"Peer gain",
         "Destination receive antenna gain in dBi for LEO Matrix link planning and pass scheduling. Same follows Antenna gain. Local listening, transmit power and equal-station map coverage retain the local antenna setting.");
     setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",
         "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");

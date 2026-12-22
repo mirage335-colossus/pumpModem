@@ -1,5 +1,11 @@
 # Compiled linear satellite catalog
 
+The [operating checklist](operating-requirements.md) covers all 11 radio
+plans. The primary beacon field drives automatic searches. JO-97 retains
+a zero primary and now exposes its historical 145.840 MHz BPSK channel
+as a manual diagnostic. TO-108 has two telemetry frequencies for alternating
+visits. None of these three frequencies can supply a direct CW orbit fit.
+
 The native [catalog](../../../src/satellite/catalog.cpp) provides eight linear frequency plans for seven relay candidates, plus three receive-only targets. Six spacecraft had evidence of working service in the [17 December survey](operational-ssb-satellites.md). The seventh, TO-108, has a published intermittent relay and uncertain recent service. It is included for discovery with that caveat. AO-7 A and B are different modes of the same spacecraft and cannot be assumed active simultaneously.
 
 | Mode | Catalog number | Uplink center MHz | Downlink center MHz | Width kHz | Inverting |

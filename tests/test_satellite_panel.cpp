@@ -375,9 +375,9 @@ void receiver_controls() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
-    check(get(F::satellite_rs44_rx_trim).visible&&get(F::satellite_peer_gain).visible&&
+    check(get(F::satellite_rx_trim).visible&&get(F::satellite_peer_gain).visible&&
           !get(F::satellite_rx_lo).visible&&!get(F::satellite_tx_lo).visible&&
-          get(F::satellite_rs44_rx_trim).text=="Auto"&&get(F::satellite_peer_gain).selected=="same",
+          get(F::satellite_rx_trim).text=="Auto"&&get(F::satellite_peer_gain).selected=="same",
           "LEO receive controls missing or obscured by microwave fields");
     check(get(F::satellite_shared_cn0).selected=="auto"&&get(F::satellite_shared_cn0).options.size()==37&&
           get(F::satellite_shared_cn0).options[1].id=="20"&&get(F::satellite_shared_cn0).options.back().id=="55",
@@ -400,12 +400,38 @@ void receiver_controls() {
     const auto power=panel.effective_watts();
     const auto loss=panel.path_loss();
     const auto coverage=mode_row(get(F::satellite_list).records,0).cells[2].text;
-    get(F::satellite_rs44_rx_trim).text="0";
+    get(F::satellite_rx_trim).text="0";
     check(panel.activate(C::satellite_set_site),"explicit nominal receive trim rejected");
     panel.poll(utc,true,false,false);
     check(status().find("RS-44 RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
           panel.channel()==145965000.&&panel.path_loss()==loss,
           "receive trim altered the uplink channel, power model or public Matrix carrier");
+    const auto initial_target=get(F::satellite_trim_target).selected;
+    get(F::satellite_tx_trim).text="125";
+    check(!panel.select(F::satellite_trim_target,"mode-1"),
+          "switching trim targets discarded an unapplied correction");
+    check(panel.activate(C::satellite_set_site),"independent transmit trim rejected");
+    panel.poll(utc,true,false,false);
+    check(tx_line()!=expected_tx&&panel.channel()==145965000.&&
+          status().find("TX trim 125 Hz")!=status().npos,
+          "transmit trim did not change the radio dial independently of the Matrix carrier");
+    check(panel.select(F::satellite_trim_target,"mode-1")&&
+          get(F::satellite_rx_trim).text=="Auto"&&get(F::satellite_tx_trim).text=="0",
+          "a second satellite inherited the first satellite's corrections");
+    get(F::satellite_rx_trim).text="-1200";
+    get(F::satellite_tx_trim).text="-75";
+    check(panel.activate(C::satellite_set_site)&&panel.select(F::satellite_trim_target,initial_target)&&
+          get(F::satellite_rx_trim).text=="0"&&get(F::satellite_tx_trim).text=="125",
+          "per-satellite corrections were not retained across target changes");
+    get(F::satellite_rx_trim).text="Auto";
+    get(F::satellite_tx_trim).text="0";
+    check(panel.activate(C::satellite_set_site),"could not restore automatic receive and nominal transmit");
+    panel.poll(utc,true,false,false);
+    check(status().find("RS-44 RX starting estimate -2600 Hz")!=status().npos&&tx_line()==expected_tx,
+          "automatic receive and explicit nominal receive were conflated");
+    check(panel.select(F::satellite_trim_target,"mode-1")&&get(F::satellite_rx_trim).text=="-1200"&&
+          get(F::satellite_tx_trim).text=="-75"&&panel.select(F::satellite_trim_target,initial_target),
+          "switching targets overwrote the other satellite's corrections");
     check(panel.select(F::satellite_peer_gain,"12"),"destination gain not selectable");
     panel.poll(utc,true,false,false);
     check(panel.effective_watts()==power&&panel.path_loss()&&loss&&*panel.path_loss()<*loss&&
@@ -429,17 +455,19 @@ void receiver_controls() {
     panel.poll(utc,true,false,false);
     check(panel.cn0()==physical_cn0,"indoor loss remained after clearing it");
     check(panel.select(F::satellite_shared_cn0,"auto"),"could not return to automatic link selection");
-    get(F::satellite_rs44_rx_trim).text="nan";
+    get(F::satellite_rx_trim).text="nan";
     check(!panel.activate(C::satellite_set_site),"invalid receive correction applied");
-    get(F::satellite_rs44_rx_trim).text="Auto";
+    get(F::satellite_rx_trim).text="Auto";
     check(panel.activate(C::satellite_set_site),"Auto receive correction failed to restore");
     panel.poll(utc,true,false,false);
     check(panel.queue_live(utc,1,1,0,true),"no live opportunity for receive control lock test");
-    check(!panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
+    check(!panel.select(F::satellite_trim_target,"mode-1")&&
+          !get(F::satellite_rx_trim).enabled&&!get(F::satellite_tx_trim).enabled&&
+          !panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
           !panel.select(F::satellite_indoor_loss,"10")&&!panel.activate(C::satellite_set_site),
           "queued message allowed destination gain or receive calibration changes");
     panel.finish_transfer();
-    check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rs44_rx_trim).visible&&
+    check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rx_trim).visible&&
           !get(F::satellite_peer_gain).visible&&get(F::satellite_rx_lo).visible&&get(F::satellite_tx_lo).visible,
           "GEO controls overlap LEO receiver settings");
     check(!get(F::satellite_shared_cn0).visible&&!indoor.visible&&!panel.select(F::satellite_indoor_loss,"10")&&
@@ -1024,6 +1052,13 @@ void listening_forecast() {
     check(panel.select(F::satellite_ptt,"civ"),"missing opt-in PTT for controlled TX");
     panel.stop();
     check(get(F::satellite_ptt).selected=="auto","noise PTT opt-in survived radio handoff");
+    panel.select(F::satellite_target,"mode-1");
+    panel.select(F::satellite_operation,"beacon");
+    panel.poll(1797821645,true,true,false);
+    check(!panel.channel()&&status.find("JO-97")!=status.npos&&status.find("145.840")!=status.npos&&
+          status.find("No direct CW reference")!=status.npos&&status.find("beacon search")!=status.npos,
+          "explicit JO-97 telemetry is not a receive-only diagnostic "+status);
+    panel.stop();
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
@@ -1233,6 +1268,7 @@ void geo_equipment() {
     panel.select(F::satellite_qo_reference,"stable");
     panel.poll(t,true,false,false);
     check(status.find("full duplex")!=std::string::npos&&status.find("below beacon")!=std::string::npos&&
+          status.find("verify emissions within 2700 Hz")!=std::string::npos&&
           status.find("No unattended TX")!=std::string::npos,"missing QO-100 operating guidance");
     check(panel.channel()==2400100000.&&status.find("USB RX 144598")!=std::string::npos&&status.find("USB TX 144098")!=std::string::npos&&
           status.find("USB target 6%")!=std::string::npos&&
@@ -1515,13 +1551,13 @@ void application() {
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
-    app.edit(control(F::satellite_rs44_rx_trim),"0");
+    app.edit(control(F::satellite_rx_trim),"0");
     app.select(control(F::satellite_peer_gain),"6");
-    check(app.field(F::satellite_rs44_rx_trim).text=="0"&&app.field(F::satellite_peer_gain).selected=="6"&&
-          app.control(control(F::satellite_rs44_rx_trim)).visible&&app.control(control(F::satellite_peer_gain)).visible&&
+    check(app.field(F::satellite_rx_trim).text=="0"&&app.field(F::satellite_peer_gain).selected=="6"&&
+          app.control(control(F::satellite_rx_trim)).visible&&app.control(control(F::satellite_peer_gain)).visible&&
           !app.control(control(F::satellite_rx_lo)).visible,
           "application did not route independent LEO receiver controls");
-    app.edit(control(F::satellite_rs44_rx_trim),"Auto");
+    app.edit(control(F::satellite_rx_trim),"Auto");
     app.select(control(F::satellite_peer_gain),"same");
     app.edit(F::satellite_latitude,"40");app.edit(F::satellite_longitude,"-105");
     check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,

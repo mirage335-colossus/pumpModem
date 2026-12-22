@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/beacon_track.hpp"
+#include "datapump/satellite/frequency_trim.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/relay_tracking.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -106,6 +107,7 @@ struct SurveySetup {
     // unset override use gain_db.
     std::optional<double> qo100_rx_gain_db{};
     bool ft_intensive=false;
+    FrequencyTrims trims{};
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;

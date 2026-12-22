@@ -1,5 +1,6 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
+#include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/terrain.hpp"
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <ranges>
@@ -239,9 +241,9 @@ void test_dials() {
                 check(jo&&std::abs((jo->rx_dial_hz+audio)/q-(145855800+audio))<.001&&
                       std::abs((jo->tx_dial_hz-audio)*q-(435119200-audio))<.001,
                       "RS-44 offset leaked into JO-97");
-                const auto measured=radio_plan(mode(43803),p,op,c,{},1,0,250);
-                const auto other=radio_plan(rs,p,op,c,{},1,0,250);
-                const auto outside=radio_plan(mode(43803),p,op,c,{},1,0,5000);
+                const auto measured=radio_plan(mode(43803),p,op,c,{},1,0,{{},250});
+                const auto other=radio_plan(rs,p,op,c,{},1);
+                const auto outside=radio_plan(mode(43803),p,op,c,{},1,0,{{},5000});
                 check(measured&&measured->rx_dial_hz==jo->rx_dial_hz&&
                       std::abs((measured->tx_dial_hz-jo->tx_dial_hz)*q-250)<.001&&
                       other&&other->tx_dial_hz==automatic->tx_dial_hz&&
@@ -255,6 +257,16 @@ void test_dials() {
               std::abs((rs_beacon->rx_dial_hz+700)/q-435602400)<.001&&
               std::abs((nominal_beacon->rx_dial_hz+700)/q-435605000)<.001,
               "RS-44 beacon correction or manual zero");
+        const auto& to=mode(44881);
+        const auto primary=radio_plan(to,p,"beacon",cw,{},0,0,{},3000.);
+        const auto auxiliary=radio_plan(to,p,"beacon",cw,{},0,0,{},3030.);
+        const auto fixed=radio_plan(to,p,"beacon",cw,123,0,0,{},3030.);
+        check(primary&&auxiliary&&fixed&&primary->receive_only&&auxiliary->receive_only&&
+              primary->tx_dial_hz==0&&auxiliary->tx_dial_hz==0&&
+              std::abs((primary->rx_dial_hz+700)/q-to.beacon_hz)<.001&&
+              std::abs((auxiliary->rx_dial_hz+700)/q-to.auxiliary_beacon_hz)<.001&&
+              std::abs((fixed->rx_dial_hz+700)/q-to.beacon_hz-123)<.001&&
+              !direct_carrier(to),"TO-108 alternating telemetry or manual primary search");
         check(!radio_plan(rs,p,"ft4",{legacy::Mode::ft4,58000},std::nullopt,1),
               "translated uplink outside the catalog passband");
         const auto full=radio_plan(rs,p,"ft8",ft,0,40);
@@ -293,9 +305,72 @@ void test_dials() {
         // The 1% choice evaluates to zero on an RX-only catalog row.
         const auto beacon=radio_plan(mode(62391),p,"beacon",cw,290,0);
         check(beacon&&beacon->receive_only&&std::abs((beacon->rx_dial_hz+700)/q-436925290)<.001,"beacon adjustment");
+        for(const auto id:{43803,39444}) {
+            const auto& relay=mode(id);
+            const auto t=radio_plan(relay,p,"beacon",cw,{},0,0,{},3030.);
+            check(t&&t->receive_only&&!t->tx_power_watts&&!direct_carrier(relay)&&
+                  std::abs((t->rx_dial_hz+1550)/q-(id==43803?145840000.:145935000.))<.001,
+                  "telemetry center, direct reference or split");
+        }
         const auto fo=radio_plan(mode(24278),p,"data",cw,0,1);
         check(fo&&!fo->receive_only&&radio_plan(mode(24278),p,"data",ft,0,1)->receive_only,"FO-29 CW");
     }
+}
+void test_frequency_trims() {
+    using legacy_ui::radio_plan;
+    const Position p{0,0,600,0,20,2200,-4.};
+    const double q=1-p.range_rate_km_s/299792.458;
+    const legacy::Config psk{legacy::Mode::bpsk31,1500};
+    const auto& ao73=mode(39444);
+    const auto cold=radio_plan(ao73,p,"data",psk,{},40,0,{{},15000.});
+    const auto wrong=radio_plan(ao73,p,"data",psk,{},40,0,{{},-15000.});
+    check(cold&&!cold->receive_only&&wrong&&wrong->receive_only&&
+          std::abs((cold->tx_dial_hz-1500.)*q-ao73.uplink_hz-15000.)<.001&&
+          cold->rx_dial_hz==wrong->rx_dial_hz,"cold AO-73 input correction or sign");
+    for(const auto& m:catalog()) {
+        if(m.geostationary()||m.receive_only())continue;
+        for(const auto op:{"ssb","data"})for(const auto cfg:{psk,legacy::Config{legacy::Mode::morse,700}}) {
+            if(m.norad==24278&&std::string_view(op)=="data"&&cfg.mode!=legacy::Mode::morse)continue;
+            const auto base=radio_plan(m,p,op,cfg,{},40);
+            const auto rx=radio_plan(m,p,op,cfg,{},40,0,{350.,0});
+            const auto tx=radio_plan(m,p,op,cfg,{},40,0,{{},-250.});
+            check(base&&rx&&tx&&!base->receive_only&&!rx->receive_only&&!tx->receive_only,
+                  "linear mode lost its split");
+            const double reference=m.norad==44909?-2600.:0.;
+            check(std::abs((rx->rx_dial_hz-base->rx_dial_hz)/q-(350.-reference))<.001&&
+                  std::abs(rx->tx_dial_hz-base->tx_dial_hz)<.001&&
+                  std::abs(tx->rx_dial_hz-base->rx_dial_hz)<.001&&
+                  std::abs((tx->tx_dial_hz-base->tx_dial_hz)*q+250.)<.001,
+                  "RX/TX trim coupled or incorrect sideband");
+        }
+    }
+    for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
+        const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
+        const auto& rs=mode(44909);
+        const legacy::Config cfg{profile,1500};
+        const auto base=radio_plan(rs,p,op,cfg,{},40);
+        const auto trim=radio_plan(rs,p,op,cfg,{},40,0,{-1900.,125.});
+        const auto manual=radio_plan(rs,p,op,cfg,0.,40);
+        const auto manual_trim=radio_plan(rs,p,op,cfg,0.,40,0,{-1900.,125.});
+        check(base&&trim&&manual&&manual_trim&&
+              std::abs((trim->rx_dial_hz-base->rx_dial_hz)/q-700.)<.001&&
+              std::abs((trim->tx_dial_hz-base->tx_dial_hz)*q-125.)<.001&&
+              std::abs((manual_trim->rx_dial_hz-manual->rx_dial_hz)/q+1900.)<.001&&
+              std::abs((manual_trim->tx_dial_hz-manual->tx_dial_hz)*q-125.)<.001,
+              "FT reference or manual trim applied twice");
+    }
+    FrequencyTrims trims;
+    const auto modes=catalog();
+    const auto a=std::ranges::find_if(modes,[](const auto& m){return m.norad==7530&&!m.inverting;});
+    const auto b=std::ranges::find_if(modes,[](const auto& m){return m.norad==7530&&m.inverting;});
+    check(a!=modes.end()&&b!=modes.end(),"AO-7 modes missing");
+    trims.set(*a,{-1900.,125.});
+    check(trims.get(*b)==FrequencyTrim{}&&trims.get(*a)==FrequencyTrim{-1900.,125.},
+          "AO-7 mode calibration leaked");
+    trims.set(*a,{});
+    check(trims.get(*a)==FrequencyTrim{},"clearing calibration failed");
+    check(!radio_plan(mode(43803),p,"ssb",psk,{},40,0,{{},std::numeric_limits<double>::quiet_NaN()}),
+          "nonfinite trim accepted");
 }
 void test_search_windows() {
     const auto elements=builtin_elements();
@@ -607,9 +682,25 @@ void test_ft_radio_hold() {
     const Orbit orbit(e.line1,e.line2);
     const auto epoch=static_cast<long long>(orbit.epoch_utc()/15)*15;
     const auto p=orbit.at(epoch+3.,{});
+    const auto jo_index=std::to_string(index_of(43803));
+    const auto rs_index=std::to_string(index_of(44909));
+    check(fields[static_cast<std::size_t>(F::legacy_sat_trim_target)].selected==jo_index,
+          "default trim target");
+    panel.edit(F::legacy_sat_tx_trim,"+125");
+    check(!panel.select(F::legacy_sat_trim_target,rs_index),"discarded pending calibration");
+    panel.apply();
+    check(panel.select(F::legacy_sat_trim_target,rs_index),"select RS-44 trim");
+    panel.edit(F::legacy_sat_rx_trim,"-1900");
+    panel.apply();
+    check(panel.select(F::legacy_sat_trim_target,jo_index)&&
+          fields[static_cast<std::size_t>(F::legacy_sat_tx_trim)].text=="125.0"&&
+          fields[static_cast<std::size_t>(F::legacy_sat_rx_trim)].text=="Auto",
+          "per-mode calibration did not survive switching");
+    check(panel.select(F::legacy_sat_trim_target,rs_index)&&
+          fields[static_cast<std::size_t>(F::legacy_sat_rx_trim)].text=="-1900.0"&&
+          panel.select(F::legacy_sat_trim_target,jo_index),"lost RS-44 calibration");
     panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
     panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
-    panel.edit(F::legacy_sat_jo97_tx_trim,"+125");
     panel.apply();
     panel.select(F::legacy_sat_target,std::to_string(index_of(43803)));
     panel.select(F::legacy_sat_operation,"ft4");
@@ -654,6 +745,74 @@ void test_ft_radio_hold() {
           "missing JO-97 calibrated tone targets after release");
     {std::lock_guard lock(radio->mutex);check(!radio->keyed,"JO-97 replay left PTT asserted");}
     panel.show(false);
+}
+void test_saved_reference() {
+    const auto id=index_of(44909);
+    const auto& m=catalog()[id];
+    Predictions saved;
+    saved.site=Site{30.503322,-97.801092,265};
+    saved.elements=builtin_elements();
+    const auto& e=saved.elements.at(m.norad);
+    const Orbit orbit(e.line1,e.line2);
+    // Independent synthetic RF arcs at the two Cedar Park observation times.
+    // Exercise the disk reader and the real Legacy selection path.
+    for(double start:{1797948122.,1797954904.})for(int k=0;k<6;++k) {
+        const double t=start+4*k;
+        const auto p=orbit.at(t,*saved.site);
+        check(p&&p->elevation_deg>0,"unavailable replay geometry");
+        const double rf=m.beacon_hz*(1-p->range_rate_km_s/299792.458);
+        saved.observations[m.norad].push_back({m.beacon_hz,t,rf-(start<1797950000.?2603.:2651.),
+                                               beacon_receiver_tag("paired")});
+    }
+    auto empty=saved;
+    empty.observations.clear();
+    save_predictions(prediction_directory(),empty,1797954800.);
+    for(const std::string serial:{"paired","another"}) {
+        auto radio=std::make_shared<fixture::FakeRadio>();
+        auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+        auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0",serial,"1",{}};
+        matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+            [](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};}};
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+        legacy_ui::SatellitePanel panel(fields,hw);
+        panel.show(true);
+        panel.select(F::legacy_sat_target,std::to_string(id));
+        panel.select(F::legacy_sat_operation,"data");
+        legacy::Settings rx;rx.config={legacy::Mode::morse,700};
+        double utc=1797954926.;
+        panel.poll(utc,rx.config,false);
+        const auto& status=fields[static_cast<std::size_t>(F::legacy_sat_status)].text;
+        if(serial=="paired") {
+            check(status.find("Multi-pass RX")==status.npos,"empty snapshot supplied a calibration");
+            panel.show(false);
+            // Same receiver, station, TLE and fit. Only the saved arcs
+            // changed while the operator visited Matrix Satellite.
+            save_predictions(prediction_directory(),saved,1797954925.);
+            panel.show(true);
+            panel.poll(utc+=.26,rx.config,false);
+            check(status.find("Multi-pass RX -2627")!=status.npos,"missed same-parent snapshot update: "+status);
+            panel.apply();
+            panel.poll(utc+=.26,rx.config,false);
+        }
+        check((status.find("Multi-pass RX -2627")!=status.npos)==(serial=="paired"),
+              "Legacy did not scope the learned relay correction to this receiver: "+status);
+        panel.select(F::legacy_sat_operation,"beacon");
+        bool forwarded=false;
+        rx.timed_observer=[&](auto,auto,auto){forwarded=true;};
+        bool ready=false;
+        for(int i=0;i<100&&!ready;++i) {
+            panel.poll(utc+=.26,rx.config,false);
+            ready=panel.configure(rx,false);
+            if(!ready)std::this_thread::sleep_for(10ms);
+        }
+        check(ready&&!panel.can_send()&&rx.timed_observer&&
+              (status.find("multi-pass -2627")!=status.npos)==(serial=="paired"),
+              "Legacy beacon acquisition lost context or opened an uplink: "+status);
+        std::array<float,160> quiet{};
+        rx.timed_observer(quiet,8000,std::chrono::steady_clock::now());
+        check(forwarded&&!radio->key_entered,"beacon capture displaced the Legacy monitor or keyed radio");
+        panel.show(false);
+    }
 }
 void test_station() {
     auto radio=std::make_shared<fixture::FakeRadio>();
@@ -844,8 +1003,9 @@ int main(int argc,char** argv) {
 #else
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
-        test_dials();test_ft_uplink_trajectory();test_search_windows();test_sky();test_globe_scan();
-        test_ft_radio_hold();test_station();
+        test_dials();test_frequency_trims();test_ft_uplink_trajectory();test_search_windows();test_sky();test_globe_scan();
+        test_ft_radio_hold();test_station();test_saved_reference();
+        std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";
     }catch(const std::exception& ex) {std::cerr<<ex.what()<<'\n';return 1;}
 }

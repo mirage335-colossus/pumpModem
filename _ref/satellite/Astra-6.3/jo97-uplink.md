@@ -89,7 +89,8 @@ stepped fallback when the sweep is too wide or the correction expires.
 In particular, some near-zenith FT8 paths exceed the window. There is
 no simultaneous audio sweep and stepped correction.
 
-**JO-97 FT TX trim (Hz)** adds a separate, operator-entered offset to U.
+**JO-97 FT TX trim (Hz)** was the original control for adding a separate,
+operator-entered offset to U.
 Zero is the default. A measured return consistently 250 Hz high calls
 for +250 Hz more uplink on this inverting relay. This preserves the
 selected receive window and shifts the return down. A separate receiver
@@ -100,6 +101,12 @@ timing or trajectory investigation. Setup retains the intended first
 tones at the relay for comparison. They are predictions. The trim has
 no effect on the stored orbit, receive scans, other spacecraft, voice,
 Morse, Matrix or Console. Only an explicit operator send keys the radio.
+
+**Implementation update.** The [per-mode calibration](frequency-acquisition.md)
+now uses **Setup → Trim for → JO-97 U/v → TX trim Hz**. The sign and
+independent RX behavior above still apply. This setting now follows
+the selected relay across Legacy linear modes, including voice and Morse.
+Matrix Satellite has its own RX and TX settings.
 
 ## Reproduce the synthetic return
 

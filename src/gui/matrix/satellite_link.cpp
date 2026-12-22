@@ -139,7 +139,70 @@ bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
     return included(mode.downlink_hz)&&(mode.receive_only()||included(mode.uplink_hz));
 }
 double matrix_rx_trim_hz(const satellite::Mode& mode,const SatelliteSettings& settings) {
-    return mode.norad==44909?settings.rs44_rx_trim_hz.value_or(satellite::rs44_reference_rx_trim_hz):0.;
+    const auto rx=settings.trims.get(mode).rx_hz;
+    return rx.value_or(mode.norad==44909?satellite::rs44_reference_rx_trim_hz:0.);
+}
+double matrix_tx_trim_hz(const satellite::Mode& mode,const SatelliteSettings& settings) {
+    return mode.receive_only()?0.:settings.trims.get(mode).tx_hz;
+}
+bool satellite_channel_in_passband(const satellite::Mode& mode,double offset,const SatelliteSettings& settings) {
+    // Check the selected channel and the actual requested carrier at the relay.
+    // Doppler-adjusted ground dials can legitimately be outside these bounds.
+    const double actual=offset+matrix_tx_trim_hz(mode,settings);
+    const double half=mode.bandwidth_hz*.5;
+    return std::abs(offset)<half&&actual > -half&&actual < half+satellite::cold_uplink_shift_hz(mode.norad);
+}
+SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset,
+        const SatelliteSettings& settings,const matrix::Profile& profile) {
+    if(mode.receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0)||
+       !std::isfinite(offset)||!std::isfinite(profile.transmit_audio_center_hz())||
+       !std::isfinite(matrix_tx_trim_hz(mode,settings))||!profile.tone_samples())return {};
+
+    // The keyed DATA can occupy any position in the profile. Include a
+    // conservative half-slot or first-null skirt, and the full hopping
+    // range. The true emission mask depends on the transmitter and envelope.
+    const double skirt=std::max(profile.tone_spacing_hz()/2,profile.fsk_rate_hz());
+    const double hop=profile.hopping?6*profile.bin_spacing_hz():0.;
+    double low=profile.position_hz(profile.position_begin())-skirt-hop;
+    double high=profile.position_hz(profile.position_begin()+profile.position_extent()-1)+skirt+hop;
+    // LSB reverses the audio spectrum at RF. The radio dial compensates
+    // satellite_audio_hz(), so an explicitly shifted audio center matters.
+    const double audio_center=profile.transmit_audio_center_hz()-satellite_audio_hz(mode.uplink_hz+offset);
+    const double center=mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings);
+    if(mode.inverting) {const double old_low=low;low=-high;high=-old_low;}
+    low+=center+(mode.inverting?-audio_center:audio_center);
+    high+=center+(mode.inverting?-audio_center:audio_center);
+    if(profile.fhss.enabled()) {
+        if(profile.fhss.shifts_hz.empty()||std::ranges::any_of(profile.fhss.shifts_hz,
+            [](double hz){return !std::isfinite(hz);}))return {};
+        const auto [first,last]=std::minmax_element(profile.fhss.shifts_hz.begin(),profile.fhss.shifts_hz.end());
+        // FHSS entries are absolute RF dial frequencies. Translate them
+        // relative to the untrimmed nominal dial, retaining the audio IF.
+        const double nominal_dial=mode.uplink_hz+offset+
+            (mode.inverting?1.:-1.)*satellite_audio_hz(mode.uplink_hz+offset);
+        low+=*first-nominal_dial;high+=*last-nominal_dial;
+    }
+    if(!(std::isfinite(low)&&std::isfinite(high)&&low<=high))return {};
+    using K=SatellitePlacementKind;
+    if(mode.norad==43700) {
+        const auto fits=[&](double a,double b,double width) {
+            return low>=a&&high<=b&&high-low<=width;
+        };
+        if(fits(2400040000.,2400080000.,500.))return {K::qo100_narrow,low,high};
+        if(fits(2400080000.,2400150000.,2700.)||fits(2400365000.,2400490000.,2700.))
+            return {K::qo100_wide,low,high};
+        return {K::qo100_outside,low,high};
+    }
+    const double bottom=mode.uplink_hz-mode.bandwidth_hz/2;
+    const double top=mode.uplink_hz+mode.bandwidth_hz/2;
+    if(low>=bottom&&high<=top)return {K::inside,low,high};
+    // A cold FUNcube passband may move up by up to 15 kHz. Only report
+    // possible admission where some single shift accommodates the whole
+    // allocation. Its actual temperature and passband are unknown.
+    const double shift=std::max(0.,high-top);
+    if(shift<=satellite::cold_uplink_shift_hz(mode.norad)&&low>=bottom+shift)
+        return {K::thermal_only,low,high};
+    return {K::relay_edge,low,high};
 }
 SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const SatelliteSettings& settings,
                                double rate) {
@@ -147,7 +210,7 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
     const double q=1-rate/299792.458;
     const double rx=(mode.downlink_hz+(mode.inverting?-offset:offset)+matrix_rx_trim_hz(mode,settings))*q-
                     (chain?chain->rx_lo_hz:0.);
-    const double tx=(mode.uplink_hz+offset)/q-(chain?chain->tx_lo_hz:0.);
+    const double tx=(mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings))/q-(chain?chain->tx_lo_hz:0.);
     const auto center=satellite_audio_hz(mode.uplink_hz+offset);
     const double rx_dial=std::round(rx-center);
     const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*center);

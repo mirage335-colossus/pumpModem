@@ -2,6 +2,7 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -20,6 +21,25 @@ matrix::UtcTime opening(double t,const matrix::Profile& profile) {
         std::chrono::ceil<std::chrono::nanoseconds>(std::chrono::duration<double>(t))},profile);
 }
 struct Legs {Position up,down;};
+// AO-7 has no working battery. Its selected transponder may operate in
+// sunlight, including the penumbra. Its timer phase is unknown to the
+// live planner. Other spacecraft may operate in eclipse.
+bool live_illumination(const Orbit& orbit,const Mode& mode,double t,Adjustment adjustment) {
+    if(mode.norad!=7530)return true;
+    const auto p=adjusted_position(orbit,t,{},adjustment);
+    return p&&sunlight_fraction(*p,t)>0.;
+}
+bool live_illumination_covers(const Orbit& orbit,const Mode& mode,double first,double last,
+                              Adjustment adjustment) {
+    if(mode.norad!=7530)return true;
+    if(!(std::isfinite(first)&&std::isfinite(last)&&last>=first&&last-first<=7200))return false;
+    // An eclipse is much longer than this grid spacing in AO-7's orbit.
+    // Also check the exact endpoints, including the launch allowance.
+    const int n=std::max(1,int(std::ceil((last-first)/spacecraft_step_seconds)));
+    for(int i=0;i<=n;++i)
+        if(!live_illumination(orbit,mode,first+(last-first)*i/n,adjustment))return false;
+    return true;
+}
 int area_steps(double duration) {
     return int(std::clamp(std::ceil(duration/5.),16.,2048.));
 }
@@ -53,7 +73,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         // The planner reserves margin for the lowest drive anywhere in
         // the train. Restore full drive in each clear physical interval.
         if(crossing&&op.courtesy_orbits) {
-            const bool exposed=courtesy_overlap(op.index,op.offset,*op.courtesy_orbits,station,
+            const bool exposed=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*op.courtesy_orbits,station,
                     op.radius_miles,transfer.start_utc+a,transfer.start_utc+b,op.correction,op.courtesy_adjustments).has_value();
             if(!exposed) {
                 auto& clear=transfer.full_drive_intervals;
@@ -84,16 +104,18 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     const auto residual=[&](double utc,const std::optional<Legs>& actual) {
         const auto predicted=legs(orbit,station,peer,utc,op.correction);
         if(!actual||!predicted)return 0.;
-        const double up=(mode.uplink_hz+op.offset)*(actual->up.range_rate_km_s-predicted->up.range_rate_km_s);
+        const double tx_trim=matrix_tx_trim_hz(mode,settings);
+        const double sign=mode.inverting?-1.:1.;
+        const double up=(mode.uplink_hz+op.offset+tx_trim)*(actual->up.range_rate_km_s-predicted->up.range_rate_km_s);
         // The simulated transmitter and receiver must not agree merely
         // because the operator moved the RX dial. Use the rounded field
         // case for Reference, and the inferred return in the variable
         // scenarios. Neither is an orbital adjustment or a universal LO.
         const double field=mode.norad!=44909?0.:settings.scenario==SpacecraftScenario::reference?
             rs44_reference_rx_trim_hz:-2642.;
-        const double down=(mode.downlink_hz+(mode.inverting?-op.offset:op.offset)+field)*
+        const double down=(mode.downlink_hz+sign*(op.offset+tx_trim)+field)*
             (actual->down.range_rate_km_s-predicted->down.range_rate_km_s);
-        const double trim_error=(field-matrix_rx_trim_hz(mode,settings))*
+        const double trim_error=(field+sign*tx_trim-matrix_rx_trim_hz(mode,settings))*
             (1-predicted->down.range_rate_km_s/299792.458);
         return trim_error-(down+(mode.inverting?-up:up))/299792.458;
     };
@@ -109,7 +131,8 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     // residual during DATA. Integrate the deviation only once.
     const bool variable=op.radius_miles||op.correction!=Adjustment{}||
         (orbit.period_seconds()<=7200&&settings.orbit_scenario!=OrbitScenario::exact)||
-        (mode.norad==44909&&matrix_rx_trim_hz(mode,settings)!=rs44_reference_rx_trim_hz);
+        matrix_rx_trim_hz(mode,settings)!=(mode.norad==44909?rs44_reference_rx_trim_hz:0.)||
+        matrix_tx_trim_hz(mode,settings)!=0.;
     if(variable||settings.scenario!=SpacecraftScenario::reference) {
         const int count=static_cast<int>(std::clamp(std::ceil(duration/.25),1.,1024.));
         for(int i=0;i<=count;++i) {
@@ -182,7 +205,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     if(mode.receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,settings.bands))return {};
     // A simulated carrier outside this relay cannot produce a contact.
     // Live transmission decisions remain entirely with the operator.
-    if(!std::isfinite(op.offset)||std::abs(op.offset)>=mode.bandwidth_hz*.5)return {};
+    if(!satellite_channel_in_passband(mode,op.offset,settings))return {};
     const auto& pass=op.window;
     const double first=std::max(utc,pass.start_utc+.25),last=pass.end_utc-.25;
     if(last<=first)return {};
@@ -242,13 +265,15 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         // A simulated TO-108 burst must still cover the entire train.
         if(begin+duration+slack>last||(schedule==SatelliteSchedule::simulated&&
             !spacecraft_covers(orbit,mode,begin,duration,settings.scenario)))return {};
+        if(schedule==SatelliteSchedule::conditional&&
+           !live_illumination_covers(orbit,mode,begin,begin+duration+slack,op.correction))return {};
         // Check this proposed emission interval, not a whole orbit or the
         // interval spent waiting for the pass. Replan at most once for the
         // shared 20% setting, even if several vulnerable relays are present.
         const auto* check=op.courtesy_orbits?op.courtesy_orbits:
                           target!=UplinkTarget::normal?op.headroom_orbits:nullptr;
         if(check&&!affected) {
-            affected=courtesy_overlap(op.index,op.offset,*check,station,
+            affected=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*check,station,
                                       op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments);
             if(affected) {
                 if(target!=UplinkTarget::normal)return {};
@@ -418,6 +443,43 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
                 result=std::move(fit);
         }
     }
+    if(!result&&schedule==SatelliteSchedule::conditional&&mode.norad==7530) {
+        // A pass may enter or leave shadow. Search the illuminated fragments
+        // so a valid train need not straddle the eclipse boundary. No
+        // assumption is made about which AO-7 mode its timer selected.
+        const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
+        if(!(std::isfinite(first)&&std::isfinite(last)&&last>first&&last-first<7200))return {};
+        const auto fit_fragment=[&](double a,double b)->std::optional<SatelliteTransfer> {
+            if(a==first&&b==last)return {};
+            auto sub=op;
+            sub.window.start_utc=a;
+            sub.window.end_utc=b;
+            sub.window.peak_utc=(a+b)*.5;
+            return try_window(sub);
+        };
+        bool lit=live_illumination(orbit,mode,first,op.correction);
+        double start=first,previous=first;
+        while(previous<last) {
+            const double next=std::min(last,previous+spacecraft_step_seconds);
+            const bool next_lit=live_illumination(orbit,mode,next,op.correction);
+            if(lit!=next_lit) {
+                // Keep the illuminated side of the boundary. The full
+                // forecast checks the resulting train and launch slack.
+                double lo=previous,hi=next;
+                for(int j=0;j<16;++j) {
+                    const double mid=(lo+hi)*.5;
+                    if(live_illumination(orbit,mode,mid,op.correction)==lit)lo=mid;
+                    else hi=mid;
+                }
+                if(lit) {
+                    if(auto fit=fit_fragment(start,lo))return fit;
+                } else start=hi;
+                lit=next_lit;
+            }
+            previous=next;
+        }
+        if(lit)if(auto fit=fit_fragment(start,last))return fit;
+    }
     if(result||schedule!=SatelliteSchedule::simulated)return result;
     const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
     // When the best geometry crossed an outage, try the separate powered
@@ -543,7 +605,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         result.failure=SatellitePassAssessment::no_path;
         return result;
     }
-    if(!satellite_in_bands(mode,settings.bands)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
+    if(!satellite_in_bands(mode,settings.bands)||!satellite_channel_in_passband(mode,op.offset,settings)) {
         result.failure=SatellitePassAssessment::off_band;
         return result;
     }
@@ -586,6 +648,7 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
     if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz)return false;
+    if(!live_illumination_covers(orbit,mode,utc,transfer.latest_end_utc,adjustment))return false;
     if(transfer.target!=UplinkTarget::normal&&(!budget.automatic_power||
        !(budget.watts>satellite_power_limit_threshold_watts)||transfer.affected||
        budget.courtesy!=matrix::AveragePower::full||transfer.link.courtesy!=matrix::AveragePower::full))

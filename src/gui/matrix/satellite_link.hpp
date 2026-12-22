@@ -2,6 +2,7 @@
 
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/frequency_trim.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/noise.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -42,9 +43,9 @@ struct SatelliteSettings {
     SatelliteBands bands=SatelliteBands::amateur;
     bool automatic_courtesy=false;
     std::optional<double> peer_gain_db{}; // Destination antenna. Unset follows gain_db.
-    std::optional<double> rs44_rx_trim_hz{}; // Unset uses the field starting estimate.
     std::optional<double> shared_cn0_db_hz{}; // Agreed LEO waveform reference, never physical gain.
     double indoor_loss_db=0; // Extra LEO downlink loss at the destination only.
+    satellite::FrequencyTrims trims{}; // Independent, spacecraft-frame RX and TX corrections.
 };
 
 struct SatelliteLink {
@@ -70,6 +71,20 @@ void apply_satellite_rf_reference(matrix::LinkInputs&);
 // Audio IF for the public uplink. Both split dials compensate this offset.
 double satellite_audio_hz(double nominal_uplink_hz);
 double matrix_rx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
+double matrix_tx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
+bool satellite_channel_in_passband(const satellite::Mode&,double offset,const SatelliteSettings&);
+// Advisory for the complete DATA tone allocation in spacecraft uplink Hz.
+// The estimate includes a tone-width skirt and configured hopping, but
+// excludes optional Helper/cover signals and the actual transmitter mask.
+enum class SatellitePlacementKind {
+    invalid, inside, thermal_only, relay_edge, qo100_narrow, qo100_wide, qo100_outside
+};
+struct SatellitePlacement {
+    SatellitePlacementKind kind=SatellitePlacementKind::invalid;
+    double low_hz=0,high_hz=0;
+};
+SatellitePlacement satellite_placement(const satellite::Mode&,double offset,
+                                      const SatelliteSettings&,const matrix::Profile&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings);
 // Matrix SSB dials, including the audio offset and any low-side converters.

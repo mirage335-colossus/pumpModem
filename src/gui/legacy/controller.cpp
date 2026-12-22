@@ -1093,6 +1093,8 @@ void Controller::poll() {
             settings.signing=p.pending_tx->signing;
             settings.ft_slot=p.pending_tx->slot;
         }
+        if(p.satellites.visible()&&!simplex)
+            settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
         if((p.satellites.visible()&&!p.satellites.configure(settings,simplex))||
            (p.console_rig.direct()&&!p.console_rig.configure(settings,simplex))) {
             if(p.pending_tx) {
@@ -1101,8 +1103,6 @@ void Controller::poll() {
             }
             return;
         }
-        if(p.satellites.visible()&&!simplex)
-            settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
         p.session.configure(settings);p.reconfigure=false;p.failed=false;
         if(simplex) {
             const auto& submitted=*p.pending_tx;
@@ -1218,7 +1218,7 @@ void Controller::select(F field,std::string value) {
         }
         return;
     }
-    if(SatellitePanel::view_control(field)) {
+    if(SatellitePanel::view_control(field)||field==F::legacy_sat_trim_target) {
         if(p.satellites.select(field,value))++p.revision;
         return;
     }

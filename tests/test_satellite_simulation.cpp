@@ -607,6 +607,59 @@ void direct_beacon() {
     check(revisit.state().beacon_center_hz==bias&&revisit.state().adjustments.empty(),
           "beacon centering unavailable on revisit or promoted to orbital fit");
 }
+void displaced_beacon() {
+    auto s=setup();
+    const auto modes=catalog();
+    const auto it=std::ranges::find(modes,44909,&Mode::norad);
+    check(it!=modes.end(),"RS-44 fixture missing");
+    const auto index=static_cast<std::size_t>(it-modes.begin());
+    // Start on the field-hypothesis dwell, with the same geometric orbit
+    // and tuning in both runs. Only the generated beacon RF differs.
+    const double start=120*std::ceil(epoch/120)+.125;
+    const auto point=s.orbits.at(44909).at(start,{});
+    check(point.has_value(),"RS-44 orbit unavailable");
+    s.site={point->latitude_deg,point->longitude_deg,0};
+    s.enabled.assign(modes.size(),false);
+    s.enabled[index]=true;
+    s.target=index;
+    s.operation="beacon";
+    s.aging=false;
+    s.radius_miles=0;
+    s.gain_db=20;
+    s.scenario=SpacecraftScenario::typical;
+    // Survey calibration moves only the listening dial. A relay trim
+    // must not be added to the direct beacon or to generated truth.
+    auto listening=s;
+    listening.operation="listen";
+    SurveyScene nominal(listening,start);
+    listening.trims.set(*it,{{-1900.},125.});
+    SurveyScene calibrated(listening,start);
+    nominal.step();calibrated.step();
+    check(!nominal.state().selection.beacon_tile&&nominal.state().rx_hz>0&&
+          std::abs(calibrated.state().rx_hz-nominal.state().rx_hz-700.)<.03,
+          "RS-44 simulated Listen applied the reference twice or ignored the selected RX trim");
+    SurveyScene typical(s,start);
+    s.trims=listening.trims;
+    s.scenario=SpacecraftScenario::stressed;
+    SurveyScene stressed(s,start);
+    for(int i=0;i<160;++i) {
+        typical.step();stressed.step();
+        check(typical.state().rx_hz==stressed.state().rx_hz,"beacon truth leaked into tuning");
+    }
+    const auto ridge=[](const SurveyState& state) {
+        double sum=0;
+        unsigned count=0;
+        for(const auto& row:state.rows) {
+            const auto peak=std::ranges::max_element(row);
+            if(*peak>150) {sum+=peak-row.begin();++count;}
+        }
+        check(count>=8,"RS-44 displaced beacon absent from waterfall");
+        return sum/count;
+    };
+    // The 703 Hz separation is visible at 7.8125 Hz per FFT bin.
+    check(std::abs((ridge(typical.state())-ridge(stressed.state()))*7.8125-703)<60,
+          "RS-44 simulated beacon offsets did not reach the audio");
+}
 void fm_receive() {
     const auto modes=catalog();
     for(const int id:{27607,25544}) {
@@ -750,6 +803,7 @@ int main() {
         intensive_windows();
         aging_cases();
         direct_beacon();
+        displaced_beacon();
         fm_receive();
         scene();
         cedar_park_pass();

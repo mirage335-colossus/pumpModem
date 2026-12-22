@@ -1,4 +1,7 @@
 #include "datapump/satellite/simulation.hpp"
+#include "datapump/satellite/beacon_acquisition.hpp"
+#include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/traffic.hpp"
 
@@ -198,7 +201,7 @@ struct SurveyScene::Impl {
     Site receiver;
     double since=0,previous_dial=0,scan_slope=0;
     Adjustment previous_track{};
-    double center_anchor=-1;
+    double center_anchor=-1,held_center=0;
     Traffic traffic,auxiliary;
     Detector detector;
     std::vector<Candidate> candidates;
@@ -243,11 +246,14 @@ struct SurveyScene::Impl {
         candidates.clear();
         for(std::size_t i=0;i<catalog().size();++i) {
             if(!config.enabled[i]||(config.target&&i!=config.target))continue;
-            if(config.operation=="beacon"&&!catalog()[i].beacon_hz)continue;
+            const auto& mode=catalog()[i];
+            if(config.operation=="beacon"&&!(config.target?mode.selected_beacon_hz():mode.beacon_hz))continue;
             const auto p=position(i,t);
             if(!p)continue;
             if(!config.target&&config.operation!="scan"&&
                p->elevation_deg+region_bounds(*p,config.radius_miles).elevation_error_deg<0)continue;
+            if(!config.target&&config.operation!="scan"&&catalog()[i].norad==7530&&
+               sunlight_fraction(*p,t)==0)continue;
             candidates.push_back({i,p->elevation_deg,last_use[i]});
         }
         return select_window(candidates,t,config.operation=="scan",view.selection.index,since);
@@ -261,7 +267,7 @@ struct SurveyScene::Impl {
             view.rows.emplace_back().fill(160);
         }
         view.residual_hz_s=view.rx_hz=view.listening_offset_hz=previous_dial=0;
-        view.beacon_center_hz.reset();center_anchor=-1;
+        view.beacon_center_hz.reset();center_anchor=-1;held_center=0;
     }
     void remember(const Detection& d) {
         if(!d.qth||d.kind==Detection::power)return;
@@ -316,7 +322,12 @@ struct SurveyScene::Impl {
         if(!p||!next){boundary();return;}
         if(previous_dial!=0&&track!=previous_track)boundary();
         previous_track=track;
-        const double base=beacon?follow_beacon_hz(m,t):listening_center_hz(m);
+        const auto trim=config.trims.get(m);
+        const double initial=m.norad==44909?rs44_reference_rx_trim_hz:0.;
+        // The synthetic station's receiver can move independently of its
+        // signal generator. Sweep tiles stay on the absolute RF grid.
+        const double shift=scan||beacon?0.:trim.rx_hz.value_or(initial)-initial;
+        const double base=beacon?follow_beacon_hz(m,t):listening_center_hz(m)+shift;
         const auto& choice=view.selection;
         const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
                                  scan_center_hz(m,choice.tile_time)):base;
@@ -334,15 +345,26 @@ struct SurveyScene::Impl {
         // Hold a learned center for a dwell. Reconstruct absolute RF with
         // that same offset, even when detections arrive after the samples.
         const double visit=cw?listening_anchor(t):-1;
+        const bool primary=cw&&base==m.beacon_hz;
+        if(primary)ref.center.reference(m.norad,base);
         const auto next_bias=visit==center_anchor?view.beacon_center_hz:
-            cw?ref.center.bias(t):std::nullopt;
-        const double center=next_bias.value_or(0.);
+            primary?ref.center.bias(t):std::nullopt;
+        // The reference scenario is the controlled, nominal-frequency
+        // experiment used to isolate orbital recovery. Typical/stressed
+        // exercise the same cold-start hypothesis search as the radio.
+        double center=0.;
+        if(primary) {
+            if(visit==center_anchor)center=held_center;
+            else if(m.beacon_only&&trim.rx_hz)center=*trim.rx_hz*(1-p->range_rate_km_s/light);
+            else if(config.scenario==SpacecraftScenario::reference)center=ref.center.bias(t).value_or(0.);
+            else center=beacon_tuning_bias(ref.center,m.norad,base,t);
+        }
         const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-1550+offset+center;
         const double accel=(next->range_rate_km_s-p->range_rate_km_s)/step_seconds;
         const double slew=-down*accel/light;
-        if(previous_dial!=0&&(std::abs(previous_dial-dial)>1000||
-           center!=view.beacon_center_hz.value_or(0)))boundary();
+        if(previous_dial!=0&&(std::abs(previous_dial-dial)>1000||center!=held_center))boundary();
         center_anchor=visit;
+        held_center=center;
         view.beacon_center_hz=next_bias;
         view.listening_offset_hz=offset;
         if(previous_dial==0)scan_slope=scan?slew:0;
@@ -367,6 +389,13 @@ struct SurveyScene::Impl {
         const double oscillator_hz=m.norad==62391&&config.scenario!=SpacecraftScenario::reference?
             -290.+if_hz*5e-9*std::sin(t/120.):if_hz*1e-6*(.045+.005*std::sin(t/120.));
         const auto health=spacecraft_state(orbit,m,t,config.scenario);
+        // Independent illustrative RF truths for the exact RS-44 beacon.
+        // These scenarios describe net observed offsets, not a diagnosis of
+        // spacecraft hardware. Never feed them into the tuner or orbit fit.
+        Mode physical_mode=m;
+        if(rs44_beacon(m.norad,m.beacon_hz))
+            physical_mode.beacon_hz+=config.scenario==SpacecraftScenario::typical?-1900.:
+                config.scenario==SpacecraftScenario::stressed?-2603.:0.;
         // The same receive gain applies to both traffic and the independent
         // ground-fed QO-100 beacon in the synthesized downlink.
         const double receive_gain=m.norad==43700?config.qo100_rx_gain_db.value_or(config.gain_db):config.gain_db;
@@ -384,7 +413,7 @@ struct SurveyScene::Impl {
             const auto sender=caller.site;
             const auto tx=actual(t,sender),tx_next=actual(t+step_seconds,sender);
             if(!tx||!tx_next)return {};
-            TrafficFrame frame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
+            TrafficFrame frame{physical_mode,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
                 historical,sender,who,receive_gain,tx->range_km,extra,caller.id,
@@ -411,7 +440,7 @@ struct SurveyScene::Impl {
         };
         if(m.receive_only()) {
             // Direct spacecraft signals have no linear uplink or caller.
-            TrafficFrame frame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
+            TrafficFrame frame{physical_mode,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,false,0,0,scan?0:slew};
             frame.gain_db=receive_gain;
             frame.noise=config.noise;
@@ -445,13 +474,12 @@ struct SurveyScene::Impl {
             if(!when)continue;
             const double q=1-when->range_rate_km_s/light;
             const double rf=(scan?dial:base*q-1550+offset+center)+d.audio_hz;
-            const double guard=scan?m.downlink_hz*30e-6:500.;
-            const bool relay=!m.receive_only()&&std::abs(rf-m.downlink_hz*(scan?1.:q))<=.5*m.bandwidth_hz+guard;
+            const bool in_band=downlink_candidate(m,rf,q,scan,trim.rx_hz);
+            const bool relay=!m.receive_only()&&in_band;
             const double reference_hz=nearest_beacon_hz(m,rf);
-            const bool reference=reference_hz&&(d.kind==Detection::power||d.kind==Detection::cw)&&
-                std::abs(rf-reference_hz*(scan?1.:q))<=(scan?reference_hz*30e-6+500:500.);
-            const bool fm=m.fm_only&&d.kind==Detection::power&&
-                std::abs(rf-m.downlink_hz*(scan?1.:q))<=(scan?m.downlink_hz*30e-6+1500:1500.);
+            const bool reference=(d.kind==Detection::power||d.kind==Detection::cw)&&
+                beacon_candidate(m.norad,reference_hz,rf,q,scan);
+            const bool fm=m.fm_only&&d.kind==Detection::power&&in_band;
             if(!relay&&!reference&&!fm)continue;
             if(relay&&!scan&&!beacon)dwell.observe_ft(m,d);
             if(relay&&!scan&&!beacon&&d.track) {

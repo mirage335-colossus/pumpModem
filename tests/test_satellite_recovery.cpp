@@ -1,5 +1,6 @@
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
+#include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -22,7 +23,40 @@ void check(bool ok, const char* message) {
 }
 void scan() {
     const auto modes=catalog();
+    for(const auto& mode:modes) {
+        for(double q:{1.-30e-6,1.,1.+30e-6}) {
+            if(mode.beacon_only) {
+                check(!downlink_candidate(mode,mode.downlink_hz*q,q,false),"CW treated as a relay");
+                continue;
+            }
+            const double low=mode.downlink_hz-mode.bandwidth_hz/2;
+            const double high=mode.downlink_hz+mode.bandwidth_hz/2;
+            for(double rf:{low,high}) {
+                check(downlink_candidate(mode,rf*q,q,false)&&downlink_candidate(mode,rf*q,q,true),
+                      "Doppler-shifted passband edge lost");
+                check(downlink_candidate(mode,(rf+5000)*q,q,false,5000.),
+                      "calibrated receive window discarded at evidence gate");
+            }
+            check(!downlink_candidate(mode,(high+8000)*q,q,false),"unrelated high RF accepted");
+            if(mode.norad==44909)
+                check(downlink_candidate(mode,(low-2642)*q,q,false)&&
+                      blind_downlink(mode,1000).contains((low-2642)*q)&&
+                      !downlink_candidate(mode,beacon*q,q,false),"RS-44 field edge or unrelated beacon");
+            else if(!mode.fm_only)
+                check(!downlink_candidate(mode,(low-2642)*q,q,false),"RS-44 offset leaked to another mode");
+            if(mode.fm_only) {
+                check(downlink_candidate(mode,(high+5000)*q,q,false)==(mode.norad==27607)&&
+                      !downlink_candidate(mode,(high+2500)*q,q,false,5000.),
+                      "FM alternate alias or unobserved gap accepted");
+            }
+        }
+    }
     const auto to=std::ranges::find(modes,44881,&Mode::norad);
+    const auto jo=std::ranges::find(modes,43803,&Mode::norad);
+    check(jo!=modes.end()&&follow_beacon_hz(*jo,0)==145840000&&
+          follow_beacon_hz(*jo,30)==145840000&&nearest_beacon_hz(*jo,145840100)==145840000&&
+          scan_beacon_hz(*jo,0)==0&&scan_beacon_hz(*jo,40)==0&&
+          !direct_carrier(*jo),"historical JO-97 reference must be opt-in only");
     check(to!=modes.end()&&follow_beacon_hz(*to,29.99)==145910000&&
           follow_beacon_hz(*to,30)==145890000&&follow_beacon_hz(*to,60)==145910000,
           "TO-108 did not visit both reported carriers");
@@ -44,6 +78,13 @@ void scan() {
             check(std::ranges::any_of(fm,[&](double hz) {
                 return std::abs(hz-mode.downlink_hz*(1+shift))<1000;
             }),"FM scan missed Doppler interval");
+        if(mode.norad==27607) {
+            check(fm[1]==436800000.,"SO-50 alternate was not visited early");
+            for(double shift:{-30e-6,0.,30e-6})
+                check(std::ranges::any_of(fm,[&](double hz) {
+                    return std::abs(hz-436800000.*(1+shift))<1000;
+                }),"SO-50 alternate Doppler interval was not covered");
+        }
         check(scan_center_hz(mode,std::numeric_limits<double>::quiet_NaN())==0&&
               scan_beacon_hz(mode,0)==0,"FM scan invented a beacon");
     }
@@ -68,6 +109,20 @@ void scan() {
               "scan covers separate beacon and passband Doppler limits");
     }
     check(scan_center_hz(m, std::numeric_limits<double>::quiet_NaN()) == 0, "invalid time");
+    // Both scan routes must cover the field-offset beacon even at the
+    // geometric Doppler extremes. Keep the nominal relay in the sweep too.
+    std::vector<double> pass_tiles,beacon_tiles;
+    for(int k=0;k<1200;++k) {
+        pass_tiles.push_back(scan_center_hz(m,40.*k));
+        beacon_tiles.push_back(scan_beacon_hz(m,40.*k));
+    }
+    for(double doppler:{-30e-6,-15e-6,0.,15e-6,30e-6})
+        for(double bias:{-3100.,-2603.,-1900.,-1400.,0.,500.}) {
+            const double rf=beacon*(1+doppler)+bias;
+            for(const auto* sweep:{&pass_tiles,&beacon_tiles})
+                check(std::ranges::any_of(*sweep,[&](double dial){return std::abs(dial-rf)<1000;}),
+                      "RS-44 scan missed displaced Doppler edge");
+        }
     tiles.clear();
     for (int k=0;k<200;++k) tiles.push_back(scan_beacon_hz(separated,40.0*k));
     for (double f : {436000000.0-(436000000.0*30e-6+500),

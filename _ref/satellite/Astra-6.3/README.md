@@ -2,12 +2,22 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**[Operating requirements for all 11 radio plans](operating-requirements.md)**
+compares the spacecraft, mode restrictions, access tones, telemetry,
+power and frequency plans. It separates long-term guidance from the
+[22 December service review](operating-requirements.md#dated-evidence-kept-out-of-live-availability-decisions).
+
 **Start with the [Cedar Park field lessons](field-lessons.md)** for
 the combined IC-7100, FT4, tracking, power and simulation findings.
 See [reply timing](rs44-auto-field.md#choosing-a-reply-slot) for how a
 correctly synchronized call can land in the other station's transmit
 period and [what to record](field-lessons.md#what-to-record) for the
 measurements still missing.
+
+**[Frequency acquisition across passes and modulations](frequency-acquisition.md).**
+The two Cedar Park passes and earlier operator reports constrain a broad
+RS-44 search. The comparison distinguishes local RX tuning, independently
+measured TX correction and the observations used for orbital fitting.
 
 **[Map of AB3PI’s FT4 reception through RS-44](../../../_demonstration/ft4-satellite-reception/README.md).**
 Lines from Cedar Park, Texas, connect seven receiving sites across

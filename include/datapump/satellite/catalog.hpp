@@ -13,7 +13,7 @@ enum class OrbitClass { leo, geo };
 // Nominal spacecraft-frame frequencies, in Hz. A mode covers a symmetric
 // passband centered on each frequency. Positive uplink displacement maps to
 // negative downlink displacement when inverting is true. Beacon 0 means no
-// usable nominal reference is known.
+// primary reference for automatic surveys.
 struct Mode {
     int norad;
     std::string_view name;
@@ -29,12 +29,14 @@ struct Mode {
     // Narrow SSB monitoring of FM repeater activity. These carriers are
     // neither linear passbands nor stable, known-frequency references.
     bool fm_only = false;
-    // Separated from the primary by more than one USB passband and its
-    // Doppler range. A telemetry carrier is activity evidence only.
+    // With a primary, alternate between the separate targets. Without
+    // one, offer this historical telemetry channel on explicit selection
+    // only. A telemetry carrier is activity evidence only.
     double auxiliary_beacon_hz = 0;
     OrbitClass orbit_class = OrbitClass::leo;
     constexpr bool geostationary() const {return orbit_class==OrbitClass::geo;}
     constexpr bool receive_only() const {return beacon_only||fm_only;}
+    constexpr double selected_beacon_hz() const {return beacon_hz>0?beacon_hz:auxiliary_beacon_hz;}
 };
 
 // Excludes ground-fed beacons, telemetry and FM voice repeaters.
