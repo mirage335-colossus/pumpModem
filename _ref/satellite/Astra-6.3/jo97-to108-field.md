@@ -87,6 +87,17 @@ amplitude with the USB mixer at 116/128 (−12 dB), then restored
 off. The restored dial was 435.605013 MHz USB-D with split enabled.
 USB disconnected before a separate quiet 440 MHz FM park could be set.
 
+**Software follow-up.** [Legacy Satellite](../../../src/gui/legacy/satellite_panel.cpp)
+now retains the serial worker's release outcome when tracking stops.
+The [memory-only transport tests](../../../tests/test_satellite_monitor.cpp)
+exercise a successful restore, a failed VFO write and release without
+restoring. The [panel tests](../../../tests/test_satellite_legacy.cpp)
+also change the dial externally and check that the warning survives
+refresh without overriding the operator's dial. A successful restore
+refers to the saved session settings. It cannot establish quiet parking,
+continued physical RX or the state after a later USB loss. Check the
+radio locally if the result is uncertain.
+
 ## Time available to hear a reply
 
 For each CSV row, subtract the UTC slot start from the request,

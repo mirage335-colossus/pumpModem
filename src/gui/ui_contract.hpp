@@ -96,10 +96,11 @@ enum class Field {
     satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_ft_uplink, satellite_orbit_scenario, satellite_map_filter, satellite_history,
     satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands,
     satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status,
-    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_orbit,
+    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_ft_intensive, satellite_orbit,
     legacy_sat_operation, legacy_sat_target, legacy_sat_list, legacy_sat_latitude, legacy_sat_longitude,
     legacy_sat_port, legacy_sat_offset, legacy_sat_power, legacy_sat_minimum, legacy_sat_status, legacy_sat_detail,
-    legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_status, count
+    legacy_sat_projection, legacy_sat_exaggeration, legacy_sat_rotation, legacy_scan_list, legacy_scan_status,
+    legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_slot, legacy_ft_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -154,7 +155,8 @@ enum class Command {
     legacy_fill_practice, legacy_sending_check,
     satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
-    legacy_sat_apply, legacy_sat_listen, legacy_sat_setup
+    legacy_sat_apply, legacy_sat_listen, legacy_sat_setup, legacy_sat_full_map,
+    legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

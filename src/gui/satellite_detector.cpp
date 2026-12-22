@@ -427,9 +427,15 @@ struct Detector::Impl {
         std::vector<float> offsets,input_offsets;
         std::vector<std::complex<float>> received;
         legacy::FtxBrowser browser;
+        std::unique_ptr<legacy::FtxBrowser> replay;
+        int cursor=0;
         Bank(Impl& owner,double start,double slope,double center,int duration)
             : origin(start),offset(-center*slope),length(duration),
-              browser(false,[this,&owner](legacy::Config config,std::string_view text,std::int64_t start_sample,bool standard_grid) {
+              browser(false,callback(owner,false),true,false) {
+            offsets.reserve(bank_length);received.reserve(bank_length);
+        }
+        legacy::FtxBrowser::GridCallback callback(Impl& owner,bool historical) {
+            return [this,&owner,historical](legacy::Config config,std::string_view text,std::int64_t start_sample,bool standard_grid) {
                   const int duration=config.mode==legacy::Mode::ft4?40320:101120;
                   auto mid=start_sample+duration/2;
                   if(mid<0||mid>=static_cast<std::int64_t>(offsets.size()))return;
@@ -445,6 +451,7 @@ struct Detector::Impl {
                   }
                   Detection event{kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
                               std::numeric_limits<double>::quiet_NaN(),qth};
+                  event.ft_intensive=historical;
                   // Preserve decoded text for display only. The decoder may
                   // also return a descriptive placeholder for an unsupported
                   // frame type, which is not an over-the-air message.
@@ -460,7 +467,19 @@ struct Detector::Impl {
                       }
                   }
                   owner.emit(event);
-              },true) {offsets.reserve(bank_length);received.reserve(bank_length);}
+            };
+        }
+        void replay_step(Impl& owner) {
+            if(cursor>=count)return;
+            // Reuse the exact real component supplied to live search. Never
+            // reconstruct phase from the current slope or current radio dial.
+            if(!replay)replay=std::make_unique<legacy::FtxBrowser>(true,callback(owner,true),false,false);
+            std::array<float,384> part;
+            const int n=std::min(count-cursor,static_cast<int>(part.size()));
+            for(int i=0;i<n;++i)part[i]=received[static_cast<std::size_t>(cursor+i)].real();
+            replay->push(std::span<const float>(part).first(n));
+            cursor+=n;
+        }
         void push(std::complex<float> z,double slope,double input_shift) {
             offsets.push_back(static_cast<float>(offset));
             // Most simulation banks never translate input audio. Materialize
@@ -481,28 +500,35 @@ struct Detector::Impl {
     Analytic analytic;
     Spectrum spectrum;
     std::array<std::unique_ptr<Bank>,2> banks;
-    bool banks_started=false;
+    bool banks_started=false,intensive=false;
     std::unique_ptr<detail::BeaconCw> cw;
-    std::deque<Detection> recent;
+    // Keep frequent power-track updates from evicting a live FT decode
+    // before the history cursor reaches that same burst.
+    std::deque<Detection> recent,ft_recent;
     std::vector<Detection>* output=nullptr;
     int input_rate=0;
     double epoch=0, mix_phase=0;
     std::int64_t input_count=0;
     void reset() {
         input_rate=0;input_count=0;mix_phase=0;banks_started=false;analytic.reset();spectrum.reset();recent.clear();
+        ft_recent.clear();
         for(auto& bank:banks)bank.reset();
         cw.reset();
     }
     bool already_seen(const Detection& d) const {
-        return std::any_of(recent.begin(),recent.end(),[&](const auto& old) {
-            return old.kind==d.kind&&std::abs(old.utc-d.utc)<1.0&&std::abs(old.audio_hz-d.audio_hz)<20.;
+        const bool ft=d.kind==Detection::ft4||d.kind==Detection::ft8;
+        const auto& stream=ft?ft_recent:recent;
+        return std::any_of(stream.begin(),stream.end(),[&](const auto& old) {
+            return old.kind==d.kind&&std::abs(old.utc-d.utc)<1.0&&std::abs(old.audio_hz-d.audio_hz)<20.&&
+                (!ft||old.text==d.text);
         });
     }
     void emit(Detection d) {
-        while(!recent.empty()&&d.utc-recent.front().utc>40)recent.pop_front();
+        auto& stream=d.kind==Detection::ft4||d.kind==Detection::ft8?ft_recent:recent;
+        while(!stream.empty()&&d.utc-stream.front().utc>40)stream.pop_front();
         if(already_seen(d))return;
-        recent.push_back(d);
-        if(recent.size()>256)recent.pop_front();
+        stream.push_back(d);
+        if(stream.size()>256)stream.pop_front();
         if(output&&output->size()<256)output->push_back(std::move(d));
     }
     void sample(float x,std::int64_t index,double slope,double offset,double offset_rate,double offset_epoch,double beacon_audio_hz) {
@@ -539,6 +565,27 @@ struct Detector::Impl {
 Detector::Detector():impl_(std::make_unique<Impl>()){}
 Detector::~Detector()=default;
 void Detector::reset(){impl_->reset();}
+void Detector::set_ft_intensive(bool enabled) {
+    if(enabled==impl_->intensive)return;
+    impl_->intensive=enabled;
+    if(!enabled)for(auto& bank:impl_->banks)if(bank) {
+        bank->replay.reset();
+        bank->cursor=0;
+    }
+}
+bool Detector::ft_pending() const {
+    return impl_->intensive&&std::ranges::any_of(impl_->banks,[](const auto& bank) {
+        return bank&&bank->cursor<bank->count;
+    });
+}
+std::vector<Detection> Detector::replay_ft() {
+    std::vector<Detection> out;
+    if(!impl_->intensive)return out;
+    impl_->output=&out;
+    for(auto& bank:impl_->banks)if(bank)bank->replay_step(*impl_);
+    impl_->output=nullptr;
+    return out;
+}
 std::vector<SpectrumRow> Detector::take_spectrum(){return impl_->spectrum.take_rows();}
 std::vector<Detection> Detector::push(std::span<const float> samples,int sample_rate,double first_utc,double slope_hz_s,double offset_hz,double offset_rate_hz_s,double beacon_audio_hz) {
     std::vector<Detection> out;

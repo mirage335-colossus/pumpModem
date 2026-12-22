@@ -634,6 +634,12 @@ void SatellitePanel::stop() {
     field(F::satellite_operation).selected="preview";
     if(field(F::satellite_ptt).selected=="civ")field(F::satellite_ptt).selected="auto";
 }
+void SatellitePanel::set_ft_intensive(bool enabled) {
+    // Keep the same audio stream, tune, simulation clock and pass evidence.
+    field(F::satellite_ft_intensive).checked=enabled;
+    if(monitoring_)monitor_->set_ft_intensive(enabled);
+    if(simulation_)simulation_->set_ft_intensive(enabled);
+}
 void SatellitePanel::source_changed() {
     // Neither a simulated tune request nor its diagnostic marks can cross
     // the boundary to the real serial port or prediction history.
@@ -1357,11 +1363,14 @@ void SatellitePanel::observe(double utc) {
         if(motion==BeaconTrack::Motion::moving)e.moving_utc=d.utc;
         if(compare&&motion==BeaconTrack::Motion::provisional&&d.utc-e.fixed_utc<30)continue;
         const int level=power||(morse&&!identified)?1:2;
-        if(level>=e.evidence||d.utc-e.observed>day) {
+        // A historical decode can upgrade a newer power hit, but must not
+        // replace a more recent decode of the same quality.
+        if(level>e.evidence||(level==e.evidence&&d.utc>e.observed)||d.utc-e.observed>day) {
             e.evidence=level;e.observed=d.utc;
             e.source=d.kind==Detection::ft8?"FT8":d.kind==Detection::ft4?"FT4":
                 morse?(identified?"CW ID":"CW ?"):motion==BeaconTrack::Motion::moving?"Doppler":"Power "+number(d.snr_db)+" dB";
-            if(!d.text.empty()&&!power) {
+            if(d.ft_intensive)e.source+=" deep";
+            if(!d.text.empty()&&!power&&d.utc>=e.decoded_utc) {
                 e.decoded=decoded_text(e.source,d);e.decoded_utc=d.utc;
             }
         }
@@ -1981,6 +1990,7 @@ void SatellitePanel::advance_simulation(double wall) {
         if(!simulation_) {
             SurveySetup setup;
             setup.site=*predictions_.site;
+            setup.ft_intensive=field(F::satellite_ft_intensive).checked;
             needs_converter_=false;
             const bool automatic=field(F::satellite_rig).selected=="auto";
             setup.gain_db=settings().gain_db;
@@ -2034,7 +2044,8 @@ void SatellitePanel::advance_simulation(double wall) {
             e.evidence=level;e.observed=d->utc;
             e.source=d->kind==Detection::ft4?"Sim FT4":d->kind==Detection::ft8?"Sim FT8":
                 cw?(id?"Sim CW ID":"Sim CW ?"):"Sim "+number(d->snr_db)+" dB";
-            if(!d->text.empty()) {e.decoded=decoded_text(e.source,*d);e.decoded_utc=d->utc;}
+            if(d->ft_intensive)e.source+=" deep";
+            if(!d->text.empty()&&d->utc>=e.decoded_utc) {e.decoded=decoded_text(e.source,*d);e.decoded_utc=d->utc;}
         }
     } else simulated_utc_+=elapsed*speed_;
     if(!rate_start_||wall<rate_start_) {
@@ -2137,6 +2148,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(simulation_&&active_)s<<"Sim downlink drift after tuning "<<number(simulated_.residual_hz_s,2)<<" Hz/s\n";
             if(!simulated_.error.empty())s<<simulated_.error<<'\n';
         }
+        if(field(F::satellite_ft_intensive).checked&&(simulation_||monitoring_))
+            s<<"FT4/FT8 Intensive · CPU\n";
         if(const auto* t=live_transfer()) {
             const bool waiting=utc<t->start_utc;
             s<<(geo_only()?"Attended GEO TX":waiting?"Live TX scheduled":"Live TX window")<<" · "<<catalog()[t->index].name
@@ -2543,6 +2556,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             } else if(!preview&&live) {
                 if(!monitor_)monitor_=std::make_shared<Monitor>();
                 if(!monitoring_) {
+                    monitor_->set_ft_intensive(field(F::satellite_ft_intensive).checked);
                     tap_.set([listener=monitor_](std::span<const float> pcm,std::uint32_t rate){listener->audio(pcm,rate);});
                     monitoring_=true;
                 }

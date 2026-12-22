@@ -8,12 +8,12 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
                const char* help="") {
     Control c{kind,field,Command::none,Bitmap::none,page,0,label};
     c.slot=slot;c.scope=ScreenScope::legacy;c.help=help;
-    c.persistent=slot==Slot::clear;
+    c.persistent=slot==Slot::clear||slot==Slot::ft_intensive||slot==Slot::gpu;
     c.purpose=(slot==Slot::legacy_transmit||slot==Slot::clear)?ControlPurpose::operation:
         kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
     if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
        slot==Slot::legacy_console_dial||slot==Slot::legacy_dial||slot==Slot::legacy_rig||
-       slot==Slot::legacy_console_sideband||slot==Slot::legacy_ft_gpu)
+       slot==Slot::legacy_console_sideband||slot==Slot::gpu||slot==Slot::ft_intensive)
         c.purpose=ControlPurpose::operating_parameter;
     c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
     return c;
@@ -99,13 +99,14 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
     readout(F::legacy_sat_detail,{644,188,536,127},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
-    readout(F::legacy_sat_status,{0,322,727,68},"Pass and radio",
+    readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");
-    shared(Slot::legacy_ft_gpu,{727,339,199,28});
-    auto history=placed(Kind::toggle,F::legacy_historical_search,"FT4 / FT8 history",Slot::none,page,
-        "FT4 and FT8 are monitored continuously. Revisit retained audio for weaker signals. Deeper searches can increase false decodes.");
-    add(history,{926,339,254,28});
-    shared(Slot::legacy_ft_status,{727,369,453,22});
+    setting(Kind::choice,F::legacy_sat_projection,{655,339,167,28},"Map view",
+        "Drag the 3D globe to rotate. Full map also offers altitude scale and rotation controls.");
+    button(C::legacy_sat_full_map,{822,339,168,28},"Full map","Expand the satellite map. Press Escape to return.");
+    setting(Kind::choice,F::legacy_ft_slot,{990,339,190,28},"FT TX slot (UTC)",
+        "Next available or even/odd UTC periods. For a reply, choose the opposite of the caller's latest RX slot. Check the preview before Transmit. No automatic replies.");
+    shared(Slot::legacy_ft_status,{655,369,525,22});
 
     shared(Slot::legacy_profile,{0,417,244,28});
     shared(Slot::legacy_carrier,{244,417,147,28});
@@ -131,7 +132,8 @@ bool owns(Field field) {
 bool owns(Command command) {
     return command==Command::legacy_transmit||
         (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
-        (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup);
+        (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup)||
+        (command>=Command::legacy_scan_add&&command<=Command::legacy_scan_start);
 }
 OverlayDefinition practice_guide(bool reversed) {
     OverlayDefinition view;
@@ -230,8 +232,10 @@ const std::vector<Control>& screen() {
         placed(Kind::label,Field::legacy_rig_status,"",Slot::legacy_rig_status,Page::console,
             "Console leaves RF power under manual control. PO and ALC are raw meter peaks (0–255). "
             "A dash means no sample. Check actual output separately, even if PO reads zero."),
-        placed(Kind::choice,Field::legacy_ft_gpu,"FT4 / FT8 search",Slot::legacy_ft_gpu,Page::console,
-            "Choose processing for FT4 and FT8 reception. The status shows which processor is actually in use."),
+        placed(Kind::toggle,Field::legacy_historical_search,"FT4/FT8 Intensive",Slot::ft_intensive,Page::console,
+            "Revisit retained audio for weaker and drifting FT signals. Shared with Matrix Satellite. Wider searches can increase false decodes."),
+        placed(Kind::toggle,Field::legacy_ft_gpu,"GPU",Slot::gpu,Page::console,
+            "Use a compatible GPU for Legacy FT4/FT8 searches, including history. Receiver status reports CPU fallback."),
         placed(Kind::label,Field::legacy_ft_status,"",Slot::legacy_ft_status,Page::console,
             "FT4 and FT8 receiver status, including acceleration availability."),
         placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
@@ -245,8 +249,6 @@ const std::vector<Control>& screen() {
             "Sign PSK or Olivia text with the selected Legacy private key. Contestia, Morse, FT8 and FT4 remain unsigned."),
         placed(Kind::toggle,Field::legacy_receive_keys,"Receive Signed Public Keys",Slot::legacy_receive_keys,Page::console,
             "Allow verified Legacy key announcements and endorsements to be considered for import."),
-        placed(Kind::toggle,Field::legacy_historical_search,"FT8 / FT4 historical search",Slot::legacy_historical_search,Page::console,
-            "Re-examine retained observations for weaker standard signals. Deep searches can increase false decodes."),
         placed(Kind::toggle,Field::legacy_sos_notifications,"SOS Notifications",Slot::legacy_sos_notifications,Page::console,
             "Show possible Morse SOS calls from any carrier in received text with UTC time and flag the modem header. "
             "Turn off to limit notifications to the Legacy carrier. The waterfall still shows other calls. "
@@ -366,6 +368,18 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_sideband,"Radio mode",Slot::legacy_sideband,Page::legacy_radio),
         placed(Kind::list,Field::legacy_frequencies,"Calling and reference frequencies · select a row to load its settings",Slot::legacy_frequencies,
             Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),
+        [] {auto c=placed(Kind::list,Field::legacy_scan_list,"Scan list · receive only",Slot::legacy_scan_list,Page::legacy_radio,
+            "Add individual frequencies or groups. The IC-7100 scans while this page is open. Satellite windows follow visible passes.");
+            c.list_row_height=44;return c;}(),
+        action(Command::legacy_scan_add,"Add / remove",Slot::legacy_scan_add,Page::legacy_radio),
+        action(Command::legacy_scan_group,"Add group",Slot::legacy_scan_group,Page::legacy_radio),
+        action(Command::legacy_scan_remove,"Remove",Slot::legacy_scan_remove,Page::legacy_radio),
+        action(Command::legacy_scan_clear,"Clear list",Slot::legacy_scan_clear,Page::legacy_radio),
+        action(Command::legacy_scan_start,"Start scan · IC-7100",Slot::legacy_scan_start,Page::legacy_radio,
+            "Use the paired USB radio and sound card for reception only. Stop or leave this page to restore Console settings."),
+        placed(Kind::label,Field::legacy_scan_status,"",Slot::legacy_scan_status,Page::legacy_radio),
+        [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_rf_detail,Page::legacy_radio);
+            c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=15;c.byte_limit=65536;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_rf_detail,"Radio tuning · nominal dial and audio",Slot::legacy_rf_detail,Page::legacy_radio);
             c.multiline=true;c.read_only=true;c.byte_limit=2048;return c;}(),
         placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice,

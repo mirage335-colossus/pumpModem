@@ -30,27 +30,100 @@ void satellite_geometry(const Application& app) {
     };
     const auto& map=satellite([](const auto& c){return c.bitmap==B::legacy_sat_map;});
     const auto& waterfall=satellite([](const auto& c){return c.bitmap==B::legacy_waterfall;});
-    check(map.pointer_coordinates&&map.secondary_pointer&&field(F::legacy_ft_gpu).kind==ui::Kind::choice&&
-          field(F::legacy_historical_search).kind==ui::Kind::toggle&&field(F::legacy_sat_status).read_only,
-          "Satellite needs a clickable station map, live tuning and FT search controls");
+    const auto& full=satellite([](const auto& c){return c.command==ui::Command::legacy_sat_full_map;});
+    const auto& history=control(F::legacy_historical_search);
+    const auto& gpu=control(F::legacy_ft_gpu);
+    check(map.pointer_coordinates&&map.secondary_pointer&&field(F::legacy_sat_projection).kind==ui::Kind::choice&&
+          field(F::legacy_ft_slot).kind==ui::Kind::choice&&field(F::legacy_sat_status).read_only&&
+          full.kind==ui::Kind::action,"Satellite needs a clickable map, projection, full map and live tuning controls");
+    check(history.kind==ui::Kind::toggle&&history.persistent&&history.slot==ui::Slot::ft_intensive&&
+          gpu.kind==ui::Kind::toggle&&gpu.persistent&&gpu.slot==ui::Slot::gpu&&
+          app.control(history).label=="FT4/FT8 Intensive"&&app.control(gpu).label=="GPU"&&
+          std::ranges::count(screen,F::legacy_ft_gpu,&ui::Control::field)==1&&
+          std::ranges::count(screen,F::legacy_historical_search,&ui::Control::field)==1,
+          "Legacy satellite and console must share one pair of FT header toggles");
     for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
                          ui::Rect{0,0,ui::legacy_default_width,ui::legacy_default_height},
                          ui::Rect{0,0,1920,1080}}) {
         const auto frame=[&](const ui::Control& c){return app.control_layout(c,size.w,size.h).frame;};
         const auto world=frame(map),list=frame(field(F::legacy_sat_list)),detail=frame(field(F::legacy_sat_detail));
-        const auto status=frame(field(F::legacy_sat_status)),gpu=frame(field(F::legacy_ft_gpu));
-        const auto history=frame(field(F::legacy_historical_search)),backend=frame(field(F::legacy_ft_status));
+        const auto status=frame(field(F::legacy_sat_status)),projection=frame(field(F::legacy_sat_projection));
+        const auto expand=frame(full),backend=frame(field(F::legacy_ft_status));
+        const auto header=frame(control(F::matrix_header_status)),intensive=frame(history),acceleration=frame(gpu);
+        const auto slot=frame(field(F::legacy_ft_slot));
         const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
         check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==list.y&&
               detail.x==list.x&&detail.y+detail.h<=list.y+list.h&&list.y+list.h<status.y&&
               status.h>=64&&status.y+status.h<size.h,
               "Satellite setup and list must share the space next to a live, readable map");
-        check(status.x+status.w<gpu.x&&gpu.x+gpu.w<history.x&&history.x+history.w<size.w&&
-              gpu.y+gpu.h<=backend.y&&backend.y+backend.h<frame(field(F::legacy_profile)).label_above().y&&
+        check(header.x+header.w<intensive.x&&intensive.w>=160&&intensive.x+intensive.w<acceleration.x&&
+              intensive.y==acceleration.y,"Legacy FT header toggles overlap the shared status or each other");
+        check(status.x+status.w<projection.x&&projection.x+projection.w<expand.x&&expand.x+expand.w<slot.x&&
+              projection.w>=100&&expand.w>=100&&expand.y==projection.y&&slot.y==expand.y&&
+              slot.x+slot.w<size.w&&slot.w>=105&&slot.y+slot.h<=backend.y&&
+              backend.x==projection.x&&backend.y+backend.h<frame(field(F::legacy_profile)).label_above().y&&
               plot.w>=340&&plot.h>=150&&plot.x+plot.w<transcript.x&&
               transcript.y+transcript.h<draft.label_above().y&&draft.x+draft.w<size.w,
               "Satellite FT search, waterfall or real-time text controls overlap");
     }
+}
+void shared_ft_controls() {
+    using F=ui::Field;using P=ui::Page;
+    // No session start or audio polling. Exercise the real shared controls
+    // without opening a radio, including updates to the inactive modem.
+    Application app({.simulation=true});
+    const auto& legacy=control(F::legacy_historical_search);
+    const auto& matrix=control(F::satellite_ft_intensive);
+    const auto& gpu=control(F::legacy_ft_gpu);
+    app.select(F::fast_mode,"legacy");
+    const bool matrix_gpu=app.field(F::matrix_gpu).checked;
+    const bool legacy_gpu=app.field(gpu.field).checked;
+    check(app.control(legacy).visible&&!app.control(matrix).visible&&
+          !app.field(legacy.field).checked&&!app.field(matrix.field).checked,
+          "FT4/FT8 Intensive must start off and appear only for the active modem");
+    app.toggle(legacy,true);
+    check(app.field(legacy.field).checked&&app.field(matrix.field).checked,
+          "Legacy console did not update the Matrix satellite intensive preference");
+    app.select_page(P::legacy_satellite);
+    check(app.page()==P::legacy_satellite&&app.control(legacy).visible&&app.control(gpu).visible&&
+          app.control(legacy).state.checked,"Legacy Satellite lost the shared console toggles");
+    app.toggle(gpu,!legacy_gpu);
+    check(app.field(gpu.field).checked!=legacy_gpu&&app.field(F::matrix_gpu).checked==matrix_gpu&&
+          app.field(legacy.field).checked,"Legacy GPU changed the Matrix GPU or intensive preference");
+    app.select(control(F::legacy_sat_projection),"globe");
+    app.activate(ui::Command::legacy_sat_full_map);
+    const auto overlay=app.overlay();
+    check(overlay&&app.field(F::legacy_sat_projection).selected=="globe"&&
+          std::ranges::any_of(overlay->controls,[](const auto& c){return c.bitmap==ui::Bitmap::legacy_sat_map;}),
+          "Legacy full map did not open with the selected globe");
+    const auto scale=std::ranges::find(overlay->controls,F::legacy_sat_exaggeration,&ui::Control::field);
+    check(scale!=overlay->controls.end()&&app.control(*scale).enabled,"Legacy globe altitude control unavailable");
+    std::vector<ui::Rect> frames;
+    for(const auto& c:overlay->controls) {
+        const auto r=app.control_layout(c,ui::legacy_min_width,ui::legacy_min_height,overlay->controls).frame;
+        check(app.control(c).visible&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&
+              r.x+r.w<=ui::legacy_min_width&&r.y+r.h<=ui::legacy_min_height,"Legacy full map control clipped");
+        for(const auto& f:frames)
+            check(r.x+r.w<=f.x||f.x+f.w<=r.x||r.y+r.h<=f.y||f.y+f.h<=r.y,"Legacy full map controls overlap");
+        frames.push_back(r);
+    }
+    app.select(*scale,"10");
+    check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.page()==P::legacy_satellite&&
+          app.field(F::legacy_sat_projection).selected=="globe"&&app.field(F::legacy_sat_exaggeration).selected=="10",
+          "Escape failed to restore the Legacy satellite page and camera");
+    app.select(F::fast_mode,"matrix");
+    check(!app.control(legacy).visible&&!app.control(matrix).visible,
+          "FT4/FT8 Intensive leaked into the Matrix console");
+    app.select_page(P::matrix_satellite);
+    check(app.control(matrix).visible&&app.control(matrix).state.checked,
+          "Matrix Satellite lost the Legacy intensive preference");
+    app.toggle(matrix,false);
+    check(!app.field(matrix.field).checked&&!app.field(legacy.field).checked&&
+          app.field(gpu.field).checked!=legacy_gpu&&app.field(F::matrix_gpu).checked==matrix_gpu,
+          "Matrix Satellite did not update Legacy independently of GPU settings");
+    app.select(F::fast_mode,"legacy");
+    check(!app.control(legacy).state.checked,"Returning to Legacy restored an obsolete intensive preference");
+    app.close();
 }
 void presentation_and_isolation() {
     using F=ui::Field;using C=ui::Command;
@@ -463,6 +536,16 @@ void radio_and_keying() {
           "Console shift did not set a custom dial and update the RF display");
     app.select_page(P::legacy_radio);
     const auto& declarations=ui::console_screen();
+    const auto& scan=control(F::legacy_scan_list);
+    check(scan.kind==ui::Kind::list&&scan.page==P::legacy_radio&&scan.list_row_height>=40&&
+          app.control(scan).visible&&app.control(control(F::legacy_scan_status)).visible,
+          "Frequencies must show a two-line scan list and receiver status");
+    for(auto command:{C::legacy_scan_add,C::legacy_scan_group,C::legacy_scan_remove,
+                      C::legacy_scan_clear,C::legacy_scan_start}) {
+        const auto it=std::ranges::find(declarations,command,&ui::Control::command);
+        check(it!=declarations.end()&&it->page==P::legacy_radio&&it->kind==ui::Kind::action&&
+              app.control(*it).visible,"Missing Legacy scan list action");
+    }
     const auto radio_dial=std::ranges::find_if(declarations,[](const auto& c) {
         return c.field==F::legacy_dial&&c.page==P::legacy_radio;
     });
@@ -919,6 +1002,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

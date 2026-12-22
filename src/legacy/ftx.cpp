@@ -195,7 +195,7 @@ class Refinement {
     std::array<Complex,(FT4_NN+2)*cells> data;
     std::vector<std::uint8_t> shifted;
 
-    void mix(std::span<const float> pcm,int start,double frequency) {
+    void mix(std::span<const float> pcm,int start,double frequency,int slope) {
         // Keep 32 complex cells per symbol centered on the candidate band.
         // A one-symbol halo covers all local timing shifts. An incomplete
         // halo at the stream edge is zero, never read beyond retained audio.
@@ -204,6 +204,17 @@ class Refinement {
         std::array<Complex,40> taps;
         for(int i=0;i<decimation;++i)taps[i]=std::polar(1.f,float(angle*i));
         std::complex<double> phase{1.,0.};
+        // The trajectory bank specifies half-tones per sync-group interval.
+        // Apply its integral to the decimated cells, with the intercept at
+        // the frame midpoint. Advance quadratic phase by two recurrences.
+        const double curvature=-tau*.5*slope/(spacing*cells*cells);
+        const double first=.5-.5/decimation-cells*(1+.5*g.symbols);
+        auto increment=step;
+        const auto second=std::polar(1.,curvature);
+        if(slope) {
+            phase=std::polar(1.,.5*curvature*first*first);
+            increment*=std::polar(1.,curvature*(first+.5));
+        }
         int at=start-g.period;
         for(int i=0;i<(g.symbols+2)*cells;++i,at+=decimation) {
             float re=0,im=0;
@@ -213,7 +224,8 @@ class Refinement {
                 im+=taps[j].imag()*pcm[at+j];
             }
             data[i]=Complex(phase)*Complex(re,im);
-            phase*=step;
+            phase*=increment;
+            if(slope)increment*=second;
         }
     }
     void sync(int delay,Fit& fixed,Fit& moving) const {
@@ -246,7 +258,7 @@ class Refinement {
             if(sum>fit.power)fit={delay,f,d,sum};
         }
     }
-    bool demodulate(Fit fit,Decoded& decoded) const {
+    bool demodulate(Fit fit,Decoded& decoded,int iterations) const {
         std::array<float,FT8_NN*8> amplitudes;
         float peak=0;
         for(int t=0;t<g.symbols;++t) {
@@ -275,7 +287,7 @@ class Refinement {
         ftx_waterfall_t wf{g.symbols,g.symbols,alphabet,1,1,levels.data(),alphabet,g.protocol};
         ftx_candidate_t candidate{};
         ftx_decode_status_t status{};
-        if(!ftx_decode_candidate(&wf,&candidate,25,&decoded.message,&status))return false;
+        if(!ftx_decode_candidate(&wf,&candidate,iterations,&decoded.message,&status))return false;
         decoded.frequency+=fit.frequency*double(sample_rate)/(ticks*g.period);
         decoded.start+=fit.delay*decimation;
         return true;
@@ -296,16 +308,20 @@ public:
     // half-tone spectra along a few linear tracks, then fit the original
     // samples. Shifts are in half-tones per sync-group interval.
     template<class Visit>
-    int drift_candidates(ftx_waterfall_t wf,int first,int last,detail::FtxSearch& search,Visit visit) {
+    int drift_candidates(ftx_waterfall_t wf,int first,int last,detail::FtxSearch& search,bool intensive,
+                         FtxStatistics& stats,Visit visit) {
         shifted.resize(static_cast<std::size_t>(wf.num_blocks*wf.block_stride));
         const auto* source=wf.mag;
         wf.mag=shifted.data();
         const double pivot=.5*(wf.num_blocks-1);
         const int bins=wf.num_bins;
         int total=0;
-        for(int slope:{-1,1,-2,2}) {
-            if(ft4&&std::abs(slope)>1)break;
-            const int step=slope*(ft4?1:2);
+        // Reuse one 2x2 waterfall and one shifted scratch plane. The live
+        // path keeps its original proposal order and coarse slope spacing.
+        // History fills every half-tone slope between the wider endpoints.
+        const int radius=intensive?(ft4?6:12):(ft4?1:2);
+        for(int slope=1;slope<=radius;++slope)for(int sign:{-1,1}) {
+            const int step=sign*slope*(intensive||ft4?1:2);
             for(int row=0;row<2*wf.num_blocks;++row) {
                 const int shift=static_cast<int>(std::round(step*(.5*row-pivot)/spacing));
                 for(int sub=0;sub<2;++sub) {
@@ -321,30 +337,38 @@ public:
                     std::fill_n(out+bins-right,right,in[bins-1]);
                 }
             }
-            std::array<ftx_candidate_t,2> candidates;
-            const int n=search.find(wf,2,candidates.data(),12,first,last);
+            std::array<ftx_candidate_t,4> candidates;
+            const int n=search.find(wf,intensive?4:2,candidates.data(),intensive?10:12,first,last);
+            if(intensive)++stats.trajectory_windows;
             total+=n;
             for(int i=0;i<n;++i) {
                 const auto& c=candidates[i];
                 const double mid=c.time_offset+.5*c.time_sub+.5*(g.symbols-1);
-                visit(c,static_cast<int>(std::round(step*(mid-pivot)/spacing)));
+                const double shift=step*(mid-pivot)/spacing;
+                visit(wf,c,intensive?shift:std::round(shift),step);
             }
         }
         return total;
     }
-    bool decode(std::span<const float> pcm,int start,Decoded& decoded) {
-        mix(pcm,start,decoded.frequency);
+    bool decode(std::span<const float> pcm,int start,Decoded& decoded,int slope=0,bool intensive=false) {
+        mix(pcm,start,decoded.frequency,slope);
         Fit fixed,moving;
         for(int delay=-10;delay<=10;delay+=2)sync(delay,fixed,moving);
-        return demodulate(fixed,decoded)||(moving.power>fixed.power&&demodulate(moving,decoded));
+        if(intensive) {
+            const int delay=moving.power>fixed.power?moving.delay:fixed.delay;
+            for(int neighbor:{delay-1,delay+1})sync(neighbor,fixed,moving);
+        }
+        const int iterations=intensive?50:25;
+        return demodulate(fixed,decoded,iterations)||
+            ((intensive||moving.power>fixed.power)&&demodulate(moving,decoded,iterations));
     }
 };
 
 class Channel {
 public:
     Channel(detail::FtxSearch& search,Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false):
-        search_(search),g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
-        if(refine)refinement_=std::make_unique<Refinement>(g_);
+        search_(search),g_(geometry(mode)),spectrum_(g_),historical_(historical),live_refine_(refine),callback_(std::move(callback)) {
+        if(refine||historical)refinement_=std::make_unique<Refinement>(g_);
         pending_.reserve(static_cast<std::size_t>(g_.period));
         pcm_.reserve(static_cast<std::size_t>((g_.blocks+4)*g_.period));
         magnitudes_.reserve(static_cast<std::size_t>(g_.blocks*spectrum_.wf.block_stride));
@@ -366,7 +390,7 @@ private:
     detail::FtxSearch& search_;
     Geometry g_;
     Spectrum spectrum_;
-    bool historical_;
+    bool historical_,live_refine_;
     FtxBrowser::GridCallback callback_;
     std::vector<float> pending_,pcm_;
     std::vector<std::uint8_t> magnitudes_;
@@ -390,13 +414,13 @@ private:
         Config config;config.mode=g_.mode;config.carrier_hz=decoded.frequency;config.historical_search=historical;
         if(callback_)callback_(config,decoded.text,decoded.start,decoded.standard_grid);
     }
-    std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,bool historical) {
+    std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,bool historical,std::span<const float> pcm) {
         std::array<ftx_candidate_t,240> candidates{};
         const int count=search_.find(wf,historical?240:160,candidates.data(),historical?8:10,
             -g_.first_data,wf.num_blocks-g_.last_data);
         stats_.candidates+=static_cast<unsigned>(count);
         std::vector<Decoded> decoded;
-        auto proposal=[&](ftx_candidate_t candidate,int shift=0) {
+        auto proposal=[&](ftx_candidate_t candidate,double shift=0) {
             Decoded result;result.candidate=candidate;
             result.frequency=(candidate.freq_offset+.5*(candidate.freq_sub+shift))*sample_rate/g_.period;
             // A trailing 2T FFT is centered T before its end. The first half
@@ -428,32 +452,57 @@ private:
             if(ftx_decode_candidate(&wf,&result.candidate,historical?50:25,&result.message,&status))
                 accept(std::move(result));
         }
-        if(refinement_&&!historical) {
-            // Only revisit leading sync proposals, and try a given grid
-            // point once even if it occurs in several rolling windows.
-            const auto pcm_origin=static_cast<std::int64_t>(blocks_*g_.period)-static_cast<std::int64_t>(pcm_.size());
-            auto refine=[&](ftx_candidate_t candidate,int shift) {
+        if(live_refine_||historical) {
+            // Only revisit leading sync proposals. In live search, try a
+            // given grid point once across overlapping rolling windows.
+            const auto pcm_origin=static_cast<std::int64_t>(blocks_*g_.period)-static_cast<std::int64_t>(pcm.size());
+            auto refine=[&](ftx_candidate_t candidate,double shift,int step) {
                 auto result=proposal(candidate,shift);
                 const auto start=result.start-pcm_origin;
-                if(decoded.size()>=64||start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm_.size()))return;
+                if(decoded.size()>=64||start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm.size()))return;
                 if(result.frequency<0||result.frequency>3900)return;
-                const auto key=std::pair{result.start,2*candidate.freq_offset+candidate.freq_sub+shift};
-                if(std::find(tried_.begin(),tried_.end(),key)!=tried_.end())return;
-                tried_.push_back(key);
-                if(tried_.size()>64)tried_.pop_front();
+                if(!historical) {
+                    const auto key=std::pair{result.start,2*candidate.freq_offset+candidate.freq_sub+int(shift)};
+                    if(std::find(tried_.begin(),tried_.end(),key)!=tried_.end())return;
+                    tried_.push_back(key);
+                    if(tried_.size()>64)tried_.pop_front();
+                }
                 auto covered=[&](const auto& old) {
                     return std::abs(old.start-result.start)<=g_.period/2&&
                         std::abs(old.frequency-result.frequency)<=.5*sample_rate/g_.period;
                 };
-                if(std::any_of(decoded.begin(),decoded.end(),covered)||std::any_of(remembered_.begin(),remembered_.end(),covered))return;
-                if(refinement_->decode(pcm_,static_cast<int>(start),result))accept(std::move(result));
+                if(std::any_of(decoded.begin(),decoded.end(),covered)||
+                    (!historical&&std::any_of(remembered_.begin(),remembered_.end(),covered)))return;
+                if(historical)++stats_.trajectory_refinements;
+                if(refinement_->decode(pcm,static_cast<int>(start),result,step,historical)&&
+                   (!historical||(result.frequency>=0&&result.frequency<3900)))accept(std::move(result));
             };
-            for(int n=0;n<std::min(6,count)&&candidates[n].score>=12;++n)refine(candidates[n],0);
+            for(int n=0;n<std::min(historical?10:6,count)&&candidates[n].score>=(historical?10:12);++n)
+                refine(candidates[n],0,0);
             // Each hop adds that many complete frame starts. Overlap one
             // block for the half-symbol grid and include the first window.
             const int last=wf.num_blocks-g_.symbols+2;
             const int first=blocks_<static_cast<unsigned>(g_.symbols+2+g_.hop)?0:last-g_.hop-1;
-            stats_.candidates+=refinement_->drift_candidates(wf,first,last,search_,refine);
+            // As in Matrix carrier-trajectory search, all slopes score the
+            // same captured projections. Only the best unsuccessful proposals
+            // spend another matched-filter pass over the original samples.
+            struct Trial {ftx_candidate_t candidate;double shift;int step;};
+            std::vector<Trial> retry;
+            auto visit=[&](const ftx_waterfall_t& plane,ftx_candidate_t c,double shift,int step) {
+                if(!historical){refine(c,shift,0);return;}
+                auto result=proposal(c,shift);
+                if(decoded.size()>=64||result.frequency<0||result.frequency>=3900||
+                   result.start<pcm_origin||result.start+g_.symbols*g_.period>pcm_origin+static_cast<std::int64_t>(pcm.size()))return;
+                ftx_decode_status_t status{};
+                if(ftx_decode_candidate(&plane,&c,50,&result.message,&status))accept(std::move(result));
+                else retry.push_back({c,shift,step});
+            };
+            stats_.candidates+=refinement_->drift_candidates(wf,first,last,search_,historical,stats_,visit);
+            std::stable_sort(retry.begin(),retry.end(),[](const auto& a,const auto& b){
+                return a.candidate.score>b.candidate.score;
+            });
+            for(std::size_t n=0;n<std::min<std::size_t>(retry.size(),12);++n)
+                refine(retry[n].candidate,retry[n].shift,retry[n].step);
         }
         return decoded;
     }
@@ -471,12 +520,14 @@ private:
         ++stats_.windows;
         auto wf=spectrum_.wf;wf.num_blocks=static_cast<int>(magnitudes_.size()/wf.block_stride);wf.mag=magnitudes_.data();
         const auto origin=end-static_cast<std::int64_t>(wf.num_blocks*g_.period);
-        auto found=decode(wf,origin,false);
+        auto found=decode(wf,origin,false,pcm_);
         for(const auto& result:found)publish(result,false);
         if(!historical_)return;
         // Revisit the same immutable recorded observations. At most two
         // successfully fitted signals are removed before one residual pass.
         // This remains bounded even in a crowded band or a noise-only stream.
+        for(const auto& result:decode(wf,origin,true,pcm_))publish(result,true);
+        if(found.empty())return;
         auto residual=pcm_;const auto pcm_origin=end-static_cast<std::int64_t>(residual.size());
         unsigned removed=0;
         for(const auto& result:found) {
@@ -492,11 +543,7 @@ private:
                 if(offset/g_.period>=skip)residual_magnitudes.insert(residual_magnitudes.end(),next.begin(),next.end());
             }
             auto residual_wf=residual_spectrum.wf;residual_wf.num_blocks=wf.num_blocks;residual_wf.mag=residual_magnitudes.data();
-            for(const auto& result:decode(residual_wf,origin,true))publish(result,true);
-        } else {
-            // Extra BP iterations revisit weak surviving synchronization
-            // hypotheses even when no strong signal can first be subtracted.
-            for(const auto& result:decode(wf,origin,true))publish(result,true);
+            for(const auto& result:decode(residual_wf,origin,true,residual))publish(result,true);
         }
     }
     bool subtract(std::vector<float>& residual,std::int64_t origin,const Decoded& decoded) {
@@ -627,6 +674,8 @@ void FtxBrowser::gpu_enabled(bool enabled){impl_->search.gpu_enabled(enabled);}
 FtxStatistics FtxBrowser::statistics()const {
     auto result=impl_->ft8.statistics();const auto& other=impl_->ft4.statistics();
     result.gpu_status=impl_->search.status;result.gpu_windows=impl_->search.gpu_windows;
+    result.trajectory_windows+=other.trajectory_windows;
+    result.trajectory_refinements+=other.trajectory_refinements;
     result.windows+=other.windows;result.candidates+=other.candidates;result.decoded+=other.decoded;
     result.subtractions+=other.subtractions;result.historical_decoded+=other.historical_decoded;return result;
 }

@@ -13,6 +13,7 @@
 
 namespace datapump::satellite {
 enum class TransmitKeying { manual, civ };
+enum class RadioRelease { no_session, restored, released, unknown };
 
 struct Reception {
     std::size_t mode_index;
@@ -47,6 +48,8 @@ public:
     // Opt in to bounded, receive-only reacquisition of the current station
     // after a lost or stale session. A failed transmission never resumes.
     void set_auto_reconnect(bool enabled);
+    // Background CPU-only FT work when the live input queue is empty.
+    void set_ft_intensive(bool enabled);
     // Pin pending playback to one acknowledged receive window. A stop,
     // reconnect or handoff invalidates it, even if the dial returns to the
     // same value before the next GUI tick. Safe in key_transmit's callback.
@@ -63,7 +66,9 @@ public:
     bool physical_ptt() const;
     // Wait for the serial worker to relinquish the port. Passing false skips
     // restoration, while still returning an opted-in keying session to RX.
-    void stop(bool restore_radio = true);
+    // Reports the completed serial handoff, without asserting the physical
+    // PTT or receive state. A failed restore requires checking the radio.
+    RadioRelease stop(bool restore_radio = true);
     // Keep power and VFO assignment fixed while tuning through local TX.
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.

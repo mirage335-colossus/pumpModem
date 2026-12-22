@@ -749,6 +749,19 @@ void simulated_reception() {
           "missing relay opportunities and weak-burst count");
     check(panel.seek(0,false)&&map_pixels(panel)==no_reports,"later grids leaked into an earlier map");
     check(panel.seek(get(F::satellite_history).scroll.maximum,false),"cannot return after reviewing FT report");
+    const auto before=get(F::satellite_history).scroll.maximum;
+    panel.set_ft_intensive(true);
+    panel.poll(wall+=.1,true,true,false);
+    check(panel.simulated_survey()&&get(F::satellite_ft_intensive).checked&&
+          report.find("FT4/FT8 Intensive · CPU")!=std::string::npos&&
+          get(F::satellite_history).scroll.maximum>=before&&
+          mode_row(rows,2).cells[0].tone==ui::TextTone::positive&&!panel.spectrum().empty(),
+          "enabling intensive FT search restarted the survey or lost its evidence");
+    panel.set_ft_intensive(false);
+    panel.poll(wall+=.1,true,true,false);
+    check(panel.simulated_survey()&&!get(F::satellite_ft_intensive).checked&&
+          report.find("FT4/FT8 Intensive")==std::string::npos&&report.find("Audio S/N ≈ ")!=std::string::npos,
+          "disabling intensive FT search lost existing FT reports");
     panel.select(F::satellite_operation,"preview");
     panel.select(F::satellite_speed,"1000");
     panel.poll(wall,true,false,false);
@@ -1670,6 +1683,19 @@ void application() {
     check(app.field(F::satellite_operation).selected=="listen"&&
           app.field(F::satellite_status).text.find("1000×")!=std::string::npos&&
           app.control(survey).label=="Stop listening","passive simulation failed to start");
+    const auto& intensive=control(F::satellite_ft_intensive,P::console);
+    const bool gpu=app.field(F::matrix_gpu).checked;
+    check(intensive.persistent&&intensive.slot==ui::Slot::ft_intensive&&
+          app.control(intensive).visible&&app.control(intensive).enabled&&
+          app.control(intensive).label=="FT4/FT8 Intensive"&&!app.field(intensive.field).checked,
+          "missing optional Matrix satellite intensive search checkbox");
+    app.toggle(intensive,true);
+    check(app.field(intensive.field).checked&&app.field(F::matrix_gpu).checked==gpu&&
+          app.control(survey).label=="Stop listening"&&app.field(F::satellite_history).scroll.maximum>0,
+          "intensive FT search changed Matrix GPU or restarted satellite reception");
+    app.toggle(intensive,false);
+    check(!app.field(intensive.field).checked&&app.field(F::matrix_gpu).checked==gpu,
+          "intensive FT search did not turn off independently");
     app.activate(survey);
     check(app.field(F::satellite_operation).selected=="preview"&&
           app.control(survey).label=="Listen only","passive simulation failed to stop");

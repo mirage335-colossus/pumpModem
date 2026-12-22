@@ -37,6 +37,10 @@ radio and stays in effect until you choose **Start tracking**. The
    to place your station. Rings show geometric visibility at the selected
    minimum elevation. Tracks project forward. Green dots come from Legacy
    station reports and do not establish which satellite carried a message.
+   Choose **3D globe** and drag to rotate the view. **Full map** expands
+   either projection. On the globe, use **Rotate** or select an altitude
+   scale of 1×, 10×, 1000× or 10000×. The scale changes the drawing only.
+   Press **Escape** or **Back to Satellite** to return without retuning.
    **Setup** replaces the list with station controls and operating notes.
    Check the schedule and listen before calling. Auto can follow FO-29
    and AO-7 A for CW or SSB. AO-7 needs sunlight. A listed transponder
@@ -46,7 +50,11 @@ radio and stays in effect until you choose **Start tracking**. The
    can still open the squelch. Keep physical PTT released while parking,
    receiving a beacon or changing modes. The software cannot lock out the
    microphone. Leaving the tab cancels live playback and attempts to restore
-   the borrowed radio settings if still unchanged.
+   the borrowed radio settings if still unchanged. **Stop tracking** reports
+   the result of that attempt. A restored dial can be the split you started
+   with. Parking is a separate operation. If USB disappeared, settings
+   were skipped or the state is unknown, check PTT, both VFOs, split,
+   modes, power and audio at the station before using the radio again.
 
 **Voice.** Use **Voice · FM / SSB**, **FM voice** or **SSB voice** with the radio's
 speaker, microphone and physical PTT. FM sets the 67 Hz uplink access tone
@@ -77,13 +85,22 @@ Raw audio remains available. Matching reports are merged. A tracked
 audio coordinate describes the corrected window and can differ from
 the instantaneous waterfall frequency. A decoded call alone cannot
 identify the relay.
-**FT4 / FT8 history** revisits up to 60 seconds of continuous audio from
-the same capture, giving new input priority. Gaps and retunes start new
-history. **GPU if available** uses the shared Matrix Vulkan backend for
-synchronization candidates. The protocol-specific transform, ranking,
+**FT4/FT8 Intensive** revisits up to 60 seconds of continuous audio from
+the same capture, giving new input priority. Raw and Doppler-corrected
+audio have separate histories. A correction gap splits the corrected
+history. A retune or capture gap starts a new recording. The checkbox
+starts off and stays synchronized across Legacy Console, Legacy Satellite
+and Matrix Satellite for this application session. Enabling it can find
+additional bursts, take longer and increase the chance of a false decode.
+
+The **GPU** checkbox immediately to its right requests the shared Matrix
+Vulkan backend for Legacy live and historical synchronization candidates,
+including the drift search. The protocol-specific transform, ranking,
 decoding, checks and signal subtraction run on the CPU. The readout
 indicates actual routing or fallback. Switching search processors keeps
 the recording. A restart or history overrun can lose older candidates.
+Matrix Satellite keeps FT decoding on the CPU so its GPU remains
+available for Matrix FSK. Each modem retains its own GPU preference.
 
 **Transmit** sends the current text on the current pass, including Morse
 as keyed audio. Verify the modulation, signature setting, duration, audio
@@ -93,14 +110,50 @@ stale tracking or changed USB device cancels the attempt. There is no
 send queue for later passes and no automatic retransmission. The Console
 and Morse practice audio settings do not choose the satellite device.
 
-For **FT4 and FT8**, pressing **Transmit** selects the next UTC slot with
-enough preparation time. Legacy holds the pass and RF setting while
-continuing to listen. About **2.25 s before the slot** it releases capture,
-allowing 150 ms for the changeover and 2.1 s for playback setup, radio
-checks and PTT. The radio can key before the first tone. A clock step
-beyond the 50 ms tolerance, a failed handoff or a missed slot cancels the
-attempt. Check the draft and press **Transmit** again to try another slot.
-The same timing applies to direct IC-7100 control on Console.
+**Choosing a reply slot.** Select **FT4 search** or **FT8 search**.
+In the Satellite transcript, `RX 012852.5Z odd / reply even` means that the
+received waveform fits the 01:28:52.5 UTC period. If that station keeps
+alternating between transmit and receive, try **Even** under **FT TX slot
+(UTC)**. Check the caller's latest message, mode and frequency before
+answering. Operators can change periods. No received text fills the draft,
+chooses a slot or keys the radio.
+
+| Mode | Even starts each minute | Odd starts each minute | First audio after boundary |
+|---|---|---|---|
+| FT4 | 00, 15, 30, 45 s | 07.5, 22.5, 37.5, 52.5 s | 452 ms |
+| FT8 | 00, 30 s | 15, 45 s | 500 ms |
+
+The RX time comes from the original capture samples. **Deep** marks
+historical search and **tracked** marks a corrected dial. A late result
+can still show the original slot. Reply hints appear only for recent
+ordinary decodes from the active, uninterrupted capture. Hints remain
+part of the transcript as it ages. `RX slot unknown` means timing is
+missing, discontinuous or too far from a nominal start. Both stations'
+clocks, propagation and audio timing affect this estimate.
+
+**Next available** accepts either parity. **Even** or **Odd** keeps that
+preference for subsequent clicks while using the satellite FT controls.
+The preview gives the next feasible UTC boundary and the draft airtime.
+When you press **Transmit**, Legacy checks that the draft fits a single
+FT message before reserving time or interrupting reception. The displayed
+**Reserved** time fixes that attempt. If you press too late for the
+immediate period, your choice of
+parity still applies. For example, answering an even FT4 call at :06
+with **Odd** targets :22.5 instead of :15. **Cancel** withdraws the
+reservation. Leaving Satellite or switching to a non-FT operation resets
+the choice.
+
+Legacy continues listening until about **2.25 s before the first audio
+sample**, allowing 150 ms for the changeover and 2.1 s for playback
+setup, radio checks and PTT. That puts the nominal selection deadline
+1.798 s before the FT4 boundary or 1.750 s before the FT8 boundary.
+The radio can key before the first tone. A clock step beyond the 50 ms
+tolerance, a failed handoff or a missed reservation cancels the attempt.
+Check the draft and press **Transmit** again to try another slot. A
+**Local FT4 playback** or **Local FT8 playback** line records the planned
+slot after local playback completes. Generated text alone can appear
+before a failure. Neither verifies RF output or remote reception.
+See the [field replay and timing limits](../_ref/satellite/Astra-6.3/rs44-auto-field.md#reply-timing-in-legacy-satellite).
 
 **RF power and audio drive.** The default satellite limit is 1 W. Choose
 **1% max** to limit RF to the lowest step, or a maximum of 0.5, 1, 2 or 4 W.
@@ -421,6 +474,48 @@ presets leave the chat transmitter configured as before. The
 are conventional USB dial settings. Check the actual radio and local
 band plan before sending.
 
+### Scan the IC-7100
+
+Use **Add / remove** on a selected frequency or **Add group** to collect
+presets. **FT4 satellite** and **FT8 satellite** narrow the list to
+satellite windows. The other scan groups include FT4, FT8, WSPR,
+Contestia, Olivia and PSK31. Selecting a row in the scan list chooses
+what **Remove** will delete. Duplicate entries are ignored. **Clear list**
+empties the list. The selection lasts for this application session.
+
+**Start scan · IC-7100** explicitly borrows the paired USB radio and its
+audio input, even if Console ordinarily uses manual tuning. It never
+keys the radio or sets transmit power. Leave physical PTT released.
+The active row, countdown and transcript appear on **Frequencies**.
+Scan results include FT4 and FT8 even on a different selected profile,
+plus WSPR reports. **Earlier RX** marks a result without a safe
+association to the current dial. A **sync only** report indicates a
+possible signal without a decoded WSPR message.
+The receiver waits for tuning confirmation and audio before counting
+down. A physical PTT hold pauses scanning and restarts the dwell after
+release. An unavailable device cannot select the computer microphone.
+
+| Preset | Nominal listening time, including a 2 s allowance |
+|---|---:|
+| FT4 | 17 s |
+| FT8 | 32 s |
+| WSPR | 242 s |
+| PSK31, Olivia or Contestia | 47 s |
+
+The scanner visits the list in order. It skips satellite windows when
+the tracker lacks a usable pass, applies downlink Doppler while tracking,
+and retries when all windows are unavailable. **Stop tracking** or
+unapplied station edits on Satellite can make those rows ineligible.
+WSPR uses its independent monitor decoder. The dwell covers WSPR-2.
+Use a single continuous channel for WSPR-15. QO-100 remains a converter
+reference outside this direct-radio scan. Scanning covers one window
+at a time, so long lists can miss passes or split messages. With one
+available entry in a one-row list, capture continues across countdowns.
+**Stop scan** or leave **Frequencies** to release the scan and resume
+the previous settings. Check the physical rig after a disconnection.
+
+### Manual dial and radio control
+
 **Shift oscillator** lists the external radio dial frequencies by station,
 mode or band. Choose a preset on **Frequencies** or edit **RF Shift (Hz)**
 on either **Console** or **Frequencies**. Both fields show the same dial
@@ -436,8 +531,9 @@ on the radio. Set a positive dial in whole Hz. Wait for the confirmed
 frequency after an edit. Direct control pairs the USB codec and selects
 simplex USB-D or LSB-D for text, with AM and FM available for reception.
 The radio keeps its own RF power setting. Check it before sending.
-A direct FT4 or FT8 send keeps listening until about 2.25 s before
-the selected UTC slot. See [live transmit timing](#live-satellite-operation).
+A direct FT4 or FT8 send uses the next feasible slot of either parity.
+Console keeps listening until about 2.25 s before its first audio sample.
+See [live transmit timing](#live-satellite-operation).
 A lost device cancels pending playback and retries reception. Switching
 to Satellite hands tuning to the tracker. Returning to Console reacquires
 the fixed dial if direct control is still selected.
@@ -904,10 +1000,12 @@ sampled only once per symbol. The browser checks the phase of half-symbol
 observations before proposing a BPSK decoder. See the
 [PSK observation limits](legacy-psk.md#rejecting-hopping-tones).
 
-**FT8 / FT4 historical search** revisits the retained audio window. It fits
+**FT4/FT8 Intensive** revisits the retained audio window. It fits
 and subtracts up to two successfully decoded standard waveforms, recomputes
 the residual spectra and increases the belief-propagation iteration budget.
-With no suitable subtraction it revisits surviving synchronization candidates.
+It reuses the same spectral observations along rising and falling frequency
+tracks, then refines timing and drift on selected candidates in the audio.
+See the [search limits and RS-44 replay](../_ref/satellite/Astra-6.3/intensive-ft-search.md).
 The ordinary results remain available. **FT8 deep** and **FT4 deep** identify
 observations recovered by the additional pass. This adapts the retained-history idea
 from [Matrix research](../_ref/algorithms-matrixModem/Sol-6.2/received-history-design.md)

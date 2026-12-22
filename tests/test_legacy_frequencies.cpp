@@ -21,15 +21,16 @@ int main() {
             1840000,3567000,3573000,5357000,7056000,7074000,10131000,10136000,14074000,14090000,
             18095000,18100000,21074000,21091000,24911000,24915000,28074000,28091000,50313000,
             50323000,70154000,144174000,222174000,432174000,1296174000};
-        constexpr std::array<std::uint64_t,12> ft4_dials={
-            3568000,3575000,5357000,7047500,10140000,14080000,18104000,
+        constexpr std::array<std::uint64_t,14> ft4_dials={
+            1843000,3568000,3575000,3576000,5357000,7047500,10140000,14080000,18104000,
             21140000,24919000,28180000,50318000,144170000};
         std::array<bool,wspr_dials.size()> wspr_seen{};
         std::array<bool,ft8_dials.size()> ft8_seen{};
         std::array<bool,ft4_dials.size()> ft4_seen{};
         struct SatelliteDial {int norad;std::uint64_t dial_hz;};
         constexpr SatelliteDial satellites[]={
-            {44909,435612000},{43803,145857000},{39444,145952000},{44881,145917000},{43700,10489540000ULL}};
+            {44909,435612000},{43803,145857000},{39444,145952000},{44881,145917000},
+            {43700,10489540000ULL},{7530,29448000},{7530,145948000},{24278,435848000}};
         std::size_t satellite_count=0;
         std::set<std::string_view> labels;
         bool wwv=false,wwvb=false,dcf=false,low=false,psk20=false,olivia20=false;
@@ -46,9 +47,20 @@ int main() {
             ++counts[group];
             if(f.satellite_norad) {
                 ++satellite_count;
-                require(f.profile&&satellite_frequency(f.satellite_norad,*f.profile)==&f,
-                        "Satellite profile lookup must be unique");
-            }
+                const Frequency* first=nullptr;
+                for(const auto& candidate:list)
+                    if(candidate.satellite_norad==f.satellite_norad&&candidate.profile==f.profile) {
+                        first=&candidate;
+                        break;
+                    }
+                require(f.profile&&first&&satellite_frequency(f.satellite_norad,*f.profile)==first,
+                        "Satellite lookup must return the first matching profile");
+                require(f.receive_only==(f.satellite_norad==7530||f.satellite_norad==24278||f.satellite_norad==43700),
+                        "Satellite receive-only flag changed");
+                if(f.satellite_norad==7530||f.satellite_norad==24278)
+                    require(f.note.find("RX-only")!=f.note.npos,
+                            "Unconfirmed satellite search must be marked receive only");
+            } else require(!f.receive_only,"Unexpected receive-only satellite flag");
             if(f.satellite_norad==43700)
                 require(f.dial_hz==10489540000ULL&&f.note.find("reference only")!=f.note.npos,
                         "QO-100 must retain its full microwave reference");
@@ -112,13 +124,18 @@ int main() {
         for(bool seen:ft4_seen)require(seen,"Missing FT4 dial");
         require(satellite_count==2*std::size(satellites),"Unexpected number of satellite presets");
         for(const auto& sat:satellites)for(auto mode:{Mode::ft4,Mode::ft8}) {
-            const auto* f=satellite_frequency(sat.norad,mode);
-            require(f&&f->profile==mode&&f->group==(mode==Mode::ft4?"FT4":"FT8")&&
-                    f->dial_hz==sat.dial_hz&&f->audio_hz==1500&&f->radio_mode=="USB",
+            unsigned matches=0;
+            for(const auto& f:list)
+                if(f.satellite_norad==sat.norad&&f.profile==mode&&f.dial_hz==sat.dial_hz) {
+                    ++matches;
+                    require(f.group==(mode==Mode::ft4?"FT4":"FT8")&&f.audio_hz==1500&&f.radio_mode=="USB",
+                            "Satellite FT mode or nominal dial changed");
+                }
+            require(matches==1,
                     "Satellite FT mode or nominal dial changed");
         }
         require(!satellite_frequency(0,Mode::ft8)&&!satellite_frequency(-1,Mode::ft4)&&
-                !satellite_frequency(24278,Mode::ft8)&&!satellite_frequency(44909,Mode::bpsk31),
+                !satellite_frequency(99999,Mode::ft8)&&!satellite_frequency(44909,Mode::bpsk31),
                 "No fallback to terrestrial, unlisted satellite or unsupported profile");
         require(counts[0]>=10&&counts[1]>=10&&counts[2]>=3&&counts[3]>=10&&counts[4]>=1,"Incomplete groups");
         require(wwv&&!chu&&wwvb&&dcf&&low&&psk20&&olivia20&&bpc&&bpm&&rbu&&rtz&&rwm&&als&&below&&mikes,

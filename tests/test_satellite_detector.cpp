@@ -339,6 +339,61 @@ void bank_rollover() {
     }
     check(hits==1,"bank rollover missed or duplicated a burst");
 }
+void intensive_history() {
+    // Same captured burst for both passes. The second caller is buried
+    // beneath a simultaneous, much stronger FT4 signal just 5 Hz away.
+    using satellite::Detection;
+    constexpr int fs=8000,offset=5600;
+    constexpr double epoch=1800000000.;
+    auto wave=[](double hz,const char* text) {
+        legacy::Transmitter tx({legacy::Mode::ft4,hz},text);
+        std::vector<float> result(6*fs);
+        result.resize(tx.read(result));
+        return result;
+    };
+    const auto loud=wave(1234.5,"CQ K1ABC FN42"),faint=wave(1239.5,"CQ W9XYZ EN37");
+    std::vector<float> pcm(8*fs);
+    std::mt19937 random(1976);
+    std::normal_distribution<float> noise(0,.02f);
+    for(std::size_t n=0;n<loud.size();++n)pcm[offset+n]=loud[n]+.08f*faint[n]+noise(random);
+    satellite::Detector detector;
+    unsigned live=0;
+    for(const auto& d:detector.push(pcm,fs,epoch,0)) {
+        if(d.kind==Detection::power)continue;
+        check(!d.ft_intensive&&d.kind==Detection::ft4&&d.text=="CQ K1ABC FN42","ordinary FT overlap result");
+        ++live;
+    }
+    check(live==1&&!detector.ft_pending()&&detector.replay_ft().empty(),"unexpected replay before enable");
+    const auto rows=detector.take_spectrum();
+    check(!rows.empty(),"FT fixture has no spectrum");
+    detector.set_ft_intensive(true);
+    unsigned steps=0,recovered=0;
+    while(detector.ft_pending()) {
+        check(++steps<200,"retained FT replay did not complete");
+        for(const auto& d:detector.replay_ft()) {
+            check(d.ft_intensive&&d.kind==Detection::ft4&&d.text=="CQ W9XYZ EN37","duplicate or incorrect replay");
+            check(d.qth&&d.qth->latitude_deg==47.5&&d.qth->longitude_deg==-93.,"intensive grid");
+            check(std::abs(d.utc-epoch-.7-2.52)<.15&&std::abs(d.audio_hz-1239.5)<10,"intensive timestamp or dial");
+            ++recovered;
+        }
+    }
+    check(recovered==1&&detector.take_spectrum().empty(),"intensive search lost a caller or duplicated spectrum");
+    detector.set_ft_intensive(false);
+    detector.set_ft_intensive(true);
+    while(detector.ft_pending()) {
+        check(++steps<400&&detector.replay_ft().empty(),"re-enabling intensive duplicated an FT receive");
+    }
+    detector.set_ft_intensive(false);
+    detector.set_ft_intensive(true);
+    check(detector.ft_pending(),"retained history missing");
+    detector.push(std::span(pcm).first(800),fs,epoch+19,0);
+    for(int i=0;i<3;++i)check(detector.replay_ft().empty(),"FT replay crossed a capture gap");
+    check(!detector.ft_pending(),"retained samples survived a capture gap");
+    detector.push(std::span(pcm).first(800),fs,epoch+19.1,0);
+    check(detector.ft_pending(),"FT search setting lost on capture gap");
+    detector.reset();
+    check(!detector.ft_pending()&&detector.replay_ft().empty(),"FT reset retained previous reception");
+}
 void timed_api() {
     const auto pcm=signal(true,8000,0);
     int count=0;
@@ -357,7 +412,8 @@ int main(int argc,char** argv) {
     try {
         const auto measurements=argc>1?std::filesystem::path(argv[1]):
             std::filesystem::path(__FILE__).parent_path().parent_path()/"_ref/satellite/Astra-6.3/measurements";
-        sync_tile_boundary();power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);
+        sync_tile_boundary();power_and_reset();spectrum_history();timed_api();intensive_history();
+        decode(true,48000,-12);decode(false,8000,8);
         decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
         decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);
         decode(true,8000,0,"K1ABC W9XYZ -12",false,false);

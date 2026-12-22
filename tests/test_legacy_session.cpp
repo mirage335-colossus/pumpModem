@@ -130,6 +130,26 @@ void direct_ft_slots() {
         check(FtSlot::next(mode,cutoff+1ms,tick).utc==start+period,"Too little time for capture release");
         check(target.clock_valid(cutoff+2s,tick+2s)&&!target.clock_valid(cutoff+3s,tick+2s)&&
               !target.clock_valid(cutoff+1s,tick+2s),"FT slot ignored a UTC step");
+        check(FtSlot::period(mode)==period&&FtSlot::offset(mode)==(mode==Mode::ft4?452ms:500ms),
+              "FT slot period or waveform offset changed");
+        check(target.boundary(mode)==base+period&&FtSlot::parity(mode,target.boundary(mode))==FtParity::odd,
+              "FT slot boundary or parity incorrect");
+        const auto even=FtSlot::next(mode,cutoff,tick,FtParity::even);
+        check(even.utc==start+period&&even.start==tick+(start+period-cutoff)&&
+              FtSlot::parity(mode,even.boundary(mode))==FtParity::even,"Even reply did not skip odd slot");
+        const auto odd=FtSlot::next(mode,cutoff,tick,FtParity::odd);
+        check(odd.utc==start&&odd.start==target.start,"Matching parity skipped a usable slot");
+        const auto missed=FtSlot::next(mode,cutoff+1ms,tick,FtParity::odd);
+        check(missed.utc==start+2*period&&missed.start==tick+(start+2*period-cutoff-1ms),
+              "Missed cutoff did not preserve requested parity");
+        check(!even.clock_valid(cutoff+period+1s,tick+period)&&
+              even.clock_valid(cutoff+period,tick+period),"Extended wait ignored UTC step");
+        const auto before_epoch=system_clock::time_point{}-1ns;
+        check(FtSlot::parity(mode,before_epoch)==FtParity::odd&&
+              FtSlot::audio_start(mode,before_epoch)==system_clock::time_point{}+FtSlot::offset(mode),
+              "Negative UTC slot floor incorrect");
+        check(FtSlot::audio_start(mode,system_clock::time_point{}-period+FtSlot::offset(mode))==
+              system_clock::time_point{}-period+FtSlot::offset(mode),"Negative UTC exact offset skipped");
         for(bool jumped:{false,true}) {
             const auto now=system_clock::now();
             const auto mono=steady_clock::now();

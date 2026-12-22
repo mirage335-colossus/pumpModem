@@ -60,6 +60,7 @@ void legacy_compact_geometry() {
           legacy_min_width==880&&legacy_min_height==600,
           "Legacy window defaults or minimum size changed");
     for(const auto size:{Rect{0,0,legacy_min_width,legacy_min_height},
+                         Rect{0,0,legacy_default_width-1,legacy_default_height},
                          Rect{0,0,legacy_default_width,legacy_default_height},
                          Rect{0,0,1109,760},Rect{0,0,1110,760},Rect{0,0,1130,760},Rect{0,0,1131,760},
                          Rect{0,0,1244,800},
@@ -71,6 +72,10 @@ void legacy_compact_geometry() {
               mode.x+mode.w<status.x&&status.x+status.w<gpu.x&&
               (size.w<1131?header==Rect{}:header.w==145),
               "The distress status must fit between the modem selector and GPU at every Legacy width");
+        const auto intensive=layout[Slot::ft_intensive];
+        check(intensive.x>mode.x+mode.w&&intensive.w>=160&&intensive.y==gpu.y&&
+              intensive.h==gpu.h&&intensive.x+intensive.w<gpu.x&&gpu.x-intensive.x-intensive.w<=8,
+              "FT4/FT8 Intensive must fit directly to the left of GPU");
         const auto transcript=layout[Slot::legacy_transcript];
         const auto draft=layout[Slot::legacy_text];
         const auto waterfall=layout[Slot::legacy_waterfall];
@@ -115,12 +120,12 @@ void legacy_compact_geometry() {
             check(shared&&waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
         for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_mono,
                              Slot::legacy_rig,Slot::legacy_console_sideband,Slot::legacy_rig_status,
-                             Slot::legacy_ft_gpu,Slot::legacy_ft_status,Slot::legacy_console_status,
+                             Slot::legacy_ft_status,Slot::legacy_console_status,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
                              Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
                              Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive,
                              Slot::legacy_callsign,Slot::legacy_signature,Slot::legacy_receive_keys,
-                             Slot::legacy_historical_search,Slot::legacy_sos_search,Slot::legacy_sos_notifications,Slot::legacy_send_key,Slot::legacy_send_selected,
+                             Slot::legacy_sos_search,Slot::legacy_sos_notifications,Slot::legacy_send_key,Slot::legacy_send_selected,
                              Slot::legacy_hide_messages,Slot::legacy_block_unsigned,Slot::legacy_monitor,
                              Slot::legacy_hovered_key,Slot::legacy_quarantine_key,
                              Slot::legacy_keys_directory,Slot::legacy_open_keys,Slot::legacy_identity,
@@ -133,6 +138,8 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
+                             Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
+                             Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
                              Slot::legacy_practice_keyer,Slot::legacy_practice_reverse,Slot::legacy_practice_guide,
@@ -262,26 +269,42 @@ void legacy_compact_geometry() {
         check(audio_status.w>=330&&audio_status.x+audio_status.w<rig_status.x&&rig_status.w>=230&&
               rig_status.x+rig_status.w+12==volume.x&&rig_status.y==volume.y,
               "Legacy radio connection status overlaps the audio controls");
-        const auto search=layout[Slot::legacy_ft_gpu],backend=layout[Slot::legacy_ft_status];
+        const auto backend=layout[Slot::legacy_ft_status];
         const auto callsign=layout[Slot::legacy_callsign];
-        check(search.label_above().y>callsign.y+callsign.h&&search.w>=128&&search.x+search.w<backend.x&&
-              backend.w>=116&&backend.x+backend.w<layout[Slot::legacy_hide_messages].x&&
-              backend.y==search.y&&backend.y+backend.h<transcript.label_above().y,
-              "Legacy FT4/FT8 processing controls overlap another row or the message controls");
+        check(backend.y>callsign.y+callsign.h&&backend.x==margin&&backend.w>=250&&
+              backend.x+backend.w<layout[Slot::legacy_hide_messages].x&&
+              backend.y==layout[Slot::legacy_monitor].y&&backend.y+backend.h<transcript.label_above().y,
+              "Legacy FT4/FT8 status overlaps another row or the message controls");
         const std::array options{layout[Slot::legacy_signature],layout[Slot::legacy_receive_keys],
-            layout[Slot::legacy_historical_search],layout[Slot::legacy_sos_search],layout[Slot::legacy_sos_notifications]};
-        const auto call=layout[Slot::legacy_callsign];
+            layout[Slot::legacy_sos_search],layout[Slot::legacy_sos_notifications]};
+        constexpr std::array option_widths{108,240,250,180};
         for(std::size_t i=0;i<options.size();++i) {
             const auto r=options[i];
-            check(r.x>call.x+call.w&&r.x+r.w<=size.w-margin&&r.y>send.y+send.h&&
-                  r.y+r.h<layout[Slot::legacy_monitor].y&&(i<2||r.w>=(i==4?180:250)),
-                  "Legacy key and historical search checkboxes need room for their captions");
+            check(r.x>callsign.x+callsign.w&&r.x+r.w<=size.w-margin&&r.y>send.y+send.h&&
+                  r.y+r.h<backend.y&&r.w>=option_widths[i]&&
+                  (size.w<legacy_default_width||r.y==callsign.y),
+                  "Legacy key and SOS checkboxes need room for their captions");
             for(std::size_t j=0;j<i;++j) {
                 const auto p=options[j];
                 check(r.x>p.x+p.w||p.x>r.x+r.w||r.y>p.y+p.h||p.y>r.y+r.h,
-                      "Legacy key and historical search checkboxes overlap");
+                      "Legacy key and SOS checkboxes overlap");
             }
         }
+        const auto frequencies=layout[Slot::legacy_frequencies],scan=layout[Slot::legacy_scan_list];
+        const auto add=layout[Slot::legacy_scan_add],group=layout[Slot::legacy_scan_group];
+        const auto remove=layout[Slot::legacy_scan_remove],scan_clear=layout[Slot::legacy_scan_clear];
+        const auto start=layout[Slot::legacy_scan_start],scan_status=layout[Slot::legacy_scan_status];
+        const auto rf_detail=layout[Slot::legacy_rf_detail];
+        check(layout[Slot::legacy_dial].y+field_height<frequencies.label_above(23).y&&
+              frequencies.w>=590&&frequencies.h>=210&&frequencies.x+frequencies.w<scan.x&&
+              frequencies.h==scan.h&&frequencies.y==scan.y&&scan.w>=250&&scan.x+scan.w==size.w-margin,
+              "Legacy frequency and scan lists must have separate readable columns");
+        check(frequencies.y+frequencies.h<add.y&&add.x==frequencies.x&&add.x+add.w<group.x&&
+              group.x+group.w<=frequencies.x+frequencies.w&&group.x+group.w<remove.x&&
+              remove.x+remove.w<scan_clear.x&&scan_clear.x+scan_clear.w<start.x&&start.x+start.w==scan.x+scan.w&&
+              start.w>=160&&add.y==group.y&&group.y==remove.y&&remove.y==scan_clear.y&&scan_clear.y==start.y&&
+              start.y+start.h<scan_status.y&&scan_status.y+scan_status.h<rf_detail.label_above().y&&rf_detail.h>=90,
+              "Legacy scan actions must fit below their lists without obscuring status or radio details");
     }
 }
 void fast_responsive_geometry() {
@@ -429,6 +452,7 @@ void supported_sizes() {
               layout[Slot::fast_expected_snr].y+field_height<layout[Slot::fast_volume].y-label_height,
               "Audio volume labels overlap the preceding modem controls or waterfall");
         const auto active_slot=[](Slot slot) {
+            if(slot==Slot::reserved_legacy_history||slot==Slot::reserved_legacy_gpu)return false;
             if(slot>=Slot::fast_profile&&slot<=Slot::legacy_mono)return true;
             if(slot>=Slot::matrix_scope)return true;
             switch(slot) {
@@ -489,7 +513,8 @@ void adapter_helpers() {
     check(rect.without_footer(100).h == 0, "footer reservation produced negative content height");
     check(!persistent_slot(Slot::none) && !persistent_slot(Slot::message) && !persistent_slot(Slot::paste_previous) &&
           !persistent_slot(Slot::tabs) && persistent_slot(Slot::header) &&
-          persistent_slot(Slot::developer_mode) && persistent_slot(Slot::matrix_header_status),
+          persistent_slot(Slot::developer_mode) && persistent_slot(Slot::matrix_header_status) &&
+          persistent_slot(Slot::ft_intensive) && persistent_slot(Slot::gpu),
           "page membership changed");
     const std::vector<PageDefinition> pages{{Page::matrix_setup,"first","First",true,180},{Page::console,"second","Second",false,75}};
     const auto tabs=tab_layout(default_width,default_height,pages);

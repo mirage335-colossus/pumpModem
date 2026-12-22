@@ -19,9 +19,10 @@ public:
     void reset_tuned();
     void reset_reports(std::optional<ui::Field> source={});
     void consume(const legacy::Snapshot&,legacy::Config);
+    void ft_played(legacy::Mode,const legacy::FtSlot&);
     void consume(const legacy::MonitorSnapshot&,legacy::Config,bool tuned_active=true,
                  std::optional<std::uint64_t> session_segment={},bool notify_off_frequency=true,
-                 bool show_all_ft=false);
+                 bool show_all_ft=false,std::string_view scan_preset={});
     std::uint64_t take_sos_replay();
     // Clear the RX and TX presentation and partial records without interrupting TX
     // or discarding an admitted key-verification operation.

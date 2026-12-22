@@ -29,6 +29,9 @@ struct Detection {
     // The carrier is on the corrected virtual dial. sample_end remains on
     // the original capture clock even after an interruption in correction.
     bool ft_corrected=false;
+    // Estimated first ramp sample of an FT frame on the capture clock. Absent
+    // when the start predates this segment or its UTC mapping became uncertain.
+    std::optional<std::chrono::system_clock::time_point> ft_start_utc={};
 };
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
@@ -101,8 +104,9 @@ public:
     // also checks for SOS. When borrowing another modem's capture with no
     // Legacy view open, omit all chat, station and time decoders.
     // Satellite watches both FT protocols independently of modulation and
-    // revisits up to a minute of PCM when history is enabled. Its history
-    // and GPU switches do not break the live decoder's sample clock.
+    // revisits up to a minute of PCM when history is enabled, including
+    // separately retained continuous corrected intervals when available.
+    // History and GPU switches do not break the live decoder's sample clock.
     enum class Scope { browser, live, sos_only, satellite };
     void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser,
                    bool ft_gpu=false);

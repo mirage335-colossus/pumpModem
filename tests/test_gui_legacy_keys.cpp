@@ -744,6 +744,23 @@ void observation_history() {
     traffic.block_unsigned(false,transcript);
     check(traffic.annotations(false).front().visible&&transcript.text==before,
           "Restoring radio labels changed received text");
+    monitor.active=true;monitor.segment=monitor.capture_segment=2;
+    monitor.detections={{{legacy::Mode::bpsk31,1500},"WSPR-2 K1ABC FN42 23",true},
+                        {{legacy::Mode::bpsk31,100},"DCS 023N / 047I",true},
+                        {{legacy::Mode::ft4,1700},"CQ W9XYZ EN37"}};
+    traffic.consume(monitor,cw,true,{},true,false,"WSPR 20 m");
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text.find("WSPR 20 m / WSPR-2 K1ABC FN42 23")!=std::string::npos&&
+          transcript.text.find("WSPR 20 m / FT4")!=std::string::npos&&
+          transcript.text.find("DCS")==std::string::npos,"Scan transcript lost WSPR/FT or included tone diagnostics");
+    monitor.capture_segment=3;
+    traffic.consume(monitor,cw,true,{},true,false,"FT8 40 m");
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text.find("Earlier RX / WSPR-2")!=std::string::npos&&
+          transcript.text.find("FT8 40 m")==std::string::npos,"Scan credited delayed reports to a new dial");
+    traffic.block_unsigned(true,transcript);
+    check(transcript.text.find("K1ABC")==std::string::npos,"Unverified WSPR scan report escaped filtering");
+    traffic.block_unsigned(false,transcript);
     for(int i=0;i<700;++i)receive("DE TEST "+std::to_string(i)+"\n");
     const auto history=traffic.annotations(false);
     check(history.size()==legacy_ui::Waterfall::annotation_capacity&&

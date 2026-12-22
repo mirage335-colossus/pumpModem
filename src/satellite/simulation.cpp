@@ -177,6 +177,7 @@ struct SurveyScene::Impl {
            (config.operation!="listen"&&config.operation!="beacon"&&config.operation!="scan"))
             throw std::invalid_argument("Invalid passive simulation setup");
         view.utc=std::floor(start/step_seconds)*step_seconds;
+        detector.set_ft_intensive(config.ft_intensive);
         view.evidence.resize(catalog().size());
         view.activity.resize(catalog().size());
         view.rows.reserve(spectrum_history_rows);
@@ -397,7 +398,14 @@ struct SurveyScene::Impl {
         }
         // Only receiver audio and the scheduled compensation enter the DSP.
         // No generated message, level or contact event enters this path.
-        for(const auto& d:detector.push(samples,8000,t,scan_slope,0,0,cw?1550.-offset:0.)) {
+        auto detections=detector.push(samples,8000,t,scan_slope,0,0,cw?1550.-offset:0.);
+        // A step adds 1,000 samples. Six slices (2,304 samples per bank)
+        // leave room to catch up when enabled midway through a pass.
+        for(unsigned n=0;n<6&&detector.ft_pending();++n) {
+            auto extra=detector.replay_ft();
+            detections.insert(detections.end(),extra.begin(),extra.end());
+        }
+        for(const auto& d:detections) {
             if(m.receive_only()&&d.kind!=Detection::power&&d.kind!=Detection::cw)continue;
             const auto when=tuned(d.utc);
             if(!when)continue;
@@ -430,7 +438,8 @@ struct SurveyScene::Impl {
             else if(d.kind==Detection::power)++view.power;
             remember(d);
             auto& e=view.evidence[i];
-            if(!e||e->kind==Detection::power||d.kind!=Detection::power||d.utc-e->utc>900)e=d;
+            if(!e||(e->kind==Detection::power&&d.kind!=Detection::power)||
+               (d.utc>=e->utc&&(e->kind==Detection::power||d.kind!=Detection::power||d.utc-e->utc>900)))e=d;
         }
         auto rows=detector.take_spectrum();
         const auto total=rows.size()+view.rows.size();
@@ -461,11 +470,13 @@ struct SurveyScene::Impl {
 };
 SurveyScene::SurveyScene(SurveySetup config,double utc):impl_(std::make_unique<Impl>(std::move(config),utc)) {}
 SurveyScene::~SurveyScene()=default;
+void SurveyScene::set_ft_intensive(bool enabled){impl_->detector.set_ft_intensive(enabled);}
 void SurveyScene::step(){impl_->step();}
 const SurveyState& SurveyScene::state() const {return impl_->view;}
 
 #ifdef DATAPUMP_SURVEY_THREADS
 struct SurveySimulation::Impl {
+    bool ft_intensive;
     SurveyScene scene;
     std::mutex mutex;
     std::condition_variable wake;
@@ -474,7 +485,8 @@ struct SurveySimulation::Impl {
     unsigned requested=0;
     bool stopping=false;
     std::thread worker;
-    Impl(SurveySetup config,double start):scene(std::move(config),start),published(scene.state()),goal(published.utc),
+    Impl(SurveySetup config,double start):ft_intensive(config.ft_intensive),scene(std::move(config),start),
+        published(scene.state()),goal(published.utc),
         worker([this]{run();}) {}
     ~Impl() {
         {std::lock_guard lock(mutex);stopping=true;}
@@ -490,7 +502,9 @@ struct SurveySimulation::Impl {
             for(;;) {
                 wake.wait(lock,[&]{return stopping||scene.state().utc+step_seconds<=goal;});
                 if(stopping)return;
+                const auto intensive=ft_intensive;
                 lock.unlock();
+                scene.set_ft_intensive(intensive);
                 scene.step();
                 lock.lock();
                 const auto now=Clock::now();
@@ -507,6 +521,10 @@ struct SurveySimulation::Impl {
 };
 SurveySimulation::SurveySimulation(SurveySetup setup,double start)
     :impl_(std::make_unique<Impl>(std::move(setup),start)) {}
+void SurveySimulation::set_ft_intensive(bool enabled) {
+    std::lock_guard lock(impl_->mutex);
+    impl_->ft_intensive=enabled;
+}
 SurveyState SurveySimulation::advance(double elapsed,unsigned speed,std::optional<double> until) {
     auto& s=*impl_;
     std::lock_guard lock(s.mutex);
@@ -525,6 +543,7 @@ SurveyState SurveySimulation::advance(double elapsed,unsigned speed,std::optiona
 #else
 struct SurveySimulation::Impl {};
 SurveySimulation::SurveySimulation(SurveySetup,double) {}
+void SurveySimulation::set_ft_intensive(bool) {}
 SurveyState SurveySimulation::advance(double,unsigned,std::optional<double>) {
     SurveyState state;
     state.error="Passive simulation needs native worker threads";

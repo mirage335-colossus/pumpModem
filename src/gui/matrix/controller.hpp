@@ -47,6 +47,7 @@ public:
     // Passive native-rate live input. Empty PCM starts/resets a segment;
     // rate zero ends it. May be replaced while a live capture is running.
     void set_capture_observer(audio::CaptureMonitor observer);
+    void set_ft_intensive(bool enabled);
     void poll(bool satellite_visible=false);
     bool satellite_owns(ui::Field) const;
     void satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool motion,bool expanded);

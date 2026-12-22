@@ -22,16 +22,34 @@ public:
     bool tracking() const { return tracking_; }
     bool setup() const {return setup_;}
     void toggle_setup();
-    BitmapSource map_bitmap() const {return map_.bitmap();}
+    BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded);}
     std::uint64_t map_revision() const {return map_.revision();}
     std::string map_caption() const {return map_.caption();}
     bool map_reports(std::span<const MapPoint> points,std::uint64_t revision) {return map_.reports(points,revision);}
-    bool map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right=false);
+    bool map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right=false,bool expanded=false);
+    bool map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded=false) {
+        return visible_&&map_.drag(x,y,w,h,revision,motion,expanded);
+    }
+    static bool view_control(ui::Field id) {
+        return id==ui::Field::legacy_sat_projection||id==ui::Field::legacy_sat_exaggeration||
+               id==ui::Field::legacy_sat_rotation;
+    }
     void toggle_tracking();
     void apply();
     bool edit(ui::Field,std::string_view);
     bool select(ui::Field,std::string_view);
     void preset(const legacy::Frequency&);
+    // Looking ahead only loads local predictions. A chosen scan window
+    // borrows the panel's settings until the scan relinquishes this owner.
+    bool scan_ready() const {return tracking_&&!dirty_;}
+    bool scan_available(const legacy::Frequency&,double utc);
+    bool scan_prepare(const legacy::Frequency&);
+    bool scan_tuned(const legacy::Frequency&) const;
+    bool scan_ptt() const;
+    void scan_finish();
+    bool take_scan_warning() {const bool result=scan_warning_;scan_warning_=false;return result;}
+    std::string_view scan_serial() const {return serial_;}
+    bool scan_pin(std::string_view paired);
     void profile(legacy::Mode);
     std::optional<legacy::Mode> requested_profile() const;
     void refresh(bool editable);
@@ -49,6 +67,7 @@ private:
     matrix_ui::Ic7100Usb usb_;
     matrix_ui::Ic7100Playback mixer_;
     std::string port_,serial_,error_;
+    std::optional<satellite::RadioRelease> release_result_;
     satellite::Predictions predictions_;
     satellite::Site site_{30.503322,-97.801092};
     std::map<int,satellite::Orbit> orbits_;
@@ -59,6 +78,12 @@ private:
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
     std::optional<double> offset_;
+    struct ScanRestore {
+        std::string operation,target,list,trim;
+        std::optional<double> offset;
+    };
+    std::optional<ScanRestore> scan_;
+    bool scan_warning_=false;
     double next_update_=0,next_usb_=0;
     bool visible_=false,tracking_=true,initialized_=false,dirty_=false,ready_=false;
     struct LivePass;

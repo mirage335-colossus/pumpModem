@@ -55,6 +55,18 @@ Data Pump profile. Check for traffic across the whole occupied bandwidth.
 
 ## WSPR, FT8 and FT4
 
+The [receive scan](legacy-modem.md#scan-the-ic-7100) uses the same
+frequency references as the selector. The QO-100 converter reference
+stays out of the direct-radio scan.
+**FT4 satellite** refers to satellite rows in the FT4 group. **FT4** and
+**FT8** include terrestrial references and can include satellite rows.
+Enable only the groups appropriate to the station. **WSPR** is a
+receive-only reference, while **Contestia**, **Olivia** and **PSK31** use
+the indicated chat profiles. Scanning one radio visits frequencies in
+sequence. It can miss a complete transmission while tuned elsewhere,
+especially for the long WSPR frames. A reference or a scan does not
+authorize transmission or establish satellite identity.
+
 The [WSJT-X 3.0.2 working-frequency list](https://github.com/WSJTX/wsjtx/blob/v3.0.2/models/FrequencyList.cpp)
 provides the terrestrial USB dial settings. The
 [WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
@@ -63,6 +75,12 @@ WSJT-X are included as listening suggestions. The 60 m allocations and
 the regional entries require checking the local band plan. Some VHF and
 higher frequencies lie outside the [IC-7100's nominal range](#time-signals);
 the application flags these when selected.
+
+The 160 m FT8 dial is 1.840 MHz USB. WSJT-X 3.0.2 does not list a
+160 m FT4 working frequency. The [RSGB FT4 contest guide](https://www.rsgbcc.org/hf/information/ft4_tips_and_hints.pdf#page=2)
+recommends 1.843 MHz USB on 160 m and 3.576 MHz on 80 m for its
+activity. These are contest references, with no guarantee of activity
+outside the event. The normal 80 m FT4 dial remains 3.575 MHz.
 
 At 20 m, for example, the WSPR dial is 14.095600 MHz. The usual 200 Hz
 WSPR window is centered 1500 Hz above that dial, at 14.097100 MHz.
@@ -96,10 +114,22 @@ to the radio changes with Doppler, so it will usually differ from this table.
 | AO-73 | 145.952000 | Check transponder schedule and drift |
 | TO-108 | 145.917000 | Intermittent relay, a complete frame may be impossible |
 | QO-100 NB | 10489.540000 | Microwave reference only, requires suitable converters |
+| AO-7 A | 29.448000 | Receive-only suggested passband search |
+| AO-7 B | 145.948000 | Receive-only suggested passband search |
+| FO-29 | 435.848000 | Receive-only suggested passband search |
 
-The LEO FT8 rows search the same windows as FT4. These are starting
-points derived from operator practice. A preset implies neither a dedicated
-channel nor permission to transmit.
+The FT8 rows search the same windows as FT4. RS-44, JO-97 and TO-108
+use reported operator dials; AO-73 is a passband-based suggestion.
+The AO-7 and FO-29 rows are unconfirmed receive-only search suggestions.
+AO-7 A and B share a NORAD identifier but use different passbands.
+AMSAT's [2020 trials](https://www.amsat.se/2020/05/31/ft4-via-satellite/)
+avoided both AO-7 and FO-29 because of power sensitivity.
+[AMSAT's FO-29 notice](https://www.amsat.org/ans-081-amsat-news-service-bulletins/)
+specifies SSB and CW only. Do not transmit FT4 or FT8 on FO-29. AO-7's
+power-sensitive operation warrants checking current guidance and using
+courtesy; the search rows themselves offer no evidence of a usable FT link.
+A preset implies neither a dedicated channel nor
+permission to transmit. See the [search-window evidence](../_ref/satellite/Astra-6.3/legacy-extra-search-windows.md).
 
 Leave **Offset (Hz)** blank on Satellite to follow the automatic search
 window. For FT4 and FT8 this moves the RS-44 dial to 435.610300 MHz

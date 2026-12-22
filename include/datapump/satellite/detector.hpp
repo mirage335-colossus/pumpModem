@@ -54,6 +54,8 @@ struct Detection {
     // Missing for an incomplete fit, poor noise support, strong noise-band
     // disagreement or a signal near the modeled audio edge.
     std::optional<SignalLevel> level{};
+    // Added by the optional replay of the original corrected capture.
+    bool ft_intensive=false;
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at
@@ -74,6 +76,14 @@ public:
     Detector(const Detector&)=delete;
     Detector& operator=(const Detector&)=delete;
     void reset();
+    // Matrix keeps FT candidate scoring on CPU. These methods are for the
+    // same DSP owner as push(). Enable can revisit the two bounded, staggered
+    // correction banks without disturbing the live FT, CW or spectrum path.
+    void set_ft_intensive(bool);
+    bool ft_pending() const;
+    // One small step on each available bank. The caller gives fresh input
+    // priority and publishes the returned events at their original UTC.
+    std::vector<Detection> replay_ft();
     // Drain newly generated rows, oldest first. At most the most recent
     // spectrum_history_rows are retained between calls. Reset discards rows.
     std::vector<SpectrumRow> take_spectrum();

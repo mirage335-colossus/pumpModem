@@ -391,6 +391,14 @@ void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     // The modem selector only accepts choice IDs; obsolete toggle callbacks are inert.
     if(field==ui::Field::fast_mode)return;
+    if(field==ui::Field::legacy_historical_search||field==ui::Field::satellite_ft_intensive) {
+        if(!this->field(field).enabled||impl_->legacy_controller.sos_alert())return;
+        if(field==ui::Field::legacy_historical_search?!impl_->legacy_selected():
+           (!impl_->matrix_selected()||page()!=ui::Page::matrix_satellite))return;
+        impl_->legacy_controller.set_ft_intensive(value);
+        impl_->matrix_controller.set_ft_intensive(value);
+        return;
+    }
     if(legacy_ui::owns(field)) {
         if(impl_->legacy_selected()) {impl_->legacy_controller.toggle(field,value);sync_legacy_overlay();}
     } else if(fast_ui::owns(field)) {
@@ -435,10 +443,15 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(legacy_ui::owns(command)) {
+        if(command==ui::Command::legacy_scan_start&&!enabled(command))return;
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         return;
     }
     if(command==ui::Command::dismiss_overlay) {dismiss_overlay();return;}
+    if(command==ui::Command::legacy_sat_full_map) {
+        if(enabled(command))install_overlay(ui::legacy_satellite_map_overlay_definition());
+        return;
+    }
     if(command==ui::Command::satellite_full_map) {
         if(enabled(command))show_overlay(ui::satellite_map_overlay_definition());
         return;
@@ -527,9 +540,12 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         return;
     }
     if(control.bitmap==ui::Bitmap::legacy_sat_map) {
-        if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
+        if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
-            impl_->legacy_controller.satellite_click(x,y,width,height,revision,right);
+            if(dragging&&!right)
+                impl_->legacy_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0);
+            else if(!dragging)
+                impl_->legacy_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
             impl_->next_presentation={};
         }
         return;
@@ -574,6 +590,9 @@ void Application::detached_monitor_quarantine() {
 }
 std::shared_ptr<const ui::OverlayDefinition> Application::overlay() const {return impl_->overlay;}
 void Application::sync_legacy_overlay() {
+    if(impl_->overlay&&std::ranges::any_of(impl_->overlay->controls,[](const auto& c) {
+        return c.bitmap==ui::Bitmap::legacy_sat_map;
+    }))return;
     // A changed draft or setting also invalidates a pending review. Native
     // callbacks from the old surface cannot confirm a later one.
     if(impl_->legacy_controller.reviewing_distress()) {
@@ -625,6 +644,13 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    if(declaration.field==ui::Field::matrix_header_status&&!impl_->legacy_controller.sos_alert()&&
+       (impl_->legacy_selected()||(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite))) {
+        const ui::DesktopLayout layout(width,height);
+        auto frame=layout[ui::Slot::matrix_header_status];
+        frame.w=std::max(0,layout[ui::Slot::ft_intensive].x-frame.x-5);
+        return ui::control_content_layout(declaration,control(declaration).state,frame);
+    }
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               false,false,
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked);
@@ -722,8 +748,12 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     view.enabled=view.enabled&&accepts_surface(declaration.surface);
     if(declaration.field==ui::Field::gpu) {
         if(impl_->auxiliary_active())view.enabled=false;
-        if(impl_->matrix_selected())view.visible=false;
+        if(impl_->matrix_selected()||impl_->legacy_selected())view.visible=false;
     }
+    if(declaration.field==ui::Field::satellite_ft_intensive&&page()!=ui::Page::matrix_satellite)view.visible=false;
+    if(declaration.slot==ui::Slot::ft_intensive&&impl_->legacy_controller.sos_alert())view.visible=false;
+    if(declaration.page==ui::Page::legacy_radio&&declaration.field==ui::Field::legacy_transcript)
+        view.visible=view.visible&&!field(ui::Field::legacy_rf_detail).visible;
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {
         view.label=state.text;
         if(declaration.page==ui::Page::matrix_satellite&&declaration.field==ui::Field::matrix_operation_status&&
@@ -849,6 +879,9 @@ bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
     if(command==ui::Command::matrix_run_operation&&page()==ui::Page::matrix_satellite&&
        field(ui::Field::matrix_editor_mode).selected=="bits")return false;
+    if(command==ui::Command::legacy_sat_full_map)
+        return !closing()&&impl_->legacy_selected()&&page()==ui::Page::legacy_satellite&&!impl_->overlay;
+    if(command==ui::Command::legacy_scan_start&&(launch.simulation_only||launch.smoke))return false;
     if(command==ui::Command::satellite_full_map)
         return !closing()&&impl_->matrix_selected()&&page()==ui::Page::matrix_satellite&&!impl_->overlay;
     if(command==ui::Command::fast_toggle_qr_expanded)return !closing()&&impl_->fast_selected()&&page()==ui::Page::console;
@@ -962,6 +995,7 @@ void Application::select_page(ui::Page page) {
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
+                impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio);
                 impl_->legacy_controller.console_page(page==ui::Page::console||page==ui::Page::legacy_satellite);
                 impl_->legacy_controller.satellite_page(page==ui::Page::legacy_satellite);
             }
@@ -1071,7 +1105,8 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
             view.title=control.label;view.caption=impl_->legacy_controller.practice_caption();return view;
         }
         if(control.bitmap==ui::Bitmap::legacy_sat_map) {
-            BitmapPresentation view;view.source=impl_->legacy_controller.satellite_map();
+            BitmapPresentation view;view.source=impl_->legacy_controller.satellite_map(control.surface!=0);
+            view.pannable=field(ui::Field::legacy_sat_projection).selected=="globe";
             view.revision=impl_->legacy_controller.satellite_map_revision();
             view.title=control.label;view.caption=impl_->legacy_controller.satellite_map_caption();
             return view;

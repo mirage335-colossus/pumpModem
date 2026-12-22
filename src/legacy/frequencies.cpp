@@ -6,11 +6,14 @@ constexpr auto wspr_window="Receive-only WSPR reference. The audio window is cen
 constexpr auto ft_activity="General activity. The audio cursor is the starting tone.";
 constexpr auto expedition="DXpedition listening reference. Some expedition message formats are unsupported.";
 constexpr auto provisional="Provisional WSJT-X dial. Check local activity and band plan.";
-constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint64_t dial,int norad) {
+constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint64_t dial,int norad,bool rx_only=false) {
     const auto note=norad==43700?"Microwave reference only. Requires converters and full-duplex monitoring.":
+                    rx_only&&norad==7530?"RX-only search suggestion, not a confirmed FT channel. AO-7 is power-sensitive; check current guidance and use courtesy.":
+                    rx_only?"RX-only search suggestion, not a confirmed FT channel. AMSAT reports SSB/CW only on FO-29.":
                     mode==Mode::ft8?"FT8 search using the FT4 dial. Open Satellite for Doppler tracking.":
                                      "FT4 search dial. Open Satellite for Doppler tracking.";
-    return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",1500,mode,note,TimePreset::automatic,norad};
+    return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",1500,mode,note,TimePreset::automatic,norad,
+            rx_only||norad==43700};
 }
 constexpr Frequency entries[] = {
     // WSJT-X 3.0.2 working frequencies. USB dial values, not RF tone centers.
@@ -169,6 +172,19 @@ constexpr Frequency entries[] = {
     satellite_preset(Mode::ft4,"FT4 AO-73 search",145952000,39444),
     satellite_preset(Mode::ft4,"FT4 TO-108 search",145917000,44881),
     satellite_preset(Mode::ft4,"FT4 QO-100 reference",10489540000ULL,43700),
+    // RX-only passband probes, not recommended digital uplink channels. AO-7
+    // has two distinct modes under the same NORAD ID. Append to preserve IDs.
+    satellite_preset(Mode::ft8,"FT8 AO-7 A RX search",29448000,7530,true),
+    satellite_preset(Mode::ft8,"FT8 AO-7 B RX search",145948000,7530,true),
+    satellite_preset(Mode::ft8,"FT8 FO-29 RX search",435848000,24278,true),
+    satellite_preset(Mode::ft4,"FT4 AO-7 A RX search",29448000,7530,true),
+    satellite_preset(Mode::ft4,"FT4 AO-7 B RX search",145948000,7530,true),
+    satellite_preset(Mode::ft4,"FT4 FO-29 RX search",435848000,24278,true),
+    // RSGB FT4 International Activity Day recommends these USB dials.
+    {"FT4","FT4 160 m RSGB contest",1843000,"USB",1500,Mode::ft4,
+     "RSGB FT4 contest dial; activity outside the event is not guaranteed."},
+    {"FT4","FT4 80 m RSGB contest",3576000,"USB",1500,Mode::ft4,
+     "RSGB FT4 contest dial; the general FT4 dial is 3.575 MHz."},
 };
 }
 std::span<const Frequency> frequencies() {return entries;}

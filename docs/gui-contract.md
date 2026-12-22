@@ -27,11 +27,30 @@ Legacy has **Console**, **Satellite**, **Web of trust**, **World map** and
 draft, waterfall, receiver and monitor with Console. Console optionally
 uses **IC-7100 USB** to follow RF Shift without changing RF power. Satellite
 takes exclusive tracking control with the paired USB codec and shows its
-own live map. Both views continuously search for FT4 and FT8, with
-optional history and Vulkan candidate search. Entering Satellite starts passive
+own live map. Its full-window and tab views share the same projection,
+camera, station and satellite. Escape returns from the expanded map.
+Both views continuously search for FT4 and FT8. Place the shared
+**FT4/FT8 Intensive** checkbox immediately left of **GPU**. Keep
+Legacy Console, Legacy Satellite and Matrix Satellite synchronized
+when a modem is hidden. Legacy uses its GPU checkbox for live and
+historical FT candidate search. Matrix FT searches stay on CPU.
+Preserve the full distress warning if it needs the header space.
+Entering Satellite starts passive
 tracking unless the operator explicitly stopped it. Leaving cancels the
 live send and releases the station. Never transfer an outstanding request
 to another relay, a future pass, Console audio or practice playback.
+Legacy Satellite offers an explicit even or odd UTC period for FT4 and FT8.
+Date received periods from the original audio. Keep any suggested reply
+parity in the filtered RX transcript. Received data never selects TX timing.
+Freeze the chosen period on Transmit and retain the draft on a missed
+handoff. Distinguish local playback completion from the generated echo.
+Report the actual release outcome when tracking stops, including uncertainty
+if the original radio settings could not be recovered.
+**Frequencies** also owns a [receive-only scan](legacy-modem.md#scan-the-ic-7100).
+Require an explicit start, keep presets editable while stopped and
+never carry a scan across page or modem changes. Dwell starts with
+verified tuning and capture. Keep the same paired USB identity across
+fixed-dial and satellite handoffs. Neither scan path can arm playback.
 Voice uses the radio's microphone and physical PTT. Show confirmed tuning
 separately from predicted visibility. Keep direct digital audio drive
 independent of RF power. A muted USB modulation input allows reception

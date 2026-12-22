@@ -1,4 +1,5 @@
 #include "traffic.hpp"
+#include "ft_slots.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/sos.hpp"
 #include <cmath>
@@ -422,6 +423,9 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
     line.last=++sequence_;
     show();
 }
+void Traffic::ft_played(Mode mode,const FtSlot& slot) {
+    chat("Local "+std::string(mode_name(mode))+" playback · "+ft_slot_label(mode,slot.boundary(mode))+"\n",true);
+}
 void Traffic::consume(const Snapshot& snapshot,Config config) {
     if(snapshot.transmission!=pending_.transmission)loopback_record_=0;
     pending_.transmission=snapshot.transmission;pending_.sent_bytes=snapshot.sent_bytes;
@@ -444,13 +448,20 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
     }
 }
 void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
-                      std::optional<std::uint64_t> session_segment,bool notify_off_frequency,bool show_all_ft) {
+                      std::optional<std::uint64_t> session_segment,bool notify_off_frequency,bool show_all_ft,
+                      std::string_view scan_preset) {
     if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
     const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
     // Remember the original waterfall clock for delayed results drained
     // after a clean capture end. Never borrow the *next* session's clock.
     if(session_segment&&snapshot.loss)monitor_origin_.reset();
     else if(!snapshot.capture_segment||snapshot.segment==snapshot.capture_segment)monitor_origin_=segment;
+    // A monitor can drain a completed observation after the radio has
+    // moved. Never label those samples with the new preset.
+    const auto scan_label=[&] {
+        return snapshot.active&&!snapshot.loss&&snapshot.segment==snapshot.capture_segment?
+            std::string(scan_preset)+" / ":std::string("Earlier RX / ");
+    };
     for(const auto& detection:snapshot.detections) {
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;
@@ -465,6 +476,10 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         if(detection.observation) {
             const auto label=received_row_text(std::string_view(detection.text).substr(0,256));
             if(!label.empty()) {
+                // Frequencies has no waterfall. Keep WSPR reports (including
+                // "sync only") separate from tone and clock diagnostics.
+                if(!scan_preset.empty()&&(label.starts_with("WSPR-2 ")||label.starts_with("WSPR-15 ")))
+                    chat(scan_label()+label+"\n");
                 messages_.push_front({{config,label,{},++annotation_serial_,true,0,true}});
                 annotation_bytes_+=label.size();trim_annotations();
             }
@@ -475,10 +490,13 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             // message resembling a CQ must not put a station on the map.
             if(detection.standard_grid)stations_.receive(config,detection.text);
             const auto title=std::string(mode_name(config.mode))+
-                (config.historical_search?" deep ":detection.ft_corrected?" tracked ":" ");
+                (config.historical_search?" deep":"")+(detection.ft_corrected?" tracked ":" ");
             const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
             plot(config,title+detection.text,{},nullptr,{},{0,segment,end});
-            if(show_all_ft||config.mode==tuned.mode) {
+            if(show_all_ft||!scan_preset.empty()||config.mode==tuned.mode) {
+                if(!scan_preset.empty())chat(scan_label());
+                else if(show_all_ft)chat(ft_rx_label(detection,snapshot.active&&!snapshot.loss&&
+                                               snapshot.segment==snapshot.capture_segment));
                 chat(title+std::to_string(std::lround(config.carrier_hz))+" Hz  ");
                 chat(detection.text);chat("\n");
             }

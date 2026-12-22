@@ -22,6 +22,14 @@ For an unanswered CQ, check [reply timing](rs44-auto-field.md#choosing-a-reply-s
 and [audio drive](#how-far-the-power-evidence-goes). For a drifting track,
 check [which correction can transfer](#what-to-change-in-a-forecast).
 
+**After the trials.** Legacy Satellite now shows sample-derived FT
+periods, accepts an explicit even or odd transmit period and distinguishes
+completed local playback from an echo. The [offline D3 replay](rs44-auto-field.md#reply-timing-in-legacy-satellite)
+recovered five ordinary FT4 messages and one additional historical result.
+The radio handoff now distinguishes restored, skipped and uncertain
+settings. These are software and replay results. They leave the field
+conclusions above unchanged.
+
 ## What each trial established
 
 | Observation | What to carry forward |
@@ -114,8 +122,9 @@ traffic, range, relay and coverage.
 * **Protect the reply interval.** Use recent sample times to determine
   which alternating slots the caller uses. One caller changed parity
   during a pass. A [timing reconstruction](rs44-auto-field.md#choosing-a-reply-slot)
-  found one possible same-parity reply. Legacy takes the earliest feasible
-  slot. The ideal gap from the end of the incoming waveform to the
+  found one possible same-parity reply. The tested revision took the
+  earliest feasible slot. The [current control](../../../docs/legacy-modem.md#live-satellite-operation)
+  can reserve an opposite period explicitly. The ideal gap from the end of the incoming waveform to the
   selection deadline is only 210 ms for FT4 or 110 ms for FT8.
   Decoding and display can consume all of it. A later
   opposite slot can be more useful. The single radio cannot hear its

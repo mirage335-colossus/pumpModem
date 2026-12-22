@@ -204,3 +204,84 @@ and decline to infer it from stale or ambiguous text. If that slot is
 missed, retain the draft for a new operator decision. This is a design
 recommendation, with no automatic retry or future-pass queue in Legacy.
 See also the [measured simplex intervals](jo97-to108-field.md#time-available-to-hear-a-reply).
+
+### Reply timing in Legacy Satellite
+
+The follow-up implementation keeps the [original trial](#choosing-a-reply-slot)
+separate from the [new operating procedure](../../../docs/legacy-modem.md#live-satellite-operation).
+The operator chooses **Next available**, **Even** or **Odd**. Only a
+Transmit click reserves a period. The controller keeps receiving until
+the handoff, tracks the same pass and uses the same cancellation checks
+as the original next-slot path. The preference never initiates a send,
+retunes to a decoded caller or schedules a later pass. The operator
+can use the same parity repeatedly or change it after a new CQ.
+
+The [monitor](../../../src/legacy/monitor.cpp) dates the first ramp
+sample from the segment origin and the detector's signed start index at
+8 kHz. Corrected and historical windows add their own starting indices
+before conversion. A negative segment index or disagreement above 50 ms
+between accumulated samples and a block timestamp suppresses the time.
+After a discontinuity the mapping stays invalid for the rest of that
+segment. Previously delivered rows retain their original labels.
+Capture jitter or accumulated clock drift can therefore cost timing
+labels even when decoding continues.
+
+The [transcript](../../../src/gui/legacy/ft_slots.hpp) subtracts the
+mode's audio offset and tests the nearest period boundary. An absolute
+residual above 1 s gives an unknown slot. This is a display heuristic,
+well below half the shorter period. It is neither a protocol limit nor
+a confidence interval. A whole-period clock error could give a convincing
+wrong answer. A reply hint requires a current capture without reported
+loss, an ordinary live detection and a display time from the estimated
+start until two periods after the boundary. That last bound keeps a
+delayed decode from suggesting a reply after another same-parity CQ
+could have begun. It does not expire text already in the transcript.
+Clock time at display can suppress a hint but cannot assign parity.
+No sender identity, relay identity or future listening schedule follows
+from the estimate.
+
+#### Replaying the recorded slot times
+
+The [D3 input and provenance](rs44-legacy-field.md#reproducing-the-short-comparison)
+cover 287,748 samples or 35.9685 s. The [slot replay](calculations/rs44-ft-slots.cpp)
+uses the production monitor with the logged block-end dates, no new
+Doppler correction and the CPU search. It first processes every block
+and then searches retained history before ending the segment. It waits
+for each block to be consumed, so this measures decode and timing
+behavior without testing real-time service. The six results below use
+the same receive labels as the GUI. Residual is estimated ramp start
+minus the nominal ramp start in that period, rounded to milliseconds.
+
+| UTC boundary | Parity | Search | Message | Residual |
+|---|---|---|---|---:|
+| 01:28:45 | Even | Ordinary | `CQ NF3R FN20` | +60 ms |
+| 01:28:52.5 | Odd | Ordinary | `CQ N2YZH FN22` | 0 ms |
+| 01:29:00 | Even | Ordinary | `CQ NF3R FN20` | +60 ms |
+| 01:29:07.5 | Odd | Ordinary | `CQ N2YZH FN22` | 0 ms |
+| 01:29:07.5 | Odd | Ordinary | `KT8O N4ZWQ -16` | 0 ms |
+| 01:28:45 | Even | History addition | `N4ZWQ WD0GOL R-10` | −36 ms |
+
+Two transmissions can occupy one period. The last result was emitted
+after later calls yet retained the earlier, even slot. Five ordinary
+texts also occur in the original tracked detector log. The historical
+addition and the tracked-only `N4ZWQ WD0GOL 73` differ, as in the earlier
+comparison. These small residuals describe one receiver and one excerpt
+using its recorded clock. They establish neither absolute UTC precision
+nor a measured RF start for the local station. There is no FT8 in this
+excerpt. Synthetic native tests exercise both modes.
+
+To repeat with the Ninja development build, build `test_legacy_monitor_native`
+and run from the repository root. The command links the existing native
+libraries. It reads only the saved recording and timestamps.
+
+```sh
+cd build/dev
+ref=../../_ref/satellite/Astra-6.3
+tmp=$(mktemp -d)
+libs=$(ninja -t commands test_legacy_monitor_native | tail -1 | sed -E 's/^.* -o test_legacy_monitor_native +//;s/ +&&.*$//')
+c++ -std=c++20 -O2 -I../../include -I../../src "$ref/calculations/rs44-ft-slots.cpp" -o "$tmp/slots" $libs
+base="$ref/measurements/rs44-20261222/d3"
+"$tmp/slots" "$base.f32" "$base.samples"
+rm "$tmp/slots"
+rmdir "$tmp"
+```

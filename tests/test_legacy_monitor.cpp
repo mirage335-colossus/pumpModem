@@ -103,7 +103,11 @@ namespace fixture {
 std::mutex mutex;
 std::condition_variable changed;
 bool hold=false,entered=false,release=false,emit=true,large=false,fail=false;
-bool scripted_ft=false;
+std::atomic<bool> scripted_ft=false;
+std::atomic<bool> shifted_history_test=false;
+std::atomic<unsigned> history_gpu_starts=0,history_gpu_switches=0;
+std::atomic<std::size_t> shifted_history_pcm=0;
+std::atomic<int> ft_start=0;
 std::atomic<unsigned> browsers=0,fts=0,pushes=0,ft_pushes=0;
 std::atomic<unsigned> gpu_switches=0;
 std::atomic<std::size_t> live_ft_pcm=0,history_ft_pcm=0;
@@ -114,7 +118,9 @@ const char* stage="initial";
 void check(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 void reset() {
     std::lock_guard lock(mutex);hold=entered=release=large=fail=scripted_ft=false;emit=true;
-    pushes=ft_pushes=gpu_switches=0;samples=live_ft_pcm=history_ft_pcm=0;received.clear();dsp_thread={};
+    pushes=ft_pushes=gpu_switches=history_gpu_starts=history_gpu_switches=0;
+    shifted_history_test=false;shifted_history_pcm=0;
+    ft_start=0;samples=live_ft_pcm=history_ft_pcm=0;received.clear();dsp_thread={};
 }
 }
 namespace datapump::legacy {
@@ -141,20 +147,32 @@ void SignalBrowser::flush() {}
 void SignalBrowser::reset() {}
 std::size_t SignalBrowser::track_count() const {return 1;}
 bool SignalBrowser::overloaded() const {return false;}
-struct FtxBrowser::Impl {Callback callback;bool historical=false;GridCallback grid{};};
+struct FtxBrowser::Impl {Callback callback;bool historical=false;GridCallback grid{};bool gpu=false,reported=false;};
 FtxBrowser::FtxBrowser(bool,Callback callback):impl_(std::make_unique<Impl>(Impl{std::move(callback)})) {++fixture::fts;}
-FtxBrowser::FtxBrowser(bool historical,GridCallback grid,bool refine,bool):impl_(std::make_unique<Impl>()) {
+FtxBrowser::FtxBrowser(bool historical,GridCallback grid,bool refine,bool gpu):impl_(std::make_unique<Impl>()) {
     // Non-satellite monitors also use this callback to distinguish encoded
     // grid fields from grid-like free text. Only the scripted satellite
     // stream requires the additional live refinement bank.
     if(fixture::scripted_ft)fixture::check(historical||refine,"Satellite live search lost fine refinement");
-    impl_->historical=historical;impl_->grid=std::move(grid);++fixture::fts;
+    impl_->historical=historical;impl_->grid=std::move(grid);impl_->gpu=gpu;
+    if(historical&&gpu)++fixture::history_gpu_starts;
+    ++fixture::fts;
 }
-void FtxBrowser::gpu_enabled(bool) {++fixture::gpu_switches;}
+void FtxBrowser::gpu_enabled(bool gpu) {
+    if(impl_->historical)++fixture::history_gpu_switches;
+    impl_->gpu=gpu;++fixture::gpu_switches;
+}
 FtxBrowser::~FtxBrowser() {--fixture::fts;}
 void FtxBrowser::push(std::span<const float> pcm) {
+    if(fixture::shifted_history_test&&impl_->historical&&!pcm.empty()&&pcm.front()>.4f) {
+        if(!impl_->reported&&impl_->grid) {
+            impl_->reported=true;
+            impl_->grid({Mode::ft4,1300},pcm.front()>.7f?"CQ W9XYZ EN37":"CQ K1ABC FN42",0,true);
+        }
+        fixture::shifted_history_pcm+=pcm.size();
+    }
     if(fixture::scripted_ft&&impl_->grid)
-        impl_->grid({Mode::ft4,1200+100.*pcm.front()},"CQ K1ABC FN42",0,true);
+        impl_->grid({Mode::ft4,1200+100.*pcm.front()},"CQ K1ABC FN42",fixture::ft_start.load(),true);
     (impl_->historical?fixture::history_ft_pcm:fixture::live_ft_pcm)+=pcm.size();
     ++fixture::ft_pushes;
 }
@@ -183,6 +201,7 @@ void satellite_corrected_boundaries() {
         return true;
     });
     const auto origin=std::chrono::steady_clock::now();
+    const auto utc=std::chrono::system_clock::now();
     const std::vector<float> pcm(400);
     observe({},sample_rate,origin);
     const auto segment=monitor.poll().segment;
@@ -196,11 +215,96 @@ void satellite_corrected_boundaries() {
     send(3);until([]{return fixture::ft_pushes==5;});
     const auto separate=monitor.poll();
     check(separate.segment==segment&&separate.detections.size()==1&&separate.detections.front().ft_corrected&&
-          separate.detections.front().config.carrier_hz==1250&&separate.detections.front().sample_end==40320+800,
+          separate.detections.front().config.carrier_hz==1250&&separate.detections.front().sample_end==40320+800&&
+          separate.detections.front().ft_start_utc&&
+          std::chrono::abs(*separate.detections.front().ft_start_utc-(utc+100ms))<30ms,
           "Correction gap lost a distinct carrier or the original sample position");
     send(4);until([]{return fixture::ft_pushes==7;});
     monitor.retune();
     check(monitor.poll().detections.empty(),"An old virtual-dial hit escaped after retuning");
+    close(monitor);
+}
+void satellite_ft_timestamps() {
+    fixture::reset();fixture::emit=false;fixture::scripted_ft=true;fixture::ft_start=-100;
+    Monitor monitor;monitor.configure(true,1,false,Monitor::Scope::satellite);
+    const auto observe=monitor.timed_observer();
+    const auto origin=std::chrono::steady_clock::now()-1h;
+    const auto utc=std::chrono::system_clock::now()-1h;
+    observe({},sample_rate,origin);
+    std::vector<float> block(400);
+    const auto send=[&](int n,float level,auto timestamp) {
+        std::fill(block.begin(),block.end(),level);
+        observe(block,sample_rate,timestamp);
+        if(n==1)monitor.poll(); // The application poll starts the DSP worker.
+        until([&]{return fixture::ft_pushes==static_cast<unsigned>(n);});
+        return monitor.poll();
+    };
+    auto early=send(1,0.f,origin+50ms);
+    check(early.detections.size()==1&&!early.detections.front().ft_start_utc,
+          "An FT start before capture was assigned a UTC time");
+    fixture::ft_start=200;
+    auto raw=send(2,.5f,origin+100ms);
+    check(raw.detections.size()==1&&raw.detections.front().sample_end==40320+200&&
+          raw.detections.front().ft_start_utc&&
+          std::chrono::abs(*raw.detections.front().ft_start_utc-(utc+25ms))<30ms,
+          "Raw FT start was not mapped to the first ramp sample");
+    fixture::ft_start=600;
+    auto jump=send(3,1.f,origin+2s);
+    check(jump.detections.size()==1&&!jump.detections.front().ft_start_utc,
+          "A capture clock jump retained a trusted UTC mapping");
+    close(monitor);
+
+    fixture::reset();fixture::emit=false;
+    Monitor history;history.configure(true,1,false,Monitor::Scope::satellite);
+    const auto receive=history.timed_observer();receive({},sample_rate,origin);
+    receive(block,sample_rate,origin+50ms);
+    history.poll();
+    until([]{return fixture::ft_pushes==1;});
+    fixture::scripted_ft=true;history.configure(true,1,true,Monitor::Scope::satellite);
+    until([]{return fixture::history_ft_pcm>=400;});
+    const auto replay=history.poll();
+    check(replay.detections.size()==1&&replay.detections.front().config.historical_search&&
+          replay.detections.front().ft_start_utc&&
+          std::chrono::abs(*replay.detections.front().ft_start_utc-utc)<30ms,
+          "Historical FT was dated at replay instead of capture");
+    close(history);
+}
+void satellite_shifted_history() {
+    fixture::reset();fixture::emit=false;
+    Monitor monitor;
+    monitor.configure(true,1,false,Monitor::Scope::satellite);
+    const auto origin=std::chrono::steady_clock::now()-1h;
+    const auto utc=std::chrono::system_clock::now()-1h;
+    auto input=monitor.timed_observer([step=0](std::span<const float>,double,std::span<float> output) mutable {
+        ++step;
+        if(step==2)return false; // Missing dial history must split the corrected replay.
+        std::fill(output.begin(),output.end(),step==1?.75f:.6f);
+        return true;
+    });
+    input({},sample_rate,origin);
+    const auto segment=monitor.poll().segment;
+    const std::vector<float> pcm(400,.1f);
+    for(unsigned i=1;i<=3;++i) {
+        input(pcm,sample_rate,origin+i*50ms);
+        until([&]{return monitor.poll().sample_end==i*400;});
+    }
+    fixture::shifted_history_test=true;
+    monitor.configure(true,1,true,Monitor::Scope::satellite,true);
+    until([]{return fixture::shifted_history_pcm==800&&fixture::history_ft_pcm==2000;});
+    const auto state=monitor.poll();
+    check(state.segment==segment&&state.detections.size()==2&&fixture::history_gpu_starts==3,
+          "Corrected history did not split at the missing dial or request GPU");
+    const auto& a=state.detections[0];
+    const auto& b=state.detections[1];
+    check(a.ft_corrected&&b.ft_corrected&&a.config.historical_search&&b.config.historical_search&&
+          a.ft_start_utc&&b.ft_start_utc&&std::chrono::abs(*a.ft_start_utc-utc)<30ms&&
+          std::chrono::abs(*b.ft_start_utc-(utc+100ms))<30ms,
+          "Corrected history did not retain its original capture coordinates");
+    monitor.configure(true,1,true,Monitor::Scope::satellite,false);
+    // Only the final corrected run remains open alongside raw history.
+    until([]{return fixture::history_gpu_switches>=2;});
+    monitor.retune();
+    check(monitor.poll().detections.empty(),"Retuning retained a corrected history result");
     close(monitor);
 }
 void satellite_history_boundaries() {
@@ -536,6 +640,8 @@ int main() {
         run("lifecycle",lifecycle_and_drain);
         run("satellite FT history",satellite_history_boundaries);
         run("satellite corrected FT boundaries",satellite_corrected_boundaries);
+        run("satellite FT timestamps",satellite_ft_timestamps);
+        run("satellite corrected FT history",satellite_shifted_history);
         run("gap deliveries",published_text_survives_gap);
         run("clear deliveries",clear_deliveries);
         run("SOS history",[]{fixture::reset();historical_sos(sample_rate);});
@@ -638,8 +744,10 @@ void satellite_ft_search() {
     std::copy(eight.begin(),eight.end(),pcm.begin()+offset+8*sample_rate);
     Monitor monitor;
     monitor.configure(true,1,false,Monitor::Scope::satellite);
-    const auto observe=monitor.observer();
-    observe({},sample_rate);
+    const auto observe=monitor.timed_observer();
+    const auto origin=std::chrono::steady_clock::now()-std::chrono::hours(1);
+    const auto utc=std::chrono::system_clock::now()-std::chrono::hours(1);
+    observe({},sample_rate,origin);
     const auto segment=monitor.poll().segment;
     unsigned live4=0,live8=0,recovered=0;
     const auto wait=[&](auto done) {
@@ -650,7 +758,11 @@ void satellite_ft_search() {
             for(const auto& hit:state.detections)if(is_ft(hit.config.mode)) {
                 const bool ft8=hit.config.mode==Mode::ft8;
                 const auto end=offset+(ft8?8*sample_rate+eight.size():loud.size());
-                if(!hit.standard_grid||std::abs(double(hit.sample_end)-end)>1500)
+                const auto start=offset+(ft8?8*sample_rate:0);
+                const auto expected=utc+std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                    std::chrono::duration<double>(double(start)/sample_rate));
+                if(!hit.standard_grid||std::abs(double(hit.sample_end)-end)>1500||
+                   !hit.ft_start_utc||std::chrono::abs(*hit.ft_start_utc-expected)>std::chrono::milliseconds(120))
                     throw std::runtime_error("Satellite FT lost standard grid or original sample clock");
                 if(hit.text=="CQ K1ABC FN42"&&!hit.config.historical_search)
                     ++(ft8?live8:live4);
@@ -665,7 +777,8 @@ void satellite_ft_search() {
         }
     };
     for(std::size_t at=0;at<pcm.size();at+=sample_rate) {
-        observe(std::span(pcm).subspan(at,sample_rate),sample_rate);
+        observe(std::span(pcm).subspan(at,sample_rate),sample_rate,
+                origin+std::chrono::seconds(at/sample_rate+1));
         wait([&](const auto& state){return state.sample_end==at+sample_rate;});
     }
     if(live4!=1||live8!=1||recovered)throw std::runtime_error("Satellite live search missed FT4 or FT8");

@@ -303,7 +303,15 @@ void data_profile() {
         Rig rig(std::move(t));
         check(rig.tune(tx?split:survey).empty(),"USB audio setup");
         for(auto id:{0x22,0x40,0x41,0x48})check(f->audio.at(id)==Bytes{0},"receive DSP left enabled");
-        check(f->audio.at(0x46)==Bytes{std::uint8_t(tx?0:1)},"VOX was not disabled only for split");
+        check(f->audio.at(0x46)==Bytes{0},"VOX remained active during radio control");
+        if(!tx) {
+            bool active=true;
+            check(rig.transmit_state(active).empty()&&!active,"USB-D survey cannot verify RX with prior VOX");
+            f->keyed=1;
+            check(rig.transmit_state(active).empty()&&active&&f->keyed,
+                  "USB-D survey failed to observe physical PTT with prior VOX");
+            f->keyed=0;
+        }
         check(!f->rit&&f->mode[0]==Bytes({1,1,1})&&f->mode[1]==(tx?Bytes{0,1,1}:modes[1])&&
             f->audio.at(3)==Bytes{0x34}&&f->audio.at(0x83)==Bytes{0}&&f->audio.at(0x84)==Bytes{0}&&
             f->audio.at(0x85)==Bytes({1,0x28})&&f->audio.at(0x91)==Bytes{std::uint8_t(tx?3:1)}&&
@@ -401,6 +409,37 @@ void console_profiles() {
         check(rig.tune(usb).empty()&&!rig.key_transmit().empty()&&!f->keyed,
               "simplex TX frequency was not independently verified");
     }
+}
+void console_receive_only() {
+    const RigPlan usb{14074000,0,false,true,{},RigProfile::console_usb};
+    const RigPlan lsb{7074000,0,true,true,{},RigProfile::console_lsb};
+    auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+    f->audio[0x46]={1};
+    const auto freq=f->freq, mode=f->mode;
+    const auto audio=f->audio;
+    const auto power=f->power;
+    for(auto plan:{usb,lsb}) {
+        check(rig.tune(plan).empty()&&rig.tune(plan,true).empty(),"receive-only Console tuning failed");
+        check(f->mode[0]==Bytes({std::uint8_t(plan.tx_lsb?0:1),1,1})&&f->audio[0x46]==Bytes{0}&&
+              f->freq[1]==freq[1]&&f->mode[1]==mode[1]&&!rig.usb_mod_level()&&
+              !rig.key_transmit().empty()&&!f->keyed,"receive-only Console keyed or changed other VFO");
+    }
+    check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+        return c[0]==0x14||c==Bytes{0x1c,3}||c==Bytes{7,0xb0}||c==Bytes{0x0f,1}||
+            // Two-byte queries verify that the unselected VFO is unchanged.
+            (c.size()>2&&(c[0]==0x25||c[0]==0x26)&&c[1]==1)||
+            (c.size()>=4&&c[0]==0x1a&&c[1]==5&&(c[3]==0x89||c[3]==0x91));
+    }),"receive-only Console touched TX controls");
+    auto tx=lsb;tx.receive_only=false;tx.tx_dial_hz=tx.rx_dial_hz;
+    check(rig.tune(tx).empty()&&rig.usb_mod_level()&&rig.key_transmit().empty()&&f->keyed,
+          "same-profile receive-to-transmit handoff failed");
+    check(rig.finish_transmit().empty()&&rig.tune(lsb).empty()&&!rig.key_transmit().empty()&&!f->keyed,
+          "same-profile transmit-to-receive handoff keyed");
+    check(rig.release().empty()&&f->freq==freq&&f->mode==mode&&f->audio==audio&&f->power==power,
+          "receive-only Console did not restore original state");
+    auto invalid=usb;invalid.tx_dial_hz=invalid.rx_dial_hz;
+    const auto opens=f->opens;
+    check(!rig.tune(invalid).empty()&&f->opens==opens,"receive-only accepted a TX dial");
 }
 void voice_profiles() {
     const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};
@@ -878,7 +917,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();console_profiles();
-        blank_memory_vfo();data_profile();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();data_profile();console_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

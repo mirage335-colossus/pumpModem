@@ -10,11 +10,14 @@ namespace datapump::gui::legacy_ui {
 class Controller {
 public:
     using ClockSetter=std::function<void(std::int64_t,std::chrono::steady_clock::time_point,std::stop_token)>;
+    using ScanClock=std::function<std::chrono::steady_clock::time_point()>;
     explicit Controller(std::function<bool()> acquire_audio,ClockSetter set_clock={},
-                        matrix_ui::SatelliteHardware hardware={});
+                        matrix_ui::SatelliteHardware hardware={},ScanClock scan_clock={});
     ~Controller();
     void selected(bool);
     void console_page(bool);
+    void radio_page(bool);
+    void set_ft_intensive(bool);
     void satellite_page(bool);
     bool sos_alert() const;
     void practice_page(bool);
@@ -63,10 +66,11 @@ public:
     BitmapSource practice_bitmap(unsigned height=0) const;
     std::uint64_t practice_revision() const;
     std::string practice_caption() const;
-    BitmapSource satellite_map() const;
+    BitmapSource satellite_map(bool expanded=false) const;
     std::uint64_t satellite_map_revision() const;
     std::string satellite_map_caption() const;
-    void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool);
+    void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool,bool expanded=false);
+    void satellite_drag(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool motion,bool expanded);
     BitmapSource map_bitmap() const;
     std::uint64_t map_revision() const;
     std::string map_caption() const;

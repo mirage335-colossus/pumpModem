@@ -129,6 +129,45 @@ void historical_near_far(Mode mode,double separation,double weak_gain,double noi
     check(standard.additional.empty()&&historical.additional.contains("CQ W9XYZ EN37")&&
         !historical.additional.contains("CQ K1ABC FN42"),"Ordinary and second-pass FT decodes were not distinguished");
 }
+void historical_affine(Mode mode,double slope) {
+    // One off-grid frame on a sloping carrier. Integrate frequency directly
+    // in the fixture, independently of the decoder's quantized drift bank.
+    const auto baseband=ftx_baseband(mode,"CQ N1ABC FN42");
+    constexpr int offset=4197;
+    constexpr double center=1287.3;
+    std::mt19937 random(1947);
+    std::normal_distribution<float> noise(0,.1f);
+    std::vector<float> pcm(baseband.size()+offset+2*sample_rate);
+    for(auto& sample:pcm)sample=noise(random);
+    for(std::size_t n=0;n<baseband.size();++n) {
+        const double t=(double(n)-.5*baseband.size())/sample_rate;
+        const double phase=2*std::numbers::pi*(center+.5*slope*t)*t;
+        pcm[offset+n]+=.25f*std::imag(baseband[n]*std::polar(1.f,float(phase)));
+    }
+    const int period=mode==Mode::ft4?384:1280;
+    for(bool intensive:{false,true}) {
+        unsigned hits=0;
+        FtxBrowser browser(intensive,[&](Config c,std::string_view text,std::int64_t start,bool grid) {
+            check(c.mode==mode&&text=="CQ N1ABC FN42"&&grid,"Unexpected historical trajectory decode");
+            check(intensive&&c.historical_search,"Displaced trajectory no longer distinguishes the extra pass");
+            check(std::abs(start-offset)<period/2&&std::abs(c.carrier_hz-center)<.5*sample_rate/period,
+                  "Trajectory result lost frame origin or reported an endpoint frequency");
+            ++hits;
+        },true); // Include the ordinary PCM refinement as the baseline.
+        for(std::size_t at=0;at<pcm.size();at+=733)
+            browser.push(std::span<const float>(pcm).subspan(at,std::min<std::size_t>(733,pcm.size()-at)));
+        const auto stats=browser.statistics();
+        check(hits==unsigned(intensive)&&stats.historical_decoded==hits,
+              "Intensive trajectory search failed to add exactly one complete FT signal");
+        check((stats.trajectory_windows!=0)==intensive&&(stats.trajectory_refinements!=0)==intensive&&
+              stats.trajectory_windows<=48*stats.windows&&stats.trajectory_refinements<=44*stats.windows,
+              "Historical trajectory work escaped the per-window bounds");
+        check(!stats.gpu_windows&&stats.gpu_status=="CPU","CPU FT history dispatched GPU work");
+        browser.reset();
+        check(!browser.statistics().trajectory_windows&&!browser.statistics().trajectory_refinements,
+              "Reset retained trajectory work from a previous capture");
+    }
+}
 void broad_mixed_search() {
     const auto ft8=transmit(Mode::ft8,567.8,"CQ K1ABC FN42"),ft4=transmit(Mode::ft4,2789.4,"CQ W9XYZ EN37");
     std::vector<float> pcm(21*sample_rate);
@@ -196,7 +235,11 @@ void search_backend(bool require_gpu) {
             other.push(view.first(sample_rate*3));other.gpu_enabled(true);other.push(view.subspan(sample_rate*3));
             const auto a=cpu.statistics(),b=other.statistics();
             check(!expected.empty()&&expected==observed&&a.candidates==b.candidates&&a.windows==b.windows&&
-                a.subtractions==b.subtractions,"FT backend transition changed capture results");
+                a.subtractions==b.subtractions&&a.trajectory_windows==b.trajectory_windows&&
+                a.trajectory_refinements==b.trajectory_refinements,"FT backend transition changed capture results");
+            check((b.trajectory_windows>0)==historical,"Historical FT trajectory pass missing or active during ordinary search");
+            if(require_gpu&&historical)check(b.gpu_windows>=b.trajectory_windows+2*b.windows,
+                "Intensive FT synchronization did not reach the GPU");
             if(require_gpu)check(b.gpu_windows>b.windows&&b.gpu_status.starts_with("Vulkan"),"Live drift or historical GPU search missing");
             else check(!b.gpu_windows&&b.gpu_status.starts_with("CPU fallback"),"FT browser hid a CPU fallback");
             std::cout<<name<<(historical?" historical":" live")<<" · "<<a.decoded<<" messages · "<<b.gpu_windows<<" GPU searches\n";
@@ -223,6 +266,8 @@ int main(int argc,char** argv) {
         packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);
-        std::cout<<"Native FT8/FT4 standard captures, broad search, quiet/noise and historical subtraction passed\n";
+        for(double slope:{26.3,-31.4})historical_affine(Mode::ft4,slope);
+        for(double slope:{-5.97,4.83})historical_affine(Mode::ft8,slope);
+        std::cout<<"Native FT8/FT4 standard captures, broad search, quiet/noise, historical subtraction and moving carriers passed\n";
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -3,6 +3,7 @@
 #include "world_map.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <cstdint>
+#include <string_view>
 
 namespace datapump::gui::legacy_ui {
 
@@ -20,12 +21,18 @@ public:
     void update(double utc,satellite::Site site,double minimum_deg,std::span<const Location>,
                 const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&,
                 std::optional<std::size_t> selected);
-    void invalidate() {fresh_=false;}
+    void invalidate() {fresh_=false;drag_.reset();}
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}
     bool reports(std::span<const MapPoint>,std::uint64_t revision);
-    std::optional<std::size_t> target(unsigned x,unsigned y,unsigned w,unsigned h) const;
-    BitmapSource bitmap() const;
+    void projection(bool globe,satellite::Site home,const std::map<int,satellite::Orbit>&,
+                    const std::map<int,satellite::Adjustment>&);
+    void exaggeration(unsigned factor);
+    void rotate(std::string_view direction,satellite::Site home);
+    bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
+    std::optional<std::size_t> target(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false);
+    std::optional<satellite::Site> location(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false) const;
+    BitmapSource bitmap(bool expanded=false) const;
     std::string caption() const;
 private:
     std::vector<matrix_ui::MapSatellite> pins_;
@@ -33,6 +40,18 @@ private:
     std::vector<satellite::Site> reports_;
     std::optional<satellite::Site> site_;
     std::optional<std::size_t> selected_;
+    matrix_ui::MapView view_;
+    bool oriented_=false;
+    struct Drag {
+        unsigned x,y,w,h;
+        bool expanded,moved;
+        matrix_ui::MapView start;
+        double degrees_per_pixel;
+        std::optional<std::size_t> target;
+    };
+    std::optional<Drag> drag_;
+    void sample_tracks(const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&);
+    std::optional<std::size_t> hit(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded) const;
     std::uint64_t revision_=0,report_revision_=0;
     double minimum_deg_=0,utc_=0;
     bool fresh_=false;

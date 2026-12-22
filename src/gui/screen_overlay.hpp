@@ -30,6 +30,31 @@ inline OverlayDefinition world_map_overlay_definition() {
     view.controls.push_back(map);
     return view;
 }
+inline OverlayDefinition legacy_satellite_map_overlay_definition() {
+    OverlayDefinition view;
+    view.policy.keyboard=OverlayKeyboard::controls;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    Control map{Kind::bitmap};
+    map.bitmap=Bitmap::legacy_sat_map;map.scope=ScreenScope::legacy;
+    map.hide_label=true;map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
+    map.help="Drag the globe to rotate. Select a satellite or right-click to set your station. Escape returns to Satellite.";
+    map.placement={.left=8,.top=64,.right=8,.bottom=28};map.instance=1;
+    Control back{Kind::action,Field::count,Command::dismiss_overlay};
+    back.scope=ScreenScope::legacy;back.label="Back to Satellite";
+    back.placement={.left=8,.top=24,.width=153,.height=30};back.instance=2;
+    view.controls={map,back};
+    auto choice=[&](Field field,int x,const char* label) {
+        Control c{Kind::choice,field};
+        c.scope=ScreenScope::legacy;c.label=label;c.hide_label=true;
+        c.placement={.left=x,.top=24,.width=190,.height=30};
+        c.instance=static_cast<unsigned>(view.controls.size()+1);
+        view.controls.push_back(c);
+    };
+    choice(Field::legacy_sat_projection,169,"Map view");
+    choice(Field::legacy_sat_exaggeration,367,"Altitude scale");
+    choice(Field::legacy_sat_rotation,565,"Rotate globe");
+    return view;
+}
 // The same live map remains interactive at the overlay's current dimensions.
 inline OverlayDefinition satellite_map_overlay_definition() {
     OverlayDefinition view;

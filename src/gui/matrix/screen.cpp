@@ -567,8 +567,11 @@ const std::vector<Control>& screen() {
         [] {auto value=matrix_page(Kind::choice,Field::matrix_workspace,Command::none,Page::console,2,
                     "DSP workspace","Share of available memory for the next receive session, simulation or test suite. Auto uses 75%. Browser builds use bounded WebAssembly heap headroom.");
             value.slot=Slot::matrix_workspace;value.developer_only=true;return value;}(),
+        [] {auto value=matrix_page(Kind::toggle,Field::satellite_ft_intensive,Command::none,Page::console,0,"FT4/FT8 Intensive",
+                    "Search retained audio for additional FT4/FT8 decodes. Shared with Legacy Modem. Matrix uses CPU for FT4/FT8 and reserves GPU capacity for Matrix FSK.");
+            value.slot=Slot::ft_intensive;value.persistent=true;return value;}(),
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
-                    "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice.");
+                    "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice. Satellite FT4/FT8 stays on CPU.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
         [] {auto value=matrix_page(Kind::action,Field::count,Command::matrix_clear_received,Page::console,0,
                     "Clear received","Discard received messages, plots, and queued receiver work.");

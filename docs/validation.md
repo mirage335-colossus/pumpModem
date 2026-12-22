@@ -58,6 +58,48 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Intensive FT search and Legacy scanning, 22 December 2026 UTC
+
+The [recorded comparison](../_ref/satellite/Astra-6.3/intensive-ft-search.md)
+updates the earlier FT search measurements below. The same 35.9685 s
+RS-44 excerpt yielded five ordinary FT4 bursts and two additional
+historical bursts. Their union includes all six field events. There were
+no FT8 decodes in this excerpt. The CPU and physical AMD Radeon Graphics
+(RADV RENOIR) runs agreed on all seven strings and timestamps. Vulkan
+reported 210 ordinary and 1,236 intensive searches. The separate
+`test_legacy_ftx --require-gpu` and forced-fallback comparisons cover
+both modes. Device work concerns synchronization candidates. No
+full-receiver speedup, general sensitivity or link reliability follows.
+
+The [Legacy monitor tests](../tests/test_legacy_monitor.cpp) exercise
+separate raw and corrected replay, timing, retunes, corrected-audio gaps
+and processor changes. The [Matrix detector](../tests/test_satellite_detector.cpp)
+recovers an overlapping second FT4 message after enabling history and
+checks for duplicate reports. Matrix uses the CPU for both FT searches.
+The [GUI tests](../tests/test_gui_legacy_live.cpp) use in-memory radio
+and audio devices to check a scan from two fixed FT8 dials to an RS-44
+FT4 window and back, including manual PTT, the original draft, paired
+capture, release and absence of software keying and power changes.
+The same fixtures exercise projection changes, globe rotation and Escape.
+No new radio reception or transmission was performed for these changes.
+
+The native Release GUI built. The final local runs passed all 46 Legacy
+checks, all 29 `satellite_` checks and all 28 shared contract checks,
+including `native_offline`. The self-contained WebAssembly build passed
+its packaging audit and all six browser tests, including simulated audio
+at 48 and 44.1 kHz. These exercises cover software behavior with stored
+signals, simulated geometry and test transports. They do not establish
+how a physical IC-7100 behaves during a full scan.
+
+During integration, tests incorrectly counted corrected history as
+separate from total historical samples, used the wrong packed BCD dial
+and treated reading VFO B as a write. Correcting those expectations
+preserved checks on actual sample counts, radio settings and commands.
+Receive-only tracking now temporarily suppresses VOX so physical PTT
+can be checked with the same protections as other modes. A filtered
+scan-transcript test exposed a non-ASCII separator. The display now
+uses the permitted slash and retains unsigned-text filtering.
+
 ## Automatic satellite power and RS-44 return pass, 22 December 2026 UTC
 
 The [Auto calculation](../_ref/satellite/Astra-6.3/automatic-demand.md)

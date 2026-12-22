@@ -31,6 +31,7 @@ struct Hit {
     bool field=false,live=false,history=false;
 };
 struct Comparison {
+    bool gpu=false;
     std::vector<Hit> hits;
     void add(Hit next) {
         for(auto& h:hits) {
@@ -61,8 +62,15 @@ struct Comparison {
             if(start+duration<=0)return;
             add({epoch+double(start+duration/2)/sample_rate,c.mode==Mode::ft4?4:8,
                 std::string(text),false,!history,history});
-        },!history);
+        },!history,gpu);
         browser.push(samples);
+        if(gpu) {
+            const auto stats=browser.statistics();
+            std::cerr<<(history?"Intensive":"Ordinary")<<" · "<<stats.gpu_status
+                     <<" · "<<stats.gpu_windows<<" GPU searches\n";
+            if(stats.windows&&(!stats.gpu_windows||!stats.gpu_status.starts_with("Vulkan")))
+                throw std::runtime_error("Physical GPU search requested but unavailable");
+        }
     }
     void run(const char* path,const char* blocks,const char* field) {
         std::ifstream raw(path,std::ios::binary),timing(blocks),events(field);
@@ -111,9 +119,11 @@ struct Comparison {
 };
 }
 int main(int argc,char** argv) try {
-    if(argc<4||argc%3!=1)throw std::runtime_error("Usage: rs44-tracked-replay AUDIO.f32 SAMPLES.log PASS.log [...]");
+    const bool gpu=argc>1&&std::string_view(argv[1])=="--require-gpu";
+    const int first=gpu?2:1;
+    if(argc<first+3||(argc-first)%3)throw std::runtime_error("Usage: rs44-tracked-replay [--require-gpu] AUDIO.f32 SAMPLES.log PASS.log [...]");
     std::cout<<std::fixed<<std::setprecision(5);
-    for(int i=1;i<argc;i+=3)Comparison{}.run(argv[i],argv[i+1],argv[i+2]);
+    for(int i=first;i<argc;i+=3)Comparison{gpu}.run(argv[i],argv[i+1],argv[i+2]);
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

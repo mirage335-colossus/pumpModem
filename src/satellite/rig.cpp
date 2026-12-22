@@ -298,6 +298,7 @@ struct Rig::Impl {
     Settings audio, rx_tones, tx_tones;
 
     bool opened = false, configured = false, uncertain = false, cat_keyed = false, manual_session = false, key_failed = false;
+    bool receive_only = false;
     bool snapshot_lost=false;
     Deadline next_check{};
 
@@ -529,11 +530,11 @@ struct Rig::Impl {
         settings = std::move(next);
         return true;
     }
-    bool configure_audio(bool split, RigProfile requested, Deadline end, std::string& error) {
+    bool configure_audio(bool split, RigProfile requested, bool receive_only, Deadline end, std::string& error) {
         // IC-7100 advanced manual 20-5 / 20-7. USB-D and speech use
         // distinct modulation inputs. Preserve the calibrated USB drive.
         const bool data = requested == RigProfile::data || console_data(requested);
-        const bool playback = split || console_data(requested);
+        const bool playback = !receive_only && (split || console_data(requested));
         const bool ssb = data || requested == RigProfile::ssb_voice;
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
@@ -551,8 +552,10 @@ struct Rig::Impl {
             {{0x16,0x41}, {}, {0}},                // automatic notch
             {{0x16,0x48}, {}, {0}}                 // manual notch
         });
-        if (playback || !data)
-            next.push_back({{0x16,0x46}, {}, {0}}); // VOX off before opening transmit audio
+        // The owner also verifies physical PTT while receiving. A live
+        // VOX setting makes that check fail even on a USB-D survey, so
+        // save and restore it alongside the other borrowed settings.
+        next.push_back({{0x16,0x46}, {}, {0}});
         if (playback) {
             if (data) {
                 next.push_back({{0x1a,0x05,0,0x91}, {}, {3}}); // DATA MOD = USB
@@ -731,6 +734,7 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
+    if(r.receive_only)return "Receive-only radio session cannot transmit";
     const bool split=r.profile==RigProfile::data&&r.applied.split==Bytes{1}&&r.power;
     const bool simplex=console_data(r.profile)&&!r.power&&
         (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10});
@@ -822,8 +826,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool data = plan.profile == RigProfile::data || simplex_data;
     if (!data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
-        (simplex_data ? plan.receive_only || plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
-                        std::round(plan.rx_dial_hz) != std::round(plan.tx_dial_hz)
+        (simplex_data ? plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
+                        (plan.receive_only ? plan.tx_dial_hz != 0 :
+                         std::round(plan.rx_dial_hz) != std::round(plan.tx_dial_hz))
                       : !plan.receive_only || plan.tx_dial_hz != 0)))
         return "Invalid Console simplex plan";
     if (quiet) {
@@ -895,7 +900,8 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const auto split_matches=[&](std::uint8_t value) {
         return value==split || (!split && value==0x10);
     };
-    const bool setup = !r.configured || r.profile != plan.profile || r.tone_tenths_hz != plan.tone_tenths_hz ||
+    const bool setup = !r.configured || r.profile != plan.profile || r.receive_only != plan.receive_only ||
+        r.tone_tenths_hz != plan.tone_tenths_hz ||
         !split_matches(r.applied.split[0]) ||
         power_band(r.applied.frequency[0]) != power_band(rx) ||
         (split && (r.applied.mode[1] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
@@ -943,7 +949,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         if (change_power) r.power->applied = *wanted_power;
     }
     if (!change_rx && !change_tx && !power_transition && !change_power) {
-        if (!transmitting && ((split && (force_check || reopening)) || (simplex_data && force_check)) &&
+        if (!transmitting && ((split && (force_check || reopening)) || (simplex_data && !plan.receive_only && force_check)) &&
             !r.verify_tx_frequency(end, error)) return fail();
         return {};
     }
@@ -971,7 +977,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         // writes. In that case we still own an exactly verified dial state
         // and can immediately undo the retune. Never guess after a write.
         r.uncertain = false;
-        if (!r.configure_audio(split, plan.profile, end, error)) {
+        if (!r.configure_audio(split, plan.profile, plan.receive_only, end, error)) {
             std::string rollback;
             if (!r.uncertain && r.restore(Clock::now()+std::chrono::seconds(2), rollback)) {
                 r.configured = false;
@@ -1008,9 +1014,10 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     }
     r.configured = true;
     r.profile = plan.profile;
+    r.receive_only = plan.receive_only;
     r.tone_tenths_hz = plan.tone_tenths_hz;
     r.uncertain = false;
-    if (!transmitting && ((split && (setup || force_check || reopening)) || (simplex_data && force_check)) &&
+    if (!transmitting && ((split && (setup || force_check || reopening)) || (simplex_data && !plan.receive_only && force_check)) &&
         !r.verify_tx_frequency(end, error)) {
         std::string rollback;
         if (r.restore(Clock::now()+std::chrono::seconds(r.tx_tones.empty() ? 2 : 4), rollback)) r.configured = false;

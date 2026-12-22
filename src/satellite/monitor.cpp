@@ -101,6 +101,7 @@ struct Monitor::Impl {
     bool closing=false, requested=false, automatic=false, ready=false, radio_busy=false, transmitting=false;
     bool detector_failed=false, radio_failed=false, radio_owned=false, restore_on_stop=true;
     bool snapshot_lost=false, external_ptt=false, auto_reconnect=false;
+    RadioRelease release_result=RadioRelease::no_session;
     bool key_requested=false, key_actions=false, keyed=false, manual_key=false, manual_checked=false, tx_fault=false, finish_requested=false;
     std::uint64_t key_ticket=0, key_done=0, finish_ticket=0, finish_done=0;
     std::stop_token key_stop;
@@ -113,6 +114,7 @@ struct Monitor::Impl {
     RigPlan desired{}, applied{};
     double slope=0, dial_slope=0, beacon_hz=0, beacon_utc=0;
     std::uint64_t generation=0, display_epoch=0, request=0, window=0, verify_request=0, verify_done=0;
+    std::uint64_t ft_request=0; // Odd while intensive search is requested.
     std::array<Block,block_count> queue{};
     std::size_t head=0, count=0;
     std::deque<Dial> dials;
@@ -210,6 +212,7 @@ struct Monitor::Impl {
             catch(...) {}
             // The Rig destructor has completed its bounded PTT cleanup.
             std::unique_lock lock(mutex);
+            if(radio_owned)release_result=RadioRelease::unknown;
             radio_busy=radio_owned=false;
             state=std::move(failure);
             if(!auto_reconnect||closing) {
@@ -225,6 +228,7 @@ struct Monitor::Impl {
     }
     void radio_session() {
             std::unique_ptr<Rig> rig;
+            bool acknowledged=false;
             std::string open_device;
             auto next_check=Steady::time_point::max();
             auto next_ptt=Steady::time_point::max();
@@ -270,6 +274,9 @@ struct Monitor::Impl {
                     const auto error=rig->release(restore);
                     rig.reset();
                     lock.lock();radio_owned=false;watch_ptt=external_ptt=false;
+                    release_result=!error.empty()||!acknowledged||(restore&&snapshot_lost) ? RadioRelease::unknown :
+                        restore ? RadioRelease::restored : RadioRelease::released;
+                    acknowledged=false;
                     if(!error.empty()) {
                         state="Satellite control released · "+error;
                         if(transmitting||(!auto_reconnect&&(key_ticket||tx_fault)))tx_error=state;
@@ -335,11 +342,12 @@ struct Monitor::Impl {
                     const auto rate=dial_slope;
                     const auto this_window=window;
                     const auto logical_tx=transmitting;
-                    radio_owned=true;radio_busy=true;
+                    radio_owned=true;radio_busy=true;release_result=RadioRelease::unknown;
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
-                    watch_ptt=error.empty()&&plan.profile!=RigProfile::data;
+                    acknowledged|=error.empty();
+                    watch_ptt=error.empty()&&(plan.profile!=RigProfile::data||plan.receive_only);
                     if(watch_ptt)next_ptt=Steady::now()+std::chrono::milliseconds(200);
                     const bool lost_snapshot=rig->previous_state_lost();
                     lock.lock();radio_busy=false;
@@ -462,11 +470,22 @@ struct Monitor::Impl {
                     window!=current_window||key_ticket!=current_key||!same(desired,applied);});
             }
     }
+    // Under mutex, with the capture generation verified. A historical decode
+    // is associated with the virtual dial at its burst, just like a live one.
+    void publish(std::span<const Detection> events,std::size_t current_mode,double audio_end) {
+        for(const auto& event:events) {
+            if(!std::isfinite(event.utc)||event.utc<listen_after||!std::isfinite(event.audio_hz))continue;
+            auto mapped=detail::associate(dials,current_mode,event,audio_end,automatic);
+            if(!mapped)continue;
+            if(results.size()==max_results)results.erase(results.begin());
+            results.push_back(std::move(*mapped));
+        }
+    }
     void dsp_loop() noexcept {
         try {
             Detector detector;
             std::uint64_t previous_generation=std::numeric_limits<std::uint64_t>::max();
-            std::uint64_t previous_epoch=0;
+            std::uint64_t previous_epoch=0,applied_ft_request=0;
             std::uint32_t previous_rate=0;
             double next_utc=0;
             // Owned exclusively by the DSP worker. Capture never copies rows.
@@ -475,8 +494,25 @@ struct Monitor::Impl {
             Block block;
             for(;;) {
                 std::unique_lock lock(mutex);
-                wake.wait(lock,[&]{return closing||count;});
+                auto current=[&]{return ready&&generation==previous_generation&&!dropped.load(std::memory_order_acquire);};
+                wake.wait(lock,[&]{return closing||count||applied_ft_request!=ft_request||
+                    (current()&&detector.ft_pending());});
                 if(closing)break;
+                if(applied_ft_request!=ft_request) {
+                    applied_ft_request=ft_request;
+                    lock.unlock();
+                    detector.set_ft_intensive((applied_ft_request&1)!=0);
+                    continue;
+                }
+                // Never drain the whole retained window ahead of fresh audio.
+                // Poll the live queue and tuning generation between slices.
+                if(!count) {
+                    lock.unlock();
+                    auto events=detector.replay_ft();
+                    lock.lock();
+                    if(!closing&&current()&&applied_ft_request==ft_request)publish(events,mode,next_utc);
+                    continue;
+                }
                 block=queue[head];
                 head=(head+1)%block_count;
                 --count;
@@ -555,13 +591,7 @@ struct Monitor::Impl {
                 }
                 if(snapshot)snapshot.swap(spectrum_snapshot);
                 else if(reset_spectrum)stale.swap(spectrum_snapshot);
-                for(const auto& event:events) {
-                    if(!std::isfinite(event.utc)||event.utc<listen_after||!std::isfinite(event.audio_hz))continue;
-                    auto mapped=detail::associate(dials,current_mode,event,next_utc,automatic);
-                    if(!mapped)continue;
-                    if(results.size()==max_results)results.erase(results.begin());
-                    results.push_back(std::move(*mapped));
-                }
+                publish(events,current_mode,next_utc);
                 lock.unlock(); // Release the previous snapshot outside the capture lock.
             }
         } catch(const std::exception& e) {
@@ -581,6 +611,13 @@ struct Monitor::Impl {
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()> factory):impl_(std::make_unique<Impl>(std::move(factory))) {}
 Monitor::~Monitor()=default;
+void Monitor::set_ft_intensive(bool enabled) {
+    auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    if(((s.ft_request&1)!=0)==enabled)return;
+    ++s.ft_request;
+    s.wake.notify_all();
+}
 void Monitor::set_auto_reconnect(bool enabled) {
     auto& s=*impl_;
     std::lock_guard lock(s.mutex);
@@ -601,12 +638,14 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         if(s.transmitting||s.key_actions){s.tx_error=s.state;s.tx_fault=true;}
         s.wake.notify_all();return;
     }
+    if(!s.requested&&!s.radio_owned)s.release_result=RadioRelease::no_session;
     if(!s.requested||device!=s.device)s.snapshot_lost=false;
     if(!s.requested||device!=s.device||automatic!=s.automatic)s.clear_meters();
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
     if((s.transmitting||s.key_actions)&&
-        (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window : p.profile!=RigProfile::data)) {
+        (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
+            (p.profile!=RigProfile::data||p.receive_only))) {
         s.transmitting=false;
         s.tx_error="Playback stopped for a radio profile or dial change";
     }
@@ -692,7 +731,7 @@ bool Monitor::physical_ptt() const {
     std::lock_guard lock(s.mutex);
     return s.external_ptt&&s.radio_owned&&!s.radio_failed&&!s.closing;
 }
-void Monitor::stop(bool restore_radio) {
+RadioRelease Monitor::stop(bool restore_radio) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
@@ -703,6 +742,7 @@ void Monitor::stop(bool restore_radio) {
     // The GUI can give control back to another page as soon as we return.
     // The serial worker owns all in-flight exchanges and the bounded restore.
     s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
+    return s.release_result;
 }
 bool Monitor::begin_transmit(std::size_t mode,double watts) {
     return verify_transmit(mode,watts);
@@ -744,7 +784,8 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
     auto& s=*impl_;
     std::unique_lock lock(s.mutex);
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
-       s.external_ptt||!s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
+       s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+       !s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
        (s.applied.profile!=RigProfile::data&&
         (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
        s.key_actions||s.tx_fault||s.radio_failed||s.detector_failed||s.closing)return false;
@@ -811,7 +852,8 @@ void Monitor::transmitting(bool active) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
-    if(active&&(s.external_ptt||(s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
+    if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+       (s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
     s.transmitting=active;
     std::uint64_t finish=0;
     if(!active&&s.key_actions) {
@@ -908,13 +950,14 @@ Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()>):Monitor() {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double) {}
 void Monitor::set_auto_reconnect(bool) {}
+void Monitor::set_ft_intensive(bool) {}
 std::uint64_t Monitor::connection_epoch() const noexcept {return 0;}
 Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor>,std::size_t) {
     return [](std::span<const float>,double,std::span<float>){return false;};
 }
 bool Monitor::tuned(std::size_t) const {return false;}
 bool Monitor::physical_ptt() const {return false;}
-void Monitor::stop(bool) {}
+RadioRelease Monitor::stop(bool) {return RadioRelease::no_session;}
 bool Monitor::begin_transmit(std::size_t,double) {return false;}
 bool Monitor::begin_console_transmit(std::size_t) {return false;}
 bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>) {return false;}

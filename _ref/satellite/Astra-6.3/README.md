@@ -75,6 +75,10 @@ alongside the [SO-50 and ISS FM repeaters](fm-receive-targets.md).
 The [RS-44 study](rs44-live-reception.md) compares three repeated FT4
 calls with the predicted downlink. See the [field log](ic7100-field-log.md)
 for the attended transmit check and the limits of the meter readings.
+The [intensive receiver comparison](intensive-ft-search.md) replays
+retained RS-44 audio, tests moving carriers and separates physical GPU
+dispatch from software fallback. The [additional search windows](legacy-extra-search-windows.md)
+distinguish published activity frequencies from exploratory receive presets.
 
 The [IC-7100 field log](ic7100-field-log.md) records the other passes, competing explanations, interruptions and checks on direct radio control. See [field recordings in the application](implementation-evidence.md#field-recordings-in-the-application) for the full-stream checks, conflicting evidence, tuning changes and transmit safeguards.
 

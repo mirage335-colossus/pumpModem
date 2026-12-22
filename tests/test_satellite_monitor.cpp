@@ -31,6 +31,42 @@ template<class Test> void await(Test test,const char* message,int limit=250) {
     }
     check(false,message);
 }
+// Fail only restoration writes after the initial tune. All other CI-V
+// traffic remains available, so this exercises the actual restore path.
+class RestoreFailureRadio final:public CivTransport {
+    LocalRadio radio_;
+    std::atomic<bool>& fail_;
+public:
+    RestoreFailureRadio(std::shared_ptr<FakeRadio> radio,std::atomic<bool>& fail)
+        :radio_(std::move(radio)),fail_(fail) {}
+    bool open(std::string& error) override {return radio_.open(error);}
+    void close() noexcept override {radio_.close();}
+    bool write(std::span<const std::uint8_t> frame,Deadline end) override {
+        if(fail_&&frame.size()>8&&frame[4]==0x25) {fail_=false;return false;}
+        return radio_.write(frame,end);
+    }
+    bool read(std::uint8_t& b,Deadline end) override {return radio_.read(b,end);}
+};
+void release_outcomes() {
+    for(bool fail_restore:{false,true}) {
+        auto radio=std::make_shared<FakeRadio>();
+        const auto original=radio->frequency;
+        std::atomic<bool> fail=false;
+        Monitor monitor([&]{return std::make_unique<RestoreFailureRadio>(radio,fail);});
+        check(monitor.stop()==RadioRelease::no_session,"unstarted release");
+        monitor.tune(0,{436795000,145850000,false,false,1.},0,true,0,"fake-local");
+        await([&]{return monitor.tuned(0);},"release fixture did not tune");
+        fail=fail_restore;
+        const auto outcome=monitor.stop();
+        check(outcome==(fail_restore?RadioRelease::unknown:RadioRelease::restored),"incorrect restore outcome");
+        check(monitor.stop()==outcome,"stop lost the previous restore outcome");
+        if(fail_restore)check(!fail,"injected restore failure was not reached");
+        else check(radio->frequency==original,"successful restore did not restore dials");
+        monitor.tune(0,{436795000,145850000,false,false,1.},0,true,0,"fake-local");
+        await([&]{return monitor.tuned(0);},"new session did not tune");
+        check(monitor.stop(false)==RadioRelease::released,"skip-restore outcome");
+    }
+}
 void voice_monitor() {
     using Bytes=FakeRadio::Bytes;
     const auto radio=std::make_shared<FakeRadio>();
@@ -301,6 +337,52 @@ void explicit_transmission() {
         std::lock_guard lock(radio->mutex);
         check(!radio->keyed&&std::count(radio->commands.begin(),radio->commands.end(),Bytes{0x1c,0,1})==1,
               "fault left TX active or retried keying");
+    }
+}
+void receive_only_scan() {
+    using Bytes=FakeRadio::Bytes;
+    for(auto profile:{RigProfile::console_usb,RigProfile::console_lsb,RigProfile::data}) {
+        const auto radio=std::make_shared<FakeRadio>();
+        const auto power=radio->power;
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        const auto index=profile==RigProfile::data?0:catalog().size()+1;
+        const bool lsb=profile==RigProfile::console_lsb;
+        RigPlan plan{profile==RigProfile::data?145856500.:7074000.,0,lsb,true,{},profile};
+        monitor.tune(index,plan,0,true,0,"fake-local");
+        await([&]{return monitor.tuned(index);},"receive-only scan did not tune");
+        check(!monitor.begin_console_transmit(index)&&!monitor.begin_transmit(index,1.)&&
+              !monitor.key_transmit(TransmitKeying::civ)&&!monitor.rf_power_level()&&!monitor.usb_mod_level(),
+              "receive-only scan armed playback");
+        monitor.transmitting(true);
+        check(!monitor.transmit_ready()&&!monitor.key_transmit(TransmitKeying::manual),
+              "receive-only scan armed manual playback");
+        {
+            std::lock_guard lock(radio->mutex);
+            check(!radio->split&&radio->power==power&&radio->mode[0][0]==(lsb?0:1),
+                  "receive-only scan used split, changed power or chose wrong sideband");
+            radio->keyed=1;radio->held_ptt=true;
+        }
+        await([&]{return monitor.physical_ptt();},"receive-only scan missed microphone PTT");
+        unsigned polls;
+        {
+            std::lock_guard lock(radio->mutex);
+            polls=radio->vox_queries;radio->commands.clear();
+        }
+        plan.rx_dial_hz+=3000;
+        monitor.tune(index,plan,0,true,0,"fake-local");
+        await([&]{std::lock_guard lock(radio->mutex);return radio->vox_queries>polls;},
+              "scan did not check operator PTT during retune");
+        check(!monitor.tuned(index)&&monitor.physical_ptt(),"scan changed dial while keyed");
+        {
+            std::lock_guard lock(radio->mutex);
+            check(radio->keyed&&std::ranges::all_of(radio->commands,[](const Bytes& c){
+                return c==Bytes{0x16,0x46}||c==Bytes{0x1c,0};
+            }),"scan changed the radio during physical PTT");
+            radio->keyed=0;radio->held_ptt=false;
+        }
+        await([&]{return !monitor.physical_ptt()&&monitor.tuned(index);},"scan did not resume on RX");
+        check(monitor.stop()==RadioRelease::restored&&radio->power==power&&!radio->key_entered,
+              "scan did not release the radio cleanly");
     }
 }
 void console_reconnect() {
@@ -782,8 +864,9 @@ int main() {
         extended_power_monitor();
         minimum_power_monitor();
         full_power_monitor();
+        release_outcomes();
         voice_monitor();
-        console_reconnect();
+        receive_only_scan();console_reconnect();
         explicit_transmission();
         ft_corrector();
         adjacent_capture_blocks();

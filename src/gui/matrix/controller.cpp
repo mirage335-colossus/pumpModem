@@ -3963,8 +3963,13 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::set_capture_observer(audio::CaptureMonitor observer) {
     impl_->capture_observer.set(std::move(observer));
 }
+void Controller::set_ft_intensive(bool enabled) {
+    if(impl_->fields[index(Field::satellite_ft_intensive)].checked==enabled)return;
+    impl_->satellites.set_ft_intensive(enabled);
+    ++impl_->revision;
+}
 bool Controller::satellite_owns(Field f) const {
-    if(SatellitePanel::view_control(f))return false;
+    if(f==Field::satellite_ft_intensive||SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
         if(f>=Field::satellite_operation&&f<=Field::satellite_orbit)
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
@@ -5066,6 +5071,7 @@ void Controller::select(Field field,std::string value) {
     ++impl_->revision;
 }
 void Controller::toggle(Field field,bool value) {
+    if(field==Field::satellite_ft_intensive) {set_ft_intensive(value);return;}
     if(satellite_owns(field))return;
     if(field==Field::matrix_suite_test_to_fail) {
         auto& checked=impl_->fields[index(field)].checked;

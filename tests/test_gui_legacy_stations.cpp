@@ -1,8 +1,11 @@
 #include "../src/gui/legacy/stations.hpp"
 #include "../src/gui/legacy/traffic.hpp"
+#include "../src/gui/legacy/ft_slots.hpp"
 #include "../src/gui/legacy/radio.hpp"
+#include "../src/gui/control_layout.hpp"
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace datapump;
@@ -79,6 +82,50 @@ void streams() {
     check(list.records.size()==4&&list.records.front().cells.front().text.find("IO99")!=std::string::npos,
         "Source toggle retained a partial report or reset a different source");
 }
+void satellite_ft_transcript() {
+    using namespace std::chrono;
+    using legacy::FtSlot;
+    const auto midnight=system_clock::time_point{}+days(1);
+    legacy::Detection report{{M::ft4,1500},"CQ W1XYZ FN44"};
+    report.ft_start_utc=midnight-7500ms+FtSlot::offset(M::ft4)-200ms;
+    check(ft_rx_label(report,true,midnight)=="RX 235952.5Z odd / reply even  ",
+          "FT4 RX timing used the previous slot for a slightly early ramp");
+    check(ft_rx_label(report,true,midnight+7500ms)=="RX 235952.5Z odd  "&&
+          ft_rx_label(report,false,midnight)=="RX 235952.5Z odd  ",
+          "A delayed or old-segment decode suggested a reply");
+    report.ft_start_utc=midnight+FtSlot::offset(M::ft4);
+    check(ft_rx_label(report,true,midnight+6s)=="RX 000000Z even / reply odd  ",
+          "An FT4 caller changing parity retained its earlier suggestion");
+    report.config.mode=M::ft8;
+    report.ft_start_utc=midnight+FtSlot::offset(M::ft8)+1001ms;
+    check(ft_rx_label(report,true,midnight+14s)=="RX slot unknown  ",
+          "An ambiguous FT8 phase was rounded into a reply hint");
+    report.ft_start_utc=midnight+FtSlot::offset(M::ft8);
+    report.config.historical_search=true;
+    report.ft_corrected=true;
+    check(ft_rx_label(report,true,midnight+14s)=="RX 000000Z even  ",
+          "Deep FT8 history suggested a live reply");
+
+    Stations::Fields fields;
+    Stations stations(fields);Keys keys(fields);Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    legacy::MonitorSnapshot rx;
+    rx.active=true;rx.segment=rx.capture_segment=2;
+    rx.detections.push_back(report);
+    report.ft_start_utc.reset();report.config.historical_search=report.ft_corrected=false;
+    rx.detections.push_back(report);
+    traffic.consume(rx,{M::ft4,1500},true,2,true,true);
+    traffic.ft_played(M::ft4,FtSlot{midnight+7500ms+FtSlot::offset(M::ft4),{}});
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text.find("RX 000000Z even  FT8 deep tracked 1500 Hz  CQ W1XYZ FN44")!=std::string::npos&&
+          transcript.text.find("RX slot unknown  FT8 1500 Hz")!=std::string::npos&&
+          transcript.text.find("Local FT4 playback · 00:00:07.5Z odd")!=std::string::npos&&draft.text.empty(),
+          "Local/received satellite slot provenance was missing or corrupted by the text filter");
+    traffic.block_unsigned(true,transcript);
+    check(transcript.text.find("RX ")==std::string::npos&&transcript.text.find("W1XYZ")==std::string::npos&&
+          transcript.text.find("Local FT4 playback")!=std::string::npos,
+          "FT timing labels bypassed unsigned-message controls or hid a local completion");
+}
 void mfsk_sources() {
     Stations::Fields fields;
     Stations map(fields);
@@ -127,8 +174,89 @@ void digital_frequencies() {
           radio.frequency(1500).find("12.346500 MHz")!=std::string::npos,
           "Legacy did not retain the custom dial and USB audio offset");
 }
+void scan_selection() {
+    using C=ui::Command;
+    Stations::Fields fields;
+    RadioPanel radio(fields);
+    const auto& catalog=legacy::frequencies();
+    const auto field=[&](F id)->const ui::FieldState& {return fields[static_cast<std::size_t>(id)];};
+    check(radio.select(F::legacy_frequency_group,"FT4 satellite"),"Satellite FT4 filter missing");
+    const auto& choices=field(F::legacy_frequencies).records;
+    check(!choices.empty(),"Satellite FT4 filter empty");
+    const auto first=choices.front().id;
+    const auto second=choices.size()>1?choices[1].id:std::string{};
+    check(radio.select(F::legacy_frequencies,first),"Could not select satellite preset");
+    const auto* station=radio.station();
+    const auto dial=field(F::legacy_dial).text;
+    check(radio.scan_action(C::legacy_scan_add)&&radio.scan_entries().size()==1,
+          "Could not add selected satellite to scan");
+    const auto scannable=std::ranges::count_if(choices,[](const auto& r){return r.cells.back().text!="Reference";});
+    check(scannable+1==static_cast<int>(choices.size()),"Expected QO-100 as a reference in the satellite group");
+    check(radio.scan_action(C::legacy_scan_group)&&radio.scan_entries().size()==std::size_t(scannable),
+          "Satellite group duplicated a selected entry");
+    check(!radio.scan_action(C::legacy_scan_group),"Repeated group addition changed the scan");
+    for(const auto index:radio.scan_entries())
+        check(catalog[index].satellite_norad>0&&catalog[index].profile==M::ft4,
+              "Satellite group included a terrestrial or wrong-mode entry");
+    if(!second.empty()) {
+        check(radio.select(F::legacy_scan_list,second),"Could not select a queued row");
+        const auto active=radio.scan_entries().front();
+        radio.scan_highlight(active);
+        const auto& preset=field(F::legacy_frequencies).records.front();
+        check(preset.id==first&&preset.cells.back().text=="Listening",
+              "Active scan was not shown in the preset list");
+        for(const auto& cell:preset.cells) {
+            const auto rect=ui::record_cell_rect(cell,590);
+            check(rect.x>=0&&rect.x+rect.w<=590&&rect.y+rect.h<=28,
+                  "Preset cell exceeds the narrow pane");
+        }
+        const auto& scan=field(F::legacy_scan_list).records.front();
+        for(const auto& cell:scan.cells) {
+            const auto rect=ui::record_cell_rect(cell,250);
+            check(rect.x>=0&&rect.x+rect.w<=250&&rect.y+rect.h<=40,
+                  "Scan cell exceeds the narrow pane");
+        }
+        check(scan.cells.back().y==20&&scan.cells.back().x>=170,
+              "Scan indicator overlaps the preset name or dial");
+        check(field(F::legacy_scan_list).selected==second&&
+              field(F::legacy_scan_list).records.front().cells.back().text=="Listening",
+              "Active scan changed the selected removal row");
+        radio.scan_highlight(std::numeric_limits<std::size_t>::max());
+        check(field(F::legacy_scan_list).selected==second&&
+              field(F::legacy_scan_list).records.front().cells.back().text=="Queued",
+              "Stopping scan retained an active row or lost selection");
+        check(radio.scan_action(C::legacy_scan_remove)&&radio.scan_entries().size()+1==std::size_t(scannable),
+              "Removing a queued row failed");
+    }
+    check(radio.station()==station&&field(F::legacy_dial).text==dial,
+          "Editing the scan changed the tuned station");
+    check(radio.select(F::legacy_frequency_group,"FT8 satellite")&&radio.scan_action(C::legacy_scan_group),
+          "Could not add FT8 satellites");
+    check(radio.select(F::legacy_frequency_group,"WSPR")&&radio.scan_action(C::legacy_scan_group),
+          "Could not add WSPR receive references");
+    check(radio.select(F::legacy_frequency_group,"Time")&&!radio.scan_action(C::legacy_scan_group),
+          "Time references joined a modem scan");
+    check(!radio.select(F::legacy_scan_list,"999999")&&radio.scan_action(C::legacy_scan_clear)&&
+          radio.scan_entries().empty()&&field(F::legacy_scan_list).records.empty(),
+          "Clear or invalid scan selection failed");
+    check(radio.select(F::legacy_frequency_group,"All")&&radio.scan_action(C::legacy_scan_group),
+          "Could not add all supported presets");
+    bool ft4=false,ft8=false,wspr=false,psk=false,olivia=false,contestia=false;
+    for(const auto index:radio.scan_entries()) {
+        const auto& entry=catalog[index];
+        check(entry.satellite_norad!=43700,"Converter reference entered the direct-radio scan");
+        if(entry.profile==M::ft4) {ft4=true;check(RadioPanel::scan_dwell(entry)>=15,"Short FT4 dwell");}
+        else if(entry.profile==M::ft8) {ft8=true;check(RadioPanel::scan_dwell(entry)>=30,"Short FT8 dwell");}
+        else if(entry.group=="WSPR") {wspr=true;check(RadioPanel::scan_dwell(entry)>=240,"Short WSPR dwell");}
+        else if(entry.group=="PSK31")psk=true;
+        else if(entry.group=="Olivia")olivia=true;
+        else if(entry.group=="Contestia")contestia=true;
+        else check(false,"Unexpected scan group");
+    }
+    check(ft4&&ft8&&wspr&&psk&&olivia&&contestia,"Scan all omitted a requested mode");
+}
 }
 int main() {
-    try {reports();streams();mfsk_sources();digital_frequencies();std::cout<<"Legacy station map and live reports passed\n";}
+    try {reports();streams();satellite_ft_transcript();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

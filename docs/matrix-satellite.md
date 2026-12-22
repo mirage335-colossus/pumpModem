@@ -52,6 +52,18 @@ and leave **Auto** selected, or pin one target. **Stop listening** returns to
 page. In Live audio it releases satellite tuning and resumes ordinary Matrix
 receive. A survey never opens an audio output or keys a transmitter.
 
+**FT4/FT8 Intensive** enables a second search through recently retained
+Doppler-corrected survey audio in live reception and simulation. It
+starts off and shares its value with Legacy Console and Legacy Satellite.
+The **GPU** checkbox beside it controls Matrix FSK. Both Matrix FT passes
+use the CPU. The live survey gives incoming samples priority over replay.
+Overlapping 30 s banks start 15 s apart, so the available lookback varies
+and an older bank may expire before a busy search finishes. A change of
+capture or a timing gap discards incompatible observations. Delayed results
+keep the original reception time. An additional decode can confirm a
+signal but cannot by itself prove which relay carried it. See the
+[recorded and synthetic checks](../_ref/satellite/Astra-6.3/intensive-ft-search.md).
+
 Leaving Satellite cancels any scheduled message, releases the satellite
 receiver and restores the preceding Matrix link controls. During controlled
 IC-7100 transmission it stops playback and requests RX. With **Manual dials**,

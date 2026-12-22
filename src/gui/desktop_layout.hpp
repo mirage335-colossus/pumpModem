@@ -94,7 +94,7 @@ enum class Slot {
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
     matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
-    legacy_callsign, legacy_signature, legacy_receive_keys, legacy_historical_search,
+    legacy_callsign, legacy_signature, legacy_receive_keys, reserved_legacy_history,
     legacy_send_key, legacy_send_selected, legacy_hide_messages, legacy_block_unsigned, legacy_monitor,
     legacy_hovered_key, legacy_quarantine_key, legacy_keys_directory, legacy_open_keys,
     legacy_identity, legacy_trust_callsign, legacy_generate_keys, legacy_cipher, legacy_filter, legacy_filter_text,
@@ -123,14 +123,16 @@ enum class Slot {
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
     legacy_suite_noise, legacy_suite_spread, legacy_suite_received,
     legacy_suite_input, legacy_suite_squelch, legacy_sos_notifications, legacy_sos_search,
-    legacy_rig, legacy_console_sideband, legacy_rig_status, legacy_ft_gpu, legacy_ft_status, legacy_console_status,
+    legacy_rig, legacy_console_sideband, legacy_rig_status, reserved_legacy_gpu, legacy_ft_status, legacy_console_status,
+    ft_intensive, legacy_scan_list, legacy_scan_status, legacy_scan_add, legacy_scan_group, legacy_scan_remove,
+    legacy_scan_clear, legacy_scan_start,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
 // common chrome and Matrix header controls are persistent in this helper.
 inline constexpr bool persistent_slot(Slot slot) {
     switch (slot) {
-    case Slot::header: case Slot::fast_mode: case Slot::gpu:
+    case Slot::header: case Slot::fast_mode: case Slot::gpu: case Slot::ft_intensive:
     case Slot::developer_mode: case Slot::shellcode_mode: case Slot::clear:
     case Slot::matrix_header_status: case Slot::matrix_link_preset: case Slot::matrix_qr_brightness:
         return true;
@@ -174,6 +176,7 @@ struct DesktopLayout {
             out[Slot::shellcode_mode]={width-293,12,138,28};
         }
         const int matrix_header_status_x=out[Slot::fast_mode].x+out[Slot::fast_mode].w+(width<1131?5:12);
+        out[Slot::ft_intensive]={out[Slot::gpu].x-167,12,164,28};
         out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
             std::max(0,out[Slot::gpu].x-(width<1131?5:12)-matrix_header_status_x),out[Slot::fast_mode].h};
         // Family settings and actions sit above the global Test Suites row.
@@ -763,23 +766,22 @@ struct DesktopLayout {
                         {Slot::legacy_console_sideband,72+unit}});
         out[Slot::legacy_send_key]={width-margin-212-unit,111,100+unit,action_height};
         out[Slot::legacy_transmit]={width-margin-102,111,102,action_height};
-        // Stack both search options beside the key settings on compact
-        // consoles so their full captions fit without shortening the plot.
-        if(legacy_width>=190+108+240+250+180+250+5*legacy_gap) {
+        // Keep key and SOS options together on the default console. Only
+        // narrower windows need a second line for the full captions.
+        if(legacy_width>=190+108+240+180+250+4*legacy_gap) {
             legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
-                {Slot::legacy_receive_keys,240},{Slot::legacy_historical_search,250},
+                {Slot::legacy_receive_keys,240},
                 {Slot::legacy_sos_notifications,180},{Slot::legacy_sos_search,250}});
         } else {
             out[Slot::legacy_callsign]={margin,162,190,field_height};
             const int sign_x=margin+190+legacy_gap;
-            const int search_x=sign_x+std::max(310,(legacy_width-190)/2);
+            const int search_x=sign_x+(legacy_width-190)/2;
             out[Slot::legacy_signature]={sign_x,143,108,field_height};
-            out[Slot::legacy_sos_notifications]={sign_x+108+legacy_gap,143,180,field_height};
             out[Slot::legacy_receive_keys]={sign_x,173,250,field_height};
-            out[Slot::legacy_historical_search]={search_x,143,250,field_height};
+            out[Slot::legacy_sos_notifications]={search_x,143,180,field_height};
             out[Slot::legacy_sos_search]={search_x,173,250,field_height};
         }
-        legacy_row(206,{{Slot::legacy_ft_gpu,128+unit},{Slot::legacy_ft_status,116+extra_width-4*unit},
+        legacy_row(206,{{Slot::legacy_ft_status,254+extra_width-3*unit},
             {Slot::legacy_hide_messages,118+unit},{Slot::legacy_block_unsigned,126+unit},
             {Slot::legacy_monitor,165},{Slot::legacy_send_selected,145+unit}});
         constexpr int legacy_body_y=258;
@@ -865,8 +867,20 @@ struct DesktopLayout {
             legacy_width-list_w-legacy_gap,report_h};
         legacy_row(112,{{Slot::legacy_frequency_group,155},{Slot::legacy_shift_oscillator,legacy_width-475},
                         {Slot::legacy_dial,180},{Slot::legacy_sideband,110}});
-        out[Slot::legacy_frequencies]={margin,168,legacy_width,height-325};
-        out[Slot::legacy_rf_detail]={margin,height-128,legacy_width,108};
+        // Keep the preset's audio and queue columns visible at the minimum
+        // size. The two-line scan rows can fit in the narrower pane.
+        constexpr int scan_gap=8;
+        const int scan_w=std::min({legacy_width/3,460,std::max(250,legacy_width-590-scan_gap)});
+        const int scan_x=width-margin-scan_w;
+        out[Slot::legacy_frequencies]={margin,168,legacy_width-scan_w-scan_gap,height-380};
+        out[Slot::legacy_scan_list]={scan_x,168,scan_w,height-380};
+        legacy_row(height-203,{{Slot::legacy_scan_add,160},{Slot::legacy_scan_group,160}});
+        const int actions_x=width-margin-std::max(354,scan_w);
+        out[Slot::legacy_scan_remove]={actions_x,height-203,84,field_height};
+        out[Slot::legacy_scan_clear]={actions_x+94,height-203,84,field_height};
+        out[Slot::legacy_scan_start]={actions_x+188,height-203,width-margin-actions_x-188,field_height};
+        out[Slot::legacy_scan_status]={margin,height-169,legacy_width,26};
+        out[Slot::legacy_rf_detail]={margin,height-117,legacy_width,98};
 
         legacy_row(112,{{Slot::legacy_practice_wpm,130},{Slot::legacy_practice_pitch,125},
                     {Slot::legacy_practice_device,legacy_width-450},{Slot::legacy_practice_audio,165}});

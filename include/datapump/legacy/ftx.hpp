@@ -19,6 +19,9 @@ struct FtxStatistics {
     // subtraction passes. All LDPC and CRC checks use the native CPU decoder.
     std::uint64_t gpu_windows=0;
     std::string gpu_status;
+    // Extra historical work only. One trajectory window covers all audio
+    // frequencies at the newly available complete start hypotheses.
+    std::uint64_t trajectory_windows=0,trajectory_refinements=0;
 };
 class FtxBrowser {
 public:
@@ -33,8 +36,9 @@ public:
     using GridCallback=std::function<void(Config,std::string_view,std::int64_t,bool)>;
     FtxBrowser(bool historical_search,Callback);
     FtxBrowser(bool historical_search,TimedCallback);
-    // Optional fine timing, frequency and residual drift search of the
-    // strongest synchronization candidates, using received PCM only.
+    // refine controls the ordinary fine timing/frequency search. Intensive
+    // replay always adds its own wider trajectory and retained-PCM search,
+    // including on the residual after removing an overlapping transmission.
     FtxBrowser(bool historical_search,GridCallback,bool refine=false,bool gpu_enabled=false);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;

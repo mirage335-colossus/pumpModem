@@ -253,7 +253,8 @@ struct State {
     void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,
                    std::optional<TimeFix> time={},std::uint64_t sample_end=0,
                    std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
-                   bool standard_grid=false,bool ft_corrected=false) {
+                   bool standard_grid=false,bool ft_corrected=false,
+                   std::optional<std::chrono::system_clock::time_point> ft_start_utc={}) {
         if(text.empty()||!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
@@ -266,7 +267,7 @@ struct State {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos,standard_grid,ft_corrected});
+        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos,standard_grid,ft_corrected,ft_start_utc});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -309,13 +310,24 @@ struct SatelliteFt {
     State& state;
     const std::uint64_t segment;
     const double origin_utc;
+    const std::chrono::system_clock::time_point utc_origin;
+    std::uint64_t native_samples=0;
+    bool utc_valid=true;
     std::uint64_t clear,request=0,end=0,first=0,cursor=0;
     bool gpu,skipped=false;
     std::vector<float> pcm;
+    // Only valid corrected samples are stored. Runs retain the original
+    // capture coordinates, so an unavailable dial history cannot be bridged
+    // by the retrospective decoder.
+    struct Run {std::uint64_t begin,end;};
+    std::vector<float> shifted_pcm;
+    std::deque<Run> runs;
+    std::uint64_t shifted_cursor=0,shifted_run=0;
+    bool contiguous=false,shifted_turn=false;
     std::deque<Hit> hits;
     std::uint64_t ordinary=0,extra=0;
     FtxBrowser live;
-    std::unique_ptr<FtxBrowser> replay,corrected;
+    std::unique_ptr<FtxBrowser> replay,corrected,shifted_replay;
     std::shared_ptr<Monitor::FtCorrection> correction;
     bool correction_failed=false;
 
@@ -323,10 +335,23 @@ struct SatelliteFt {
         :state(s),segment(input.segment),
          origin_utc(std::chrono::duration<double>(input.utc_end.time_since_epoch()).count()-
                     double(input.samples.size())/input.rate),
+         utc_origin(input.utc_end-std::chrono::duration_cast<std::chrono::system_clock::duration>(
+             std::chrono::duration<double>(double(input.samples.size())/input.rate))),
          clear(input.sos_clear),gpu(s.ft_gpu.load()),pcm(capacity),
          live(false,[this](Config config,std::string_view text,std::int64_t start,bool grid) {
              publish(config,text,start,grid);
          },true,gpu) {}
+
+    // Check once per captured block, before any decoder can publish from it.
+    // Capture timestamps can jump on clock adjustment or a missing block even
+    // when the PCM producer did not signal a new segment. Keep the sample
+    // clock for decoding, but stop attaching UTC to this segment in that case.
+    void capture(const Input& input) {
+        native_samples+=input.samples.size();
+        const auto expected=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            std::chrono::duration<double>(double(native_samples)/input.rate));
+        if(std::chrono::abs(input.utc_end-expected)>std::chrono::milliseconds(50))utc_valid=false;
+    }
 
     void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false) {
         const auto mode=config.mode;
@@ -344,8 +369,11 @@ struct SatelliteFt {
         hits.push_back({mode,config.carrier_hz,start,std::string(text),shifted});
         if(hits.size()>2048)hits.pop_front();
         if(config.historical_search)++extra;else ++ordinary;
+        std::optional<std::chrono::system_clock::time_point> utc;
+        if(utc_valid&&start>=0)utc=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            std::chrono::duration<double>(double(start)/sample_rate));
         state.detection(segment,config,text,false,{},static_cast<std::uint64_t>(start+duration),
-                        {},request,clear,grid,shifted);
+                        {},request,clear,grid,shifted,utc);
     }
     void status() const {
         std::string route="CPU";
@@ -363,13 +391,18 @@ struct SatelliteFt {
                 const auto deep=replay->statistics().gpu_status;
                 if(!deep.empty()&&deep!=route)route="history "+deep+" · live "+route;
             }
+            if(shifted_replay) {
+                const auto deep=shifted_replay->statistics().gpu_status;
+                if(!deep.empty())route+=" · corrected history "+deep;
+            }
         }
         auto message="FT4 + FT8 · "+route+" · "+std::to_string(ordinary)+" live";
         if(corrected)message+=" · Doppler";
         if(correction_failed)message+=" · correction failed";
         if(request&1) {
             message+=" · "+std::to_string(extra)+" deep";
-            if(cursor<end)message+=" · "+std::to_string((end-cursor+sample_rate-1)/sample_rate)+" s pending";
+            const auto pending=end-std::min(cursor,shifted_cursor);
+            if(pending)message+=" · "+std::to_string((pending+sample_rate-1)/sample_rate)+" s pending";
             if(skipped)message+=" · history overrun";
         }
         std::lock_guard lock(state.output_mutex);
@@ -381,22 +414,24 @@ struct SatelliteFt {
     void settings() {
         const auto revision=state.sos_clear.load();
         if(clear!=revision) {
-            clear=revision;first=cursor=end;replay.reset();hits.clear();ordinary=extra=0;skipped=false;
+            clear=revision;first=cursor=shifted_cursor=end;replay.reset();shifted_replay.reset();
+            runs.clear();contiguous=false;hits.clear();ordinary=extra=0;skipped=false;
         }
         const auto desired=state.ft_request.load();
         if(request!=desired) {
-            request=desired;replay.reset();cursor=first;skipped=false;
+            request=desired;replay.reset();shifted_replay.reset();cursor=shifted_cursor=first;skipped=false;
         }
         const auto accelerate=state.ft_gpu.load();
         if(gpu!=accelerate) {
             gpu=accelerate;live.gpu_enabled(gpu);
             if(corrected)corrected->gpu_enabled(gpu);
             if(replay)replay->gpu_enabled(gpu);
+            if(shifted_replay)shifted_replay->gpu_enabled(gpu);
         }
     }
     void correct(std::span<const float> samples,const Input& source) {
         if(correction!=source.correction) {
-            corrected.reset();correction=source.correction;correction_failed=false;
+            corrected.reset();correction=source.correction;correction_failed=false;contiguous=false;
         }
         if(!correction||!state.valid(segment))return;
         // Anchor once to the captured start of this segment. Neither the
@@ -409,7 +444,7 @@ struct SatelliteFt {
             correction_failed=ready&&!std::all_of(output.begin(),output.end(),[](float x){return std::isfinite(x);});
         }catch(...) {correction_failed=true;}
         if(!ready||correction_failed||!state.valid(segment)) {
-            corrected.reset();
+            corrected.reset();contiguous=false;
             return;
         }
         if(!corrected) {
@@ -419,6 +454,22 @@ struct SatelliteFt {
             },true,gpu);
         }
         corrected->push(output);
+        if(shifted_pcm.empty())shifted_pcm.resize(capacity);
+        const auto pos=end%capacity;
+        const auto n=std::min<std::size_t>(output.size(),capacity-pos);
+        std::copy_n(output.begin(),n,shifted_pcm.begin()+pos);
+        std::copy(output.begin()+n,output.end(),shifted_pcm.begin());
+        if(contiguous&&!runs.empty()&&runs.back().end==end)runs.back().end=end+output.size();
+        else {
+            // Bound metadata even for a correction alternating on every
+            // block. Discarding an old run can reduce historical coverage.
+            if(runs.size()==4096) {
+                runs.pop_front();
+                if(request&1)skipped=true;
+            }
+            runs.push_back({end,end+output.size()});
+        }
+        contiguous=true;
     }
     void push(std::span<const float> samples,const Input& source) {
         const bool update=changed()||end==0;
@@ -433,12 +484,13 @@ struct SatelliteFt {
         end+=samples.size();
         if(source.sos_clear!=clear) {
             // Pre-clear input still advances the live sample clock.
-            first=cursor=end;replay.reset();
+            first=cursor=shifted_cursor=end;replay.reset();shifted_replay.reset();runs.clear();contiguous=false;
         }
         if(end-first>capacity)first=end-capacity;
+        while(!runs.empty()&&runs.front().end<=first)runs.pop_front();
         if(update||before/sample_rate!=end/sample_rate)status();
     }
-    bool step() {
+    bool raw_step() {
         const bool update=changed();
         if(update)settings();
         if(!(request&1)||cursor==end) {
@@ -467,6 +519,51 @@ struct SatelliteFt {
         cursor+=n;
         if(update||before/sample_rate!=cursor/sample_rate||cursor==end)status();
         return cursor<end;
+    }
+    bool shifted_step() {
+        if(!(request&1))return false;
+        const auto before=shifted_cursor;
+        if(shifted_cursor<first) {
+            if(shifted_replay)skipped=true;
+            shifted_cursor=shifted_replay?std::max(first,end-std::min<std::uint64_t>(end,16*sample_rate)):first;
+            shifted_replay.reset();
+        }
+        const auto run=std::find_if(runs.begin(),runs.end(),[&](const Run& r){return r.end>shifted_cursor;});
+        if(run==runs.end()) {
+            shifted_cursor=end;
+            if(before!=end&&cursor==end)status();
+            return false;
+        }
+        if(!shifted_replay||shifted_run!=run->begin||shifted_cursor<run->begin) {
+            shifted_cursor=std::max({shifted_cursor,run->begin,first});
+            shifted_run=run->begin;
+            shifted_replay=std::make_unique<FtxBrowser>(true,
+                [this,base=static_cast<std::int64_t>(shifted_cursor)](
+                        Config config,std::string_view text,std::int64_t start,bool grid) {
+                    config.historical_search=true;
+                    publish(config,text,base+start,grid,true);
+                },false,gpu);
+        }
+        const auto pos=shifted_cursor%capacity;
+        const auto n=std::min<std::uint64_t>({run->end-shifted_cursor,capacity-pos,384});
+        shifted_replay->push(std::span<const float>(shifted_pcm).subspan(pos,n));
+        shifted_cursor+=n;
+        if(before/sample_rate!=shifted_cursor/sample_rate||shifted_cursor==end)status();
+        return true;
+    }
+    bool step() {
+        const bool update=changed();
+        if(update){settings();status();}
+        // Each call performs at most one search quantum. Alternate raw and
+        // corrected history when both are available, returning to capture
+        // admission between calls in the worker loop.
+        shifted_turn=!shifted_turn;
+        if(shifted_turn) {
+            if(shifted_step())return true;
+            return raw_step();
+        }
+        if(raw_step())return true;
+        return shifted_step();
     }
 };
 
@@ -618,6 +715,7 @@ struct Monitor::Impl {
                             },s->time_preset.load());
                         }
                         if(radio)radio->capture(next);
+                        if(satellite_ft)satellite_ft->capture(next);
                         auto publish=[&](std::span<const float> pcm) {
                             while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
                                 execution::checkpoint();

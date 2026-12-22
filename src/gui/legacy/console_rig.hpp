@@ -2,6 +2,7 @@
 #include "../matrix/ic7100_hardware.hpp"
 #include "../ui_contract.hpp"
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/frequencies.hpp"
 #include <cstdint>
 #include <span>
 #include <string>
@@ -26,6 +27,14 @@ public:
     bool poll(double utc,bool sending);
     bool can_send() const;
     bool configure(legacy::Settings&,bool sending);
+    // Receive-only scanning borrows the same serial and USB audio owner.
+    // The caller stops the previous capture before changing the preset.
+    bool scan_prepare(const legacy::Frequency&,std::string_view serial);
+    void scan_finish();
+    bool take_scan_warning() {const bool result=scan_warning_;scan_warning_=false;return result;}
+    bool scan_tuned() const;
+    std::string_view scan_serial() const {return serial_;}
+    bool scan_ptt() const;
 
 private:
     using F=ui::Field;
@@ -35,12 +44,13 @@ private:
     matrix_ui::Ic7100Usb usb_;
     std::uint64_t epoch_=0;
     std::string dial_,sideband_,serial_;
+    std::string scan_dial_,scan_sideband_;
     double next_usb_=0,settle_until_=0,last_poll_=0;
-    bool visible_=false,ready_=false,requested_=false,edited_=false;
+    bool visible_=false,ready_=false,requested_=false,edited_=false,scanning_=false,scan_warning_=false;
     struct Playback;
     std::shared_ptr<Playback> playback_;
     void disarm();
-    void release(bool restore=true);
+    satellite::RadioRelease release(bool restore=true);
     bool current() const;
 };
 }

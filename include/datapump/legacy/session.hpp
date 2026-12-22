@@ -16,6 +16,7 @@ struct SignedTransmission {
     // Empty for chat, otherwise one independently signed announcement per key.
     std::vector<std::string> public_keys;
 };
+enum class FtParity { any, even, odd };
 // One direct-radio send. Pair the first audio sample's UTC with a monotonic
 // deadline at the operator's click, before stopping simplex reception.
 struct FtSlot {
@@ -24,17 +25,38 @@ struct FtSlot {
     static constexpr auto radio_lead=std::chrono::milliseconds(2100);
     static constexpr auto capture_release=std::chrono::milliseconds(150);
     static constexpr auto tolerance=std::chrono::milliseconds(50);
-    static std::chrono::system_clock::time_point audio_start(Mode mode,std::chrono::system_clock::time_point earliest) {
+    static std::chrono::milliseconds period(Mode mode) {
         using namespace std::chrono;
         if(!is_ft(mode))throw std::invalid_argument("Expected an FT4 or FT8 slot");
-        const auto slot=mode==Mode::ft8?milliseconds(15000):milliseconds(7500);
-        // FT4's leading ramp occupies a full 48 ms before the first sync symbol.
-        const auto offset=mode==Mode::ft4?milliseconds(452):milliseconds(500);
-        const auto due=system_clock::time_point{(earliest.time_since_epoch()/slot)*slot+offset};
-        return due<earliest?due+slot:due;
+        return mode==Mode::ft8?milliseconds(15000):milliseconds(7500);
     }
-    static FtSlot next(Mode mode,std::chrono::system_clock::time_point utc,std::chrono::steady_clock::time_point tick) {
-        const auto start=audio_start(mode,utc+radio_lead+capture_release);
+    static std::chrono::milliseconds offset(Mode mode) {
+        using namespace std::chrono;
+        if(!is_ft(mode))throw std::invalid_argument("Expected an FT4 or FT8 slot");
+        // FT4's leading ramp occupies a full 48 ms before the first sync symbol.
+        return mode==Mode::ft4?milliseconds(452):milliseconds(500);
+    }
+    static std::chrono::system_clock::time_point boundary_at(Mode mode,std::chrono::system_clock::time_point time) {
+        using namespace std::chrono;
+        const auto width=period(mode);
+        const auto elapsed=floor<milliseconds>(time.time_since_epoch());
+        auto index=elapsed/width;
+        if(elapsed%width<milliseconds::zero())--index;
+        return system_clock::time_point{index*width};
+    }
+    std::chrono::system_clock::time_point boundary(Mode mode) const {return utc-offset(mode);}
+    static FtParity parity(Mode mode,std::chrono::system_clock::time_point boundary) {
+        const auto index=boundary_at(mode,boundary).time_since_epoch()/period(mode);
+        return index%2==0?FtParity::even:FtParity::odd;
+    }
+    static std::chrono::system_clock::time_point audio_start(Mode mode,std::chrono::system_clock::time_point earliest) {
+        const auto due=boundary_at(mode,earliest)+offset(mode);
+        return due<earliest?due+period(mode):due;
+    }
+    static FtSlot next(Mode mode,std::chrono::system_clock::time_point utc,std::chrono::steady_clock::time_point tick,
+                       FtParity wanted=FtParity::any) {
+        auto start=audio_start(mode,utc+radio_lead+capture_release);
+        if(wanted!=FtParity::any&&parity(mode,start-offset(mode))!=wanted)start+=period(mode);
         return {start,tick+std::chrono::duration_cast<std::chrono::steady_clock::duration>(start-utc)};
     }
     bool clock_valid(std::chrono::system_clock::time_point now,std::chrono::steady_clock::time_point tick) const {

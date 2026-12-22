@@ -46,10 +46,26 @@ std::optional<std::uint64_t> value(std::string_view s) {
 bool in_range(std::uint64_t hz) {
     return (hz>=30000&&hz<200000000)||(hz>=400000000&&hz<=470000000);
 }
+bool scan_supported(const legacy::Frequency& entry) {
+    // The Legacy satellite owner tracks LEO only. Retain the converter
+    // reference in the browser without waiting for an impossible lock.
+    if(entry.satellite_norad==43700)return false;
+    // WSPR has a receive-only decoder. Time and LowFER reference rows
+    // describe different receivers and cannot join this modem scan.
+    if(entry.group=="WSPR")return true;
+    return entry.profile&&(entry.group=="FT4"||entry.group=="FT8"||entry.group=="PSK31"||
+                           entry.group=="Olivia"||entry.group=="Contestia");
+}
+bool in_group(const legacy::Frequency& entry,std::string_view group) {
+    if(group=="All")return scan_supported(entry);
+    if(group=="FT4 satellite"||group=="FT8 satellite")
+        return entry.satellite_norad>0&&entry.group==(group=="FT4 satellite"?"FT4":"FT8");
+    return entry.group==group;
+}
 }
 RadioPanel::RadioPanel(Fields& fields):fields_(fields) {
     auto& group=field(F::legacy_frequency_group);
-    for(auto id:{"PSK31","Olivia","Contestia","WSPR","FT8","FT4","Time","LowFER","All"})group.options.push_back({id,id});
+    for(auto id:{"PSK31","Olivia","Contestia","WSPR","FT8","FT4","FT4 satellite","FT8 satellite","Time","LowFER","All"})group.options.push_back({id,id});
     group.selected="PSK31";
     auto& side=field(F::legacy_sideband);
     for(auto id:{"USB","LSB","AM","FM"})side.options.push_back({id,id});
@@ -84,17 +100,89 @@ void RadioPanel::list() {
     std::size_t index=0;
     for(const auto& entry:legacy::frequencies()) {
         ++index;
-        if(group!="All"&&entry.group!=group)continue;
+        if(!in_group(entry,group))continue;
         ui::Record row;row.id=std::to_string(index);row.activatable=false;
         if(&entry==station_)items.selected=row.id;
-        row.cells.push_back({std::string(entry.label),6,0,265,28,13});
-        row.cells.push_back({mhz(entry.dial_hz)+"  "+std::string(entry.radio_mode),280,0,200,28,13});
-        const auto audio=entry.audio_hz>0?std::to_string(entry.audio_hz)+" Hz audio":"";
-        row.cells.push_back({audio,490,0,130,28,13});
-        const auto rf=entry.dial_hz+(entry.radio_mode=="USB"?entry.audio_hz:0);
-        row.cells.push_back({in_range(entry.dial_hz)?"RF "+mhz(rf):"Outside IC-7100 range",628,0,-6,28,13});
+        // Keep the dial, audio and scan state visible in the narrow preset
+        // pane. The selected preset's full RF calculation is in the detail box.
+        row.cells.push_back({std::string(entry.label),6,0,258,28,13});
+        row.cells.push_back({dial_label(entry.dial_hz)+" "+std::string(entry.radio_mode),268,0,156,28,13});
+        const auto audio=entry.audio_hz>0?std::to_string(entry.audio_hz)+" Hz":"";
+        row.cells.push_back({audio,426,0,74,28,13});
+        const bool queued=std::ranges::find(scan_entries_,index-1)!=scan_entries_.end();
+        const auto state=scan_active_==index-1?"Listening":queued?"In scan":!scan_supported(entry)?"Reference":"";
+        row.cells.push_back({state,504,0,-4,28,13,
+                             queued?ui::TextTone::positive:ui::TextTone::normal});
         items.records.push_back(std::move(row));
     }
+}
+void RadioPanel::scan_list() {
+    auto& list=field(F::legacy_scan_list);
+    list.records.clear();list.selected.clear();
+    const auto entries=legacy::frequencies();
+    for(const auto index:scan_entries_) {
+        if(index>=entries.size())continue;
+        const auto& entry=entries[index];
+        ui::Record row;row.id=std::to_string(index+1);
+        // Give the name the whole first line. The second line keeps the
+        // dial and listening indicator visible in the narrow scan pane.
+        row.cells.push_back({std::string(entry.label),6,0,-4,20,13});
+        row.cells.push_back({dial_label(entry.dial_hz)+" "+std::string(entry.radio_mode),6,20,160,20,12});
+        row.cells.push_back({scan_active_==index?"Listening":"Queued",174,20,-4,20,12,
+                             scan_active_==index?ui::TextTone::positive:ui::TextTone::muted});
+        if(scan_selected_==index)list.selected=row.id;
+        list.records.push_back(std::move(row));
+    }
+}
+void RadioPanel::scan_highlight(std::size_t index) {
+    const auto found=std::ranges::find(scan_entries_,index);
+    const auto active=found==scan_entries_.end()?std::optional<std::size_t>{}:std::optional{index};
+    if(active==scan_active_)return;
+    scan_active_=active;list();scan_list();
+}
+double RadioPanel::scan_dwell(const legacy::Frequency& entry) {
+    // From acknowledged tuning and continuous capture. Two periods allow a
+    // complete frame even if capture starts just after a slot boundary.
+    if(entry.profile==legacy::Mode::ft4)return 15.;
+    if(entry.profile==legacy::Mode::ft8)return 30.;
+    if(entry.group=="WSPR")return 240.;
+    return 45.;
+}
+bool RadioPanel::scan_action(ui::Command command) {
+    using C=ui::Command;
+    const auto entries=legacy::frequencies();
+    auto add=[&](std::size_t index) {
+        if(index>=entries.size()||!scan_supported(entries[index])||
+           std::ranges::find(scan_entries_,index)!=scan_entries_.end())return false;
+        scan_entries_.push_back(index);return true;
+    };
+    auto erase=[&](std::size_t index) {
+        const auto at=std::ranges::find(scan_entries_,index);
+        if(at==scan_entries_.end())return false;
+        scan_entries_.erase(at);
+        if(scan_active_==index)scan_active_.reset();
+        if(scan_selected_==index)scan_selected_.reset();
+        return true;
+    };
+    bool changed=false;
+    if(command==C::legacy_scan_add) {
+        const auto id=value(field(F::legacy_frequencies).selected);
+        if(!id||!*id||*id>entries.size()||!scan_supported(entries[*id-1]))return false;
+        const auto index=static_cast<std::size_t>(*id-1);
+        if(std::ranges::find(scan_entries_,index)!=scan_entries_.end())changed=erase(index);
+        else {changed=add(index);if(changed)scan_selected_=index;}
+    } else if(command==C::legacy_scan_group) {
+        const auto& group=field(F::legacy_frequency_group).selected;
+        for(std::size_t i=0;i<entries.size();++i)
+            if(in_group(entries[i],group))changed=add(i)||changed;
+        if(changed&&!scan_selected_&&!scan_entries_.empty())scan_selected_=scan_entries_.front();
+    } else if(command==C::legacy_scan_remove) {
+        if(scan_selected_)changed=erase(*scan_selected_);
+    } else if(command==C::legacy_scan_clear) {
+        changed=!scan_entries_.empty();scan_entries_.clear();scan_selected_.reset();scan_active_.reset();
+    } else return false;
+    if(changed) {list();scan_list();}
+    return changed;
 }
 void RadioPanel::edit(std::string dial) {
     station_=nullptr;field(F::legacy_frequencies).selected.clear();
@@ -110,6 +198,13 @@ void RadioPanel::load(const legacy::Frequency& item,std::string id) {
     station_=&item;
 }
 bool RadioPanel::select(F id,const std::string& selection) {
+    if(id==F::legacy_scan_list) {
+        const auto index=value(selection);
+        if(!index||!*index||*index>legacy::frequencies().size())return false;
+        const auto i=static_cast<std::size_t>(*index-1);
+        if(std::ranges::find(scan_entries_,i)==scan_entries_.end()||scan_selected_==i)return false;
+        scan_selected_=i;scan_list();return true;
+    }
     if(id==F::legacy_frequencies) {
         const auto& list=field(id).records;
         if(std::ranges::none_of(list,[&](auto& row){return row.id==selection;}))return false;

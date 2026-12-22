@@ -96,6 +96,7 @@ struct SurveySetup {
     // Optional separate QO-100 NB receive dish gain. Other targets and an
     // unset override use gain_db.
     std::optional<double> qo100_rx_gain_db{};
+    bool ft_intensive=false;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
@@ -135,6 +136,7 @@ class SurveyScene {
 public:
     SurveyScene(SurveySetup,double start_utc);
     ~SurveyScene();
+    void set_ft_intensive(bool enabled);
     void step(); // one eighth of a simulated second
     const SurveyState& state() const;
 private:
@@ -148,6 +150,7 @@ class SurveySimulation {
 public:
     SurveySimulation(SurveySetup,double start_utc);
     ~SurveySimulation();
+    void set_ft_intensive(bool enabled);
     // A ceiling limits the requested budget to whole 125 ms steps. Supply it
     // before a run-up to a path boundary. Already executed steps cannot rewind.
     SurveyState advance(double wall_seconds,unsigned speed,std::optional<double> until_utc={});

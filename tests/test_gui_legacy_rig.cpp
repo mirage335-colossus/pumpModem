@@ -201,8 +201,82 @@ void exercise() {
               "restored the wrong USB generation");
     }
 }
+void scan_exercise() {
+    auto unit=std::make_shared<Fake>();
+    const auto original_power=unit->power;
+    const auto original_b=unit->frequency[1];
+    auto radio=std::make_shared<satellite::Monitor>([unit] {
+        return std::make_unique<satellite::fixture::LocalRadio>(unit);
+    });
+    matrix_ui::Ic7100Usb usb{"/dev/ttyUSB0","hw:CARD=TEST,DEV=0","station","1",{}};
+    std::string previous;
+    matrix_ui::SatelliteHardware station{radio,
+        [&](std::string_view,std::string_view serial) {previous=serial;return usb;},
+        [](const auto&) {return matrix_ui::Ic7100Playback{"paired PCM",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::ConsoleRig owner(fields,station);
+    field(F::legacy_dial).text="14074000";
+    field(F::legacy_sideband).selected="USB";
+    owner.show(true);
+    double utc=1;
+    auto poll=[&](double dt=.02) {return owner.poll(utc+=dt,false);};
+    auto until=[&](auto good) {
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        while(!good()) {
+            poll();
+            if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("Scan timeout · "+field(F::legacy_rig_status).text);
+            std::this_thread::sleep_for(10ms);
+        }
+    };
+    legacy::Frequency usb_entry{"FT8","test",14074000,"USB",1500,legacy::Mode::ft8,{}};
+    legacy::Frequency lsb_entry{"FT4","test",7047500,"LSB",1500,legacy::Mode::ft4,{}};
+    legacy::Settings rx,tx;
+    check(owner.scan_prepare(usb_entry,"station")&&owner.direct(),"manual scan did not acquire direct control");
+    until([&]{return owner.scan_tuned();});
+    check(owner.scan_serial()=="station"&&owner.configure(rx,false)&&rx.device==usb.pcm&&
+          !owner.can_send()&&!owner.configure(tx,true),"scan did not pair RX only");
+    check(field(F::legacy_rig).selected=="manual"&&field(F::legacy_dial).text=="14074000"&&
+          field(F::legacy_sideband).selected=="USB","scan modified Console choices");
+    {
+        std::lock_guard hold(unit->mutex);
+        unit->keyed=1;unit->held_ptt=true;
+    }
+    until([&]{return owner.scan_ptt();});
+    check(owner.scan_prepare(lsb_entry,"station")&&!owner.scan_tuned(),"old scan remained ready after retune");
+    poll(.4);poll();
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->keyed&&unit->mode[0]==Bytes{1,1,1},"scan retuned during physical PTT");
+        unit->held_ptt=false;unit->keyed=0;
+    }
+    until([&]{return owner.scan_tuned();});
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->mode[0]==Bytes{0,1,1}&&unit->frequency[0]==Bytes{0,0x75,0x04,0x07,0}&&
+              unit->frequency[1]==original_b&&unit->power==original_power&&!unit->split,
+              "scan changed the wrong VFO or power");
+        for(const auto& cmd:unit->commands)
+            check(cmd.size()<2||!(cmd[0]==0x14&&cmd[1]==0x0a),"scan wrote RF power");
+        check(!unit->key_entered,"scan keyed PTT");
+    }
+    usb={"/dev/ttyUSB1","hw:CARD=OTHER,DEV=0","other","2",{}};
+    poll(1.2);
+    check(!owner.scan_tuned()&&previous=="station"&&owner.scan_serial()=="station"&&
+          !owner.configure(rx,false),"scan adopted a different radio");
+    usb={"/dev/ttyUSB2","hw:CARD=TEST2,DEV=0","station","3",{}};
+    poll(1.2);until([&]{return owner.scan_tuned();});
+    check(owner.configure(rx,false)&&rx.device==usb.pcm,"scan did not recover the pinned radio");
+    owner.scan_finish();
+    check(owner.take_scan_warning()&&!owner.take_scan_warning(),"Scan lost the warning from USB disconnect");
+    check(!owner.direct()&&!owner.scan_tuned()&&!owner.can_send()&&field(F::legacy_rig).selected=="manual",
+          "scan finish did not return to manual");
+    check(owner.scan_prepare(usb_entry,"station"),"restart scan");
+    owner.show(false);
+    check(!owner.direct()&&!owner.scan_tuned(),"leaving page retained scan ownership");
+}
 }
 int main() {
-    try {exercise();std::cout<<"Legacy fixed radio checks passed\n";}
+    try {exercise();scan_exercise();std::cout<<"Legacy fixed radio checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

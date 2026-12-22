@@ -53,17 +53,18 @@ ConsoleRig::ConsoleRig(std::span<ui::FieldState> fields,matrix_ui::SatelliteHard
     choice.selected="manual";
 }
 ConsoleRig::~ConsoleRig() {release();}
-bool ConsoleRig::direct() const {return visible_&&f(F::legacy_rig).selected=="usb";}
+bool ConsoleRig::direct() const {return visible_&&(scanning_||f(F::legacy_rig).selected=="usb");}
 void ConsoleRig::refresh(bool editable) {f(F::legacy_rig).enabled=editable;}
 void ConsoleRig::show(bool value) {
     if(value==visible_)return;
+    if(!value)scan_finish();
     visible_=value;
     if(!value)release();
     if(direct())f(F::legacy_rig_status).text="Checking IC-7100…";
 }
 bool ConsoleRig::select(std::string_view mode) {
     auto& choice=f(F::legacy_rig);
-    if(!choice.enabled||choice.selected==mode||(mode!="manual"&&mode!="usb"))return false;
+    if(scanning_||!choice.enabled||choice.selected==mode||(mode!="manual"&&mode!="usb"))return false;
     if(direct())release();
     choice.selected=mode;
     if(mode=="manual")serial_.clear();
@@ -81,15 +82,46 @@ void ConsoleRig::invalidate() {
     disarm();edited_=true;
     f(F::legacy_rig_status).text="Waiting for RF Shift…";
 }
-void ConsoleRig::release(bool restore) {
+satellite::RadioRelease ConsoleRig::release(bool restore) {
     disarm();
-    if(requested_)hardware_.monitor->stop(restore);
+    const auto result=requested_?hardware_.monitor->stop(restore):satellite::RadioRelease::no_session;
+    if(scanning_&&(result==satellite::RadioRelease::unknown||result==satellite::RadioRelease::released))
+        scan_warning_=true;
     requested_=false;edited_=false;next_usb_=settle_until_=last_poll_=0;
     usb_={};dial_.clear();sideband_.clear();
+    return result;
+}
+bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view serial) {
+    if(!visible_||!entry.dial_hz||!fixed_plan(std::to_string(entry.dial_hz),entry.radio_mode))return false;
+    // Copy the caller's view before assigning serial_, which may own it.
+    const std::string pin(serial);
+    if((usb_&&!pin.empty()&&usb_.serial!=pin)||
+       (scanning_&&!serial_.empty()&&!pin.empty()&&serial_!=pin))return false;
+    const auto dial=std::to_string(entry.dial_hz);
+    const std::string side(entry.radio_mode);
+    if(!pin.empty())serial_=pin;
+    if(!scanning_||scan_dial_!=dial||scan_sideband_!=side) {
+        scanning_=true;
+        scan_dial_=dial;scan_sideband_=side;
+        disarm();edited_=true;
+        f(F::legacy_rig_status).text="Preparing receive scan…";
+    }
+    return true;
+}
+void ConsoleRig::scan_finish() {
+    if(!scanning_)return;
+    const auto result=release();
+    scanning_=false;scan_dial_.clear();scan_sideband_.clear();
+    f(F::legacy_rig_status).text=result==satellite::RadioRelease::unknown?
+        "Radio state unknown · check settings and PTT":direct()?"Checking IC-7100…":"";
+}
+bool ConsoleRig::scan_tuned() const {return scanning_&&current();}
+bool ConsoleRig::scan_ptt() const {
+    return scanning_&&hardware_.monitor&&hardware_.monitor->physical_ptt();
 }
 bool ConsoleRig::current() const {
-    return direct()&&ready_&&requested_&&usb_&&dial_==f(F::legacy_dial).text&&
-        sideband_==f(F::legacy_sideband).selected&&hardware_.monitor->tuned(console_index())&&
+    return direct()&&ready_&&requested_&&usb_&&dial_==(scanning_?scan_dial_:f(F::legacy_dial).text)&&
+        sideband_==(scanning_?scan_sideband_:f(F::legacy_sideband).selected)&&hardware_.monitor->tuned(console_index())&&
         !hardware_.monitor->physical_ptt()&&hardware_.monitor->connection_epoch()==epoch_;
 }
 bool ConsoleRig::poll(double utc,bool sending) {
@@ -100,8 +132,8 @@ bool ConsoleRig::poll(double utc,bool sending) {
     auto& label=f(F::legacy_rig_status);
     label.text_tone=ui::TextTone::normal;
     auto& status=label.text;
-    const auto& dial=f(F::legacy_dial).text;
-    const auto& sideband=f(F::legacy_sideband).selected;
+    const auto& dial=scanning_?scan_dial_:f(F::legacy_dial).text;
+    const auto& sideband=scanning_?scan_sideband_:f(F::legacy_sideband).selected;
     bool changed=false;
     if(edited_||dial_!=dial||sideband_!=sideband) {
         changed=edited_||requested_;
@@ -118,17 +150,26 @@ bool ConsoleRig::poll(double utc,bool sending) {
     }
     const bool retune=settle_until_!=0;
     settle_until_=0;
-    const auto plan=fixed_plan(dial_,sideband_);
+    auto plan=fixed_plan(dial_,sideband_);
     if(!plan) {
         if(requested_)release();
         status="Set RF Shift to a positive dial in whole Hz";
         return changed||was_ready;
     }
+    if(scanning_) {
+        plan->receive_only=true;
+        plan->tx_dial_hz=0;
+    }
     if(utc>=next_usb_||time_jump||changed) {
         auto next=hardware_.discover({},serial_);
+        if(scanning_&&!serial_.empty()&&next&&next.serial!=serial_)
+            next={{},{},{},{},"Waiting for the previous IC-7100"};
         if(next!=usb_) {
             disarm();changed=true;
-            if(requested_)hardware_.monitor->stop(false);
+            if(requested_) {
+                if(scanning_)scan_warning_=true;
+                hardware_.monitor->stop(false);
+            }
             requested_=false;usb_=std::move(next);
             if(usb_)serial_=usb_.serial;
         }
@@ -159,6 +200,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
     if(!ready_)status=radio->physical_ptt()?"PTT held · waiting for RX":radio->status();
     else {
         status=sideband_+(plan->receive_only?" RX only ":"-D ")+dial_+" Hz · ";
+        if(scanning_)status="Scan · "+status;
         const auto report=playback_?playback_->report.load():Playback::Report::none;
         // usb_mod_level reads the monitor's last CI-V snapshot. Never
         // poll the system mixer on a GUI tick or infer RF watts from it.
@@ -181,7 +223,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
 }
 
 bool ConsoleRig::can_send() const {
-    return current()&&(sideband_=="USB"||sideband_=="LSB");
+    return !scanning_&&current()&&(sideband_=="USB"||sideband_=="LSB");
 }
 bool ConsoleRig::configure(legacy::Settings& settings,bool sending) {
     if(sending?!can_send():!current())return false;

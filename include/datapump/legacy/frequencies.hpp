@@ -18,8 +18,10 @@ struct Frequency {
     std::string_view note;
     TimePreset time_preset=TimePreset::automatic;
     int satellite_norad=0; // Nonzero for a nominal satellite downlink dial before Doppler.
+    bool receive_only=false; // Reference/search preset must not initiate a transmission.
 };
 std::span<const Frequency> frequencies();
-// Returns a stable reference into frequencies(), or nullptr for an unlisted pair.
+// Returns the first matching entry in frequencies(), or nullptr for an
+// unlisted pair. AO-7 A and B share an ID and have different dials.
 const Frequency* satellite_frequency(int norad,Mode profile);
 }

@@ -49,7 +49,7 @@ const std::vector<Control>& console_screen() {
                 "Legacy SOS distress notifications and Matrix operation status.");
                 c.purpose=ControlPurpose::presentation;return c;}(),
             shared(Kind::toggle,Field::gpu,Command::none,"GPU",Slot::gpu,
-                "Matrix Modem can share processing between the CPU and compatible GPUs. Fast Modem and Legacy Modem use the CPU. Device failures appear in receiver diagnostics."),
+                "Fast Modem uses the CPU. Legacy FT reception and Matrix FSK have separate GPU controls."),
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,
                 "Show advanced controls and inspection tabs. Hiding them keeps their current settings, including command-line overrides."),
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,

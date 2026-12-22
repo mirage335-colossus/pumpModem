@@ -46,6 +46,7 @@ public:
     const std::string& notice() const {return notice_;}
     const std::optional<Ic7100Usb>& usb() const {return usb_;}
     void source_changed();
+    void set_ft_intensive(bool enabled);
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
     BitmapSource map(bool expanded=false) const;
