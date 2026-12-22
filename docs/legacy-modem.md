@@ -92,6 +92,10 @@ history. A retune or capture gap starts a new recording. The checkbox
 starts off and stays synchronized across Legacy Console, Legacy Satellite
 and Matrix Satellite for this application session. Enabling it can find
 additional bursts, take longer and increase the chance of a false decode.
+For weak FT4 signals it can also combine the phases of three adjacent
+symbols when ordinary decoding of a stationary candidate fails. In a
+[crowded RS-44 recording](../_ref/satellite/Astra-6.3/rs44-morning-pass.md#a-bounded-intensive-ft4-retry)
+this recovered three more callers. The retry is specific to FT4.
 
 The **GPU** checkbox immediately to its right requests the shared Matrix
 Vulkan backend for Legacy live and historical synchronization candidates,

@@ -50,6 +50,36 @@ void test_dials() {
             }
         }
         const auto& rs=mode(44909);
+        for(auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
+            const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
+            // The measured 145.991310 MHz uplink should now arrive close to
+            // the same audio cursor, with no offset entering Doppler twice.
+            for(double audio:{790.,1500.,1690.}) {
+                const legacy::Config c{profile,audio};
+                const auto automatic=radio_plan(rs,p,op,c,std::nullopt,1);
+                const auto manual=radio_plan(rs,p,op,c,-1700,1);
+                const auto nominal=radio_plan(rs,p,op,c,0,1);
+                check(automatic&&manual&&nominal&&automatic->tx_lsb&&!automatic->receive_only&&
+                      std::abs((automatic->rx_dial_hz+audio)/q-(435610300+audio))<.001&&
+                      std::abs((automatic->tx_dial_hz-audio)*q-(145992100-audio))<.001&&
+                      automatic->rx_dial_hz==manual->rx_dial_hz&&
+                      std::abs((manual->tx_dial_hz-audio)*q-(145994700-audio))<.001&&
+                      std::abs((nominal->tx_dial_hz-audio)*q-(145993000-audio))<.001,
+                      "RS-44 automatic translation or manual FT pairing");
+                const auto jo=radio_plan(mode(43803),p,op,c,std::nullopt,1);
+                check(jo&&std::abs((jo->rx_dial_hz+audio)/q-(145855800+audio))<.001&&
+                      std::abs((jo->tx_dial_hz-audio)*q-(435119200-audio))<.001,
+                      "RS-44 offset leaked into JO-97");
+            }
+        }
+        const auto rs_beacon=radio_plan(rs,p,"beacon",cw,std::nullopt,0);
+        const auto nominal_beacon=radio_plan(rs,p,"beacon",cw,0,0);
+        check(rs_beacon&&nominal_beacon&&rs_beacon->receive_only&&rs_beacon->tx_dial_hz==0&&
+              std::abs((rs_beacon->rx_dial_hz+700)/q-435602400)<.001&&
+              std::abs((nominal_beacon->rx_dial_hz+700)/q-435605000)<.001,
+              "RS-44 beacon correction or manual zero");
+        check(!radio_plan(rs,p,"ft4",{legacy::Mode::ft4,58000},std::nullopt,1),
+              "translated uplink outside the catalog passband");
         const auto full=radio_plan(rs,p,"ft8",ft,0,40);
         const auto limit=radio_plan(rs,p,"ft8",ft,0,4);
         check(full&&full->tx_power_watts==50&&limit&&limit->tx_power_watts==4&&
@@ -120,6 +150,8 @@ void test_search_windows() {
             const auto trim=norad==44909?"-1700":"-1200";
             check(field(F::legacy_sat_offset).text.empty()&&
                   status.find(std::string("Auto ")+trim+" Hz")!=status.npos,"missing automatic FT window");
+            check((status.find("-900 Hz TX")!=status.npos)==(norad==44909),
+                  "automatic RS-44 transmit trim visibility");
             check(detail.find("0 dBi tone · est. relay demand")!=detail.npos&&
                   detail.find("20% target")!=detail.npos,"Auto did not describe the modeled tone demand");
             panel.edit(F::legacy_sat_offset,"0");panel.apply();

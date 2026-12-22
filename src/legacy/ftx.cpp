@@ -258,7 +258,11 @@ class Refinement {
             if(sum>fit.power)fit={delay,f,d,sum};
         }
     }
+    template<bool coherent=false>
     bool demodulate(Fit fit,Decoded& decoded,int iterations) const {
+        if constexpr(coherent)if(!ft4)return false;
+        std::array<Complex,coherent?FT4_NN*4:0> bins;
+        Complex carrier{1,0};
         std::array<float,FT8_NN*8> amplitudes;
         float peak=0;
         for(int t=0;t<g.symbols;++t) {
@@ -273,9 +277,31 @@ class Refinement {
                 for(int j=0;j<cells;++j)sum+=symbol[j]*tone[y][j];
                 const float amplitude=std::abs(sum);
                 if(!std::isfinite(amplitude))return false;
-                amplitudes[t*alphabet+y]=amplitude;
-                peak=std::max(peak,amplitude);
+                if constexpr(coherent)bins[t*4+y]=sum*carrier;
+                else {
+                    amplitudes[t*alphabet+y]=amplitude;
+                    peak=std::max(peak,amplitude);
+                }
             }
+            if constexpr(coherent)carrier*=phase;
+        }
+        if constexpr(coherent) {
+            // Adjacent FT4 tones differ by whole cycles per symbol. Carry
+            // the fitted residual phase across boundaries, then maximize
+            // over both unknown neighbors for each possible middle tone.
+            // Only the two non-data ramp symbols lack a full neighborhood.
+            for(int t=1;t<FT4_NN-1;++t)for(int y=0;y<4;++y) {
+                float best=0;
+                for(int left=0;left<4;++left) {
+                    const auto pair=bins[4*(t-1)+left]+bins[4*t+y];
+                    for(int right=0;right<4;++right)
+                        best=std::max(best,std::norm(pair+bins[4*(t+1)+right]));
+                }
+                if(!std::isfinite(best))return false;
+                amplitudes[4*t+y]=std::sqrt(best);
+                peak=std::max(peak,amplitudes[4*t+y]);
+            }
+            for(int y=0;y<4;++y)amplitudes[y]=amplitudes[4*(FT4_NN-1)+y]=0;
         }
         if(!(peak>0))return false;
         // The receiver normalizes the soft metrics by their observed
@@ -360,7 +386,8 @@ public:
         }
         const int iterations=intensive?50:25;
         return demodulate(fixed,decoded,iterations)||
-            ((intensive||moving.power>fixed.power)&&demodulate(moving,decoded,iterations));
+            ((intensive||moving.power>fixed.power)&&demodulate(moving,decoded,iterations))||
+            (intensive&&ft4&&slope==0&&demodulate<true>(fixed,decoded,iterations));
     }
 };
 

@@ -134,18 +134,27 @@ permission to transmit. See the [search-window evidence](../_ref/satellite/Astra
 Leave **Offset (Hz)** blank on Satellite to follow the automatic search
 window. For FT4 and FT8 this moves the RS-44 dial to 435.610300 MHz
 (−1700 Hz) and JO-97 to 145.855800 MHz (−1200 Hz), before Doppler.
-Other modes and satellites use zero. On RS-44, 79 of 82 first tones in
+RS-44 beacon tracking starts 2600 Hz below the catalog beacon. Other
+modes and satellites use zero. On RS-44, 79 of 82 first tones in
 [one tracked pass](../_ref/satellite/Astra-6.3/rs44-legacy-field.md)
 would have been below the nominal dial. The JO-97 choice places the
 [earlier low tone](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
 near 760 Hz and higher examples around 2.1–2.5 kHz. These are search
 windows. They can miss activity elsewhere in the passband.
 
-Enter **0** and click **Apply** for the nominal dial. A signed number
+On RS-44 the blank FT setting also uses **145.992100 MHz LSB-D** on
+transmit, 900 Hz below the nominal TX dial. This places the returned tone
+near the selected audio cursor on the [tested station](../_ref/satellite/Astra-6.3/rs44-morning-pass.md#operating-adjustment-in-legacy).
+For example, 790 Hz audio targets 145.991310 MHz at the relay. Check the
+displayed split. Receiver and relay offsets can differ between stations
+and passes. The adjustment applies only to Legacy Satellite.
+
+Enter **0** and click **Apply** for the nominal dials. A signed number
 overrides the automatic offset even if the target changes. For example,
 −2000 places the first 1500 Hz tone near 435.611500 MHz on RS-44 before
 Doppler. Clearing the box and applying restores automatic selection.
-The matching uplink moves in the opposite direction on an inverting relay.
+With a numeric offset the matching uplink moves in the opposite direction
+on an inverting relay, without the automatic RS-44 translation correction.
 
 QO-100 requires simultaneous monitoring of one's own downlink and a
 signal below beacon level. A single half-duplex radio cannot provide this.

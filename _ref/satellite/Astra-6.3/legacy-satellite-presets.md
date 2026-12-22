@@ -93,7 +93,13 @@ evidence for an initial search position on this relay. It leaves the
 nominal dials above intact. The [separate transmit check](rs44-legacy-field.md#the-terrestrial-drive-check)
 also distinguishes an RF setting from an observed forward-power indication.
 
-**Which number to enter.** At revision `2894c3cf` the [Legacy panel](../../../src/gui/legacy/satellite_panel.cpp)
+**Current RS-44 exception.** The [22 December morning test](rs44-morning-pass.md#operating-adjustment-in-legacy)
+supersedes the RS-44 automatic transmit dial below. With a blank offset,
+the receive search stays at 435.610300 MHz and the initial transmit dial
+is now 145.992100 MHz LSB-D. Enter −1700 explicitly to reproduce the
+older nominal inversion.
+
+**Earlier defaults.** At revision `2894c3cf` the [Legacy panel](../../../src/gui/legacy/satellite_panel.cpp)
 uses the following initial FT4 and FT8 dial pairs when **Offset (Hz)**
 is blank. These are before Doppler and before adding or subtracting the
 first audio tone. An explicit `0` restores the nominal pair in the

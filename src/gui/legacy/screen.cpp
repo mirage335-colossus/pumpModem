@@ -66,7 +66,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Blank selects the FT search window (RS-44 −1700 Hz, JO-97 −1200 Hz, otherwise 0). Enter 0 for the nominal dial. Apply to tune. Doppler is separate.");
+        "Blank selects RS-44 FT RX −1700 Hz and TX −900 Hz, RS-44 beacon −2600 Hz, or JO-97 FT RX −1200 Hz. A number restores catalog pairing. Enter 0 for nominal dials. Doppler is separate.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",

@@ -1,6 +1,13 @@
 # Cedar Park satellite field lessons
 
-**20–21 December 2026 in Texas · 21–22 December UTC**
+**Update, 22 December 2026 in Texas.** [Two FT4 exchanges](rs44-morning-pass.md)
+reached RR73. A [third station's recording](rs44-remote-check.md) confirms
+AB3PI's uplink. Compare the receive dial and the actual returned tone
+before treating silence as a power problem. The earlier negative results
+below apply to their own trials. The new result does not verify FT8 or
+Matrix reception of this station.
+
+**Earlier campaigns, 20–21 December 2026 in Texas · 21–22 December UTC**
 
 The station used one IC-7100, vertical antennas for 10 m, 2 m and
 70 cm, and no external amplifier. The studies below record individual
@@ -104,6 +111,9 @@ traffic, range, relay and coverage.
   those tones would have been below zero audio frequency under ideal
   correction. Changing the search window can lose other callers. On
   inverting relays use the opposite uplink trim and LSB-D transmit.
+  [RS-44 return measurements](rs44-morning-pass.md#operating-adjustment-in-legacy)
+  additionally support adjusting the inversion sum when the offset box
+  is blank. The numeric overrides retain the earlier catalog pairing.
   Keep the search trim separate from Doppler, oscillator error and orbit
   corrections. Audio processing cannot recover a signal outside the filter.
 * **Keep both searches.** [RS-44 raw and tracked comparisons](rs44-legacy-field.md#tracked-reception-and-raw-replay)

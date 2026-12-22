@@ -75,12 +75,17 @@ std::string notes(const Mode& m) {
     if(m.norad==25544)return "ISS · 145.990 MHz uplink, 67 Hz. Check ARISS mode and crew operations before calling.";
     return std::string(m.advisory);
 }
-// A blank offset follows the search window when Auto changes targets.
-double search_offset(const Mode& m,std::string_view op,std::optional<double> manual) {
-    if(manual)return *manual;
-    if(op!="ft4"&&op!="ft8")return 0;
-    // Ground recordings place many first tones below the historical dials.
-    return m.norad==44909?-1700:m.norad==43803?-1200:0;
+// Search placement and the sum of the two RF frequencies on an inverting
+// relay are independent. See rs44-morning-pass.md for the common-station
+// comparison and beacon. These are local starting estimates, never TLE data.
+struct DialOffsets {double rx=0, sum=0;};
+DialOffsets dial_offsets(const Mode& m,std::string_view op,std::optional<double> manual) {
+    if(manual)return {*manual};
+    if(m.norad==44909&&op=="beacon")return {-2600};
+    if(op!="ft4"&&op!="ft8")return {};
+    if(m.norad==44909)return {-1700,-2600};
+    if(m.norad==43803)return {-1200};
+    return {};
 }
 double power_request(const Mode& m,std::string_view value) {
     if(value=="auto")return m.fm_only?1.:satellite_power_limit_threshold_watts+1.;
@@ -91,7 +96,8 @@ RigPlan park() {return {440000000,0,false,true,{},RigProfile::quiet,2541};}
 }
 
 std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_view op,
-        const legacy::Config& config,double offset,double limit) {
+        const legacy::Config& config,std::optional<double> manual,double limit) {
+    const auto [offset,sum_offset]=dial_offsets(m,op,manual);
     if(!compatible(m,op)||!std::isfinite(p.range_rate_km_s)||std::abs(p.range_rate_km_s)>15||
        !std::isfinite(offset))return {};
     const double q=1-p.range_rate_km_s/299792.458;
@@ -116,7 +122,9 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const double delta=down-m.downlink_hz;
     if(!std::isfinite(delta)||std::abs(delta)>m.bandwidth_hz/2)return {};
     if(preset&&preset->receive_only)return RigPlan{down*q-audio,0,false,true};
-    const double up=m.uplink_hz+(m.inverting?-delta:delta);
+    const double up_delta=m.inverting?sum_offset-delta:delta;
+    if(std::abs(up_delta)>m.bandwidth_hz/2)return {};
+    const double up=m.uplink_hz+up_delta;
     RigPlan result{down*q-audio,up/q+(m.inverting?audio:-audio),m.inverting,false,{},
                    mic?RigProfile::ssb_voice:RigProfile::data};
     const double watts=uplink_watts(m,p,limit,0,result.tx_dial_hz);
@@ -327,7 +335,7 @@ bool SatellitePanel::scan_available(const legacy::Frequency& entry,double utc) {
     if(!p||p->elevation_deg<std::stod(f(F::legacy_sat_minimum).selected)||
        (m.norad==7530&&sunlight_fraction(*p,utc)==0))return false;
     const auto op=*entry.profile==Profile::ft4?"ft4":"ft8";
-    return radio_plan(m,*p,op,{*entry.profile,double(entry.audio_hz)},search_offset(m,op,{}),1).has_value();
+    return radio_plan(m,*p,op,{*entry.profile,double(entry.audio_hz)},std::nullopt,1).has_value();
 }
 bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(!visible_||!scan_ready())return false;
@@ -471,7 +479,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const bool automatic=wanted=="auto";
         if(p)positions.push_back({i,*p,compatible(m,op)});
         const bool dark=p&&m.norad==7530&&sunlight_fraction(*p,utc)==0;
-        const auto candidate=p?radio_plan(m,*p,op,config,search_offset(m,op,offset_),power_request(m,power)):std::nullopt;
+        const auto candidate=p?radio_plan(m,*p,op,config,offset_,power_request(m,power)):std::nullopt;
         const std::string reason=!p?"No TLE":!compatible(m,op)?(m.fm_only?"FM":m.beacon_only?"Beacon":"Other"):
             !candidate?"No split":dark?"Eclipse":p->elevation_deg<minimum?"Low":"";
         if(reason.empty()&&(automatic||wanted==id)&&(!sending||target_==i)) {
@@ -545,11 +553,16 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             }
         } else status+=scan_?" · scan RX only":op=="beacon"?" · beacon RX only":" · RX only (mode or power floor)";
         if(op=="ft4"||op=="ft8") {
-            const auto trim=fixed(search_offset(m,op,offset_));
-            if(!offset_)status+=" · Auto "+trim+" Hz";
+            const auto shifts=dial_offsets(m,op,offset_);
+            auto trim=fixed(shifts.rx)+" Hz";
+            if(shifts.sum&&!plan.receive_only)trim+=" RX · "+fixed(shifts.sum-shifts.rx)+" Hz TX";
+            if(!offset_)status+=" · Auto "+trim;
             if(const auto* preset=ft_preset(m,config.mode);preset&&preset->receive_only)
                 detail=std::string(preset->note)+" "+detail;
-            detail="FT offset "+trim+" Hz. Enter 0 for nominal dial. "+detail;
+            detail="FT offset "+trim+". Enter 0 for nominal dials. "+detail;
+        } else if(op=="beacon"&&!offset_) {
+            const auto shift=dial_offsets(m,op,{}).rx;
+            if(shift)status+=" · Auto "+fixed(shift)+" Hz";
         }
         detail+="\nTLE "+fixed(age,1)+" d · "+fixed(position.range_km)+" km";
     } else {

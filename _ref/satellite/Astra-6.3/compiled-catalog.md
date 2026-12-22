@@ -46,9 +46,53 @@ The centers and widths describe the spacecraft-frame passband envelope. For an u
 
 ## Offline element snapshot
 
-The [current compiled fallback](../../../src/satellite/elements.cpp) uses seven relay orbits and three direct listening targets from the [AMSAT bare elements](https://www.amsat.org/tle/current/nasabare.txt) retrieved on 21 December 2026 at 03:05:53 UTC (server Last-Modified 00:18:03 UTC). All have epochs on 20 December, day 354. SHA-256 of the entire downloaded source was `d57645b4e21bd5c5a9cc135b8c4a8a542be27e977a9f7bd49045ad96eca53e1f`. The [CelesTrak amateur group](https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle) at 03:06:08 UTC (SHA-256 `c7a4a85cbfeb409b2eeca841fbb83f0a8ca36d46206338433d8287b88a67afcf`) gave matching epochs. There were minor differences in reported digits, including JO-97 eccentricity 0.0004219 versus AMSAT 0.0004220. Retain each complete AMSAT pair with original checksum. These feeds are related orbital products and agreement cannot serve as independent truth. The comparison was performed during development. The running program uses compiled data and local operator files only.
+### 22 December 2026
 
-The [previous day-353 relay snapshot](../../../tests/satellite_fixture_elements.cpp) remains confined to fixed-date regression cases so a routine refresh cannot silently change their geometry. The three new receive-only fixtures use day-354 pairs. The production catalog test separately exercises the current fallback. [JO-97 field evidence](jo97-live-reception.md) uses the refreshed set.
+The [compiled fallback](../../../src/satellite/elements.cpp) contains ten
+distinct orbits covering seven relay spacecraft and three listening targets.
+Both AO-7 modes use one orbit. All ten pairs in the
+[AMSAT bare elements](https://www.amsat.org/tle/current/nasabare.txt)
+retrieved at 13:49:36 UTC were newer than the 20 December epochs. The
+server reported a last modification at 12:18:03 UTC. SHA-256 of the
+decompressed source was
+`4507382a2f15add665e63de8eb3e3486738e0e8355ad0ff1ffe5499dc90bc7f1`.
+
+| Spacecraft | NORAD ID | Epoch in UTC, rounded to the nearest second |
+| --- | ---: | --- |
+| RS-44 | 44909 | 22 Dec 00:40:37 |
+| JO-97 | 43803 | 21 Dec 21:55:44 |
+| QO-100 | 43700 | 22 Dec 06:58:27 |
+| AO-7 | 7530 | 22 Dec 07:04:26 |
+| AO-73 | 39444 | 21 Dec 09:08:15 |
+| FO-29 | 24278 | 22 Dec 06:00:12 |
+| TO-108 | 44881 | 22 Dec 05:39:27 |
+| LASARsat | 62391 | 22 Dec 02:54:19 |
+| SO-50 | 27607 | 22 Dec 04:50:19 |
+| ISS | 25544 | 22 Dec 05:18:11 |
+
+The [CelesTrak amateur group](https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle)
+retrieved at 13:49:56 UTC (SHA-256
+`1d2c1519cb97cfcd30fcbda77348c09db2c017250dda680e76c906d60f313299`)
+matched all ten epochs and international designators. Each source passed the
+69-column, catalog identity and checksum checks for all 20 lines. FO-29,
+TO-108 and LASARsat had eccentricities 0.0000001 higher in the AMSAT
+rendering. Zero exponent signs also differed. The compiled snapshot keeps
+each AMSAT pair intact. These related data products cannot independently
+validate a pass, payload activity or actual frequency error.
+
+The comparison used external tools during development. Data Pump reads
+compiled and local records only. For future manual refreshes, the
+[AMSAT publication guide](https://orbdata.amsat.org/) now marks the bare
+file as deprecated and offers a
+[bulletin with header](https://orbdata.amsat.org/tle/current/daily-bulletin.txt).
+Extract the relevant complete pairs by catalog number and check their
+individual epochs before replacing any records.
+
+### 21 December 2026
+
+The previous compiled fallback used seven relay orbits and three direct listening targets from the [AMSAT bare elements](https://www.amsat.org/tle/current/nasabare.txt) retrieved on 21 December 2026 at 03:05:53 UTC (server Last-Modified 00:18:03 UTC). All have epochs on 20 December, day 354. SHA-256 of the entire downloaded source was `d57645b4e21bd5c5a9cc135b8c4a8a542be27e977a9f7bd49045ad96eca53e1f`. The [CelesTrak amateur group](https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle) at 03:06:08 UTC (SHA-256 `c7a4a85cbfeb409b2eeca841fbb83f0a8ca36d46206338433d8287b88a67afcf`) gave matching epochs. There were minor differences in reported digits, including JO-97 eccentricity 0.0004219 versus AMSAT 0.0004220. Retain each complete AMSAT pair with original checksum. These feeds are related orbital products and agreement cannot serve as independent truth. The comparison was performed during development. The running program uses compiled data and local operator files only.
+
+The [previous day-353 relay snapshot](../../../tests/satellite_fixture_elements.cpp) remains confined to fixed-date regression cases so a routine refresh cannot silently change their geometry. The three new receive-only fixtures use day-354 pairs. The production catalog test separately exercises the current fallback. [JO-97 field evidence](jo97-live-reception.md) used this day-354 set.
 
 ### Earlier snapshot
 

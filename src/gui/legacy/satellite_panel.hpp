@@ -10,9 +10,11 @@
 namespace datapump::gui::legacy_ui {
 
 // Produce physical IC-7100 dials, including the selected audio frequency.
+// A blank offset chooses the measured search window and any separate
+// translation correction. A numeric offset preserves manual dial pairing.
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
-    std::string_view operation, const legacy::Config&, double offset_hz, double limit_watts);
+    std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts);
 
 class SatellitePanel {
 public:

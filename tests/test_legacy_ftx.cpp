@@ -129,6 +129,39 @@ void historical_near_far(Mode mode,double separation,double weak_gain,double noi
     check(standard.additional.empty()&&historical.additional.contains("CQ W9XYZ EN37")&&
         !historical.additional.contains("CQ K1ABC FN42"),"Ordinary and second-pass FT decodes were not distinguished");
 }
+void weak_ft4_group() {
+    // Independent of the recorded four-caller RS-44 replay. Five off-grid
+    // simultaneous frames in repeatable noise, with no prior call hints.
+    std::vector<float> pcm(8*sample_rate);
+    std::mt19937 rng(419);
+    for(auto& v:pcm) {
+        int sum=0;
+        for(int j=0;j<12;++j)sum+=static_cast<int>(rng()>>16);
+        v=.1f*(sum-393210)/65536.f;
+    }
+    constexpr double tones[]={452.6,973.5,1417.4,1754.2,2331.5};
+    constexpr const char* messages[]={"CQ K1ABC FN42","CQ W9XYZ EN37","CQ N1ABC FN42",
+                                      "CQ VK2ABC QF56","CQ W8ABC EN90"};
+    constexpr int start=3621;
+    for(std::size_t i=0;i<std::size(tones);++i) {
+        const auto wave=ftx_baseband(Mode::ft4,messages[i]);
+        for(std::size_t n=0;n<wave.size();++n) {
+            const auto phase=float(2*std::numbers::pi*tones[i]*n/sample_rate);
+            pcm[start+n]+=float(.013+.002*i)*std::imag(wave[n]*std::polar(1.f,phase));
+        }
+    }
+    std::set<std::string> heard;
+    FtxBrowser browser(true,[&](Config c,std::string_view text,std::int64_t at,bool grid) {
+        const auto it=std::find(std::begin(messages),std::end(messages),text);
+        check(c.mode==Mode::ft4&&grid&&it!=std::end(messages)&&heard.emplace(text).second,
+              "Unexpected or duplicate weak FT4 result");
+        check(std::abs(c.carrier_hz-tones[it-std::begin(messages)])<5&&std::abs(at-start)<96,
+              "Weak FT4 tone or timing lost");
+    },true,false);
+    browser.push(pcm);
+    check(heard.contains(messages[2])&&heard.contains(messages[3])&&heard.contains(messages[4]),
+          "Intensive FT4 missed the weaker simultaneous callers");
+}
 void historical_affine(Mode mode,double slope) {
     // One off-grid frame on a sloping carrier. Integrate frequency directly
     // in the fixture, independently of the decoder's quantized drift bank.
@@ -266,6 +299,7 @@ int main(int argc,char** argv) {
         packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);
+        weak_ft4_group();
         for(double slope:{26.3,-31.4})historical_affine(Mode::ft4,slope);
         for(double slope:{-5.97,4.83})historical_affine(Mode::ft8,slope);
         std::cout<<"Native FT8/FT4 standard captures, broad search, quiet/noise, historical subtraction and moving carriers passed\n";
