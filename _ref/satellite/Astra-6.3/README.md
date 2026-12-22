@@ -9,6 +9,11 @@ correctly synchronized call can land in the other station's transmit
 period and [what to record](field-lessons.md#what-to-record) for the
 measurements still missing.
 
+**[Map of AB3PI’s FT4 reception through RS-44](../../../_demonstration/ft4-satellite-reception/README.md).**
+Lines from Cedar Park, Texas, connect seven receiving sites across
+both morning passes on 22 December. View the [SVG](../../../_demonstration/ft4-satellite-reception/ft4-reception-map.svg)
+or [PNG](../../../_demonstration/ft4-satellite-reception/ft4-reception-map.png).
+
 **Five FT4 reporting stations on the later RS-44 pass, 22 December.** The
 [second morning pass](second-pass.md) includes two exchanges at a
 4 W radio setting, independent recordings of the replies, two public

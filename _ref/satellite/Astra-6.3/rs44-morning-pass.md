@@ -13,6 +13,9 @@ See [how these observations changed the software](contact-planning.md)
 for the Matrix and Legacy receive paths, the two-window beacon test
 and the interpretation of the remote level.
 
+The [FT4 reception map](../../../_demonstration/ft4-satellite-reception/README.md) shows both reporting
+stations and the independent Highland receiver alongside the later pass.
+
 ## Evidence for both directions
 
 | UTC slot | What the receiver decoded | Evidence |

@@ -9,6 +9,9 @@ low-power operation is the last two exchanges. Both progressed from a
 4 W radio setting to a report and a closing acknowledgment. The
 setting is a control value. There was no inline RF wattmeter.
 
+The [FT4 reception map](../../../_demonstration/ft4-satellite-reception/README.md) shows the receiving
+sites for both morning passes and distinguishes the spot-only receiver.
+
 ## What the other stations sent
 
 | Station and locator heard | Relevant AB3PI transmission, UTC | Radio target | Their report first copied at Cedar Park | Closing exchange |
