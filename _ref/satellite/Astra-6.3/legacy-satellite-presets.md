@@ -93,6 +93,26 @@ evidence for an initial search position on this relay. It leaves the
 nominal dials above intact. The [separate transmit check](rs44-legacy-field.md#the-terrestrial-drive-check)
 also distinguishes an RF setting from an observed forward-power indication.
 
+**Which number to enter.** At revision `2894c3cf` the [Legacy panel](../../../src/gui/legacy/satellite_panel.cpp)
+uses the following initial FT4 and FT8 dial pairs when **Offset (Hz)**
+is blank. These are before Doppler and before adding or subtracting the
+first audio tone. An explicit `0` restores the nominal pair in the
+first table. A manual trim stays in effect when changing targets.
+
+| Relay | Blank trim | USB-D receive MHz | LSB-D transmit MHz |
+|---|---:|---:|---:|
+| RS-44 | −1700 Hz | 435.610300 | 145.994700 |
+| JO-97 | −1200 Hz | 145.855800 | 435.119200 |
+| AO-73 | 0 Hz | 145.952000 | 435.148000 |
+| TO-108 | 0 Hz | 145.917000 | 435.288000 |
+
+Do not enter the adjustment twice. Matrix [Listen only](../../../docs/matrix-satellite.md#select-a-relay)
+quotes **window centers** and can choose a different window. In the
+[later JO-97 attempt](jo97-to108-field.md), the blank-offset value,
+zero and −1850 Hz all lacked a confirmed decode. That pass cannot rank
+the three choices. Search position, opposite [reply slot](rs44-auto-field.md#choosing-a-reply-slot)
+and the remote receiver's filter are independent considerations.
+
 ## Microwave and FM references
 
 [DD1US, revision 6, p. 4](https://www.dd1us.de/Downloads/Fullduplex%20operation%20in%20FT8%20and%20FT4%20via%20QO-100%20rev6.pdf#page=4)

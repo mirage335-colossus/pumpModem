@@ -1,5 +1,14 @@
 # Satellite tab evidence and limits
 
+**Reading the dated results.** The [Cedar Park lessons](field-lessons.md)
+reconcile the 21–22 December UTC radio observations with the current
+Legacy and Matrix paths. The original implementation description below
+is a 20 December snapshot. For direct USB data modes and PTT see
+[the later update](#field-recordings-in-the-application). For the two
+radio legs, simultaneous users and Auto drive see the [relay model](relay-envelope.md)
+and [power calculation](automatic-demand.md). The attended FT4 attempts
+did not exercise scheduled Matrix delivery.
+
 Review date 20 December 2026. This note applies the existing satellite studies to the offline Matrix interface. It describes conditional calculations and evidence, with no live radio or on-air qualification. See [signal model](signal-model.md), [station control](station-control.md), [IC-7100](ic-7100.md), [Matrix receiver](matrix-receiver.md), [passive measurements](passive-measurements.md) and [link and coexistence](link-and-coexistence.md) for the underlying derivations and sources.
 
 ## What the interface can establish
@@ -46,6 +55,9 @@ A 5.12 s ideal constant-power word accumulates 7.09 dB more energy than one seco
 
 
 ## What the current build implements
+
+This section describes the **20 December build**. Its ordinary USB,
+PTT, drive and simplified link descriptions are historical.
 
 The [orbit wrapper](../../../src/satellite/orbit.cpp) uses Vallado SGP4 with WGS-72 gravity and improved mode. It uses WGS-84 station coordinates, approximates UT1 with UTC and omits polar motion. It accepts validated two-line elements from text and Gpredict satellite files. Gpredict is a reference for file compatibility and comparison. The application does not invoke it, use a radio daemon, fetch map tiles, synchronize time or retrieve ephemerides. The [compiled snapshot](compiled-catalog.md) preserves the source epochs. Different propagation conventions, converter offsets and timing uncertainty remain material. The [orbit tests](../../../tests/test_satellite_orbit.cpp) compare fixed LEO and deep-space cases, independently of the GUI.
 

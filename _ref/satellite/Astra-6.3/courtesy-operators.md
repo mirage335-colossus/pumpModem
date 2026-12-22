@@ -1,5 +1,10 @@
 # Average power courtesy and operator guidance
 
+**22 December 2026 UTC update.** The [revised envelope](#revised-envelope-and-drive)
+and [mean demand study](automatic-demand.md) supersede the original
+ripple and fixed-drive interpretation below. The operating evidence
+and distinction between ground power and spacecraft loading still apply.
+
 Research reviewed 20 December 2026. This note covers the seven spacecraft and eight modes in the [compiled catalog](compiled-catalog.md). It separates a transmitter setting from each spacecraft's operating guidance. The application remains offline and the operator remains responsible for frequency, emissions, equipment and permissions.
 
 ## A voice comparison
@@ -58,6 +63,31 @@ The implementation expands the input band by a nominal 1,600 Hz emission half-wi
 Live Auto checks the next half second on successive GUI updates, normally at 0.2 s intervals. A missing relevant orbit or an unusable propagation result gives a possible match. Elements older than seven days or dated over a day ahead retain their calculated horizon, with a possible match flagged as uncertain. A manually tuned radio without a tracked uplink leaves the frequency unknown, so every flagged spacecraft in view counts. A manual tracked dial is assumed to follow the displayed plan. Disabled targets, illustrative eclipse states and scheduled outages are never grounds for assuming a receiver is safe to ignore. No network service, telemetry query or transmit probe participates.
 
 ## Envelope, energy and checks
+
+### Revised envelope and drive
+
+At revision `2894c3cf`, the [power fraction and peak bound](../../../include/datapump/matrix/session.hpp)
+and [waveform generator](../../../src/matrix/power_envelope.hpp) agree
+on a **±2% relative power variation** for a settled reduced word.
+In the original equation below, replace the coefficient 4 by
+\(0.02\times25\sqrt{5}\). The sign still mirrors the envelope.
+At 20% the settled instantaneous scaling in power is 19.6–20.4% of
+the unshaped tone at the same RF setting. The 100% path bypasses shaping.
+For the [8,192-point constant-tone check](../../../tests/test_matrix_frequency.cpp)
+the coherent fraction now lies between 0.99995 and 0.99996. This is
+roughly 0.0002 dB of additional loss beyond the intended power reduction.
+The test covers the ideal envelope. It does not measure receiver sensitivity
+or the RF envelope after filtering and amplification.
+
+With direct Auto power, the [planner](../../../src/gui/matrix/satellite_transfer.cpp)
+can compensate for a sustained reduction by increasing the nominal RF
+command, subject to limits and available steps. It must account for any
+return to full drive at a held setting. The resulting mean demand and
+electrical load cannot be inferred from the courtesy menu alone. The
+[Legacy field trials](jo97-to108-field.md) exercised ordinary FT4 audio.
+They provide no on-air test of this Matrix feature.
+
+### Original 20 December calculation
 
 For a scheduled word with normalized sample time \(0\le u<1\), the [transmitter](../../../src/matrix/power_envelope.hpp) uses the following voltage multiplier at a reduced power fraction \(p\).
 

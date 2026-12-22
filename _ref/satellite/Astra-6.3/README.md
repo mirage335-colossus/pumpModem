@@ -2,6 +2,19 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Start with the [Cedar Park field lessons](field-lessons.md)** for
+the combined IC-7100, FT4, tracking, power and simulation findings.
+See [reply timing](rs44-auto-field.md#choosing-a-reply-slot) for how a
+correctly synchronized call can land in the other station's transmit
+period and [what to record](field-lessons.md#what-to-record) for the
+measurements still missing.
+
+**JO-97 and TO-108, 22 December UTC.** The [Cedar Park field study](jo97-to108-field.md)
+records [29 attended FT4 calls](measurements/jo97-to108-20261222/calls.csv).
+WSJT-X decoded all four regenerated tone placements offline. Local radio
+readings increased with requested power. No on-air reply or public
+reception report was confirmed.
+
 **Automatic uplink power, 22 December UTC.** The [mean demand calculation](automatic-demand.md)
 supersedes the earlier LEO drive targets and common 10 W EIRP ceiling.
 It compares the seven LEO modes at the radio's actual control steps and

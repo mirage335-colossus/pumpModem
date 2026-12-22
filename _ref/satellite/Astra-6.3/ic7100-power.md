@@ -4,7 +4,7 @@
 revises the LEO targets and floors. The [later RS-44 test](rs44-auto-field.md)
 gives raw output indications during FT4 audio at several settings.
 
-The [transponder calculation](transponder-budget.md#how-automatic-drive-is-chosen) derives the proposed RF setting before the radio rounds to a supported step.
+The [earlier transponder calculation](transponder-budget.md#how-automatic-drive-is-chosen) records the previous RF targets. For the current distinction between choosing an Auto floor and rounding an RF ceiling, see [the minimum setting](#station-output-at-the-minimum-setting).
 
 21 December 2026 UTC. The user has metered an IC-7100 operating successfully at its one-percent RF POWER setting. That observation motivates the low-percentage path below. It does not calibrate a different radio, band, load or modulation. This extends [the IC-7100 integration study](ic-7100.md) and the [two-leg thermal budget](thermal-model.md).
 
@@ -56,10 +56,26 @@ the radio stays at 1%, the planner uses the declared 100 mW and the
 panel flags the overrun. The difference is advisory. A 1% command
 cannot promise 70 mW. Check actual output and the downlink level.
 
-**Auto** (formerly the default 40 W setting) supplies no evidence of
-extra attenuation at 1%. With Auto or a limit at or above the nominal
-first step, the automatic policy still excludes a path requiring less
-than that step.
+**Before the 22 December change**, Auto and numeric limits at or above
+the nominal first step both excluded a path requiring less than that
+step. Auto still supplies no evidence of extra attenuation at 1%.
+
+**Current linear LEO behavior.** The [planner](../../../include/datapump/satellite/uplink.hpp)
+applies an Auto floor before clipping to the available limits. Positive
+net antenna gain reduces the floor. If it reaches at least one exciter
+step, the floor rounds **up** to a whole step. This can command more than
+the ideal 20% demand calculation. A floor smaller than one step is
+inactive. Ordinary drive and upper limits round **down**. A numeric
+limit through 4 W disables the Auto floor. For a limit at or above one
+step, a modeled request below that step can therefore leave only RX.
+The explicit below-step declaration described above is a separate case.
+
+The [planning regression](../../../tests/test_satellite_planning.cpp)
+uses an artificial 100 km range to make the boundary visible. For
+RS-44 at 0 dBi the calculation gives **2 W with Auto**, **no eligible
+drive with a 1 W ceiling**, and **1% with a declared 100 mW**. With
+10 dBi net gain even Auto has no eligible drive in this example.
+These numbers test policy at a constructed range outside a real RS-44 pass.
 The radio layer rejects nonfinite, nonpositive and above-scale
 requests. Failing to decode a signal never authorizes increased drive.
 
@@ -87,8 +103,8 @@ another group and requires a matching calibration.
 
 For each sampled geometry the [uplink model](../../../include/datapump/satellite/uplink.hpp)
 computes the spacecraft illumination target at RF, accounts for net
-transmit chain gain and takes the lowest of that drive, the exciter's
-full scale and any operator limit. For ordinary selections it rounds
+transmit chain gain and the applicable envelope and Auto floor, then
+applies exciter and station limits. For ordinary selections it rounds
 down once on the **exciter** scale. A 1.25 W
 limit at a 170.1 MHz IF permits at most 2% (nominal 1 W). At closer
 range or higher gain the result can be lower. The pass planner keeps

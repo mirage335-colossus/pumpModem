@@ -125,3 +125,82 @@ more of the preceding RX interval without guaranteeing an on-time decode.
 An independently time-stamped recording of the return at a known station
 and calibrated ground output would separate RF drive, timing and path
 uncertainty better than additional local meter readings.
+
+## Choosing a reply slot
+
+**A CQ can be intelligible and a correctly timed reply can still miss
+the caller.** Stations usually alternate between even and odd sequences.
+For FT4, even slots begin at seconds 00, 15, 30 and 45 of a UTC minute.
+Odd slots begin at 07.5, 22.5, 37.5 and 52.5. For FT8 use 00 and 30
+versus 15 and 45. See the [WSJT-X guide, Tx even/1st](https://wsjt.sourceforge.io/wsjtx-main_en.html)
+and the [protocol paper, pp. 5–6](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf#page=5).
+When both radios are simplex, a call on the other station's transmit
+parity risks finding it transmitting too.
+
+### What the two RS-44 passes suggest
+
+For the [first pass](measurements/rs44-20261222/ft4.csv), assign each
+decoded FT4 midpoint to the enclosing 7.5 s UTC slot. A nominal midpoint
+is 0.452 + 5.04/2 = 2.972 s into the slot. Filter on CQ and the **sender**
+field. A call appearing as the addressee of another message is different
+evidence.
+
+* The first 11 N2YZH CQs were in even slots, through midpoint 01:23:17.965.
+  The next 12 were in odd slots from 01:26:25.464 onward. Their tracked
+  audio frequencies also moved from roughly 920 Hz to 1,360–1,401 Hz.
+  The gap leaves the time and cause of the change unknown. Recheck
+  parity and frequency from recent bursts even within the same pass.
+* All 11 NF3R CQs had even parity. The [four addressed attempts](rs44-legacy-field.md#attended-uplink-attempts)
+  to N2YZH at 01:30:00 and 01:30:45 and to NF3R at 01:31:22.5 and
+  01:33:07.5 were opposite the respective **latest observed** CQ parity.
+  That does not establish that either station was still listening.
+
+For the [return pass](measurements/rs44-20261222/return-ft4.csv) only
+display times survive. As a hypothesis, associate each recent CQ with
+the slot that started roughly five to seven seconds before display.
+
+| CQ sender | Display times UTC | Plausible CQ slot starts | Our intended reply slots | Comparison |
+|---|---|---|---|---|
+| NF3R | 03:18:58.522, 03:19:28.512 | 03:18:52.5, 03:19:22.5 | 03:19:15, 03:19:45 | Opposite |
+| AB9BH | 03:19:36.295, 03:20:05.365 | 03:19:30, 03:20:00 | 03:20:15 | Same |
+
+The AB9BH attempt could have coincided with another CQ. The second
+display time is even 127 ms **earlier** than the nominal end of the
+proposed burst. Display time cannot serve as an RF clock. Decoder latency,
+historical search and a change in the remote station's behavior can all
+invalidate this inference. There was no simultaneous recording. The
+result warrants checking parity and does not explain all failed replies.
+
+### The direct-radio timing budget
+
+At revision `2894c3cf`, [Legacy](../../../src/gui/legacy/controller.cpp)
+reserves the earliest feasible slot for a direct IC-7100 request. It
+does **not** take the other station's slot into account.
+[FtSlot](../../../include/datapump/legacy/session.hpp) requires 2.250 s
+before the first audio sample, including 0.150 s to release capture.
+For period T, ramp offset A and waveform length L, the latest selection
+of the immediately following slot is at T + A − 2.250 seconds after
+the current slot boundary. The nominal incoming waveform ends at A + L.
+
+| Mode | T | A | L | Incoming end | Latest selection | Time left after waveform |
+|---|---:|---:|---:|---:|---:|---:|
+| FT4 | 7.500 s | 0.452 s | 5.040 s | 5.492 s | 5.702 s | **210 ms** |
+| FT8 | 15.000 s | 0.500 s | 12.640 s | 13.140 s | 13.250 s | **110 ms** |
+
+These ideal differences exclude clock offset, propagation, audio buffers,
+decoding, display and operator reaction. The 50 ms
+[handoff and clock checks](../../../src/legacy/session.cpp) are cancellation
+guards. They supply no extra time to choose a slot and cannot establish
+absolute UTC accuracy. The table describes the revised path. Earlier
+diagnostic builds had different handoff behavior.
+
+For example, after a CQ starting at :00, a request at :06 ordinarily
+selects :15, on the caller's parity. A request at :16 instead targets
+:22.5, if the pass and checks still permit it. Prefer a later opposite
+slot to an unverified immediate reply. Leave room to hear the answer.
+For a future reply control, attach a sample-derived UTC slot and uncertainty
+to the selected decode, show the proposed opposite slot before commitment,
+and decline to infer it from stale or ambiguous text. If that slot is
+missed, retain the draft for a new operator decision. This is a design
+recommendation, with no automatic retry or future-pass queue in Legacy.
+See also the [measured simplex intervals](jo97-to108-field.md#time-available-to-hear-a-reply).
