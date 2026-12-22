@@ -15,7 +15,16 @@ namespace datapump::gui::legacy_ui {
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
-    double tx_gain_dbi=0);
+    double tx_gain_dbi=0,double jo97_tx_trim_hz=0);
+
+// One explicit FT slot. The nominal split is evaluated at zero radial
+// velocity. The returned integer TX dial and tone trajectory are a pair.
+struct FtUplink {
+    double dial_hz;
+    std::vector<double> tone_hz;
+};
+std::optional<FtUplink> ft_uplink(const satellite::Orbit&, satellite::Site,
+    satellite::Adjustment, const satellite::RigPlan& nominal, const legacy::Config&, double audio_utc);
 
 class SatellitePanel {
 public:
@@ -81,6 +90,7 @@ private:
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
     std::optional<double> offset_;
+    double jo97_tx_trim_hz_=0;
     struct ScanRestore {
         std::string operation,target,list,trim;
         std::optional<double> offset;

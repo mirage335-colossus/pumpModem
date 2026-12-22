@@ -66,12 +66,15 @@ constexpr bool carries_signed_text(Mode mode) {
 std::uint64_t transmit_samples(Config,std::string_view);
 double upper_edge_hz(const Config&);
 void validate(const Config&);
+// Optional absolute FT tone-zero frequencies at uniform times spanning the
+// complete waveform, including its exclusive end. Empty uses the fixed dial.
+void validate_ft_tones(Config,std::span<const double>);
 std::string_view mode_name(Mode);
 // Character callback fires only when that character's waveform has been emitted.
 using TextCallback=std::function<void(std::string_view)>;
 class Transmitter {
 public:
-    Transmitter(Config,std::string,TextCallback sent={});
+    Transmitter(Config,std::string,TextCallback sent={},std::span<const double> ft_tone_hz={});
     ~Transmitter();
     Transmitter(const Transmitter&)=delete;
     Transmitter& operator=(const Transmitter&)=delete;
@@ -116,7 +119,7 @@ public:
 };
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config,std::string,TextCallback);
 std::unique_ptr<WaveReceiver> morse_receiver(Config,TextCallback);
-std::unique_ptr<WaveTransmitter> ftx_transmitter(Config,std::string,TextCallback);
+std::unique_ptr<WaveTransmitter> ftx_transmitter(Config,std::string,TextCallback,std::span<const double> ft_tone_hz={});
 std::unique_ptr<WaveReceiver> ftx_receiver(Config,TextCallback);
 std::unique_ptr<WaveTransmitter> psk_transmitter(Config,std::string,TextCallback);
 std::unique_ptr<WaveReceiver> psk_receiver(Config,TextCallback);

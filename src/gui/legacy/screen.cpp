@@ -66,7 +66,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Blank selects RS-44 FT RX −1700 Hz and TX −900 Hz, RS-44 beacon −2600 Hz, or JO-97 FT RX −1200 Hz. A number restores catalog pairing. Enter 0 for nominal dials. Doppler is separate.");
+        "Blank selects RS-44 FT RX −1700 Hz and TX −900 Hz, RS-44 beacon −2600 Hz, or JO-97 FT RX −1200 Hz. Enter 0 for the catalog pair. JO-97 FT TX trim and Doppler apply separately.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
@@ -95,10 +95,12 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Station longitude in degrees east. Use negative values west of Greenwich.");
     setting(Kind::choice,F::legacy_sat_minimum,{996,78,184,28},"Min. elevation",
         "Track above this elevation. Trees and terrain can obstruct low passes.");
-    setting(Kind::text,F::legacy_sat_port,{644,132,352,28},"IC-7100 USB port",
+    setting(Kind::text,F::legacy_sat_port,{644,132,182,28},"IC-7100 USB port",
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
-    setting(Kind::choice,F::legacy_sat_gain,{996,132,184,28},"Net TX gain",
+    setting(Kind::choice,F::legacy_sat_gain,{826,132,146,28},"Net TX gain",
         "Linear satellites only. Enter antenna gain toward the satellite less feedline losses. Higher gain reduces the requested radio power for the same modeled demand.");
+    setting(Kind::text,F::legacy_sat_jo97_tx_trim,{972,132,208,28},"JO-97 FT TX trim (Hz)",
+        "JO-97 FT4/FT8 only. Enter a measured return error, positive if heard high. Raises the uplink by that amount and leaves RX alone. Blank or 0 uses the nominal inverted pair.");
     readout(F::legacy_sat_detail,{644,188,536,127},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
@@ -129,7 +131,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
-        (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain;
+        (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
+        field==Field::legacy_sat_jo97_tx_trim;
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||

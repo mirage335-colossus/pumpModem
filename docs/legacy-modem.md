@@ -174,6 +174,24 @@ slot after local playback completes. Generated text alone can appear
 before a failure. Neither verifies RF output or remote reception.
 See the [field replay and timing limits](../_ref/satellite/Astra-6.3/rs44-auto-field.md#reply-timing-in-legacy-satellite).
 
+**Satellite FT Doppler during playback.** Keep the waterfall cursor on
+the wanted first tone. For a reserved FT4 or FT8 burst, Legacy normally
+holds the transmit dial steady and varies the audio frequency smoothly
+as the spacecraft moves. The displayed TX dial can change at handoff.
+The receive dial also holds during simplex playback and resumes tracking
+on release. **Setup** shows the fixed dial, audio range and first-tone
+targets at the relay. If the sweep exceeds the usable audio band or
+a local prediction correction expires during the burst, Setup reports
+stepped radio tuning instead. Fast passes can be harder to decode then.
+
+For JO-97, leave **Setup → JO-97 FT TX trim (Hz)** at zero until an
+independent receiver measures your own return with downlink Doppler
+removed. If tone zero arrives 250 Hz high, enter **+250** and click
+**Apply**. This raises the uplink by 250 Hz, moving the inverted return
+down while keeping the receiver in place. A low return needs a negative
+adjustment. A missing spot or another caller's drift cannot establish this
+correction. See the [JO-97 comparison and limitations](../_ref/satellite/Astra-6.3/jo97-uplink.md).
+
 **RF power and audio drive.** The default **FT Auto** can request full
 radio power when you select FT4 or FT8 on RS-44, JO-97 or TO-108. It keeps
 the 1 W ceiling on AO-73 and for voice, Morse and other data. AO-7 and
@@ -215,7 +233,10 @@ for FM. Console preserves the operator's RF setting.
 
 For linear Auto, check **Setup** for the chosen gain and the estimated
 demand at the current range and held setting. Hardware limits can leave
-demand below target. Minimum steps or a changing range can put it above.
+demand below target. At full RF setting the display gives the remaining
+shortfall in dB against the modeled target. This does not measure the
+receiver's decoding margin. Minimum steps or a changing range can put
+demand above target.
 Speech and keyed Morse may average much less. Legacy uses its ordinary
 waveforms without Matrix courtesy shaping. These values describe the
 [nominal power model](../_ref/satellite/Astra-6.3/automatic-demand.md).

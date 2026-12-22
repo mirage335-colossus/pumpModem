@@ -101,7 +101,8 @@ enum class Field {
     legacy_sat_port, legacy_sat_offset, legacy_sat_power, legacy_sat_minimum, legacy_sat_status, legacy_sat_detail,
     legacy_sat_projection, legacy_sat_exaggeration, legacy_sat_rotation, legacy_scan_list, legacy_scan_status,
     legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_slot, legacy_ft_status,
-    satellite_rs44_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss, count
+    satellite_rs44_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
+    legacy_sat_jo97_tx_trim, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

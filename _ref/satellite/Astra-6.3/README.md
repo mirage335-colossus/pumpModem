@@ -20,6 +20,11 @@ or [PNG](../../../_demonstration/ft4-satellite-reception/ft4-reception-map.png).
 spots, the Morse beacon and a comparison with the two-leg link budget.
 It also documents a monitored JO-97 pass with no confirmed uplink.
 
+**[JO-97 uplink comparison](jo97-uplink.md).** Two FT4 slots reconstructed
+from the 22 December logs show where continuous correction helps, how
+to check the return frequency separately from the receive window, and
+why full UHF drive still leaves the later outcome uncertain.
+
 **One-way transmission.** [Receive margin and preflight power](one-way-link-margin.md)
 compares the power the station can supply with modeled carrier output
 and indoor requirements. It includes the two-radio frequency allowance,

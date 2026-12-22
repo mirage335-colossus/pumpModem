@@ -1089,6 +1089,10 @@ void Controller::poll() {
         auto settings=p.settings;
         p.background=!p.selected;
         const bool simplex=p.pending_tx&&p.simplex()&&!keep_rx;
+        if(simplex) {
+            settings.signing=p.pending_tx->signing;
+            settings.ft_slot=p.pending_tx->slot;
+        }
         if((p.satellites.visible()&&!p.satellites.configure(settings,simplex))||
            (p.console_rig.direct()&&!p.console_rig.configure(settings,simplex))) {
             if(p.pending_tx) {
@@ -1099,10 +1103,6 @@ void Controller::poll() {
         }
         if(p.satellites.visible()&&!simplex)
             settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
-        if(simplex) {
-            settings.signing=p.pending_tx->signing;
-            settings.ft_slot=p.pending_tx->slot;
-        }
         p.session.configure(settings);p.reconfigure=false;p.failed=false;
         if(simplex) {
             const auto& submitted=*p.pending_tx;

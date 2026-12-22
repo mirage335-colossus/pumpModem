@@ -20,6 +20,9 @@ audio::Options options_for(const Settings& s) {
 }
 void check(const Settings& s) {
     validate(s.config);audio::validate_options(options_for(s));
+    validate_ft_tones(s.config,s.ft_tone_hz);
+    if(!s.ft_tone_hz.empty()&&(!s.ft_slot||!s.playback_ready))
+        throw std::invalid_argument("FT tone path requires a direct-radio FT slot");
     if((s.playback_ready||s.playback_heartbeat||s.playback_finish)&&
        !(s.playback_ready&&s.playback_heartbeat&&s.playback_finish))
         throw std::invalid_argument("Incomplete Legacy playback interlock");
@@ -31,7 +34,10 @@ void check(const Settings& s) {
     if(s.device.empty())throw std::invalid_argument("Select a Legacy audio device");
 }
 void check_format(const Settings& s,const audio::StreamFormat& f) {
-    if(upper_edge_hz(s.config)>f.usable_passband_hz)throw std::runtime_error("Legacy signal exceeds the audio device passband");
+    auto highest=s.config;
+    if(!s.ft_tone_hz.empty())
+        highest.carrier_hz=*std::max_element(s.ft_tone_hz.begin(),s.ft_tone_hz.end());
+    if(upper_edge_hz(highest)>f.usable_passband_hz)throw std::runtime_error("Legacy signal exceeds the audio device passband");
 }
 void check_text(const std::string& text) {
     if(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos)
@@ -248,7 +254,7 @@ struct Session::Impl {
                     previous_percent=percent;
                     update([&](auto& out){out.status=action+" · "+std::to_string(percent)+"% encoded";});
                 }
-            });
+            },s.ft_tone_hz);
             using namespace std::chrono;
             std::optional<system_clock::time_point> slot_start;
             // At 19200 baud the IC-7100 took 0.64 s for full split

@@ -4,6 +4,8 @@
 #include <string>
 
 namespace datapump::legacy {
+// Includes the ramps, excluding the silent part of the UTC period.
+std::uint64_t ftx_waveform_samples(Mode);
 // Standard 8 kHz complex baseband, with the lowest tone at zero Hz. The
 // waveform includes the protocol's Gaussian shaping and endpoint ramps.
 // Uses the same message validation and waveform generation as the transmitter.

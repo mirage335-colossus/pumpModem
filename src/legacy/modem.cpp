@@ -24,6 +24,15 @@ void validate(const Config& c) {
     if(!std::isfinite(c.carrier_hz)||c.carrier_hz<lower_margin(c.mode)||upper_edge_hz(c)>3900)
         throw std::invalid_argument("Carrier must keep the Legacy signal between 0 and 3900 Hz");
 }
+void validate_ft_tones(Config c,std::span<const double> tones) {
+    if(tones.empty())return;
+    if(!is_ft(c.mode)||tones.size()<2||tones.size()>513)
+        throw std::invalid_argument("FT tone path needs 2 to 513 frequencies for FT4 or FT8");
+    for(const auto hz:tones) {
+        c.carrier_hz=hz;
+        validate(c);
+    }
+}
 std::string_view mode_name(Mode mode) {
     switch(mode) {
     case Mode::olivia4_2000:return "Olivia-4/2k";
@@ -48,8 +57,10 @@ std::string_view mode_name(Mode mode) {
     throw std::invalid_argument("Unknown Legacy modulation");
 }
 struct Transmitter::Impl {std::unique_ptr<detail::WaveTransmitter> wave;};
-Transmitter::Transmitter(Config c,std::string text,TextCallback sent):impl_(std::make_unique<Impl>()) {
+Transmitter::Transmitter(Config c,std::string text,TextCallback sent,std::span<const double> ft_tone_hz)
+    :impl_(std::make_unique<Impl>()) {
     validate(c);
+    validate_ft_tones(c,ft_tone_hz);
     if(text.empty()||text.size()>encoded_text_byte_limit)
         throw std::invalid_argument("Legacy codec text must contain 1 to 32772 bytes including session line breaks");
     // The supported wire alphabets are byte oriented. NUL is the idle symbol,
@@ -57,7 +68,7 @@ Transmitter::Transmitter(Config c,std::string text,TextCallback sent):impl_(std:
     if(text.find('\0')!=std::string::npos)throw std::invalid_argument("Legacy text cannot contain NUL");
     if(is_olivia(c.mode))for(unsigned char byte:text)
         if(byte<8||byte==127)throw std::invalid_argument("Olivia reserves ASCII 0..7 and 127 for idle/control signaling");
-    impl_->wave=is_ft(c.mode)?detail::ftx_transmitter(c,std::move(text),std::move(sent)):
+    impl_->wave=is_ft(c.mode)?detail::ftx_transmitter(c,std::move(text),std::move(sent),ft_tone_hz):
         c.mode==Mode::morse?detail::morse_transmitter(c,std::move(text),std::move(sent)):
         is_mfsk(c.mode)?detail::olivia_transmitter(c,std::move(text),std::move(sent)):
         detail::psk_transmitter(c,std::move(text),std::move(sent));

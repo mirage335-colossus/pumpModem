@@ -4,13 +4,21 @@
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/legacy/ftx.hpp"
+#include "datapump/modem.hpp"
+#include "datapump/resampler.hpp"
+#include "../src/satellite/analytic.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <numbers>
+#include <random>
+#include <ranges>
 #include <stdexcept>
 #include <thread>
 using namespace datapump;
@@ -27,6 +35,164 @@ std::size_t index_of(int id) {
     return it-rows.begin();
 }
 const Mode& mode(int id){return catalog()[index_of(id)];}
+
+// Reconstruct the received audio from the actual real transmitter samples.
+// The uplink and downlink each receive the Doppler factor independently.
+// A .25 s held dial models the old GUI polling strategy for comparison.
+bool decode_jo97(const Orbit& orbit,Site site,double start,double up,double dial,
+                 const legacy::Config& config,std::span<const double> knots,int hold_ms,
+                 const std::string& message,const std::filesystem::path& output,int latency_ms=0) {
+    constexpr double c=299792.458, tau=2*std::numbers::pi, fs=8000.;
+    const auto q_at=[&](double t) {
+        const auto p=orbit.at(start+t+.001*latency_ms,site);
+        check(p.has_value(),"JO-97 replay geometry");
+        return 1-p->range_rate_km_s/c;
+    };
+    legacy::Transmitter tx(config,message,{},knots);
+    std::vector<float> source(40320);
+    std::size_t count=0;
+    while(count<source.size()) {
+        const auto n=tx.read(std::span(source).subspan(count,std::min<std::size_t>(113,source.size()-count)));
+        check(n>0,"short FT4 replay");count+=n;
+    }
+    // Compute geometry independently on a 50 ms grid, interpolating only
+    // the slowly varying range rate. The RF relation below uses both legs.
+    std::vector<double> q;
+    for(int i=0;i<=102;++i)q.push_back(q_at(i*.05));
+    std::vector<float> pcm(8*8000);
+    std::mt19937 rng(1907);
+    std::normal_distribution<float> noise(0,.1f);
+    for(auto& x:pcm)x=noise(rng);
+    satellite::detail::Analytic analytic;
+    std::complex<float> z;
+    double phase=0, held_dial=0;
+    for(std::size_t n=0;n<source.size()+62;++n) {
+        const float x=n>=31&&n<source.size()+31?source[n-31]:0.f;
+        if(!analytic.push(x,z))continue;
+        const auto k=static_cast<std::ptrdiff_t>(n)-62;
+        if(k<0||k>=static_cast<std::ptrdiff_t>(source.size()))continue;
+        const double t=k/fs, grid=t/.05;
+        const auto i=static_cast<std::size_t>(grid);
+        const double factor=q[i]+(q[i+1]-q[i])*(grid-i);
+        if(hold_ms&&k%(8*hold_ms)==0)held_dial=up/q_at(t)+config.carrier_hz;
+        const double actual_dial=hold_ms?std::round(held_dial):dial;
+        // LSB subtracts the audio from the dial. The inverting relay
+        // subtracts its input from the frequency sum. After the downlink
+        // factor, center the receiver on the desired 1500 Hz audio.
+        // The q^2 factor on audio differs from unity by < 0.0001 here.
+        const double shift=1500+up*factor-actual_dial*factor*factor+
+                           config.carrier_hz*(factor*factor-1);
+        const std::size_t slot_start=3616+8*latency_ms;
+        pcm[slot_start+static_cast<std::size_t>(k)]+=.04f*std::imag(z*std::polar(1.f,float(phase)));
+        phase=std::remainder(phase+tau*shift/fs,tau);
+    }
+    bool found=false;
+    legacy::FtxBrowser rx(true,[&](legacy::Config,std::string_view text) {
+        if(text==message)found=true;
+    });
+    rx.push(pcm);
+    if(!output.empty()) {
+        const auto dir=output/(hold_ms==250?"stepped":hold_ms?"half-second":latency_ms?"delayed":"continuous");
+        std::filesystem::create_directories(dir);
+        std::ofstream out(dir/(start<1797950000.?"261222_041800.wav":"261222_154500.wav"),std::ios::binary);
+        audio::Resampler convert(8000,12000);
+        std::vector<float> wave(90000);
+        const auto progress=convert.process(std::span(pcm).first(60000),wave,true);
+        check(progress.consumed==60000&&progress.produced==wave.size(),"FT replay conversion");
+        modem::write_wav(out,wave,12000);
+        check(bool(out),"FT replay write");
+    }
+    return found;
+}
+
+void test_ft_uplink_trajectory(const std::filesystem::path& output={}) {
+    constexpr double c=299792.458;
+    const Site site{30.503322,-97.801092,250.901206772376};
+    const auto& jo=mode(43803);
+    const Orbit historical("1 43803U 18099AX  26354.41881063  .00007959  00000-0  20451-3 0  9991",
+                          "2 43803  97.3908  58.4078 0004220 336.2762  23.8289 15.39557772442222");
+    const Orbit current("1 43803U 18099AX  26355.91370681  .00007535  00000-0  19361-3 0  9994",
+                        "2 43803  97.3906  59.9165 0004109 329.7900  30.3108 15.39579880442452");
+    // Recorded low-elevation 15:45 attempt and earlier high pass near 04:18.
+    for(const auto& [orbit,slot]:{std::pair{&current,1797954300.},std::pair{&historical,1797913080.}}) {
+        for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
+            const bool high=orbit==&historical;
+            const legacy::Config config{profile,high?1480.:1552.};
+            auto p=orbit->at(slot,site);
+            check(p.has_value(),"JO-97 trajectory fixture");
+            p->range_rate_km_s=0;
+            const auto nominal=legacy_ui::radio_plan(jo,*p,profile==legacy::Mode::ft4?"ft4":"ft8",config,
+                                                      high?std::optional(0.):std::nullopt,40);
+            check(nominal&&nominal->tx_lsb&&!nominal->receive_only,"JO-97 nominal split");
+            const double begin=slot+(profile==legacy::Mode::ft4?.452:.5);
+            const double duration=profile==legacy::Mode::ft4?5.04:12.64;
+            const auto flight=legacy_ui::ft_uplink(*orbit,site,{},*nominal,config,begin);
+            if(!flight) {
+                check(profile==legacy::Mode::ft8&&orbit==&historical,"missing usable JO-97 trajectory");
+                continue;
+            }
+            check(flight->dial_hz==std::round(flight->dial_hz)&&flight->tone_hz.size()>=2&&
+                  flight->tone_hz.size()<=513,"invalid frozen LSB dial or trajectory");
+            const double uplink=nominal->tx_dial_hz-config.carrier_hz;
+            check(std::abs(uplink-(high?435116520.:435117648.))<.001,"JO-97 recorded uplink mismatch");
+            const auto& tone=flight->tone_hz;
+            for(int n=0;n<=100;++n) {
+                const double fraction=n/100.;
+                const auto sample=orbit->at(begin+duration*fraction,site);
+                check(sample.has_value(),"missing trajectory sample");
+                const double q=1-sample->range_rate_km_s/c;
+                const double x=fraction*(tone.size()-1);
+                const auto i=std::min(static_cast<std::size_t>(x),tone.size()-2);
+                const double audio=tone[i]+(tone[i+1]-tone[i])*(x-i);
+                const double received_up=(flight->dial_hz-audio)*q;
+                const double received_down=(jo.uplink_hz+jo.downlink_hz-received_up);
+                check(audio>=400&&audio+(profile==legacy::Mode::ft4?84.:50.)<=2600.&&
+                      std::abs(received_up-uplink)<.01&&
+                      std::abs(received_down-(high?145858480.:145857352.))<.01,
+                      "JO-97 inversion or continuous uplink error");
+            }
+            if(profile==legacy::Mode::ft4) {
+                const std::string text=high?"CQ AB3PI EM10":"WV8T AB3PI EM10";
+                check(decode_jo97(*orbit,site,begin,uplink,flight->dial_hz,config,tone,0,text,output),
+                      "native decoder lost continuously corrected JO-97 FT4");
+                // Shift both the burst and actual geometry relative to the
+                // reserved time. These are stress cases, not measured delays.
+                check(decode_jo97(*orbit,site,begin,uplink,flight->dial_hz,config,tone,0,text,output,100),
+                      "native decoder lost JO-97 FT4 with 100 ms output latency");
+                const auto stepped=[&](int ms){
+                    return decode_jo97(*orbit,site,begin,uplink,flight->dial_hz,config,{},ms,text,output);
+                };
+                std::cout<<(high?"04:18":"15:45")<<" LSB "<<std::llround(flight->dial_hz)<<" Hz, "
+                         <<tone.front()<<" to "<<tone.back()<<" Hz, continuous 1, delayed 1, "
+                         <<"250 ms "<<stepped(250)<<", 500 ms "<<stepped(500)<<'\n';
+            }
+        }
+    }
+    // The RS-44 calibrated sum remains part of the nominal split.
+    const auto elements=builtin_elements().at(44909);
+    const Orbit rs(elements.line1,elements.line2);
+    auto p=rs.at(1797954300.,site);
+    check(p.has_value(),"RS-44 trajectory fixture");p->range_rate_km_s=0;
+    const legacy::Config config{legacy::Mode::ft4,1500};
+    const auto nominal=legacy_ui::radio_plan(mode(44909),*p,"ft4",config,{},40);
+    check(nominal.has_value(),"RS-44 nominal split");
+    const auto trajectory=legacy_ui::ft_uplink(rs,site,{},*nominal,config,1797954300.452);
+    check(trajectory.has_value(),"RS-44 trajectory");
+    const double q=1-rs.at(1797954300.452,site)->range_rate_km_s/c;
+    check(std::abs((trajectory->dial_hz-trajectory->tone_hz.front())*q-145990600.)<.001,
+          "RS-44 calibrated sum lost before Doppler compensation");
+    const auto expired=Adjustment{2.,0.,1797954302.-Adjustment::lifetime};
+    check(!legacy_ui::ft_uplink(rs,site,expired,*nominal,config,1797954300.452),
+          "a trajectory crossed an expiring local correction");
+    // A near-zenith JO-97 FT8 sweep can be wider than the available
+    // voice filter. Do not truncate it or precompensate only part of it.
+    const auto zenith=historical.at(1797913080.,site);
+    const Site overhead{zenith->latitude_deg,zenith->longitude_deg};
+    const legacy::Config ft8{legacy::Mode::ft8,1500};
+    const auto split=legacy_ui::radio_plan(jo,*p,"ft8",ft8,{},40);
+    check(split&&!legacy_ui::ft_uplink(historical,overhead,{},*split,ft8,1797913073.),
+          "a too-wide FT8 sweep would be clipped");
+}
 void test_dials() {
     legacy::Config ft{legacy::Mode::ft8,1500},cw{legacy::Mode::morse,700};
     using legacy_ui::radio_plan;
@@ -73,6 +239,14 @@ void test_dials() {
                 check(jo&&std::abs((jo->rx_dial_hz+audio)/q-(145855800+audio))<.001&&
                       std::abs((jo->tx_dial_hz-audio)*q-(435119200-audio))<.001,
                       "RS-44 offset leaked into JO-97");
+                const auto measured=radio_plan(mode(43803),p,op,c,{},1,0,250);
+                const auto other=radio_plan(rs,p,op,c,{},1,0,250);
+                const auto outside=radio_plan(mode(43803),p,op,c,{},1,0,5000);
+                check(measured&&measured->rx_dial_hz==jo->rx_dial_hz&&
+                      std::abs((measured->tx_dial_hz-jo->tx_dial_hz)*q-250)<.001&&
+                      other&&other->tx_dial_hz==automatic->tx_dial_hz&&
+                      outside&&outside->receive_only&&outside->rx_dial_hz==jo->rx_dial_hz,
+                      "JO-97 TX trim changed RX, another relay or crossed the transponder edge");
             }
         }
         const auto rs_beacon=radio_plan(rs,p,"beacon",cw,std::nullopt,0);
@@ -420,6 +594,67 @@ void test_globe_scan() {
     }
     panel.show(false);
 }
+void test_ft_radio_hold() {
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB3","hw:CARD=RIG,DEV=0","paired","1",{}};
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    const auto e=builtin_elements().at(43803);
+    const Orbit orbit(e.line1,e.line2);
+    const auto epoch=static_cast<long long>(orbit.epoch_utc()/15)*15;
+    const auto p=orbit.at(epoch+3.,{});
+    panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
+    panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
+    panel.edit(F::legacy_sat_jo97_tx_trim,"+125");
+    panel.apply();
+    panel.select(F::legacy_sat_target,std::to_string(index_of(43803)));
+    panel.select(F::legacy_sat_operation,"ft4");
+    panel.select(F::legacy_sat_power,"4");
+    legacy::Settings tx;tx.config={legacy::Mode::ft4,1552};
+    const auto slot=std::chrono::system_clock::time_point{std::chrono::seconds(epoch)}+452ms;
+    tx.ft_slot=legacy::FtSlot{slot,std::chrono::steady_clock::now()+2s};
+    double utc=epoch-2.;
+    for(int i=0;i<20&&!panel.can_send();++i) {
+        panel.poll(utc,tx.config,false);
+        std::this_thread::sleep_for(10ms);
+        utc+=.26;
+    }
+    check(panel.configure(tx,true)&&tx.ft_tone_hz.size()==127&&!radio->key_entered,
+          "JO-97 audio handoff failed or keyed before playback");
+    check(tx.playback_ready({}),"JO-97 fixed split preflight");
+    const auto dial=[&] {
+        std::lock_guard lock(radio->mutex);
+        unsigned long long hz=0;
+        for(const auto digit:radio->frequency[1]|std::views::reverse)
+            hz=hz*100+10*(digit>>4)+(digit&15);
+        return hz;
+    };
+    const auto held=dial();
+    const Site site{p->latitude_deg,p->longitude_deg,0};
+    const auto q=1-orbit.at(epoch+.452,site)->range_rate_km_s/299792.458;
+    check(std::abs((held-tx.ft_tone_hz.front())*q-435117773.)<5.,
+          "JO-97 fixed dial lost the applied TX-only trim");
+    for(int i=0;i<20;++i,utc+=.26) {
+        panel.poll(utc,tx.config,true);
+        std::this_thread::sleep_for(2ms);
+        check(held==dial()&&tx.playback_heartbeat(),"TX dial stepped during audio correction");
+    }
+    tx.playback_finish();
+    for(int i=0;i<30&&held==dial();++i,utc+=.26) {
+        panel.poll(utc,tx.config,false);
+        std::this_thread::sleep_for(5ms);
+    }
+    check(held!=dial()&&panel.can_send(),"normal Doppler tracking did not resume");
+    const auto& detail=fields[static_cast<std::size_t>(F::legacy_sat_detail)].text;
+    check(detail.find("up 435.117773 · down 145.857352 MHz")!=detail.npos,
+          "missing JO-97 calibrated tone targets after release");
+    {std::lock_guard lock(radio->mutex);check(!radio->keyed,"JO-97 replay left PTT asserted");}
+    panel.show(false);
+}
 void test_station() {
     auto radio=std::make_shared<fixture::FakeRadio>();
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
@@ -480,7 +715,8 @@ void test_station() {
         check(monitor->rf_power_level()==raw&&!radio->key_entered,"wrong transmit VFO power or premature PTT");
     };
     verify_power("auto","50.00 W target",255);
-    check(detail.find("below 20% target")!=detail.npos,"Auto did not show the RS-44 demand shortfall");
+    check(detail.find("below 20% target")!=detail.npos&&detail.find("Full RF setting")!=detail.npos,
+          "Auto did not show the RS-44 demand shortfall at full RF");
     verify_power("min","0.50 W target",3);
     check(detail.find("relay demand")==detail.npos,"manual maximum inherited Auto demand");
     verify_power("1","1.00 W target",5);
@@ -577,6 +813,10 @@ void test_station() {
           "refresh must retain the restore outcome");
     panel.toggle_tracking();utc+=3;
     advance([&]{return panel.can_send();});
+    // can_send accepts the same receive window while the newest Doppler
+    // write is still in flight. Change the knob only after that write.
+    for(int i=0;i<100&&!monitor->power_ready(id,1.);++i)std::this_thread::sleep_for(5ms);
+    check(monitor->power_ready(id,1.),"final split not acknowledged before dial change");
     // A physical operator change must survive release. The previous success
     // must not be reused for this session.
     const fixture::FakeRadio::Bytes moved{0,0,0,0x35,4};
@@ -590,8 +830,11 @@ void test_station() {
     panel.show(false);
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
+        if(argc==3&&std::string_view(argv[1])=="--jo97-wav") {
+            test_ft_uplink_trajectory(argv[2]);return 0;
+        }
         const auto root=std::filesystem::temp_directory_path()/("dp-legacy-orbit-"+std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
 #ifdef _WIN32
@@ -601,7 +844,8 @@ int main() {
 #else
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
-        test_dials();test_search_windows();test_sky();test_globe_scan();test_station();
+        test_dials();test_ft_uplink_trajectory();test_search_windows();test_sky();test_globe_scan();
+        test_ft_radio_hold();test_station();
         std::cout<<"Legacy satellite tracking checks passed\n";
     }catch(const std::exception& ex) {std::cerr<<ex.what()<<'\n';return 1;}
 }

@@ -38,7 +38,8 @@ std::vector<std::uint8_t> tones(const Geometry& g,const ftx_message_t& message) 
 // The standard Gaussian frequency pulse has unit area in symbol units and
 // BT=2 for FT8 or BT=1 for FT4. Extend the endpoint tone for the filter halo.
 // See Taylor et al., QEX July/August 2020, section 5.
-std::vector<Complex> waveform(const Geometry& g,const std::vector<std::uint8_t>& symbols,double frequency) {
+std::vector<Complex> waveform(const Geometry& g,const std::vector<std::uint8_t>& symbols,double frequency,
+                              std::span<const double> tones_hz={}) {
     const auto count=static_cast<std::size_t>(g.period*g.symbols);
     std::vector<double> step(count+2*g.period,tau*frequency/sample_rate);
     std::vector<double> pulse(static_cast<std::size_t>(3*g.period));
@@ -64,7 +65,17 @@ std::vector<Complex> waveform(const Geometry& g,const std::vector<std::uint8_t>&
         if(n<ramp)envelope=.5-.5*std::cos(std::numbers::pi*n/ramp);
         if(n>=count-ramp)envelope=.5+.5*std::cos(std::numbers::pi*(n-(count-ramp))/ramp);
         result[n]=static_cast<float>(envelope)*Complex(static_cast<float>(std::cos(phase)),static_cast<float>(std::sin(phase)));
-        phase=std::remainder(phase+step[n+g.period],tau);
+        double increment=step[n+g.period];
+        if(!tones_hz.empty()) {
+            // Integrate the linearly interpolated tone-zero frequency over
+            // this sample interval. Its midpoint gives the exact integral
+            // between knots. The Gaussian symbol increments stay unchanged.
+            const double x=(static_cast<double>(n)+.5)*(tones_hz.size()-1)/count;
+            const auto i=std::min(static_cast<std::size_t>(x),tones_hz.size()-2);
+            const double tone=tones_hz[i]+(x-i)*(tones_hz[i+1]-tones_hz[i]);
+            increment+=tau*(tone-frequency)/sample_rate;
+        }
+        phase=std::remainder(phase+increment,tau);
     }
     return result;
 }
@@ -650,9 +661,10 @@ private:
 
 class FtxTransmitter final:public detail::WaveTransmitter {
 public:
-    FtxTransmitter(Config config,std::string text,TextCallback sent):text_(std::move(text)),sent_(std::move(sent)) {
+    FtxTransmitter(Config config,std::string text,TextCallback sent,std::span<const double> tones_hz)
+        :text_(std::move(text)),sent_(std::move(sent)) {
         const auto g=geometry(config.mode);const auto message=encode(text_);
-        const auto complex=waveform(g,tones(g,message),config.carrier_hz);
+        const auto complex=waveform(g,tones(g,message),config.carrier_hz,tones_hz);
         pcm_.reserve(complex.size());for(const auto sample:complex)pcm_.push_back(.8f*sample.imag());
     }
     std::size_t read(std::span<float> output)override {
@@ -706,16 +718,23 @@ FtxStatistics FtxBrowser::statistics()const {
     result.windows+=other.windows;result.candidates+=other.candidates;result.decoded+=other.decoded;
     result.subtractions+=other.subtractions;result.historical_decoded+=other.historical_decoded;return result;
 }
+std::uint64_t ftx_waveform_samples(Mode mode) {
+    const auto g=geometry(mode);
+    return static_cast<std::uint64_t>(g.period)*g.symbols;
+}
 namespace detail {
 std::uint64_t ftx_samples(Config config,std::string_view text) {
-    const auto g=geometry(config.mode);
     // Use the same packing validation as the transmitter. All supported
     // packets of a given mode have the same number of symbols.
     std::string message(text);
     (void)encode(message);
-    return static_cast<std::uint64_t>(g.period)*g.symbols;
+    return ftx_waveform_samples(config.mode);
 }
-std::unique_ptr<WaveTransmitter> ftx_transmitter(Config config,std::string text,TextCallback sent){return std::make_unique<FtxTransmitter>(config,std::move(text),std::move(sent));}
+std::unique_ptr<WaveTransmitter> ftx_transmitter(Config config,std::string text,TextCallback sent,
+                                               std::span<const double> tones_hz) {
+    validate(config);validate_ft_tones(config,tones_hz);
+    return std::make_unique<FtxTransmitter>(config,std::move(text),std::move(sent),tones_hz);
+}
 std::unique_ptr<WaveReceiver> ftx_receiver(Config config,TextCallback text){return std::make_unique<FtxReceiver>(config,std::move(text));}
 }
 }

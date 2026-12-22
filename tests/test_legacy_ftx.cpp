@@ -1,7 +1,9 @@
 #include "datapump/legacy/ftx.hpp"
 #include "../src/legacy/ftx_search.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +18,46 @@
 using namespace datapump::legacy;
 namespace {
 void check(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+std::vector<float> tone_path(Mode mode,std::span<const double> tones,std::size_t chunk) {
+    Config config;config.mode=mode;config.carrier_hz=1500;
+    int echoes=0;
+    Transmitter tx(config,"CQ K1ABC FN42",[&](std::string_view){++echoes;},tones);
+    std::vector<float> result,block(chunk);
+    while(const auto n=tx.read(block))
+        result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
+    check(echoes==1,"FT tone path changed transmit callback");
+    return result;
+}
+void tone_paths() {
+    for(const auto mode:{Mode::ft4,Mode::ft8}) {
+        const auto fixed=tone_path(mode,{},733);
+        const std::array<double,2> constant{1500,1500};
+        check(fixed==tone_path(mode,constant,147),"constant FT tone path changed waveform");
+        const std::array<double,3> path{1472,1518,1493};
+        const auto moved=tone_path(mode,path,733);
+        check(moved==tone_path(mode,path,127)&&moved.size()==fixed.size(),"FT tone path depends on read chunks");
+        const auto base=ftx_baseband(mode,"CQ K1ABC FN42");
+        check(base.size()==moved.size(),"FT tone path changed duration");
+        const double half=double(base.size())/2.;
+        for(std::size_t n=0;n<base.size();++n) {
+            // Independent integral of the two linear frequency segments.
+            const double t=double(n),a=std::min(t,half),b=std::max(0.,t-half);
+            const double cycles=(1472*a+46*a*a/(2*half)+1518*b-25*b*b/(2*half))/sample_rate;
+            const auto expected=.8*std::imag(std::complex<double>(base[n])*std::polar(1.,2*std::numbers::pi*cycles));
+            check(std::abs(moved[n]-expected)<.00006,"FT tone path phase differs from integrated frequency");
+        }
+    }
+    Config config;config.mode=Mode::ft4;
+    const auto rejected=[&](Config c,std::vector<double> tones) {
+        try {Transmitter tx(c,"CQ K1ABC FN42",{},tones);return false;}
+        catch(const std::invalid_argument&) {return true;}
+    };
+    check(rejected(config,{1500})&&rejected(config,std::vector<double>(514,1500))&&
+          rejected(config,{1500,std::numeric_limits<double>::quiet_NaN()})&&
+          rejected(config,{1500,3900})&&rejected(config,{49,1500}),"invalid FT tone path accepted");
+    config.mode=Mode::bpsk31;
+    check(rejected(config,{1500,1500}),"non-FT tone path accepted");
+}
 std::vector<float> transmit(Mode mode,double frequency,std::string text) {
     Config config;config.mode=mode;config.carrier_hz=frequency;
     std::string echo;
@@ -296,7 +338,7 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--require-gpu"){search_backend(true);return 0;}
         if(argc==2&&std::string_view(argv[1])=="--require-fallback"){search_backend(false);return 0;}
         check(argc==1,"Expected --require-gpu or --require-fallback");
-        packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
+        tone_paths();packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);
         weak_ft4_group();

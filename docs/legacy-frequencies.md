@@ -149,12 +149,25 @@ For example, 790 Hz audio targets 145.991310 MHz at the relay. Check the
 displayed split. Receiver and relay offsets can differ between stations
 and passes. The adjustment applies only to Legacy Satellite.
 
-Enter **0** and click **Apply** for the nominal dials. A signed number
+Enter **0** in **Offset (Hz)** and click **Apply** for the catalog pairing.
+A signed number
 overrides the automatic offset even if the target changes. For example,
 −2000 places the first 1500 Hz tone near 435.611500 MHz on RS-44 before
 Doppler. Clearing the box and applying restores automatic selection.
 With a numeric offset the matching uplink moves in the opposite direction
 on an inverting relay, without the automatic RS-44 translation correction.
+
+The separate **JO-97 FT TX trim (Hz)** in **Setup** adds to the JO-97
+FT4/FT8 uplink with either automatic or numeric Offset. Clear this trim
+or enter zero to remove it. The trim leaves the receive dial, scans,
+other spacecraft, voice and Morse unchanged. An adjustment that puts
+the uplink first tone outside the relay leaves reception available.
+With blank Offset and zero trim, the reference pair is 145.855800 MHz
+USB-D and 435.119200 MHz LSB-D. At a 1552 Hz cursor the two first-tone
+targets are 145.857352 and 435.117648 MHz, respectively. For a live FT
+burst Legacy can move the physical TX dial and compensate in audio to
+keep this target fixed through the pass. See the
+[JO-97 uplink examples](../_ref/satellite/Astra-6.3/jo97-uplink.md).
 
 QO-100 requires simultaneous monitoring of one's own downlink and a
 signal below beacon level. A single half-duplex radio cannot provide this.

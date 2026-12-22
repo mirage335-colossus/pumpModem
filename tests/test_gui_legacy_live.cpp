@@ -8,6 +8,7 @@
 #include "fixture_satellite_radio.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/frequencies.hpp"
+#include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/auth.hpp"
@@ -767,6 +768,7 @@ void satellite_audio() {
           fixture::capture_starts==listening,"Cancelling a queued FT4 send interrupted RX, keyed or lost edits");
     check(ctrl.field(F::legacy_transcript).text.find("Local FT4 playback")==std::string::npos,
           "Cancelled reservation produced a false local playback record");
+    clear_output();
     ctrl.transmit();
     const auto committed=ctrl.field(F::legacy_duration).text;
     check(committed.starts_with("Reserved ")&&committed.ends_with("Z "+wanted),
@@ -777,6 +779,24 @@ void satellite_audio() {
     },21s);
     check(radio->key_entered&&fixture::playback_starts==playbacks+1&&!fixture::playback_had_input,
           "One FT4 reservation did not produce exactly one simplex playback");
+    until(ctrl,"reporting continuous FT4 uplink correction",[&]{
+        return ctrl.field(F::legacy_sat_detail).text.find("TX Doppler · fixed")!=std::string::npos;
+    });
+    // Inspect the samples delivered by Session to the virtual USB device.
+    // Subtract the known GFSK cycles from each second of real audio.
+    // Near culmination the approaching-to-receding LSB tone must fall.
+    const auto played=recorded_output();
+    const auto symbols=legacy::ftx_baseband(legacy::Mode::ft4,"CQ AB3PI EM11");
+    check(played.size()==symbols.size(),"Satellite handoff changed FT4 playback length");
+    const auto carrier=[&](std::size_t first) {
+        double cycles=0;
+        for(auto i=first;i<first+legacy::sample_rate;++i) {
+            if(played[i]<=0&&played[i+1]>0)++cycles;
+            cycles-=std::arg(symbols[i+1]*std::conj(symbols[i]))/(2*std::numbers::pi);
+        }
+        return cycles;
+    };
+    check(carrier(800)-carrier(31200)>20,"Satellite audio reached USB without the expected Doppler sweep");
     {std::lock_guard lock(radio->mutex);check(!radio->keyed,"Legacy FT4 left virtual PTT asserted");}
     ctrl.select(F::legacy_sat_operation,"ssb");
     ctrl.edit(F::legacy_text,"CQ");

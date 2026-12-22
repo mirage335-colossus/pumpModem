@@ -85,6 +85,9 @@ struct Settings {
     std::function<void()> playback_finish;
     std::uint32_t minimum_hardware_rate=0;
     std::optional<FtSlot> ft_slot={};
+    // Absolute FT tone-zero audio frequencies, uniformly spaced over the
+    // waveform from first sample to exclusive end. Direct-radio FT only.
+    std::vector<double> ft_tone_hz{};
 };
 struct TextEvent {
     std::uint64_t serial=0;
