@@ -3,6 +3,7 @@
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,10 +49,50 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     watts*=matrix::average_fraction(settings.courtesy);
     const auto* chain=mode.norad==43700&&settings.qo100?&*settings.qo100:nullptr;
     const double tx=chain?chain->tx_gain_db:settings.gain_db;
-    const double rx=chain?chain->rx_gain_db:settings.gain_db;
+    const double rx=chain?chain->rx_gain_db:settings.peer_gain_db.value_or(settings.gain_db);
     const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode)};
     return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
+matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
+    matrix::LinkInputs in;
+    in.reserve_db=reserve;
+    in.carrier_hz=carrier;
+    in.shift_hz=carrier-matrix::grid_center_hz;
+    in.nominal_rf_shift_hz=in.shift_hz;
+    in.shift_oscillator="ic-7100";
+    in.spread="hf-best";
+    in.allow_dense_mfsk=true;
+    return in;
+}
+void quote_plan(SatelliteLink& quote) {
+    const auto& in=quote.inputs;
+    quote.plan=quote.shared_cn0_db_hz?
+        shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db):cached_plan(in);
+    quote.ten_seconds=0;
+    if(!quote.plan.fits)return;
+    // A shared plan fixes the waveform, not the actual link. The receiver
+    // can listen below this threshold but TX scheduling still needs the
+    // independent physical budget on every sample of the train.
+    if(quote.shared_cn0_db_hz&&quote.cn0_db_hz+1.e-8<*quote.shared_cn0_db_hz) {
+        quote.plan.fits=false;
+        quote.plan.limit="Path below shared C/N₀. Agree on a lower reference or wait for a better path.";
+        return;
+    }
+    const auto& p=quote.plan.profile;
+    const auto repeats=p.wide_eme_capture&&p.eme_rolling_waveform()?quote.plan.recommended_lead_in_repeats:0;
+    quote.ten_seconds=satellite_airtime(p,1,repeats);
+}
+}
+matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve) {
+    if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
+        throw std::invalid_argument("Invalid shared C/N₀.");
+    auto in=satellite_inputs(carrier,reserve);
+    // A canonical pair avoids step rounding or local wattage selecting
+    // different rates at the same declared reference. Never send this
+    // calculation's reference level to the exciter or audio calibration.
+    in.transmit_dbm=30;
+    in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
+    return cached_plan(in);
 }
 bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
     const auto included=[bands](double hz) {
@@ -61,11 +102,15 @@ bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
     };
     return included(mode.downlink_hz)&&(mode.receive_only()||included(mode.uplink_hz));
 }
+double matrix_rx_trim_hz(const satellite::Mode& mode,const SatelliteSettings& settings) {
+    return mode.norad==44909?settings.rs44_rx_trim_hz.value_or(satellite::rs44_reference_rx_trim_hz):0.;
+}
 SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const SatelliteSettings& settings,
                                double rate) {
     const auto* chain=mode.norad==43700&&settings.qo100?&*settings.qo100:nullptr;
     const double q=1-rate/299792.458;
-    const double rx=(mode.downlink_hz+(mode.inverting?-offset:offset))*q-(chain?chain->rx_lo_hz:0.);
+    const double rx=(mode.downlink_hz+(mode.inverting?-offset:offset)+matrix_rx_trim_hz(mode,settings))*q-
+                    (chain?chain->rx_lo_hz:0.);
     const double tx=(mode.uplink_hz+offset)/q-(chain?chain->tx_lo_hz:0.);
     const double rx_dial=std::round(rx-matrix::grid_center_hz);
     const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*matrix::grid_center_hz);
@@ -125,19 +170,14 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         return result;
     }
     auto& in=result.inputs;
+    in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db);
+    if(!mode.geostationary())result.shared_cn0_db_hz=settings.shared_cn0_db_hz;
     in.transmit_dbm=30+10*std::log10(result.effective_watts);
     // The system temperature has already been charged. Use the default Matrix
     // reference noise density only to express this C/N0 as an equivalent loss.
     // Reference the original watts so the Console cannot compensate by
     // raising calibrated drive, and the mean-power cost is included once.
     result.path_loss_db=in.path_loss_db=std::ceil(in.transmit_dbm-in.noise_dbm_hz-result.cn0_db_hz);
-    in.reserve_db=settings.margin_db;
-    in.carrier_hz=mode.uplink_hz+offset;
-    in.shift_hz=*in.carrier_hz-matrix::grid_center_hz;
-    in.nominal_rf_shift_hz=in.shift_hz;
-    in.shift_oscillator="ic-7100";
-    in.spread="hf-best";
-    in.allow_dense_mfsk=true;
     if(mode.norad==43700&&settings.qo100) {
         const auto limits=qo100_limits(settings.qo100->reference);
         if(!limits) {
@@ -147,16 +187,14 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         in.receive_tuned_rf_error_hz=limits->residual_hz;
         in.carrier_slew_hz_per_second=limits->slew_hz_s;
     }
-    result.plan=cached_plan(in);
-    if(result.plan.fits) {
-        const auto& p=result.plan.profile;
-        const auto repeats=p.wide_eme_capture&&p.eme_rolling_waveform()?result.plan.recommended_lead_in_repeats:0;
-        result.ten_seconds=satellite_airtime(p,1,repeats);
-    }
+    quote_plan(result);
     return result;
 }
 double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
                               SatelliteSettings settings,double offset) {
+    // Map rings compare equal stations. The separately chosen destination
+    // antenna affects pass scheduling, not this reference footprint.
+    settings.peer_gain_db.reset();
     if(mode.receive_only()||!satellite_in_bands(mode,settings.bands)||
        !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
@@ -232,14 +270,11 @@ SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvemen
         quote.ten_seconds=0;
         return quote;
     }
-    quote.plan=cached_plan(quote.inputs);
-    quote.ten_seconds=quote.plan.fits?satellite_airtime(quote.plan.profile,1,
-        quote.plan.profile.wide_eme_capture&&quote.plan.profile.eme_rolling_waveform()?
-            quote.plan.recommended_lead_in_repeats:0):0;
+    quote_plan(quote);
     return quote;
 }
 std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
-    if(!quote.plan.fits||quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
+    if(quote.shared_cn0_db_hz||!quote.plan.fits||quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
     matrix::LinkPlan plan;
     try {
         plan=cached_plan(quote.inputs,matrix::Waveform::mid_15);

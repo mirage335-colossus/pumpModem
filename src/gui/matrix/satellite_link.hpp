@@ -40,6 +40,9 @@ struct SatelliteSettings {
     std::optional<Qo100Station> qo100{};
     SatelliteBands bands=SatelliteBands::amateur;
     bool automatic_courtesy=false;
+    std::optional<double> peer_gain_db{}; // Destination antenna. Unset follows gain_db.
+    std::optional<double> rs44_rx_trim_hz{}; // Unset uses the field starting estimate.
+    std::optional<double> shared_cn0_db_hz{}; // Agreed LEO waveform reference, never physical gain.
 };
 
 struct SatelliteLink {
@@ -51,10 +54,15 @@ struct SatelliteLink {
     double effective_watts=0;
     satellite::RelayBudget relay;
     matrix::AveragePower courtesy=matrix::AveragePower::full;
+    std::optional<double> shared_cn0_db_hz{};
     double mean_watts() const {return effective_watts*matrix::average_fraction(courtesy);}
     double peak_watts() const {return effective_watts*matrix::peak_fraction(courtesy);}
 };
 
+// Select a common UTC profile independently of either station's power,
+// antenna or current geometry. This alone does not establish a usable link.
+matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db);
+double matrix_rx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings);
 // Matrix SSB dials, including the audio offset and any low-side converters.
@@ -68,7 +76,7 @@ SatelliteDials satellite_dials(const satellite::Mode&,double offset,const Satell
 double satellite_drive_watts(const satellite::Mode&,const satellite::Position&,const SatelliteSettings&,
                              double offset=0);
 // Common illustrative relay model for the forecast, active plan and simulated
-// signal level. Both stations are assumed to have the selected antenna gain.
+// signal level. The destination gain can be configured independently.
 double satellite_cn0(const satellite::Mode&,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings,double rx_improvement_db=0);
 SatelliteLink satellite_link(const satellite::Mode&,const satellite::Position& up,

@@ -160,6 +160,7 @@ private:
     void power_options();
     std::string manual_power_;
     void target_options();
+    void model_controls();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";
     SatelliteSettings settings() const;
@@ -184,7 +185,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,std::optional<double>,std::optional<double>> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;
@@ -213,6 +214,7 @@ private:
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;
     std::optional<double> custom_offset_,channel_,accepted_channel_;
+    std::optional<double> rs44_rx_trim_;
     std::optional<std::size_t> active_;
     double since_=0,last_tick_=0,last_map_=0,scan_time_=0,scan_slope_=0;
     std::string notice_,link_error_,device_,requested_device_,usb_serial_,receiver_serial_;

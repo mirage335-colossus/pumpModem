@@ -334,9 +334,10 @@ double traffic_demand(const Mode& mode,double utc) {
 
 double listening_center_hz(const Mode& m) {
     switch(m.norad) {
-    // Cover the observed ~435.6115 MHz lower tone and the existing
-    // 435.613 MHz activity window without changing any uplink plan.
-    case 44909:return 435612400;
+    // USB dial 435.610500. Keep the 22 Dec reports (around .6110
+    // and .61125) and earlier .6115 and .6130 callers in one window.
+    // This is a listening choice, independent of the translator trim.
+    case 44909:return 435612050;
     // Cover both the observed ~145.85656 MHz FT4 and the earlier
     // 145.858 MHz example inside the useful SSB-D window (see the
     // JO-97 live observation). This is a receive choice only.
@@ -664,7 +665,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             const double target=f.mode.norad==43700&&s.kind==Signal::voice?10489700000.:
                 f.mode.norad==43700&&s.kind==Signal::cw?10489530000.:
                 s.kind==Signal::interference?center+400:
-                s.kind==Signal::voice?center-1100:f.auxiliary?center+350:center-300;
+                s.kind==Signal::voice?center-1100:
+                f.auxiliary?(f.mode.norad==44909?435611250.:center+350):center-300;
             const bool next_step=ft&&f.ft_uplink==FtUplink::stepped&&dt>=30-step_age;
             const auto& poly=for_signal(target,s.kind,next_step);
             auto& osc=state.main;

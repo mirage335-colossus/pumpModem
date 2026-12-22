@@ -9,6 +9,10 @@ confirmed.** This updates the earlier [unanswered calls](rs44-auto-field.md).
 It establishes a usable uplink at particular settings on this pass.
 It does not establish an omnidirectional link margin for other passes.
 
+See [how these observations changed the software](contact-planning.md)
+for the Matrix and Legacy receive paths, the two-window beacon test
+and the interpretation of the remote level.
+
 ## Evidence for both directions
 
 | UTC slot | What the receiver decoded | Evidence |

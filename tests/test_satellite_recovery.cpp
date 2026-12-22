@@ -1,4 +1,5 @@
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -128,6 +129,7 @@ void recovery() {
     Site site{40,-78,0};
     Adjustment truth{240, 0.00007, orbit.epoch_utc()};
     Recovery recovery;
+    Recovery named_offset;
     Recovery restored;
     Recovery inconsistent;
     Predictions forecast;
@@ -139,6 +141,7 @@ void recovery() {
           "out of band observation");
     check(!adjusted_position(orbit, 1, {91,0,0}, truth), "invalid site");
     std::optional<Adjustment> result;
+    std::optional<Adjustment> named_result;
     double t = orbit.epoch_utc() + 86400;
     int passes = 0;
     while (passes < 5 && t < orbit.epoch_utc() + 12*86400) {
@@ -166,6 +169,8 @@ void recovery() {
                 auto value = recovery.observe(orbit,site,beacon,at,
                     rf);
                 if (value) result=value;
+                if(auto shifted=named_offset.observe(orbit,site,beacon,at,
+                        rf-42+rs44_reference_rx_trim_hz))named_result=shifted;
                 if (passes<3) saved.emplace_back(at,rf);
                 else if (passes==3) {
                     if (j==0) {
@@ -193,6 +198,7 @@ void recovery() {
     }
     check(passes >= 4, "synthetic pass generation");
     check(result.has_value(), "validated correction");
+    check(named_result.has_value(),"field-observed beacon offset blocked orbital validation");
     check(retired&&forecast.adjustments.empty(),"rejected later pass retained a correction");
     check(bool(detached),"restored training data prepares a fit");
     const auto restored_result=detached();
@@ -204,6 +210,9 @@ void recovery() {
     check(predicted && actual, "future position");
     check(std::abs(predicted->range_rate_km_s-actual->range_rate_km_s)*beacon/c < 20,
           "future Doppler forecast");
+    const auto named_future=adjusted_position(orbit,future,site,*named_result);
+    check(named_future&&std::abs(named_future->range_rate_km_s-actual->range_rate_km_s)*beacon/c<20,
+          "constant receiver offset changed future Doppler forecast");
     const auto restored_future=adjusted_position(orbit,future,site,*restored_result);
     check(restored_future&&std::abs(restored_future->range_rate_km_s-actual->range_rate_km_s)*beacon/c<20,
           "reanchored detached fit preserves future trajectory");

@@ -793,7 +793,9 @@ void hardware_drift(const Mode& mode) {
 int main() {
     try {
         auto modes=catalog();
-        for(double carrier:{435611500.,435613000.}) {
+        // Include the two independent reports addressed to AB3PI on
+        // 22 Dec, alongside the earlier observed and nominal channels.
+        for(double carrier:{435611013.,435611251.,435611500.,435613000.}) {
             const auto audio=carrier-listening_center_hz(modes[0])+1550;
             check(audio>=400&&audio+85<=2600,"RS-44 listening window lost observed or nominal FT4");
         }

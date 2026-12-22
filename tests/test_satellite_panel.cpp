@@ -303,7 +303,7 @@ void model() {
     auto& status=get(F::satellite_status).text;
     check(status.find("LSB TX "+std::to_string(std::llround(145965000/q+1550)))!=std::string::npos,
           "wrong inverting TX "+status);
-    check(status.find("USB RX "+std::to_string(std::llround(435640000*q-1550)))!=std::string::npos,
+    check(status.find("USB RX "+std::to_string(std::llround(435637400*q-1550)))!=std::string::npos,
           "wrong downlink "+status);
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
@@ -356,6 +356,81 @@ void model() {
     panel.poll(utc+86400*31+40,true,true,false);
     check(!panel.channel()&&status.find("Select a GEO target")!=std::string::npos&&
           status.find("Check converter LOs")==std::string::npos,"unselected GEO target used automatically");
+    panel.stop();
+}
+void receiver_controls() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double utc=orbit.epoch_utc();
+    panel.poll(utc,true,false,false);
+    const auto point=orbit.at(utc,{}).value();
+    get(F::satellite_latitude).text=std::to_string(point.latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(point.longitude_deg);
+    check(panel.activate(C::satellite_set_site),"receive control station failed");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    panel.poll(utc,true,false,false);
+    check(get(F::satellite_rs44_rx_trim).visible&&get(F::satellite_peer_gain).visible&&
+          !get(F::satellite_rx_lo).visible&&!get(F::satellite_tx_lo).visible&&
+          get(F::satellite_rs44_rx_trim).text=="Auto"&&get(F::satellite_peer_gain).selected=="same",
+          "LEO receive controls missing or obscured by microwave fields");
+    check(get(F::satellite_shared_cn0).selected=="auto"&&get(F::satellite_shared_cn0).options.size()==37&&
+          get(F::satellite_shared_cn0).options[1].id=="20"&&get(F::satellite_shared_cn0).options.back().id=="55",
+          "shared waveform choice has incorrect defaults or range");
+    check(panel.activate(C::satellite_show_model)&&get(F::satellite_shared_cn0).visible&&
+          get(F::satellite_shared_cn0).enabled&&!get(F::satellite_qo_reference).visible,
+          "live shared waveform choice is missing from Relay model");
+    const auto status=[&]()->const std::string& {return get(F::satellite_status).text;};
+    const auto tx_line=[&] {
+        const auto start=status().find("LSB TX ");
+        check(start!=status().npos,"missing paired transmit dial");
+        return status().substr(start,status().find('\n',start)-start);
+    };
+    const auto expected_tx=tx_line();
+    check(status().find("RS-44 RX starting estimate -2600 Hz")!=status().npos,"missing independent receive estimate");
+    const auto power=panel.effective_watts();
+    const auto loss=panel.path_loss();
+    const auto coverage=mode_row(get(F::satellite_list).records,0).cells[2].text;
+    get(F::satellite_rs44_rx_trim).text="0";
+    check(panel.activate(C::satellite_set_site),"explicit nominal receive trim rejected");
+    panel.poll(utc,true,false,false);
+    check(status().find("RS-44 RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
+          panel.channel()==145965000.&&panel.path_loss()==loss,
+          "receive trim altered the uplink channel, power model or public Matrix carrier");
+    check(panel.select(F::satellite_peer_gain,"12"),"destination gain not selectable");
+    panel.poll(utc,true,false,false);
+    check(panel.effective_watts()==power&&panel.path_loss()&&loss&&*panel.path_loss()<*loss&&
+          mode_row(get(F::satellite_list).records,0).cells[2].text==coverage&&
+          status().find("Peer RX gain 12.0 dBi")!=status().npos,
+          "destination receive gain failed to improve the path independently of power and map coverage");
+    const auto physical_cn0=panel.cn0();
+    check(panel.select(F::satellite_shared_cn0,"35"),"live shared waveform selection rejected");
+    panel.poll(utc,true,false,false);
+    check(panel.effective_watts()==power&&panel.cn0()==physical_cn0&&
+          status().find("Shared C/N₀ 35 dB-Hz · Margin 13 dB · RS-44")!=status().npos&&
+          status().find("Match satellite, shared C/N₀ and Margin at both stations")!=status().npos,
+          "shared waveform changed physical power or omitted coordination settings");
+    check(panel.select(F::satellite_shared_cn0,"auto"),"could not return to automatic link selection");
+    get(F::satellite_rs44_rx_trim).text="nan";
+    check(!panel.activate(C::satellite_set_site),"invalid receive correction applied");
+    get(F::satellite_rs44_rx_trim).text="Auto";
+    check(panel.activate(C::satellite_set_site),"Auto receive correction failed to restore");
+    panel.poll(utc,true,false,false);
+    check(panel.queue_live(utc,1,1,0,true),"no live opportunity for receive control lock test");
+    check(!panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
+          !panel.activate(C::satellite_set_site),
+          "queued message allowed destination gain or receive calibration changes");
+    panel.finish_transfer();
+    check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rs44_rx_trim).visible&&
+          !get(F::satellite_peer_gain).visible&&get(F::satellite_rx_lo).visible&&get(F::satellite_tx_lo).visible,
+          "GEO controls overlap LEO receiver settings");
+    check(!get(F::satellite_shared_cn0).visible&&get(F::satellite_qo_reference).visible&&
+          get(F::satellite_qo_tx_gain).visible&&get(F::satellite_qo_rx_gain).visible&&
+          !panel.select(F::satellite_shared_cn0,"35"),"LEO shared profile obscured GEO station controls");
     panel.stop();
 }
 auto map_pixels(const SatellitePanel& panel) {
@@ -1329,7 +1404,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
     for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
           {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"},
-          {F::satellite_ft_uplink,"stepped"},{F::satellite_orbit_scenario,"late"}}) {
+          {F::satellite_ft_uplink,"stepped"},{F::satellite_orbit_scenario,"late"},{F::satellite_shared_cn0,"35"}}) {
         const auto before=session.field(field).selected;
         session.select(field,value);
         check(session.field(field).selected==before,"queued transfer accepted a relay model change");
@@ -1418,6 +1493,14 @@ void application() {
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
+    app.edit(control(F::satellite_rs44_rx_trim),"0");
+    app.select(control(F::satellite_peer_gain),"6");
+    check(app.field(F::satellite_rs44_rx_trim).text=="0"&&app.field(F::satellite_peer_gain).selected=="6"&&
+          app.control(control(F::satellite_rs44_rx_trim)).visible&&app.control(control(F::satellite_peer_gain)).visible&&
+          !app.control(control(F::satellite_rx_lo)).visible,
+          "application did not route independent LEO receiver controls");
+    app.edit(control(F::satellite_rs44_rx_trim),"Auto");
+    app.select(control(F::satellite_peer_gain),"same");
     app.edit(F::satellite_latitude,"40");app.edit(F::satellite_longitude,"-105");
     check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,
           "coordinate edit did not update the height field");
@@ -1732,10 +1815,15 @@ void application() {
           app.control(action(C::satellite_show_model)).label=="[ Relay model ]",
           "relay subtab did not isolate its controls");
     for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load,
-                      F::satellite_ft_uplink,F::satellite_orbit_scenario,F::satellite_qo_reference,
-                      F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
+                      F::satellite_ft_uplink,F::satellite_orbit_scenario,F::satellite_shared_cn0})
         check(app.control(control(f)).visible&&app.control(control(f)).enabled&&
               !app.field(f).options.empty(),"missing independent relay choice");
+    for(auto f:{F::satellite_qo_reference,F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
+        check(!app.control(control(f)).visible,"microwave controls obscured LEO shared waveform choice");
+    check(app.field(F::satellite_shared_cn0).selected=="auto","shared waveform is not opt-in");
+    app.select(control(F::satellite_shared_cn0),"35");
+    check(app.field(F::satellite_shared_cn0).selected=="35","shared waveform application route failed");
+    app.select(control(F::satellite_shared_cn0),"auto");
     check(app.field(F::satellite_relay_gain).selected=="0"&&
           app.field(F::satellite_relay_noise).selected=="0"&&
           app.field(F::satellite_relay_output).selected=="100"&&
@@ -1751,7 +1839,8 @@ void application() {
     }
     app.activate(action(C::satellite_show_pass));
     check(!app.control(control(F::satellite_relay_status)).visible&&
-          !app.control(control(F::satellite_relay_gain)).visible,"relay controls leaked into Pass");
+          !app.control(control(F::satellite_relay_gain)).visible&&
+          !app.control(control(F::satellite_shared_cn0)).visible,"relay controls leaked into Pass");
     check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
         return c.page==P::matrix_satellite&&(c.field==F::matrix_message_bits||c.command==C::matrix_use_bits_draft);
     }),"binary editor exposed");
@@ -1883,7 +1972,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            power_menu();courtesy();scheduled_contact(false,true);console_power_handoff();
+            power_menu();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
             places();station_height();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);scheduled_contact(false);scheduled_contact(true);
         }

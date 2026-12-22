@@ -1,4 +1,5 @@
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 
 #include <algorithm>
 #include <array>
@@ -80,7 +81,7 @@ Score score(const Orbit& orbit, Site site, double frequency,
     double bias = 0;
     for (double r : residuals) bias += r / residuals.size();
     if (fixed_bias) bias = *fixed_bias;
-    if (!std::isfinite(bias) || std::abs(bias) > 1000) return {};
+    if (!beacon_bias_in_window(orbit.norad(),frequency,bias,1000.)) return {};
     double sq = 0, loss = 0;
     for (double r : residuals) {
         r -= bias;

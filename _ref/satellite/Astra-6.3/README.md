@@ -9,6 +9,12 @@ correctly synchronized call can land in the other station's transmit
 period and [what to record](field-lessons.md#what-to-record) for the
 measurements still missing.
 
+**Applying the 22 December results.** [Two-station Matrix planning](contact-planning.md)
+connects the independent FT4 recording to receive tuning, reply timing,
+the direct beacon fit, message-window drive and matching waveforms at
+stations with different link budgets. It separates replay tests from
+conditional RF calculations.
+
 **RS-44 two-way FT4, 22 December morning in Texas.** The
 [station record](rs44-morning-pass.md) includes two reports addressed
 to AB3PI, the transmit settings, a beacon comparison and a correction

@@ -1,5 +1,10 @@
 # Whole-pass sensitivity deficits
 
+**22 December 2026 update.** The [current scheduling checks](contact-planning.md#message-duration-drive-and-remote-reception)
+also try off-peak openings for distant point receivers. With an agreed
+waveform reference the deficit search retains that same reference while
+improving the downlink alone. In Auto the waveform can still change.
+
 **Current definition.** The [receiver-only correction](#correction-for-live-availability-and-receiver-sensitivity) at the end of this note supersedes the first composite calculations below. See the [updated examples with spacecraft amplification](transponder-budget.md#a-reproducible-pass-and-a-failure-sensitivity-check).
 
 20 December 2026. This engineering update follows the [matched spacing study](matched-spacing.md), [two-leg thermal calculation](thermal-model.md) and [pass budget](pass-link-budget.md). It adds a diagnostic for a common visibility window which fails to accommodate the required complete Matrix message at the configured reserve.

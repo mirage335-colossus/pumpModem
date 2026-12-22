@@ -1,6 +1,7 @@
 #include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 
 #include <algorithm>
 #include <array>
@@ -181,6 +182,84 @@ void microwave_chain() {
     check(a.cn0_db_hz==b.cn0_db_hz&&a.effective_watts==b.effective_watts&&
           a.plan.carrier_error_hz==b.plan.carrier_error_hz&&!a.inputs.receive_tuned_rf_error_hz,
           "QO-100 settings changed LEO planning");
+}
+void receiver_settings() {
+    using namespace satellite;
+    const auto& rs=mode(44909);
+    for(const int id:{44909,43803,39444,7530,43700}) {
+        const auto& relay=mode(id);
+        for(const double rate:{-7.,0.,7.})for(const double offset:{-800.,500.}) {
+            SatelliteSettings nominal;
+            nominal.rs44_rx_trim_hz=0.;
+            const auto base=satellite_dials(relay,offset,nominal,rate);
+            const double q=1-rate/299792.458;
+            check(base.rx_hz==std::round((relay.downlink_hz+(relay.inverting?-offset:offset))*q-
+                                        matrix::grid_center_hz),"nominal RX dial changed");
+            for(const auto trim:{std::optional<double>{},std::optional{-1100.},std::optional{900.}}) {
+                auto tuned=nominal;
+                tuned.rs44_rx_trim_hz=trim;
+                const auto d=satellite_dials(relay,offset,tuned,rate);
+                const double expected=id==44909?trim.value_or(rs44_reference_rx_trim_hz):0.;
+                check(matrix_rx_trim_hz(relay,tuned)==expected&&d.tx_hz==base.tx_hz&&
+                      std::abs(d.rx_hz-base.rx_hz-expected*q)<=1.,
+                      "receive translation moved uplink, another spacecraft or applied Doppler twice");
+            }
+        }
+    }
+    auto up=path(2200,30),down=path(1500,50);
+    SatelliteSettings baseline{4,0,13};
+    const auto same=satellite_budget(rs,up,down,baseline);
+    auto receiver=baseline;
+    receiver.peer_gain_db=12;
+    const auto better=satellite_budget(rs,up,down,receiver);
+    check(better.uplink_cn0_db_hz==same.uplink_cn0_db_hz&&
+          better.spacecraft_input_dbm==same.spacecraft_input_dbm&&
+          better.carrier_eirp_dbw==same.carrier_eirp_dbw&&
+          std::abs(better.downlink_cn0_db_hz-same.downlink_cn0_db_hz-12)<1e-9&&
+          better.cn0_db_hz>same.cn0_db_hz&&better.cn0_db_hz<better.uplink_cn0_db_hz,
+          "destination gain changed spacecraft drive or bypassed uplink noise");
+    receiver.automatic_power=baseline.automatic_power=true;
+    check(satellite_drive_watts(rs,up,receiver)==satellite_drive_watts(rs,up,baseline)&&
+          satellite_coverage_rad(rs,1300,receiver)==satellite_coverage_rad(rs,1300,baseline),
+          "destination gain altered RF power or equal-station map range");
+    receiver.automatic_power=baseline.automatic_power=false;
+    receiver.peer_gain_db=-6;
+    const auto weaker=satellite_link(rs,up,down,receiver,500);
+    receiver.peer_gain_db=12;
+    const auto stronger=satellite_link(rs,up,down,receiver,500);
+    check(stronger.path_loss_db<weaker.path_loss_db&&stronger.effective_watts==weaker.effective_watts&&
+          stronger.inputs.carrier_hz==weaker.inputs.carrier_hz&&stronger.inputs.carrier_hz==rs.uplink_hz+500,
+          "receiver budget did not reach the planner independently of transmitter power and carrier");
+    receiver.rs44_rx_trim_hz=0.;
+    const auto zero=satellite_link(rs,up,down,receiver,500);
+    check(stronger.path_loss_db==zero.path_loss_db&&stronger.cn0_db_hz==zero.cn0_db_hz&&
+          stronger.plan.profile.absolute_carrier_hz==zero.plan.profile.absolute_carrier_hz,
+          "frequency translation changed modeled amplification or Matrix public carrier");
+}
+void highland_return() {
+    // 22 Dec 14:00:00 UTC. Rounded slant ranges and elevations from
+    // measurements/rs44-20261222-am/transmit.csv. Constrain the combined
+    // level, without assuming the error was actually antenna loss.
+    const auto& rs=mode(44909);
+    auto up=path(2230.4,24.29),down=path(1457.2,51.54);
+    up.altitude_km=down.altitude_km=1250;
+    SatelliteSettings s{20,0,13};
+    s.shared_cn0_db_hz=35;
+    const auto nominal=satellite_link(rs,up,down,s);
+    const auto reference=10*std::log10(2500.);
+    check(nominal.plan.fits&&std::abs(nominal.cn0_db_hz-reference-3.7)<.1&&
+          std::abs(nominal.relay.uplink_cn0_db_hz-66.48)<.1,"Highland nominal path changed");
+    s.peer_gain_db=-18;
+    const auto adverse=satellite_link(rs,up,down,s);
+    check(!adverse.plan.fits&&std::abs(adverse.cn0_db_hz-reference+14)<.5&&
+          nominal.effective_watts==adverse.effective_watts&&
+          nominal.relay.uplink_cn0_db_hz==adverse.relay.uplink_cn0_db_hz&&
+          nominal.relay.carrier_eirp_dbw==adverse.relay.carrier_eirp_dbw,
+          "weak remote reception altered satellite drive or qualified a shared waveform");
+    const auto shortfall=detail::sensitivity_quote(adverse,10);
+    const auto enough=detail::sensitivity_quote(adverse,18);
+    check(!shortfall.plan.fits&&enough.plan.fits&&enough.plan.cn0_db_hz==35,
+          "sensitivity diagnostic silently changed the agreed waveform");
 }
 void thermal() {
     using namespace satellite;
@@ -661,7 +740,9 @@ int main() {
     try {
         budget();
         microwave_chain();
+        receiver_settings();
         thermal();
+        highland_return();
         amplification();
         independent_limits();
         gain_envelope();

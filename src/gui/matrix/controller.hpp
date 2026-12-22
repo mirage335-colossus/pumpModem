@@ -91,7 +91,8 @@ private:
     void poll_live_pass();
     void restore_pass_operation();
     void activate_impl(ui::Command,bool scheduled);
-    void apply_pending_link(bool immediate = false);
+    void load_link_draft(const launch_command::MatrixLinkPatch&);
+    void apply_pending_link(bool immediate = false,bool keep_receiver = false);
     void apply_link_command(std::string_view);
     struct Impl;
     std::unique_ptr<Impl> impl_;

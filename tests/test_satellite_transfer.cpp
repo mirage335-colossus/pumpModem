@@ -2,6 +2,8 @@
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/region.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -364,6 +366,159 @@ void test() {
     const auto geo_power=satellite_pass_watts(geo,continuous,{0,26,0},
         {40,21,13,NoiseEnvironment::typical,true},now);
     require(geo_power==0,"bare IC-7100 supplied direct microwave power");
+}
+void shared_profile() {
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site tx{30.5129,-97.8187},rx{27.5129,-97.8187};
+    constexpr double now=1797778980.-1200;
+    const auto passes=predict_common_passes(orbit,tx,rx,now,2400.);
+    require(!passes.empty(),"missing shared profile pass");
+    SatelliteOpportunity op{0,passes.front(),500,{}};
+    op.launch_slack_seconds=15;
+    SatelliteSettings station{40,0,13,NoiseEnvironment::typical,true};
+    station.shared_cn0_db_hz=40;
+    const auto offer=plan_transfer(orbit,op,tx,rx,station,now,2,2,{},SatelliteSchedule::conditional);
+    require(offer&&offer->link.plan.cn0_db_hz==40&&offer->link.cn0_db_hz>40&&
+            live_path_fits(orbit,*offer,{},tx,rx,0,station,offer->start_utc),
+            "missing physically qualified shared plan");
+    const auto up=*orbit.at(offer->start_utc,tx),down=*orbit.at(offer->start_utc,rx);
+    const auto& mode=catalog()[0];
+    const auto reference=satellite_link(mode,up,down,station,op.offset);
+    auto automatic=station;
+    automatic.shared_cn0_db_hz.reset();
+    const auto original=satellite_link(mode,up,down,automatic,op.offset);
+    require(reference.cn0_db_hz==original.cn0_db_hz&&reference.effective_watts==original.effective_watts&&
+            reference.inputs.transmit_dbm==original.inputs.transmit_dbm&&
+            reference.path_loss_db==original.path_loss_db,"shared reference changed RF or physical estimate");
+    auto peer=station;
+    peer.watts=.1;peer.gain_db=-6;
+    const auto reverse=satellite_link(mode,down,up,peer,op.offset);
+    require(!reverse.plan.fits&&reverse.cn0_db_hz<40&&
+            !plan_transfer(orbit,op,rx,tx,peer,now,2,2,{},SatelliteSchedule::conditional),
+            "agreed reference supplied fictitious link gain");
+    // A weak reverse path does not prevent adopting the receive waveform.
+    // The receiver has no access to the sender's radio level or path loss.
+    auto receive=shared_satellite_plan(mode.uplink_hz+op.offset,*peer.shared_cn0_db_hz,peer.margin_db);
+    const auto& send=offer->link.plan.profile;
+    const auto& listen=receive.profile;
+    require(receive.fits&&send.waveform==listen.waveform&&send.position_pool==listen.position_pool&&
+            send.copies==listen.copies&&send.cells_per_tone==listen.cells_per_tone&&
+            send.coded_mfsk==listen.coded_mfsk&&send.mfsk_looks==listen.mfsk_looks&&
+            send.nominal_carrier_hz()==listen.nominal_carrier_hz()&&send.utc_uniform_calendar()&&
+            send.utc_opening_period()==listen.utc_opening_period(),"endpoints chose different profiles");
+    const auto key=Crypto::amateur();
+    const std::array<std::uint16_t,2> words{173,841};
+    std::vector<matrix::Sample> iq;
+    for(unsigned i=0;i<words.size();++i) {
+        const auto address=matrix::utc_transmit_word_address(send,offer->opening,i);
+        const auto data=matrix::modulate(send,matrix::make_schedule(send,key,address),words[i]);
+        iq.insert(iq.end(),data.begin(),data.end());
+    }
+    // Supply physical quiet, never an end-of-file hint. This is a clean
+    // interoperability check, separate from noisy satellite simulations.
+    iq.resize(iq.size()+3*send.block_samples()+2*matrix::cell_samples);
+    receive.search.compute=matrix::Compute::cpu;
+    receive.search.workers=2;
+    receive.search.quiet_slots=2;
+    matrix::Receiver receiver(listen,key,receive.search);
+    receiver.set_capture_utc(offer->opening);
+    const auto receipts=receiver.push(iq);
+    std::vector<std::uint16_t> decoded;
+    for(const auto& r:receipts)if(r.decision==matrix::Decision::data)decoded.push_back(r.payload.value());
+    require(std::ranges::equal(decoded,words)&&receipts.back().decision==matrix::Decision::complete,
+            "independent shared-profile receiver missed DATA or physical closure");
+}
+void interval_power() {
+    // The former peak-only point forecast rejected this train. A common
+    // elevation maximum need not maximize the two-leg link over 4 minutes.
+    {
+        const auto elements=builtin_elements().at(44909);
+        const Orbit orbit(elements.line1,elements.line2);
+        constexpr double now=1797778980.-1200;
+        const Site tx{30.5129,-97.8187},rx{41.7,-74.};
+        const auto passes=predict_common_passes(orbit,tx,rx,now,2400.);
+        require(!passes.empty(),"missing remote RS-44 fixture");
+        SatelliteOpportunity op{0,passes.front(),0,{}};
+        op.launch_slack_seconds=15;
+        const SatelliteSettings omni{40,0,13,NoiseEnvironment::typical,true};
+        const auto plan=plan_transfer(orbit,op,tx,rx,omni,now,48,2,{},SatelliteSchedule::conditional);
+        require(plan&&plan->start_utc>=op.window.start_utc&&plan->latest_end_utc<op.window.peak_utc&&
+                plan->end_utc-plan->start_utc>=250&&
+                live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc)&&
+                live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc+15),
+                "missed early common opening for distant omnidirectional receiver");
+    }
+    const auto el=builtin_elements().at(44909);
+    const Orbit orbit(el.line1,el.line2);
+    const Site site{30.5129,-97.8187},peer{27.5129,-97.8187};
+    const auto passes=predict_common_passes(orbit,site,peer,1797777780.,2400);
+    require(passes.size()==1,"missing interval power pass");
+    SatelliteOpportunity op{0,passes.front(),0,{}};
+    op.prefer_current=true;
+    op.launch_slack_seconds=15;
+    const auto peak=op.window.peak_utc;
+    SatelliteSettings station{40,6,13,NoiseEnvironment::typical,true};
+    station.peer_gain_db=0;
+    const auto& mode=catalog()[0];
+    const auto live=SatelliteSchedule::conditional;
+    const auto trial=[&](double t,SatelliteSettings settings,SatelliteSchedule schedule) {
+        const auto plan=plan_transfer(orbit,op,site,peer,settings,t,6,2,{},schedule);
+        require(plan&&plan->start_utc>=t,"no interval power plan");
+        const auto& link=plan->link;
+        require(link.plan.margin_db>=settings.margin_db,"power change lost reserve");
+        for(int n=0;n<=128;++n) {
+            const double when=plan->start_utc+(plan->latest_end_utc-plan->start_utc)*n/128.;
+            const auto up=*orbit.at(when,site),down=*orbit.at(when,peer);
+            require(link.effective_watts<=satellite_drive_watts(mode,up,settings)&&
+                    nominal_demand_fraction(mode,up.range_km,settings.gain_db,link.mean_watts())<=.2,
+                    "drive exceeded a later limit during a possible launch");
+            auto fixed=settings;
+            fixed.automatic_power=false;
+            fixed.watts=link.effective_watts;
+            require(satellite_cn0(mode,up,down,fixed)+1e-7>=link.plan.cn0_db_hz,
+                    "fixed drive did not provide the planned C/N0");
+        }
+        if(schedule==live)require(live_path_fits(orbit,*plan,{},site,peer,0,settings,plan->start_utc),
+                                  "consistent interval power failed launch check");
+        return *plan;
+    };
+    auto old=station;
+    old.watts=satellite_pass_watts(orbit,op,site,station,peak-300);
+    old.automatic_power=false;
+    const auto prior=plan_transfer(orbit,op,site,peer,old,peak-300,6,2,{},live);
+    const auto rising=trial(peak-300,station,live);
+    require(prior&&old.watts==14.5&&rising.link.effective_watts==50&&
+            rising.latest_end_utc<peak&&rising.link.cn0_db_hz>prior->link.cn0_db_hz+5&&
+            rising.end_utc-rising.start_utc<.5*(prior->end_utc-prior->start_utc),
+            "future closest approach needlessly limited an earlier short message");
+    auto excessive=trial(peak-120,station,live);
+    const auto simulation=trial(peak-120,station,SatelliteSchedule::simulated);
+    require(excessive.link.effective_watts<simulation.link.effective_watts,
+            "launch allowance omitted from the rising power calculation");
+    excessive.link.effective_watts+=.5;
+    require(!live_path_fits(orbit,excessive,{},site,peer,0,station,excessive.start_utc),
+            "live opening admitted an extra VHF power step");
+    const auto centered=trial(peak-12,station,live);
+    require(centered.latest_end_utc>peak&&centered.link.effective_watts>=old.watts,
+            "near-peak contact lost a feasible power step");
+    trial(peak+120,station,live);
+    station.watts=4;
+    require(trial(peak-120,station,live).link.effective_watts<=4,
+            "short train bypassed explicit operator limit");
+    // Residual RF is independent of the receiver's dial declaration.
+    // An incorrect trim can fail reception without changing the TX plan.
+    station.orbit_scenario=OrbitScenario::exact;
+    const auto aligned=trial(peak,station,SatelliteSchedule::simulated);
+    station.rs44_rx_trim_hz=0;
+    const auto nominal=trial(peak,station,SatelliteSchedule::simulated);
+    matrix::Simulation missed;
+    apply_transfer(missed,nominal);
+    require(std::abs(aligned.residual_hz)<.01&&std::abs(nominal.residual_hz+2600)<.1&&
+            aligned.opening==nominal.opening&&aligned.link.effective_watts==nominal.link.effective_watts&&
+            aligned.link.inputs.carrier_hz==nominal.link.inputs.carrier_hz&&
+            !missed.path_frequencies.empty()&&std::abs(missed.path_frequencies.front().hz+2600)<.1,
+            "changing RX trim moved the physical relay or its TX frequency");
 }
 void physical_scenarios() {
     constexpr double midnight=1797724800.;
@@ -777,5 +932,5 @@ void geo_transfer() {
             "unverified QO-100 reference was treated as stable");
 }
 }
-int main() try {test();reception_area();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();reception_area();interval_power();shared_profile();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

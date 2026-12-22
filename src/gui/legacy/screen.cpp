@@ -105,7 +105,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Drag the 3D globe to rotate. Full map also offers altitude scale and rotation controls.");
     button(C::legacy_sat_full_map,{822,339,168,28},"Full map","Expand the satellite map. Press Escape to return.");
     setting(Kind::choice,F::legacy_ft_slot,{990,339,190,28},"FT TX slot (UTC)",
-        "Next available or even/odd UTC periods. For a reply, choose the opposite of the caller's latest RX slot. Check the preview before Transmit. No automatic replies.");
+        "Next available, even or odd UTC periods. Tune / reply entries select a recent decoded signal and its opposite TX period. The draft is preserved. Check it before Transmit.");
     shared(Slot::legacy_ft_status,{655,369,525,22});
 
     shared(Slot::legacy_profile,{0,417,244,28});

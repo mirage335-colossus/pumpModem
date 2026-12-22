@@ -2,6 +2,7 @@
 #include "screen.hpp"
 #include "traffic.hpp"
 #include "ft_slots.hpp"
+#include "ft_reply.hpp"
 #include "radio.hpp"
 #include "satellite_panel.hpp"
 #include "console_rig.hpp"
@@ -136,6 +137,7 @@ struct Controller::Impl {
         std::uint64_t transmission;
     };
     std::optional<FtAttempt> ft_attempt;
+    FtReplies ft_replies;
     Waterfall::Clock::time_point radio_send_deadline{};
     std::string radio_tx_error;
     bool radio_output=false;
@@ -284,6 +286,14 @@ struct Controller::Impl {
     bool satellite_ft() const {
         return satellites.visible()&&legacy::is_ft(settings.config.mode)&&
                satellites.requested_profile()==settings.config.mode;
+    }
+    void reply_options() {
+        std::vector<ui::Option> options{{"any","Next available"},{"even","Even"},{"odd","Odd"}};
+        for(const auto& entry:ft_replies.entries())options.push_back({entry.id,entry.label});
+        auto& previous=f(F::legacy_ft_slot).options;
+        if(previous.size()==options.size()&&std::equal(previous.begin(),previous.end(),options.begin(),
+            [](const auto& a,const auto& b){return a.id==b.id&&a.label==b.label;}))return;
+        previous=std::move(options);++revision;
     }
     legacy::FtSlot next_ft() const {
         using legacy::FtParity;
@@ -600,6 +610,7 @@ struct Controller::Impl {
         clock.invalidate_latest();time_readout();
     }
     void changed_settings() {
+        ft_replies.clear();reply_options();
         radio.describe(settings.config.carrier_hz);
         configure_monitor();overlay();refresh();estimate();key_estimate();
         failed=false;reconfigure=true;session.cancel();++revision;
@@ -978,6 +989,10 @@ void Controller::poll() {
             p.capture_segment=observed.capture_segment;
             p.clock.invalidate_latest();p.time_readout();
         }
+        p.ft_replies.update(observed,p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&
+            !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,
+            p.f(F::legacy_callsign).text,std::chrono::system_clock::now());
+        p.reply_options();
         for(auto& event:observed.detections)if(event.observation&&event.time) {
             p.clock.receive(std::move(*event.time));
             p.time_readout();
@@ -1190,6 +1205,16 @@ void Controller::select(F field,std::string value) {
         if(p.satellite_ft()&&(value=="any"||value=="even"||value=="odd")) {
             p.f(field).selected=std::move(value);
             p.tx_time();++p.revision;
+        } else if(p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&!p.snapshot.transmitting&&
+                  !p.hidden&&!p.blocked) {
+            const auto reply=p.ft_replies.select(value,std::chrono::system_clock::now(),p.f(F::legacy_callsign).text);
+            if(!reply||reply->config.mode!=p.settings.config.mode)return;
+            const auto parity=reply->parity==legacy::FtParity::even?"even":"odd";
+            edit(F::legacy_carrier,std::to_string(reply->config.carrier_hz));
+            if(!p.valid)return;
+            p.f(field).selected=parity;p.tx_time();
+            p.f(F::legacy_status).text=reply->label+" / TX "+parity+". Check the draft, then Transmit.";
+            ++p.revision;
         }
         return;
     }
@@ -1470,6 +1495,7 @@ void Controller::activate(C command) {
                 if(p.hidden&&p.waterfall.replaying())p.waterfall.live();
             }
             else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));p.stations.publish();}
+            p.ft_replies.clear();p.reply_options();
             p.presented.clear();p.verification_status();p.overlay();++p.revision;return;
         }
         if(command==C::legacy_send_key||command==C::legacy_send_selected) {

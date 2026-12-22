@@ -7,6 +7,11 @@ before treating silence as a power problem. The earlier negative results
 below apply to their own trials. The new result does not verify FT8 or
 Matrix reception of this station.
 
+The [implementation and replay checks](contact-planning.md) cover
+the two-station Matrix forecast, independent RX trim and the Legacy
+reply selector. The 17.7 dB adverse example there applies to one
+particular receiver, frequency and frame.
+
 **Earlier campaigns, 20–21 December 2026 in Texas · 21–22 December UTC**
 
 The station used one IC-7100, vertical antennas for 10 m, 2 m and

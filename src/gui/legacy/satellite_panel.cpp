@@ -1,5 +1,6 @@
 #include "satellite_panel.hpp"
 #include "datapump/satellite/geoid.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -81,9 +82,9 @@ std::string notes(const Mode& m) {
 struct DialOffsets {double rx=0, sum=0;};
 DialOffsets dial_offsets(const Mode& m,std::string_view op,std::optional<double> manual) {
     if(manual)return {*manual};
-    if(m.norad==44909&&op=="beacon")return {-2600};
+    if(m.norad==44909&&op=="beacon")return {rs44_reference_rx_trim_hz};
     if(op!="ft4"&&op!="ft8")return {};
-    if(m.norad==44909)return {-1700,-2600};
+    if(m.norad==44909)return {-1700,rs44_reference_rx_trim_hz};
     if(m.norad==43803)return {-1200};
     return {};
 }

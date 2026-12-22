@@ -1,6 +1,8 @@
 #include "../src/gui/matrix/controller.hpp"
+#include "../src/gui/launch_command.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/utc_timing.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <array>
@@ -141,15 +143,48 @@ namespace {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 enum class ClickStart { connecting, listening, tracking };
 
-void one_click_live_message(ClickStart start) {
+// Exercise the actual Track Matrix receiver in two independent controller
+// sessions, including a station whose return budget cannot support sending.
+// The shared reference must select the same waveform without replacing watts.
+void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak) {
     using namespace datapump;
+    using gui::launch_command::format_number;
+    const auto outputs=output_attempts.load();
+    const auto power=weak?"0.002":"4";
+    controller.select(F::satellite_margin,"13");
+    controller.select(F::satellite_power,power);
+    controller.activate(C::satellite_show_model);
+    std::string previous;
+    for(int level:{36,48}) {
+        const auto expected=gui::matrix_ui::shared_satellite_plan(satellite::catalog()[0].uplink_hz,level,13);
+        check(expected.fits,"missing shared receiver reference");
+        const auto& p=expected.profile;
+        std::string waveform="Tracking · FSK "+format_number(p.fsk_rate_hz())+
+            " Hz rate / "+format_number(p.tone_spacing_hz())+" Hz spacing";
+        if(p.coded_mfsk)waveform+=" · independently keyed MFSK · "+
+            format_number(p.tone_samples()/p.iq_rate_hz())+" s per tone";
+        waveform+=" · C/N₀ ";
+        check(previous!=waveform,"shared receiver fixture needs distinct waveforms");
+        previous=waveform;
+        controller.select(F::satellite_shared_cn0,std::to_string(level));
+        wait_for(controller,[&] {
+            return controller.listening()&&controller.field(F::matrix_console_status).text.starts_with(waveform);
+        },"live receiver failed to track the agreed waveform");
+        check(controller.field(F::matrix_copies).selected==std::to_string(p.copies)&&
+              controller.field(F::matrix_hold).selected==std::to_string(p.cells_per_tone)&&
+              controller.field(F::matrix_radio_fsk_unit).selected=="w"&&
+              std::stod(controller.field(F::matrix_radio_fsk).text)==std::stod(power),
+              "shared receiver changed the local power or waveform geometry");
+    }
+    controller.activate(C::satellite_show_pass);
+    if(weak)check(controller.field(F::satellite_status).text.find("Path below shared")!=std::string::npos,
+                  "shared receiver reference invented a usable return path");
+    check(!keyed()&&output_attempts==outputs,"changing the receive profile started TX");
+}
+
+std::shared_ptr<datapump::gui::matrix_ui::SatelliteHardware> fake_hardware() {
     using namespace datapump::satellite;
     using namespace datapump::gui::matrix_ui;
-    tx_radio=std::make_shared<FakeRadio>();
-    fixture_usb_available=start!=ClickStart::connecting;
-    fixture_discoveries=0;
-    nonzero_blocks=0;
-    const auto initial_outputs=output_attempts.load();
     auto hardware=std::make_shared<SatelliteHardware>();
     hardware->monitor=std::make_shared<Monitor>([]{
         return std::make_unique<LocalRadio>(tx_radio);
@@ -163,6 +198,64 @@ void one_click_live_message(ClickStart start) {
         check(usb.port=="fake-port"&&usb.pcm=="fake-output","Unexpected USB mixer endpoint");
         return Ic7100Playback{.description="Fixture USB mixer"};
     };
+    return hardware;
+}
+
+void receding_live_receiver() {
+    using namespace datapump;
+    using namespace datapump::satellite;
+    using namespace datapump::gui::matrix_ui;
+    tx_radio=std::make_shared<FakeRadio>();
+    fixture_usb_available=true;
+    auto hardware=fake_hardware();
+    const auto outputs=output_attempts.load();
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double peak=orbit.epoch_utc();
+    const auto point=orbit.at(peak,{});
+    check(point.has_value(),"missing receding-pass geometry");
+    double wall=peak+35.;
+    Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},[&]{return wall;},hardware);
+    controller.selected(true);
+    controller.satellite_page(true);
+    controller.toggle(F::matrix_gpu,false);
+    controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
+    controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
+    controller.activate(C::satellite_set_site);
+    controller.select(F::satellite_target,"mode-0");
+    controller.select(F::satellite_gain,"6");
+    controller.select(F::satellite_shared_cn0,"40");
+    controller.select(F::satellite_operation,"track");
+    const auto watts=[&] {return std::stod(controller.field(F::matrix_radio_fsk).text);};
+    const auto ready=[&] {
+        if(!controller.listening()||controller.field(F::matrix_radio_fsk_unit).selected!="w"||
+           !hardware->monitor->power_ready(0,watts()))return false;
+        const auto percent=ic7100_power_percent(catalog()[0].uplink_hz,watts());
+        return hardware->monitor->rf_power_level()==(unsigned(percent)*255+50)/100;
+    };
+    wait_for(controller,ready,"receding station did not establish Matrix capture and RF readback");
+    const auto initial_watts=watts();
+    const auto initial_opens=opens.load();
+    wall=peak+200.;
+    wait_for(controller,[&]{return watts()>initial_watts&&ready();},
+             "Auto RF readback or Matrix power did not advance as the satellite receded");
+    check(opens==initial_opens&&active==1&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
+          "automatic RF change interrupted the shared receiver or keyed the radio");
+    controller.close();
+    wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"receding station did not close");
+    tx_radio.reset();
+}
+
+void one_click_live_message(ClickStart start) {
+    using namespace datapump;
+    using namespace datapump::satellite;
+    using namespace datapump::gui::matrix_ui;
+    tx_radio=std::make_shared<FakeRadio>();
+    fixture_usb_available=start!=ClickStart::connecting;
+    fixture_discoveries=0;
+    nonzero_blocks=0;
+    const auto initial_outputs=output_attempts.load();
+    auto hardware=fake_hardware();
     const auto utc=std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const auto elements=builtin_elements().at(44909);
@@ -170,6 +263,8 @@ void one_click_live_message(ClickStart start) {
     check(point.has_value(),"No RS-44 fixture geometry");
     Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},{},hardware);
     controller.selected(true);
+    const auto console_power=controller.field(F::matrix_radio_fsk).text;
+    const auto console_unit=controller.field(F::matrix_radio_fsk_unit).selected;
     controller.satellite_page(true);
     controller.toggle(F::matrix_gpu,false);
     controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
@@ -236,6 +331,13 @@ void one_click_live_message(ClickStart start) {
     controller.select(F::satellite_operation,"track");
     require(controller.field(F::satellite_ptt).selected=="manual"&&!keyed(),
             "Explicit manual PTT did not survive the tracking transition");
+    if(start!=ClickStart::connecting) {
+        shared_receiver(controller,start==ClickStart::tracking);
+        controller.satellite_page(false);
+        require(controller.field(F::matrix_radio_fsk).text==console_power&&
+                controller.field(F::matrix_radio_fsk_unit).selected==console_unit,
+                "leaving coordinated tracking did not restore Console power");
+    }
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},
              "One-click session failed to close");
@@ -466,6 +568,7 @@ int main() {
         controlled_playback();
         scheduled_live_panel();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        receding_live_receiver();
         one_click_live_message(ClickStart::connecting);
         one_click_live_message(ClickStart::listening);
         one_click_live_message(ClickStart::tracking);

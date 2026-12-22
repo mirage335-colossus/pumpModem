@@ -308,6 +308,36 @@ Both endpoints must agree on a supported profile. See the
 [matched comparisons](../_ref/satellite/Astra-6.3/matched-spacing.md) and
 [earlier noise assumptions](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
 
+### Matching two Matrix stations
+
+With **Auto**, the sender chooses a waveform for its whole message. A
+listening station can choose a different waveform from its own current
+path, even with the same key. For a planned LEO contact, agree on the
+following before the pass.
+
+1. Select the same satellite and **Uplink Δ Hz** at both stations. Match
+   the Matrix version, key, address epoch, FEC channel (including leading
+   zeroes), quiet interval and clock settings. Check both UTC clocks.
+2. Under **Relay model**, choose the same **Shared C/N₀** and **Margin**.
+   For example, try 40 dB-Hz with 13 dB margin if both planned paths
+   support that level. The choices run from 20 to 55 dB-Hz. The number
+   is a common reference for selecting a waveform, in dB-Hz, distinct
+   from an FT report in dB. Both stations still configure their actual
+   antenna, location, power and receiver correction independently.
+3. The receiving station selects **Track Matrix**. Check the rate,
+   spacing and waveform against the sending station's queued plan in
+   **Pass and radio**. A station with a weak return path can still
+   receive. The sender needs the agreed reference throughout its
+   transmission. If there is no fit, check whether a lower shared
+   reference leaves time for the longer waveform, or wait for a better pass.
+
+**Auto** remains the default. The two applications exchange no settings.
+The reference selects an existing Matrix waveform. It adds no cleartext
+header or extra transmission, and supplies no additional RF power.
+While listening with a shared profile, a change in Auto radio power
+alone leaves the current receive stream running.
+See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/contact-planning.md).
+
 ## Try a pass without radio hardware
 
 1. Select **Simulation** under **Matrix audio**. On **Full screen map** try
@@ -745,6 +775,19 @@ launch allowance. A good path to the center alone can leave the outer
 edge short. The **High** countdown still describes your local pass.
 Listening and the nominal satellite footprints stay independent of the target.
 
+For LEO, **Peer RX gain** describes the receiving station's net gain.
+**Same** follows your own **Antenna gain**. For example, a sender using
+a 6 dBi antenna can select **0 dBi** for a vertical at the destination.
+For an area, use a value appropriate to its least favorable receivers.
+Changing this value affects the downlink estimate and scheduling. Local
+listening, uplink drive and equal-station map rings retain your own gain.
+For a stress test, compare 0 and −18 dBi at the receiving end. The second
+value puts one observed shortfall into the downlink for comparison.
+It does not establish the antenna gain at that station.
+If a train fails near culmination, the planner also tries earlier and
+later openings for a distant point or an area. This bounded search can
+miss short opportunities.
+
 The [area calculation](../_ref/satellite/Astra-6.3/reception-area.md)
 assumes comparable receivers, the selected noise environment and local
 Doppler correction at each receiver. Simulation plays through one receiver
@@ -895,9 +938,14 @@ lower ceiling. Simulation, extended dials and converter IFs use the same rule.
 For example, if you normally use 2 W with a directional antenna, select
 **2 W** and enter its net gain toward the spacecraft. Auto can select a
 lower setting to protect the relay. **Pass and radio** shows the actual
-requested percentage and estimated watts. The calculation uses the
-lowest required drive across the remaining pass so the setting can
-stay fixed while transmitting.
+requested percentage and estimated watts. Tracking with an unknown
+message length uses a conservative setting for the remaining pass.
+For a scheduled LEO message, Auto chooses one setting for the actual
+message window, including the launch allowance. It checks the closest
+approach in that interval and recalculates if rate, timing or courtesy
+changes the required drive. A short message early in a pass can use
+more power than a message spanning closest approach. Live launch
+rechecks the selected setting and both propagation legs.
 
 For linear LEO relays the goal is **20% of nominal sustained output
 averaged over active words**. This is the estimated demand of your carrier
@@ -1177,10 +1225,17 @@ digital-segment candidate for QO-100. An explicit offset is measured in Hz
 from the spacecraft's uplink center. Check the complete occupied bandwidth
 against the current allocation and band plan.
 
-The RS-44 **Listen only** window centers on 435.612400 MHz. A lower tone
-near 435.6115 MHz in the [recorded FT4 calls](../_ref/satellite/Astra-6.3/rs44-live-reception.md)
-then falls near 650 Hz audio instead of close to the low-frequency filter edge.
-The earlier 435.613 MHz channel still falls inside the passband.
+For RS-44, **RS-44 RX Hz** under the station coordinates applies a
+receive correction in the spacecraft frame before Doppler. Choose
+**Apply station** after editing. Auto or blank uses the Cedar Park
+estimate of −2600 Hz. Enter **0** for catalog tuning, or a measured
+offset in Hz. This leaves the uplink, shared Matrix carrier and orbit
+untouched. The estimate includes station-dependent errors.
+
+RS-44 **Listen only** uses a separate center at 435.612050 MHz, or
+435.610500 MHz USB before Doppler. The two [recorded return reports](../_ref/satellite/Astra-6.3/rs44-morning-pass.md)
+fall near 513 and 751 Hz. The [earlier 435.6115 MHz callers](../_ref/satellite/Astra-6.3/rs44-live-reception.md)
+and the 435.613 MHz channel also fit.
 
 The JO-97 **Listen only** window centers on 145.857300 MHz in the
 spacecraft frame. This leaves useful audio on both sides for the earlier
@@ -1276,7 +1331,11 @@ after a gap of at least 30 minutes checks the previous center before updating
 it. An error over 24 Hz drops the center and blocks reuse for 90 seconds.
 A single beacon cannot isolate the radio oscillator from timing, orbit or
 spacecraft errors. The offset is never
-subtracted from the observations used for fitting. Old or poor predictions
+subtracted from the observations used for fitting. For RS-44's 435.605 MHz
+CW reference, controlled following starts with the RS-44 receive cue.
+A measured center replaces that cue. Reacquisition and fitting consider
+distinct nominal and −2600 Hz neighborhoods for this beacon only. Other
+beacons retain their original limits. Stale elements
 can also cause this filter to miss real carriers. Search bands admits a
 broader falling track for collection. The orbit fit still needs at least three training passes
 followed by **two validation passes for an area** or **one for Exact site**.

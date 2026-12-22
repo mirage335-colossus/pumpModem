@@ -2,6 +2,11 @@
 
 **22 December 2026 UTC · theoretical calculation and operating assumptions**
 
+**Scheduling update.** The [message-window comparison](contact-planning.md#message-duration-drive-and-remote-reception)
+explains when one fixed setting can serve a short LEO transmission
+without reserving power for a later part of the pass. The instantaneous
+targets and limits below still apply.
+
 **Auto aims for one signal to demand 20% of the nominal sustained RF
 output of the selected linear LEO transponder, averaged over active
 transmission.** This operator-selected objective supersedes the

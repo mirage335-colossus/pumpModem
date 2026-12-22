@@ -1,6 +1,7 @@
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/modem.hpp"
 #include <ft8/decode.h>
 #include <ft8/encode.h>
 #include <ft8/message.h>
@@ -322,6 +323,41 @@ void observed_rs44(const std::filesystem::path& measurements) {
         check(hits==(correction_rate?1u:0u),"RS-44 virtual correction regression");
     }
 }
+void observed_contacts(const std::filesystem::path& measurements) {
+    // Re-enter through Matrix Satellite's detector, including its own
+    // resampler, correction bank and historical deduplication. UTC is the
+    // file origin, never a cue to the decoder about a message or sender.
+    const auto replay=[&](const char* name,double epoch) {
+        std::ifstream in(measurements/"rs44-20261222-am"/name,std::ios::binary);
+        auto wav=modem::read_wav(in,1024*1024);
+        check(wav.sample_rate==12000&&wav.samples.size()==90000,"missing RS-44 contact slot");
+        wav.samples.resize(138000); // same four-second decoder flush as the field replay
+        satellite::Detector detector;
+        detector.set_ft_intensive(true);
+        std::vector<std::string> messages;
+        const auto collect=[&](const auto& events) {
+            for(const auto& event:events)if(event.kind==satellite::Detection::ft4) {
+                check(std::abs(event.utc-epoch-2.972)<.4,"wrong field slot");
+                messages.push_back(event.text);
+            }
+        };
+        for(std::size_t i=0;i<wav.samples.size();i+=1200)
+            collect(detector.push(std::span(wav.samples).subspan(i,1200),12000,epoch+i/12000.,0));
+        for(int n=0;n<500&&detector.ft_pending();++n)collect(detector.replay_ft());
+        check(!detector.ft_pending(),"field recording replay did not drain");
+        std::ranges::sort(messages);
+        return messages;
+    };
+    using Texts=std::vector<std::string>;
+    check(replay("261222_135907.wav",1797947947.5)==
+          Texts{"AB3PI N2YZH +07","AB3PI NF3R +22","CQ WV8T EM98"},
+          "lost simultaneous FT4 reports in the satellite detector");
+    check(replay("highland/261222_140000.wav",1797948000.)==Texts{"N2YZH AB3PI R-11"},
+          "independently received low-audio FT4 reply lost");
+    check(replay("261222_140522.wav",1797948322.5)==
+          Texts{"CQ N2YZH FN22","CQ W9NWR EN54","CQ WV8T EM98","NF3R WB0WQS 73"},
+          "intensive satellite search missed a weak caller in recorded traffic");
+}
 void bank_rollover() {
     auto burst=signal(true,8000,0);
     std::vector<float> pcm(29*8000);
@@ -434,7 +470,7 @@ int main(int argc,char** argv) {
         // Other noise draws near the recorded FT4 levels with a known ground truth.
         residual_drift(true,-15,-3,1024,{.predicted_drift=-15,.seed=217});
         residual_drift(true,-10.7,-6,2116,{.predicted_drift=-10.7,.seed=810});
-        virtual_dial();observed_ft4(measurements);observed_rs44(measurements);
+        virtual_dial();observed_ft4(measurements);observed_rs44(measurements);observed_contacts(measurements);
         independent_capture(true);independent_capture(false);bank_rollover();
         std::cout<<"satellite detector checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

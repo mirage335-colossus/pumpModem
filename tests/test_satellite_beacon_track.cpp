@@ -235,6 +235,74 @@ void competing_offsets() {
     }
     check(!track.bias(start+6),"out-of-window bias");
 }
+void rs44_reference() {
+    using namespace datapump::satellite;
+    constexpr double f=435605000., offset=rs44_reference_rx_trim_hz;
+    const auto arc=[&](BeaconTrack& track,double utc,double delta) {
+        bool seeded=false;
+        for(int i=0;i<6;++i) {
+            const double predicted=f-i*40;
+            track.observe(utc+i*4,predicted+delta,predicted);
+            seeded|=track.onset().has_value();
+        }
+        return seeded;
+    };
+    BeaconTrack named(44909,f),unknown,other(62391,f),wrong_frequency(44909,f+1000);
+    check(arc(named,start,offset)&&named.bias(start+21)==offset,"named RS-44 reference rejected");
+    for(auto* t:{&unknown,&other,&wrong_frequency})arc(*t,start,offset);
+    for(auto* t:{&unknown,&other,&wrong_frequency})
+        check(!t->bias(start+21)&&!t->onset(),"RS-44 reference generalized to unrelated carrier");
+    named.reset();
+    arc(named,start,offset);
+    check(named.bias(start+21)==offset,"reset lost catalog reference");
+    named.reference(44909,f+1000);
+    check(!named.bias(start+21),"changed reference kept old measurements");
+    arc(named,start+60,offset);
+    check(!named.bias(start+81),"changed frequency accepted RS-44 offset");
+    named.reference(44909,f);
+    arc(named,start+120,0);
+    check(named.bias(start+141)==0,"named reference excluded nominal center");
+    for(double delta:{-2099.,-3101.,-1300.,800.}) {
+        named.reset();arc(named,start,delta);
+        named.recheck_saved_arc();
+        check(!named.bias(start+21)&&!named.onset(),"filled gap between reference windows");
+    }
+    named.reset();
+    for(int i=0;i<12;++i) {
+        const double predicted=f-40*i;
+        named.observe(start+i,predicted+offset,predicted,false,{},18.);
+        named.observe(start+i,predicted,predicted,false,{},17.);
+    }
+    check(!named.bias(start+12)&&named.disputed(start+12),"competing reference centers escaped dispute");
+    named.reset();
+    for(int i=0;i<12;++i)
+        check(named.observe(start+i,f+offset,f-40*i)!=Motion::moving,
+              "offset reference converted fixed carrier to motion");
+    check(!named.bias(start+12),"fixed named carrier calibrated receiver");
+    const auto modes=catalog();
+    const auto mode=std::ranges::find(modes,44909,&Mode::norad);
+    check(mode!=modes.end()&&direct_carrier(*mode),"missing RS-44 direct beacon");
+    const auto el=builtin_elements().at(44909);
+    Orbit orbit(el.line1,el.line2);
+    const Site site{30.5129,-97.8187,0};
+    const auto tag=beacon_receiver_tag("RS-44 receiver");
+    std::vector<BeaconSample> samples;
+    constexpr double pass=1797821200.;
+    for(int i=0;i<6;++i) {
+        const double utc=pass+4*i;
+        const auto p=orbit.at(utc,site);
+        check(p&&p->elevation_deg>0,"missing RS-44 restart pass");
+        samples.push_back({f,utc,f*(1-p->range_rate_km_s/299792.458)+offset,tag});
+    }
+    const auto restored=restore_beacon_track(orbit,site,*mode,5,samples,tag,{},pass+21);
+    check(restored.bias(pass+21)==offset,"named reference failed absolute-RF restoration");
+    check(!restore_beacon_track(orbit,site,*mode,5,samples,tag+1,{},pass+21).bias(pass+21),
+          "wrong receiver restored named reference");
+    check(beacon_bias_in_window(44909,f,-2600,1000)&&
+          !beacon_bias_in_window(44909,f,-1300,1000)&&
+          !beacon_bias_in_window(44909,f+1,-2600,1000)&&
+          !beacon_bias_in_window(62391,f,-2600,1000),"recovery bias window escaped named plan");
+}
 }
 
 int main() try {
@@ -244,6 +312,7 @@ int main() try {
     stale_prediction();
     sparse_arc();
     competing_offsets();
+    rs44_reference();
     restart();
     std::cout<<"Satellite beacon motion checks passed\n";
 } catch (const std::exception& e) {

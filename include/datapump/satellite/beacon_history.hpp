@@ -20,7 +20,7 @@ inline std::uint64_t beacon_receiver_tag(std::string_view usb_serial) {
 inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode& mode,
         unsigned radius,std::span<const BeaconSample> samples,std::uint64_t receiver,
         Adjustment parent,double now) {
-    BeaconTrack track;
+    BeaconTrack track(mode.norad,mode.beacon_hz);
     if(!receiver||!std::isfinite(now)||radius>5||!direct_carrier(mode)||
        mode.norad!=orbit.norad()||samples.size()>96)return track;
     double last=-1;

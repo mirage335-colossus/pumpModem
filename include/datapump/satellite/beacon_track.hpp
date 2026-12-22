@@ -1,5 +1,7 @@
 #pragma once
 
+#include "datapump/satellite/frequency_reference.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,7 +21,15 @@ class BeaconTrack {
 public:
     enum class Motion { provisional, stationary, moving };
 
-    void reset() { *this = BeaconTrack{}; }
+    BeaconTrack()=default;
+    BeaconTrack(int norad,double frequency_hz):norad_(norad),frequency_hz_(frequency_hz) {}
+    void reset() { *this = BeaconTrack{norad_,frequency_hz_}; }
+    // Bind the catalog identity before measuring a carrier. A frequency or
+    // spacecraft change retires all prior evidence, including local centers.
+    void reference(int norad,double frequency_hz) {
+        if(norad!=norad_||frequency_hz!=frequency_hz_)
+            *this=BeaconTrack{norad,frequency_hz};
+    }
 
     // Receiver reacquisition only. This combines all local frequency errors,
     // including oscillator, station position, spacecraft and prediction error.
@@ -98,10 +108,10 @@ public:
                    moving.expected_span>=excursion &&
                    moving.rf_span>=excursion && moving.interior()) {
             result=Motion::moving;
-            if(!wide_scan && utc-last_moving_>window && std::abs(now.residual())<=500.)
+            if(!wide_scan && utc-last_moving_>window && allowed_bias(now.residual()))
                 onset_={{moving.earliest.utc,moving.earliest.rf}};
             last_moving_=utc;
-            if (!wide_scan && moving.count>=4 && std::abs(now.residual())<=500.)
+            if (!wide_scan && moving.count>=4 && allowed_bias(now.residual()))
                 learn(utc,moving.median());
         } else if (wide_scan && falling_arc(now)) {
             result=Motion::moving;
@@ -126,7 +136,7 @@ public:
             arc.expected_span<excursion || !arc.interior()) return;
         const double center=arc.median();
         for (const auto& s:history_) {
-            if (s.peak_db || s.audio || s.stationary || std::abs(s.residual())>500. ||
+            if (s.peak_db || s.audio || s.stationary || !allowed_bias(s.residual()) ||
                 std::abs(s.residual()-center)>tolerance) return;
         }
         learn(last.utc,center);
@@ -186,8 +196,9 @@ private:
     static bool valid_rf(double hz) {
         return std::isfinite(hz) && hz>=1e6 && hz<=1e11;
     }
+    bool allowed_bias(double hz) const {return beacon_bias_in_window(norad_,frequency_hz_,hz,500.);}
     void learn(double utc, double center) {
-        if (std::abs(center)>500.) return;
+        if (!allowed_bias(center)) return;
         const double gap=utc-bias_utc_;
         if (bias_ && gap>=1800 && gap<86400.) {
             innovation_=center-*bias_;
@@ -226,6 +237,8 @@ private:
         return false;
     }
 
+    int norad_=0;
+    double frequency_hz_=0;
     std::deque<Sample> history_;
     std::optional<double> bias_,innovation_;
     double checked_utc_=0,last_moving_=-window;

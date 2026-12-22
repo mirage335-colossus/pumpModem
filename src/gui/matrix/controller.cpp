@@ -763,8 +763,9 @@ struct Controller::Impl {
         double carrier, gain, watts, margin, requested_watts;
         bool automatic_power;
         std::optional<double> loss;
-        std::string noise,courtesy;
+        std::string noise,courtesy,peer_gain;
         std::optional<Qo100Station> converter;
+        std::optional<double> shared_cn0;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1542,6 +1543,14 @@ struct Controller::Impl {
     }
     datapump::matrix::Profile profile() const {
         auto configured=configured_profile();
+        if(applied_link&&satellite_attempt&&satellite_attempt->shared_cn0&&
+           applied_link->profile.absolute_carrier_hz==satellite_attempt->carrier) {
+            // The coordinated receiver uses the very same full profile as
+            // the sender, even if Console previously used guarded tones.
+            auto p=applied_link->profile;
+            p.epoch=configured.epoch;
+            return p;
+        }
         if(!wide_offset_active()&&!sub9_active()) {
             if(applied_link) {
                 const auto& applied=applied_link->profile;
@@ -1828,10 +1837,22 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_status)].text=std::move(link_feedback_result);
         ++revision;
     }
+    datapump::matrix::LinkPlan plan_from_inputs(const datapump::matrix::LinkInputs& inputs,
+                    const launch_command::MatrixLinkPatch& settings,datapump::matrix::Profile profile) const {
+        if(satellite_attempt&&satellite_attempt->shared_cn0&&inputs.carrier_hz==satellite_attempt->carrier) {
+            // Track the agreed profile even if the return path does not
+            // support sending. RF power remains the station declaration.
+            auto plan=shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db);
+            plan.profile.epoch=profile.epoch;
+            plan.profile.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
+            return plan;
+        }
+        return datapump::matrix::plan_link(inputs,profile,
+            waveform_choice(settings.waveform.value_or("auto")));
+    }
     datapump::matrix::LinkPlan plan_for(const launch_command::MatrixLinkPatch& settings,
                                         datapump::matrix::Profile profile) const {
-        return datapump::matrix::plan_link(link_inputs(settings),profile,
-            waveform_choice(settings.waveform.value_or("auto")));
+        return plan_from_inputs(link_inputs(settings),settings,profile);
     }
     static std::optional<datapump::matrix::ClockSync> arrival_guidance(const launch_command::MatrixLinkPatch& settings) {
         const auto policy=clock_sync::parse(settings.clock_sync.value_or("default"));
@@ -1916,7 +1937,7 @@ struct Controller::Impl {
             const auto inputs=link_inputs(settings);
             refresh_oscillator_options(&inputs);
             const auto active=profile();
-            draft_link=datapump::matrix::plan_link(inputs,configured_profile(),waveform_choice(settings.waveform.value_or("auto")));
+            draft_link=plan_from_inputs(inputs,settings,configured_profile());
             const auto& plan=*draft_link;
             if(plan.fits)show_fhss(plan.profile);
             else fields[index(Field::matrix_fhss_status)].text="Link rejected · "+plan.limit;
@@ -3772,7 +3793,7 @@ void Controller::restart_live() {
     }
     ++impl_->revision;
 }
-void Controller::apply_pending_link(bool immediate) {
+void Controller::apply_pending_link(bool immediate,bool keep_receiver) {
     if(!impl_->link_apply_at||(!immediate&&Impl::ReplayClock::now()<*impl_->link_apply_at))return;
     if(!impl_->draft_link||!impl_->draft_link->fits) {
         impl_->link_apply_at.reset();
@@ -3793,7 +3814,7 @@ void Controller::apply_pending_link(bool immediate) {
     }
     if(transmitting()||impl_->suite_active()||(impl_->running&&!impl_->live_listener))return;
     impl_->apply_link_plan();
-    restart_live();
+    if(!keep_receiver)restart_live();
     ++impl_->revision;
 }
 void Controller::apply_link_command(std::string_view command) {
@@ -3811,6 +3832,11 @@ void Controller::apply_link_command(std::string_view command) {
     ++impl_->revision;
 }
 void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch) {
+    load_link_draft(patch);
+    apply_pending_link();
+    ++impl_->revision;
+}
+void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     auto settings=impl_->accepted_link_settings;
     const auto merge=[&](auto member) {
         if(patch.*member)settings.*member=patch.*member;
@@ -3945,8 +3971,6 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     // resolves a previously rejected list selection when the plan is applied.
     impl_->resolve_list_on_apply=complete||patch.fhss.has_value();
     impl_->refresh_link_draft(Field::matrix_link_loss,false);
-    apply_pending_link();
-    ++impl_->revision;
 }
 bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
@@ -3971,7 +3995,7 @@ void Controller::set_ft_intensive(bool enabled) {
 bool Controller::satellite_owns(Field f) const {
     if(f==Field::satellite_ft_intensive||SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
-        if(f>=Field::satellite_operation&&f<=Field::satellite_orbit)
+        if(satellite_field(f))
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
                    f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
@@ -4093,16 +4117,29 @@ void Controller::update_satellite(bool visible) {
             p.satellites.effective_watts().value_or(choice(Field::satellite_power)),choice(Field::satellite_margin),
             choice(Field::satellite_power),p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
             p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected,
-            p.satellites.tracking_converter()};
+            p.fields[index(Field::satellite_peer_gain)].selected,
+            p.satellites.tracking_converter(),
+            p.fields[index(Field::satellite_orbit)].selected=="geo"||
+            p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
+                choice(Field::satellite_shared_cn0)};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
     // changes the displayed margin, but cannot restart an in-progress RX
     // train every dB. New relays and explicit operator changes replan.
+    bool keep_receiver=false;
     if(request&&p.satellite_attempt&&p.live_selected()&&p.satellite_carrier==desired&&
        p.satellites.tracking_error().empty()&&p.satellite_attempt->loss&&request->loss) {
         auto changing=*p.satellite_attempt;changing.loss=request->loss;
         if(changing==*request)return;
+        // After closest approach, Auto can change the RF command at
+        // every quantized step. Refresh the complete power declaration,
+        // calibration and readback without losing a shared-profile RX
+        // train. Explicit configuration changes still restart acquisition.
+        changing.watts=request->watts;
+        keep_receiver=changing==*request&&request->shared_cn0&&request->automatic_power&&
+            p.applied_link&&p.live_listener&&p.running&&!p.satellites.pending()&&
+            !p.link_apply_at&&!p.link_draft_changed;
     }
     // A switch to tracking can beat the normal 350 ms typing delay.
     // Commit a valid Console edit before borrowing its link controls.
@@ -4156,8 +4193,10 @@ void Controller::update_satellite(bool visible) {
         next.ordinary_eme_capture=saved.ordinary_eme_capture;
     }
     try {
-        load_link_settings(next);
-        apply_pending_link(true);
+        const bool pilots=keep_receiver&&p.track_console_pilots();
+        load_link_draft(next);
+        apply_pending_link(true,keep_receiver&&pilots==p.track_console_pilots());
+        ++p.revision;
         if(p.link_apply_at||p.accepted_link_settings.shift_hz!=next.shift_hz||
            (desired&&(!p.applied_link||p.applied_link->profile.absolute_carrier_hz!=desired)))
             throw std::invalid_argument("Check the Console link budget and active waveform");
@@ -4684,7 +4723,7 @@ void Controller::suggest_fec_channel() {
 }
 void Controller::edit(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
+    if(satellite_field(field)) {
         if(field==Field::satellite_rx_latitude||field==Field::satellite_rx_longitude) {
             if(transmitting()||value.size()>32)return;
             impl_->satellites.edit_reception(field,std::move(value));
@@ -4693,7 +4732,8 @@ void Controller::edit(Field field,std::string value) {
             if(value.size()>128)return;
             impl_->satellites.filter_places(std::move(value));
             ++impl_->revision;
-        } else if(field==Field::satellite_import||(field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
+        } else if(field==Field::satellite_import||field==Field::satellite_rs44_rx_trim||
+                  (field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
             if(value.size()>(field==Field::satellite_import?1024u*1024u:32u))return;
             if(field==Field::satellite_latitude||field==Field::satellite_longitude||field==Field::satellite_altitude)
                 impl_->satellites.edit_position(field,std::move(value));
@@ -4817,7 +4857,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
+    if(satellite_field(field)) {
         if(!impl_->selected||impl_->closing)return;
         if(SatellitePanel::view_control(field)) {
             if(impl_->satellites.select(field,value))++impl_->revision;

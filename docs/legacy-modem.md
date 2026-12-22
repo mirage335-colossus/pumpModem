@@ -119,8 +119,19 @@ In the Satellite transcript, `RX 012852.5Z odd / reply even` means that the
 received waveform fits the 01:28:52.5 UTC period. If that station keeps
 alternating between transmit and receive, try **Even** under **FT TX slot
 (UTC)**. Check the caller's latest message, mode and frequency before
-answering. Operators can change periods. No received text fills the draft,
-chooses a slot or keys the radio.
+answering. Operators can change periods.
+
+The same dropdown offers **Tune / reply** entries for recent ordinary FT
+decodes in the current uninterrupted capture. Each entry shows the received
+UTC slot, audio frequency and full filtered message. Choosing it moves the
+audio cursor to that signal and selects the opposite TX period. Check the
+draft and preview, then press **Transmit**. The choice preserves your draft
+and does not start transmission. Entries expire after two periods from the
+received boundary. Historic, ambiguous, unsupported and wrong-mode results
+are omitted. Changing station, target, tuning or capture removes the choices.
+Your own sender callsign is omitted when **Amateur callsign** is configured
+under Web of trust. An incoming report addressed to you can still be chosen.
+The displayed sender and signal remain unauthenticated.
 
 | Mode | Even starts each minute | Odd starts each minute | First audio after boundary |
 |---|---|---|---|

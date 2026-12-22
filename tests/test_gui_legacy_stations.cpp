@@ -1,6 +1,7 @@
 #include "../src/gui/legacy/stations.hpp"
 #include "../src/gui/legacy/traffic.hpp"
 #include "../src/gui/legacy/ft_slots.hpp"
+#include "../src/gui/legacy/ft_reply.hpp"
 #include "../src/gui/legacy/radio.hpp"
 #include "../src/gui/control_layout.hpp"
 #include <algorithm>
@@ -125,6 +126,92 @@ void satellite_ft_transcript() {
     check(transcript.text.find("RX ")==std::string::npos&&transcript.text.find("W1XYZ")==std::string::npos&&
           transcript.text.find("Local FT4 playback")!=std::string::npos,
           "FT timing labels bypassed unsigned-message controls or hid a local completion");
+}
+void satellite_reply_choices() {
+    using namespace std::chrono;
+    using legacy::FtSlot;
+    const auto midnight=system_clock::time_point{}+days(1);
+    legacy::MonitorSnapshot rx;
+    rx.active=true;rx.segment=rx.capture_segment=12;
+    legacy::Detection report{{M::ft4,947.917},"AB3PI N2YZH +07"};
+    report.sample_end=50000;
+    report.ft_start_utc=midnight+FtSlot::offset(M::ft4);
+    rx.detections={report};
+    FtReplies replies;
+    replies.update(rx,M::ft4,"AB3PI",midnight+6s);
+    check(replies.entries().size()==1,"Fresh addressed FT4 report offered no reply gesture");
+    const auto original=replies.entries().front();
+    check(original.parity==legacy::FtParity::odd&&original.config.carrier_hz==947.917&&
+          original.label.find("AB3PI N2YZH _07")!=original.label.npos&&
+          original.label.find("000000Z even")!=original.label.npos,
+          "Reply gesture lost measured tone, opposite parity or filtered caller text");
+    check(replies.select(original.id,midnight+6s).has_value()&&
+          !replies.select(original.id,midnight+15s)&&!replies.select(original.id,midnight+6s,"N2YZH"),
+          "Reply selection retained an expired slot or a newly configured local identity");
+    report.ft_corrected=true;report.config.carrier_hz=951;
+    rx.detections={report};replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    check(replies.entries().size()==1&&replies.entries().front().id==original.id&&
+          replies.select(original.id,midnight+7s)->config.carrier_hz==951,
+          "Corrected receive coordinate did not replace the same raw reception");
+    rx.detections.front().ft_corrected=false;rx.detections.front().config.carrier_hz=943;
+    replies.update(rx,M::ft4,"AB3PI",midnight+8s);
+    check(replies.entries().front().config.carrier_hz==951,"Raw duplicate replaced corrected tuning");
+    replies.update(rx,M::ft4,"n2yzh",midnight+8s);
+    check(replies.entries().empty(),"Local sender callsign retained a self reply");
+
+    const auto reject=[&](legacy::Detection d,const char* reason){
+        replies.clear();rx.detections={std::move(d)};
+        replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+        check(replies.entries().empty(),reason);
+    };
+    auto invalid=report;invalid.config.historical_search=true;
+    reject(invalid,"Intensive history created a live reply");
+    invalid=report;invalid.config.mode=M::ft8;reject(invalid,"Wrong FT mode created a reply");
+    invalid=report;invalid.sample_end=0;reject(invalid,"Undated capture created a reply");
+    invalid=report;invalid.ft_start_utc.reset();reject(invalid,"Missing UTC created a reply");
+    invalid=report;invalid.ft_start_utc=*report.ft_start_utc+1001ms;
+    reject(invalid,"Ambiguous UTC phase created a reply");
+    invalid=report;invalid.text="CQ AB3PI EM10";reject(invalid,"Local CQ created a self reply");
+    invalid=report;invalid.text="THANKS FOR QSO";reject(invalid,"Free text created a reply gesture");
+    invalid=report;invalid.text="[unsupported format]";reject(invalid,"Unsupported message created a reply");
+    invalid=report;invalid.text="AB3PI N2YZH HELLO";reject(invalid,"Unrecognized message suffix created a reply");
+    invalid=report;invalid.text="CQ * N2YZH FN22";reject(invalid,"Unrecognized CQ modifier created a reply");
+    invalid=report;invalid.config.carrier_hz=std::numeric_limits<double>::quiet_NaN();
+    reject(invalid,"Nonfinite audio carrier created a reply");
+
+    rx.detections={report};replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    rx.detections.clear();rx.loss=true;replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    check(replies.entries().empty(),"Capture loss retained a reply from earlier audio");
+    rx.loss=false;rx.detections={report};replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    rx.capture_segment=13;replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    check(replies.entries().empty(),"Changed capture inherited an old queued reply");
+    rx.segment=13;rx.detections={report};replies.update(rx,M::ft4,"AB3PI",midnight+7s);
+    replies.update(rx,std::nullopt,"AB3PI",midnight+7s);
+    check(replies.entries().empty(),"Leaving the FT satellite operation retained a reply");
+
+    report.config.mode=M::ft8;report.ft_start_utc=midnight+15s+FtSlot::offset(M::ft8);
+    rx.detections={report};replies.update(rx,M::ft8,"AB3PI",midnight+29s);
+    check(replies.entries().size()==1&&replies.entries().front().parity==legacy::FtParity::even,
+          "Odd FT8 reception chose the wrong reply period");
+    replies.update(rx,M::ft8,"AB3PI",midnight+45s);
+    check(replies.entries().empty(),"Stale FT8 offered a reply");
+    report.config.mode=M::ft4;report.ft_start_utc=midnight+FtSlot::offset(M::ft4);
+    rx.detections.clear();
+    for(int i=0;i<20;++i) {
+        report.config.carrier_hz=300+i*50;
+        rx.detections.push_back(report);
+    }
+    replies.update(rx,M::ft4,"AB3PI",midnight+6s);
+    check(replies.entries().size()==16,"Simultaneous callers exceeded the bounded reply list");
+    replies.clear();
+    report.text="CQ DX W1XYZ FN42";rx.detections={report};
+    replies.update(rx,M::ft4,"AB3PI",midnight+6s);
+    check(replies.entries().size()==1,"Directed CQ lost its sender");
+    report.text="CQ N2YZH";rx.detections={report};
+    replies.update(rx,M::ft4,"AB3PI",midnight+6s);
+    check(replies.entries().size()==2,"CQ without a locator lost its sender");
+    replies.update(rx,M::ft4,"AB3PI",midnight-1s);
+    check(replies.entries().empty(),"A clock moving before a receive slot retained its reply");
 }
 void mfsk_sources() {
     Stations::Fields fields;
@@ -257,6 +344,6 @@ void scan_selection() {
 }
 }
 int main() {
-    try {reports();streams();satellite_ft_transcript();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
+    try {reports();streams();satellite_ft_transcript();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

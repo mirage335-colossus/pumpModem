@@ -155,8 +155,13 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
     return value;
 }
 }
-bool owns(Field field) {
+bool satellite_field(Field field) {
     return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
+           field==Field::satellite_rs44_rx_trim||field==Field::satellite_peer_gain||
+           field==Field::satellite_shared_cn0;
+}
+bool owns(Field field) {
+    return satellite_field(field)||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -258,7 +263,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
         "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
-        "Antenna gain in dBi at each ground station for other satellites. QO-100 uses separate TX and RX settings in Relay model.");
+        "Local antenna gain in dBi. The destination follows this gain unless Peer RX gain is set separately. QO-100 uses TX and RX settings in Relay model.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
         "With USB control, Auto allows up to 100% radio power. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
@@ -329,6 +334,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
     setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
         "Actual low-side upconverter LO in Hz. The radio supplies IF to the converter. Set the measured converter and antenna gain in Relay model.");
+    setting(Kind::text,F::satellite_rs44_rx_trim,{953,170,123,28},"RS-44 RX Hz",
+        "Track Matrix receive correction in the spacecraft frame. Auto starts at the local field estimate of -2600 Hz. Enter 0 for nominal tuning, or a measured correction, then Apply station. Uplink and orbital elements are independent.");
+    setting(Kind::choice,F::satellite_peer_gain,{1076,170,124,28},"Peer RX gain",
+        "Destination receive antenna gain in dBi for LEO Matrix link planning and pass scheduling. Same follows Antenna gain. Local listening, transmit power and equal-station map coverage retain the local antenna setting.");
     setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",
         "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
     setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
@@ -392,6 +401,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Net microwave EIRP gain relative to radio PEP in dB, including converter, amplifier, feeder and dish. Enter the measured chain gain. Radio power alone does not establish microwave output.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,567,113,28},"QO RX dBi",
         "Net receiving antenna gain in dBi after feeder losses. Used for QO-100 planning and simulated reception.");
+    setting(Kind::choice,F::satellite_shared_cn0,{814,567,386,28},"Shared C/N₀",
+        "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate. This changes neither radio power nor the UTC clock.");
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,604,386,79});

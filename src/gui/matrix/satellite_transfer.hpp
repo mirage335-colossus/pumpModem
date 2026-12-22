@@ -41,9 +41,9 @@ struct SatelliteTransfer {
     // Other simulated paths retain the caller's configured arrival delay.
     std::optional<double> propagation_seconds{};
 };
-// Minimum quantized automatic uplink target over the remaining predicted
-// pass, including any sampled closest-approach root. Zero is unachievable.
-// Set this power before a train and retain it until transmission ends.
+// Conservative preset while tracking without a known message duration.
+// Reservations check one fixed setting across the actual train and its
+// launch allowance. Zero denotes an unachievable setting.
 double satellite_pass_watts(const satellite::Orbit&,SatelliteOpportunity,
     satellite::Site station,SatelliteSettings,double utc);
 // Recheck the reserved waveform and fixed power at the actual live opening.
