@@ -9,6 +9,13 @@ correctly synchronized call can land in the other station's transmit
 period and [what to record](field-lessons.md#what-to-record) for the
 measurements still missing.
 
+**Terrestrial control experiment, 22 December UTC.** The Cedar Park
+[FT8 receiver sweep](hf-ft8-replay.md) compares ordinary and intensive
+searches on the same IC-7100 audio. The [Matrix replay](hf-matrix-replay.md)
+adds known Matrix words to those backgrounds. The [control checks](hf-background.md)
+explain which interference measurements transfer to the fixed-dial receiver
+and why they cannot establish an RF path loss or a satellite link budget.
+
 **JO-97 and TO-108, 22 December UTC.** The [Cedar Park field study](jo97-to108-field.md)
 records [29 attended FT4 calls](measurements/jo97-to108-20261222/calls.csv).
 WSJT-X decoded all four regenerated tone placements offline. Local radio

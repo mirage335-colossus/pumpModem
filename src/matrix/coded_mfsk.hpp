@@ -78,6 +78,40 @@ class MfskBankData {
     std::vector<Coefficients> complex_history_;
     std::vector<std::array<double, capacity>> sums_;
     std::array<std::array<std::complex<double>, capacity>, 4> phasors_{};
+    // Estimate stationary interference in physical frequency order. Only
+    // disjoint symbol apertures update the estimate. Keep one aperture
+    // pending so a look never supplies its own background, even for the
+    // offset start phases between updates.
+    // The time constant is twelve symbols after a running-mean start.
+    // Require three preceding observations. A peak over 6 dB above the
+    // median switches on the weighting. Leave an essentially empty floor
+    // (e.g. a clean isolated tone with only round-off elsewhere) alone.
+    struct Background {
+        Spectrum mean{}, pending{}, weight{};
+        unsigned count = 0;
+        float ceiling = 0;
+
+        void observe(const Spectrum& raw) {
+            if (count) {
+                const float rate = 1.f / count;
+                for (unsigned i = 0; i < capacity; ++i)
+                    mean[i] += (pending[i] - mean[i]) * rate;
+            }
+            count = std::min(12u, count + 1);
+            pending = raw;
+            if (count < 4) return;
+            auto ordered = mean;
+            std::nth_element(ordered.begin(), ordered.begin() + capacity / 2, ordered.end());
+            const auto floor = ordered[capacity / 2];
+            const auto peak = *std::max_element(ordered.begin() + capacity / 2, ordered.end());
+            ceiling = floor > 0 && peak > 4 * floor && peak < 1.e5f * floor ? 16 * floor : 0;
+            // Reduce persistent outliers without boosting a spectral null.
+            // Bound a new interferer's first few rows while the mean adapts.
+            if (ceiling)
+                for (unsigned i = 0; i < capacity; ++i)
+                    weight[i] = mean[i] > 2 * floor ? std::max(.01f, 2 * floor / mean[i]) : 1.f;
+        }
+    } background_;
     std::uint64_t origin_{}, next_{};
     std::vector<Sample> device_apertures_;
 
@@ -196,6 +230,10 @@ class MfskBankData {
         auto& row = history_[window * rows_ + next_ % rows_];
         const auto side = window ? 4u : side_bins_;
         const auto shift = center(window);
+        // Short 32/64-position coherent symbols on a fixed dial only.
+        // A different dwell or RF return need not share this background.
+        const bool learn = coherent_ && !fhss_ && positions_ == capacity && looks_ <= 10 && slot + 1 == depth;
+        Spectrum observed{};
         double total = 0., squares = 0.;
         for (unsigned i = 0; i < positions_; ++i) {
             // In each base look, half-grid side projections protect
@@ -218,10 +256,14 @@ class MfskBankData {
                 previous = coefficients[k];
                 power = std::norm(phasors[i]);
             }
+            if (learn) observed[i] = static_cast<float>(power);
+            if (background_.ceiling)
+                power = std::min(power * background_.weight[i], double(background_.ceiling));
             row.power[i] = static_cast<float>(power);
             total += power;
             squares += power * power;
         }
+        if (learn) background_.observe(observed);
         // Conditional on the measured row, a wrong keyed placement is
         // uniform over its physical positions. Estimate its exact first
         // two moments, including correlation between overlapping FFT bins.
@@ -296,6 +338,7 @@ public:
     void reset(std::uint64_t first) {
         forget_frequency();
         level_ = {};
+        background_ = {};
         origin_ = first;
         next_ = 0;
         std::ranges::fill(previous_, Spectrum{});

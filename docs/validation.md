@@ -58,6 +58,41 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Fixed-dial Matrix reception, 22 December 2026 UTC
+
+The [Cedar Park FT8 sweep](../_ref/satellite/Astra-6.3/hf-ft8-replay.md)
+used the IC-7100 built-in USB audio and direct serial control with
+transmission disabled. The [Matrix experiment](../_ref/satellite/Astra-6.3/hf-matrix-replay.md)
+compares the same known FSK words over those recorded backgrounds.
+The IC-7100 did not transmit Matrix data. The change affects only the
+receiver's short, coherent, fixed-dial 32/64-position MFSK scoring.
+It makes no change to transmitted symbols or the link planner.
+
+The 23 directly receivable dials gave 36 ordinary FT8 decodes and
+four more from historical search. The later 40 m and 80 m recordings
+gave 63 ordinary decodes and two more from history.
+In paired offline trials on these later recordings the original
+coherent receiver recovered 4 of 32 injected Matrix words and the
+revised receiver recovered 27. On the 21 other dials the result was
+224 to 241 of 336, with 16 of the 17 gains from one 70 cm recording.
+Both comparisons reuse backgrounds. They do not support adding a
+general dB credit to the link budget.
+
+In the [clean-channel comparison](../_ref/satellite/Astra-6.3/hf-background.md)
+the original and revised CPU receivers agreed on all 256 injections and
+128 noise-only starts. With three persistent in-band carriers the original
+missed both grids and the revised receiver recovered both. These small,
+paired checks do not establish a universal sensitivity level, a calibrated
+RF threshold or a field false-alarm rate.
+
+The Release application built and all 28 shared contract tests passed.
+The targeted Matrix simulation `--helper-carrier` checks passed, including
+the persistent-carrier, gain, chunking, gap and quiet-completion regression.
+The Matrix wire, frequency and auxiliary tests, Legacy FT and monitor
+tests including fallback and native monitor, USB access setup, local
+access and native offline checks passed. This is targeted CPU validation.
+The full Matrix simulation group and GPU performance were outside this run.
+
 ## Intensive FT search and Legacy scanning, 22 December 2026 UTC
 
 The [recorded comparison](../_ref/satellite/Astra-6.3/intensive-ft-search.md)

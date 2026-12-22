@@ -2653,6 +2653,56 @@ void denser_mfsk_preserves_data_and_physical_quiet() {
     }
 }
 
+void mfsk_persistent_in_band_signals() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const auto key = Crypto::amateur();
+    for (auto grid : {Waveform::mid_15_62, Waveform::mid_15_31}) {
+        const Profile p{.copies = 2, .waveform = grid, .coded_mfsk = true,
+                        .mfsk_looks = grid == Waveform::mid_15_62 ? 4u : 2u};
+        Search search{.first_ordinal = 17, .ordinal_count = 1, .quiet_slots = 1,
+                      .carrier_radius_hz = 7.5, .workers = 1, .compute = Compute::cpu};
+        search.acquisition_window_samples = 4000;
+        search.keep_detector = search.spread = false;
+        search.mfsk_coherent_symbol = true;
+        const auto word = modulate(p, make_schedule(p, key, 17), 173);
+        // Three stationary neighbors continue through the physical quiet slot.
+        // Each has eight times the wanted tone's voltage. Neither the receiver
+        // nor its background estimate gets their frequencies or the DATA onset.
+        std::vector<Sample> input(3 * word.size() + 5000);
+        std::mt19937 engine(95384);
+        std::normal_distribution<float> gaussian(0.f, 1.f);
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            input[i] = {gaussian(engine), gaussian(engine)};
+            for (double f : {-500.75, 186.5, 752.})
+                input[i] += Sample(std::polar(2., 2 * std::numbers::pi * f * i / p.iq_rate()));
+        }
+        Receiver rx(p, key, search);
+        const auto absent = rx.push(input);
+        require(std::ranges::none_of(absent, [](const Receipt& r) {
+            return r.decision == Decision::data || r.decision == Decision::complete;
+        }), "Persistent carriers alone admitted a Matrix message");
+        rx.discontinuity();
+        for (std::size_t i = 0; i < word.size(); ++i)
+            input[i + 3117] += word[i] * Sample(std::polar(.25, 2 * std::numbers::pi * 1.25 * i / p.iq_rate()));
+        const auto recovered = [](const auto& events) {
+            return events.size() == 2 && events.front().decision == Decision::data &&
+                events.front().payload == 173 && events.front().ordinal == 17 &&
+                events.back().decision == Decision::complete && events.back().ordinal == 18;
+        };
+        const auto full = rx.push(input);
+        require(recovered(full), "Persistent in-band tones hid weak coherent MFSK or its physical quiet");
+        Receiver fresh(p, key, search);
+        for (auto& z : input) z *= .0001f;
+        std::vector<Receipt> streamed;
+        for (std::size_t i = 0; i < input.size(); i += 397)
+            for (auto& r : fresh.push(std::span(input).subspan(i, std::min<std::size_t>(397, input.size() - i))))
+                streamed.push_back(std::move(r));
+        require(recovered(streamed) && std::abs(full.front().score - streamed.front().score) < .002f,
+                "MFSK background depended on input gain, push boundaries or pre-gap history");
+    }
+}
+
 void mfsk_strong_carrier_keeps_data_sensitivity() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -9225,6 +9275,7 @@ int main(int argc, const char* const* argv) {
             console_beacon_simulations();
             denser_mfsk_carrier_boundaries();
             denser_mfsk_preserves_data_and_physical_quiet();
+            mfsk_persistent_in_band_signals();
             mfsk_strong_carrier_keeps_data_sensitivity();
             console_carrier_simulation_and_preview();
             console_carrier_observed_after_channel();
@@ -9382,6 +9433,7 @@ int main(int argc, const char* const* argv) {
         console_carrier_observed_after_channel();
         denser_mfsk_carrier_boundaries();
         denser_mfsk_preserves_data_and_physical_quiet();
+        mfsk_persistent_in_band_signals();
         mfsk_strong_carrier_keeps_data_sensitivity();
         console_carrier_power_and_timing();
         console_carrier_preserves_quiet_slots();

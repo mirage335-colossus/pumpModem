@@ -2402,6 +2402,24 @@ interior spectra of each decoded symbol and reports the aggregate peak
 in 31.25 Hz steps (15.625 Hz for 64 positions). A required GPU search reports unavailable for coded
 MFSK. Automatic can use Vulkan projection and CPU scoring.
 
+**Persistent in-band signals on a fixed dial.** Short coherent symbols
+with 32 or 64 tone positions and at most ten looks reuse the receiver's
+existing projections to estimate interference at each physical frequency.
+Only disjoint symbols train that estimate. An extra symbol of delay keeps
+overlapping arrival trials out of their own reference. When a narrow peak
+persists above the typical background, the receiver discounts positions
+that have stayed loud and limits the contribution of new peaks. A gap
+clears the estimate. The receiver still evaluates every position and uses
+the conditioned powers for both scoring and the conditional moment check.
+
+This automatic receive operation leaves the waveform, format, acquisition
+cutoff and quiet-slot requirements unchanged. RF hopping, wide searches,
+16-position symbols and long holds retain their existing processing.
+The [fixed-dial checks](../_ref/satellite/Astra-6.3/hf-background.md)
+describe when it helped, including two later HF recordings. The improvement
+depends on what else is in the passband. A rapidly changing interferer or
+a signal covering much of the band can evade the estimate.
+
 **FHSS obstruction tolerance.** During both acquisition and tracking,
 the coded MFSK receiver normalizes the 128 or 256 complex samples in each
 look to unit RMS before the FFT. This bounds each look's contribution
