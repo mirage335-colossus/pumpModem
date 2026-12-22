@@ -436,6 +436,12 @@ struct Detector::Impl {
         }
         legacy::FtxBrowser::GridCallback callback(Impl& owner,bool historical) {
             return [this,&owner,historical](legacy::Config config,std::string_view text,std::int64_t start_sample,bool standard_grid) {
+                  if(historical) {
+                      // Back to the real bank's time axis for UTC, offset
+                      // lookup and fitting. Never accept a padded start.
+                      start_sample-=hilbert_delay;
+                      if(start_sample<0)return;
+                  }
                   const int duration=config.mode==legacy::Mode::ft4?40320:101120;
                   auto mid=start_sample+duration/2;
                   if(mid<0||mid>=static_cast<std::int64_t>(offsets.size()))return;
@@ -473,7 +479,15 @@ struct Detector::Impl {
             if(cursor>=count)return;
             // Reuse the exact real component supplied to live search. Never
             // reconstruct phase from the current slope or current radio dial.
-            if(!replay)replay=std::make_unique<legacy::FtxBrowser>(true,callback(owner,true),false,false);
+            if(!replay) {
+                replay=std::make_unique<legacy::FtxBrowser>(true,callback(owner,true),false,false);
+                // The first analytic sample is centered 31 samples into
+                // the capture. Align the replay grid to the input clock
+                // so it need not repeat the live bank's timing blind spots.
+                // Every subsequent bank starts an integer 15 s later.
+                constexpr std::array<float,hilbert_delay> prefill{};
+                replay->push(prefill);
+            }
             std::array<float,384> part;
             const int n=std::min(count-cursor,static_cast<int>(part.size()));
             for(int i=0;i<n;++i)part[i]=received[static_cast<std::size_t>(cursor+i)].real();

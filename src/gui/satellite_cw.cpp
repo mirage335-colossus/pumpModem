@@ -49,6 +49,8 @@ struct BeaconCw::Impl {
     std::array<float,block> audio{};
     std::unique_ptr<legacy::Receiver> receiver;
     std::string words;
+    struct Mark {double utc,hz,quality;};
+    Mark last_mark{};
     std::int64_t count=0, receiver_first=0;
     int since_fft=0, sum_index=0, audio_index=0, votes=0;
     int coherent_count=0;
@@ -67,38 +69,50 @@ struct BeaconCw::Impl {
         sum={};sums.fill({});history.fill({});spectrum.power.fill(0);
         locked=false;frames=0;words.clear();receiver.reset();output=nullptr;
     }
+    void word_boundary() {
+        // Legacy normally waits for the next decoded character before
+        // delivering a separator. A beacon may remain quiet after its ID.
+        // Commit at most once, even if a separator arrives later.
+        if(words.empty()||words.back()==' ')return;
+        const auto start=words.find_last_of(' ')+1;
+        const auto token=std::string_view(words).substr(start);
+        if(output&&token.size()>=4&&
+           token.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==token.npos&&
+           token.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ")!=token.npos) {
+            Detection event{Detection::cw,last_mark.utc,last_mark.hz,last_mark.quality};
+            event.text=words;
+            output->push_back(std::move(event));
+            // Never tag a later unrelated word with a previous identifier.
+            words.clear();
+            return;
+        }
+        words.push_back(' ');
+        if(words.size()>=24)words.clear();
+    }
     void start_receiver() {
         words.clear();
         receiver=std::make_unique<legacy::Receiver>(legacy::Config{legacy::Mode::morse,700,1},
             [this](std::string_view text) {
                 if(!receiver||!receiver->morse_observation().supported)return;
                 for(char c:text) {
-                    if(c==' ') {
-                        if(words.empty()||words.back()==' ')continue;
-                        const auto start=words.find_last_of(' ')+1;
-                        const auto token=std::string_view(words).substr(start);
-                        const bool word=token.size()>=4 &&
-                            token.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==token.npos &&
-                            token.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ")!=token.npos;
-                        if(word && output) {
-                            // The Legacy observation dates the end of the
-                            // actual mark, not the later text callback.
-                            const auto mark=receiver->morse_observation().sample_end;
-                            const auto index=static_cast<std::int64_t>(receiver_first)
-                                +static_cast<std::int64_t>(mark)-block*averages/2;
-                            double utc=block_utc,expected=block_expected;
-                            if(index>=0 && index<count && count-index<=history_size) {
-                                utc=last_utc+double(index-(count-1))/rate;
-                                expected=expected_history[index&(history_size-1)];
-                            }
-                            Detection d{Detection::cw,utc,expected+residual,quality};
-                            d.text=words;
-                            output->push_back(std::move(d));
+                    if(c==' '||c=='\n') {
+                        word_boundary();
+                        if(c=='\n')words.clear();
+                    } else {
+                        // The separator callback can already refer to the
+                        // next word. Save the current character's own end.
+                        const auto mark=receiver->morse_observation().sample_end;
+                        const auto index=receiver_first+static_cast<std::int64_t>(mark)-block*averages/2;
+                        double utc=block_utc,expected=block_expected;
+                        if(index>=0&&index<count&&count-index<=history_size) {
+                            utc=last_utc+double(index-(count-1))/rate;
+                            expected=expected_history[index&(history_size-1)];
                         }
-                        words.push_back(' ');
-                    } else if((c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'||c=='?') {
+                        last_mark={utc,expected+residual,quality};
                         if(words.size()>=24)words.clear();
-                        words.push_back(c);
+                        // Retain a break for punctuation rather than joining
+                        // two fragments into a spurious identifier.
+                        words.push_back((c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'?c:'?');
                     }
                 }
                 if(words.size()>=24)words.clear();
@@ -125,6 +139,8 @@ struct BeaconCw::Impl {
         block_expected=expected;
         for(int i=0;i<block;++i)audio[i]=level*static_cast<float>(std::sin(tau*700*i/rate));
         receiver->push(audio);
+        const auto observation=receiver->morse_observation();
+        if(observation.supported&&observation.word_gap)word_boundary();
     }
     void search(double t,double expected) {
         // The FFT is over the predicted-frequency-demodulated signal. A

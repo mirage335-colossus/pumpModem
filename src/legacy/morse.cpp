@@ -206,6 +206,12 @@ public:
     std::uint64_t message_deadline()const {
         return edge_+static_cast<std::uint64_t>(std::ceil(pause()));
     }
+    bool observed_word_gap()const {
+        // A terminal beacon ID can be followed by silence indefinitely.
+        // Report the physical gap without synthesizing a text separator.
+        return active_&&!mark_&&!pending_&&emitting_at_==edge_&&
+            word_boundary((static_cast<double>(tick_-edge_)+bias_)/unit_);
+    }
     bool long_pause()const {
         // Only a supported mixed clock may reacquire after 750 ms.
         // A shorter hold let adjacent stations seize the clock during
@@ -632,6 +638,9 @@ private:
     void advance(std::uint64_t at) {
         if(!mark_&&!pending_&&have_mark_)check_letter(static_cast<double>(at-edge_));
     }
+    bool word_boundary(double units)const {
+        return units+(last_dash_?compression_:0.)>=word_gap_&&emitted_&&have_letter_;
+    }
     void transition(bool on,std::uint64_t at) {
         if(on) {
             if(have_mark_) {
@@ -640,7 +649,7 @@ private:
                 const double units=(gap+bias_)/unit_;
                 if(!sequence_.empty()&&sequence_.size()<mark_ends_.size())pauses_[sequence_.size()]=units;
                 if(track_spacing_)observe_gap(units);
-                if(units+(last_dash_?compression_:0.)>=word_gap_&&emitted_&&have_letter_&&callback_) {
+                if(word_boundary(units)&&callback_) {
                     // CW has no message-length header. An observed pause
                     // longer than ordinary word spacing starts a new row.
                     // Wait for a real following character. A return to
@@ -766,7 +775,11 @@ public:
             if(++count_%hop==0)observe();
         }
     }
-    MorseObservation morse_observation() const override {return observation_;}
+    MorseObservation morse_observation() const override {
+        auto result=observation_;
+        result.word_gap=selected_>=0&&timing_[static_cast<unsigned>(selected_)].observed_word_gap();
+        return result;
+    }
 private:
     void observe() {
         std::array<double,9> narrow{};

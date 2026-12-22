@@ -536,7 +536,10 @@ The **Relay model** subtab also has two simulation controls.
   GEO is unchanged. These are stress tests with no assigned likelihood.
 
 The midpoint residual describes a frequency error on the simulated
-Matrix path. If it exceeds the configured receiver search, the signal
+Matrix path. Standard aging, a local correction and displacement inside
+the selected site radius can all change the error during a transmission.
+The simulation follows this motion on both legs, including the sign
+reversal at an inverting relay. If the error exceeds the receiver search, the signal
 can go undetected. Larger errors beyond ±31.25 Hz shift the simulated
 frequencies along the entire path. The receiver still uses the original
 search range. A signal outside the audio capture band can disappear
@@ -883,7 +886,11 @@ five seconds of the opening. A slow capture handoff can use the remaining
 allowance. Missed openings, changed USB pairing, invalid tracking or an
 unconfirmed required PEP reference cancel the attempt. The audio worker checks timing before
 keying, after readiness and at the actual UTC opening. The whole train,
-including any Helper audio and closing quiet slots, must still fit.
+including acquisition and closing quiet slots, must still fit.
+Satellite uses the planned UTC waveform and assigns the available
+message power to DATA. A guarded Console tone pool, separate carrier,
+auxiliary message, Helper and cover power stay on the Console. Leaving
+tracking restores the borrowed Console settings.
 
 ### Transmitting under direct control
 
@@ -985,21 +992,41 @@ sets the mean signal power relative to that setting. When a reduction
 will stay in effect, Auto can raise the RF setting to recover the same
 mean demand. See [how the percentages interact](#average-power-courtesy).
 
-**Extra power for a marginal message.** Before transmission, the planner
-checks the available radio steps and possible openings for the complete
-train at the ordinary target. If none of those openings fits, Auto can
-evaluate **25%**, then **30%**, in that same forecast on RS-44, JO-97 and
-TO-108. It keeps the first feasible target and checks the launch again.
-The higher targets require full courtesy amplitude, room below radio
-full scale and no predicted overlap with a sensitive relay. An explicit
-watt limit, a sensitive target or QO-100 keeps the ordinary policy.
-These percentages are engineering choices. A change from 20% to 30%
-buys at most about 1.76 dB at fixed geometry before compression and
-radio limits. It cannot compensate for an arbitrary building loss.
+**Choosing an opening.** For a remote receiver or an RX area under power
+control, the planner also looks for the strongest combined link. The
+best downlink can be minutes away from the highest common elevation.
+It checks the complete message again at the alternative opening,
+including radio steps, UTC alignment, closing silence and launch slack.
+It keeps the faster train if it finishes no later. At equal airtime a
+stronger opening can improve reserve. **Transmit now** retains priority
+for the first usable UTC opening in a current pass.
+
+**Extra power for a marginal message.** Before the first transmission,
+Auto compares **20%, 25% and 30%** modeled demand on RS-44, JO-97 and
+TO-108. A higher target can make a message fit, permit an immediate
+opening, or shorten the train while still meeting **Margin**. At the
+same duration, when less than 1 dB remains above the requested reserve,
+an improvement of at least 0.5 dB can justify another step. A feasible
+shared waveform stays fixed. **40%** is available only when the planner
+finds no complete fit through 30%. The launch is checked again.
+
+Extra demand requires full courtesy amplitude, available radio headroom
+and no predicted sensitive overlap during that opening. Explicit watt
+limits, sensitive relays and QO-100 retain their ordinary policies.
+The percentages are engineering choices, with no verified safe share.
+Going from 30% to 40% adds at most 1.25 dB at fixed geometry before
+limiting. At full radio output the additional gain is zero. A higher
+target cannot repair an interruption in relay service.
 
 Read **Planned RF**, **Min relay demand**, **min carrier** and **min RX
 margin** together. These are separate estimates over the reserved window.
 The weakest demand can fall short of the target even at full radio drive.
+**Extra RX loss after reserve** estimates how much further loss the
+destination alone could tolerate after the selected building loss,
+margin and any shared level. It accounts for noise at both receivers.
+For example, 10 dB of entered building loss and 2 dB extra means the
+model could accommodate about 12 dB total under those same assumptions.
+Neither a building survey nor a guarantee of reception is implied.
 Check gain, audio drive, feed losses, RF output and tuning before attributing
 a weak result to the satellite. For an agreed **Shared C/N₀**, the plan
 must still supply that level at the destination with the selected indoor
@@ -1288,16 +1315,17 @@ estimate of −2600 Hz. Enter **0** for catalog tuning, or a measured
 offset in Hz. This leaves the uplink, shared Matrix carrier and orbit
 untouched. The estimate includes station-dependent errors.
 
-RS-44 **Listen only** uses a separate center at 435.612050 MHz, or
-435.610500 MHz USB before Doppler. The two [recorded return reports](../_ref/satellite/Astra-6.3/rs44-morning-pass.md)
-fall near 513 and 751 Hz. The [earlier 435.6115 MHz callers](../_ref/satellite/Astra-6.3/rs44-live-reception.md)
+RS-44 **Listen only** uses a separate center at 435.612040 MHz, or
+435.610490 MHz USB before Doppler. The two [recorded return reports](../_ref/satellite/Astra-6.3/rs44-morning-pass.md)
+fall near 523 and 761 Hz. The [earlier 435.6115 MHz callers](../_ref/satellite/Astra-6.3/rs44-live-reception.md)
 and the 435.613 MHz channel also fit.
 
-The JO-97 **Listen only** window centers on 145.857300 MHz in the
-spacecraft frame. This leaves useful audio on both sides for the earlier
-145.858 MHz example and a [captured FT4 signal](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
-near 145.856560 MHz. This receive adjustment leaves the Matrix channel
-and simulated caller frequencies unchanged.
+The JO-97 **Listen only** window centers on 145.857238 MHz, or
+145.855688 MHz USB before Doppler. It includes the [low callers from
+the later pass](../_ref/satellite/Astra-6.3/second-pass.md) and the
+[earlier high caller](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
+with little room at the filter edges. These choices leave Legacy's
+split dials, the Matrix channel and simulated caller frequencies unchanged.
 
 During automatic live **Listen only**, one physical dial setting can cover
 one FT8 or two FT4 UTC slots. The software uses the predicted midpoint if
@@ -1336,6 +1364,9 @@ the predicted band or a complete expected CW identifier in a beacon window.
 **Pass and radio** shows recent decoded text. Partial CW transcriptions can
 contain errors. The listener matches whole words for LASARsat, RS-44 and
 FO-29 after decoding. Seeing a beacon does not establish relay availability.
+The decoder can finish a word from a measured Morse gap even when the
+beacon sends no next character. The frequency tracker evaluates carrier
+motion separately. An identifier alone cannot update the orbit.
 Repeated messages from the same four-character grid share one dot. Evidence
 expires after 24 hours on the active clock. The displayed time is local to the station. The dB value for a power hit
 compares a tracked spectral peak with the median in-band bin. It does not

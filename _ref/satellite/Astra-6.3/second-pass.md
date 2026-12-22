@@ -191,6 +191,85 @@ host's no-new-privileges flag prevented the device-specific
   ground RF frequency near 145.908700 MHz. Counting power alone would
   have been misleading.
 
+### Recovering the final beacon word
+
+The original tuned Legacy result above and the following automatic
+[satellite CW replay](../../../tests/test_satellite_cw.cpp) exercise
+different paths. A fresh satellite detector used to wait for another
+mark before publishing the last word. None of the three individual
+12 s clips produced a complete identifier that way. Using the decoder's
+measured word gap during key-up now yields exactly one `RS44` from each
+clip, with no added silence. The result repeats at a 150 Hz translated
+audio reference. Both runs use a tuning cue from the previous pass.
+They do not supply the expected text to the detector.
+
+The test also feeds independent power peaks through the time-varying
+receive geometry. After each clip the fitted bias is within 6 Hz of
+−2,650 Hz under the reconstructed dial assumption. The text supplies
+no frequency or orbit update. The result supports reacquisition with
+a prior tuning estimate and does not separate orbital, spacecraft and
+station frequency errors.
+
+### Applying the recordings to Matrix Listen only
+
+The [incoming log](measurements/dec22-second-pass/received.csv) gives
+approximate satellite-frame first tones. For each distinct pair of slot
+and text, subtract the Doppler-free USB dial from `approx_down_tone0_hz`.
+The [listening window](../../../src/gui/satellite_traffic.cpp) is centered
+1,550 Hz above that dial. These comparisons assume perfect tracking.
+
+| Relay | Previous USB dial | Revised USB dial | Earlier placement | Revised placement |
+|---|---:|---:|---:|---:|
+| RS-44 | 435.610500 MHz | 435.610490 MHz | 64/66 | 66/66 |
+| JO-97 | 145.855750 MHz | 145.855688 MHz | 7/9 | 9/9 |
+
+* RS-44 uses the [earlier 400–2,515 Hz first-tone criterion](contact-planning.md#correct-the-receive-frequency-before-increasing-power).
+  The first tones from 435,610,894 through 435,613,000 Hz land at 404–2,510 Hz.
+  This includes the earlier nominal channel and all 22 later messages
+  addressed to AB3PI, up from 20. On the earlier pass 32 of 33 still fit.
+* JO-97 cannot fit all these observations and the [earlier high caller](jo97-live-reception.md)
+  inside that narrower interval. Count all four tone centers inside the
+  simulated 300–2,700 Hz filter. The lowest first tone at 145,856,008 Hz
+  maps to 320 Hz. The highest earlier example at 145,858,300 Hz places
+  its fourth tone at 2,674.5 Hz, allowing just 25.5 Hz on the high side.
+  The separate synthetic caller at 145,858,350 Hz can now extend beyond
+  the nominal filter. Its RF frequency stays fixed.
+
+The JO-97 dial moves by approximately three FT4 tone spacings
+(62.5 Hz rounded at the new dial), preserving the earlier frequency
+grid to within 0.5 Hz. The [five-minute Cedar Park simulation](../../../tests/test_satellite_simulation.cpp)
+starting at Unix second 1797828720 illustrates why even small changes
+matter. At 145.855685 MHz it recovered five FT4 messages from three
+grids. At 145.855688 MHz and the previous 145.855750 MHz it recovered
+six from four grids. All three placements had 15 complete in-band FT4
+frames. The extra grid came from a caller near 2 kHz in audio, well
+inside the modeled filter. The test does not isolate the effects of
+frequency-bin alignment and the particular simulated noise realization.
+
+These are placement counts from already decoded traffic. A real filter
+rolls off, and dial hold, oscillator offsets and prediction errors can
+consume the remaining clearance. The change leaves the Legacy split,
+Matrix message channel and orbital corrections alone.
+
+The [satellite detector regression](../../../tests/test_satellite_detector.cpp)
+replays the three later 12 kHz recordings at their slot epochs with
+four seconds of trailing silence. All five RS-44 texts decoded initially.
+The JO-97 acknowledgment failed from a fresh detector with the file
+starting exactly at the slot boundary. Adding 100 ms of leading silence
+recovered it. A separate three-sample shift at 12 kHz was already enough
+for intensive search. This dependence on sample alignment helps explain
+why the [continuous monitor and Legacy replay](measurements/dec22-second-pass/jo97/README.md)
+could succeed on the same event.
+
+The [historical search](../../../src/gui/satellite_detector.cpp) now
+starts its sampling grid 31 samples earlier at 8 kHz, accounting for the
+startup delay of the analytic filter. Only this grid gets a silent prefix.
+The decoder rejects starts in the prefix and subtracts it before measuring
+the observed time, frequency or drift. The original live search remains
+unchanged. The fresh detector then recovered all six texts without
+prepending audio to any WAV. This tests the existing recordings and
+does not establish how often another search phase helps in general.
+
 ### Terrestrial FT8 and release
 
 The [receive-only HF comparison](measurements/dec22-second-pass/hf/README.md)

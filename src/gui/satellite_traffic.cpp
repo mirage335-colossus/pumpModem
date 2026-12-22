@@ -334,14 +334,15 @@ double traffic_demand(const Mode& mode,double utc) {
 
 double listening_center_hz(const Mode& m) {
     switch(m.norad) {
-    // USB dial 435.610500. Keep the 22 Dec reports (around .6110
-    // and .61125) and earlier .6115 and .6130 callers in one window.
-    // This is a listening choice, independent of the translator trim.
-    case 44909:return 435612050;
-    // Cover both the observed ~145.85656 MHz FT4 and the earlier
-    // 145.858 MHz example inside the useful SSB-D window (see the
-    // JO-97 live observation). This is a receive choice only.
-    case 43803:return 145857300;
+    // Receive only. The dial is 1550 Hz below this center before Doppler.
+    // RS-44 balances .610894 and .613000 MHz in the 400–2515 Hz
+    // first-tone interval. Keep the translator trim independent.
+    case 44909:return 435610490.+1550.;
+    // JO-97 spans almost the entire nominal 300–2700 Hz USB filter.
+    // Lower the previous USB dial by three FT4 spacings (62.5 Hz)
+    // rounded to whole Hz. Keep 145856008 and 145858300 + 62.5 Hz
+    // at least 20 Hz inside the filter. See second-pass.md.
+    case 43803:return 145855688.+1550.;
     case 39444:return 145954000;
     case 43700:return 10489541550.; // 10489.540 MHz USB dial + 1550 Hz
     default:return m.downlink_hz;

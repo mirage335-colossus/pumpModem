@@ -49,6 +49,9 @@ struct SatelliteTransfer {
     double min_margin_db=0;
     double min_carrier_eirp_watts=0;
     double min_demand_fraction=0;
+    // Extra loss at the peer, after configured building loss and reserve.
+    // Recombine both legs at each sample before taking this minimum.
+    double downlink_headroom_db=0;
 };
 // Conservative preset while tracking without a known message duration.
 // Reservations check one fixed setting across the actual train and its

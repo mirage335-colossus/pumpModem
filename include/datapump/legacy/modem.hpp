@@ -87,6 +87,9 @@ struct MorseObservation {
     // isolated tone cannot establish dot versus dash without a speed prior.
     std::uint64_t sample_end=0;
     bool supported=false;
+    // After push(), the selected clock has measured an uninterrupted
+    // word gap after this character. No subsequent mark is required.
+    bool word_gap=false;
 };
 class Receiver {
 public:
@@ -95,7 +98,7 @@ public:
     Receiver(const Receiver&)=delete;
     Receiver& operator=(const Receiver&)=delete;
     void push(std::span<const float>);
-    // Available during a Morse text callback. Empty for other modes.
+    // Available during a Morse text callback and after push(). Empty for other modes.
     MorseObservation morse_observation() const;
     void reset();
 private: struct Impl;std::unique_ptr<Impl> impl_;

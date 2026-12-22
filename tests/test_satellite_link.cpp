@@ -248,6 +248,19 @@ void indoor_receiver() {
     const auto& rs=mode(44909);
     const auto before=satellite_link(rs,uplink,downlink,clear);
     const auto after=satellite_link(rs,uplink,downlink,indoor);
+    const double extra=before.relay.downlink_headroom_db(40);
+    check(extra>0&&extra<20&&std::abs(before.relay.with_rx_improvement(-extra)-40)<1.e-8&&
+          std::abs(after.relay.downlink_headroom_db(40)-(extra-20))<1.e-8,
+          "building reserve did not invert the combined two-leg C/N0");
+    // Equal contributions cost 3.01 dB. The remaining ground-only loss
+    // budget is not the same as the surplus in the combined ratio.
+    auto balanced=before.relay;
+    balanced.uplink_cn0_db_hz=balanced.downlink_cn0_db_hz=40;
+    balanced.cn0_db_hz=satellite::combine_cn0_db_hz(40,40);
+    check(std::abs(balanced.downlink_headroom_db(30)-10*std::log10(9.))<1e-9&&
+          balanced.downlink_headroom_db(40)==-std::numeric_limits<double>::infinity()&&
+          !std::isfinite(balanced.downlink_headroom_db(41)),
+          "extra ground sensitivity concealed a spacecraft input limit");
     check(before.plan.fits&&!after.plan.fits&&after.cn0_db_hz<40&&
           before.plan.cn0_db_hz==after.plan.cn0_db_hz&&after.plan.cn0_db_hz==40&&
           before.effective_watts==after.effective_watts&&before.inputs.reserve_db==after.inputs.reserve_db&&
@@ -366,6 +379,28 @@ void highland_return() {
     const auto enough=detail::sensitivity_quote(adverse,18);
     check(!shortfall.plan.fits&&enough.plan.fits&&enough.plan.cn0_db_hz==35,
           "sensitivity diagnostic silently changed the agreed waveform");
+}
+void second_rs44_pass() {
+    // Reproduce report-comparison.csv at the five nominal ground settings.
+    // The *modeled* values are regression references, not measured gains.
+    const auto& relay=mode(44909);
+    struct Case {double watts,up_km,up_el,down_km,down_el,up_cn0,down_cn0;};
+    for(auto c:{Case{20,2409.3,21.58,2066.5,29.14,65.55,33.72},
+                Case{15,1764.2,37.52,1475.4,51.09,67.48,38.58},
+                Case{10,1740.2,38.24,2894.9,13.14,65.84,29.19},
+                Case{4,1892.8,32.78,3359.1,7.23,61.13,21.63},
+                Case{4,2134.7,26.24,1827.6,34.69,59.99,29.23}}) {
+        const auto up=path(c.up_km,c.up_el),down=path(c.down_km,c.down_el);
+        const auto reference=satellite_budget(relay,up,down,{c.watts});
+        const auto full=satellite_budget(relay,up,down,{40,0,13,satellite::NoiseEnvironment::typical,true});
+        const auto step=10*std::log10(50./c.watts);
+        check(std::abs(reference.uplink_cn0_db_hz-c.up_cn0)<.05&&
+              std::abs(reference.downlink_cn0_db_hz-c.down_cn0)<.05&&
+              std::abs(full.uplink_cn0_db_hz-reference.uplink_cn0_db_hz-step)<1.e-7&&
+              std::abs(full.carrier_eirp_dbw-reference.carrier_eirp_dbw-step)<1.e-7&&
+              std::abs(full.cn0_db_hz-reference.cn0_db_hz-step)<1.e-7,
+              "unsaturated RS-44 uplink, carrier and combined C/N0 disagree at field geometry");
+    }
 }
 void thermal() {
     using namespace satellite;
@@ -865,6 +900,7 @@ int main() {
         relay_rf_reference();
         thermal();
         highland_return();
+        second_rs44_pass();
         amplification();
         independent_limits();
         gain_envelope();

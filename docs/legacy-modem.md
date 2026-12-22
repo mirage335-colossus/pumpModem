@@ -130,7 +130,11 @@ and does not start transmission. Entries expire after two periods from the
 received boundary. Historic, ambiguous, unsupported and wrong-mode results
 are omitted. Changing station, target, tuning or capture removes the choices.
 Your own sender callsign is omitted when **Amateur callsign** is configured
-under Web of trust. An incoming report addressed to you can still be chosen.
+under Web of trust. The 16-entry list puts exchanges addressed to that
+callsign first, newest slot first within each group. A recognized signal
+report is also written out in the menu, for example **report plus 7 dB**.
+This preserves the sign when the filtered transcript displays an underscore.
+Receiving a report leaves the draft, dial and transmit period alone.
 The displayed sender and signal remain unauthenticated.
 
 | Mode | Even starts each minute | Odd starts each minute | First audio after boundary |

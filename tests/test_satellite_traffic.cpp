@@ -793,11 +793,18 @@ void hardware_drift(const Mode& mode) {
 int main() {
     try {
         auto modes=catalog();
-        // Include the two independent reports addressed to AB3PI on
-        // 22 Dec, alongside the earlier observed and nominal channels.
-        for(double carrier:{435611013.,435611251.,435611500.,435613000.}) {
+        // Both 22 Dec RS-44 passes, including the low-edge second-pass
+        // replies, plus the earlier observed and nominal channels.
+        for(double carrier:{435610894.,435611013.,435611251.,435611500.,435612004.,435613000.}) {
             const auto audio=carrier-listening_center_hz(modes[0])+1550;
             check(audio>=400&&audio+85<=2600,"RS-44 listening window lost observed or nominal FT4");
+        }
+        // JO-97's 22 Dec low-edge calls and the earlier drifting caller
+        // cannot share that narrower interval. Keep at least 20 Hz inside
+        // the modeled filter at both extremes, counting all four tones.
+        for(double carrier:{145856008.,145856019.,145857415.,145858300.}) {
+            const auto audio=carrier-listening_center_hz(modes[1])+1550;
+            check(audio>=320&&audio+3/.048<=2680,"JO-97 FT4 tones at the filter edge");
         }
         decode(modes[0]); // RS-44 includes occasional FT8.
         decode(modes[2]); // QO-100 digital segment.

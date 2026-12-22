@@ -260,6 +260,23 @@ bool manual_link_geometry(Field field) {
     return field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_hopping||
         field==Field::matrix_position_pool||field==Field::matrix_shift;
 }
+bool satellite_link_field(Field f) {
+    if(manual_link_geometry(f))return true;
+    switch(f) {
+    case Field::matrix_radio_fsk:case Field::matrix_radio_fsk_unit:
+    case Field::matrix_link_loss:case Field::matrix_link_reserve:
+    case Field::matrix_link_noise:case Field::matrix_link_baseband:
+    case Field::matrix_link_shift_oscillator:case Field::matrix_link_spread:
+    case Field::matrix_link_rf_shift:case Field::matrix_link_doppler:
+    case Field::matrix_link_carrier:case Field::matrix_fhss:case Field::matrix_fhss_dwell:
+    case Field::matrix_link_capture:case Field::matrix_link_if_frequency:
+    case Field::matrix_link_preset:case Field::matrix_link_command:
+    case Field::matrix_link_environment:case Field::matrix_link_rf_environment:
+    case Field::matrix_link_carrier_slew:case Field::matrix_link_tuned_rf_error:
+    case Field::matrix_profile:return true;
+    default:return false;
+    }
+}
 bool manual_simulation_parameter(Field field) {
     return field==Field::matrix_carrier||field==Field::matrix_drift||field==Field::matrix_clock||
         field==Field::matrix_spread||field==Field::matrix_delay;
@@ -752,11 +769,18 @@ struct Controller::Impl {
         if(satellites.pending())satellites.finish_transfer(std::move(message));
         pass_words.clear();pass_launched=false;
     }
+    struct ManualConsole {
+        Waveform waveform;
+        bool command_edited;
+        struct Setting {Field field;std::string text,selected;};
+        std::vector<Setting> controls;
+    };
     struct ConsoleSnapshot {
         launch_command::MatrixLinkPatch link;
         // The editor may contain a recently typed or incomplete power.
         // It must survive even when the accepted plan uses another value.
         std::string power_text,power_unit;
+        std::optional<ManualConsole> manual;
     };
     std::optional<ConsoleSnapshot> before_satellite;
     struct SatelliteLink {
@@ -1440,6 +1464,9 @@ struct Controller::Impl {
     }
 
     std::optional<datapump::matrix::CarrierSettings> console_carrier() const {
+        // The satellite quote assigns the entire drive to Matrix DATA.
+        // Keep the Console beacon and its public callsign on the Console.
+        if(on_satellite)return {};
         const auto& aux=fields[index(Field::matrix_aux_only)].selected;
         const auto power=std::stod(fields[index(Field::matrix_carrier_power)].selected);
         if(!power&&aux=="Off")return {};
@@ -1487,7 +1514,7 @@ struct Controller::Impl {
         bool zero_shift=false;
         try {zero_shift=std::stod(fields[index(Field::matrix_shift)].text)==0.;}
         catch(const std::exception&) {}
-        const bool guarded=fields[index(Field::matrix_position_pool)].selected=="guarded"&&zero_shift&&
+        const bool guarded=!on_satellite&&fields[index(Field::matrix_position_pool)].selected=="guarded"&&zero_shift&&
             !accepted_link_settings.fhss.has_value()&&
             !wide_offset_active()&&!sub9_active()&&
             !(applied_link&&applied_link->profile.audio_carrier_hz&&
@@ -1544,10 +1571,10 @@ struct Controller::Impl {
     }
     datapump::matrix::Profile profile() const {
         auto configured=configured_profile();
-        if(applied_link&&satellite_attempt&&satellite_attempt->shared_cn0&&
+        if(applied_link&&satellite_attempt&&
            applied_link->profile.absolute_carrier_hz==satellite_attempt->carrier) {
-            // The coordinated receiver uses the very same full profile as
-            // the sender, even if Console previously used guarded tones.
+            // Use the whole tracking profile, including the MFSK alphabet,
+            // even when the Console previously used guarded HF positions.
             auto p=applied_link->profile;
             p.epoch=configured.epoch;
             return p;
@@ -1844,12 +1871,18 @@ struct Controller::Impl {
     }
     datapump::matrix::LinkPlan plan_from_inputs(const datapump::matrix::LinkInputs& inputs,
                     const launch_command::MatrixLinkPatch& settings,datapump::matrix::Profile profile) const {
-        if(satellite_attempt&&satellite_attempt->shared_cn0&&inputs.carrier_hz==satellite_attempt->carrier) {
-            // Track the agreed profile even if the return path does not
-            // support sending. RF power remains the station declaration.
+        if(satellite_attempt&&inputs.carrier_hz==satellite_attempt->carrier) {
+            // Start with the same UTC geometry as the satellite planner.
+            // Console pool, hold and hopping settings can exclude MFSK.
+            datapump::matrix::Profile base;
+            base.address_mode=datapump::matrix::AddressMode::utc;
+            base.epoch=profile.epoch;
+            base.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
+            if(!satellite_attempt->shared_cn0)return datapump::matrix::plan_link(inputs,base);
+            // Track the agreed profile even on a weak return path.
             auto plan=shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db);
-            plan.profile.epoch=profile.epoch;
-            plan.profile.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
+            plan.profile.epoch=base.epoch;
+            plan.profile.fec_channel=base.fec_channel;
             return plan;
         }
         return datapump::matrix::plan_link(inputs,profile,
@@ -1865,6 +1898,7 @@ struct Controller::Impl {
         return datapump::matrix::ClockSync{*policy,clock_sync::parse_audio_error(settings.audio_error.value_or("default"))};
     }
     bool track_console_pilots() const {
+        if(on_satellite)return false;
         const auto& power=fields[index(Field::matrix_carrier_power)].selected;
         return fields[index(Field::matrix_aux_only)].selected=="Off"&&power!="0"&&
             std::stod(power)>declared_fsk_watts().value_or(0.);
@@ -2135,13 +2169,17 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_plan)].text=display.str();
     }
     void prepare_long_tone_fields() {
-        for(const auto field:{Field::matrix_helper_tx,Field::matrix_helper_live_tx,
-            Field::matrix_helper_sim_assist,Field::matrix_helper_live_assist,Field::matrix_covariance_mode})
-            fields[index(field)].selected="off";
-        for(const auto field:{Field::matrix_cover_ratio,Field::matrix_radio_cover,Field::matrix_clock_trial,
-            Field::matrix_drift_trial})
-            fields[index(field)].text="0";
-        fields[index(Field::matrix_radio_cover_unit)].selected="w";
+        if(!on_satellite) {
+            for(const auto field:{Field::matrix_helper_tx,Field::matrix_helper_live_tx,
+                Field::matrix_helper_sim_assist,Field::matrix_helper_live_assist})
+                fields[index(field)].selected="off";
+            fields[index(Field::matrix_cover_ratio)].text="0";
+            fields[index(Field::matrix_radio_cover)].text="0";
+            fields[index(Field::matrix_radio_cover_unit)].selected="w";
+        }
+        fields[index(Field::matrix_covariance_mode)].selected="off";
+        fields[index(Field::matrix_clock_trial)].text="0";
+        fields[index(Field::matrix_drift_trial)].text="0";
         fields[index(Field::matrix_start_mode)].selected="blind";
         fields[index(Field::matrix_search_kind)].selected="automatic";
     }
@@ -2184,7 +2222,7 @@ struct Controller::Impl {
         applied_fsk_watts=declared_fsk_watts();
         observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
-        if(!satellite_carrier)satellite_attempt.reset();
+        if(!satellite_carrier&&!on_satellite)satellite_attempt.reset();
         if(report_pending_link_result&&(transmit_block!=TransmitBlock::list||resolve_list_on_apply))
             transmit_block=TransmitBlock::none;
         resolve_list_on_apply=false;
@@ -2425,7 +2463,7 @@ struct Controller::Impl {
                 const auto geometry=profile();
                 const auto word_seconds=geometry.mean_word_seconds();
                 const auto signal=word_seconds*(draft_count+lead_in_slots);
-                const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
+                const bool helper=!on_satellite&&fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
                 const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
                 if(std::isfinite(lead)&&std::isfinite(tail)&&lead>=0&&tail>=0) {
@@ -4016,27 +4054,13 @@ bool Controller::satellite_owns(Field f) const {
             }
         }
     }
-    if(!impl_->satellite_carrier)return false;
-    if(manual_link_geometry(f))return true;
-    switch(f) {
-    case Field::matrix_radio_fsk:case Field::matrix_radio_fsk_unit:
-    case Field::matrix_link_loss:case Field::matrix_link_reserve:
-    case Field::matrix_link_noise:case Field::matrix_link_baseband:
-    case Field::matrix_link_shift_oscillator:case Field::matrix_link_spread:
-    case Field::matrix_link_rf_shift:case Field::matrix_link_doppler:
-    case Field::matrix_link_carrier:case Field::matrix_fhss:case Field::matrix_fhss_dwell:
-    case Field::matrix_link_capture:case Field::matrix_link_if_frequency:
-    case Field::matrix_link_preset:case Field::matrix_link_command:
-    case Field::matrix_link_environment:case Field::matrix_link_rf_environment:
-    case Field::matrix_link_carrier_slew:case Field::matrix_link_tuned_rf_error:
-    case Field::matrix_profile:return true;
-    default:return false;
-    }
+    return impl_->satellite_carrier&&satellite_link_field(f);
 }
 void Controller::satellite_page(bool shown) {
     auto& p=*impl_;
     if(p.on_satellite==shown)return;
     p.on_satellite=shown;
+    p.update_helper_fields();
     p.listen_after_tx=shown&&transmitting();
     if(shown) {
         if(!p.listen_after_tx)select(Field::satellite_operation,"listen");
@@ -4157,9 +4181,21 @@ void Controller::update_satellite(bool visible) {
     }
     auto next=p.accepted_link_settings;
     if(desired) {
-        if(!p.satellite_carrier)p.before_satellite=Impl::ConsoleSnapshot{
-            next,p.fields[index(Field::matrix_radio_fsk)].text,
-            p.fields[index(Field::matrix_radio_fsk_unit)].selected};
+        if(!p.satellite_carrier) {
+            p.before_satellite=Impl::ConsoleSnapshot{next,p.fields[index(Field::matrix_radio_fsk)].text,
+                p.fields[index(Field::matrix_radio_fsk_unit)].selected,{}};
+            // A validated manual waveform need not meet Auto's reserve.
+            // Remember only its borrowed controls, never an unaccepted draft.
+            if(!p.applied_link&&!p.link_draft_changed&&!p.transmit_blocked()) {
+                auto& manual=p.before_satellite->manual.emplace(Impl::ManualConsole{
+                    p.effective_waveform,p.link_command_edited,{}});
+                for(std::size_t i=0;i<p.fields.size();++i) {
+                    const auto field=static_cast<Field>(i);
+                    if(satellite_link_field(field))
+                        manual.controls.push_back({field,p.fields[i].text,p.fields[i].selected});
+                }
+            }
+        }
         next.transmit_power=launch_command::MatrixPower{request->watts,"w"};
         // No predicted path may still be an operator-pinned dial. Retain
         // manual control there, without publishing a fictitious link margin.
@@ -4226,9 +4262,25 @@ void Controller::update_satellite(bool visible) {
             }
             keep_receiver=false;
         }
-        const bool pilots=keep_receiver&&p.track_console_pilots();
-        load_link_draft(next);
-        apply_pending_link(true,keep_receiver&&pilots==p.track_console_pilots());
+        if(!desired&&p.before_satellite&&p.before_satellite->manual) {
+            const auto& manual=*p.before_satellite->manual;
+            p.accepted_link_settings=next;
+            p.effective_waveform=manual.waveform;
+            for(const auto& control:manual.controls) {
+                auto& field=p.fields[index(control.field)];
+                field.text=control.text;
+                field.selected=control.selected;
+            }
+            p.link_command_edited=manual.command_edited;
+            if(!p.link_command_edited)
+                p.fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(next);
+            p.refresh_link_draft(Field::matrix_position_pool,false);
+            restart_live();
+        } else {
+            const bool pilots=keep_receiver&&p.track_console_pilots();
+            load_link_draft(next);
+            apply_pending_link(true,keep_receiver&&pilots==p.track_console_pilots());
+        }
         ++p.revision;
         if(p.link_apply_at||p.accepted_link_settings.shift_hz!=next.shift_hz||
            (desired&&(!p.applied_link||p.applied_link->profile.absolute_carrier_hz!=desired)))
@@ -5563,7 +5615,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->fields[index(Field::matrix_status)].text="Live audio is unavailable in simulation-only mode";
         ++impl_->revision;return;
     }
-    if(!preview&&!pass) {
+    if(!preview&&!pass&&!impl_->on_satellite) {
         search.helper_assistance=impl_->fields[index(source=="simulation"?
             Field::matrix_helper_sim_assist:Field::matrix_helper_live_assist)].selected=="on";
         if(search.helper_assistance&&
@@ -5699,7 +5751,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(source=="simulation"||preview) {
         try {
             if(!pass)simulation.block_en0_db=std::stod(impl_->fields[index(Field::matrix_en0)].text);
-            simulation.cover_power_ratio=pass?0:std::stod(impl_->fields[index(Field::matrix_cover_ratio)].text);
+            simulation.cover_power_ratio=pass||impl_->on_satellite?0:
+                std::stod(impl_->fields[index(Field::matrix_cover_ratio)].text);
             if(!preview)simulation.arrival_seconds=std::stod(impl_->fields[index(Field::matrix_arrival)].text);
             if(!preview&&!declared) {
                 simulation.carrier_hz=std::stod(impl_->fields[index(Field::matrix_carrier)].text);
@@ -5760,7 +5813,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                                    "Long-tone simulation requires zero cover power.");
             return;
         }
-        if(!pass&&impl_->fields[index(Field::matrix_helper_tx)].selected=="on") {
+        if(!pass&&!impl_->on_satellite&&impl_->fields[index(Field::matrix_helper_tx)].selected=="on") {
             if(profile.position_pool!=datapump::matrix::PositionPool::hf_guarded_128||
                profile.nominal_shift_hz!=0||profile.hopping) {
                 impl_->fields[index(Field::matrix_status)].text=
@@ -5793,7 +5846,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
     std::optional<datapump::matrix::RadioPower> radio_power;
-    const bool live_helper_selected=impl_->fields[index(Field::matrix_helper_live_tx)].selected=="on";
+    const bool live_helper_selected=!impl_->on_satellite&&impl_->fields[index(Field::matrix_helper_live_tx)].selected=="on";
     if(transmit&&source=="live"&&live_helper_selected) {
         if(impl_->fields[index(Field::matrix_radio_mode)].selected!="calibrated") {
             impl_->fields[index(Field::matrix_status)].text=
@@ -5809,7 +5862,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(transmit&&source=="live"&&
        impl_->fields[index(Field::matrix_radio_mode)].selected=="calibrated") {
         const auto fsk=impl_->applied_fsk_watts?impl_->applied_fsk_watts:impl_->declared_fsk_watts();
-        const auto cover=unit_value_to_watts(impl_->fields[index(Field::matrix_radio_cover)].text,
+        const auto cover=impl_->on_satellite?std::optional{0.}:unit_value_to_watts(impl_->fields[index(Field::matrix_radio_cover)].text,
             impl_->fields[index(Field::matrix_radio_cover_unit)].selected,true);
         const auto reference=unit_value_to_watts(impl_->fields[index(Field::matrix_radio_reference)].text,
             impl_->fields[index(Field::matrix_radio_reference_unit)].selected,false);

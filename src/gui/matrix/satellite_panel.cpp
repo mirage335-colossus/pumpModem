@@ -103,7 +103,8 @@ std::string demand_text(const Mode& m,double range,double gain,double watts,
         const auto target=transfer&&transfer->index<catalog().size()&&
             catalog()[transfer->index].norad==m.norad?transfer->target:UplinkTarget::normal;
         text+="\nAuto target "+number(100*demand_target(target))+"% mean · "+
-              (target==UplinkTarget::normal?"nominal gain":"extra margin");
+              (target==UplinkTarget::normal?"nominal gain":
+               target==UplinkTarget::rescue40?"last available fit":"extra headroom");
         if(mean>0&&mean<demand_target(target)) {
             const double shortfall=10*std::log10(demand_target(target)/mean);
             if(shortfall>=.1)text+=" · "+number(shortfall,1)+" dB short";
@@ -2230,12 +2231,15 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const auto& t=*transfer_;
             s<<"Planned RF "<<drive_text(t.link.effective_watts)<<" · min RX margin "
              <<number(t.min_margin_db,1)<<" dB\n"
+             <<"Extra RX loss after reserve "<<number(std::max(0.,t.downlink_headroom_db),1)
+             <<" dB est.\n"
              <<"Min relay demand "<<number(100*t.min_demand_fraction,1)<<"% · min carrier "
              <<drive_text(t.min_carrier_eirp_watts)<<" EIRP est.\n";
             if(settings().automatic_power&&settings().watts>satellite_power_limit_threshold_watts) {
                 const auto target=demand_target(t.target);
                 s<<"Auto target "<<number(100*target)<<"%";
-                if(t.target!=UplinkTarget::normal)s<<" · extra margin";
+                if(t.target==UplinkTarget::rescue40)s<<" · no fit through 30%";
+                else if(t.target!=UplinkTarget::normal)s<<" · extra headroom";
                 if(t.min_demand_fraction>0&&t.min_demand_fraction<target)
                     s<<" · up to "<<number(10*std::log10(target/t.min_demand_fraction),1)<<" dB short";
                 s<<'\n';

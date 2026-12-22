@@ -28,6 +28,7 @@ using datapump::satellite::fixture::LocalRadio;
 std::shared_ptr<FakeRadio> tx_radio;
 bool reject_open=false;
 std::atomic<unsigned> nonzero_blocks{};
+std::atomic<bool> full_drive_block{};
 std::atomic<bool> fixture_usb_available{true};
 std::atomic<unsigned> fixture_discoveries{};
 bool keyed() {
@@ -76,6 +77,13 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
         }
         check(keyed()&&n<=samples.size(),"PCM escaped the verified TX interval");
         if(std::any_of(samples.begin(),samples.begin()+n,[](auto x){return x!=0;}))++nonzero_blocks;
+        if(n==samples.size()) {
+            // A full-drive 0.7-amplitude DATA tone has mean square about
+            // 0.245. Sharing the peak with a +3 dB Aux carrier halves it.
+            double energy=0;
+            for(float x:samples)energy+=x*x;
+            if(energy/n>.20)full_drive_block=true;
+        }
     }
     throw Error("Unbounded satellite playback");
 }
@@ -217,13 +225,28 @@ void receding_live_receiver(bool shared) {
     double wall=peak+35.;
     Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},[&]{return wall;},hardware);
     controller.selected(true);
+    if(shared) {
+        controller.select(F::matrix_carrier_power,"40");
+        check(controller.field(F::matrix_carrier_power).selected=="40","missing Console pilot fixture");
+    } else {
+        // The initial automatic weak-link plan can have hundreds of
+        // visits. Enter a legal manual HF copy count before switching pools.
+        controller.select(F::matrix_copies,"2");
+        controller.select(F::matrix_position_pool,"guarded");
+        controller.select(F::matrix_helper_live_assist,"on");
+        check(controller.field(F::matrix_position_pool).selected=="guarded"&&
+              controller.field(F::matrix_helper_live_assist).selected=="on","missing guarded Console fixture");
+    }
+    const auto console_shift=controller.field(F::matrix_link_rf_shift).text;
+    const auto console_spread=controller.field(F::matrix_link_spread).selected;
+    const auto console_hold=controller.field(F::matrix_hold).selected;
     controller.satellite_page(true);
     controller.toggle(F::matrix_gpu,false);
     controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
     controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
     controller.activate(C::satellite_set_site);
     controller.select(F::satellite_target,"mode-0");
-    controller.select(F::satellite_gain,"6");
+    controller.select(F::satellite_gain,shared?"3":"6");
     if(shared)controller.select(F::satellite_shared_cn0,"40");
     controller.select(F::satellite_operation,"track");
     const auto watts=[&] {return std::stod(controller.field(F::matrix_radio_fsk).text);};
@@ -247,6 +270,9 @@ void receding_live_receiver(bool shared) {
     wall=peak+200.;
     wait_for(controller,[&]{return watts()>initial_watts&&ready();},
              "Auto RF readback or Matrix power did not advance as the satellite receded");
+    if(shared)check(initial_watts<40&&watts()>=40,"fixture did not cross the Console pilot power");
+    else check(original_waveform.find("independently keyed MFSK")!=std::string::npos,
+               "guarded Console pool prevented Auto satellite MFSK");
     check(opens==initial_opens&&active==1&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed()&&
           waveform()==original_waveform&&controller.field(F::matrix_copies).selected==copies&&
           controller.field(F::matrix_hold).selected==hold,
@@ -260,6 +286,18 @@ void receding_live_receiver(bool shared) {
         check(output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
               "explicit receive-station update keyed the radio");
     }
+    controller.satellite_page(false);
+    if(shared)check(controller.field(F::matrix_carrier_power).selected=="40","Console pilot setting lost");
+    else check(controller.field(F::matrix_position_pool).selected=="guarded"&&
+               controller.field(F::matrix_copies).selected=="2"&&
+               controller.field(F::matrix_hold).selected==console_hold&&
+               controller.field(F::matrix_link_rf_shift).text==console_shift&&
+               controller.field(F::matrix_link_spread).selected==console_spread&&
+               controller.field(F::matrix_helper_live_assist).enabled&&
+               controller.field(F::matrix_helper_live_assist).selected=="on",
+               "satellite tracking overwrote Console receiver settings");
+    check(!controller.transmitting()&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
+          "returning from tracking keyed the radio");
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"receding station did not close");
     tx_radio.reset();
@@ -273,6 +311,7 @@ void one_click_live_message(ClickStart start) {
     fixture_usb_available=start!=ClickStart::connecting;
     fixture_discoveries=0;
     nonzero_blocks=0;
+    full_drive_block=false;
     const auto initial_outputs=output_attempts.load();
     auto hardware=fake_hardware();
     const auto utc=std::chrono::duration<double>(
@@ -284,7 +323,14 @@ void one_click_live_message(ClickStart start) {
     controller.selected(true);
     const auto console_power=controller.field(F::matrix_radio_fsk).text;
     const auto console_unit=controller.field(F::matrix_radio_fsk_unit).selected;
+    if(start==ClickStart::tracking) {
+        controller.edit(F::matrix_carrier_callsign,"K1TEST");
+        controller.select(F::matrix_aux_only,"+3dB");
+        check(controller.field(F::matrix_carrier_status).text.find("Aux ")!=std::string::npos,
+              "missing active Console auxiliary carrier");
+    }
     controller.satellite_page(true);
+    if(start==ClickStart::tracking)controller.select(F::satellite_courtesy,"100");
     controller.toggle(F::matrix_gpu,false);
     controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
     controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
@@ -331,6 +377,9 @@ void one_click_live_message(ClickStart start) {
     },"One-click transmission did not complete");
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
+    if(start==ClickStart::tracking)
+        require(full_drive_block&&controller.field(F::matrix_carrier_status).text.find("Aux ")==std::string::npos,
+                "Console auxiliary carrier consumed satellite DATA drive");
     for(int i=0;i<5;++i)controller.poll(true);
     require(output_attempts==initial_outputs+1&&!keyed(),"Message was transmitted twice");
     require(!unexpected_capture,"Capture used the wrong format or audio endpoint");
@@ -356,6 +405,11 @@ void one_click_live_message(ClickStart start) {
         require(controller.field(F::matrix_radio_fsk).text==console_power&&
                 controller.field(F::matrix_radio_fsk_unit).selected==console_unit,
                 "leaving coordinated tracking did not restore Console power");
+        if(start==ClickStart::tracking)
+            require(controller.field(F::matrix_aux_only).selected=="+3dB"&&
+                    controller.field(F::matrix_carrier_callsign).text=="K1TEST"&&
+                    controller.field(F::matrix_carrier_status).text.find("Aux ")!=std::string::npos,
+                    "returning to Console lost its auxiliary carrier");
     }
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},
@@ -425,6 +479,7 @@ void scheduled_live_panel() {
           "live pass accepted an early or expired launch");
     panel.poll(armed_at+1,true,true,false);
     check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
+          get(F::satellite_status).text.find("Extra RX loss after reserve")!=std::string::npos&&
           !get(F::satellite_rx_radius).enabled,"missing scheduled RX extent or edit lock");
     check(panel.channel().has_value()&&panel.effective_watts().has_value()&&!keyed()&&!tx_radio->key_entered,
           "waiting live pass did not configure unkeyed channel and power");

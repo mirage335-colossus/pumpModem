@@ -328,16 +328,19 @@ void observed_contacts(const std::filesystem::path& measurements) {
     // resampler, correction bank and historical deduplication. UTC is the
     // file origin, never a cue to the decoder about a message or sender.
     const auto replay=[&](const char* name,double epoch) {
-        std::ifstream in(measurements/"rs44-20261222-am"/name,std::ios::binary);
+        std::ifstream in(measurements/name,std::ios::binary);
         auto wav=modem::read_wav(in,1024*1024);
-        check(wav.sample_rate==12000&&wav.samples.size()==90000,"missing RS-44 contact slot");
+        check(wav.sample_rate==12000&&wav.samples.size()==90000,"missing FT4 contact slot");
         wav.samples.resize(138000); // same four-second decoder flush as the field replay
         satellite::Detector detector;
         detector.set_ft_intensive(true);
         std::vector<std::string> messages;
         const auto collect=[&](const auto& events) {
             for(const auto& event:events)if(event.kind==satellite::Detection::ft4) {
-                check(std::abs(event.utc-epoch-2.972)<.4,"wrong field slot");
+                // The second-pass KT8O report was independently measured
+                // 0.6 s late. Check its timing only after blind recovery.
+                const double dt=event.text=="KT8O KJ5PKU R-09"?.6:0.;
+                check(std::abs(event.utc-epoch-2.972-dt)<.4,"wrong field slot");
                 messages.push_back(event.text);
             }
         };
@@ -349,14 +352,21 @@ void observed_contacts(const std::filesystem::path& measurements) {
         return messages;
     };
     using Texts=std::vector<std::string>;
-    check(replay("261222_135907.wav",1797947947.5)==
+    check(replay("rs44-20261222-am/261222_135907.wav",1797947947.5)==
           Texts{"AB3PI N2YZH +07","AB3PI NF3R +22","CQ WV8T EM98"},
           "lost simultaneous FT4 reports in the satellite detector");
-    check(replay("highland/261222_140000.wav",1797948000.)==Texts{"N2YZH AB3PI R-11"},
+    check(replay("rs44-20261222-am/highland/261222_140000.wav",1797948000.)==Texts{"N2YZH AB3PI R-11"},
           "independently received low-audio FT4 reply lost");
-    check(replay("261222_140522.wav",1797948322.5)==
+    check(replay("rs44-20261222-am/261222_140522.wav",1797948322.5)==
           Texts{"CQ N2YZH FN22","CQ W9NWR EN54","CQ WV8T EM98","NF3R WB0WQS 73"},
           "intensive satellite search missed a weak caller in recorded traffic");
+    check(replay("dec22-second-pass/jo97/261222_154152.wav",1797954112.5)==
+          Texts{"WB2TQE WV8T RR73"},"lost the low-elevation JO-97 acknowledgment");
+    check(replay("dec22-second-pass/rs44/261222_154930.wav",1797954570.)==
+          Texts{"CQ KK7MNC CN87","KT8O KJ5PKU R-09"},"lost the late or low-audio RS-44 caller");
+    check(replay("dec22-second-pass/rs44/261222_154937.wav",1797954577.5)==
+          Texts{"AB3PI WM6Y DM13","CQ N2YZH FN22","KJ5PKU KT8O RR73"},
+          "lost simultaneous strong and weak RS-44 calls");
 }
 void bank_rollover() {
     auto burst=signal(true,8000,0);

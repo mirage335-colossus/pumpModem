@@ -2,6 +2,7 @@
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/region.hpp"
+#include "datapump/satellite/simulation.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -107,6 +108,22 @@ void test() {
     require(displaced&&displaced->start_utc==attempt->start_utc&&displaced->end_utc==attempt->end_utc&&
             std::abs(displaced->residual_hz-attempt->residual_hz)>1,
             "regional displacement did not affect physical tuning or leaked into planning");
+    for(const auto* train:{&*attempt,&*displaced}) {
+        const auto& knots=train->frequencies;
+        require(knots.size()>=2&&std::abs(knots.front().hz-knots.back().hz)>1.e-5,
+                "aging elements or site uncertainty frozen at midpoint");
+        const auto actual=simulated_station(station,train==&*attempt?0:25);
+        for(const auto& knot:knots) {
+            const double at=train->start_utc+knot.seconds;
+            const auto error=simulated_orbit_error(orbit,at,OrbitScenario::standard);
+            const auto du=adjusted_position(orbit,at,actual,error)->range_rate_km_s-orbit.at(at,station)->range_rate_km_s;
+            const auto dd=adjusted_position(orbit,at,peer,error)->range_rate_km_s-orbit.at(at,peer)->range_rate_km_s;
+            const auto& relay=catalog()[0];
+            const auto expect=(du*relay.uplink_hz-dd*(relay.downlink_hz-2600))/299792.458;
+            require(std::abs(knot.hz+train->residual_hz-expect)<1.e-6,
+                    "two-leg simulated drift counted twice or inverted incorrectly");
+        }
+    }
     require(attempt->opening==matrix::utc_data_start_at_or_after(attempt->opening,attempt->link.plan.profile),
         "start not on waveform calendar");
     // Live launch slack is reserved around culmination and must remain inside
@@ -467,19 +484,26 @@ void declared_relay_reception() {
     const std::array<std::uint16_t,2> words{173,841};
     const Site tx{30.5129,-97.8187},rx{27.5129,-97.8187};
     constexpr double now=1797777780.;
-    for(const std::size_t i:{0u,1u}) {
+    struct Path {std::size_t index;double reference,indoor_loss;};
+    for(const auto [i,reference,loss]:{Path{0,40,0},Path{1,40,0},Path{0,37,10}}) {
         const auto& relay=catalog()[i];
         const auto el=builtin_elements().at(relay.norad);
         const Orbit orbit(el.line1,el.line2);
         const auto passes=predict_common_passes(orbit,tx,rx,now,86400.);
         require(!passes.empty(),"missing modeled receive path");
         SatelliteSettings station{40,0,13,NoiseEnvironment::typical,true};
-        station.shared_cn0_db_hz=40;
+        station.shared_cn0_db_hz=reference;
+        station.indoor_loss_db=loss;
         const SatelliteOpportunity op{i,passes.front(),0,{}};
         const auto transfer=plan_transfer(orbit,op,tx,rx,station,now,words.size(),2,{},SatelliteSchedule::simulated);
         require(transfer&&transfer->link.plan.fits,"no modeled two-word satellite train");
         const auto& tx_plan=transfer->link.plan;
-        const auto peer=shared_satellite_plan(relay.uplink_hz,40,13);
+        // The independent receiver knows the shared waveform and reserve,
+        // with no information about the sender's power or building loss.
+        const auto peer=shared_satellite_plan(relay.uplink_hz,reference,13);
+        if(loss>0)require(transfer->min_margin_db>=13&&transfer->link.effective_watts==50&&
+                          transfer->link.cn0_db_hz<40&&transfer->link.cn0_db_hz>=reference,
+                          "indoor path bypassed wall loss or the agreed level");
         auto search=peer.search;
         search.compute=matrix::Compute::cpu;
         search.workers=2;
@@ -526,7 +550,8 @@ void marginal_power() {
     const auto plan=[&]{return plan_transfer(orbit,op,site,peer,station,now,6,2,{},live);};
     struct Case {double cn0,watts; UplinkTarget target;};
     for(const auto [cn0,watts,target]:{Case{48,14.5,UplinkTarget::normal},
-            Case{49,18.5,UplinkTarget::marginal25},Case{50,22,UplinkTarget::marginal30}}) {
+            Case{49,18.5,UplinkTarget::marginal25},Case{50,22,UplinkTarget::marginal30},
+            Case{51,29.5,UplinkTarget::rescue40}}) {
         station.shared_cn0_db_hz=cn0;
         const auto fit=plan();
         require(fit&&fit->target==target&&fit->link.effective_watts==watts&&
@@ -537,7 +562,7 @@ void marginal_power() {
                 live_path_fits(orbit,*fit,{},site,peer,0,station,fit->start_utc+15),
                 "wrong preflight target, margin, RF step or launch recheck");
         auto fixed=station;fixed.automatic_power=false;fixed.watts=watts;
-        double weak=1.e9,carrier=1.e9;
+        double weak=1.e9,carrier=1.e9,remaining=1.e9;
         for(int j=0;j<=128;++j) {
             const auto t=fit->start_utc+(fit->latest_end_utc-fit->start_utc)*j/128.;
             const auto up=*orbit.at(t,site),down=*orbit.at(t,peer);
@@ -546,9 +571,16 @@ void marginal_power() {
             const auto b=satellite_budget(catalog()[0],up,down,fixed);
             weak=std::min(weak,b.cn0_db_hz);
             carrier=std::min(carrier,std::pow(10.,b.carrier_eirp_dbw/10.));
+            remaining=std::min(remaining,b.with_rx_improvement(-fit->downlink_headroom_db));
         }
+        const auto agreed=shared_satellite_plan(catalog()[0].uplink_hz,cn0,13);
         require(weak>=cn0&&std::abs(weak-cn0+fit->link.plan.margin_db-fit->min_margin_db)<.01&&
-                std::abs(carrier-fit->min_carrier_eirp_watts)<.001,
+                std::abs(carrier-fit->min_carrier_eirp_watts)<.001&&
+                fit->downlink_headroom_db>0&&std::abs(remaining-cn0)<.01&&
+                agreed.fits&&fit->link.plan.cn0_db_hz==agreed.cn0_db_hz&&
+                fit->link.plan.profile.waveform==agreed.profile.waveform&&
+                fit->link.plan.profile.copies==agreed.profile.copies&&
+                fit->link.plan.profile.mfsk_looks==agreed.profile.mfsk_looks,
                 "train status overstated delivered power or reserve");
         if(target==UplinkTarget::normal)continue;
         auto tampered=*fit;tampered.target=UplinkTarget::normal;
@@ -558,8 +590,18 @@ void marginal_power() {
         require(!live_path_fits(orbit,*fit,{},site,peer,0,limited,fit->start_utc),
                 "in-flight change to explicit limit ignored");
     }
-    station.shared_cn0_db_hz=51;
+    station.shared_cn0_db_hz=52;
     require(!plan(),"marginal target invented headroom beyond the preflight targets");
+    station.shared_cn0_db_hz=51;
+    station.relay_model.background=.95;
+    require(!plan_transfer(orbit,op,site,peer,station,now,6,2,{},SatelliteSchedule::simulated),
+            "shared compression prompted an elevated demand in simulation");
+    station.relay_model={};
+    station.shared_cn0_db_hz=48;
+    station.relay_model.gain_delta_db=-2;
+    require(!plan_transfer(orbit,op,site,peer,station,now,6,2,{},SatelliteSchedule::simulated),
+            "a simulated gain change alone prompted a higher target");
+    station.relay_model={};
     station.shared_cn0_db_hz=49;
     const std::map<int,Orbit> missing;
     op.headroom_orbits=&missing;
@@ -578,6 +620,31 @@ void marginal_power() {
             indoor->link.cn0_db_hz>=40,"indoor path did not recover at the agreed reserve");
     station.indoor_loss_db=20;
     require(!plan(),"added demand hid an inadequate indoor path");
+
+    // A viable ordinary train used to end the comparison. With a 9 dB
+    // building loss and spare VHF steps, a faster profile can still meet
+    // the same reserve throughout the entire window.
+    station.shared_cn0_db_hz.reset();
+    station.indoor_loss_db=9;
+    auto ordinary=station;
+    ordinary.automatic_power=false;
+    ordinary.watts=satellite_pass_watts(orbit,op,site,station,now);
+    const auto slower=plan_transfer(orbit,op,site,peer,ordinary,now,6,2,{},live);
+    const auto faster=plan();
+    require(slower&&faster&&ordinary.watts==14.5&&faster->target==UplinkTarget::marginal30&&
+            faster->link.effective_watts==22&&faster->end_utc<slower->end_utc&&
+            std::abs(slower->end_utc-slower->start_utc-12.288)<.001&&
+            std::abs(faster->end_utc-faster->start_utc-8.192)<.001&&
+            faster->min_margin_db>=13&&faster->downlink_headroom_db>.6&&
+            live_path_fits(orbit,*faster,{},site,peer,0,station,faster->start_utc),
+            "Auto missed a faster complete train with reserve at the indoor receiver");
+    op.headroom_orbits=&missing;
+    const auto protected_path=plan();
+    require(protected_path&&protected_path->target==UplinkTarget::normal&&
+            protected_path->link.effective_watts==ordinary.watts,
+            "uncertain overlap failed to retain the ordinary fit");
+    op.headroom_orbits=nullptr;
+    station.shared_cn0_db_hz=40;
 
     // Two 0 dBi stations. The VHF exciter already reaches its last
     // step. A higher target cannot produce more RF or cure a weak path.
@@ -598,10 +665,35 @@ void marginal_power() {
             "omnidirectional indoor forecast ignored the longer message interval");
     station.indoor_loss_db=20;
     require(!plan(),"full radio drive concealed the severe indoor shortfall");
+
+    // With high net gain the first RF step can exceed both 20% and
+    // 25% at this range. Recheck the actual step across a short receding
+    // window. Neither rounding up at 20% nor rejecting every tier works.
+    const auto local=predict_common_passes(orbit,site,site,now,2400);
+    require(!local.empty(),"missing high-gain fixture pass");
+    double left=local.front().peak_utc,right=local.front().end_utc;
+    for(int i=0;i<40;++i) {
+        const double mid=(left+right)*.5;
+        if(orbit.at(mid,site)->range_km<1580)left=mid;
+        else right=mid;
+    }
+    SatelliteOpportunity brief{0,{left,left+7,left,orbit.at(left,site)->elevation_deg,false},0,{}};
+    brief.prefer_current=true;
+    station.gain_db=24;
+    station.indoor_loss_db=0;
+    const auto step=[&]{return plan_transfer(orbit,brief,site,site,station,left,1,2,{},live);};
+    const auto first=step();
+    require(satellite_pass_watts(orbit,brief,site,station,left)==0&&first&&
+            first->target==UplinkTarget::marginal30&&first->link.effective_watts==.5&&
+            first->min_margin_db>=13&&first->min_demand_fraction<=.30&&
+            live_path_fits(orbit,*first,{},site,site,0,station,first->start_utc),
+            "a valid first RF step was lost or exceeded nominal demand");
+    brief.headroom_orbits=&missing;
+    require(!step(),"a sub-step ordinary target bypassed overlap protection");
 }
 void interval_power() {
-    // The former peak-only point forecast rejected this train. A common
-    // elevation maximum need not maximize the two-leg link over 4 minutes.
+    // The original coarse opening took 253.952 s. Compare it at the same
+    // full power with a second center estimated from both receiver budgets.
     {
         const auto elements=builtin_elements().at(44909);
         const Orbit orbit(elements.line1,elements.line2);
@@ -613,11 +705,34 @@ void interval_power() {
         op.launch_slack_seconds=15;
         const SatelliteSettings omni{40,0,13,NoiseEnvironment::typical,true};
         const auto plan=plan_transfer(orbit,op,tx,rx,omni,now,60,2,{},SatelliteSchedule::conditional);
-        require(plan&&plan->start_utc>=op.window.start_utc&&plan->latest_end_utc<op.window.peak_utc&&
-                plan->end_utc-plan->start_utc>=250&&
+        auto fixed=omni;
+        fixed.automatic_power=false;
+        fixed.watts=50;
+        const auto old=plan_transfer(orbit,op,tx,rx,fixed,now,60,2,{},SatelliteSchedule::conditional);
+        require(old&&std::abs(old->end_utc-old->start_utc-253.952)<.001&&
+                plan&&plan->start_utc>=op.window.start_utc&&plan->latest_end_utc<op.window.peak_utc&&
+                std::abs(plan->end_utc-plan->start_utc-63.488)<.001&&plan->end_utc<old->end_utc&&
+                plan->link.effective_watts==50&&plan->target==UplinkTarget::normal&&plan->min_margin_db>=13&&
                 live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc)&&
                 live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc+15),
                 "missed early common opening for distant omnidirectional receiver");
+        auto indoor=omni;
+        indoor.indoor_loss_db=12;
+        const auto sheltered=plan_transfer(orbit,op,tx,rx,indoor,now,1,2,{},SatelliteSchedule::conditional);
+        require(sheltered&&sheltered->min_margin_db>=13&&sheltered->link.effective_watts==50&&
+                live_path_fits(orbit,*sheltered,{},tx,rx,0,indoor,sheltered->start_utc),
+                "full-scale remote opening missed with a modeled 12 dB building loss");
+        // A faster profile is unavailable. At the original duration a
+        // real step can improve the weakest margin from 13.18 to 14.17 dB.
+        auto thin=omni;
+        thin.gain_db=6;
+        thin.peer_gain_db=0;
+        thin.indoor_loss_db=3;
+        const auto cushion=plan_transfer(orbit,op,tx,rx,thin,now,1,2,{},SatelliteSchedule::conditional);
+        require(cushion&&cushion->target==UplinkTarget::marginal25&&
+                cushion->link.effective_watts==49&&cushion->min_margin_db>14&&
+                std::abs(cushion->end_utc-cushion->start_utc-3.072)<.001,
+                "Auto missed an available reserve or spent an unnecessary additional step");
     }
     const auto el=builtin_elements().at(44909);
     const Orbit orbit(el.line1,el.line2);
@@ -756,6 +871,8 @@ void physical_scenarios() {
             continue;
         }
         SatelliteSettings settings{i==2?.01:.1,i==2?36.:16.,8};
+        // Isolate hardware motion from the independent orbit-aging test.
+        settings.orbit_scenario=OrbitScenario::exact;
         const auto live=plan_transfer(o,op,site,site,settings,t-330,1,1,0,SatelliteSchedule::conditional);
         if(i==3||i==4) {
             // The target itself is sensitive for the whole train, so

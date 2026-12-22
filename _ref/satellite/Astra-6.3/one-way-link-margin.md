@@ -20,6 +20,18 @@ the sign wrong in some cases. FT8 delivery, indoor reception, transmitter
 efficiency, satellite conversion gain, shared occupancy and a successful
 over-the-air Matrix transfer remain unmeasured by those reports.
 
+The [later pass](second-pass.md#a-check-on-the-two-leg-model) supplied
+five more ground-end comparisons. In the reference calculation, the
+two 4 W calls reached the spacecraft with about 61 and 60 dB-Hz. Their
+estimated downlinks at the two different ground receivers had only
+21.6 and 29.2 dB-Hz. The [field-geometry test](../../../tests/test_satellite_link.cpp)
+rechecks both legs at all five settings, including the change in carrier
+EIRP and combined C/N₀ at full VHF drive when no compression is modeled.
+The successful reports differed from the model by −8.21 to +3.75 dB.
+The signs differ even on one spacecraft. These results support varying
+the receiving site and testing margin separately from the uplink.
+They give no basis for applying a common gain correction to other relays.
+
 The two independent radio references matter as well. A downlink sum
 offset on RS-44 moved the apparent return by about 2.6 kHz. Insufficient
 power was only one possible explanation for a missed return. Preserve
@@ -74,7 +86,9 @@ message cannot authorize a send or escalate the target.
    occur at different times. Time sampling does not prove a continuous
    bound through rapid fading, pattern nulls or undocumented mode changes.
 5. Look for a complete forecast at the ordinary 20% nominal demand.
-   Only if it fails, test 25%, then 30%, inside the same planning call.
+   The earlier rule tested 25% and 30% only after a failed 20% forecast.
+   The [current comparison](#comparing-complete-messages) also considers
+   time saved and thin reserves, then a final 40% case for a missing fit.
    There must be a higher radio setting available, Auto drive, full
    envelope and an eligible RS-44, JO-97 or TO-108 opportunity. A possible
    overlap with a sensitive relay suppresses the extra steps, including
@@ -84,8 +98,8 @@ message cannot authorize a send or escalate the target.
    Sensitive spacecraft and GEO have separate requirements. Selection
    in the catalog does not establish current authorization or service.
 
-The 25% and 30% choices are engineering hypotheses. They represent
-+0.97 and +1.76 dB relative to 20% at the same geometry before limiting.
+The 25%, 30% and 40% choices are engineering hypotheses. They represent
++0.97, +1.76 and +3.01 dB relative to 20% at the same geometry before limiting.
 The extra demand is shared with other users. These percentages describe
 neither measured occupancy nor an operator allocation. At 2135 km,
 50 W into 0 dBi on RS-44 corresponds to about 5.85% on the nominal
@@ -97,6 +111,58 @@ rating. Never infer a harmless power from antenna type alone. See
 [Auto demand by spacecraft](automatic-demand.md), [AO-7 engineering
 history](https://www.amsat.org/wordpress/wp-content/uploads/2024/10/AO-7-History-Lesson-Complete_241015.pdf#page=35)
 and the [AO-73 operating note](https://amsat-uk.org/2023/12/13/ao-73-back-in-transponder-mode/).
+
+### Comparing complete messages
+
+The [native planner](../../../src/gui/matrix/satellite_transfer.cpp) keeps
+the common-elevation opening and earlier fallback search. With radio
+power control and a remote receiver or service disk, it also compares
+13 equally spaced times and six nearby refinements with the geometric
+peak. The ranking uses both legs at the applicable radio step. It uses
+reference hardware to place this new candidate, then evaluates the actual
+message at a single allowed setting under the requested conditions.
+It does not optimize the opening against hidden simulation truth.
+UTC alignment, the whole area, closing slots and launch allowance still
+apply. This bounded search can miss narrow optimum windows.
+
+An earlier compatible opening has priority for an explicit immediate
+request. Otherwise a shorter train must finish no later. At equal
+duration the alternate center needs over 0.05 dB improvement to replace
+an existing choice. Increasing the demand target at equal duration needs
+at least 0.5 dB gain when the original margin has less than 1 dB to spare.
+These deadbands limit changes for tiny differences. They are engineering
+choices, unrelated to any measured distribution of indoor fades. The
+planner retains an agreed shared waveform. A usable shared plan does
+not need a higher target just to select a faster waveform.
+
+Only when no opening fits at 20%, 25% or 30% can a qualifying relay use
+40%. The final step buys at most 1.25 dB over 30% at the same geometry.
+Higher targets are rejected for a predicted sensitive overlap, reduced
+envelope, explicit watt limit or modeled compression during the train.
+An adverse simulation cannot promote a higher tier than the corresponding
+conditional forecast. The live forecast cannot measure other users' demand.
+Even 20% could be excessive under an incorrect gain assumption.
+[AMSAT's RS-44 page](https://www.amsat.org/two-way-satellites/rs-44/)
+describes its sensitivity and rotation fading. The [published FT4
+trial](https://www.amsat.org/ans-152-amsat-news-service-weekly-bulletins-for-may-31/)
+recommends very low drive for FT4. No percentage here is an operator
+allocation. The Matrix changes do not increase Legacy FT4 drive.
+
+For each sample, let U and D be the two C/N₀ values in dB-Hz and T the
+required combined C/N₀. T includes the selected reserve for the actual
+waveform. A shared reference must itself be met. Solving the reciprocal
+noise sum for further downlink loss gives
+
+`L = D − T + 10 log10(1 − 10^((T − U)/10))`.
+
+If U ≤ T, no amount of ground RX gain closes the link. Otherwise the
+minimum L across the reserved interval estimates tolerable additional
+building or feed loss for fixed noise and antenna assumptions. The
+calculation uses each pair of simultaneous values. It does not combine
+the worst uplink and worst downlink from different times. For example,
+U = D = 40 and T = 30 give 9.54 dB of additional downlink loss, though
+the combined surplus is only 6.99 dB. Both results describe the same
+link. Motion, noise pickup and indoor multipath can change those inputs.
 
 ### During an attended experiment
 
@@ -193,6 +259,77 @@ ends does not guarantee independent selection of an identical profile.
 A shorter message can fit where a longer one fails. No fit means the
 bounded forecast found no admissible train, not a physical impossibility.
 
+### Comparing the same 1,080 forecasts
+
+The [native comparison](calculations/pass-selection.cpp) uses the
+[fixed test elements](../../../tests/satellite_fixture_elements.cpp)
+and the same initial epoch, TX site, typical noise, reserve, quiet slots
+and launch allowance as above. It selects the first common RS-44 pass
+in 2,400 seconds for each of six receivers. Their coordinates are in
+the calculation. Use Auto power and profile, a point receiver at 0 dBi,
+TX gain 0, 3 or 6 dBi, building loss 0, 3, 6, 9, 10, 12, 15, 16, 17,
+18, 19 or 20 dB, and 1, 6, 15, 30 or 60 DATA words. The comparison
+isolates RS-44. Repeating the revised calculation with Auto courtesy
+and the complete fixture catalog produced identical rows for this pass.
+The [overlap tests](../../../tests/test_satellite_transfer.cpp) separately
+exercise cases in which a sensitive relay changes the decision.
+
+| TX gain | Cases | Fit at `0de36964` | Revised fit | Shorter | Same duration with >0.05 dB gain | Newly fit using 40% |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 dBi | 360 | 118 | 120 | 37 | 35 | 0 |
+| 3 dBi | 360 | 154 | 164 | 99 | 18 | 9 |
+| 6 dBi | 360 | 154 | 171 | 92 | 3 | 17 |
+| All | 1,080 | 426 | 455 | 228 | 56 | 26 |
+
+All 426 prior fits remained feasible without longer airtime or later
+completion in this comparison. Of the 228 shorter trains, 103 gave up
+more than 0.05 dB of surplus. The lowest revised margin was 13.03 dB.
+Comparing duration alone had allowed some later finishes, so the planner
+also checks the UTC end. Retaining the earlier fallback search before
+comparing the new opening avoided losing useful equal-duration choices.
+The test grid repeats closely related geometries and deliberately includes
+hard cases. These counts cannot estimate a field success rate. Even with
+the changes, 240 of 360 cases with two 0 dBi antennas had no fit.
+
+* At 41.7° N, 74° W, 0 dBi at both ends and no building loss, 60 words
+  took 253.952 s at 13.56 dB in the earlier forecast and 63.488 s at
+  13.24 dB in the revised forecast. Both used 50 W. Moving the opening
+  improved the limiting part of the path enough to change the waveform.
+  At 12 dB building loss, one word went from no fit to 138.24 s with
+  13.71 dB margin. This calculation assumes both ends can use the chosen
+  profile. The result alone does not configure an independent receiver.
+* For the site 3° south with **6 dBi TX gain**, 9 dB building loss and
+  six words, the choice changed from 14.5 W for 12.288 s to 22 W for
+  8.192 s at 13.69 dB. A separate shared-profile check without building
+  loss required 29.5 W at the 40% target for 51 dB-Hz. Only about
+  0.73 dB of additional downlink loss was available at that threshold.
+  The 52 dB-Hz request still failed.
+* The [transfer test](../../../tests/test_satellite_transfer.cpp) also
+  checks a short receding window near 1,580 km with 24 dBi net TX gain.
+  The 20% and 25% targets fall below the modeled 0.5 W first step.
+  It fits at 30% only after checking that step across the train.
+  Unknown overlap with a sensitive relay still prevents the increase.
+
+To reproduce the grid, build `test_satellite_transfer` in the native
+Ninja dev profile. From the repository root, link the same application
+libraries and fixed fixture object as that test. For comparison, run the
+same calculation against a separate build of the earlier revision with
+its own matching headers and libraries. Pair rows by the first four
+columns. Compare complete UTC ends and airtimes to 1 ms.
+
+```sh
+cd build/dev
+work=$(mktemp -d)
+libs=$(ninja -t commands test_satellite_transfer | tail -1 | sed -E 's/^.* -o test_satellite_transfer +//;s/ +&&.*$//')
+c++ -std=c++20 -O2 -I../../include -I../../src/gui \
+  ../../_ref/satellite/Astra-6.3/calculations/pass-selection.cpp \
+  CMakeFiles/test_satellite_transfer.dir/tests/satellite_fixture_elements.cpp.o \
+  -o "$work/study" $libs
+"$work/study" > "$work/grid.csv"
+"$work/study" --catalog > "$work/catalog.csv"
+cmp "$work/grid.csv" "$work/catalog.csv"
+```
+
 ## Widening the receive search without collecting all its noise
 
 [Icom specifies ±0.5 ppm frequency stability](https://www.icomjapan.com/lineup/products/131/?open=2).
@@ -258,8 +395,18 @@ search. For each relay it first sets the agreed 40 dB-Hz level
 changing geometry and orbital residual. Seeds are the NORAD number and
 that number plus one respectively. Background noise is fresh. RS-44
 and JO-97 each recovered both DATA words followed by one completion
-in both conditions. These four cases include the declared model, not
-every simultaneous extremum or a measured distribution of real fades.
+in both conditions.
+
+The same test also covers a receiver 3° south of the TX site with
+10 dB of building loss on the RS-44 downlink and 0 dBi at both ends.
+The physical forecast at 50 W supplies at least 37 but less than
+40 dB-Hz. Both endpoints use a shared 37 dB-Hz profile and a 13 dB
+reserve. The native CPU receiver recovered both words and one completion
+at the agreed level and again with the moving path. It received no
+information about the transmitter's power or destination loss. These
+six runs exercise the declared model. They cannot establish performance
+in a particular building, with simultaneous worst-case errors, or
+under a measured distribution of real fades.
 
 The listening-only FT survey optionally interleaves neighboring
 30-second windows and gives a fresh decode one additional dwell.

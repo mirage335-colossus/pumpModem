@@ -122,6 +122,17 @@ void satellite_ft_transcript() {
           transcript.text.find("RX slot unknown  FT8 1500 Hz")!=std::string::npos&&
           transcript.text.find("Local FT4 playback · 00:00:07.5Z odd")!=std::string::npos&&draft.text.empty(),
           "Local/received satellite slot provenance was missing or corrupted by the text filter");
+    draft.text="CQ AB3PI EM10";
+    report.text="AB3PI N2YZH R+07";
+    report.sample_end=100000;report.ft_start_utc=midnight+FtSlot::offset(M::ft8);
+    rx.detections={report};
+    FtReplies replies;
+    replies.update(rx,M::ft8,"AB3PI",midnight+14s);
+    traffic.consume(rx,{M::ft4,1500},true,2,true,true);
+    traffic.present(transcript,draft,status,false);
+    check(replies.entries().size()==1&&replies.entries().front().label.ends_with("report plus 7 dB")&&
+          transcript.text.find("AB3PI N2YZH R_07")!=transcript.text.npos&&draft.text=="CQ AB3PI EM10",
+          "An addressed FT8 report changed the draft or bypassed filtered presentation");
     traffic.block_unsigned(true,transcript);
     check(transcript.text.find("RX ")==std::string::npos&&transcript.text.find("W1XYZ")==std::string::npos&&
           transcript.text.find("Local FT4 playback")!=std::string::npos,
@@ -143,6 +154,7 @@ void satellite_reply_choices() {
     const auto original=replies.entries().front();
     check(original.parity==legacy::FtParity::odd&&original.config.carrier_hz==947.917&&
           original.label.find("AB3PI N2YZH _07")!=original.label.npos&&
+          original.label.ends_with("report plus 7 dB")&&original.label.find('+')==original.label.npos&&
           original.label.find("000000Z even")!=original.label.npos,
           "Reply gesture lost measured tone, opposite parity or filtered caller text");
     check(replies.select(original.id,midnight+6s).has_value()&&
@@ -176,6 +188,9 @@ void satellite_reply_choices() {
     invalid=report;invalid.text="[unsupported format]";reject(invalid,"Unsupported message created a reply");
     invalid=report;invalid.text="AB3PI N2YZH HELLO";reject(invalid,"Unrecognized message suffix created a reply");
     invalid=report;invalid.text="CQ * N2YZH FN22";reject(invalid,"Unrecognized CQ modifier created a reply");
+    for(auto text:{"AB3PI N2YZH _07","AB3PI N2YZH +51","AB3PI N2YZH R+07X",
+                   "AB3PI N2YZH R -10","AB3PI AB3PI R-04","AB3PI N2YZH +07\n"})
+        {invalid=report;invalid.text=text;reject(invalid,"Invalid or self report created a reply");}
     invalid=report;invalid.config.carrier_hz=std::numeric_limits<double>::quiet_NaN();
     reject(invalid,"Nonfinite audio carrier created a reply");
 
@@ -212,6 +227,45 @@ void satellite_reply_choices() {
     check(replies.entries().size()==2,"CQ without a locator lost its sender");
     replies.update(rx,M::ft4,"AB3PI",midnight-1s);
     check(replies.entries().empty(),"A clock moving before a receive slot retained its reply");
+
+    // The new slot is crowded, with an unrelated near match and a later
+    // corrected copy of our earlier reply. All are still within two periods.
+    for(auto mode:{M::ft4,M::ft8}) {
+        replies.clear();
+        const auto period=FtSlot::period(mode);
+        const auto now=midnight+2*period-1s;
+        legacy::Detection addressed{{mode,920},"AB3PI N2YZH R-09"};
+        addressed.sample_end=130000;addressed.ft_start_utc=midnight+FtSlot::offset(mode);
+        rx.detections={addressed};
+        replies.update(rx,mode,"ab3pi",now);
+        check(replies.entries().size()==1,"Missing addressed message before crowded slot");
+        const auto id=replies.entries().front().id;
+        rx.detections.clear();
+        auto cq=addressed;
+        cq.ft_start_utc=*addressed.ft_start_utc+period;
+        for(int i=0;i<20;++i) {
+            cq.text=std::string("CQ W1X")+char('A'+i)+" FN42";
+            cq.config.carrier_hz=400+50*i;
+            rx.detections.push_back(cq);
+        }
+        cq.text="AB3PIA NF3R +22";rx.detections.push_back(cq);
+        addressed.ft_corrected=true;addressed.config.carrier_hz=925;
+        rx.detections.push_back(addressed);
+        replies.update(rx,mode,"ab3pi",now);
+        const auto& menu=replies.entries();
+        check(menu.size()==16&&menu.front().id==id&&menu.front().config.carrier_hz==925&&
+              menu.front().label.ends_with("report minus 9 dB")&&menu[1].text=="AB3PIA NF3R +22"&&
+              menu[2].text=="CQ W1XT FN42"&&menu.back().text=="CQ W1XG FN42",
+              "A crowded slot lost the addressed reply, corrected tone or latest callers");
+        rx.detections.clear();
+        replies.update(rx,mode,"AB3PIA",now);
+        check(menu.front().text=="AB3PIA NF3R +22"&&menu.back().id==id,
+              "Changing callsign did not reprioritize existing choices");
+        replies.update(rx,mode,"AB3PI",now);
+        check(menu.front().id==id,"A near match took priority over the exact recipient");
+        replies.update(rx,mode,"AB3PI",midnight+2*period);
+        check(menu.size()==15&&!replies.select(id,now),"An addressed reply bypassed expiry");
+    }
 }
 void mfsk_sources() {
     Stations::Fields fields;

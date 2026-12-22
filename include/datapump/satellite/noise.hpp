@@ -172,6 +172,16 @@ struct RelayBudget {
         if(!std::isfinite(cn0_db_hz)||!std::isfinite(db))return -std::numeric_limits<double>::infinity();
         return combine_cn0_db_hz(uplink_cn0_db_hz,downlink_cn0_db_hz+db);
     }
+    // Additional loss at the destination alone before the two-leg C/N0
+    // reaches the required value. A negative result is a required RX gain.
+    // No ground receiver can compensate for an inadequate spacecraft input.
+    double downlink_headroom_db(double required_cn0) const {
+        if(!std::isfinite(required_cn0)||!std::isfinite(downlink_cn0_db_hz)||
+           !std::isfinite(uplink_cn0_db_hz)||uplink_cn0_db_hz<=required_cn0)
+            return -std::numeric_limits<double>::infinity();
+        const double fraction=-std::expm1((required_cn0-uplink_cn0_db_hz)*std::numbers::ln10/10.);
+        return downlink_cn0_db_hz-required_cn0+10*std::log10(fraction);
+    }
 };
 inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Position& down,
                                 RelaySignal signal,double ground_gain_db=0,

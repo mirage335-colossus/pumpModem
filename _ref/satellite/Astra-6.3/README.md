@@ -23,7 +23,8 @@ It also documents a monitored JO-97 pass with no confirmed uplink.
 **One-way transmission.** [Receive margin and preflight power](one-way-link-margin.md)
 compares the power the station can supply with modeled carrier output
 and indoor requirements. It includes the two-radio frequency allowance,
-the native receiver trials and examples of paths that remain too weak.
+the [comparison of 1,080 RS-44 forecasts](one-way-link-margin.md#comparing-the-same-1080-forecasts),
+native receiver trials with building loss and examples of paths that remain too weak.
 No return channel or failed on-air attempt is required.
 
 **Applying the 22 December results.** [Two-station Matrix planning](contact-planning.md)

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 namespace datapump::gui::legacy_ui {
@@ -19,6 +20,7 @@ public:
         std::chrono::system_clock::time_point boundary,expires;
         std::string text;
         bool corrected;
+        std::uint64_t sequence;
     };
     void clear() {entries_.clear();capture_=0;mode_.reset();}
     void update(const legacy::MonitorSnapshot& snapshot,std::optional<legacy::Mode> mode,
@@ -29,17 +31,27 @@ public:
         if(capture_!=snapshot.capture_segment||mode_!=mode)clear();
         capture_=snapshot.capture_segment;mode_=mode;
         std::erase_if(entries_,[&](const auto& e){
-            const auto sender=sender_call(e.text);
-            return now>=e.expires||now<e.boundary||own_sender(sender,own_call);
+            return now>=e.expires||now<e.boundary||is_own(parse(e.text).sender,own_call);
         });
+        // A busy pass can fill the menu in one slot. Retain addressed exchanges
+        // ahead of other calls, newest received period first in each group.
+        // A corrected copy keeps the same selection ID and arrival order.
+        const auto priority=[&](const Entry& e){
+            const auto first=std::string_view(e.text).substr(0,e.text.find(' '));
+            return std::tuple{!general_call(first)&&is_own(first,own_call),e.boundary,e.sequence};
+        };
+        if(own_call!=last_call_) {
+            last_call_=own_call;
+            std::ranges::sort(entries_,std::ranges::greater{},priority);
+        }
         if(snapshot.segment!=snapshot.capture_segment)return;
         for(const auto& detection:snapshot.detections) {
             const auto& config=detection.config;
             if(config.mode!=*mode||config.historical_search||detection.observation||
                !detection.sample_end||!detection.ft_start_utc||!std::isfinite(config.carrier_hz))continue;
             try {legacy::validate(config);}catch(const std::invalid_argument&){continue;}
-            const auto sender=sender_call(detection.text);
-            if(sender.empty()||own_sender(sender,own_call))continue;
+            const auto exchange=parse(detection.text);
+            if(exchange.sender.empty()||is_own(exchange.sender,own_call))continue;
             using namespace std::chrono;
             const auto estimate=*detection.ft_start_utc-legacy::FtSlot::offset(*mode);
             const auto boundary=legacy::FtSlot::boundary_at(*mode,estimate+legacy::FtSlot::period(*mode)/2);
@@ -52,31 +64,50 @@ public:
                     std::abs(e.config.carrier_hz-config.carrier_hz)<31.25;
             });
             if(old!=entries_.end()&&(!detection.ft_corrected||old->corrected))continue;
-            const auto id=old==entries_.end()?"reply-"+std::to_string(++serial_):old->id;
-            const auto label="Tune / reply "+ft_slot_label(*mode,boundary,"")+" / "+
+            const auto sequence=old==entries_.end()?++serial_:old->sequence;
+            auto label="Tune / reply "+ft_slot_label(*mode,boundary,"")+" / "+
                 std::to_string(std::lround(config.carrier_hz))+" Hz / "+received_row_text(detection.text);
-            Entry entry{id,label,config,parity,boundary,expires,detection.text,detection.ft_corrected};
+            // '+' is filtered in received rows. Render the parsed report with
+            // application-owned words and numbers, keeping the row restricted.
+            if(exchange.report) {
+                const auto db=*exchange.report;
+                label+=db<0?" / report minus ":" / report plus ";
+                label+=std::to_string(std::abs(db))+" dB";
+            }
+            Entry entry{"reply-"+std::to_string(sequence),std::move(label),config,parity,boundary,
+                        expires,detection.text,detection.ft_corrected,sequence};
             if(old!=entries_.end())*old=std::move(entry);
-            else {entries_.push_front(std::move(entry));if(entries_.size()>16)entries_.pop_back();}
+            else {
+                const auto at=std::ranges::lower_bound(entries_,priority(entry),std::ranges::greater{},priority);
+                entries_.insert(at,std::move(entry));
+                if(entries_.size()>16)entries_.pop_back();
+            }
         }
     }
     const auto& entries() const {return entries_;}
     std::optional<Entry> select(std::string_view id,std::chrono::system_clock::time_point now,
                                 std::string_view own_call={}) const {
         const auto e=std::ranges::find(entries_,id,&Entry::id);
-        if(e==entries_.end()||now<e->boundary||now>=e->expires||own_sender(sender_call(e->text),own_call))return {};
+        if(e==entries_.end()||now<e->boundary||now>=e->expires||is_own(parse(e->text).sender,own_call))return {};
         return *e;
     }
 private:
-    static bool own_sender(std::string_view sender,std::string_view own_call) {
-        return !own_call.empty()&&sender.size()==own_call.size()&&
-            std::equal(sender.begin(),sender.end(),own_call.begin(),
+    static bool is_own(std::string_view call,std::string_view own_call) {
+        return !own_call.empty()&&call.size()==own_call.size()&&
+            std::equal(call.begin(),call.end(),own_call.begin(),
                 [](char a,char b){return a==(b>='a'&&b<='z'?b-'a'+'A':b);});
     }
+    static bool general_call(std::string_view first) {
+        return first=="CQ"||first=="QRZ"||first=="DE";
+    }
+    struct Exchange {
+        std::string_view sender;
+        std::optional<int> report{};
+    };
     // Standard CQ and addressed exchanges identify the sender in their
     // second field. Keep unsupported/free-form text out of this shortcut.
-    static std::string_view sender_call(std::string_view text) {
-        if(text.empty()||text.size()>64)return {};
+    static Exchange parse(std::string_view text) {
+        if(text.empty()||text.size()>64||text.back()==' ')return {};
         std::vector<std::string_view> words;
         for(std::size_t p=0;p<text.size();) {
             const auto end=text.find(' ',p);
@@ -98,11 +129,10 @@ private:
             }
             return suffix;
         };
-        if(words.size()==2&&(words[0]=="CQ"||words[0]=="QRZ"||words[0]=="DE")&&call(words[1]))
-            return words[1];
+        if(words.size()==2&&general_call(words[0])&&call(words[1]))return {words[1]};
         if(words.size()<3)return {};
         std::size_t sender=1;
-        if(words[0]=="CQ"||words[0]=="QRZ"||words[0]=="DE") {
+        if(general_call(words[0])) {
             if(!call(words[1])) {
                 if(words[0]!="CQ"||words.size()!=4)return {};
                 const auto modifier=words[1];
@@ -122,12 +152,17 @@ private:
         const bool grid=end.size()==4&&end[0]>='A'&&end[0]<='R'&&end[1]>='A'&&end[1]<='R'&&
             end[2]>='0'&&end[2]<='9'&&end[3]>='0'&&end[3]<='9';
         const bool completion=end=="RR73"||end=="RRR"||end=="73";
+        if(grid||completion)return {words[sender]};
+        if(tail!=sender+1)return {};
         if(end.starts_with('R'))end.remove_prefix(1);
-        const bool report=end.size()==3&&(end[0]=='+'||end[0]=='-')&&
-            end[1]>='0'&&end[1]<='9'&&end[2]>='0'&&end[2]<='9';
-        return grid||completion||report?words[sender]:std::string_view{};
+        if(end.size()!=3||(end[0]!='+'&&end[0]!='-')||
+           end[1]<'0'||end[1]>'9'||end[2]<'0'||end[2]>'9')return {};
+        const int magnitude=10*(end[1]-'0')+(end[2]-'0');
+        if(magnitude>50||(magnitude==0&&end[0]=='-'))return {};
+        return {words[sender],end[0]=='-'?-magnitude:magnitude};
     }
     std::deque<Entry> entries_;
+    std::string last_call_;
     std::uint64_t serial_=0,capture_=0;
     std::optional<legacy::Mode> mode_;
 };

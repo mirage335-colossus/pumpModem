@@ -31,7 +31,7 @@ constexpr std::array second{
     Dial{1797832953.372,436921440},Dial{1797832956.328,436921264},
     Dial{1797832959.342,436921089},Dial{1797832962.360,436920917},
     Dial{1797832965.314,436920747}};
-std::vector<std::int16_t> read_wave(const std::filesystem::path& path) {
+std::vector<std::int16_t> read_wave(const std::filesystem::path& path,std::size_t count=200000) {
     std::ifstream f(path,std::ios::binary);
     std::array<unsigned char,44> h{};
     check(bool(f.read(reinterpret_cast<char*>(h.data()),h.size())),"short WAV header");
@@ -39,9 +39,9 @@ std::vector<std::int16_t> read_wave(const std::filesystem::path& path) {
     check(std::string(reinterpret_cast<char*>(h.data()),4)=="RIFF"&&
           std::string(reinterpret_cast<char*>(h.data()+8),8)=="WAVEfmt "&&
           u(16,4)==16&&u(20,2)==1&&u(22,2)==1&&u(24,4)==8000&&u(34,2)==16&&
-          std::string(reinterpret_cast<char*>(h.data()+36),4)=="data"&&u(40,4)==400000,
+          std::string(reinterpret_cast<char*>(h.data()+36),4)=="data"&&u(40,4)==count*2,
           "unexpected WAV format");
-    std::vector<std::int16_t> samples(200000);
+    std::vector<std::int16_t> samples(count);
     check(bool(f.read(reinterpret_cast<char*>(samples.data()),samples.size()*2)),"short WAV data");
     return samples;
 }
@@ -141,6 +141,53 @@ void replay(const std::filesystem::path& file,std::span<const Dial> dials) {
         check(bias&&std::abs(*bias-305.)<12.,"moving carrier lost across physical audio checks");
     }
 }
+void isolated_ids(const std::filesystem::path& dir) {
+    // The 22 December recordings end in an actual key-up gap, without
+    // a following character or any artificial silence appended in replay.
+    // The receiver is given the previous pass's tuning cue, not a text hint.
+    struct Clip {const char* name;double start,mark_end,peak;};
+    constexpr std::array clips{
+        Clip{"rs44.wav",1797954903.81,10.27,1352.53},
+        Clip{"rs44-second.wav",1797954931.81,9.43,1349.41},
+        Clip{"rs44-third.wav",1797954958.81,10.17,1347.54}};
+    const Orbit orbit("1 44909U 19096E   26356.02820410  .00000036  00000-0  91409-4 0  9996",
+                      "2 44909  82.5202 214.8806 0218396  65.2777 297.0885 12.79750962326377");
+    for(double shift:{0.,150.}) {
+        BeaconTrack track(44909,435605000.);
+        for(const auto& clip:clips) {
+            const auto samples=read_wave(dir/clip.name,96000);
+            Detector detector;
+            std::array<float,1600> block;
+            int ids=0;
+            for(std::size_t i=0;i<samples.size();i+=block.size()) {
+                for(std::size_t j=0;j<block.size();++j)block[j]=samples[i+j]/32768.f;
+                const double utc=clip.start+i/rate;
+                for(const auto& event:detector.push(block,8000,utc,0,shift,0,1400+shift)) {
+                    const auto audio=event.audio_hz-shift;
+                    if(event.kind==Detection::cw) {
+                        check(event.text=="RS44"&&std::abs(event.utc-clip.start-clip.mark_end)<.1&&
+                              std::abs(audio-clip.peak)<3,"wrong isolated CW word, time or frequency");
+                        check(utc+block.size()/rate-clip.start>clip.mark_end+.5,
+                              "isolated ID published before the word gap");
+                        ++ids;
+                    }
+                    // The approximate tracked USB reference reconstructs a
+                    // moving RF path. Only independent power enters the fit.
+                    if(event.kind!=Detection::power)continue;
+                    const auto p=orbit.at(event.utc,{30.503322,-97.801092,265});
+                    check(p.has_value(),"missing beacon replay geometry");
+                    const double q=1-p->range_rate_km_s/299792.458;
+                    const double rf=435601000.*q+audio;
+                    if(std::abs(rf-435602400.*q)<=500)
+                        track.observe(event.utc,rf,435605000.*q,false,audio,event.snr_db);
+                }
+            }
+            check(ids==1,"missing or repeated isolated RS-44 ID");
+            const auto bias=track.bias(clip.start+12);
+            check(bias&&std::abs(*bias+2650)<6,"RS-44 power track lost its independent receive bias");
+        }
+    }
+}
 void synthetic() {
     // Deterministic complex noise, a continuous carrier, and a keyed carrier
     // outside the search range must not be interpreted as Morse text.
@@ -187,9 +234,13 @@ void synthetic() {
         phase=std::remainder(phase+tau*(expected+237+.2*t)/rate,tau);
         cw.push(z,1700000000.+t,expected,events);
     }
-    bool decoded=false;
-    for(const auto& event:events)decoded|=event.text.find("TEST")!=std::string::npos;
-    check(decoded,"synthetic drifting Morse not recovered");
+    check(events.size()==3,"synthetic drifting Morse word lost or repeated");
+    for(std::size_t n=0;n<events.size();++n) {
+        // Each word ends after 21 dots, followed by seven dots of space.
+        const double end=1700000000.+(21+28*n)*unit/rate;
+        check(events[n].text=="TEST"&&std::abs(events[n].utc-end)<.07,
+              "synthetic word reused earlier text or a later mark time");
+    }
 
     // A sustained carrier must not keep an unrelated old lock alive when
     // the strongest line moves. Allow the lock timeout, then require a new
@@ -210,7 +261,7 @@ void synthetic() {
         phase=std::remainder(phase+tau*(expected+residual)/rate,tau);
         cw.push(z,1700000000.+t,expected,events);
     }
-    decoded=false;
+    bool decoded=false;
     for(const auto& event:events)decoded|=event.text.find("TEST")!=std::string::npos;
     check(decoded,"stale carrier lock prevented reacquisition");
 }
@@ -220,6 +271,7 @@ int main(int argc,char** argv) try {
         std::filesystem::path(__FILE__).parent_path().parent_path()/"_ref/satellite/Astra-6.3/measurements";
     replay(dir/"261221_042424.wav",first);
     replay(dir/"261221_060243.wav",second);
+    isolated_ids(dir/"dec22-second-pass/beacons");
     synthetic();
     std::cout<<"CW field replays passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

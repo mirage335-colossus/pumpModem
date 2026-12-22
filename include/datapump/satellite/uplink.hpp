@@ -64,7 +64,7 @@ inline int ic7100_power_percent(double hz,double watts) {
 inline constexpr double nominal_output_target=.20;
 // Preflight targets for complete Matrix reservations only. These are
 // hypotheses about uncompressed demand, never measured payload power.
-enum class UplinkTarget { normal, marginal25, marginal30 };
+enum class UplinkTarget { normal, marginal25, marginal30, rescue40 };
 // The catalog contains sensitive payloads, intermittent service and
 // receive-only references. New entries need an explicit review before
 // inheriting higher defaults. This list is not an availability assertion.
@@ -74,7 +74,8 @@ inline bool routine_linear_relay(const Mode& mode) {
 }
 inline constexpr double demand_target(UplinkTarget target) {
     return target==UplinkTarget::marginal25?.25:
-           target==UplinkTarget::marginal30?.30:nominal_output_target;
+           target==UplinkTarget::marginal30?.30:
+           target==UplinkTarget::rescue40?.40:nominal_output_target;
 }
 inline constexpr double satellite_power_limit_threshold_watts=4.;
 inline double target_input_dbm(const Mode& mode) {
