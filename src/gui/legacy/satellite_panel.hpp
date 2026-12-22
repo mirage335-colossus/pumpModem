@@ -14,7 +14,8 @@ namespace datapump::gui::legacy_ui {
 // translation correction. A numeric offset preserves manual dial pairing.
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
-    std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts);
+    std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
+    double tx_gain_dbi=0);
 
 class SatellitePanel {
 public:

@@ -158,7 +158,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 bool satellite_field(Field field) {
     return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
            field==Field::satellite_rs44_rx_trim||field==Field::satellite_peer_gain||
-           field==Field::satellite_shared_cn0;
+           field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss;
 }
 bool owns(Field field) {
     return satellite_field(field)||
@@ -265,7 +265,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Local antenna gain in dBi. The destination follows this gain unless Peer RX gain is set separately. QO-100 uses TX and RX settings in Relay model.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
-        "With USB control, Auto allows up to 100% radio power. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
+        "With USB control, Auto can use full radio power. Before TX it checks 20% modeled relay demand, then 25% and 30% for eligible marginal links. No reply or test transmission is used. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",
@@ -401,8 +401,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Net microwave EIRP gain relative to radio PEP in dB, including converter, amplifier, feeder and dish. Enter the measured chain gain. Radio power alone does not establish microwave output.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,567,113,28},"QO RX dBi",
         "Net receiving antenna gain in dBi after feeder losses. Used for QO-100 planning and simulated reception.");
-    setting(Kind::choice,F::satellite_shared_cn0,{814,567,386,28},"Shared C/N₀",
-        "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate. This changes neither radio power nor the UTC clock.");
+    setting(Kind::choice,F::satellite_shared_cn0,{814,567,193,28},"Shared C/N₀",
+        "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate.");
+    setting(Kind::choice,F::satellite_indoor_loss,{1007,567,193,28},"Peer indoor loss",
+        "Additional LEO downlink loss at the receiver, in dB. Choose a scenario for walls or other obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,604,386,79});
@@ -579,7 +581,7 @@ const std::vector<Control>& screen() {
                     "DSP workspace","Share of available memory for the next receive session, simulation or test suite. Auto uses 75%. Browser builds use bounded WebAssembly heap headroom.");
             value.slot=Slot::matrix_workspace;value.developer_only=true;return value;}(),
         [] {auto value=matrix_page(Kind::toggle,Field::satellite_ft_intensive,Command::none,Page::console,0,"FT4/FT8 Intensive",
-                    "Search retained audio for additional FT4/FT8 decodes. Shared with Legacy Modem. Matrix uses CPU for FT4/FT8 and reserves GPU capacity for Matrix FSK.");
+                    "Search retained audio and revisit adjacent satellite windows in Listen only. Shared with Legacy Modem. Matrix uses CPU for FT4/FT8 and reserves GPU capacity for Matrix FSK.");
             value.slot=Slot::ft_intensive;value.persistent=true;return value;}(),
         [] {auto value=matrix_page(Kind::toggle,Field::matrix_gpu,Command::none,Page::console,0,"GPU",
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice. Satellite FT4/FT8 stays on CPU.");

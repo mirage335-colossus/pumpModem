@@ -185,7 +185,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,std::optional<double>,std::optional<double>> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands,std::optional<double>,std::optional<double>,std::optional<double>,double> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;

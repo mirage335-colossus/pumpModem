@@ -34,7 +34,7 @@ bool valid(RigPlan p,bool automatic) {
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
-    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&
+    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
         a.receive_only==b.receive_only&&(a.receive_only||
         (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
@@ -43,7 +43,7 @@ bool same(RigPlan a,RigPlan b) {
 // accumulated FT frame. A change of window starts a new observation.
 bool same_window(RigPlan a,RigPlan b) {
     if(console_profile(a.profile))return same(a,b);
-    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&
+    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
 }
 constexpr std::size_t block_samples=4096, block_count=64, max_results=128;
@@ -645,7 +645,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
-            (p.profile!=RigProfile::data||p.receive_only))) {
+            (p.profile!=RigProfile::data||p.receive_only||p.wide_rx!=s.desired.wide_rx))) {
         s.transmitting=false;
         s.tx_error="Playback stopped for a radio profile or dial change";
     }

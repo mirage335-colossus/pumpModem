@@ -301,9 +301,9 @@ void model() {
     location->altitude_m=terrain_height_m(location->latitude_deg,location->longitude_deg)+geoid_undulation_m(*location);
     const auto q=1-orbit.at(utc,*location)->range_rate_km_s/299792.458;
     auto& status=get(F::satellite_status).text;
-    check(status.find("LSB TX "+std::to_string(std::llround(145965000/q+1550)))!=std::string::npos,
+    check(status.find("LSB TX "+std::to_string(std::llround(145965000/q+1650)))!=std::string::npos,
           "wrong inverting TX "+status);
-    check(status.find("USB RX "+std::to_string(std::llround(435637400*q-1550)))!=std::string::npos,
+    check(status.find("USB RX "+std::to_string(std::llround(435637400*q-1650)))!=std::string::npos,
           "wrong downlink "+status);
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
@@ -320,6 +320,7 @@ void model() {
           status.find("USB Auto · up to 100%")!=std::string::npos&&
           status.find("Est. relay demand ")!=std::string::npos&&
           status.find("Auto target 20% mean · nominal gain")!=std::string::npos&&
+          status.find("dB short · full RF setting")!=std::string::npos&&
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
     check(panel.select(F::satellite_power,"4"),"could not switch from Auto to a station limit");
@@ -384,6 +385,10 @@ void receiver_controls() {
     check(panel.activate(C::satellite_show_model)&&get(F::satellite_shared_cn0).visible&&
           get(F::satellite_shared_cn0).enabled&&!get(F::satellite_qo_reference).visible,
           "live shared waveform choice is missing from Relay model");
+    const auto& indoor=get(F::satellite_indoor_loss);
+    check(indoor.visible&&indoor.enabled&&indoor.selected=="0"&&indoor.options.size()==16&&
+          indoor.options.back().id=="70"&&!panel.select(F::satellite_indoor_loss,"-10"),
+          "invalid default, visibility or range for peer indoor loss");
     const auto status=[&]()->const std::string& {return get(F::satellite_status).text;};
     const auto tx_line=[&] {
         const auto start=status().find("LSB TX ");
@@ -414,6 +419,15 @@ void receiver_controls() {
           status().find("Shared C/N₀ 35 dB-Hz · Margin 13 dB · RS-44")!=status().npos&&
           status().find("Match satellite, shared C/N₀ and Margin at both stations")!=status().npos,
           "shared waveform changed physical power or omitted coordination settings");
+    check(panel.select(F::satellite_indoor_loss,"15"),"receiver loss setting rejected");
+    panel.poll(utc,true,false,false);
+    check(panel.cn0()&&physical_cn0&&*panel.cn0()<*physical_cn0-10&&panel.effective_watts()==power&&
+          tx_line()==expected_tx&&get(F::satellite_shared_cn0).selected=="35"&&get(F::satellite_margin).selected=="13"&&
+          status().find("Peer indoor loss 15 dB")!=status().npos,
+          "building loss failed to reach the peer or changed the transmitting station");
+    check(panel.select(F::satellite_indoor_loss,"0"),"could not restore unobstructed receiver");
+    panel.poll(utc,true,false,false);
+    check(panel.cn0()==physical_cn0,"indoor loss remained after clearing it");
     check(panel.select(F::satellite_shared_cn0,"auto"),"could not return to automatic link selection");
     get(F::satellite_rs44_rx_trim).text="nan";
     check(!panel.activate(C::satellite_set_site),"invalid receive correction applied");
@@ -422,13 +436,14 @@ void receiver_controls() {
     panel.poll(utc,true,false,false);
     check(panel.queue_live(utc,1,1,0,true),"no live opportunity for receive control lock test");
     check(!panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
-          !panel.activate(C::satellite_set_site),
+          !panel.select(F::satellite_indoor_loss,"10")&&!panel.activate(C::satellite_set_site),
           "queued message allowed destination gain or receive calibration changes");
     panel.finish_transfer();
     check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rs44_rx_trim).visible&&
           !get(F::satellite_peer_gain).visible&&get(F::satellite_rx_lo).visible&&get(F::satellite_tx_lo).visible,
           "GEO controls overlap LEO receiver settings");
-    check(!get(F::satellite_shared_cn0).visible&&get(F::satellite_qo_reference).visible&&
+    check(!get(F::satellite_shared_cn0).visible&&!indoor.visible&&!panel.select(F::satellite_indoor_loss,"10")&&
+          get(F::satellite_qo_reference).visible&&
           get(F::satellite_qo_tx_gain).visible&&get(F::satellite_qo_rx_gain).visible&&
           !panel.select(F::satellite_shared_cn0,"35"),"LEO shared profile obscured GEO station controls");
     panel.stop();
@@ -570,6 +585,13 @@ void transient_map_coverage() {
         check(settings.health.relay&&faded>0&&faded<radius,
               "full-range fixture must exercise reduced coverage on a powered relay");
         settings.watts=4;
+        if(id==44881) {
+            // The narrower receive windows keep a reduced TO-108 footprint
+            // at 4 W. Exercise an outage with a lower station declaration.
+            const auto limited=satellite_coverage_rad(*it,pos->altitude_km,settings);
+            check(limited>0&&limited<faded,"TO-108 coverage ignored station power");
+            settings.watts=.25;
+        }
         check(satellite_coverage_rad(*it,pos->altitude_km,settings)==0,
               "station limit did not expose the faded outage");
         settings.health={};
@@ -652,24 +674,24 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
-    check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 3.3min"),
+    check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 1.0s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 16.4s")&&line(1).ends_with("10b -1.75 dB"),
-          "variable payload did not affect the JO-97 sensitivity estimate "+line(1));
+    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b 4.1s"),
+          "low station cap failed to select a slower complete train "+line(0)+" / "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 16.4s")&&line(1).ends_with("10b -1.25 dB"),
+    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b 4.1s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     check(line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
-    // JO-97's longer peak-geometry profile fails near the edges at 4 W.
-    // The shorter profile available at 3 W remains serviceable at both.
-    for(auto watts:{"3","4"}) {
+    // The bounded offset windows recover a shorter JO-97 waveform at
+    // both caps while preserving each station limit and complete train.
+    for(const auto [watts,duration]:{std::pair{"3","10b 3.1s"},std::pair{"4","10b 2.0s"}}) {
         panel.select(F::satellite_power,watts);panel.poll(t,true,false,false);
-        check(line(1).ends_with("10b 3.3min"),"a usable JO-97 train was discarded "+line(1));
+        check(line(1).ends_with(duration),"a usable JO-97 train was discarded at "+std::string(watts)+" W "+line(1));
     }
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
-    check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
+    check(line(1).ends_with("10b 1.0s"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),
           "manual drive retained the former individual carrier clamp "+line(0));
@@ -963,7 +985,7 @@ void listening_forecast() {
           carrier_mw>600&&carrier_mw<750,"wrong local linear output "+status);
     check(!panel.channel()&&status.find("Matrix forecast · coded MFSK")!=std::string::npos&&
           status.find("32 tones · 62.5 Hz spacing · 1937.5 Hz span")!=std::string::npos&&
-          status.find("Carrier search ±146.2 Hz")!=std::string::npos&&status.find("10b 6.1 s")!=std::string::npos&&
+          status.find("Carrier search ±291.2 Hz")!=std::string::npos&&status.find("10b 5.1 s")!=std::string::npos&&
           status.find("15.625 Hz alternative · 10b 262.1 s")!=std::string::npos&&
           status.find("Est. Tsys · local 890 K · satellite 834 K")!=std::string::npos&&
           status.find("Est. uplink 40 W")!=std::string::npos&&status.find("Sat RX ")!=std::string::npos&&

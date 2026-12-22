@@ -39,15 +39,6 @@ class MfskBankData {
     const bool coherent_, fhss_;
     const unsigned windows_;
     const std::size_t rows_;
-    // Window zero covers every declared offset in every look, including
-    // abrupt changes. The others keep energy from distant positions out
-    // of the score when the carrier stays in one part of that range.
-    int center(unsigned window) const {
-        if (window < 2) return 0;
-        const int outer = int(side_bins_) - 4;
-        const int shift = window < 4 ? (outer + 1) / 2 : outer;
-        return window & 1 ? shift : -shift;
-    }
     const std::size_t level_period_;
     // Lowest sustained level in this interval and the preceding one.
     // Four disjoint looks keep a short fade from setting the reference.
@@ -228,8 +219,8 @@ class MfskBankData {
         auto& sums = sums_[window * phases_ + next_ % phases_];
         auto& phasors = phasors_[next_ % phases_];
         auto& row = history_[window * rows_ + next_ % rows_];
-        const auto side = window ? 4u : side_bins_;
-        const auto shift = center(window);
+        const auto side = window ? Search::mfsk_inner_bins : side_bins_;
+        const auto shift = Search::mfsk_center(side_bins_,window);
         // Short 32/64-position coherent symbols on a fixed dial only.
         // A different dwell or RF return need not share this background.
         const bool learn = coherent_ && !fhss_ && positions_ == capacity && looks_ <= 10 && slot + 1 == depth;

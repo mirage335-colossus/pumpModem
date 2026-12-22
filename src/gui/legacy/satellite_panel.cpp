@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/illumination.hpp"
@@ -88,16 +89,42 @@ DialOffsets dial_offsets(const Mode& m,std::string_view op,std::optional<double>
     if(m.norad==43803)return {-1200};
     return {};
 }
-double power_request(const Mode& m,std::string_view value) {
+double power_request(const Mode& m,std::string_view op,std::string_view value) {
+    // Legacy has no remote C/N0 agreement or scheduled message to qualify
+    // extra headroom. Use the nominal tone target only for a selected FT
+    // operation. Hearing FT on the waterfall never changes microphone power.
+    if(value=="ft-auto") {
+        if((op!="ft4"&&op!="ft8")||!routine_linear_relay(m))return 1.;
+        value="auto";
+    }
     if(value=="auto")return m.fm_only?1.:satellite_power_limit_threshold_watts+1.;
     if(value=="min")return ic7100_power_scale_watts(m.fm_only?145e6:m.uplink_hz)/100.;
     return std::stod(std::string(value));
+}
+// A single FT preparation and burst span at most 48.25 seconds. In this
+// short visible LEO arc there can be one closest approach. Retain both
+// endpoints and refine an interior minimum with corrected range rates.
+std::optional<Position> ft_closest(const Orbit& orbit,Site site,Adjustment fit,double first,double last) {
+    auto near=adjusted_position(orbit,first,site,fit);
+    const auto end=adjusted_position(orbit,last,site,fit);
+    if(!near||!end)return {};
+    const bool crosses=near->range_rate_km_s<0&&end->range_rate_km_s>0;
+    if(end->range_km<near->range_km)near=end;
+    if(crosses)for(int i=0;i<16;++i) {
+        const auto middle=(first+last)*.5;
+        const auto p=adjusted_position(orbit,middle,site,fit);
+        if(!p)return {};
+        if(p->range_km<near->range_km)near=p;
+        if(p->range_rate_km_s<0)first=middle;
+        else last=middle;
+    }
+    return near;
 }
 RigPlan park() {return {440000000,0,false,true,{},RigProfile::quiet,2541};}
 }
 
 std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_view op,
-        const legacy::Config& config,std::optional<double> manual,double limit) {
+        const legacy::Config& config,std::optional<double> manual,double limit,double tx_gain_dbi) {
     const auto [offset,sum_offset]=dial_offsets(m,op,manual);
     if(!compatible(m,op)||!std::isfinite(p.range_rate_km_s)||std::abs(p.range_rate_km_s)>15||
        !std::isfinite(offset))return {};
@@ -128,7 +155,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const double up=m.uplink_hz+up_delta;
     RigPlan result{down*q-audio,up/q+(m.inverting?audio:-audio),m.inverting,false,{},
                    mic?RigProfile::ssb_voice:RigProfile::data};
-    const double watts=uplink_watts(m,p,limit,0,result.tx_dial_hz);
+    const double watts=uplink_watts(m,p,limit,tx_gain_dbi,result.tx_dial_hz);
     if(mic&&watts<=0)return {}; // Never invite microphone PTT on a simplex downlink.
     if(watts>0&&(m.norad!=24278||mic||config.mode==Profile::morse))result.tx_power_watts=watts;
     else {result.receive_only=true;result.tx_dial_hz=0;}
@@ -183,8 +210,11 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     el.selected="5";
     auto& power=f(F::legacy_sat_power);
     for(auto s:{"0.5","1","2","4"})power.options.push_back({s,std::string(s)+" W max"});
-    power.options.insert(power.options.begin(),{{"auto","Auto"},{"min","1% max"}});
-    power.selected="1";
+    power.options.insert(power.options.begin(),{{"ft-auto","FT Auto"},{"auto","Auto"},{"min","1% max"}});
+    power.selected="ft-auto";
+    auto& gain=f(F::legacy_sat_gain);
+    for(int n=-12;n<=40;++n)gain.options.push_back({std::to_string(n),std::to_string(n)+" dBi"});
+    gain.selected="0";
     auto& projection=f(F::legacy_sat_projection);
     projection.options={{"flat","2D map"},{"globe","3D globe"}};
     projection.selected="flat";
@@ -205,7 +235,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
 void SatellitePanel::setup_visibility() {
     f(F::legacy_sat_list).visible=!setup_;
     for(auto id:{F::legacy_sat_latitude,F::legacy_sat_longitude,F::legacy_sat_port,
-                  F::legacy_sat_minimum,F::legacy_sat_detail})f(id).visible=setup_;
+                  F::legacy_sat_minimum,F::legacy_sat_gain,F::legacy_sat_detail})f(id).visible=setup_;
 }
 void SatellitePanel::toggle_setup() {
     setup_=!setup_;
@@ -386,7 +416,7 @@ bool SatellitePanel::select(F field,std::string_view value) {
     }
     if(field==F::legacy_sat_list)field=F::legacy_sat_target;
     if(field!=F::legacy_sat_target&&field!=F::legacy_sat_operation&&field!=F::legacy_sat_power&&
-        field!=F::legacy_sat_minimum)return false;
+        field!=F::legacy_sat_gain&&field!=F::legacy_sat_minimum)return false;
     auto& state=f(field);
     if(!state.enabled||!std::ranges::any_of(state.options,[&](const auto& choice){return choice.id==value;}))return true;
     state.selected=value;
@@ -412,7 +442,7 @@ std::optional<Profile> SatellitePanel::requested_profile() const {
 void SatellitePanel::refresh(bool edit) {
     for(auto field:{F::legacy_sat_operation,F::legacy_sat_target,F::legacy_sat_list,F::legacy_sat_power,
                     F::legacy_sat_minimum,F::legacy_sat_latitude,F::legacy_sat_longitude,F::legacy_sat_offset,
-                    F::legacy_sat_port})f(field).enabled=edit;
+                    F::legacy_sat_gain,F::legacy_sat_port})f(field).enabled=edit;
 }
 
 bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) {
@@ -457,6 +487,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     const auto& wanted=f(F::legacy_sat_target).selected;
     const auto minimum=std::stod(f(F::legacy_sat_minimum).selected);
     const auto& power=f(F::legacy_sat_power).selected;
+    const auto gain=std::stod(f(F::legacy_sat_gain).selected);
     auto& rows=f(F::legacy_sat_list).records;rows.clear();
     std::optional<std::size_t> best,pinned;
     std::vector<SatelliteMap::Location> positions;
@@ -480,7 +511,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         const bool automatic=wanted=="auto";
         if(p)positions.push_back({i,*p,compatible(m,op)});
         const bool dark=p&&m.norad==7530&&sunlight_fraction(*p,utc)==0;
-        const auto candidate=p?radio_plan(m,*p,op,config,offset_,power_request(m,power)):std::nullopt;
+        const auto candidate=p?radio_plan(m,*p,op,config,offset_,power_request(m,op,power),gain):std::nullopt;
         const std::string reason=!p?"No TLE":!compatible(m,op)?(m.fm_only?"FM":m.beacon_only?"Beacon":"Other"):
             !candidate?"No split":dark?"Eclipse":p->elevation_deg<minimum?"Low":"";
         if(reason.empty()&&(automatic||wanted==id)&&(!sending||target_==i)) {
@@ -497,11 +528,42 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             {reason.empty()?"Visible":reason,282,0,-2,24,12,reason.empty()?ui::TextTone::positive:ui::TextTone::muted}};
         rows.push_back(std::move(row));
     }
+    std::optional<CourtesyOverlap> overlap;
     if(scan_&&best) {
         // A receive scan never configures the second VFO or an RF power
         // target. Only the same Doppler-corrected receive dial is needed.
         plan={plan.rx_dial_hz,0,false,true};
-    } else if(sending&&best&&best==target_&&plan.tx_power_watts)plan.tx_power_watts=plan_.tx_power_watts;
+    } else if(best&&plan.tx_power_watts) {
+        const auto& m=catalog()[*best];
+        const auto requested=power_request(m,op,power);
+        if(sending&&best==target_)plan.tx_power_watts=plan_.tx_power_watts;
+        else if((op=="ft4"||op=="ft8")&&requested>satellite_power_limit_threshold_watts) {
+            // Check the actual reciprocal uplink, including FT cursor, offset
+            // and translation. A requested parity can cost two periods, with
+            // one more for the complete burst. Cover CAT preparation and a
+            // GUI poll as well, before freezing the PTT setting.
+            const auto rf=plan.tx_dial_hz+(plan.tx_lsb?-config.carrier_hz:config.carrier_hz);
+            const auto offset=rf*(1-position.range_rate_km_s/299792.458)-m.uplink_hz;
+            const auto span=legacy::FtSlot::radio_lead+legacy::FtSlot::capture_release+
+                3*legacy::FtSlot::period(config.mode)+std::chrono::seconds(1);
+            const double last=utc+std::chrono::duration<double>(span).count();
+            const auto it=predictions_.adjustments.find(m.norad);
+            const auto fit=it!=predictions_.adjustments.end()&&it->second.current(utc)?it->second:Adjustment{};
+            const auto quote=[&](Adjustment correction) {
+                if(power=="ft-auto"&&!overlap)
+                    overlap=courtesy_overlap(*best,offset,orbits_,site_,predictions_.radius_miles,
+                        utc,last,correction,&predictions_.adjustments);
+                const auto near=ft_closest(orbits_.at(m.norad),site_,correction,utc,last);
+                return near?uplink_watts(m,*near,overlap?1.:requested,gain,plan.tx_dial_hz):0.;
+            };
+            // Check both trajectories when a validated correction ages out
+            // during the reservation. Never move the live dial to the future.
+            double watts=quote(fit);
+            if(fit.current(utc)&&!fit.current(last))watts=std::min(watts,quote({}));
+            if(watts>0)plan.tx_power_watts=watts;
+            else plan={plan.rx_dial_hz,0,false,true};
+        }
+    }
     target_=best;plan_=plan;
     ready_=false;
     const auto index=best.value_or(catalog().size());
@@ -534,21 +596,27 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
         detail=notes(m);
         status=std::string(m.name)+" · El "+fixed(position.elevation_deg,1)+"° · Az "+fixed(position.azimuth_deg)+"°";
+        if(overlap) {
+            status+=" · "+std::string(catalog()[overlap->index].name)+" overlap";
+            detail="FT Auto · possible overlap with "+std::string(catalog()[overlap->index].name)+
+                   " · 1 W max. "+detail;
+        }
         if(std::abs(age)>7)status+=" · update TLE ("+fixed(age,1)+" d)";
         const bool fm=plan.profile==RigProfile::fm_voice;
+        if(!fm&&!plan.receive_only)status+=" · TX gain "+fixed(gain)+" dBi";
         status+="\nRX "+mhz(plan.rx_dial_hz)+(fm?" FM":voice(op)?" USB":" USB-D");
         if(!plan.receive_only) {
             status+="   TX "+mhz(plan.tx_dial_hz)+(fm?" FM · 67 Hz":plan.tx_lsb?" LSB":" USB");
             if(!voice(op))status+="-D";
             status+=" · "+fixed(*plan.tx_power_watts,2)+" W target";
-            if(!fm&&power=="auto") {
+            if(!fm&&!overlap&&power_request(m,op,power)>satellite_power_limit_threshold_watts) {
                 // Use the held, quantized RF setting. A voice waveform or
                 // keyed carrier may average well below this tone estimate.
-                const auto share=nominal_demand_fraction(m,position.range_km,0,*plan.tx_power_watts);
+                const auto share=nominal_demand_fraction(m,position.range_km,gain,*plan.tx_power_watts);
                 if(std::isfinite(share)) {
                     const auto delta=share-nominal_output_target;
                     const auto comparison=std::abs(delta)<.0005?"near":delta<0?"below":"above";
-                    demand="0 dBi tone · est. relay demand "+fixed(100*share,1)+"% · "+
+                    demand=fixed(gain)+" dBi tone · est. relay demand "+fixed(100*share,1)+"% · "+
                            comparison+" "+fixed(100*nominal_output_target)+"% target\n";
                 }
             }

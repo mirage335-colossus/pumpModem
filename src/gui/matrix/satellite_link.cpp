@@ -21,6 +21,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     struct Quote {
         double dbm,loss,reserve,carrier;
         std::optional<double> residual,slew;
+        std::optional<double> rf_reference;
         std::optional<matrix::Waveform> waveform;
         matrix::LinkPlan plan;
     };
@@ -28,7 +29,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     for(const auto& q:quotes)
         if(q.dbm==in.transmit_dbm&&q.loss==in.path_loss_db&&q.reserve==in.reserve_db&&
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
-           q.slew==in.carrier_slew_hz_per_second&&q.waveform==waveform)return q.plan;
+           q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&q.waveform==waveform)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     auto plan=matrix::plan_link(in,base,waveform);
@@ -37,7 +38,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,
-        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,waveform,plan});
+        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,waveform,plan});
     return plan;
 }
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
@@ -49,7 +50,11 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     watts*=matrix::average_fraction(settings.courtesy);
     const auto* chain=mode.norad==43700&&settings.qo100?&*settings.qo100:nullptr;
     const double tx=chain?chain->tx_gain_db:settings.gain_db;
-    const double rx=chain?chain->rx_gain_db:settings.peer_gain_db.value_or(settings.gain_db);
+    // A building at the destination affects received power only. Keep
+    // both noise temperatures and the spacecraft operating point intact.
+    const double indoor=mode.geostationary()?0.:settings.indoor_loss_db;
+    if(!(indoor>=0&&indoor<=70))return {};
+    const double rx=chain?chain->rx_gain_db:settings.peer_gain_db.value_or(settings.gain_db)-indoor;
     const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode)};
     return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
@@ -57,11 +62,12 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
     matrix::LinkInputs in;
     in.reserve_db=reserve;
     in.carrier_hz=carrier;
-    in.shift_hz=carrier-matrix::grid_center_hz;
+    in.shift_hz=carrier-satellite_audio_hz(carrier);
     in.nominal_rf_shift_hz=in.shift_hz;
     in.shift_oscillator="ic-7100";
     in.spread="hf-best";
     in.allow_dense_mfsk=true;
+    apply_satellite_rf_reference(in);
     return in;
 }
 void quote_plan(SatelliteLink& quote) {
@@ -82,6 +88,36 @@ void quote_plan(SatelliteLink& quote) {
     const auto repeats=p.wide_eme_capture&&p.eme_rolling_waveform()?quote.plan.recommended_lead_in_repeats:0;
     quote.ten_seconds=satellite_airtime(p,1,repeats);
 }
+}
+double satellite_audio_hz(double up) {
+    // Center the ordinary MFSK positions [-1000,+937.5] Hz and their
+    // guarded search above 250 Hz. At 291/436 Hz carrier uncertainty,
+    // the outer look plus filter allowance costs 393.75/518.75 Hz.
+    // Use the public carrier only, including where uplinks overlap.
+    for(const auto& mode:satellite::catalog()) {
+        if(!mode.receive_only()&&!mode.geostationary()&&
+           std::abs(up-mode.uplink_hz)<=mode.bandwidth_hz*.5)
+            return up<300e6?1650.:1775.;
+    }
+    return matrix::grid_center_hz;
+}
+void apply_satellite_rf_reference(matrix::LinkInputs& in) {
+    if(!in.carrier_hz||!std::isfinite(*in.carrier_hz))return;
+    const double up=*in.carrier_hz;
+    double reference=std::max(std::abs(in.shift_hz),in.rf_reference_hz.value_or(0.));
+    // The oscillator preset is already pairwise. Two independent radios at
+    // +/-0.5 ppm therefore contribute 0.5 ppm times the sum of the uplink
+    // and downlink RF. Keep the larger former uplink allowance on U/V and
+    // HF-downlink paths. Where catalog uplinks overlap, cover every relay
+    // compatible with this public channel so both endpoints agree.
+    for(const auto& mode:satellite::catalog()) {
+        if(mode.receive_only()||mode.geostationary()||
+           std::abs(up-mode.uplink_hz)>mode.bandwidth_hz*.5)continue;
+        const double offset=up-mode.uplink_hz;
+        const double down=mode.downlink_hz+(mode.inverting?-offset:offset);
+        reference=std::max({reference,up-matrix::grid_center_hz,.5*(up+down)});
+    }
+    if(reference>std::abs(in.shift_hz))in.rf_reference_hz=reference;
 }
 matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve) {
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
@@ -112,13 +148,14 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
     const double rx=(mode.downlink_hz+(mode.inverting?-offset:offset)+matrix_rx_trim_hz(mode,settings))*q-
                     (chain?chain->rx_lo_hz:0.);
     const double tx=(mode.uplink_hz+offset)/q-(chain?chain->tx_lo_hz:0.);
-    const double rx_dial=std::round(rx-matrix::grid_center_hz);
-    const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*matrix::grid_center_hz);
+    const auto center=satellite_audio_hz(mode.uplink_hz+offset);
+    const double rx_dial=std::round(rx-center);
+    const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*center);
     return {rx_dial,tx_dial,q>0&&std::isfinite(q)&&satellite::civ_dial_hz(rx_dial)&&
             (mode.receive_only()||satellite::civ_dial_hz(tx_dial))};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
-                             const SatelliteSettings& settings,double offset) {
+                             const SatelliteSettings& settings,double offset,satellite::UplinkTarget target) {
     if(!settings.automatic_power)return settings.watts;
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
     if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,settings.bands))return 0;
@@ -130,7 +167,7 @@ double satellite_drive_watts(const satellite::Mode& mode,const satellite::Positi
         (satellite::power_sensitive(mode)?matrix::AveragePower::voice:matrix::AveragePower::full):
         settings.courtesy;
     return satellite::uplink_watts(mode,up,settings.watts,gain,dials.tx_hz,
-                                  matrix::average_fraction(level),matrix::peak_fraction(level));
+                                  matrix::average_fraction(level),matrix::peak_fraction(level),target);
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
@@ -195,6 +232,7 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     // Map rings compare equal stations. The separately chosen destination
     // antenna affects pass scheduling, not this reference footprint.
     settings.peer_gain_db.reset();
+    settings.indoor_loss_db=0;
     if(mode.receive_only()||!satellite_in_bands(mode,settings.bands)||
        !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;

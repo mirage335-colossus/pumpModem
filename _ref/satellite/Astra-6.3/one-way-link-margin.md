@@ -1,0 +1,270 @@
+# Planning a one-way Matrix transmission through a linear relay
+
+22 December 2026. This note separates measurements, engineering choices
+and bounded tests. The [operating guide](../../../docs/matrix-satellite.md)
+describes the controls. No new field transmission was made for this change.
+
+## What the receiver evidence permits
+
+The [Cedar Park record](rs44-morning-pass.md) contains two FT4 reports
+addressed to AB3PI. [Highland](rs44-remote-check.md) independently heard
+an AB3PI return at −14 dB in 2500 Hz. These observations establish an
+uplink through RS-44 under particular conditions. The +07 dB report,
+the −11 sent back in the message and Highland's own −14 dB measurement
+refer to different links or times. They cannot be averaged. The
+[reconstruction](contact-planning.md#separate-the-two-radio-paths)
+for the 20 W setting overestimated that last signal by about 17.7 dB.
+Earlier [other callers](ft4-received-levels.md) were sometimes stronger
+than predicted. A single correction to all spacecraft would get even
+the sign wrong in some cases. FT8 delivery, indoor reception, transmitter
+efficiency, satellite conversion gain, shared occupancy and a successful
+over-the-air Matrix transfer remain unmeasured by those reports.
+
+The two independent radio references matter as well. A downlink sum
+offset on RS-44 moved the apparent return by about 2.6 kHz. Insufficient
+power was only one possible explanation for a missed return. Preserve
+the local receive trim separately from the public uplink carrier and the
+orbit. Check the [nominal RS-44 frequencies](https://www.amsat.org/two-way-satellites/rs-44/)
+against the selected mode. A single half-duplex transceiver cannot
+monitor its own live return. A missing public spot gives no bound on
+radiated power, decoding success or flight hardware state.
+
+## Decision before a single emission
+
+The Matrix sender acts on an explicit request. It can evaluate several
+counterfactual settings immediately, even if this is the first visible
+pass. The word count, public timing and waveform choices, radio setup,
+assumed geometry and uncertainties suffice. The receiver need not answer
+or even have a transmitter. No probe, automatic acknowledgment, timeout
+retransmission, received-text command, spot query or return-data channel
+is part of this decision. A manual Legacy FT operation is distinct from
+a Matrix message. Observations can support passive tuning. A received
+message cannot authorize a send or escalate the target.
+
+1. Compute mean ground EIRP from radio watts, net TX gain and mean
+   courtesy fraction. At the satellite, subtract uplink loss and add
+   receive antenna gain. Compare the input in dBm with the input that
+   would produce the desired share at the nominal small-signal gain.
+   Receiver noise determines the uplink C/N₀ separately. A strong
+   received station on Earth does not establish what our uplink supplies.
+2. For a reported shared output of P watts, target fraction q and
+   conversion gain G dB, the reference input is
+   `30 + 10 log10(q P) − G` dBm. Add free-space loss and 3 dB polarization
+   allowance, remove spacecraft receive and ground transmit gains and
+   account for the active envelope to obtain the requested radio setting.
+   A transmitter control step is a nominal estimate. Apply any numeric
+   limit, available radio steps, peak and courtesy constraints. The
+   existing Auto floor can exceed a small calculated target. The radio
+   ceiling can leave a much larger shortfall.
+3. Check possible start times and the closest approach over the complete
+   train including launch flexibility. Freeze a single setting. Repeat
+   the check when the waveform changes its duration. Compute wanted
+   precompression demand again from the actual modeled spacecraft input,
+   including elevation-dependent losses. Sum wanted, translated noise
+   and other traffic in watts. Apply the shared power limit once. The
+   result for this carrier is the **delivered carrier EIRP estimate**.
+   These are independent quantities. The control equation does not
+   compensate for a guessed fade, missing report or simulated battery loss.
+4. Propagate to the actual peer or the conservative reception-area
+   boundary. Include its antenna, optional building loss and receiver
+   noise. Combine the linear ratios as `1/R = 1/Rup + 1/Rdown` as in
+   the [ITU handbook](https://www.itu.int/dms_pub/itu-r/opb/hdb/R-HDB-42-2002-PDF-E.pdf#page=104).
+   Compare the weakest sampled result with the agreed waveform and
+   reserve. The minima for demand, delivered carrier and margin can
+   occur at different times. Time sampling does not prove a continuous
+   bound through rapid fading, pattern nulls or undocumented mode changes.
+5. Look for a complete forecast at the ordinary 20% nominal demand.
+   Only if it fails, test 25%, then 30%, inside the same planning call.
+   There must be a higher radio setting available, Auto drive, full
+   envelope and an eligible RS-44, JO-97 or TO-108 opportunity. A possible
+   overlap with a sensitive relay suppresses the extra steps, including
+   when courtesy is explicitly set to full. Check again at launch.
+   A 4 W or smaller station limit, a reduced envelope, an outage in
+   simulation or an unqualified relay cannot supply extra headroom.
+   Sensitive spacecraft and GEO have separate requirements. Selection
+   in the catalog does not establish current authorization or service.
+
+The 25% and 30% choices are engineering hypotheses. They represent
++0.97 and +1.76 dB relative to 20% at the same geometry before limiting.
+The extra demand is shared with other users. These percentages describe
+neither measured occupancy nor an operator allocation. At 2135 km,
+50 W into 0 dBi on RS-44 corresponds to about 5.85% on the nominal
+model. The 20% goal would require about 171 W at the same gain. The
+display flags a shortfall of about 5.3 dB at full drive. Raising the
+target in that case adds **zero** useful RF. A 13 dB positive gain
+error alone could instead put the request above the whole nominal
+rating. Never infer a harmless power from antenna type alone. See
+[Auto demand by spacecraft](automatic-demand.md), [AO-7 engineering
+history](https://www.amsat.org/wordpress/wp-content/uploads/2024/10/AO-7-History-Lesson-Complete_241015.pdf#page=35)
+and the [AO-73 operating note](https://amsat-uk.org/2023/12/13/ao-73-back-in-transponder-mode/).
+
+### During an attended experiment
+
+Before or early in a pass, check the current orbital elements, station
+clock, downlink placement, inversion and UTC slot. Confirm the radio
+mode and split, paired USB codec, modulator input, intended samples,
+RF percentage and power response. Compare independently measured
+output at that setting with the nominal value if available. Verify the
+antenna path and losses. Correct a known shortfall at its source.
+Represent repeatable station losses once in net gain. Check gain and
+power again at closest approach. A nonzero Po or ALC indication alone
+cannot calibrate watts. Avoid increasing drive to compensate for
+suspected high SWR, a clipped waveform or a receiver tuning error.
+
+If the nominal 20% target is still out of reach, use the available
+headroom within the station and relay limits first. If the selected
+waveform still lacks reserve, compare the higher permitted demand
+targets immediately, before the usable window closes. Leave room for
+other users and reduce drive if independent monitoring shows excessive
+level. An operator can compare a known output with a timestamped
+independent observation later. That is a separate measurement procedure.
+It never becomes an automatic two-way exchange in Data Pump.
+
+## An indoor receiver
+
+[ITU-R P.2109-2, Annex 1](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.2109-2-202308-I!!PDF-E.pdf#page=4)
+models loss for an omnidirectional indoor terminal separately from
+outdoor clutter. It accounts statistically for building construction
+and path elevation. Its applicability starts at 80 MHz, excluding
+AO-7's 10 m downlink. Thermally efficient construction can include
+metallised glazing and foil. The age of a building alone is insufficient.
+The model averages over building orientations and locations, with no
+site-specific prediction for a particular wall, floor or window.
+
+The following **theoretical** comparisons use the [reproducible
+calculation](calculations/indoor-reference.cpp), equations 1–10 and
+table 1. Compile with `c++ -std=c++20 calculations/indoor-reference.cpp -o /tmp/indoor-reference`
+from this directory and run the resulting program. Each cell gives the
+median and 90th percentile of entry loss in dB. The latter is a loss
+percentile across the modeled population, not the probability of a
+message being received or the fraction of a particular pass lost.
+
+| RF MHz | Elevation | Traditional dB | Thermally efficient dB |
+|---:|---:|---:|---:|
+| 145.865 | 10° | 15.1 / 24.3 | 39.3 / 52.7 |
+| 145.865 | 30° | 17.8 / 27.5 | 43.2 / 56.5 |
+| 145.865 | 60° | 23.2 / 33.3 | 49.4 / 62.6 |
+| 145.865 | 90° | 29.4 / 39.5 | 55.7 / 69.0 |
+| 435.640 | 10° | 15.3 / 25.6 | 34.1 / 49.0 |
+| 435.640 | 30° | 18.5 / 29.4 | 37.4 / 52.7 |
+| 435.640 | 60° | 24.3 / 35.6 | 43.3 / 58.7 |
+| 435.640 | 90° | 30.5 / 41.9 | 49.5 / 65.0 |
+
+The software offers a fixed 0–70 dB assumption for the destination.
+Default 0 preserves an outdoor comparison. Test a loss that covers the
+intended part of the pass and keep additional margin for other errors.
+This affects only the downlink before noise combination. Changes in
+indoor electrical noise, shielding of external noise and antenna pattern
+are independent. A fixed loss across a region is a scenario, not a
+survey. Improving the receive site or selecting a longer common waveform
+can matter much more than the attainable extra transmit power.
+
+## Forecasts that can be checked offline
+
+Use the [transfer test](../../../tests/test_satellite_transfer.cpp),
+function `marginal_power`. The fixture begins at Unix second 1797777780
+with the bundled RS-44 elements. The site is 30.5129° N, 97.8187° W and
+the receiving site is 3° south. Both have zero assumed altitude here.
+Use typical noise, a 13 dB reserve, six DATA words, two physical quiet
+slots and 15 s of launch flexibility. Times below are transmission
+calendar lengths, excluding that flexibility. These are conditional
+forecasts with an active linear payload. There is no simulated selection
+of live power from the other end's reception.
+
+| TX / RX gain, dBi | Building dB | Shared C/N₀, dB-Hz | RF watts | Target | Min demand | Min carrier EIRP | Min margin | Duration |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 / 0 | 0 | Auto | 50 | 20% | 16.4% | 821 mW | 20.3 dB | 8.19 s |
+| 0 / 0 | 6 | 40 | 50 | 20% | 16.3% | 816 mW | 15.8 dB | 12.29 s |
+| 0 / 0 | 10 | 40 | — | — | — | — | — | no fit |
+| 0 / 0 | 10 | 37 | 50 | 20% | 16.1% | 804 mW | 14.3 dB | 24.58 s |
+| 0 / 0 | 15 | Auto | 50 | 20% | 13.5% | 677 mW | 14.1 dB | 122.88 s |
+| 0 / 0 | 20 | Auto | — | — | — | — | — | no fit |
+| 6 / 0 | 0 | 48 | 14.5 | 20% | 19.0% | 948 mW | 20.9 dB | 8.19 s |
+| 6 / 0 | 0 | 49 | 18.5 | 25% | 24.2% | 1209 mW | 21.9 dB | 8.19 s |
+| 6 / 0 | 0 | 50 | 22 | 30% | 28.8% | 1438 mW | 22.7 dB | 8.19 s |
+| 6 / 0 | 10 | 40 | 22 | 30% | 28.6% | 1429 mW | 14.3 dB | 12.29 s |
+
+The comparison with 6 dBi transmit gain deliberately exposes radio
+headroom. It must not be attributed to the measured Cedar Park antennas.
+A shared C/N₀ is a separate lower bound used to select the same waveform
+at each endpoint. It can be stricter than the minimum reserve for a
+particular discrete waveform. Plan that agreement offline. Auto at both
+ends does not guarantee independent selection of an identical profile.
+A shorter message can fit where a longer one fails. No fit means the
+bounded forecast found no admissible train, not a physical impossibility.
+
+## Widening the receive search without collecting all its noise
+
+[Icom specifies ±0.5 ppm frequency stability](https://www.icomjapan.com/lineup/products/131/?open=2).
+For two independent ground radios bound the reference error by the
+sum of the absolute contributions on their two RF frequencies. For the
+nominal RS-44 pair this gives 0.5 × (145.965 + 435.640) = 290.8025 Hz.
+Keep any larger previous allowance and account for the audio edge and
+declared motion. Resolve overlapping catalog uplinks conservatively from
+the public carrier so both endpoints see the same reference. The
+[planner](../../../src/gui/matrix/satellite_link.cpp) retains approximately
+±291 Hz for V/u and ±436 Hz for U/v. A transponder shift, unexpected
+oscillator drift, a large site error or an old orbit can exceed this.
+
+The ordinary 32-position lattice occupies −1000 through +937.5 Hz
+relative to center. Recentering Matrix audio to 1650 or 1775 Hz leaves
+room for the whole aperture above 250 Hz. The modeled guarded upper
+edges are 2981.25 and 3231.25 Hz respectively. Direct USB control
+requests 3600 Hz USB-D receive width for this LEO operation. See
+[Icom's IF filter table](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=101).
+A filter-width readback cannot certify flat amplitude or phase at an
+edge. The analog TX response and radiated upper tones still require
+independent verification. This adjustment moves the dials reciprocally
+and leaves the public carrier and Matrix data format intact.
+
+The [native planner](../../../src/matrix/link_plan.cpp) compares the
+whole aperture with a second candidate retaining it and adding five
+overlapping energy windows. For a full half-width of S FFT bins, put
+E = S − 4. Local centers are zero, ±ceil(E/2) and ±E. Each covers
+four bins either side. Reserve half a bin at the edge. For credit, the
+worst distance to the nearest center plus half a slow-clock word's
+declared slew must fit in 3.5 bins. The receiver must keep the selected
+search with the profile. The same FFT coefficients feed all windows,
+but their separate scoring, history and trials still cost work, memory
+and detection threshold. Long or fast-moving signals can lose the local
+advantage. A large sudden tuning jump can break the smooth-motion bound.
+The full score remains available. No extra sync field is transmitted.
+
+For one ten-bit word and one quiet slot, the 3 W RS-44 example in the
+[guide](../../../docs/matrix-satellite.md) takes 8.192 s. A 1 W example
+at 13 dB reserve takes 30.72 s. At 18 dB the 1 W example instead needs
+a 655.36 s instantaneous fallback, too long to complete on that pass.
+The [link test](../../../tests/test_satellite_link.cpp) retains the
+earlier narrower-reference comparison. The wider search can cost a
+pass under weak conditions. Both spacing and rate are discrete.
+
+### What was exercised
+
+The native CPU test synthesizes two known DATA words at a common
+40 dB-Hz reference, independent Gaussian I/Q noise and alternating
+±3 Hz tuning steps every quarter second. Test center offsets in Hz
+were 0, ±62.5, ±250 and ±290 for RS-44, and ±93.75, ±375 and ±435
+for JO-97. Both words and physical quiet closure were recovered at
+all 13 placements. Neither noise-only control reported DATA. A fixed
+seed gives a deterministic regression, no statistical error-rate bound.
+This does not test the analog passband, field oscillator distributions,
+real-time GPU service or Matrix communication over a satellite.
+
+A second native test in the same file uses `matrix::simulate` with the
+planner's declared 0.5 ms delay, 0.1 Hz spread, 100 ppm clock bound,
+phase noise and moving RF references. It retains the six-window CPU
+search. For each relay it first sets the agreed 40 dB-Hz level
+(41.864 dB block E/N₀) and then uses the modeled two-leg transfer with
+changing geometry and orbital residual. Seeds are the NORAD number and
+that number plus one respectively. Background noise is fresh. RS-44
+and JO-97 each recovered both DATA words followed by one completion
+in both conditions. These four cases include the declared model, not
+every simultaneous extremum or a measured distribution of real fades.
+
+The listening-only FT survey optionally interleaves neighboring
+30-second windows and gives a fresh decode one additional dwell.
+Spectrum power or stale text cannot renew a window. A single radio can
+miss traffic elsewhere. Legacy FT Auto estimates a possible overlap and
+closest approach through preparation, slot wait and burst. This protects
+against freezing an earlier, higher RF step on approach. Both functions
+are separate from deciding whether a Matrix message should be sent.

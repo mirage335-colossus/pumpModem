@@ -135,6 +135,48 @@ can be checked with the same protections as other modes. A filtered
 scan-transcript test exposed a non-ASCII separator. The display now
 uses the permitted slash and retains unsigned-text filtering.
 
+## One-way relay planning and receive windows, 22 December 2026
+
+The [one-way comparison](../_ref/satellite/Astra-6.3/one-way-link-margin.md)
+updates the earlier JO-97 and RS-44 duration examples below. The
+[native transfer checks](../tests/test_satellite_transfer.cpp) cover
+increasing modeled demand during preflight, the 4 W cap, full-scale
+shortfall, launch revalidation and receiver-only building loss. Two
+independent 0 dBi stations could fit six words with a 37 dB-Hz shared
+reference and 10 dB loss in one modeled pass. At 20 dB loss even Auto
+found no complete opening. These checks make no claim of indoor delivery.
+
+The wider RF reference initially excluded some ordinary waveforms at
+the old dial centers. Recentered capture and the overlapping energy
+windows recovered shorter trains in several cases. JO-97 at 2.1 W
+now fits the 3.072 s reference in the adjacent-step fixture. The
+1 W RS-44 case with 18 dB reserve needs 655.36 s instantaneously and
+fails the pass. At 4 W a stressed TO-108 map fixture retained some
+coverage where its older detector lost all coverage. The map test
+now verifies that reduction and the outage at a 0.25 W station limit.
+The [link tests](../tests/test_satellite_link.cpp) compare both legs
+independently and retain weaker cases. Native CPU checks recovered
+two DATA words and physical completion at 13 displaced noisy placements
+and four declared-channel cases. Two noise-only controls yielded no DATA.
+The tests cover neither GPU capacity nor analog passband performance.
+
+On the local Ryzen 5 PRO 5650U, the native Matrix, Legacy and contract
+selection passed 111 of 113 checks in the initial parallel run, with
+the offline policy tested separately. The earlier TO-108 outage
+expectation failed. After verifying the different coverage at the two
+station limits and updating the fixture, the ten focused checks passed,
+including the panel, map, radio, live mock and layout tests. The
+unchanged `matrix_assignment` briefly stalling device case failed
+under concurrent test and build load. It passed on its own in 51.71 s.
+No assignment threshold was changed. The separately executed
+`native_offline` check passed for both inherited IP descriptor families,
+local IPC, thread creation and exec. After adding the full declared
+oscillator and spread cases and omnidirectional checks, the rebuilt
+`satellite_transfer` passed again. The full selection was not run
+again from scratch. The rebuilt native Web bridge, inherited-pipe
+worker and renderer checks also passed. No radio, network service or
+remote reporting site was used for these tests.
+
 ## Automatic satellite power and RS-44 return pass, 22 December 2026 UTC
 
 The [Auto calculation](../_ref/satellite/Astra-6.3/automatic-demand.md)

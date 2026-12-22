@@ -4,6 +4,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/noise.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 namespace datapump::gui::matrix_ui {
 // The residual covers both stations' complete converted path after
@@ -43,6 +44,7 @@ struct SatelliteSettings {
     std::optional<double> peer_gain_db{}; // Destination antenna. Unset follows gain_db.
     std::optional<double> rs44_rx_trim_hz{}; // Unset uses the field starting estimate.
     std::optional<double> shared_cn0_db_hz{}; // Agreed LEO waveform reference, never physical gain.
+    double indoor_loss_db=0; // Extra LEO downlink loss at the destination only.
 };
 
 struct SatelliteLink {
@@ -62,6 +64,11 @@ struct SatelliteLink {
 // Select a common UTC profile independently of either station's power,
 // antenna or current geometry. This alone does not establish a usable link.
 matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db);
+// Bound both independent ground RF references of any catalog LEO relay
+// sharing this public uplink channel. No change to the channel identifier.
+void apply_satellite_rf_reference(matrix::LinkInputs&);
+// Audio IF for the public uplink. Both split dials compensate this offset.
+double satellite_audio_hz(double nominal_uplink_hz);
 double matrix_rx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings);
@@ -74,7 +81,7 @@ SatelliteDials satellite_dials(const satellite::Mode&,double offset,const Satell
                                double range_rate_km_s=0);
 // Requested radio PEP after the reference-power and radio-step limits.
 double satellite_drive_watts(const satellite::Mode&,const satellite::Position&,const SatelliteSettings&,
-                             double offset=0);
+                             double offset=0,satellite::UplinkTarget=satellite::UplinkTarget::normal);
 // Common illustrative relay model for the forecast, active plan and simulated
 // signal level. The destination gain can be configured independently.
 double satellite_cn0(const satellite::Mode&,const satellite::Position& up,

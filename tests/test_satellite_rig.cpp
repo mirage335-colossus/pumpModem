@@ -279,6 +279,31 @@ void blank_memory_vfo() {
 void data_profile() {
     const RigPlan survey{145965000,0,false,true}, split{145965000,435115000,true,false};
     {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        f->audio[3]={0x16};
+        const auto before=f->audio;
+        auto wide=split;
+        wide.wide_rx=true;
+        check(rig.tune(split).empty()&&f->audio.at(3)==Bytes{0x34},"ordinary satellite DATA width");
+        check(rig.tune(wide).empty()&&f->audio.at(3)==Bytes{0x40}&&!f->keyed,
+              "Matrix width-only change failed to select 3.6 kHz");
+        f->commands.clear();
+        check(!rig.tune(split,false,true).empty()&&f->commands.empty(),
+              "transmission allowed a width-only change");
+        check(rig.tune(split).empty()&&f->audio.at(3)==Bytes{0x34},
+              "Matrix width remained on ordinary satellite DATA");
+        check(rig.tune(wide).empty()&&rig.release().empty()&&f->audio==before,
+              "Matrix wide filter did not restore original USB-D width");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto wide=split;
+        wide.wide_rx=true;
+        f->ignore_audio=true;
+        check(!rig.tune(wide).empty()&&!f->keyed&&f->audio.at(3)==Bytes{0x34},
+              "unverified Matrix width accepted");
+    }
+    {
         auto t=std::make_unique<FakeCiv>(); auto* f=t.get();
         Rig rig(std::move(t));
         auto moving=split;

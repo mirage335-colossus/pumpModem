@@ -51,10 +51,19 @@ bool listening_reference(const Mode&,const Orbit&,Site,double utc,Adjustment={})
 class ReferenceDwell {
 public:
     bool visit(const Mode&,const Orbit&,Site,double utc,Adjustment);
+    // Latch one listening window for the whole dwell, even if the operator
+    // changes the historical FT search setting partway through a frame.
+    double offset(const Mode&,double uncertainty_hz,double utc,bool intensive);
+    // A decode within the current window can keep it for one more dwell.
+    // Pass only accepted, in-band observations from automatic listening.
+    void observe_ft(const Mode&,const Detection&);
 private:
     int norad_=0;
     double anchor_=-1;
     bool check_=false;
+    int window_norad_=0;
+    double window_anchor_=-1,window_rf_=0,offset_=0;
+    enum class Window { ineligible, quiet, productive } window_=Window::ineligible;
 };
 
 // Synthetic along-track error for both links, independent of fitted corrections.
@@ -110,6 +119,7 @@ struct SurveyState {
     double utc=0;
     Selection selection;
     double rx_hz=0;
+    double listening_offset_hz=0; // actual receive window of the last audio block
     std::optional<double> beacon_center_hz{}; // frozen during the current dwell
     // Simulated downlink-only frequency slope relative to the virtual dial.
     // Excludes uplink, LO drift and modulation. Zero while idle.

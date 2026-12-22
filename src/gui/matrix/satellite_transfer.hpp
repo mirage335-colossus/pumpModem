@@ -19,6 +19,9 @@ struct SatelliteOpportunity {
     bool prefer_current=false;
     // Downlink service disk about peer. Independent of TX site uncertainty.
     unsigned reception_radius_miles=0;
+    // Even manual full-duty operation must check vulnerable overlaps
+    // before spending additional headroom. This never sets audio levels.
+    const std::map<int,satellite::Orbit>* headroom_orbits=nullptr;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -40,6 +43,12 @@ struct SatelliteTransfer {
     // Physical GEO uplink plus downlink light time at the train midpoint.
     // Other simulated paths retain the caller's configured arrival delay.
     std::optional<double> propagation_seconds{};
+    satellite::UplinkTarget target=satellite::UplinkTarget::normal;
+    // Independent minima across the reserved interval (including launch
+    // slack). These are forecasts. No incoming message or report is used.
+    double min_margin_db=0;
+    double min_carrier_eirp_watts=0;
+    double min_demand_fraction=0;
 };
 // Conservative preset while tracking without a known message duration.
 // Reservations check one fixed setting across the actual train and its

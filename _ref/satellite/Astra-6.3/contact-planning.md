@@ -1,5 +1,10 @@
 # From RS-44 FT4 contacts to a two-station Matrix forecast
 
+**Later implementation.** See [one-way link margin](one-way-link-margin.md)
+for the expanded two-radio search, current duration examples and the
+conditional preflight targets above 20%. Earlier comparisons below retain
+their original assumptions.
+
 **22 December 2026 · Cedar Park field evidence and offline tests.** The
 [local record](rs44-morning-pass.md) and [Highland recording](rs44-remote-check.md)
 establish a working FT4 uplink during one pass. They support changes to

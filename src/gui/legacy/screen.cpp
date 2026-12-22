@@ -70,7 +70,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
-        "Auto can request full RF power for 20% modeled linear relay demand at 0 dBi. Setup shows the steady tone estimate. Voice and keying vary. Auto uses 1 W for FM. Choose 1% max for the lowest radio step.");
+        "FT Auto allows full radio power for FT4/FT8 on ordinary linear relays, with a 1 W limit otherwise. Auto extends this to all linear operations. Both aim for 20% modeled demand. Check TX gain and tone estimates in Setup.");
     button(C::legacy_sat_listen,{856,22,180,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
     button(C::legacy_sat_setup,{1036,22,144,28},"Setup",
@@ -95,8 +95,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Station longitude in degrees east. Use negative values west of Greenwich.");
     setting(Kind::choice,F::legacy_sat_minimum,{996,78,184,28},"Min. elevation",
         "Track above this elevation. Trees and terrain can obstruct low passes.");
-    setting(Kind::text,F::legacy_sat_port,{644,132,536,28},"IC-7100 USB port",
+    setting(Kind::text,F::legacy_sat_port,{644,132,352,28},"IC-7100 USB port",
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
+    setting(Kind::choice,F::legacy_sat_gain,{996,132,184,28},"Net TX gain",
+        "Linear satellites only. Enter antenna gain toward the satellite less feedline losses. Higher gain reduces the requested radio power for the same modeled demand.");
     readout(F::legacy_sat_detail,{644,188,536,127},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
@@ -127,7 +129,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
-        (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status);
+        (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain;
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||

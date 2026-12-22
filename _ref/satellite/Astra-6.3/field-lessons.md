@@ -1,5 +1,12 @@
 # Cedar Park satellite field lessons
 
+**Later pass, 22 December 2026.** [Four stations replied to AB3PI
+through RS-44 and a fifth posted a spot](second-pass.md). N2YZH sent −09 and KK7MNC
+sent R−01 after calls at the 4 W setting. Both exchanges reached a
+closing acknowledgment. The radio's Po indication was only 16–19 on
+the 0–255 scale for those 4 W transmissions. A low meter reading or
+an absent public spot alone is a poor reason to raise power.
+
 **Update, 22 December 2026 in Texas.** [Two FT4 exchanges](rs44-morning-pass.md)
 reached RR73. A [third station's recording](rs44-remote-check.md) confirms
 AB3PI's uplink. Compare the receive dial and the actual returned tone

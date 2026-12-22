@@ -9,6 +9,18 @@ correctly synchronized call can land in the other station's transmit
 period and [what to record](field-lessons.md#what-to-record) for the
 measurements still missing.
 
+**Five FT4 reporting stations on the later RS-44 pass, 22 December.** The
+[second morning pass](second-pass.md) includes two exchanges at a
+4 W radio setting, independent recordings of the replies, two public
+spots, the Morse beacon and a comparison with the two-leg link budget.
+It also documents a monitored JO-97 pass with no confirmed uplink.
+
+**One-way transmission.** [Receive margin and preflight power](one-way-link-margin.md)
+compares the power the station can supply with modeled carrier output
+and indoor requirements. It includes the two-radio frequency allowance,
+the native receiver trials and examples of paths that remain too weak.
+No return channel or failed on-air attempt is required.
+
 **Applying the 22 December results.** [Two-station Matrix planning](contact-planning.md)
 connects the independent FT4 recording to receive tuning, reply timing,
 the direct beacon fit, message-window drive and matching waveforms at

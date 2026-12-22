@@ -134,6 +134,84 @@ void selection() {
     check(listening_offset(1000,40)==0&&
           listening_offset(std::numeric_limits<double>::infinity(),40)==0,"offset bounds");
 }
+void intensive_windows() {
+    for(const auto& mode:catalog()) {
+        ReferenceDwell ordinary,intensive,regional;
+        std::set<std::pair<int,int>> phases;
+        int primary=0;
+        for(int k=0;k<20;++k) {
+            const double t=epoch+30.*k;
+            const auto extra=intensive.offset(mode,50,t,true);
+            check(ordinary.offset(mode,50,t,false)==0&&
+                  regional.offset(mode,4000,t,true)==listening_offset(4000,t),
+                  "intensive search changed ordinary or regional coverage");
+            check(extra==intensive.offset(mode,50,t+29.999,false),
+                  "toggling intensive search cut a UTC dwell short");
+            if(mode.receive_only()||mode.geostationary()) {
+                check(extra==0,"intensive FT windows moved a reference or GEO dial");
+                continue;
+            }
+            if(extra==0)++primary;
+            check((extra==0||std::abs(extra)==1800)&&
+                  std::abs(listening_center_hz(mode)+extra-mode.downlink_hz)+200<=mode.bandwidth_hz*.5,
+                  "alternate FT center outside usable relay band");
+            phases.emplace(k%4,static_cast<int>(extra));
+        }
+        if(!mode.receive_only()&&!mode.geostationary())
+            check(primary==12&&phases.size()==12,"preferred FT coverage or alternate caller phase lost");
+    }
+    auto narrow=catalog()[3];
+    narrow.bandwidth_hz=3000;
+    ReferenceDwell dwell;
+    check(dwell.offset(narrow,0,epoch+30,true)==0&&
+          dwell.offset(catalog()[4],0,epoch+30,true)==1800,
+          "narrow passband or distinct AO-7 mode window ignored");
+
+    const auto& mode=catalog()[3];
+    ReferenceDwell busy;
+    check(busy.offset(mode,40,epoch,true)==0,"primary FT fixture");
+    busy.observe_ft(mode,{Detection::ft4,epoch+15,1100,0});
+    check(busy.offset(mode,40,epoch+30,true)==0,"left a productive primary FT window");
+    busy.observe_ft(mode,{Detection::ft8,epoch+45,1100,0});
+    busy.offset(mode,40,epoch+60,true);
+    busy.observe_ft(mode,{Detection::power,epoch+70,1100,0});
+    busy.observe_ft(mode,{Detection::cw,epoch+72,1100,0});
+    busy.observe_ft(catalog()[4],{Detection::ft8,epoch+75,1100,0});
+    busy.observe_ft(mode,{Detection::ft4,epoch+45,1100,0});
+    check(busy.offset(mode,40,epoch+90,true)==-1800,
+          "stale, non-FT or other-mode observations retained a quiet FT window");
+    busy.observe_ft(mode,{Detection::ft8,epoch+98,1100,0});
+    check(busy.offset(mode,40,epoch+120,true)==-1800,"lost a productive adjacent FT window");
+    check(busy.offset(mode,40,epoch+150,true)==0,"quiet adjacent FT window held indefinitely");
+    const auto active=[&]() {
+        ReferenceDwell r;
+        r.offset(mode,40,epoch+30,true);
+        r.observe_ft(mode,{Detection::ft4,epoch+45,1100,0});
+        return r;
+    };
+    check(active().offset(mode,40,epoch+90,true)==-1800&&
+          active().offset(mode,40,epoch+60,false)==0&&
+          active().offset(catalog()[4],40,epoch+60,true)==0&&
+          active().offset(mode,4000,epoch+60,true)==listening_offset(4000,epoch+60),
+          "skipped dwell, disabling, new mode or regional sweep failed to end a hold");
+
+    auto cfg=setup();
+    cfg.site={30.5,-97.8,250};
+    cfg.target=1; // JO-97, no competing reference visit.
+    cfg.enabled[1]=true;
+    SurveyScene ordinary(cfg,epoch+29.875),alternating(cfg,epoch+29.875);
+    ordinary.step();alternating.step();
+    check(ordinary.state().rx_hz==alternating.state().rx_hz,"ordinary survey tuning changed");
+    alternating.set_ft_intensive(true);
+    ordinary.step();alternating.step();
+    check(alternating.state().listening_offset_hz==1800&&
+          alternating.state().rx_hz-ordinary.state().rx_hz==1800,
+          "simulated intensive survey failed to move the listening dial");
+    alternating.set_ft_intensive(false);
+    ordinary.step();alternating.step();
+    check(alternating.state().rx_hz-ordinary.state().rx_hz==1800,
+          "simulated dial moved during an FT frame");
+}
 void scene() {
     const auto config=setup();
     SurveyScene a(config,epoch),b(config,epoch);
@@ -669,6 +747,7 @@ int main() {
     try {
         selection();
         ft_hold();
+        intensive_windows();
         aging_cases();
         direct_beacon();
         fm_receive();

@@ -154,6 +154,39 @@ double listening_offset(double hz,double utc) {
     const int slot=static_cast<int>(std::fmod(k+std::floor(k/count),count));
     return 1800.*(slot<=pairs?slot:slot-count);
 }
+double ReferenceDwell::offset(const Mode& mode,double hz,double utc,bool intensive) {
+    if(!(utc>=0&&std::isfinite(utc)))return 0;
+    const double anchor=listening_anchor(utc);
+    const bool same=window_norad_==mode.norad&&window_rf_==mode.downlink_hz;
+    if(same&&anchor==window_anchor_)return offset_;
+    // A skipped dwell (including a beacon visit), a different mode, or a
+    // regional sweep breaks continuity. Each held window must earn its own
+    // renewal from a decoder result before the next boundary.
+    const bool hold=same&&window_==Window::productive&&anchor==window_anchor_+listening_dwell_seconds;
+    window_anchor_=anchor;
+    window_norad_=mode.norad;
+    window_rf_=mode.downlink_hz; // AO-7 has two modes with the same NORAD number.
+    window_=hz>=0&&hz<=1000&&!mode.receive_only()&&!mode.geostationary()?Window::quiet:Window::ineligible;
+    if(intensive&&window_==Window::quiet&&hold)return offset_;
+    offset_=listening_offset(hz,utc);
+    // Never replace a regional sweep, even on its central dwell. Where
+    // the site already fits, look for callers using nearby audio or RF
+    // offsets. Five dwells rotate through all phases of a 120 s caller
+    // cycle while leaving three visits on the preferred window.
+    if(intensive&&window_==Window::quiet) {
+        constexpr double offsets[]={0,1800,0,-1800,0};
+        const auto slot=static_cast<unsigned>(std::fmod(std::floor(utc/listening_dwell_seconds),5.));
+        const double candidate=offsets[slot];
+        const double center=listening_center_hz(mode)+candidate;
+        if(std::abs(center-mode.downlink_hz)+200<=.5*mode.bandwidth_hz)offset_=candidate;
+    }
+    return offset_;
+}
+void ReferenceDwell::observe_ft(const Mode& mode,const Detection& d) {
+    if(window_==Window::quiet&&window_norad_==mode.norad&&window_rf_==mode.downlink_hz&&
+       (d.kind==Detection::ft4||d.kind==Detection::ft8)&&listening_anchor(d.utc)==window_anchor_)
+        window_=Window::productive;
+}
 
 struct SurveyScene::Impl {
     SurveySetup config;
@@ -227,7 +260,7 @@ struct SurveyScene::Impl {
             if(view.rows.size()==spectrum_history_rows)view.rows.erase(view.rows.begin());
             view.rows.emplace_back().fill(160);
         }
-        view.residual_hz_s=view.rx_hz=previous_dial=0;
+        view.residual_hz_s=view.rx_hz=view.listening_offset_hz=previous_dial=0;
         view.beacon_center_hz.reset();center_anchor=-1;
     }
     void remember(const Detection& d) {
@@ -291,7 +324,7 @@ struct SurveyScene::Impl {
         // an instantaneous error estimate must not cut a burst in half.
         const auto anchor=config.operation=="listen"?position(i,listening_anchor(t)):p;
         const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
-        const double offset=config.operation=="listen"&&!beacon?listening_offset(error,t):0.;
+        const double offset=config.operation=="listen"&&!beacon?dwell.offset(m,error,t,config.ft_intensive):0.;
         const bool cw=!scan&&beacon&&direct_carrier(m);
         auto& ref=view.references[i];
         if(cw&&ref.center_parent!=track) {
@@ -311,6 +344,7 @@ struct SurveyScene::Impl {
            center!=view.beacon_center_hz.value_or(0)))boundary();
         center_anchor=visit;
         view.beacon_center_hz=next_bias;
+        view.listening_offset_hz=offset;
         if(previous_dial==0)scan_slope=scan?slew:0;
         previous_dial=view.rx_hz=dial;
 
@@ -419,6 +453,7 @@ struct SurveyScene::Impl {
             const bool fm=m.fm_only&&d.kind==Detection::power&&
                 std::abs(rf-m.downlink_hz*(scan?1.:q))<=(scan?m.downlink_hz*30e-6+1500:1500.);
             if(!relay&&!reference&&!fm)continue;
+            if(relay&&!scan&&!beacon)dwell.observe_ft(m,d);
             if(relay&&!scan&&!beacon&&d.track) {
                 const double h=RelayTracking::half_interval(d.kind);
                 const auto left=tuned(d.utc-h),right=tuned(d.utc+h);
@@ -455,7 +490,7 @@ struct SurveyScene::Impl {
         // No sampling is skipped for a scheduled window, including a scan
         // below the predicted horizon. Idle periods still evaluate geometry.
         const auto choice=select(t);
-        if(choice.index!=view.selection.index) {boundary();since=t;}
+        if(choice.index!=view.selection.index) {boundary();dwell={};since=t;}
         view.selection=choice;
         view.receiver_visible=false;
         if(choice.index) {
@@ -470,7 +505,10 @@ struct SurveyScene::Impl {
 };
 SurveyScene::SurveyScene(SurveySetup config,double utc):impl_(std::make_unique<Impl>(std::move(config),utc)) {}
 SurveyScene::~SurveyScene()=default;
-void SurveyScene::set_ft_intensive(bool enabled){impl_->detector.set_ft_intensive(enabled);}
+void SurveyScene::set_ft_intensive(bool enabled) {
+    impl_->config.ft_intensive=enabled;
+    impl_->detector.set_ft_intensive(enabled);
+}
 void SurveyScene::step(){impl_->step();}
 const SurveyState& SurveyScene::state() const {return impl_->view;}
 

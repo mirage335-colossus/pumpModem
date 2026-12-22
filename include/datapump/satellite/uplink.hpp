@@ -62,6 +62,20 @@ inline int ic7100_power_percent(double hz,double watts) {
 // reference slope only. Neither an observed fade nor a simulated gain,
 // battery, background load or output scenario may raise the RF request.
 inline constexpr double nominal_output_target=.20;
+// Preflight targets for complete Matrix reservations only. These are
+// hypotheses about uncompressed demand, never measured payload power.
+enum class UplinkTarget { normal, marginal25, marginal30 };
+// The catalog contains sensitive payloads, intermittent service and
+// receive-only references. New entries need an explicit review before
+// inheriting higher defaults. This list is not an availability assertion.
+inline bool routine_linear_relay(const Mode& mode) {
+    return !mode.receive_only()&&!mode.geostationary()&&
+           (mode.norad==44909||mode.norad==43803||mode.norad==44881);
+}
+inline constexpr double demand_target(UplinkTarget target) {
+    return target==UplinkTarget::marginal25?.25:
+           target==UplinkTarget::marginal30?.30:nominal_output_target;
+}
 inline constexpr double satellite_power_limit_threshold_watts=4.;
 inline double target_input_dbm(const Mode& mode) {
     if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
@@ -108,21 +122,24 @@ inline double auto_floor_watts(const Mode& mode,double gain_dbi) {
 // to the radio's nominal full-drive setting. Do not divide by an overlap
 // reduction when the waveform may return to full during a fixed RF train.
 inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,
-                           double gain_dbi,double tx_dial_hz,double mean=1.,double peak=1.) {
+                           double gain_dbi,double tx_dial_hz,double mean=1.,double peak=1.,
+                           UplinkTarget demand=UplinkTarget::normal) {
     if(mode.receive_only()||!(mode.uplink_hz>0)||
        !(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
          requested_watts>0&&std::isfinite(gain_dbi)&&mean>0&&mean<=peak&&peak<=1.))return 0;
     const double scale=ic7100_power_scale_watts(tx_dial_hz);
     const double target=target_eirp_dbw(mode,up.range_km);
     if(!(scale>0&&std::isfinite(target)))return 0;
+    const bool automatic=requested_watts>satellite_power_limit_threshold_watts;
+    if(demand!=UplinkTarget::normal&&(!automatic||mean!=1.||!routine_linear_relay(mode)))return 0;
     // An explicit sub-minimum selection declares station output at 1%.
     if(requested_watts<scale/100.)return requested_watts;
-    const bool automatic=requested_watts>satellite_power_limit_threshold_watts;
     if(mode.geostationary())mean=peak=1.;
     const double limit=std::min(automatic?scale:requested_watts,
         peak_eirp_limit(mode)*std::pow(10.,-gain_dbi/10.)/peak);
     if(!(limit>=scale/100.))return 0;
-    const double desired=std::pow(10.,(target-gain_dbi)/10.)/mean;
+    const double desired=std::pow(10.,(target-gain_dbi)/10.)/mean*
+                         (demand_target(demand)/nominal_output_target);
     // Round a floor up (1.75 W -> 4% on 50 W VHF). Other settings and
     // limits round down. Never round a lower operator limit up to a floor.
     const double minimum=automatic?auto_floor_watts(mode,gain_dbi):0.;

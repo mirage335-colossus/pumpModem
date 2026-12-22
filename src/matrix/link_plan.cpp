@@ -71,6 +71,8 @@ void validate_input(const LinkInputs& inputs) {
         !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > max_rf_shift_hz ||
         (inputs.nominal_rf_shift_hz && (!finite(*inputs.nominal_rf_shift_hz) ||
                                         std::abs(*inputs.nominal_rf_shift_hz) > max_rf_shift_hz)) ||
+        (inputs.rf_reference_hz && (inputs.shift_hz == 0. || !finite(*inputs.rf_reference_hz) ||
+                                   *inputs.rf_reference_hz <= 0. || *inputs.rf_reference_hz > max_rf_shift_hz)) ||
         !finite(inputs.drift_hz_per_second) || inputs.drift_hz_per_second < 0 ||
         inputs.drift_hz_per_second > 1 ||
         (inputs.carrier_hz && (!finite(*inputs.carrier_hz) || *inputs.carrier_hz <= 0. || *inputs.carrier_hz > 300.e9)))
@@ -231,7 +233,7 @@ struct RfMotion {
 RfMotion rf_motion(const LinkInputs& inputs, const OscillatorMotionEstimate& motion) {
     const auto if_hz = inputs.if_radio ? inputs.if_radio->frequency_hz : 0.;
     const auto shift = oscillator_shift(inputs);
-    const auto converter_hz = std::abs(shift) - if_hz;
+    const auto converter_hz = std::max(std::abs(shift) - if_hz, inputs.rf_reference_hz.value_or(0.));
     RfMotion result{motion.rf.ppm * 1.e-6 * converter_hz, converter_hz * motion.rf.ppm_per_second(), shift};
     if (motion.if_radio) {
         result.error_hz += motion.if_radio->ppm * 1.e-6 * if_hz;
@@ -277,7 +279,8 @@ std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const P
         if (motion.if_radio)
             rf_slew += std::abs(translation) * motion.if_radio->ppm_per_second();
         else
-            rf_slew = (std::abs(oscillator_shift(inputs)) + std::abs(translation)) * motion.rf.ppm_per_second();
+            rf_slew = (std::max(std::abs(oscillator_shift(inputs)), inputs.rf_reference_hz.value_or(0.)) +
+                       std::abs(translation)) * motion.rf.ppm_per_second();
         audio_hz += std::max(0., -translation);
     }
     if (profile.wide_eme_capture) audio_hz = std::max(audio_hz, double(profile.capture_audio_high_hz()));
@@ -303,8 +306,9 @@ LinkPlan declared_link(const LinkInputs& inputs, const Profile& profile, const t
     // Simulation uses the combined RF envelope and slew as one adversarial
     // trajectory. It can realize the full summed excursion with a single curve.
     const auto shift_hz = std::abs(rf.shift_hz);
-    const auto rf_ppm = inputs.if_radio ? rf.error_hz / (shift_hz * 1.e-6) : motion.rf.ppm;
-    const auto rf_slew = inputs.if_radio ? rf.slew_ppm_hz_per_second / shift_hz : motion.rf.ppm_per_second();
+    const bool combined=inputs.if_radio.has_value()||inputs.rf_reference_hz.has_value();
+    const auto rf_ppm = combined && shift_hz>0. ? rf.error_hz / (shift_hz * 1.e-6) : motion.rf.ppm;
+    const auto rf_slew = combined && shift_hz>0. ? rf.slew_ppm_hz_per_second / shift_hz : motion.rf.ppm_per_second();
     result.declared_oscillators = {
         .clock_bound_ppm = baseband.clock_error_ppm,
         .rf_bound_ppm = shift_hz == 0. ? 0. : rf_ppm,
@@ -2055,101 +2059,133 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             p.copies = 1;
             if (baseline.fits && p.fsk_rate_hz() < std::min(6.25, baseline.profile.fsk_rate_hz())) break;
             if (!compatible(p, channel)) continue;
-            auto plan = declared_link(inputs, p, channel, references, rf);
+            auto base = declared_link(inputs, p, channel, references, rf);
             try {
-                plan.search = plan_search_for_profile(inputs, p);
+                base.search = plan_search_for_profile(inputs, p);
             } catch (const std::invalid_argument&) {
                 // An extra lattice must not discard a valid established candidate.
                 if (waveform == first) throw;
                 break;
             }
-            plan.carrier_error_hz = plan.search.carrier_radius_hz;
-            if (plan.search.wide_offset_guard_hz > 0) {
-                const auto capture = wide_offset_capture(p, plan.search);
-                plan.minimum_capture_audio_hz = capture.low_hz;
-                plan.maximum_capture_audio_hz = capture.high_hz;
+            base.carrier_error_hz = base.search.carrier_radius_hz;
+            if (base.search.wide_offset_guard_hz > 0) {
+                const auto capture = wide_offset_capture(p, base.search);
+                base.minimum_capture_audio_hz = capture.low_hz;
+                base.maximum_capture_audio_hz = capture.high_hz;
             }
-            const auto coherent = plan.search.mfsk_coherent_symbol;
-            const double response = plan.search.spread_bins > 1 ?
-                mfsk_wide_response(p, plan.search, plan.search.spread_bins, plan.doppler_hz, references.phase_rad_sqrt_s) :
-                mfsk_narrow_response(p, coherent ? p.tone_samples() : p.mfsk_base_look_samples(),
-                    plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
-            if (!(response > 0.)) continue;
-            const auto cutoff = plan.search.energy_cutoff_for(p, true);
-            // At high power the desired signal itself contributes to the
-            // row variance. With k of P positions illuminated, the squared
-            // score of N uniform placements saturates near N*(P-k)/k.
-            // Allow a factor of two for the second moment of diffuse power.
-            const auto side = plan.search.spread ? plan.search.spread_bins : 0u;
-            const double illuminated = 1. + std::floor(2. * side * p.mfsk_frequency_bin_hz() / p.tone_spacing_hz());
-            const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
-                illuminated / (p.position_count() - illuminated);
-            for (p.copies = 1; p.copies <= 256; ++p.copies) {
-                if (p.tone_count() <= minimum_tones) continue;
-                const auto active = p.tone_count() * tone_seconds(p);
-                // Skip even ideally insufficient candidates before constructing
-                // the RF list and running the Auto dwell observer comparison.
-                const auto looks = double(p.tone_count()) * (coherent ? 1 : length);
-                plan.block_en0_db = plan.cn0_db_hz + 10. * std::log10(active);
-                // Solving S / sqrt(1 + (S / saturation)^2) >= cutoff
-                // charges the signal's contribution even below saturation.
-                const auto required = mfsk_required(cutoff, looks);
-                const auto ideal = 10. * std::log10(required / response) -
-                    5. * std::log10(1. - minimum_tones / p.tone_count());
-                if (plan.block_en0_db - ideal < inputs.reserve_db) continue;
-                try {
-                    if (inputs.fhss.enabled()) configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
-                    p.validate();
-                } catch (const std::invalid_argument& error) {
-                    baseline.preferred_rate_note = std::string("Short MFSK unavailable. ") + error.what();
-                    break;
+            const auto coherent = base.search.mfsk_coherent_symbol;
+            // For a relay, compare the original all-offset score against
+            // the native bank that also keeps five overlapping local scores.
+            // The receiver keeps window zero for abrupt changes either way.
+            // Quote a local score only if ONE window covers the entire word
+            // at every possible midpoint and declared slew. Charge all six
+            // trials to the threshold, workspace and complete work estimate.
+            const bool compare = inputs.rf_reference_hz && !inputs.fhss.enabled() &&
+                base.search.spread && base.search.spread_bins > Search::mfsk_inner_bins &&
+                base.search.carrier_slew_hz_per_second && !coherent && p.address_mode == AddressMode::utc;
+            for (const bool local : {false, true}) {
+                if (local && !compare) break;
+                auto plan = compare && !local ? base : std::move(base);
+                p.copies = 1;
+                auto aperture = plan.search;
+                double drift_room = 0.;
+                if (local) {
+                    const double bin = p.mfsk_frequency_bin_hz();
+                    const auto side = aperture.spread_bins;
+                    const double half_gap = .5 * Search::mfsk_center(side, 3) * bin;
+                    const double edge = aperture.carrier_radius_hz - Search::mfsk_center(side, 5) * bin;
+                    // Leave half a bin at the aperture edge. The finite-look
+                    // response below accounts for leakage and intra-look motion.
+                    const double bound = (Search::mfsk_inner_bins - .5) * bin;
+                    drift_room = bound - std::max(half_gap, edge);
+                    if (drift_room < 0) break;
+                    aperture.carrier_radius_hz = upward_float_bound(bound);
+                    aperture.spread_bins = Search::mfsk_inner_bins;
+                    plan.search.mfsk_offset_windows = true;
                 }
-                const double ppm = plan.search.clock_trial_ppm;
-                const auto slopes = p.mfsk_slopes(ppm);
-                const auto residual = slopes == 1 ? ppm : ppm / (slopes - 1.);
-                const auto slip = .5 * p.max_word_samples() * residual / (1.e6 - ppm);
-                const auto lost = slip + .5 * (p.acquisition_step_samples() + p.mfsk_projection_step()) +
-                    p.iq_rate_hz() * plan.delay_ms / 1000.;
-                const auto support = 1. - lost / p.tone_samples() -
-                    (p.packed() ? p.ramp_samples() / p.data_energy_samples() : 0.);
-                if (!(support > 0.)) continue;
-                // A partial coherent look loses amplitude before squaring.
-                // Other disjoint looks still contribute their full exposure.
-                const auto partial = std::fmod((1. - support) * length, 1.);
-                const double gain = coherent ? support * support :
-                    support - partial * (1. - partial) / length;
-                plan.required_en0_db = ideal - 10. * std::log10(gain);
-                plan.margin_db = plan.block_en0_db - plan.required_en0_db;
-                if (plan.margin_db < inputs.reserve_db) continue;
-                plan.profile = p;
-                plan.word_seconds = p.mean_word_seconds();
-                plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
-                const auto work = estimate_receive_work(p, plan.search, {});
-                plan.estimated_receiver_work = work.relative;
-                plan.estimated_word_scores_per_second = work.word_scores;
-                if (work.relative > work_limit || reference_workspace(plan) > memory_limit) {
-                    baseline.preferred_rate_note = "Short MFSK exceeds the receiver work or workspace budget.";
-                    // A longer word may reduce the number of UTC addresses.
-                    if (work.relative > work_limit && p.copies < 10) continue;
-                    break;
-                }
-                if (baseline.fits) {
-                    const auto cost = std::max(plan.word_seconds / baseline.word_seconds,
-                        plan.tx_joules_per_bit / baseline.tx_joules_per_bit);
-                    if (cost > extended_cost_ratio || (cost > preferred_cost_ratio &&
-                        p.fsk_rate_hz() < 2. * baseline.profile.fsk_rate_hz())) {
-                        baseline.preferred_rate_note = "Short MFSK would exceed the DATA time or energy budget.";
+                const double response = aperture.spread_bins > 1 ?
+                    mfsk_wide_response(p, aperture, aperture.spread_bins, plan.doppler_hz, references.phase_rad_sqrt_s) :
+                    mfsk_narrow_response(p, coherent ? p.tone_samples() : p.mfsk_base_look_samples(),
+                        plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
+                if (!(response > 0.)) continue;
+                const auto cutoff = plan.search.energy_cutoff_for(p, true);
+                // At high power the desired signal itself contributes to the
+                // row variance. With k of P positions illuminated, the squared
+                // score of N uniform placements saturates near N*(P-k)/k.
+                // Allow a factor of two for the second moment of diffuse power.
+                const auto side = aperture.spread ? aperture.spread_bins : 0u;
+                const double illuminated = 1. + std::floor(2. * side * p.mfsk_frequency_bin_hz() / p.tone_spacing_hz());
+                const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
+                    illuminated / (p.position_count() - illuminated);
+                for (p.copies = 1; p.copies <= 256; ++p.copies) {
+                    if (local && .5 * *aperture.carrier_slew_hz_per_second * p.max_word_samples() /
+                        (p.iq_rate_hz() * (1. - aperture.clock_trial_ppm * 1.e-6)) > drift_room) break;
+                    if (p.tone_count() <= minimum_tones) continue;
+                    const auto active = p.tone_count() * tone_seconds(p);
+                    // Skip even ideally insufficient candidates before constructing
+                    // the RF list and running the Auto dwell observer comparison.
+                    const auto looks = double(p.tone_count()) * (coherent ? 1 : length);
+                    plan.block_en0_db = plan.cn0_db_hz + 10. * std::log10(active);
+                    // Solving S / sqrt(1 + (S / saturation)^2) >= cutoff
+                    // charges the signal's contribution even below saturation.
+                    const auto required = mfsk_required(cutoff, looks);
+                    const auto ideal = 10. * std::log10(required / response) -
+                        5. * std::log10(1. - minimum_tones / p.tone_count());
+                    if (plan.block_en0_db - ideal < inputs.reserve_db) continue;
+                    try {
+                        if (inputs.fhss.enabled()) configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
+                        p.validate();
+                    } catch (const std::invalid_argument& error) {
+                        baseline.preferred_rate_note = std::string("Short MFSK unavailable. ") + error.what();
                         break;
                     }
-                    if (preferred && cost >= 1.) break;
-                    if (cost > preferred_cost_ratio)
-                        plan.preferred_rate_note = "Shorter tones exceed the 6 dB goal but fit the 9 dB time and energy allowance.";
-                } else {
-                    plan.preferred_rate_note = "No viable reference waveform for a DATA time and energy comparison.";
+                    const double ppm = plan.search.clock_trial_ppm;
+                    const auto slopes = p.mfsk_slopes(ppm);
+                    const auto residual = slopes == 1 ? ppm : ppm / (slopes - 1.);
+                    const auto slip = .5 * p.max_word_samples() * residual / (1.e6 - ppm);
+                    const auto lost = slip + .5 * (p.acquisition_step_samples() + p.mfsk_projection_step()) +
+                        p.iq_rate_hz() * plan.delay_ms / 1000.;
+                    const auto support = 1. - lost / p.tone_samples() -
+                        (p.packed() ? p.ramp_samples() / p.data_energy_samples() : 0.);
+                    if (!(support > 0.)) continue;
+                    // A partial coherent look loses amplitude before squaring.
+                    // Other disjoint looks still contribute their full exposure.
+                    const auto partial = std::fmod((1. - support) * length, 1.);
+                    const double gain = coherent ? support * support :
+                        support - partial * (1. - partial) / length;
+                    plan.required_en0_db = ideal - 10. * std::log10(gain);
+                    plan.margin_db = plan.block_en0_db - plan.required_en0_db;
+                    if (plan.margin_db < inputs.reserve_db) continue;
+                    plan.profile = p;
+                    plan.word_seconds = p.mean_word_seconds();
+                    plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
+                    const auto work = estimate_receive_work(p, plan.search, {});
+                    plan.estimated_receiver_work = work.relative;
+                    plan.estimated_word_scores_per_second = work.word_scores;
+                    if (work.relative > work_limit || reference_workspace(plan) > memory_limit) {
+                        baseline.preferred_rate_note = "Short MFSK exceeds the receiver work or workspace budget.";
+                        // A longer word may reduce the number of UTC addresses.
+                        if (work.relative > work_limit && p.copies < 10) continue;
+                        break;
+                    }
+                    if (baseline.fits) {
+                        const auto cost = std::max(plan.word_seconds / baseline.word_seconds,
+                            plan.tx_joules_per_bit / baseline.tx_joules_per_bit);
+                        if (cost > extended_cost_ratio || (cost > preferred_cost_ratio &&
+                            p.fsk_rate_hz() < 2. * baseline.profile.fsk_rate_hz())) {
+                            baseline.preferred_rate_note = "Short MFSK would exceed the DATA time or energy budget.";
+                            break;
+                        }
+                        if (preferred && cost >= 1.) break;
+                        if (cost > preferred_cost_ratio)
+                            plan.preferred_rate_note = "Shorter tones exceed the 6 dB goal but fit the 9 dB time and energy allowance.";
+                    } else {
+                        plan.preferred_rate_note = "No viable reference waveform for a DATA time and energy comparison.";
+                    }
+                    plan.fits = true;
+                    candidates.push_back(std::move(plan));
+                    break;
                 }
-                plan.fits = true;
-                candidates.push_back(std::move(plan));
-                break;
             }
         }
     }

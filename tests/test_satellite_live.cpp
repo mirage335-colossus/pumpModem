@@ -201,7 +201,7 @@ std::shared_ptr<datapump::gui::matrix_ui::SatelliteHardware> fake_hardware() {
     return hardware;
 }
 
-void receding_live_receiver() {
+void receding_live_receiver(bool shared) {
     using namespace datapump;
     using namespace datapump::satellite;
     using namespace datapump::gui::matrix_ui;
@@ -224,7 +224,7 @@ void receding_live_receiver() {
     controller.activate(C::satellite_set_site);
     controller.select(F::satellite_target,"mode-0");
     controller.select(F::satellite_gain,"6");
-    controller.select(F::satellite_shared_cn0,"40");
+    if(shared)controller.select(F::satellite_shared_cn0,"40");
     controller.select(F::satellite_operation,"track");
     const auto watts=[&] {return std::stod(controller.field(F::matrix_radio_fsk).text);};
     const auto ready=[&] {
@@ -234,13 +234,32 @@ void receding_live_receiver() {
         return hardware->monitor->rf_power_level()==(unsigned(percent)*255+50)/100;
     };
     wait_for(controller,ready,"receding station did not establish Matrix capture and RF readback");
+    const auto waveform=[&] {
+        const auto& text=controller.field(F::matrix_console_status).text;
+        return text.substr(0,text.find(" · C/N₀"));
+    };
+    const auto original_waveform=waveform();
+    check(original_waveform.starts_with("Tracking · FSK "),"receding fixture lacks accepted receiver waveform");
+    const auto copies=controller.field(F::matrix_copies).selected;
+    const auto hold=controller.field(F::matrix_hold).selected;
     const auto initial_watts=watts();
     const auto initial_opens=opens.load();
     wall=peak+200.;
     wait_for(controller,[&]{return watts()>initial_watts&&ready();},
              "Auto RF readback or Matrix power did not advance as the satellite receded");
-    check(opens==initial_opens&&active==1&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
-          "automatic RF change interrupted the shared receiver or keyed the radio");
+    check(opens==initial_opens&&active==1&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed()&&
+          waveform()==original_waveform&&controller.field(F::matrix_copies).selected==copies&&
+          controller.field(F::matrix_hold).selected==hold,
+          "automatic RF change interrupted or changed the accepted receiver or keyed the radio");
+    if(!shared) {
+        // An operator's new cap changes the configured station. It must
+        // update RF and replan instead of inheriting the incidental hold.
+        controller.select(F::satellite_power,"4");
+        wait_for(controller,[&]{return watts()<=4&&ready()&&opens>initial_opens;},
+                 "explicit RF limit failed to replan and restart the receiver");
+        check(output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
+              "explicit receive-station update keyed the radio");
+    }
     controller.close();
     wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"receding station did not close");
     tx_radio.reset();
@@ -568,7 +587,8 @@ int main() {
         controlled_playback();
         scheduled_live_panel();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-        receding_live_receiver();
+        receding_live_receiver(true);
+        receding_live_receiver(false);
         one_click_live_message(ClickStart::connecting);
         one_click_live_message(ClickStart::listening);
         one_click_live_message(ClickStart::tracking);

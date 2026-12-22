@@ -55,6 +55,12 @@ receive. A survey never opens an audio output or keys a transmitter.
 **FT4/FT8 Intensive** enables a second search through recently retained
 Doppler-corrected survey audio in live reception and simulation. It
 starts off and shares its value with Legacy Console and Legacy Satellite.
+In automatic **Listen only**, Intensive also samples adjacent windows
+when the ordinary tuning uncertainty fits one window. The five 30-second
+visits use the primary window, +1.8 kHz, primary, −1.8 kHz and primary.
+A current FT decode can keep the receiver there for the next dwell.
+Coverage searches for large uncertainties and scheduled beacon visits
+take precedence. This can miss a caller while the dial is elsewhere.
 The **GPU** checkbox beside it controls Matrix FSK. Both Matrix FT passes
 use the CPU. The live survey gives incoming samples priority over replay.
 Overlapping 30 s banks start 15 s apart, so the available lookback varies
@@ -295,15 +301,23 @@ a station 3° south, Typical noise, 0 dBi and 13 dB reserve, set a
 **3 W** limit to reproduce the reference calculation. In this scenario the
 uplink is strong and the modeled downlink sets the limit. Auto selects
 31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word plus closure takes
-**12.29 s**. The [pass test](../tests/test_satellite_transfer.cpp)
+**8.19 s**. The [pass test](../tests/test_satellite_transfer.cpp)
 starts the search 20 minutes earlier and uses **2.5 W** as a fixed
-comparison, with the same overall duration. Both examples hold drive low
-to isolate the waveform choice. **Auto** TX power can request much more.
+comparison, taking **12.29 s**. Both examples hold drive low to isolate
+the waveform choice. **Auto** TX power can request much more.
 At a manually declared 1 W the instantaneous quote becomes
-6.25 Bd at 31.25 Hz and 40.96 s. A complete pass check can require more
-time as the path varies. See the [gain sensitivity calculations](../_ref/satellite/Astra-6.3/relay-gain.md).
-With 1 W and 18 dB reserve, the instantaneous quote takes 266.24 s.
-A complete train at those settings fails to fit this pass.
+6.25 Bd at 62.5 Hz and 30.72 s. With 1 W and 18 dB reserve the
+instantaneous fallback takes 655.36 s. The complete train then fails
+to fit the pass. Increasing reserve can change the waveform abruptly.
+See the [one-way tests and their limits](../_ref/satellite/Astra-6.3/one-way-link-margin.md).
+
+For LEO, allow for both stations’ RF oscillators even if a receiver is
+using good orbital predictions. With the IC-7100 preset the search is
+about ±291 Hz for RS-44 and ±436 Hz for JO-97. A moving signal can use
+the whole aperture. Where the modeled motion permits, the receiver also
+scores five narrower overlapping windows to avoid collecting excess
+noise. The planner charges the extra trials and work. A wrong translation
+offset of several kHz still needs correcting at the receiving station.
 Both endpoints must agree on a supported profile. See the
 [matched comparisons](../_ref/satellite/Astra-6.3/matched-spacing.md) and
 [earlier noise assumptions](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
@@ -333,9 +347,10 @@ following before the pass.
 
 **Auto** remains the default. The two applications exchange no settings.
 The reference selects an existing Matrix waveform. It adds no cleartext
-header or extra transmission, and supplies no additional RF power.
-While listening with a shared profile, a change in Auto radio power
-alone leaves the current receive stream running.
+header or extra transmission. It can change the required drive, but
+provides no credit in the physical link budget. While listening with
+either profile selection, a change in Auto radio power alone leaves
+the current receive stream running.
 See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/contact-planning.md).
 
 ## Try a pass without radio hardware
@@ -490,8 +505,8 @@ live audio. **Sim FT4** changes distant callers separately. None of these
 choices increases a radio power setting.
 
 Try Reference spacecraft conditions and vary only gain first. In the
-RS-44 pass test above, −10 dB gave a **3.75 dB shortfall**, −6 dB took
-**122.88 s**, 0 dB took **12.29 s** and +10 dB took **2.05 s** at
+RS-44 pass test above, −10 dB gave a **3.5 dB shortfall**, −6 dB took
+**92.16 s**, 0 dB took **12.29 s** and +10 dB took **2.05 s** at
 the same 2.5 W station limit. These are examples of uncertainty.
 A received call does not determine which gain fits your own uplink.
 The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md) explains
@@ -648,7 +663,11 @@ link settings. **Run simulation** never arms the live transmitter.
    write or an unresolved keying state cannot authorize that recovery.
    Reconnection never starts a transmission.
 3. Direct tuning sets and checks **USB-D** with FIL1, at least 3 kHz
-   receive width, demodulated AF and open USB audio. It restores muted RX
+   receive width, demodulated AF and open USB audio. LEO **Track Matrix**
+   requests and checks 3.6 kHz. For manual dials use the displayed RX
+   and TX frequencies. The Matrix audio center is 1650 Hz for a VHF
+   uplink and 1775 Hz for UHF. This keeps the extra receive search inside
+   the modeled passband while preserving the RF carrier. It restores muted RX
    audio to a working level for the session. It temporarily switches off
    RIT, the noise blanker, noise reduction and both notch filters. These
    can shift or suppress the tones being measured. It checks and restores
@@ -784,6 +803,17 @@ listening, uplink drive and equal-station map rings retain your own gain.
 For a stress test, compare 0 and −18 dBi at the receiving end. The second
 value puts one observed shortfall into the downlink for comparison.
 It does not establish the antenna gain at that station.
+
+For an indoor destination, open **Relay model** and set **Peer indoor loss**
+(default 0 dB, up to 70 dB). Compare 10, 20 and 40 dB, keeping the
+requested **Margin** as additional reserve. Avoid charging the same
+loss in **Peer RX gain**. This subtracts signal on the receive leg only.
+It leaves the noise setting, local tracking and equal-station map rings
+alone. A building can change the local noise too. Check that separately.
+The app cannot establish the attenuation inside a particular room.
+Even 40 dB may be optimistic behind foil or coated glass. See the
+[building entry examples](../_ref/satellite/Astra-6.3/one-way-link-margin.md#an-indoor-receiver).
+
 If a train fails near culmination, the planner also tries earlier and
 later openings for a distant point or an area. This bounded search can
 miss short opportunities.
@@ -947,13 +977,39 @@ changes the required drive. A short message early in a pass can use
 more power than a message spanning closest approach. Live launch
 rechecks the selected setting and both propagation legs.
 
-For linear LEO relays the goal is **20% of nominal sustained output
+For linear LEO relays the initial goal is **20% of nominal sustained output
 averaged over active words**. This is the estimated demand of your carrier
 before compression. It is a planning choice, with no reserved share for
 anyone. **TX power** is the ground radio setting. **Average power courtesy**
 sets the mean signal power relative to that setting. When a reduction
 will stay in effect, Auto can raise the RF setting to recover the same
 mean demand. See [how the percentages interact](#average-power-courtesy).
+
+**Extra power for a marginal message.** Before transmission, the planner
+checks the available radio steps and possible openings for the complete
+train at the ordinary target. If none of those openings fits, Auto can
+evaluate **25%**, then **30%**, in that same forecast on RS-44, JO-97 and
+TO-108. It keeps the first feasible target and checks the launch again.
+The higher targets require full courtesy amplitude, room below radio
+full scale and no predicted overlap with a sensitive relay. An explicit
+watt limit, a sensitive target or QO-100 keeps the ordinary policy.
+These percentages are engineering choices. A change from 20% to 30%
+buys at most about 1.76 dB at fixed geometry before compression and
+radio limits. It cannot compensate for an arbitrary building loss.
+
+Read **Planned RF**, **Min relay demand**, **min carrier** and **min RX
+margin** together. These are separate estimates over the reserved window.
+The weakest demand can fall short of the target even at full radio drive.
+Check gain, audio drive, feed losses, RF output and tuning before attributing
+a weak result to the satellite. For an agreed **Shared C/N₀**, the plan
+must still supply that level at the destination with the selected indoor
+loss. If it cannot, select a more robust common profile or a better path.
+
+The planner needs no previous on-air attempt, return channel, decode,
+acknowledgment or report. It sends no probe and never retransmits a message
+because the receiver was silent. The receiving station need not transmit.
+A readable remote FT report and the local RF meter cannot establish
+transponder output. See the [field evidence and preflight procedure](../_ref/satellite/Astra-6.3/one-way-link-margin.md).
 
 **Manual dials** uses the selected watts directly for planning. Set
 and measure the radio output yourself. When switching from **Auto** to
@@ -989,8 +1045,8 @@ users. Most of the catalog lacks measured input-to-output curves.
 
 The [automatic power model and examples for every LEO mode](../_ref/satellite/Astra-6.3/automatic-demand.md)
 use nominal conversion gain, uplink frequency and range, antenna gains
-and a 3 dB polarization allowance. A weak downlink or missed decode
-cannot raise the request. Simulated gain changes, degraded power and
+and a 3 dB polarization allowance. The forecast can use the extra targets
+above. A missed decode or a measured fade cannot raise the request. Simulated gain changes, degraded power and
 other traffic affect the link estimate independently of the RF command.
 For example, at 2,135 km from RS-44, 50 W into 0 dBi at full
 drive implies about 5.85% demand. If actual gain is 13 dB higher, the same

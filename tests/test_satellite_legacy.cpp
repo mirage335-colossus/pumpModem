@@ -1,6 +1,9 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
+#include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/terrain.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -82,6 +85,11 @@ void test_dials() {
               "translated uplink outside the catalog passband");
         const auto full=radio_plan(rs,p,"ft8",ft,0,40);
         const auto limit=radio_plan(rs,p,"ft8",ft,0,4);
+        const auto beam=radio_plan(rs,p,"ft8",ft,0,40,15);
+        const auto capped=radio_plan(rs,p,"ft8",ft,0,1,15);
+        check(beam&&beam->tx_power_watts&&*beam->tx_power_watts>1&&*beam->tx_power_watts<50&&
+              capped&&capped->tx_power_watts==1&&full&&full->tx_dial_hz==beam->tx_dial_hz&&
+              full->rx_dial_hz==beam->rx_dial_hz,"net TX gain must adjust station drive only");
         check(full&&full->tx_power_watts==50&&limit&&limit->tx_power_watts==4&&
               full->rx_dial_hz==limit->rx_dial_hz&&full->tx_dial_hz==limit->tx_dial_hz,
               "Auto or the 4 W ceiling changed the RS-44 split");
@@ -116,11 +124,26 @@ void test_dials() {
     }
 }
 void test_search_windows() {
-    for(int norad:{44909,43803,27607}) {
-        const auto e=builtin_elements().at(norad);
-        Orbit orbit(e.line1,e.line2);
-        const double utc=orbit.epoch_utc();
+    const auto elements=builtin_elements();
+    const auto make_orbit=[&](int id) {
+        const auto& e=elements.at(id);
+        return Orbit(e.line1,e.line2);
+    };
+    const auto fo=make_orbit(24278),ao7=make_orbit(7530),ao73=make_orbit(39444);
+    for(int norad:{44909,43803,39444,27607}) {
+        const auto orbit=make_orbit(norad);
+        auto utc=orbit.epoch_utc();
         auto p=orbit.at(utc,{});
+        // Use an isolated overhead pass for the FT Auto comparison. Exercise
+        // the converse at a fixed, simultaneous RS-44 and FO-29 pass below.
+        if(norad==44909||norad==43803) {
+            for(int n=0;n<120&&p;++n) {
+                const Site under{p->latitude_deg,p->longitude_deg};
+                if(norad==44909?(fo.at(utc,under)->elevation_deg< -10&&ao7.at(utc,under)->elevation_deg< -10):
+                                ao73.at(utc,under)->elevation_deg< -10)break;
+                utc+=60;p=orbit.at(utc,{});
+            }
+        }
         check(p.has_value(),"test window orbit");
         matrix_ui::SatelliteHardware hw;
         hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{{},{},{},{},"Offline fixture"};};
@@ -128,14 +151,14 @@ void test_search_windows() {
         auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
-        check(field(F::legacy_sat_power).selected=="1","Auto RF must be an explicit Legacy choice");
+        check(field(F::legacy_sat_power).selected=="ft-auto"&&field(F::legacy_sat_gain).selected=="0"&&
+              !field(F::legacy_sat_gain).visible,"Legacy default FT power or net gain");
         panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
         panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
         panel.apply();
         const bool fm=mode(norad).fm_only;
         panel.select(F::legacy_sat_operation,fm?"fm":"ft4");
         panel.select(F::legacy_sat_target,std::to_string(index_of(norad)));
-        panel.select(F::legacy_sat_power,"auto");
         legacy::Config ft{legacy::Mode::ft4,1500};
         panel.poll(utc,ft,false);
         const auto& status=field(F::legacy_sat_status).text;
@@ -146,6 +169,12 @@ void test_search_windows() {
             panel.select(F::legacy_sat_power,"min");
             panel.poll(utc+1,ft,false);
             check(status.find("0.50 W target")!=status.npos,"FM minimum RF");
+        } else if(norad==39444) {
+            check(detail.find("relay demand")==detail.npos&&status.find("0.70 W target")!=status.npos,
+                  "FT Auto did not keep the 1 W ceiling on power-sensitive AO-73");
+            panel.select(F::legacy_sat_power,"auto");
+            panel.poll(utc+1,ft,false);
+            check(detail.find("20% target")!=detail.npos,"explicit Auto lost on AO-73");
         } else {
             const auto trim=norad==44909?"-1700":"-1200";
             check(field(F::legacy_sat_offset).text.empty()&&
@@ -160,6 +189,60 @@ void test_search_windows() {
                   "explicit zero must recover the preset");
             panel.edit(F::legacy_sat_offset,"");panel.apply();panel.poll(utc+2,ft,false);
             check(status.find(std::string("Auto ")+trim+" Hz")!=status.npos,"clearing offset did not restore Auto");
+            if(norad==43803) {
+                Site station{std::stod(field(F::legacy_sat_latitude).text),std::stod(field(F::legacy_sat_longitude).text)};
+                station.altitude_m=terrain_height_m(station.latitude_deg,station.longitude_deg)+geoid_undulation_m(station);
+                panel.toggle_setup();
+                panel.select(F::legacy_sat_gain,"6");
+                panel.select(F::legacy_sat_operation,"ft8");
+                // A rising pass and a window straddling closest approach.
+                // Check every quarter-second independently of the bisection.
+                for(double lead:{70.,24.}) {
+                    const auto when=utc-lead;
+                    panel.poll(when,{legacy::Mode::ft8,1500},false);
+                    const auto marker=status.find(" W target");
+                    check(marker!=status.npos&&status.find("overlap")==status.npos,"isolated FT8 pass unavailable");
+                    const auto watts=std::stod(status.substr(status.rfind(' ',marker-1)+1));
+                    const auto& m=mode(norad);
+                    const auto initial=uplink_watts(m,*orbit.at(when,station),40.,6.);
+                    double allowed=initial;
+                    for(int n=0;n<=193;++n) {
+                        const auto sample=*orbit.at(when+n*.25,station);
+                        allowed=std::min(allowed,uplink_watts(m,sample,40.,6.));
+                        check(nominal_demand_fraction(m,sample.range_km,6.,watts)<=nominal_output_target+1.e-8,
+                              "FT8 wait and burst exceeded modeled target on approach");
+                    }
+                    check(watts<initial&&std::abs(watts-allowed)<1.e-8,
+                          "FT8 used instantaneous drive or lost a usable step");
+                }
+            }
+            if(norad==44909) {
+                check(status.find("50.00 W target")!=status.npos,"FT Auto retained the old RS-44 1 W ceiling");
+                panel.toggle_setup();
+                check(field(F::legacy_sat_gain).visible&&panel.select(F::legacy_sat_gain,"10"),"net TX gain selector");
+                panel.select(F::legacy_sat_operation,"ft8");
+                panel.poll(utc+3,{legacy::Mode::ft8,1500},false);
+                check(status.find("50.00 W target")==status.npos&&status.find("TX gain 10 dBi")!=status.npos&&
+                      detail.find("10 dBi tone · est. relay demand")!=detail.npos,"FT8 did not apply net gain");
+                panel.select(F::legacy_sat_operation,"ssb");
+                panel.poll(utc+4,ft,false);
+                check(status.find("1.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
+                      "FT Auto leaked into voice");
+                panel.select(F::legacy_sat_gain,"0");
+                panel.select(F::legacy_sat_operation,"ft4");
+                panel.edit(F::legacy_sat_latitude,"30.5129");
+                panel.edit(F::legacy_sat_longitude,"-97.8187");
+                panel.edit(F::legacy_sat_offset,"11500"); // 145.980 MHz uplink
+                panel.apply();
+                constexpr double overlap=1797902710.;
+                panel.poll(overlap,ft,false);
+                check(status.find("1.00 W target")!=status.npos&&status.find("FO-29")!=status.npos&&
+                      detail.find("1 W max")!=detail.npos,"FT Auto raised RF into a simultaneous FO-29 pass");
+                panel.select(F::legacy_sat_power,"auto");
+                panel.poll(overlap+1,ft,false);
+                check(status.find("50.00 W target")!=status.npos&&detail.find("20% target")!=detail.npos,
+                      "explicit power control unavailable in overlapping pass");
+            }
         }
     }
 }

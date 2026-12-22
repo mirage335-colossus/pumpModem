@@ -78,10 +78,18 @@ struct Search {
     // Also evaluate a multi-bin energy aperture alongside one-bin energy.
     bool spread = true;
     unsigned spread_bins = 1; // Projection-grid bins on each side of the trial center.
-    // Beyond ±500 Hz keep the full moving-carrier window and add five
-    // overlapping trials to separate DATA from strong guard carriers.
+    // Keep the full moving-carrier window. Optionally add five overlapping
+    // trials on guarded links, always doing so beyond the standard aperture.
     unsigned mfsk_windows() const {
-        return spread && spread_bins > Profile::mfsk_standard_side_bins ? 6u : 1u;
+        return spread && (spread_bins > Profile::mfsk_standard_side_bins ||
+                          (mfsk_offset_windows && spread_bins > mfsk_inner_bins)) ? 6u : 1u;
+    }
+    static constexpr unsigned mfsk_inner_bins=4;
+    static constexpr int mfsk_center(unsigned side,unsigned window) {
+        if(window<2||side<=mfsk_inner_bins)return 0;
+        const int edge=int(side-mfsk_inner_bins);
+        const int shift=window<4?(edge+1)/2:edge;
+        return window&1?shift:-shift;
     }
     bool wide_offset_flat_spread = false; // Equal weights on the wide-offset aperture.
     // Optional per-section flat apertures for moving paths, in tone order.
@@ -157,6 +165,7 @@ struct Search {
     // Public propagation width for the optional guarded MFSK continuation
     // search. This is independent of the much larger RF tuning uncertainty.
     std::optional<float> mfsk_fhss_doppler_hz;
+    bool mfsk_offset_windows = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

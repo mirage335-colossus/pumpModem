@@ -288,6 +288,7 @@ struct Rig::Impl {
     State original, applied;
     RigProfile profile = RigProfile::data;
     unsigned tone_tenths_hz = 0;
+    bool wide_rx = false;
     struct Power { Bytes frequency, original, applied; };
     std::optional<Power> power;
     // 1A 03 belongs to the selected mode/filter. The 1A 05 connector
@@ -530,11 +531,12 @@ struct Rig::Impl {
         settings = std::move(next);
         return true;
     }
-    bool configure_audio(bool split, RigProfile requested, bool receive_only, Deadline end, std::string& error) {
+    bool configure_audio(bool split, const RigPlan& plan, Deadline end, std::string& error) {
         // IC-7100 advanced manual 20-5 / 20-7. USB-D and speech use
         // distinct modulation inputs. Preserve the calibrated USB drive.
+        const auto requested = plan.profile;
         const bool data = requested == RigProfile::data || console_data(requested);
-        const bool playback = !receive_only && (split || console_data(requested));
+        const bool playback = !plan.receive_only && (split || console_data(requested));
         const bool ssb = data || requested == RigProfile::ssb_voice;
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
@@ -570,7 +572,9 @@ struct Rig::Impl {
                 if (value.size() != 1 || value[0] > 0x40 || (value[0] & 15) > 9) {
                     error = "Invalid IC-7100 IF bandwidth"; return false;
                 }
-                setting.applied = {std::max<std::uint8_t>(value[0], 0x34)}; // at least 3 kHz
+                // CI-V 1A 03 uses BCD. The full 3.6 kHz SSB-D width
+                // accommodates the outer Matrix carrier hypotheses.
+                setting.applied = {std::max<std::uint8_t>(value[0], plan.wide_rx ? 0x40 : 0x34)};
             } else if (id == 0x85 || id == 0x89) {
                 if (value.size() != 2 || value[0] > 2 || (value[1] >> 4) > 9 ||
                     (value[1] & 15) > 9 || (value[0] == 2 && value[1] > 0x55)) {
@@ -825,6 +829,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool am = plan.profile == RigProfile::console_am;
     const bool data = plan.profile == RigProfile::data || simplex_data;
     if (!data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
+    if (plan.wide_rx && plan.profile != RigProfile::data) return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
         (simplex_data ? plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
                         (plan.receive_only ? plan.tx_dial_hz != 0 :
@@ -901,7 +906,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         return value==split || (!split && value==0x10);
     };
     const bool setup = !r.configured || r.profile != plan.profile || r.receive_only != plan.receive_only ||
-        r.tone_tenths_hz != plan.tone_tenths_hz ||
+        r.tone_tenths_hz != plan.tone_tenths_hz || r.wide_rx != plan.wide_rx ||
         !split_matches(r.applied.split[0]) ||
         power_band(r.applied.frequency[0]) != power_band(rx) ||
         (split && (r.applied.mode[1] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
@@ -977,7 +982,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         // writes. In that case we still own an exactly verified dial state
         // and can immediately undo the retune. Never guess after a write.
         r.uncertain = false;
-        if (!r.configure_audio(split, plan.profile, plan.receive_only, end, error)) {
+        if (!r.configure_audio(split, plan, end, error)) {
             std::string rollback;
             if (!r.uncertain && r.restore(Clock::now()+std::chrono::seconds(2), rollback)) {
                 r.configured = false;
@@ -1016,6 +1021,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     r.profile = plan.profile;
     r.receive_only = plan.receive_only;
     r.tone_tenths_hz = plan.tone_tenths_hz;
+    r.wide_rx = plan.wide_rx;
     r.uncertain = false;
     if (!transmitting && ((split && (setup || force_check || reopening)) || (simplex_data && !plan.receive_only && force_check)) &&
         !r.verify_tx_frequency(end, error)) {

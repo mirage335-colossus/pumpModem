@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -193,8 +194,10 @@ void receiver_settings() {
             nominal.rs44_rx_trim_hz=0.;
             const auto base=satellite_dials(relay,offset,nominal,rate);
             const double q=1-rate/299792.458;
-            check(base.rx_hz==std::round((relay.downlink_hz+(relay.inverting?-offset:offset))*q-
-                                        matrix::grid_center_hz),"nominal RX dial changed");
+            const double audio=relay.geostationary()?1550.:relay.uplink_hz<300e6?1650.:1775.;
+            check(base.rx_hz==std::round((relay.downlink_hz+(relay.inverting?-offset:offset))*q-audio)&&
+                  base.tx_hz==std::round((relay.uplink_hz+offset)/q+(relay.inverting?audio:-audio)),
+                  "split IF failed to reconstruct the channel after Doppler correction");
             for(const auto trim:{std::optional<double>{},std::optional{-1100.},std::optional{900.}}) {
                 auto tuned=nominal;
                 tuned.rs44_rx_trim_hz=trim;
@@ -235,6 +238,109 @@ void receiver_settings() {
     check(stronger.path_loss_db==zero.path_loss_db&&stronger.cn0_db_hz==zero.cn0_db_hz&&
           stronger.plan.profile.absolute_carrier_hz==zero.plan.profile.absolute_carrier_hz,
           "frequency translation changed modeled amplification or Matrix public carrier");
+}
+void indoor_receiver() {
+    const auto uplink=path(1000,45),downlink=path(1000,45);
+    SatelliteSettings clear{40,0,13};
+    clear.shared_cn0_db_hz=40;
+    auto indoor=clear;
+    indoor.indoor_loss_db=20;
+    const auto& rs=mode(44909);
+    const auto before=satellite_link(rs,uplink,downlink,clear);
+    const auto after=satellite_link(rs,uplink,downlink,indoor);
+    check(before.plan.fits&&!after.plan.fits&&after.cn0_db_hz<40&&
+          before.plan.cn0_db_hz==after.plan.cn0_db_hz&&after.plan.cn0_db_hz==40&&
+          before.effective_watts==after.effective_watts&&before.inputs.reserve_db==after.inputs.reserve_db&&
+          satellite_coverage_rad(rs,1300,clear)==satellite_coverage_rad(rs,1300,indoor),
+          "building loss changed agreed waveform, nominal map, reserve or TX drive");
+    indoor.indoor_loss_db=70;
+    const auto severe=satellite_budget(rs,uplink,downlink,indoor);
+    check(std::abs(before.relay.downlink_cn0_db_hz-severe.downlink_cn0_db_hz-70)<1.e-8&&
+          severe.cn0_db_hz<0,"severe building loss concealed a physically poor downlink");
+    indoor.indoor_loss_db=71;
+    check(!std::isfinite(satellite_cn0(rs,uplink,downlink,indoor)),"invalid indoor loss admitted");
+    indoor.indoor_loss_db=20;
+    clear.peer_gain_db=indoor.peer_gain_db=6;
+    for(const auto& relay:satellite::catalog()) {
+        if(relay.receive_only())continue;
+        const auto a=satellite_budget(relay,uplink,downlink,clear);
+        const auto b=satellite_budget(relay,uplink,downlink,indoor);
+        const auto loss=relay.geostationary()?0.:indoor.indoor_loss_db;
+        check(a.uplink_cn0_db_hz==b.uplink_cn0_db_hz&&a.carrier_eirp_dbw==b.carrier_eirp_dbw&&
+              std::abs(a.downlink_cn0_db_hz-b.downlink_cn0_db_hz-loss)<1.e-8&&
+              std::abs(a.with_rx_improvement(-loss)-b.cn0_db_hz)<1.e-8,
+              "indoor loss must affect only the LEO receiver before recombining both noise terms");
+    }
+}
+void relay_rf_reference() {
+    const auto reference=path(1500,45);
+    bool widened=false,preserved=false;
+    for(const auto& relay:satellite::catalog()) {
+        if(relay.receive_only()||relay.geostationary())continue;
+        const auto quote=satellite_link(relay,reference,reference,{40,0,3});
+        const auto& in=quote.inputs;
+        const auto motion=matrix::estimate_oscillator_motion(in);
+        const double old=std::abs(in.shift_hz)*motion.rf.ppm*1.e-6;
+        const double two_legs=.5*(relay.uplink_hz+relay.downlink_hz)*motion.rf.ppm*1.e-6;
+        const double actual=quote.plan.uncompensated_rf_error_hz;
+        check(actual+1.e-8>=std::max(old,two_legs)&&
+              quote.plan.profile.nominal_carrier_hz()==relay.uplink_hz&&
+              in.carrier_hz==relay.uplink_hz&&in.shift_hz==relay.uplink_hz-satellite_audio_hz(relay.uplink_hz),
+              "relay RF envelope omitted one ground reference or moved the public carrier");
+        auto plain=in;
+        plain.rf_reference_hz.reset();
+        const auto before=matrix::plan_link(plain,matrix::Profile{.address_mode=matrix::AddressMode::utc});
+        check(std::abs(before.uncompensated_rf_error_hz-old)<1.e-8&&
+              std::abs(quote.plan.cn0_db_hz-before.cn0_db_hz)<1.e-8,
+              "RF envelope changed thermal power or old oscillator coverage");
+        if(relay.norad==44909) {
+            widened=true;
+            check(actual>before.uncompensated_rf_error_hz+140&&actual<292&&quote.plan.fits&&
+                  quote.plan.search.carrier_radius_hz>250&&
+                  quote.plan.declared_oscillators.carrier_slew_hz_per_second&&
+                  before.declared_oscillators.carrier_slew_hz_per_second&&
+                  *quote.plan.declared_oscillators.carrier_slew_hz_per_second>
+                    *before.declared_oscillators.carrier_slew_hz_per_second,
+                  "RS-44 wider reference did not reach real carrier search and slew");
+            auto same=in;
+            apply_satellite_rf_reference(same);
+            check(same.rf_reference_hz==in.rf_reference_hz,"relay RF reference accumulated on repeated planning");
+            const auto& p=quote.plan.profile;
+            check(!p.wide_audio_capture()&&quote.plan.minimum_capture_audio_hz>=p.capture_audio_low_hz()&&
+                  quote.plan.maximum_capture_audio_hz<=p.capture_audio_high_hz(),
+                  "expanded relay capture exceeded the ordinary SSB input");
+        } else if(relay.uplink_hz>300e6) {
+            preserved=true;
+            check(actual>=before.uncompensated_rf_error_hz&&
+                  std::abs(actual-(relay.uplink_hz-1550.)*motion.rf.ppm*1.e-6)<1.e-8,
+                  "larger U/V envelope was reduced");
+        }
+    }
+    check(widened&&preserved,"relay RF test omitted widened and retained cases");
+    matrix::LinkInputs normal;
+    normal.carrier_hz=14074000.;normal.shift_hz=*normal.carrier_hz-matrix::grid_center_hz;
+    apply_satellite_rf_reference(normal);
+    check(!normal.rf_reference_hz,"unrelated RF channel acquired satellite uncertainty");
+    normal.carrier_hz=2400100000.;normal.shift_hz=*normal.carrier_hz-matrix::grid_center_hz;
+    apply_satellite_rf_reference(normal);
+    check(!normal.rf_reference_hz,"QO-100 acquired a LEO RF reference");
+    normal.carrier_hz=145965000.;normal.shift_hz=*normal.carrier_hz-matrix::grid_center_hz;
+    normal.shift_oscillator="ic-7100";
+    normal.rf_reference_hz=400e6;
+    apply_satellite_rf_reference(normal);
+    check(normal.rf_reference_hz==400e6,"catalog matching reduced an existing reference");
+    auto inherited=normal;inherited.rf_reference_hz=1.;
+    auto original=inherited;original.rf_reference_hz.reset();
+    matrix::Profile profile;profile.address_mode=matrix::AddressMode::utc;
+    const auto floor=matrix::plan_link(inherited,profile),no_floor=matrix::plan_link(original,profile);
+    check(floor.uncompensated_rf_error_hz==no_floor.uncompensated_rf_error_hz,
+          "reference below the physical shift reduced the core bound");
+    for(double value:{0.,-1.,std::numeric_limits<double>::quiet_NaN(),matrix::max_rf_shift_hz+1.}) {
+        normal.rf_reference_hz=value;
+        bool rejected=false;
+        try {(void)matrix::plan_link(normal,profile);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"invalid RF uncertainty reference reached the planner");
+    }
 }
 void highland_return() {
     // 22 Dec 14:00:00 UTC. Rounded slant ranges and elevations from
@@ -578,25 +684,39 @@ void waveform_tradeoff() {
     const satellite::Orbit orbit(el.line1,el.line2);
     const auto tx=*orbit.at(1797778980.,{30.5129,-97.8187,0});
     const auto rx=*orbit.at(1797778980.,{27.5129,-97.8187,0});
-    // Exercise the same dense and wide profiles at unsaturated 1 W drive.
+    // Retain the original uplink-only RF experiment as a control. That
+    // narrower bound admits a denser alphabet that the full path may lose.
+    const auto narrow=[](matrix::LinkInputs in) {
+        in.rf_reference_hz.reset();
+        in.shift_hz=*in.carrier_hz-matrix::grid_center_hz;
+        in.nominal_rf_shift_hz=in.shift_hz;
+        return matrix::plan_link(in,matrix::Profile{.address_mode=matrix::AddressMode::utc});
+    };
     const auto link=satellite_link(rs,tx,rx,{1,0,18});
+    const auto control=narrow(link.inputs);
+    check(control.fits&&control.profile.position_count()==64&&control.profile.tone_spacing_hz()==31.25&&
+          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-266.24)<.001,
+          "lost the denser narrow-reference control");
     const auto& p=link.plan.profile;
-    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==64&&p.tone_spacing_hz()==31.25&&
-          p.fsk_rate_hz()==3.125&&std::abs(link.ten_seconds-266.24)<.001&&
+    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.tone_spacing_hz()==62.5&&
+          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-655.36)<.001&&link.plan.search.mfsk_windows()==1&&
           std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
-          "RS-44 Auto quote lost its denser qualified profile");
+          "overlong word was given unjustified narrow-window gain");
     const auto stronger=satellite_link(rs,tx,rx,{1,3,19});
     const auto& fast=stronger.plan.profile;
-    check(stronger.plan.fits&&stronger.plan.margin_db>=19&&fast.coded_mfsk&&
-          fast.position_count()==64&&fast.tone_spacing_hz()==31.25&&fast.fsk_rate_hz()==6.25&&
-          std::abs(stronger.ten_seconds-40.96)<.001,"lost faster five-look RS-44 forecast");
+    const auto previous=narrow(stronger.inputs);
+    check(previous.profile.position_count()==64&&previous.profile.mfsk_looks==5&&
+          std::abs(satellite_airtime(previous.profile,1)-40.96)<.001&&
+          stronger.plan.fits&&stronger.plan.margin_db>=19&&fast.coded_mfsk&&
+          stronger.plan.search.mfsk_windows()==6&&fast.fsk_rate_hz()==6.25&&
+          std::abs(stronger.ten_seconds-30.72)<.001,"lost the faster banked RS-44 forecast");
     const auto wider=satellite_link(rs,tx,rx,{1,6,22});
     check(wider.plan.fits&&wider.plan.margin_db>=22&&wider.plan.profile.position_count()==32&&
           wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
-          std::abs(wider.ten_seconds-16.384)<.001,"forced narrower spacing on a faster wide path");
-    const auto alternate=satellite_15hz_seconds(link);
-    check(alternate&&std::abs(*alternate-786.432)<.001&&
-          satellite_link(rs,tx,rx,{1,0,18}).ten_seconds==link.ten_seconds,"comparison polluted Auto cache");
+          std::abs(wider.ten_seconds-12.288)<.001,"forced narrower spacing on a faster wide path");
+    const auto alternate=satellite_15hz_seconds(stronger);
+    check(alternate&&std::abs(*alternate-262.144)<.001&&
+          satellite_link(rs,tx,rx,{1,3,19}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
     check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
 }
@@ -741,6 +861,8 @@ int main() {
         budget();
         microwave_chain();
         receiver_settings();
+        indoor_receiver();
+        relay_rf_reference();
         thermal();
         highland_return();
         amplification();

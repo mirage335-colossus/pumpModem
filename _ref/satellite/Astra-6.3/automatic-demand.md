@@ -1,5 +1,10 @@
 # Automatic uplink power and mean transponder demand
 
+**Later implementation.** See [one-way link margin](one-way-link-margin.md)
+for the expanded two-radio search, current duration examples and the
+conditional preflight targets above 20%. Earlier comparisons below retain
+their original assumptions.
+
 **22 December 2026 UTC · theoretical calculation and operating assumptions**
 
 **Scheduling update.** The [message-window comparison](contact-planning.md#message-duration-drive-and-remote-reception)

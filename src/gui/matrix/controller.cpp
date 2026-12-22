@@ -766,6 +766,7 @@ struct Controller::Impl {
         std::string noise,courtesy,peer_gain;
         std::optional<Qo100Station> converter;
         std::optional<double> shared_cn0;
+        double indoor_loss_db;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1740,6 +1741,9 @@ struct Controller::Impl {
             if(motion.baseband_environment)inputs.baseband_oscillator_environment=parse_oscillator_environment(*motion.baseband_environment);
             if(motion.rf_environment)inputs.rf_oscillator_environment=parse_oscillator_environment(*motion.rf_environment);
         }
+        if(satellite_attempt&&!satellite_attempt->converter&&
+           inputs.carrier_hz==satellite_attempt->carrier)
+            apply_satellite_rf_reference(inputs);
         return inputs;
     }
     void refresh_oscillator_options(const datapump::matrix::LinkInputs* inputs=nullptr) {
@@ -1817,7 +1821,8 @@ struct Controller::Impl {
             describe("IF radio oscillator",estimate.if_radio->environment,*estimate.if_radio,
                 inputs.if_radio->frequency_hz,"at the radio IF");
         } else if(inputs.shift_hz!=0.)describe(shared?"Shared clock at RF":"RF oscillator",rf_environment,estimate.rf,
-            std::abs(inputs.shift_hz),"at the RF shift");
+            std::max(std::abs(inputs.shift_hz),inputs.rf_reference_hz.value_or(0.)),
+            inputs.rf_reference_hz?"at the relay frequency reference":"at the RF shift");
     }
     void begin_link_feedback() {
         link_feedback_until=ReplayClock::now()+std::chrono::milliseconds(450);
@@ -4121,7 +4126,8 @@ void Controller::update_satellite(bool visible) {
             p.satellites.tracking_converter(),
             p.fields[index(Field::satellite_orbit)].selected=="geo"||
             p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
-                choice(Field::satellite_shared_cn0)};
+                choice(Field::satellite_shared_cn0),
+            p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss)};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -4134,11 +4140,12 @@ void Controller::update_satellite(bool visible) {
         if(changing==*request)return;
         // After closest approach, Auto can change the RF command at
         // every quantized step. Refresh the complete power declaration,
-        // calibration and readback without losing a shared-profile RX
+        // calibration and readback without losing the accepted RX
         // train. Explicit configuration changes still restart acquisition.
         changing.watts=request->watts;
-        keep_receiver=changing==*request&&request->shared_cn0&&request->automatic_power&&
-            p.applied_link&&p.live_listener&&p.running&&!p.satellites.pending()&&
+        keep_receiver=changing==*request&&request->automatic_power&&
+            p.applied_link&&p.applied_link->profile.absolute_carrier_hz==desired&&
+            p.live_listener&&p.running&&!p.satellites.pending()&&
             !p.link_apply_at&&!p.link_draft_changed;
     }
     // A switch to tracking can beat the normal 350 ms typing delay.
@@ -4165,7 +4172,7 @@ void Controller::update_satellite(bool visible) {
             next.baseband_oscillator=p.before_satellite->link.baseband_oscillator;
         }
         next.reserve_db=request->margin;
-        next.shift_hz=*desired-datapump::matrix::grid_center_hz;
+        next.shift_hz=*desired-satellite_audio_hz(*desired);
         next.carrier=launch_command::MatrixCarrier{*desired};
         next.spread="hf-best";next.shift_oscillator="ic-7100";
         next.waveform="auto";next.carrier_motion=launch_command::MatrixCarrierMotion{};
@@ -4193,6 +4200,32 @@ void Controller::update_satellite(bool visible) {
         next.ordinary_eme_capture=saved.ordinary_eme_capture;
     }
     try {
+        if(keep_receiver&&!request->shared_cn0) {
+            // Loss-only motion already holds this receive waveform. A new
+            // RF percentage must follow the same rule even if Auto would
+            // now prefer a faster or slower waveform. Future messages use
+            // their independently checked, complete-window pass plan.
+            const bool pilots=p.track_console_pilots();
+            p.fields[index(Field::matrix_radio_fsk)].text=launch_command::format_number(request->watts);
+            p.fields[index(Field::matrix_radio_fsk_unit)].selected="w";
+            if(pilots==p.track_console_pilots()) {
+                p.fields[index(Field::matrix_link_loss)].text=launch_command::format_number(*request->loss);
+                p.accepted_link_settings.transmit_power=next.transmit_power;
+                p.accepted_link_settings.path_loss_db=next.path_loss_db;
+                p.applied_fsk_watts=request->watts;
+                if(!p.link_command_edited)
+                    p.fields[index(Field::matrix_link_command)].text=
+                        launch_command::format_matrix_link(p.accepted_link_settings);
+                // Keep the old plan's reference C/N0 and margin together.
+                // The footer adds the current physical C/N0 difference.
+                p.refresh_link_plan();
+                p.satellite_carrier=desired;p.satellite_attempt=request;
+                p.satellites.commit_link(desired);
+                ++p.revision;
+                return;
+            }
+            keep_receiver=false;
+        }
         const bool pilots=keep_receiver&&p.track_console_pilots();
         load_link_draft(next);
         apply_pending_link(true,keep_receiver&&pilots==p.track_console_pilots());

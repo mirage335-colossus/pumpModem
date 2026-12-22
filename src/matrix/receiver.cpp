@@ -5605,6 +5605,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     search.validate(profile.iq_rate());
     if (!profile.coded_mfsk && search.spread_bins > 16)
         throw Error("Matrix spread apertures above 16 bins require coded MFSK.");
+    if(search.mfsk_offset_windows&&(!profile.coded_mfsk||!search.spread||
+       search.spread_bins<=Search::mfsk_inner_bins||search.mfsk_coherent_symbol))
+        throw Error("Offset windows require guarded MFSK power integration.");
     if (profile.wide_capture_rolling_waveform() != search.wide_eme_carrier_bank ||
         profile.wide_eme_capture != search.wide_eme_carrier_bank)
         throw Error("Matrix wide IF reception requires its dedicated real IF and carrier bank.");

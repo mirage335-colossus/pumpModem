@@ -68,6 +68,10 @@ struct LinkInputs {
     // 31.25 Hz alphabet using 32 ms looks. Keep established Console plans
     // until their separate operating configurations have been qualified.
     bool allow_dense_mfsk = false;
+    // Additional RF path segments can require a larger oscillator envelope
+    // than the local physical shift. This reference only enlarges that
+    // envelope. It never changes the nominal carrier or audio translation.
+    std::optional<double> rf_reference_hz{};
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;
@@ -173,6 +177,8 @@ double interruption_energy_limit(double uninterrupted_margin_db);
 
 // Uses the declared channel and oscillators for an explicitly chosen wire
 // geometry. This selects receive work without quoting a link margin.
+// Preserve LinkPlan::search with a quoted plan. Its optional local MFSK
+// trials are selected with the time, work and margin comparison.
 Search plan_search_for_profile(const LinkInputs&, const Profile&);
 
 // Evaluate the declared spread against the actual rate and spacing, including hold.

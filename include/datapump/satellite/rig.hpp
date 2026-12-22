@@ -38,6 +38,9 @@ struct RigPlan {
     // FM repeater uplink access tone, in tenths of one Hz (0 = none).
     // Quiet uses this as the receive squelch tone, defaulting to 254.1 Hz.
     unsigned tone_tenths_hz = 0;
+    // Matrix tracking needs the full USB-D receive aperture for guarded
+    // carrier searches. Other DATA profiles retain their normal width.
+    bool wide_rx = false;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc;

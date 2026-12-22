@@ -25,7 +25,7 @@ struct FakeRadio {
     std::array<Bytes,2> mode{Bytes{1,0,2},Bytes{0,0,2}};
     std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
     std::vector<Bytes> commands;
-    std::uint8_t split=0,keyed=0,vox=0;
+    std::uint8_t split=0,keyed=0,vox=0,filter_width=0x34;
     std::atomic<bool> key_entered=false;
     std::atomic<bool> throw_vox=false;
     std::atomic<bool> pause_power=false, power_waiting=false;
@@ -95,7 +95,8 @@ public:
             r=c;const auto& tx=radio->frequency[radio->split==1?1:0];
             r.insert(r.end(),tx.begin(),tx.end());
         }
-        else if(c==Bytes{0x1a,3})r={0x1a,3,0x34};
+        else if(c==Bytes{0x1a,3})r={0x1a,3,radio->filter_width};
+        else if(c==Bytes{0x1a,3,0x40}||c==Bytes{0x1a,3,0x34}){radio->filter_width=c[2];r={0xfb};}
         else if(c.size()==4&&c[0]==0x1a&&c[1]==5) {
             r=c;
             if(c.back()==0x89&&radio->muted_usb_mod)r.insert(r.end(),{0,0});
