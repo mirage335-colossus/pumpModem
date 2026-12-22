@@ -157,7 +157,7 @@ endif()
 # primitive, Reed-Solomon arithmetic and audio API are shared facilities.
 include(cmake/LegacyFT.cmake)
 add_library(datapump_legacy STATIC EXCLUDE_FROM_ALL src/legacy/modem.cpp src/legacy/psk.cpp
-  src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/sos.cpp src/legacy/ftx.cpp
+  src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/sos.cpp src/legacy/ftx.cpp src/legacy/ftx_search.cpp
   src/legacy/auth.cpp src/legacy/fec.cpp src/legacy/browser.cpp src/legacy/monitor.cpp
   src/legacy/duration.cpp src/legacy/frequencies.cpp src/legacy/practice.cpp
   src/legacy/tones.cpp src/legacy/lowfer.cpp src/legacy/ticks.cpp src/legacy/clock.cpp
@@ -256,7 +256,8 @@ target_include_directories(datapump_matrix PUBLIC include PRIVATE src)
 target_link_libraries(datapump_matrix PUBLIC datapump PRIVATE datapump_fft datapump_helper)
 if(DATAPUMP_TRIAD_VULKAN_ENABLED)
   include(cmake/MatrixVulkan.cmake)
-  datapump_enable_matrix_vulkan(datapump_matrix)
+  datapump_enable_vulkan_compute(datapump_matrix DATAPUMP_MATRIX_VULKAN)
+  datapump_enable_vulkan_compute(datapump_legacy DATAPUMP_LEGACY_VULKAN)
 endif()
 set(DATAPUMP_MATRIX_CUDA AUTO CACHE STRING "Build Matrix CUDA Tensor scoring (AUTO, ON or OFF)")
 set_property(CACHE DATAPUMP_MATRIX_CUDA PROPERTY STRINGS AUTO ON OFF)
@@ -411,6 +412,12 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endforeach()
   # Exercise the application's measured audio bridge without coupling modem libraries.
   target_link_libraries(test_legacy_morse_channels PRIVATE datapump_gui_application datapump_fast)
+  target_link_libraries(test_legacy_ftx PRIVATE datapump_legacy_ftx)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME legacy_ftx_fallback COMMAND test_legacy_ftx --require-fallback)
+    set_tests_properties(legacy_ftx_fallback PROPERTIES
+      ENVIRONMENT "VK_DRIVER_FILES=/nonexistent/icd.json;VK_ICD_FILENAMES=/nonexistent/icd.json")
+  endif()
   add_executable(test_legacy_monitor_native tests/test_legacy_monitor.cpp)
   target_compile_definitions(test_legacy_monitor_native PRIVATE DATAPUMP_LEGACY_MONITOR_NATIVE=1)
   target_link_libraries(test_legacy_monitor_native PRIVATE datapump_legacy)
@@ -426,39 +433,58 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_test(NAME gui_legacy_${component} COMMAND test_gui_legacy_${component})
     set_tests_properties(gui_legacy_${component} PROPERTIES LABELS "gui")
   endforeach()
-  foreach(component catalog detector cw beacon_track orbit recovery rig usb mixer terrain storage monitor map panel capture live region traffic simulation passes link transfer station_time planning illumination health)
+  foreach(component legacy catalog detector cw beacon_track orbit recovery rig usb mixer terrain storage monitor map panel capture live region traffic simulation passes link transfer station_time planning illumination health)
     add_executable(test_satellite_${component} tests/test_satellite_${component}.cpp)
     target_link_libraries(test_satellite_${component} PRIVATE datapump_satellite)
-    add_test(NAME satellite_${component} COMMAND test_satellite_${component})
+    if(component STREQUAL "panel")
+      # Keep the 60 s bound on each independent area. The all-in-one
+      # executable is also useful for checking cross-page state in order.
+      add_test(NAME satellite_panel COMMAND test_satellite_panel --radio)
+      add_test(NAME satellite_panel_maps COMMAND test_satellite_panel --maps)
+      add_test(NAME satellite_panel_application COMMAND test_satellite_panel --application)
+      set_tests_properties(satellite_panel_maps satellite_panel_application PROPERTIES TIMEOUT 60)
+    else()
+      add_test(NAME satellite_${component} COMMAND test_satellite_${component})
+    endif()
     set_tests_properties(satellite_${component} PROPERTIES TIMEOUT 60)
   endforeach()
   target_link_libraries(test_satellite_cw PRIVATE datapump_legacy_ftx datapump_legacy)
   # Fixed-time geometry tests link their own dated element snapshot. The
   # production definition lives in a separate static-library object, so it is
   # only extracted when no test fixture supplies builtin_elements().
-  foreach(component health link panel passes planning recovery region simulation transfer)
+  foreach(component legacy health link panel passes planning recovery region simulation transfer)
     target_sources(test_satellite_${component} PRIVATE tests/satellite_fixture_elements.cpp)
   endforeach()
   target_link_libraries(test_satellite_detector PRIVATE datapump_legacy_ftx datapump_legacy)
   target_link_libraries(test_satellite_link PRIVATE datapump_gui_application datapump_matrix datapump)
   target_link_libraries(test_satellite_transfer PRIVATE datapump_gui_application datapump_matrix datapump)
   target_link_libraries(test_satellite_map PRIVATE datapump_gui_application)
+  target_link_libraries(test_satellite_legacy PRIVATE datapump_gui_application datapump_legacy datapump)
   target_link_libraries(test_satellite_live PRIVATE datapump_gui_application datapump_matrix datapump)
   target_link_libraries(test_satellite_panel PRIVATE datapump_gui_application datapump_matrix datapump)
   add_executable(test_gui_matrix tests/test_gui_matrix.cpp)
   target_link_libraries(test_gui_matrix PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME gui_matrix COMMAND test_gui_matrix)
+  # The family replays check a wall-clock deadline. Do not compete with
+  # another complete Matrix simulation during this check.
+  set_tests_properties(gui_matrix PROPERTIES RUN_SERIAL TRUE)
   add_executable(test_gui_matrix_duplex tests/test_gui_matrix_duplex.cpp)
   target_link_libraries(test_gui_matrix_duplex PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME gui_matrix_duplex COMMAND test_gui_matrix_duplex)
   set_tests_properties(gui_matrix_duplex PROPERTIES LABELS matrix TIMEOUT 90)
-  set_tests_properties(satellite_panel gui_matrix_duplex PROPERTIES ENVIRONMENT
+  set_tests_properties(satellite_panel satellite_panel_maps satellite_panel_application gui_matrix_duplex PROPERTIES ENVIRONMENT
     "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data")
   set_tests_properties(gui_legacy PROPERTIES LABELS "gui")
+  add_executable(test_gui_legacy_rig tests/test_gui_legacy_rig.cpp)
+  target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
+  add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
+  set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
   add_executable(test_gui_legacy_live tests/test_gui_legacy_live.cpp)
   target_link_libraries(test_gui_legacy_live PRIVATE datapump_gui_application datapump_legacy)
   add_test(NAME gui_legacy_live COMMAND test_gui_legacy_live)
   set_tests_properties(gui_legacy_live PROPERTIES LABELS "gui")
+  add_test(NAME gui_legacy_satellite COMMAND test_gui_legacy_live --satellite)
+  set_tests_properties(gui_legacy_satellite PROPERTIES LABELS "gui")
   add_test(NAME gui_legacy_morse_suite COMMAND test_gui_legacy_live --morse-suite)
   set_tests_properties(gui_legacy_morse_suite PROPERTIES LABELS "gui;legacy")
   add_test(NAME gui_legacy_sos COMMAND test_gui_legacy_live --morse-sos)
@@ -1025,6 +1051,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       add_test(NAME build_speculation_codegen COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_speculation_codegen.py
         --objdump ${CMAKE_OBJDUMP} $<TARGET_FILE:test_speculation>)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_test(NAME build_ic7100_usb_access COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ic7100_usb_access.py)
     endif()
     add_test(NAME build_wrapper COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_build_wrapper.py)
     add_test(NAME build_capacity COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_build_capacity.py)

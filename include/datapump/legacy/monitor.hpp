@@ -24,6 +24,11 @@ struct Detection {
     std::uint64_t sample_end=0;
     // An acoustic pattern match, independent of chat and authentication.
     std::optional<SosMatch> sos={};
+    // FT standard-message grid field. Never infer this from decoded free text.
+    bool standard_grid=false;
+    // The carrier is on the corrected virtual dial. sample_end remains on
+    // the original capture clock even after an interruption in correction.
+    bool ft_corrected=false;
 };
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
@@ -46,6 +51,8 @@ struct MonitorSnapshot {
     // Steady-clock origin of this segment's 8 kHz sample clock. May be
     // unavailable for a queued historical segment or before capture starts.
     std::optional<std::chrono::steady_clock::time_point> sample_origin={};
+    // Live satellite FT search, including actual accelerator/fallback status.
+    std::string ft_status;
 };
 // Observes an existing capture owner. It never opens or controls an audio
 // device. The observer copies a bounded block and never waits for DSP work.
@@ -76,20 +83,29 @@ public:
     // sample. Undated producers use the callback arrival time in observer().
     using TimedObserver=std::function<void(std::span<const float>,std::uint32_t,
                                            std::chrono::steady_clock::time_point)>;
-    TimedObserver timed_observer() const;
+    // Optional extra FT4/FT8 search in satellite scope. Called only on the
+    // monitor's worker with 8 kHz PCM, first-sample Unix seconds and equal
+    // length output. Return false on a gap in the correction reference.
+    // Copies of the observer share the same stateful callback.
+    using FtCorrection=std::function<bool(std::span<const float>,double,std::span<float>)>;
+    TimedObserver timed_observer(FtCorrection correction={}) const;
     // The dial or mode changed without the audio device being reopened.
     void retune(TimePreset preset=TimePreset::automatic);
     // Search this capture's retained 8 kHz history, then new input. Off by
     // default. Changing this setting does not interrupt ordinary reception.
     void sos_search(bool enabled);
-    // Drop unpublished display events and SOS history without resetting
-    // capture or demodulators.
+    // Drop unpublished display events and retained SOS and satellite FT
+    // history without resetting capture or the live demodulators.
     void discard_detections();
     // Practice and offline tests use the browser alone. The live console
     // also checks for SOS. When borrowing another modem's capture with no
     // Legacy view open, omit all chat, station and time decoders.
-    enum class Scope { browser, live, sos_only };
-    void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser);
+    // Satellite watches both FT protocols independently of modulation and
+    // revisits up to a minute of PCM when history is enabled. Its history
+    // and GPU switches do not break the live decoder's sample clock.
+    enum class Scope { browser, live, sos_only, satellite };
+    void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser,
+                   bool ft_gpu=false);
     MonitorSnapshot poll();
     void close();
     bool ready_to_close() const;

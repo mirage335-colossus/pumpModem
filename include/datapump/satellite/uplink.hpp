@@ -58,48 +58,77 @@ inline int ic7100_power_percent(double hz,double watts) {
     return percent;
 }
 
-// Fixed operating policy. A more favorable gain hypothesis, different
-// traffic or a revised shared RF rating must never increase this request.
+// Nominal demand at the spacecraft, before shared limiting. Invert the
+// reference slope only. Neither an observed fade nor a simulated gain,
+// battery, background load or output scenario may raise the RF request.
+inline constexpr double nominal_output_target=.20;
+inline constexpr double satellite_power_limit_threshold_watts=4.;
 inline double target_input_dbm(const Mode& mode) {
     if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
-    if(mode.norad==7530) {
-        // Retain the 200 mW historical beacon comparison as a drive target.
-        if(mode.uplink_hz<200e6)return -100.+10*std::log10(.2);
-        return 10*std::log10(50.)+30-free_space_loss_db(mode.uplink_hz,3218.688)-3+
-               10*std::log10(.2/3.);
-    }
+    // No measured shared RF rating for QO-100. The illustrative beam
+    // budget cannot replace the beacon reference and monitored return.
     if(mode.norad==43700)return -123.45;
-    return mode.uplink_hz<200e6?-106.:-109.;
+    const auto relay=transponder(mode);
+    if(!(relay.shared_watts>0))return std::numeric_limits<double>::quiet_NaN();
+    return 30.+10*std::log10(nominal_output_target*relay.shared_watts)-relay.conversion_gain_db;
 }
 inline double target_eirp_dbw(const Mode& mode,double range_km) {
     // No boost to chase fades, low-elevation clutter or weather.
     return target_input_dbm(mode)-30-transponder(mode).receive_dbi+
            free_space_loss_db(mode.uplink_hz,range_km)+3.;
 }
-
-// Open-loop illumination target at the exciter, including the station
-// gain and the LEO/GEO EIRP ceilings. This is not an overload threshold.
-inline double target_drive_watts(const Mode& mode,double range_km,double gain_dbi) {
+inline double nominal_demand_fraction(const Mode& mode,double range_km,double gain_dbi,double emitted_watts) {
     const double target=target_eirp_dbw(mode,range_km);
-    const double eirp=std::pow(10.,std::min(mode.norad==43700?20.:10.,target)/10.);
-    return eirp*std::pow(10.,-gain_dbi/10.);
+    if(mode.geostationary()||!std::isfinite(target)||!std::isfinite(gain_dbi)||
+       !std::isfinite(emitted_watts)||emitted_watts<0)return std::numeric_limits<double>::quiet_NaN();
+    return nominal_output_target*emitted_watts*std::pow(10.,(gain_dbi-target)/10.);
 }
-// Only the operator's automatic satellite selection has this meaning.
-inline constexpr double satellite_power_limit_threshold_watts=4.;
+
+// Retain the separate GEO station bound and AO-73's published maximum
+// of 5 W into 7 dBi. No generic 10 W ceiling on LEO operation.
+inline double peak_eirp_limit(const Mode& mode) {
+    if(mode.norad==43700)return 100.;
+    if(mode.norad==39444)return 5.*std::pow(10.,.7);
+    return std::numeric_limits<double>::infinity();
+}
+inline double target_drive_watts(const Mode& mode,double range_km,double gain_dbi) {
+    return std::min(std::pow(10.,target_eirp_dbw(mode,range_km)/10.),peak_eirp_limit(mode))*
+           std::pow(10.,-gain_dbi/10.);
+}
+
+// The floor concerns Auto on an omnidirectional station. Positive net
+// gain reduces it so a high-gain station does not inherit an omni floor.
+inline double auto_floor_watts(const Mode& mode,double gain_dbi) {
+    if(mode.receive_only()||mode.geostationary())return 0;
+    const bool ao7b=mode.norad==7530&&mode.inverting;
+    return (ao7b?.35:1.75)*std::pow(10.,-std::max(0.,gain_dbi)/10.);
+}
+
+// mean and peak describe the transmitted envelope in power units relative
+// to the radio's nominal full-drive setting. Do not divide by an overlap
+// reduction when the waveform may return to full during a fixed RF train.
 inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,
-                           double gain_dbi,double tx_dial_hz) {
+                           double gain_dbi,double tx_dial_hz,double mean=1.,double peak=1.) {
     if(mode.receive_only()||!(mode.uplink_hz>0)||
        !(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
-         requested_watts>0&&std::isfinite(gain_dbi)))return 0;
+         requested_watts>0&&std::isfinite(gain_dbi)&&mean>0&&mean<=peak&&peak<=1.))return 0;
     const double scale=ic7100_power_scale_watts(tx_dial_hz);
-    // An explicit sub-minimum TX selection declares station output at 1%.
-    // No lower control exists. Keep the declared watts even when the
-    // recommended drive is smaller, and show that difference to the user.
+    const double target=target_eirp_dbw(mode,up.range_km);
+    if(!(scale>0&&std::isfinite(target)))return 0;
+    // An explicit sub-minimum selection declares station output at 1%.
     if(requested_watts<scale/100.)return requested_watts;
-    const double ceiling=requested_watts>satellite_power_limit_threshold_watts?scale:requested_watts;
-    const double watts=std::min(ceiling,target_drive_watts(mode,up.range_km,gain_dbi));
-    // A larger selection supplies no evidence of external attenuation.
-    if(watts<scale/100.)return 0;
+    const bool automatic=requested_watts>satellite_power_limit_threshold_watts;
+    if(mode.geostationary())mean=peak=1.;
+    const double limit=std::min(automatic?scale:requested_watts,
+        peak_eirp_limit(mode)*std::pow(10.,-gain_dbi/10.)/peak);
+    if(!(limit>=scale/100.))return 0;
+    const double desired=std::pow(10.,(target-gain_dbi)/10.)/mean;
+    // Round a floor up (1.75 W -> 4% on 50 W VHF). Other settings and
+    // limits round down. Never round a lower operator limit up to a floor.
+    const double minimum=automatic?auto_floor_watts(mode,gain_dbi):0.;
+    const double floor=minimum>=scale/100.?std::ceil(minimum*100./scale)*scale/100.:0.;
+    const double watts=std::min(limit,std::max(desired,floor));
+    if(!(watts>=scale/100.))return 0;
     return ic7100_power_percent(tx_dial_hz,watts)*scale/100.;
 }
 inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,double gain_dbi) {

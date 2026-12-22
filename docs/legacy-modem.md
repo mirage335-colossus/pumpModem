@@ -8,6 +8,153 @@ FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 stations. Enable **Developer mode** to reveal **Morse practice** and
 **Sim / Live** for local keying and receiver checks. Changing tabs keeps the draft.
 
+## Live satellite operation
+
+Choose **Legacy Modem → Satellite** for a live contact. Opening the tab
+starts receive tracking on native Linux. **Stop tracking** releases the
+radio and stays in effect until you choose **Start tracking**. The
+**Satellite Modem** shortcut in the main dropdown opens Matrix instead.
+
+1. Connect the IC-7100 directly by USB. Use CI-V address `88h` at 19200
+   baud with firmware supporting commands 25 and 26. Close other radio
+   controllers. Under **Setup**, leave **IC-7100 USB port** blank or give the
+   local A port, such as `/dev/ttyUSB0`. Data Pump pairs the radio with its
+   built-in USB sound card. If it disappears, tracking retries the same
+   radio by USB identity, including a changed port number during automatic
+   discovery. A missing pair stops satellite audio. Reconnection resumes
+   listening only. Press **Transmit** again for a new send. See
+   [serial access and optional persistent setup](matrix-satellite.md#transmitting-under-direct-control).
+2. Check latitude and east longitude. The initial site comes from saved
+   predictions, otherwise Cedar Park, Texas. Enter negative longitude for
+   locations west of Greenwich. **Apply** also reloads the
+   local prediction file and fills gaps with bundled elements. Site changes
+   here are local to Legacy. The tab never downloads orbital data.
+3. Select an operation. Click a satellite or use **Auto** to take the
+   highest eligible pass and stay with it above **Min. elevation**.
+   The list shows predicted elevation, planned RX dial in MHz for compatible
+   modes, and status. A visible satellite can have an inactive transponder.
+   Left-click a satellite on the live map to select it. Right-click Earth
+   to place your station. Rings show geometric visibility at the selected
+   minimum elevation. Tracks project forward. Green dots come from Legacy
+   station reports and do not establish which satellite carried a message.
+   **Setup** replaces the list with station controls and operating notes.
+   Check the schedule and listen before calling. Auto can follow FO-29
+   and AO-7 A for CW or SSB. AO-7 needs sunlight. A listed transponder
+   may be silent, in another mode or unavailable for data.
+4. Wait for tuning confirmation. With no eligible pass, tracking requests
+   **440.000 MHz FM**, simplex VFO, with **254.1 Hz TSQL**. A matching tone
+   can still open the squelch. Keep physical PTT released while parking,
+   receiving a beacon or changing modes. The software cannot lock out the
+   microphone. Leaving the tab cancels live playback and attempts to restore
+   the borrowed radio settings if still unchanged.
+
+**Voice.** Use **Voice · FM / SSB**, **FM voice** or **SSB voice** with the radio's
+speaker, microphone and physical PTT. FM sets the 67 Hz uplink access tone
+for SO-50 and the ISS cross-band repeater. SO-50 may need separate timer
+activation. Data Pump does not send an access burst. Linear transponders
+use USB down and LSB up when inverting, USB up otherwise. **Offset (Hz)** moves the linear channel in the satellite frame. For FM it trims RX
+only. Detected microphone PTT holds tuning until you release it, so use short
+overs when Doppler is changing rapidly.
+
+**Radiotelegraphy and monitoring.** Choose **Morse / data** for
+700 Hz CW audio or select another modulation. Click a signal in the
+waterfall to move the audio cursor. In data mode the radio uses USB-D on
+receive and the corresponding DATA sideband on transmit. Legacy Monitor
+observes the same capture. **Beacon** listens to catalogued downlinks.
+**FT8 search** and **FT4 search** start at 1500 Hz. Selecting a LEO row in
+**Frequencies** prepares the same target. See the
+[search dials and offset examples](legacy-frequencies.md#satellite-search-presets).
+The radio receives separate Doppler-corrected RX and TX dial settings.
+Residual oscillator drift, discrete tuning steps and other operators'
+uplink corrections can still prevent decoding.
+
+**FT monitoring.** The waterfall looks for both FT4 and FT8 in the received
+passband even when another modulation is selected. The search presets
+choose the RF window. One radio cannot cover other windows simultaneously.
+For an acknowledged SSB satellite dial, a second search compensates for
+predicted Doppler between dial updates and for discrete tuning changes.
+Raw audio remains available. Matching reports are merged. A tracked
+audio coordinate describes the corrected window and can differ from
+the instantaneous waterfall frequency. A decoded call alone cannot
+identify the relay.
+**FT4 / FT8 history** revisits up to 60 seconds of continuous audio from
+the same capture, giving new input priority. Gaps and retunes start new
+history. **GPU if available** uses the shared Matrix Vulkan backend for
+synchronization candidates. The protocol-specific transform, ranking,
+decoding, checks and signal subtraction run on the CPU. The readout
+indicates actual routing or fallback. Switching search processors keeps
+the recording. A restart or history overrun can lose older candidates.
+
+**Transmit** sends the current text on the current pass, including Morse
+as keyed audio. Verify the modulation, signature setting, duration, audio
+level and split first. This is a live simplex operation. Reception pauses
+for transmit setup and playback. Use **Cancel** to stop. A lost pass,
+stale tracking or changed USB device cancels the attempt. There is no
+send queue for later passes and no automatic retransmission. The Console
+and Morse practice audio settings do not choose the satellite device.
+
+For **FT4 and FT8**, pressing **Transmit** selects the next UTC slot with
+enough preparation time. Legacy holds the pass and RF setting while
+continuing to listen. About **2.25 s before the slot** it releases capture,
+allowing 150 ms for the changeover and 2.1 s for playback setup, radio
+checks and PTT. The radio can key before the first tone. A clock step
+beyond the 50 ms tolerance, a failed handoff or a missed slot cancels the
+attempt. Check the draft and press **Transmit** again to try another slot.
+The same timing applies to direct IC-7100 control on Console.
+
+**RF power and audio drive.** The default satellite limit is 1 W. Choose
+**1% max** to limit RF to the lowest step, or a maximum of 0.5, 1, 2 or 4 W.
+On a linear relay, Legacy assumes **0 dBi** and estimates the drive for a
+continuous tone to demand **20% of nominal sustained satellite output**
+before shared compression. **Auto** can use the full radio range. There
+is no blanket 10 W LEO EIRP limit. AO-73 retains a modeled peak EIRP
+limit of about 25 W. Choose a lower station limit for a directional antenna.
+
+The Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or **1.75 W on
+70 cm**, except **AO-7 B** at **0.35 W**. A numeric maximum takes priority
+over these minima. The drive calculation can reduce the setting further.
+A request below an available step can leave only RX. **Auto** uses 1 W
+for FM. Console preserves the operator's RF setting.
+
+For linear Auto, check **Setup** for **0 dBi tone** and the estimated
+demand at the current range and held setting. Hardware limits can leave
+demand below target. Minimum steps or a changing range can put it above.
+Speech and keyed Morse may average much less. Legacy uses its ordinary
+waveforms without Matrix courtesy shaping. These values describe the
+[nominal power model](../_ref/satellite/Astra-6.3/automatic-demand.md).
+Verify the RF output and monitor the return. Uncertain relay gain and
+other users' signals can change the available headroom substantially.
+
+Use **TX volume** at 100% for the normal modem waveform. Direct Legacy
+data playback sends the same signal to both codec channels. Reducing RF
+power does not scale those samples. A manual volume change still applies.
+Too little drive can give little useful output, while too much can cause
+distortion. Verify the signal separately before relying on a level.
+
+On direct Linux IC-7100 data sends, Legacy checks the radio's USB data
+source and drive and examines the paired playback mixer before PTT.
+An explicitly muted source prevents software transmission. With USB MOD
+1–44/255 and the recognized 0–128, 1 dB per step stereo control, equal
+unmuted channels at −30 through −13 dB temporarily rise to −12 dB.
+Legacy verifies that setting and restores it after PTT release if the
+operator has left it unchanged. It never lowers a higher level or
+automatically unmutes. Other scales, asymmetric settings, very low
+levels and missing metadata get no automatic boost. An unknown level
+needs operator verification. This adjustment applies only to direct
+Legacy playback. Voice, Matrix calibration and ordinary audio devices
+remain independent.
+
+**Setup** shows the paired mixer and USB MOD for satellite data.
+Check raw Po and ALC after sending. Zero Po merits a drive and output
+check, even with a nonzero ALC reading. Missing readings are distinct
+from zero. In the [Cedar Park trial](../_ref/satellite/Astra-6.3/rs44-legacy-field.md#the-terrestrial-drive-check)
+the temporary level produced a nonzero Po indication at a fixed RF
+setting on one station. The meter does not establish watts, linearity,
+noise, access to a relay or remote reception.
+Monitor the radio and be prepared to stop transmission independently.
+Use only SSB or CW on FO-29. QO-100 is a microwave frequency reference and
+requires a separate station arrangement.
+
 ## Tune and send
 
 **Modulation** lists **BPSK** first and **QPSK** second. Each group offers
@@ -280,9 +427,20 @@ on either **Console** or **Frequencies**. Both fields show the same dial
 in whole Hz. Enter `0` for audio only. A 30,000,000 Hz dial and a
 1000 Hz tone place the signal at 30.001000 MHz on USB and 29.999000 MHz
 on LSB. AM and FM show the dial as the RF carrier. The app displays RF
-and audio tuning separately. Set the IC-7100 manually. No CAT or CI-V
-commands are sent. Changing the dial or radio mode starts fresh decoder
-state so a calendar frame cannot span two stations.
+and audio tuning separately. Changing the dial or radio mode starts
+fresh decoder state so a calendar frame cannot span two stations.
+
+**Manual** leaves tuning and audio device selection with you. Select
+**IC-7100 USB** on Console to follow RF Shift and the selected sideband
+on the radio. Set a positive dial in whole Hz. Wait for the confirmed
+frequency after an edit. Direct control pairs the USB codec and selects
+simplex USB-D or LSB-D for text, with AM and FM available for reception.
+The radio keeps its own RF power setting. Check it before sending.
+A direct FT4 or FT8 send keeps listening until about 2.25 s before
+the selected UTC slot. See [live transmit timing](#live-satellite-operation).
+A lost device cancels pending playback and retries reception. Switching
+to Satellite hands tuning to the tracker. Returning to Console reacquires
+the fixed dial if direct control is still selected.
 
 For time reception, use the preset and a path that passes the required
 audio. The LF decoders listen for a 1000 Hz beat, independently of the

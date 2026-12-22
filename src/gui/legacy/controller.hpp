@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../matrix/ic7100_hardware.hpp"
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
 #include <functional>
@@ -9,10 +10,12 @@ namespace datapump::gui::legacy_ui {
 class Controller {
 public:
     using ClockSetter=std::function<void(std::int64_t,std::chrono::steady_clock::time_point,std::stop_token)>;
-    explicit Controller(std::function<bool()> acquire_audio,ClockSetter set_clock={});
+    explicit Controller(std::function<bool()> acquire_audio,ClockSetter set_clock={},
+                        matrix_ui::SatelliteHardware hardware={});
     ~Controller();
     void selected(bool);
     void console_page(bool);
+    void satellite_page(bool);
     bool sos_alert() const;
     void practice_page(bool);
     bool practice_key(ui::KeyStroke,bool down,bool repeat);
@@ -60,6 +63,10 @@ public:
     BitmapSource practice_bitmap(unsigned height=0) const;
     std::uint64_t practice_revision() const;
     std::string practice_caption() const;
+    BitmapSource satellite_map() const;
+    std::uint64_t satellite_map_revision() const;
+    std::string satellite_map_caption() const;
+    void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool);
     BitmapSource map_bitmap() const;
     std::uint64_t map_revision() const;
     std::string map_caption() const;

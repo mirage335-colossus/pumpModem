@@ -4,11 +4,16 @@
 #include "legacy/controller.hpp"
 #include "legacy/morse_suite.hpp"
 #include "legacy/practice_display.hpp"
+#include "../src/gui/matrix/ic7100_hardware.hpp"
+#include "fixture_satellite_radio.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/session.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/auth.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/browser.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/resampler.hpp"
 #include <atomic>
@@ -430,6 +435,208 @@ void background_distress() {
     rx.activate(C::legacy_clear_received);
     check(!rx.sos_alert()&&!rx.replaying(),"Clearing the background call left a status or replay");
     rx.close();until(rx,"closing background monitor",[&]{return rx.ready_to_close();});
+}
+void satellite_navigation() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;
+    const auto playbacks=fixture::playback_starts.load();
+    const auto captures=fixture::capture_starts.load();
+    // Never enumerate or tune a host radio. Even a mistaken attempt to
+    // control the disconnected station lands on the in-memory transport.
+    std::atomic<unsigned> discoveries{},mixers{};
+    auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    matrix_ui::SatelliteHardware station;
+    station.monitor=std::make_shared<satellite::Monitor>([radio]{
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    station.discover=[&](std::string_view,std::string_view){
+        ++discoveries;
+        return matrix_ui::Ic7100Usb{.error="Fixture USB is disconnected"};
+    };
+    station.playback=[&](const matrix_ui::Ic7100Usb&){
+        ++mixers;
+        return matrix_ui::Ic7100Playback{.description="Fixture USB mixer"};
+    };
+    Application app({.simulation=true},std::move(station));
+    const auto wait=[&](auto done,const char* why) {
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        do {
+            app.tick();
+            if(done())return;
+            check(std::chrono::steady_clock::now()<deadline,why);
+            std::this_thread::sleep_for(5ms);
+        } while(true);
+    };
+    app.select(F::fast_mode,"legacy");
+    check(app.page()==P::console&&app.page_visible(P::legacy_satellite)&&!app.page_visible(P::matrix_satellite),
+          "Legacy needs its own Satellite tab");
+    const auto field_control=[&](P page,F field)->const ui::Control& {
+        const auto& screen=ui::console_screen();
+        const auto item=std::ranges::find_if(screen,[&](const auto& c){return c.page==page&&c.field==field;});
+        check(item!=screen.end()&&app.control(*item).visible,"Missing Legacy satellite control");
+        return *item;
+    };
+    const auto target=[](int norad) {
+        const auto modes=satellite::catalog();
+        const auto mode=std::ranges::find(modes,norad,&satellite::Mode::norad);
+        check(mode!=modes.end(),"Missing Legacy satellite preset target");
+        return std::to_string(mode-modes.begin());
+    };
+    // Browsing the frequency list only prepares the tracker. The Satellite
+    // page starts passive tracking and must not fall back to the microphone.
+    app.navigate(P::legacy_radio);
+    app.select(field_control(P::legacy_radio,F::legacy_frequency_group),"FT8");
+    const auto& rows=app.field(F::legacy_frequencies).records;
+    const auto rs44=std::ranges::find_if(rows,[](const auto& row) {
+        return !row.cells.empty()&&row.cells.front().text.find("RS-44")!=std::string::npos;
+    });
+    check(rs44!=rows.end(),"FT8 frequency list has no RS-44 search preset");
+    app.select(field_control(P::legacy_radio,F::legacy_frequencies),rs44->id);
+    check(!discoveries&&app.page()==P::legacy_radio&&app.field(F::legacy_dial).text=="435612000"&&
+          app.field(F::legacy_profile).selected=="ft8"&&app.field(F::legacy_sideband).selected=="USB"&&
+          app.field(F::legacy_carrier).text=="1500","RS-44 preset lost the nominal USB dial or first tone");
+    app.navigate(P::legacy_satellite);
+    app.start();
+    wait([&]{return discoveries.load()>0;},"Opening Satellite did not start USB discovery");
+    check(app.page()==P::legacy_satellite&&app.field(F::legacy_sat_operation).selected=="ft8"&&
+          app.field(F::legacy_sat_target).selected==target(44909),"FT8 preset did not prepare RS-44 tracking");
+    const auto sat=[&](F field)->const ui::Control& {return field_control(P::legacy_satellite,field);};
+    check(!app.field(F::legacy_sat_detail).visible&&app.field(F::legacy_sat_list).visible,
+          "Setup displaced the operational satellite list");
+    app.select(sat(F::legacy_ft_gpu),"gpu");
+    check(app.field(F::legacy_ft_gpu).selected=="gpu","Legacy Satellite cannot request GPU FT searches");
+    app.select(sat(F::legacy_ft_gpu),"cpu");
+    app.dispatch(C::legacy_sat_setup);
+    check(!app.field(F::legacy_sat_list).visible&&sat(F::legacy_sat_status).read_only&&app.field(F::legacy_sat_status).text.find(
+              "Fixture USB is disconnected")!=std::string::npos&&sat(F::legacy_sat_detail).read_only&&
+          !app.field(F::legacy_sat_detail).text.empty()&&!app.enabled(C::legacy_transmit)&&fixture::capture_starts==captures,
+          "Satellite needs a pass and radio readout with transmission disabled while disconnected");
+    app.select(sat(F::legacy_sat_target),"auto");
+    check(app.field(F::legacy_sat_target).selected=="auto","Could not switch from a preset to automatic passes");
+    app.select(sat(F::legacy_sat_minimum),"20");
+    app.select(sat(F::legacy_sat_power),"0.5");
+    check(app.field(F::legacy_sat_minimum).selected=="20"&&app.field(F::legacy_sat_power).selected=="0.5",
+          "Legacy's elevation or power selector failed to apply");
+    app.dispatch(C::legacy_sat_setup);
+    for(auto mode:{"voice","fm","ssb","data","beacon","ft4","ft8"}) {
+        app.select(sat(F::legacy_sat_operation),mode);
+        check(app.field(F::legacy_sat_operation).selected==mode&&!app.enabled(C::legacy_transmit),
+              "A Legacy satellite operation is unavailable or enabled disconnected transmission");
+        if(std::string_view(mode)=="ft4"||std::string_view(mode)=="ft8")
+            check(app.field(F::legacy_profile).selected==mode,"FT satellite operation did not select the matching decoder");
+    }
+    const auto jo97=target(43803);
+    const auto& satellites=app.field(F::legacy_sat_list).records;
+    check(std::ranges::find(satellites,jo97,&ui::Record::id)!=satellites.end(),"Satellite list omits JO-97");
+    app.select(sat(F::legacy_sat_list),jo97);
+    check(app.field(F::legacy_sat_target).selected==jo97,"Clicking a satellite did not select its target");
+    const auto tracking=app.command_label(C::legacy_sat_listen);
+    app.dispatch(C::legacy_sat_listen);
+    const auto stopped=app.command_label(C::legacy_sat_listen);
+    check(!tracking.empty()&&!stopped.empty()&&tracking!=stopped,"Could not stop Legacy satellite tracking");
+    app.navigate(P::console);
+    check(app.page()==P::console&&app.control(field_control(P::console,F::legacy_profile)).enabled&&
+          fixture::playback_starts==playbacks,"Satellite browsing interfered with Legacy Console or started playback");
+    app.navigate(P::legacy_satellite);
+    check(app.command_label(C::legacy_sat_listen)==stopped,"Reopening Satellite undid an explicit tracking stop");
+    app.select(F::fast_mode,"fast");
+    check(!app.page_visible(P::legacy_satellite),"Legacy Satellite leaked into Fast");
+    app.close();
+    wait([&]{return app.finished()&&!fixture::inputs;},"Timed out closing the offline satellite fixture");
+    std::lock_guard guard(radio->mutex);
+    check(!mixers&&radio->commands.empty()&&fixture::playback_starts==playbacks,
+          "Disconnected satellite tracking issued a radio command or tried to play audio");
+}
+void satellite_audio() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;
+    // Put a virtual observer under RS-44. Neither UTC nor the station
+    // used by the operator needs to fall in an actual pass for this test.
+    auto e=satellite::builtin_elements().at(44909);
+    satellite::Orbit orbit(e.line1,e.line2);
+    auto subpoint=orbit.at(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(),{});
+    check(bool(subpoint),"No virtual station");
+    auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    matrix_ui::SatelliteHardware station;
+    station.monitor=std::make_shared<satellite::Monitor>([radio]{
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    station.discover=[&](auto,auto){return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    station.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Test hardware",false};};
+    legacy_ui::Controller ctrl([]{return true;},{},std::move(station));
+    ctrl.selected(true);ctrl.satellite_page(true);
+    ctrl.edit(F::legacy_sat_latitude,std::to_string(subpoint->latitude_deg));
+    ctrl.edit(F::legacy_sat_longitude,std::to_string(subpoint->longitude_deg));
+    ctrl.activate(C::legacy_sat_apply);
+    ctrl.select(F::legacy_sat_target,"0");ctrl.select(F::legacy_sat_operation,"data");
+    ctrl.edit(F::legacy_text,"TEST");
+    until(ctrl,"acquiring satellite audio",[&]{return fixture::inputs==1&&ctrl.enabled(C::legacy_transmit);});
+    check(fixture::exclusive&&!radio->key_entered&&ctrl.field(F::legacy_profile).selected=="morse",
+          "Not listening to the attached satellite in CW");
+    {std::lock_guard lock(fixture::mutex);check(fixture::capture_device==pcm,"Wrong satellite capture endpoint");}
+    const auto count=fixture::capture_starts.load();
+    fixture::fail_after_block=true;
+    ctrl.transmit();
+    until(ctrl,"resuming RX after a failed send",[&]{return fixture::capture_starts>count&&fixture::inputs==1;});
+    check(radio->key_entered&&ctrl.field(F::legacy_text).text=="TEST"&&
+        ctrl.field(F::legacy_status).text.find("Fixture playback failure")!=std::string::npos,
+        "Failed live send lost draft or diagnostic");
+    {std::lock_guard lock(radio->mutex);check(!radio->keyed,"Legacy failure left PTT asserted");}
+    radio->key_entered=false;
+    ctrl.transmit();
+    until(ctrl,"sending live CW",[&]{return radio->key_entered&&ctrl.field(F::legacy_text).text.empty()&&fixture::inputs==1;});
+    check(!fixture::playback_had_input&&fixture::exclusive,"Legacy satellite operation must stay simplex");
+    {std::lock_guard lock(fixture::mutex);check(fixture::playback_device==pcm,"Wrong satellite playback endpoint");}
+    {std::lock_guard lock(radio->mutex);check(!radio->keyed,"Legacy CW left PTT asserted");}
+    radio->key_entered=false;
+    ctrl.select(F::legacy_sat_operation,"ft4");
+    ctrl.edit(F::legacy_text,"CQ AB3PI EM10");
+    until(ctrl,"listening ahead of an FT4 slot",[&]{
+        const auto now=std::chrono::system_clock::now();
+        const auto slot=legacy::FtSlot::next(legacy::Mode::ft4,now,std::chrono::steady_clock::now());
+        return ctrl.field(F::legacy_profile).selected=="ft4"&&fixture::inputs==1&&
+               ctrl.enabled(C::legacy_transmit)&&slot.utc-now>3s;
+    });
+    const auto listening=fixture::capture_starts.load();
+    const auto playbacks=fixture::playback_starts.load();
+    ctrl.transmit();
+    const auto observe_until=std::chrono::steady_clock::now()+50ms;
+    until(ctrl,"keeping RX until the FT4 handoff",[&]{return std::chrono::steady_clock::now()>=observe_until;});
+    check(ctrl.command_label()=="Cancel"&&fixture::inputs==1&&fixture::capture_starts==listening,
+          "Waiting for FT4 prematurely discarded live satellite reception");
+    ctrl.edit(F::legacy_text,"CQ AB3PI EM11");
+    ctrl.activate(C::legacy_transmit);
+    ctrl.poll();
+    check(ctrl.command_label()=="Transmit"&&ctrl.field(F::legacy_text).text=="CQ AB3PI EM11"&&
+          !radio->key_entered&&fixture::playback_starts==playbacks&&fixture::inputs==1&&
+          fixture::capture_starts==listening,"Cancelling a queued FT4 send interrupted RX, keyed or lost edits");
+    ctrl.select(F::legacy_sat_operation,"ssb");
+    ctrl.edit(F::legacy_text,"CQ");
+    check(!ctrl.enabled(C::legacy_transmit),"Software PTT in microphone mode");
+    ctrl.satellite_page(false);
+    until(ctrl,"returning capture to Console",[&]{
+        std::lock_guard lock(fixture::mutex);return fixture::inputs==1&&fixture::capture_device=="default";
+    });
+    ctrl.edit(F::legacy_dial,"14074000");
+    ctrl.select(F::legacy_sideband,"USB");
+    ctrl.select(F::legacy_rig,"usb");
+    until(ctrl,"acquiring IC-7100 audio from Console",[&]{
+        std::lock_guard lock(fixture::mutex);
+        return fixture::inputs==1&&fixture::capture_device==pcm&&ctrl.enabled(C::legacy_transmit);
+    });
+    ctrl.edit(F::legacy_dial,"144100000");
+    check(!ctrl.enabled(C::legacy_transmit),"RF Shift left a stale dial armed");
+    until(ctrl,"following RF Shift in Console",[&]{return ctrl.enabled(C::legacy_transmit)&&
+         ctrl.field(F::legacy_rig_status).text.find("144100000")!=std::string::npos;});
+    ctrl.satellite_page(true);
+    until(ctrl,"handing Console ownership to Satellite",[&]{
+        return fixture::inputs==1&&ctrl.field(F::legacy_sat_status).text.find("RS-44")!=std::string::npos;
+    });
+    ctrl.satellite_page(false);
+    until(ctrl,"reacquiring Console dial",[&]{return fixture::inputs==1&&ctrl.enabled(C::legacy_transmit)&&
+         ctrl.field(F::legacy_rig_status).text.find("144100000")!=std::string::npos;});
+    ctrl.close();until(ctrl,"releasing satellite audio",[&]{return ctrl.ready_to_close();});
 }
 void detached_radio_handoff() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -1991,6 +2198,11 @@ void signed_mode_roundtrips() {
 int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==2&&std::string_view(argv[1])=="--satellite") {
+            satellite_navigation();satellite_audio();
+            std::cout<<"Legacy satellite navigation and audio checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {
             console_loopback();
             std::cout<<"Legacy Console live loopback checks passed\n";

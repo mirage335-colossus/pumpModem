@@ -444,7 +444,7 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
     }
 }
 void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
-                      std::optional<std::uint64_t> session_segment,bool notify_off_frequency) {
+                      std::optional<std::uint64_t> session_segment,bool notify_off_frequency,bool show_all_ft) {
     if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
     const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
     // Remember the original waterfall clock for delayed results drained
@@ -471,10 +471,14 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             continue;
         }
         if(is_ft(config.mode)) {
-            stations_.receive(config,detection.text);
-            const auto title=std::string(mode_name(config.mode))+(config.historical_search?" deep ":" ");
-            plot(config,title+detection.text);
-            if(config.mode==tuned.mode) {
+            // Standard messages carry an actual grid flag. A free-text
+            // message resembling a CQ must not put a station on the map.
+            if(detection.standard_grid)stations_.receive(config,detection.text);
+            const auto title=std::string(mode_name(config.mode))+
+                (config.historical_search?" deep ":detection.ft_corrected?" tracked ":" ");
+            const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
+            plot(config,title+detection.text,{},nullptr,{},{0,segment,end});
+            if(show_all_ft||config.mode==tuned.mode) {
                 chat(title+std::to_string(std::lround(config.carrier_hz))+" Hz  ");
                 chat(detection.text);chat("\n");
             }

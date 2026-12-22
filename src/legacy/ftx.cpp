@@ -1,5 +1,5 @@
 #include "datapump/legacy/ftx.hpp"
-#include <ft8/decode.h>
+#include "ftx_search.hpp"
 #include <ft8/encode.h>
 #include <ft8/message.h>
 #include <fft/kiss_fftr.h>
@@ -296,7 +296,7 @@ public:
     // half-tone spectra along a few linear tracks, then fit the original
     // samples. Shifts are in half-tones per sync-group interval.
     template<class Visit>
-    int drift_candidates(ftx_waterfall_t wf,int first,int last,Visit visit) {
+    int drift_candidates(ftx_waterfall_t wf,int first,int last,detail::FtxSearch& search,Visit visit) {
         shifted.resize(static_cast<std::size_t>(wf.num_blocks*wf.block_stride));
         const auto* source=wf.mag;
         wf.mag=shifted.data();
@@ -322,7 +322,7 @@ public:
                 }
             }
             std::array<ftx_candidate_t,2> candidates;
-            const int n=ftx_find_candidates_range(&wf,2,candidates.data(),12,first,last);
+            const int n=search.find(wf,2,candidates.data(),12,first,last);
             total+=n;
             for(int i=0;i<n;++i) {
                 const auto& c=candidates[i];
@@ -342,7 +342,8 @@ public:
 
 class Channel {
 public:
-    Channel(Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false):g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
+    Channel(detail::FtxSearch& search,Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false):
+        search_(search),g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
         if(refine)refinement_=std::make_unique<Refinement>(g_);
         pending_.reserve(static_cast<std::size_t>(g_.period));
         pcm_.reserve(static_cast<std::size_t>((g_.blocks+4)*g_.period));
@@ -362,6 +363,7 @@ public:
     }
     const FtxStatistics& statistics()const{return stats_;}
 private:
+    detail::FtxSearch& search_;
     Geometry g_;
     Spectrum spectrum_;
     bool historical_;
@@ -390,7 +392,7 @@ private:
     }
     std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,bool historical) {
         std::array<ftx_candidate_t,240> candidates{};
-        const int count=ftx_find_candidates_range(&wf,historical?240:160,candidates.data(),historical?8:10,
+        const int count=search_.find(wf,historical?240:160,candidates.data(),historical?8:10,
             -g_.first_data,wf.num_blocks-g_.last_data);
         stats_.candidates+=static_cast<unsigned>(count);
         std::vector<Decoded> decoded;
@@ -451,7 +453,7 @@ private:
             // block for the half-symbol grid and include the first window.
             const int last=wf.num_blocks-g_.symbols+2;
             const int first=blocks_<static_cast<unsigned>(g_.symbols+2+g_.hop)?0:last-g_.hop-1;
-            stats_.candidates+=refinement_->drift_candidates(wf,first,last,refine);
+            stats_.candidates+=refinement_->drift_candidates(wf,first,last,search_,refine);
         }
         return decoded;
     }
@@ -590,11 +592,12 @@ private:
 };
 class FtxReceiver final:public detail::WaveReceiver {
 public:
-    FtxReceiver(Config config,TextCallback callback):channel_(config.mode,config.historical_search,[callback=std::move(callback)](Config,std::string_view text,std::int64_t,bool) {
+    FtxReceiver(Config config,TextCallback callback):channel_(search_,config.mode,config.historical_search,[callback=std::move(callback)](Config,std::string_view text,std::int64_t,bool) {
         if(callback){std::string line(text);line+='\n';callback(line);}
     }){}
     void push(std::span<const float> input)override{channel_.push(input);}
 private:
+    detail::FtxSearch search_;
     Channel channel_;
 };
 }
@@ -604,9 +607,10 @@ std::vector<std::complex<float>> ftx_baseband(Mode mode,std::string_view text) {
     return waveform(g,tones(g,encode(message)),0);
 }
 struct FtxBrowser::Impl {
+    detail::FtxSearch search;
     Channel ft8,ft4;
-    Impl(bool historical,GridCallback callback,bool refine):ft8(Mode::ft8,historical,callback,refine),
-        ft4(Mode::ft4,historical,std::move(callback),refine){}
+    Impl(bool historical,GridCallback callback,bool refine,bool gpu):search(gpu),
+        ft8(search,Mode::ft8,historical,callback,refine),ft4(search,Mode::ft4,historical,std::move(callback),refine){}
 };
 FtxBrowser::FtxBrowser(bool historical,Callback callback):FtxBrowser(historical,
     [callback=std::move(callback)](Config config,std::string_view text,std::int64_t) {if(callback)callback(config,text);}){}
@@ -614,13 +618,15 @@ FtxBrowser::FtxBrowser(bool historical,TimedCallback callback):FtxBrowser(histor
     [callback=std::move(callback)](Config config,std::string_view text,std::int64_t start,bool) {
         if(callback)callback(config,text,start);
     }){}
-FtxBrowser::FtxBrowser(bool historical,GridCallback callback,bool refine)
-    :impl_(std::make_unique<Impl>(historical,std::move(callback),refine)){}
+FtxBrowser::FtxBrowser(bool historical,GridCallback callback,bool refine,bool gpu)
+    :impl_(std::make_unique<Impl>(historical,std::move(callback),refine,gpu)){}
 FtxBrowser::~FtxBrowser()=default;
 void FtxBrowser::push(std::span<const float> input){impl_->ft8.push(input);impl_->ft4.push(input);}
-void FtxBrowser::reset(){impl_->ft8.reset();impl_->ft4.reset();}
+void FtxBrowser::reset(){impl_->ft8.reset();impl_->ft4.reset();impl_->search.gpu_windows=0;}
+void FtxBrowser::gpu_enabled(bool enabled){impl_->search.gpu_enabled(enabled);}
 FtxStatistics FtxBrowser::statistics()const {
     auto result=impl_->ft8.statistics();const auto& other=impl_->ft4.statistics();
+    result.gpu_status=impl_->search.status;result.gpu_windows=impl_->search.gpu_windows;
     result.windows+=other.windows;result.candidates+=other.candidates;result.decoded+=other.decoded;
     result.subtractions+=other.subtractions;result.historical_decoded+=other.historical_decoded;return result;
 }

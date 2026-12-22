@@ -1,0 +1,208 @@
+#include "../src/gui/legacy/console_rig.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "fixture_satellite_radio.hpp"
+#include <iostream>
+#include <stdexcept>
+
+using namespace datapump;
+using namespace datapump::gui;
+using namespace std::chrono_literals;
+namespace {
+using F=ui::Field;
+using Fake=satellite::fixture::FakeRadio;
+using Bytes=Fake::Bytes;
+void check(bool ok,const std::string& what) {if(!ok)throw std::runtime_error(what);}
+void exercise() {
+    auto unit=std::make_shared<Fake>();
+    const auto original_power=unit->power;
+    auto radio=std::make_shared<satellite::Monitor>([unit] {
+        return std::make_unique<satellite::fixture::LocalRadio>(unit);
+    });
+    matrix_ui::Ic7100Usb usb;
+    unsigned scans=0,mixer_reads=0;
+    bool muted=false;
+    std::string previous;
+    matrix_ui::SatelliteHardware station{radio,
+        [&](std::string_view,std::string_view serial) {
+            ++scans;previous=serial;
+            return usb;
+        },
+        [&](const auto& device) {
+            ++mixer_reads;
+            check(device==usb,"mixer must belong to the same station");
+            return matrix_ui::Ic7100Playback{"paired PCM",muted};
+        }};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::ConsoleRig owner(fields,station);
+    auto& dial=field(F::legacy_dial).text;
+    auto& mode=field(F::legacy_sideband).selected;
+    auto& status=field(F::legacy_rig_status).text;
+    double utc=1;
+    auto poll=[&](double dt=.02,bool sending=false){return owner.poll(utc+=dt,sending);};
+    auto until=[&](auto good) {
+        const auto deadline=std::chrono::steady_clock::now()+4s;
+        while(!good()) {
+            poll();
+            if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("Console timeout · "+status);
+            std::this_thread::sleep_for(10ms);
+        }
+    };
+    legacy::Settings rx;
+    owner.show(true);
+    check(!owner.direct()&&!poll()&&!scans&&!owner.select("net"),"manual default must have no hardware side effects");
+    dial="0";mode="USB";
+    check(owner.select("usb")&&owner.direct(),"manual to USB control");
+    poll();
+    check(!owner.can_send()&&!owner.configure(rx,false)&&!scans,"no old audio for an unset dial");
+    // The nominal VHF band edge is not a hardware limit on a modified radio.
+    dial="143999999";owner.invalidate();poll();
+    check(!scans&&!owner.can_send(),"incomplete input immediately tuned");
+    poll(.4);
+    check(scans&&!owner.configure(rx,false)&&!owner.can_send(),"unplugged USB used another audio interface");
+    usb={"/dev/ttyUSB0","hw:CARD=TEST,DEV=0","station","1",{}};
+    poll(1.1);until([&]{return owner.can_send();});
+    check(owner.configure(rx,false)&&rx.exclusive&&rx.device==usb.pcm&&!rx.playback_ready&&
+          rx.minimum_hardware_rate==48000,"paired Console capture");
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->frequency[0]==Bytes{0x99,0x99,0x99,0x43,1}&&unit->mode[0]==Bytes{1,1,1}&&
+              !unit->split&&!unit->keyed,"USB-D simplex dial must exactly equal RF Shift");
+    }
+    legacy::Settings stale;
+    check(owner.configure(stale,true),"prepare original dial");
+    dial="144000055";owner.invalidate();
+    check(!owner.can_send()&&!stale.playback_ready({})&&!unit->key_entered,"old callback survived dial edit");
+    stale.playback_finish();
+    poll();poll(.1);
+    {std::lock_guard hold(unit->mutex);check(unit->frequency[0][0]==0x99,"tuned while typing");}
+    poll(.4);until([&]{return owner.can_send();});
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->frequency[0]==Bytes{0x55,0,0,0x44,1},"small dial step reported ready before readback");
+        unit->keyed=1;unit->held_ptt=true;
+    }
+    until([&]{return radio->physical_ptt();});
+    mode="LSB";owner.invalidate();poll();poll(.4);
+    check(!owner.can_send(),"manual PTT must prevent arming");
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->keyed&&unit->mode[0]==Bytes{1,1,1},"manual PTT displaced by a mode change");
+        unit->held_ptt=false;unit->keyed=0;
+    }
+    until([&]{return owner.can_send();});
+    {std::lock_guard hold(unit->mutex);check(unit->mode[0]==Bytes{0,1,1},"LSB-D missing after PTT release");}
+    legacy::Settings tx;
+    check(owner.configure(tx,true)&&tx.device==usb.pcm&&tx.exclusive&&!tx.mono&&
+          tx.channel_mode==audio::ChannelMode::stereo,"paired Console playback");
+    muted=true;bool refused=false;
+    try {tx.playback_ready({});}catch(const std::runtime_error&){refused=true;}
+    tx.playback_finish();muted=false;
+    check(refused&&!unit->key_entered,"muted USB playback keyed PTT");
+    poll();poll();
+    check(mixer_reads==1&&status.find("USB muted")!=status.npos&&
+          field(F::legacy_rig_status).text_tone==ui::TextTone::alert,"missing mute report or repeated mixer polls");
+    // Simulate a stalled UI over a complete receive-only retry, with
+    // unchanged USB port, serial, device generation, mode and dial.
+    check(owner.configure(tx,true),"prepare same-device recovery check");
+    const auto epoch=radio->connection_epoch();
+    unit->throw_vox=true;
+    const auto deadline=std::chrono::steady_clock::now()+5s;
+    while(radio->connection_epoch()==epoch||!radio->tuned(satellite::catalog().size()+1)) {
+        if(std::chrono::steady_clock::now()>deadline)
+            throw std::runtime_error("fixed dial did not recover without GUI · "+radio->status());
+        std::this_thread::sleep_for(10ms);
+    }
+    check(!owner.can_send()&&!tx.playback_ready({})&&!unit->key_entered,"TX survived a lost radio session");
+    tx.playback_finish();
+    check(poll(1.2),"same-device reconnect must end previous capture");
+    until([&]{return owner.can_send();});
+    check(status.find("muted")==status.npos,"retained a stale USB warning");
+    check(owner.configure(tx,true),"prepare USB generation check");
+    std::array<Bytes,2> new_frequency,new_mode;
+    {
+        std::lock_guard hold(unit->mutex);
+        new_frequency=unit->frequency;new_mode=unit->mode;
+    }
+    usb={"/dev/ttyUSB2","hw:CARD=TEST2,DEV=0","station","2",{}};
+    check(!tx.playback_ready({})&&!unit->key_entered,"keyed a replacement USB endpoint");
+    tx.playback_finish();
+    check(poll(1.2),"changed USB identity must end previous capture");
+    until([&]{return owner.can_send();});
+    check(previous=="station"&&owner.configure(rx,false)&&rx.device==usb.pcm,"hotplug did not follow the same station");
+    {
+        std::lock_guard hold(unit->mutex);
+        unit->unsupported_po=unit->unsupported_alc=true;
+    }
+    check(owner.configure(tx,true)&&tx.playback_ready({})&&tx.playback_heartbeat(),"explicit Console PTT failed");
+    tx.playback_finish();
+    poll();
+    check(status.find("LSB-D 144000055 Hz")!=status.npos&&status.find("PO — ALC —")!=status.npos&&
+          field(F::legacy_rig_status).text_tone==ui::TextTone::normal,"unmeasured peaks reported as zero");
+    {
+        std::lock_guard hold(unit->mutex);
+        unit->unsupported_po=unit->unsupported_alc=false;
+    }
+    auto measured_send=[&] {
+        check(owner.configure(tx,true)&&tx.playback_ready({}),"metered Console PTT failed");
+        until([&]{return radio->meter_peaks().forward.has_value();});
+        tx.playback_finish();
+        const auto reads=mixer_reads;
+        poll();poll();
+        check(mixer_reads==reads,"meter feedback polled the mixer");
+    };
+    measured_send();
+    check(status.find("PO 0! ALC 38 raw")!=status.npos&&field(F::legacy_rig_status).text_tone==ui::TextTone::caution,
+          "zero indicated PO with active ALC should prompt a check");
+    {
+        std::lock_guard hold(unit->mutex);
+        unit->po_meter={0,0x21};
+        unit->unsupported_alc=true;
+    }
+    measured_send();
+    check(status.find("PO 21 ALC — raw")!=status.npos&&field(F::legacy_rig_status).text_tone==ui::TextTone::normal,
+          "positive PO with unmeasured ALC inherited an earlier warning or reading");
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->key_entered&&!unit->keyed&&!unit->split,"Console PTT cleanup");
+        check(unit->power==original_power,"Console must never change operator RF power");
+        for(const auto& cmd:unit->commands)
+            check(cmd.size()!=4||cmd[0]!=0x14||cmd[1]!=0x0a,"Console issued a power write");
+    }
+    for(const auto& side:{"AM","FM"}) {
+        mode=side;owner.invalidate();poll();poll(.4);
+        until([&]{return owner.configure(rx,false);});
+        check(!owner.can_send()&&!owner.configure(tx,true),"receive-only mode admitted data TX");
+        check(status.find("PO ")==status.npos,"previous send meters crossed a radio profile change");
+        std::lock_guard hold(unit->mutex);
+        check(unit->mode[0][0]==(mode=="AM"?2:5)&&!unit->mode[0][1],"wrong AM/FM mode");
+    }
+    dial="144000055x";owner.invalidate();poll();poll(.4);
+    check(!owner.configure(rx,false)&&!owner.can_send(),"malformed RF Shift admitted");
+    mode="USB";dial="14074000";owner.invalidate();poll();poll(.4);
+    until([&]{return owner.can_send();});
+    check(owner.configure(tx,true),"handoff preparation");
+    owner.show(false);
+    check(!tx.playback_ready({})&&!owner.direct(),"Console could key after leaving its page");
+    tx.playback_finish();
+    owner.show(true);
+    until([&]{return owner.can_send();});
+    owner.refresh(false);
+    check(!owner.select("manual"),"disabled radio choice was changed");
+    owner.refresh(true);
+    check(owner.select("manual")&&!owner.direct()&&!owner.can_send(),"manual handoff");
+    const auto calls=scans;poll(4);
+    check(scans==calls,"manual mode still discovering USB");
+    {
+        std::lock_guard hold(unit->mutex);
+        // Replug forfeits the first snapshot. The second was borrowed
+        // during LSB operation, so it is the one restoration can use.
+        check(unit->frequency==new_frequency&&unit->mode==new_mode&&unit->power==original_power,
+              "restored the wrong USB generation");
+    }
+}
+}
+int main() {
+    try {exercise();std::cout<<"Legacy fixed radio checks passed\n";}
+    catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

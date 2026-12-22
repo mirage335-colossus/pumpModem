@@ -2,6 +2,27 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Automatic uplink power, 22 December UTC.** The [mean demand calculation](automatic-demand.md)
+supersedes the earlier LEO drive targets and common 10 W EIRP ceiling.
+It compares the seven LEO modes at the radio's actual control steps and
+shows when compensating for courtesy restores the original mean load.
+
+**RS-44 return pass, 22 December UTC.** The [higher-drive trial](rs44-auto-field.md)
+compares 17 attended FT4 plays from 4 to 30 W nominal. The local Po meter
+responded. No independent AB3PI reception was established.
+
+**Legacy field results, 22 December UTC.** The [RS-44 field study](rs44-legacy-field.md)
+compares 82 tracked FT4 decodes with a replay of the same USB audio,
+reports the first nonzero Po indication in a separate terrestrial test
+and checks the LASARsat beacon again. The [retained excerpt](rs44-legacy-field.md#reproducing-the-short-comparison)
+shows why both the tracked and raw searches are useful. No reply to
+this station was confirmed.
+
+**Legacy live operation, 21 December.** The [Legacy satellite search frequencies](legacy-satellite-presets.md)
+connect the nominal FT8 and FT4 dials, earlier Cedar Park observations and FM
+voice access settings to the [IC-7100 checks](legacy-satellite-presets.md#direct-usb-checks-in-cedar-park)
+and [operating guide](../../../docs/legacy-modem.md#live-satellite-operation).
+
 **Passive prediction checks, 21 December.** The [two-pass beacon and FT4 study](passive-tuning.md)
 tests a frozen center on independent audio, replays older elements,
 compares competing uplink models and reports when a listener would have
@@ -61,7 +82,7 @@ The [station frequency range](qo100-matrix.md#station-frequency-ranges)
 filters nominal RF pairs independently. [Automatic power](ic7100-power.md#extended-dials)
 uses the actual exciter dial, including on extended frequencies.
 
-**How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
+**How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the earlier automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 
 **Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
 

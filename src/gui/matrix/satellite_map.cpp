@@ -44,7 +44,7 @@ bool inside(Rect r,int x,int y) {
     return r.width&&x>=static_cast<int>(r.x)&&y>=static_cast<int>(r.y)&&
         x<static_cast<int>(r.x+r.width)&&y<static_cast<int>(r.y+r.height);
 }
-Color status(int evidence) {return evidence>=2?green:evidence==1?yellow:red;}
+Color status(int evidence) {return evidence<0?cyan:evidence>=2?green:evidence==1?yellow:red;}
 struct Segment {Point a,b;Color color;double opacity;double half_width=1.;bool elevated=false;};
 void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double opacity,
              double half_width=1.) {

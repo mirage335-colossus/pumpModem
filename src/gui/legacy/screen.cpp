@@ -12,28 +12,126 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
     c.purpose=(slot==Slot::legacy_transmit||slot==Slot::clear)?ControlPurpose::operation:
         kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
     if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
-       slot==Slot::legacy_console_dial||slot==Slot::legacy_dial)
+       slot==Slot::legacy_console_dial||slot==Slot::legacy_dial||slot==Slot::legacy_rig||
+       slot==Slot::legacy_console_sideband||slot==Slot::legacy_ft_gpu)
         c.purpose=ControlPurpose::operating_parameter;
     c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
     return c;
 }
 Control dial(Slot slot,Page page) {
     auto c=placed(Kind::text,Field::legacy_dial,"RF Shift (Hz)",slot,page,
-        "External radio dial in whole Hz. USB adds the audio carrier and LSB subtracts it. Zero shows audio only.");
+        "Radio dial in whole Hz. On Console the IC-7100 option applies this dial over USB. USB adds the audio carrier and LSB subtracts it. Zero shows audio only.");
     c.byte_limit=20;return c;
 }
 Control action(Command command,const char* label,Slot slot,Page page=Page::console,const char* help="") {
     auto c=placed(Kind::action,Field::count,label,slot,page,help);
     c.command=command;return c;
 }
+void add_satellite_screen(std::vector<Control>& controls) {
+    using F=Field;
+    using C=Command;
+    constexpr auto page=Page::legacy_satellite;
+    const auto source_count=controls.size();
+    auto add=[&](Control c,Rect cell) {
+        c.page=page;c.slot=Slot::none;c.page_cell=cell;c.row=cell.y;
+        c.persistent=false;c.unslotted_height=cell.h;
+        controls.push_back(c);
+    };
+    auto setting=[&](Kind kind,F field,Rect cell,const char* label,const char* help) {
+        auto c=placed(kind,field,label,Slot::none,page,help);
+        c.purpose=ControlPurpose::operating_parameter;
+        if(kind==Kind::text)c.byte_limit=field==F::legacy_sat_port?256:32;
+        add(c,cell);
+    };
+    auto button=[&](C command,Rect cell,const char* label,const char* help) {
+        auto c=action(command,label,Slot::none,page,help);
+        c.purpose=ControlPurpose::operation;
+        add(c,cell);
+    };
+    auto readout=[&](F field,Rect cell,const char* label,const char* help) {
+        auto c=placed(Kind::text,field,label,Slot::none,page,help);
+        c.purpose=ControlPurpose::presentation;
+        c.multiline=c.read_only=c.scrollable=true;c.hide_label=field==F::legacy_sat_status;
+        c.byte_limit=4096;
+        add(c,cell);
+    };
+    // Use the same text policy, shortcuts, waterfall gestures and history
+    // as Console. Only placement and the local radio context differ.
+    auto shared=[&](Slot slot,Rect cell) {
+        for(std::size_t i=0;i<source_count;++i)
+            if(controls[i].page==Page::console&&controls[i].slot==slot)add(controls[i],cell);
+    };
+    setting(Kind::choice,F::legacy_sat_operation,{0,22,245,28},"Operation",
+        "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface.");
+    setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
+        "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
+    setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
+        "Blank selects the FT search window (RS-44 −1700 Hz, JO-97 −1200 Hz, otherwise 0). Enter 0 for the nominal dial. Apply to tune. Doppler is separate.");
+    button(C::legacy_sat_apply,{627,22,101,28},"Apply",
+        "Apply the downlink offset and station settings. Reload local predictions.");
+    setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
+        "Auto can request full RF power for 20% modeled linear relay demand at 0 dBi. Setup shows the steady tone estimate. Voice and keying vary. Auto uses 1 W for FM. Choose 1% max for the lowest radio step.");
+    button(C::legacy_sat_listen,{856,22,180,28},"Start tracking",
+        "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
+    button(C::legacy_sat_setup,{1036,22,144,28},"Setup",
+        "Switch between the satellite list and the station settings and operating notes.");
+
+    auto map=placed(Kind::bitmap,F::count,"Live satellite map",Slot::none,page,
+        "Click a satellite to track it. Right-click to set your station. Rings show geometric reach at the minimum elevation. "
+        "The white diamond marks the station. Green locations are received reports and do not confirm which relay was used.");
+    map.bitmap=Bitmap::legacy_sat_map;
+    map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
+    map.purpose=ControlPurpose::presentation;
+    add(map,{0,59,644,256});
+    auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
+        "Choose a satellite to follow. Elevation and the planned RX dial in MHz are predictions. Visibility does not confirm that a relay is active.");
+    list.list_row_height=24;list.scrollable=list.hide_label=true;
+    add(list,{644,59,536,256});
+    // Station setup replaces the list, leaving the map and live controls
+    // in place through pending edits, disconnection and reacquisition.
+    setting(Kind::text,F::legacy_sat_latitude,{644,78,170,28},"Latitude °",
+        "Station latitude in degrees north. Use negative values south of the equator.");
+    setting(Kind::text,F::legacy_sat_longitude,{814,78,182,28},"East longitude °",
+        "Station longitude in degrees east. Use negative values west of Greenwich.");
+    setting(Kind::choice,F::legacy_sat_minimum,{996,78,184,28},"Min. elevation",
+        "Track above this elevation. Trees and terrain can obstruct low passes.");
+    setting(Kind::text,F::legacy_sat_port,{644,132,536,28},"IC-7100 USB port",
+        "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
+    readout(F::legacy_sat_detail,{644,188,536,127},"Station and operating notes",
+        "Check the satellite operating schedule and listen before calling.");
+    readout(F::legacy_sat_status,{0,322,727,68},"Pass and radio",
+        "Live pass and radio state. Wait for confirmed tuning before using the microphone.");
+    shared(Slot::legacy_ft_gpu,{727,339,199,28});
+    auto history=placed(Kind::toggle,F::legacy_historical_search,"FT4 / FT8 history",Slot::none,page,
+        "FT4 and FT8 are monitored continuously. Revisit retained audio for weaker signals. Deeper searches can increase false decodes.");
+    add(history,{926,339,254,28});
+    shared(Slot::legacy_ft_status,{727,369,453,22});
+
+    shared(Slot::legacy_profile,{0,417,244,28});
+    shared(Slot::legacy_carrier,{244,417,147,28});
+    shared(Slot::legacy_volume,{391,417,163,28});
+    shared(Slot::legacy_squelch,{554,417,147,28});
+    shared(Slot::legacy_live,{701,417,100,28});
+    shared(Slot::legacy_read_labels,{801,417,175,28});
+    shared(Slot::legacy_transmit,{976,417,204,28});
+    shared(Slot::legacy_waterfall,{0,475,510,165});
+    shared(Slot::legacy_history_scroll,{510,475,30,165});
+    shared(Slot::legacy_transcript,{540,475,640,78});
+    shared(Slot::legacy_text,{540,578,640,62});
+    shared(Slot::legacy_console_status,{0,646,725,32});
+    shared(Slot::legacy_signature,{725,646,160,32});
+    shared(Slot::legacy_duration,{885,646,295,32});
+}
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
+        (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
+        (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup);
 }
 OverlayDefinition practice_guide(bool reversed) {
     OverlayDefinition view;
@@ -125,9 +223,21 @@ const std::vector<Control>& screen() {
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
         dial(Slot::legacy_console_dial,Page::console),
+        placed(Kind::choice,Field::legacy_rig,"Radio control",Slot::legacy_rig,Page::console,
+            "Use manual tuning with the selected sound card or let Console control the IC-7100 and its USB audio using RF Shift."),
+        placed(Kind::choice,Field::legacy_sideband,"Mode",Slot::legacy_console_sideband,Page::console,
+            "Radio mode for RF Shift. The carrier remains an audio frequency."),
+        placed(Kind::label,Field::legacy_rig_status,"",Slot::legacy_rig_status,Page::console,
+            "Console leaves RF power under manual control. PO and ALC are raw meter peaks (0–255). "
+            "A dash means no sample. Check actual output separately, even if PO reads zero."),
+        placed(Kind::choice,Field::legacy_ft_gpu,"FT4 / FT8 search",Slot::legacy_ft_gpu,Page::console,
+            "Choose processing for FT4 and FT8 reception. The status shows which processor is actually in use."),
+        placed(Kind::label,Field::legacy_ft_status,"",Slot::legacy_ft_status,Page::console,
+            "FT4 and FT8 receiver status, including acceleration availability."),
         placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
             "Choose the output channel. Mono devices use their sole channel."),
-        action(Command::legacy_send_key,"Transmit Signed Public Key",Slot::legacy_send_key),
+        action(Command::legacy_send_key,"Send my key",Slot::legacy_send_key,Page::console,
+            "Transmit your signed public key."),
         action(Command::legacy_transmit,"Transmit",Slot::legacy_transmit),
         [] {auto c=placed(Kind::text,Field::legacy_callsign,"Amateur Radio Callsign",Slot::legacy_callsign,
             Page::console,"Required for Legacy key generation and signed transmissions.");c.byte_limit=32;return c;}(),
@@ -149,9 +259,10 @@ const std::vector<Control>& screen() {
             "Hide decoded text overlays while keeping the spectrum visible."),
         action(Command::legacy_block_unsigned,"Block Unsigned",Slot::legacy_block_unsigned,Page::console,
             "Hide messages without an accepted Legacy signature. Possible Morse SOS detections and the spectrum remain visible."),
-        action(Command::legacy_monitor,"Open Legacy Monitor Window",Slot::legacy_monitor,Page::console,
+        action(Command::legacy_monitor,"Open Monitor",Slot::legacy_monitor,Page::console,
             "Keep monitoring available while another modem is selected."),
-        action(Command::legacy_send_selected,"Transmit Signed Selected Public Keys",Slot::legacy_send_selected),
+        action(Command::legacy_send_selected,"Send selected keys",Slot::legacy_send_selected,Page::console,
+            "Transmit signed copies of the public keys selected in Web of trust."),
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
             c.help="Dim orange is sent text. Orange is unverified reception. Blue with a white outline is verified reception. Hover over verified text to identify its public key.";return c;}(),
@@ -190,9 +301,10 @@ const std::vector<Control>& screen() {
             "Move the displayed public key and keys trusted exclusively through it into .quarantine. Keys with private counterparts are protected."),
         placed(Kind::choice,Field::legacy_device,"Audio device",Slot::legacy_device),
         placed(Kind::choice,Field::legacy_squelch,"Squelch",Slot::legacy_squelch),
-        [] {auto c=placed(Kind::choice,Field::legacy_volume,"TX volume",Slot::legacy_volume);c.help=transmit_volume_help;return c;}(),
+        placed(Kind::choice,Field::legacy_volume,"TX volume",Slot::legacy_volume,Page::console,
+            "100% preserves normal modem audio. Lower settings reduce drive and higher settings can clip. Use RF power to set output. Direct IC-7100 playback can temporarily raise a weak paired mixer level."),
         [] {auto c=placed(Kind::toggle,Field::legacy_exclusive,"Exclusive",Slot::legacy_exclusive);c.help=exclusive_audio_help;return c;}(),
-        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status),
+        placed(Kind::label,Field::legacy_status,"",Slot::legacy_console_status),
         [] {auto c=placed(Kind::text,Field::legacy_keys_directory,"Legacy keys directory",Slot::legacy_keys_directory,
             Page::legacy_trust,"Choose the directory containing Legacy SQIsign keyfiles.");c.byte_limit=4096;return c;}(),
         action(Command::legacy_open_keys,"Open Keys Directory",Slot::legacy_open_keys,Page::legacy_trust),
@@ -249,12 +361,12 @@ const std::vector<Control>& screen() {
             c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),
         placed(Kind::choice,Field::legacy_frequency_group,"Show stations",Slot::legacy_frequency_group,Page::legacy_radio),
         placed(Kind::choice,Field::legacy_shift_oscillator,"Shift oscillator · IC-7100 dial",Slot::legacy_shift_oscillator,Page::legacy_radio,
-            "Select a radio dial frequency or enter a custom value in Hz. The app does not control the radio."),
+            "Select a radio dial frequency or enter a custom value in Hz. Select IC-7100 control on Console to apply the dial there."),
         dial(Slot::legacy_dial,Page::legacy_radio),
         placed(Kind::choice,Field::legacy_sideband,"Radio mode",Slot::legacy_sideband,Page::legacy_radio),
         placed(Kind::list,Field::legacy_frequencies,"Calling and reference frequencies · select a row to load its settings",Slot::legacy_frequencies,
             Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),
-        [] {auto c=placed(Kind::text,Field::legacy_rf_detail,"Radio tuning · set the physical dial manually",Slot::legacy_rf_detail,Page::legacy_radio);
+        [] {auto c=placed(Kind::text,Field::legacy_rf_detail,"Radio tuning · nominal dial and audio",Slot::legacy_rf_detail,Page::legacy_radio);
             c.multiline=true;c.read_only=true;c.byte_limit=2048;return c;}(),
         placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice,
             "Auto learns straight-key timing. Dot and Dash buttons use 15 WPM until a speed is learned."),
@@ -372,6 +484,7 @@ const std::vector<Control>& screen() {
     log.multiline=true;log.tab_navigation=true;log.scrollable=true;log.read_only=true;
     log.appends_text=true;log.byte_limit=legacy_suite_log_byte_limit;
     result.push_back(log);
+    add_satellite_screen(result);
     return result;
     }();
     return controls;

@@ -9,6 +9,7 @@
 #include <memory>
 
 namespace datapump::gui {
+namespace matrix_ui {struct SatelliteHardware;}
 struct Launch {
     bool color=true,simulation=false,smoke=false;
     bool verbose=false; // Developer timing evidence; no persisted GUI control.
@@ -60,6 +61,7 @@ struct MenuPresentation {
 class Application {
 public:
     explicit Application(Launch options);
+    Application(Launch options, matrix_ui::SatelliteHardware legacy_hardware);
     ~Application();
     Launch launch;
     Application(const Application&) = delete;

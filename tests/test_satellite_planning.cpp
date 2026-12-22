@@ -40,27 +40,46 @@ void power() {
     const auto& vhf=catalog()[0];
     const auto& uhf=catalog()[1];
     Position p{0,0,600,0,30,1000,0};
-    check(uplink_watts(vhf,p,40,0)==1.5&&uplink_watts(vhf,p,1,0)==1,"power ceiling");
+    const double target=target_drive_watts(vhf,p.range_km,0);
+    check(std::abs(target-37.5237)<.0001&&uplink_watts(vhf,p,40,0)==37.5&&
+          uplink_watts(vhf,p,1,0)==1,"nominal output target or station ceiling");
+    check(std::abs(nominal_demand_fraction(vhf,p.range_km,0,target)-.20)<1e-12&&
+          std::abs(nominal_demand_fraction(vhf,p.range_km,10,target/10)-.20)<1e-12&&
+          nominal_demand_fraction(vhf,p.range_km,0,37.5)<.2&&
+          nominal_demand_fraction(vhf,p.range_km,0,38)>.2,"mean demand reference plane");
     const double boosted=uplink_watts(vhf,p,5,-6);
-    check(uplink_watts(vhf,p,40,3)==.5&&boosted>5&&boosted==uplink_watts(vhf,p,40,-6)&&
-          boosted<=target_drive_watts(vhf,p.range_km,-6)&&boosted+.5>target_drive_watts(vhf,p.range_km,-6),
+    check(uplink_watts(vhf,p,40,3)==18.5&&boosted==50&&boosted==uplink_watts(vhf,p,40,-6)&&
+          boosted<target_drive_watts(vhf,p.range_km,-6),
           "automatic antenna loss compensation or illumination limit");
-    check(uplink_watts(uhf,p,40,0)==8.05&&uplink_watts(uhf,p,4,0)==3.85&&
+    check(uplink_watts(uhf,p,40,0)==35&&uplink_watts(uhf,p,4,0)==3.85&&
           uplink_watts(uhf,p,.5,0)==.35,"UHF percentage steps");
-    check(uplink_watts(vhf,p,2,3)==.5&&uplink_watts(vhf,p,3,-6)==3&&
+    check(uplink_watts(vhf,p,2,13)==1.5&&uplink_watts(vhf,p,3,-6)==3&&
           uplink_watts(vhf,p,4,-6)==4&&uplink_watts(vhf,p,std::nextafter(4.,5.),-6)==boosted,
           "the controller must reduce a low ceiling and honor the exact 4 W boundary");
     p.range_km=600;
-    check(uplink_watts(vhf,p,40,0)==.5&&uplink_watts(uhf,p,40,0)==2.8,"near pass");
+    check(uplink_watts(vhf,p,40,0)==13.5&&uplink_watts(uhf,p,40,0)==35,"near pass");
+    const auto& funcube=catalog()[5];
+    check(uplink_watts(funcube,p,40,0)==24.85&&
+          uplink_watts(funcube,p,40,0,funcube.uplink_hz,.2,.204)==35&&
+          uplink_watts(funcube,p,40,7,funcube.uplink_hz,.2,.204)==24.5,
+          "AO-73 peak limit must account for the power envelope and antenna");
+    p.range_km=100;
+    check(uplink_watts(vhf,p,40,0)==2&&uplink_watts(uhf,p,40,0)==1.75&&
+          uplink_watts(catalog()[4],p,40,0)==.35&&uplink_watts(vhf,p,40,3)==1&&
+          uplink_watts(vhf,p,1,0)==0,"Auto floors, explicit maximum or gain discount");
     check(target_drive_watts(vhf,p.range_km,10)<.1&&uplink_watts(vhf,p,40,10)==0&&
           uplink_watts(vhf,p,.1,0)==.1&&uplink_watts(vhf,p,.1,10)==.1&&
           ic7100_power_percent(vhf.uplink_hz,.1)==1&&uplink_watts(vhf,p,.002,10)==.002,
           "minimum setting lost the declared drive or assumed undeclared attenuation");
     p.range_km=1450;
-    check(uplink_watts(catalog()[3],p,40,0)==3.5&&uplink_watts(catalog()[4],p,40,0)==.35,
+    check(uplink_watts(catalog()[3],p,40,0)==4.5&&uplink_watts(catalog()[4],p,40,0)==1.05&&
+          uplink_watts(catalog()[3],p,40,0,vhf.uplink_hz,.2,.204)==23.5&&
+          uplink_watts(catalog()[4],p,40,0,uhf.uplink_hz,.2,.204)==5.25,
           "AO-7 channel-specific power targets");
     p.range_km=3000;
-    check(uplink_watts(vhf,p,40,10)==1,"far pass EIRP limit");
+    check(uplink_watts(vhf,p,40,10)==33.5&&uplink_watts(vhf,p,40,0)==50,"far pass gain or radio limit");
+    check(!uplink_watts(vhf,p,40,0,145e6,.2,.1)&&!uplink_watts(vhf,p,40,0,145e6,0,.1)&&
+          !uplink_watts(vhf,p,40,0,145e6,1,1.01),"invalid courtesy envelope");
     for(double dial:{28e6,144e6,170e6,430e6}) {
         const double scale=ic7100_power_scale_watts(dial);
         for(double selected:{5.,10.,40.,100.})
@@ -92,7 +111,7 @@ void power() {
         for(double limit:{.002,.35,.5,1.,1.1,2.,4.,40.}) {
             const double output=uplink_watts(vhf,p,limit,0,dial);
             const auto percent=ic7100_power_percent(dial,output);
-            check(output<=(limit<=4?limit:10.)&&percent>=1&&
+            check(output<=(limit<=4?limit:ic7100_power_scale_watts(dial))&&percent>=1&&
                   (limit<step?(output==limit&&percent==1):
                       output==percent*ic7100_power_scale_watts(dial)/100.),
                   "extended dial power ceiling or quantization");

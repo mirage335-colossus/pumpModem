@@ -27,6 +27,8 @@ const std::vector<PageDefinition>& pages() {
         {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178,true},
         {Page::matrix_fhss,"matrix-fhss","Matrix FHSS",false,118},
         {Page::matrix_test_suite,"matrix-test-suite","Test Suites",false,112,true,true},
+        {.id=Page::legacy_satellite,.name="legacy-satellite",.title="Satellite",
+         .tab_width=96,.scrollable=true},
         {Page::legacy_trust,"legacy-trust","Web of trust",false,125},
         {Page::legacy_map,"legacy-map","World map",false,108},
         {Page::legacy_radio,"legacy-radio","Frequencies",false,124},

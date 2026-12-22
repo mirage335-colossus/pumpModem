@@ -25,6 +25,7 @@
 namespace datapump::legacy {
 namespace {
 constexpr std::size_t block_limit=65536,block_queue_limit=128,display_limit=4096;
+constexpr std::size_t dsp_block=1024;
 constexpr std::uint32_t maximum_rate=768000;
 enum class Reason { disabled,waiting,stream_start,stream_end,input_loss,text_loss,unsupported_rate,decode_error,closing };
 const char* reason_text(Reason reason) {
@@ -50,6 +51,7 @@ struct Input {
     // when the worker catches up. Other decoders still consume its audio.
     std::uint64_t sos_clear=0;
     std::chrono::system_clock::time_point utc_end{};
+    std::shared_ptr<Monitor::FtCorrection> correction{};
     auto start() const {
         using namespace std::chrono;
         return captured-duration_cast<steady_clock::duration>(duration<double>(double(samples.size())/rate));
@@ -140,10 +142,12 @@ struct State {
     std::uint64_t producer_configuration=0;
     std::atomic<std::uint64_t> configuration=1;
     std::atomic<unsigned> squelch=1;
-    std::atomic<bool> historical=false;
+    // Odd revisions enable retrospective decoding. Cancel an old
+    // retrospective job even after a quick off/on toggle.
+    std::atomic<std::uint64_t> ft_request=0;
+    std::atomic<bool> ft_gpu=false;
     std::atomic<Monitor::Scope> scope=Monitor::Scope::browser;
-    // Odd requests enable the search. Unlike FT settings, these revisions
-    // leave the capture segment and the other decoders untouched.
+    // Odd requests enable the SOS search.
     std::atomic<std::uint64_t> sos_request=0,sos_clear=0;
     std::atomic<TimePreset> time_preset=TimePreset::automatic;
     std::atomic<bool> enabled=false,closing=false,running=false,input_lost=false,faulted=false;
@@ -180,11 +184,13 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
+        output.ft_status.clear();
         output.recent_samples.clear();output.sample_end=0;output.sample_origin.reset();++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
-    void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured) noexcept {
+    void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured,
+                 const std::shared_ptr<Monitor::FtCorrection>& correction) noexcept {
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
         const auto clear=sos_clear.load(std::memory_order_acquire);
         // Ordinary observer callbacks are serial under the single audio-owner
@@ -236,6 +242,7 @@ struct State {
             // system clock correction must not redate this segment.
             using namespace std::chrono;
             next.utc_end=system_clock::now()+duration_cast<system_clock::duration>(captured-steady_clock::now());
+            next.correction=correction;
             input[write%input.size()]=std::move(next);
             queued_samples.fetch_add(pcm.size(),std::memory_order_relaxed);
             tail.store(write+1,std::memory_order_release);changed.notify_all();
@@ -245,18 +252,21 @@ struct State {
     }
     void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,
                    std::optional<TimeFix> time={},std::uint64_t sample_end=0,
-                   std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0) {
+                   std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
+                   bool standard_grid=false,bool ft_corrected=false) {
         if(text.empty()||!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
         if(sos&&clear!=sos_clear.load())return;
         if(sos&&scope.load()==Monitor::Scope::browser&&(request!=sos_request.load()||!(request&1)))return;
+        if(is_ft(config.mode)&&scope.load()==Monitor::Scope::satellite&&
+           (clear!=sos_clear.load()||(config.historical_search&&request!=ft_request.load())))return;
         sync_output(epoch);
         if(text.size()>Monitor::text_queue_limit-retained_text||retained_events>=4096) {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos});
+        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos,standard_grid,ft_corrected});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -281,6 +291,182 @@ struct State {
             output.recent_samples.insert(output.recent_samples.end(),pcm.begin(),pcm.end());
         }
         ++output.audio_revision;
+    }
+};
+
+// A single DSP owner keeps live reception ahead of retrospective work.
+// The retained input is the actual demodulator PCM after resampling. Never
+// replay the chat, clock or SOS decoders, nor feed history back to capture.
+struct SatelliteFt {
+    static constexpr std::size_t capacity=60*sample_rate;
+    struct Hit {
+        Mode mode;
+        double hz;
+        std::int64_t start;
+        std::string text;
+        bool corrected;
+    };
+    State& state;
+    const std::uint64_t segment;
+    const double origin_utc;
+    std::uint64_t clear,request=0,end=0,first=0,cursor=0;
+    bool gpu,skipped=false;
+    std::vector<float> pcm;
+    std::deque<Hit> hits;
+    std::uint64_t ordinary=0,extra=0;
+    FtxBrowser live;
+    std::unique_ptr<FtxBrowser> replay,corrected;
+    std::shared_ptr<Monitor::FtCorrection> correction;
+    bool correction_failed=false;
+
+    SatelliteFt(State& s,const Input& input)
+        :state(s),segment(input.segment),
+         origin_utc(std::chrono::duration<double>(input.utc_end.time_since_epoch()).count()-
+                    double(input.samples.size())/input.rate),
+         clear(input.sos_clear),gpu(s.ft_gpu.load()),pcm(capacity),
+         live(false,[this](Config config,std::string_view text,std::int64_t start,bool grid) {
+             publish(config,text,start,grid);
+         },true,gpu) {}
+
+    void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false) {
+        const auto mode=config.mode;
+        // Preserve native raw/history separation. Allow for the two dial
+        // references only when comparing raw and corrected decodes.
+        const int symbol=mode==Mode::ft8?1280:384;
+        const auto duration=symbol*(mode==Mode::ft8?79:105);
+        if(start+duration<=0||clear!=state.sos_clear.load())return;
+        if(config.historical_search&&state.ft_request.load()!=request)return;
+        if(std::any_of(hits.begin(),hits.end(),[&](const Hit& hit) {
+            const auto delta=std::abs(hit.hz-config.carrier_hz);
+            return hit.mode==mode&&std::abs(hit.start-start)<sample_rate&&
+                   (hit.corrected!=shifted?delta<=30:delta<.8*sample_rate/symbol)&&hit.text==text;
+        }))return;
+        hits.push_back({mode,config.carrier_hz,start,std::string(text),shifted});
+        if(hits.size()>2048)hits.pop_front();
+        if(config.historical_search)++extra;else ++ordinary;
+        state.detection(segment,config,text,false,{},static_cast<std::uint64_t>(start+duration),
+                        {},request,clear,grid,shifted);
+    }
+    void status() const {
+        std::string route="CPU";
+        if(gpu) {
+            route=live.statistics().gpu_status;
+            if(route.empty())route="GPU requested";
+            if(corrected) {
+                const auto shifted=corrected->statistics().gpu_status;
+                if(!shifted.empty()&&shifted!=route)route+=" · corrected "+shifted;
+            }
+            if(replay) {
+                // A history-only toggle can finish many GPU windows before
+                // another live packet arrives. Surface its route and any
+                // distinct fallback rather than claiming both ran on GPU.
+                const auto deep=replay->statistics().gpu_status;
+                if(!deep.empty()&&deep!=route)route="history "+deep+" · live "+route;
+            }
+        }
+        auto message="FT4 + FT8 · "+route+" · "+std::to_string(ordinary)+" live";
+        if(corrected)message+=" · Doppler";
+        if(correction_failed)message+=" · correction failed";
+        if(request&1) {
+            message+=" · "+std::to_string(extra)+" deep";
+            if(cursor<end)message+=" · "+std::to_string((end-cursor+sample_rate-1)/sample_rate)+" s pending";
+            if(skipped)message+=" · history overrun";
+        }
+        std::lock_guard lock(state.output_mutex);
+        if(state.valid(segment)&&state.output.segment==segment)state.output.ft_status=std::move(message);
+    }
+    bool changed() const {
+        return state.ft_request.load()!=request||state.ft_gpu.load()!=gpu||state.sos_clear.load()!=clear;
+    }
+    void settings() {
+        const auto revision=state.sos_clear.load();
+        if(clear!=revision) {
+            clear=revision;first=cursor=end;replay.reset();hits.clear();ordinary=extra=0;skipped=false;
+        }
+        const auto desired=state.ft_request.load();
+        if(request!=desired) {
+            request=desired;replay.reset();cursor=first;skipped=false;
+        }
+        const auto accelerate=state.ft_gpu.load();
+        if(gpu!=accelerate) {
+            gpu=accelerate;live.gpu_enabled(gpu);
+            if(corrected)corrected->gpu_enabled(gpu);
+            if(replay)replay->gpu_enabled(gpu);
+        }
+    }
+    void correct(std::span<const float> samples,const Input& source) {
+        if(correction!=source.correction) {
+            corrected.reset();correction=source.correction;correction_failed=false;
+        }
+        if(!correction||!state.valid(segment))return;
+        // Anchor once to the captured start of this segment. Neither the
+        // worker's latency nor jitter in later callbacks steers the mixer.
+        std::array<float,dsp_block> buffer{};
+        const auto output=std::span(buffer).first(samples.size());
+        bool ready=false;
+        try {
+            ready=(*correction)(samples,origin_utc+double(end)/sample_rate,output);
+            correction_failed=ready&&!std::all_of(output.begin(),output.end(),[](float x){return std::isfinite(x);});
+        }catch(...) {correction_failed=true;}
+        if(!ready||correction_failed||!state.valid(segment)) {
+            corrected.reset();
+            return;
+        }
+        if(!corrected) {
+            corrected=std::make_unique<FtxBrowser>(false,[this,base=static_cast<std::int64_t>(end)](
+                    Config config,std::string_view text,std::int64_t start,bool grid) {
+                publish(config,text,base+start,grid,true);
+            },true,gpu);
+        }
+        corrected->push(output);
+    }
+    void push(std::span<const float> samples,const Input& source) {
+        const bool update=changed()||end==0;
+        if(update)settings();
+        const auto before=end;
+        live.push(samples);
+        correct(samples,source);
+        const auto pos=end%capacity;
+        const auto n=std::min<std::size_t>(samples.size(),capacity-pos);
+        std::copy_n(samples.begin(),n,pcm.begin()+pos);
+        std::copy(samples.begin()+n,samples.end(),pcm.begin());
+        end+=samples.size();
+        if(source.sos_clear!=clear) {
+            // Pre-clear input still advances the live sample clock.
+            first=cursor=end;replay.reset();
+        }
+        if(end-first>capacity)first=end-capacity;
+        if(update||before/sample_rate!=end/sample_rate)status();
+    }
+    bool step() {
+        const bool update=changed();
+        if(update)settings();
+        if(!(request&1)||cursor==end) {
+            if(update)status();
+            return false;
+        }
+        if(cursor<first) {
+            // If active replay fell behind, resume at a complete recent
+            // FT8 window. Restarting at the oldest sample would continually
+            // lose the window to overwrite while receiving live input.
+            if(replay) {skipped=true;cursor=end-16*sample_rate;}
+            else cursor=first;
+            replay.reset();
+        }
+        if(!replay) {
+            replay=std::make_unique<FtxBrowser>(true,[this,base=static_cast<std::int64_t>(cursor)](
+                    Config config,std::string_view text,std::int64_t start,bool grid) {
+                config.historical_search=true;
+                publish(config,text,base+start,grid);
+            },false,gpu);
+        }
+        const auto pos=cursor%capacity;
+        const auto n=std::min<std::uint64_t>({end-cursor,capacity-pos,384});
+        const auto before=cursor;
+        replay->push(std::span<const float>(pcm).subspan(pos,n));
+        cursor+=n;
+        if(update||before/sample_rate!=cursor/sample_rate||cursor==end)status();
+        return cursor<end;
     }
 };
 
@@ -356,6 +542,7 @@ struct Monitor::Impl {
                 struct Finished {std::shared_ptr<State> s;~Finished(){s->running.store(false,std::memory_order_release);}} finished{s};
                 std::unique_ptr<SignalBrowser> browser;
                 std::unique_ptr<FtxBrowser> ftx;
+                std::unique_ptr<SatelliteFt> satellite_ft;
                 std::unique_ptr<RadioSignals> radio;
                 std::unique_ptr<SosHistory> sos;
                 std::unique_ptr<audio::Resampler> resampler;
@@ -363,44 +550,47 @@ struct Monitor::Impl {
                 std::uint64_t local_segment=0;
                 std::uint32_t local_rate=0;
                 try {
-                    std::array<float,1024> converted{};
+                    std::array<float,dsp_block> converted{};
                     while(!stop.stop_requested()) {
                         execution::checkpoint();
                         Input next;
                         if(!s->pop(next)) {
                             if(!s->valid(local_segment)) {
                                 local_segment=s->minimum_valid_segment.load(std::memory_order_acquire);
-                                browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=0;
+                                browser.reset();ftx.reset();satellite_ft.reset();radio.reset();sos.reset();resampler.reset();local_rate=0;
                             }
                             if(sos&&sos->step())continue;
+                            if(satellite_ft&&satellite_ft->step())continue;
                             std::unique_lock lock(s->wait_mutex);
                             // Producer notification needs no mutex. The short
                             // timed wait also closes its check/wait wake race.
                             s->changed.wait_for(lock,stop,std::chrono::milliseconds(10),[&] {
                                 return !s->enabled.load()||s->closing.load()||
                                     s->head.load(std::memory_order_acquire)!=s->tail.load(std::memory_order_acquire)||
-                                    !s->valid(local_segment)||(sos&&sos->changed());
+                                    !s->valid(local_segment)||(sos&&sos->changed())||(satellite_ft&&satellite_ft->changed());
                             });
                             if(!s->enabled.load()||s->closing.load())break;
                             continue;
                         }
                         const auto level=s->squelch.load(std::memory_order_acquire);
-                        const auto historical=s->historical.load(std::memory_order_acquire);
+                        const bool historical=s->ft_request.load(std::memory_order_acquire)&1;
                         const auto scope=s->scope.load(std::memory_order_acquire);
                         if(!s->valid(next.segment))continue;
                         if(next.samples.empty()) {
                             if(!next.rate&&sos) {
                                 if(browser)browser->flush();
                                 while(!stop.stop_requested()&&s->valid(local_segment)&&sos->step())execution::checkpoint();
+                                while(satellite_ft&&!stop.stop_requested()&&s->valid(local_segment)&&
+                                      !s->queued_samples.load()&&satellite_ft->step())execution::checkpoint();
                             }
-                            browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            browser.reset();ftx.reset();satellite_ft.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                             std::lock_guard lock(s->output_mutex);
                             s->sync_output(local_segment);s->output.active=false;
                             s->output.status=reason_text(next.rate?Reason::stream_start:Reason::stream_end);
                             continue;
                         }
                         if(next.segment!=local_segment||next.rate!=local_rate) {
-                            browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            browser.reset();ftx.reset();satellite_ft.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                         }
                         if(std::any_of(next.samples.begin(),next.samples.end(),[](float sample){return !std::isfinite(sample);})) {
                             s->invalidate(Reason::input_loss);continue;
@@ -413,12 +603,15 @@ struct Monitor::Impl {
                         }
                         if(!browser&&scope!=Scope::sos_only) {
                             const auto epoch=local_segment;
-                            const auto decoded=[s,epoch](Config config,std::string_view text) {s->detection(epoch,config,text);};
+                            const auto decoded=[s,epoch](Config config,std::string_view text,std::int64_t,bool grid) {
+                                s->detection(epoch,config,text,false,{},0,{},0,0,grid);
+                            };
                             const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
                                 s->detection(epoch,config,text,false,{},sample_end);
                             };
                             browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
-                            ftx=std::make_unique<FtxBrowser>(historical,decoded);
+                            if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next);
+                            else ftx=std::make_unique<FtxBrowser>(historical,decoded);
                             radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label,std::optional<TimeFix> time){
                                 Config location;location.carrier_hz=hz;
                                 s->detection(epoch,location,label,true,std::move(time));
@@ -432,7 +625,8 @@ struct Monitor::Impl {
                                 if(browser) {
                                     browser->push(part);
                                     if(stop.stop_requested()||!s->valid(local_segment))break;
-                                    ftx->push(part);
+                                    if(satellite_ft)satellite_ft->push(part,next);
+                                    else ftx->push(part);
                                     radio->push(part);
                                 }
                                 sos->push(part,next.sos_clear);
@@ -483,10 +677,11 @@ audio::CaptureMonitor Monitor::observer() const {
         send(pcm,rate,std::chrono::steady_clock::now());
     };
 }
-Monitor::TimedObserver Monitor::timed_observer() const {
+Monitor::TimedObserver Monitor::timed_observer(FtCorrection correction) const {
     std::weak_ptr<State> weak=impl_->state;
-    return [weak](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end) {
-        if(auto state=weak.lock())state->observe(pcm,rate,end);
+    auto shared=correction?std::make_shared<FtCorrection>(std::move(correction)):nullptr;
+    return [weak,shared](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end) {
+        if(auto state=weak.lock())state->observe(pcm,rate,end,shared);
     };
 }
 void Monitor::sos_search(bool enabled) {
@@ -524,13 +719,17 @@ void Monitor::retune(TimePreset preset) {
     s.invalidate(Reason::waiting);
     s.changed.notify_all();
 }
-void Monitor::configure(bool enabled,unsigned squelch,bool historical_search,Scope scope) {
+void Monitor::configure(bool enabled,unsigned squelch,bool historical_search,Scope scope,bool ft_gpu) {
     if(squelch>2)throw std::invalid_argument("Unknown Legacy monitor squelch");
     auto& p=*impl_;auto& s=*p.state;
     if(s.closing.load())return;
-    if(s.enabled.load()!=enabled||s.squelch.load()!=squelch||s.historical.load()!=historical_search||s.scope.load()!=scope) {
+    const bool history_changed=bool(s.ft_request.load()&1)!=historical_search;
+    if(history_changed)++s.ft_request;
+    s.ft_gpu.store(ft_gpu);
+    if(s.enabled.load()!=enabled||s.squelch.load()!=squelch||s.scope.load()!=scope||
+       (scope!=Scope::satellite&&history_changed)) {
         s.scope.store(scope,std::memory_order_relaxed);
-        s.squelch.store(squelch,std::memory_order_relaxed);s.historical.store(historical_search,std::memory_order_relaxed);
+        s.squelch.store(squelch,std::memory_order_relaxed);
         s.enabled.store(enabled,std::memory_order_release);s.faulted.store(false,std::memory_order_release);
         s.loss.store(false,std::memory_order_release);s.configuration.fetch_add(1,std::memory_order_release);
         s.invalidate(enabled?Reason::waiting:Reason::disabled);
@@ -555,9 +754,16 @@ MonitorSnapshot Monitor::poll() {
             result.active=false;result.recent_samples.clear();result.sample_end=0;
             result.sample_origin.reset();
             result.status="Legacy monitor received before input changed";
-        }else {result.detections=std::move(s.output.detections);s.output.detections.clear();}
+        }else {
+            result.ft_status=s.output.ft_status;
+            result.detections=std::move(s.output.detections);s.output.detections.clear();
+        }
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();
         s.retained_events-=result.detections.size();
+        // Ordinary text survives a retune, but a revoked virtual dial must
+        // never supply a corrected frequency for the new track.
+        if(!s.valid(result.segment))
+            std::erase_if(result.detections,[](const Detection& event){return event.ft_corrected;});
         result.capture_segment=s.segment.load(std::memory_order_acquire);
         if(result.segment!=result.capture_segment)
             for(auto& detection:result.detections)detection.time.reset();

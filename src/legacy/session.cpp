@@ -10,14 +10,21 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 namespace datapump::legacy {
 namespace {
 audio::Options options_for(const Settings& s) {
     audio::Options options;options.transmit_gain=s.transmit_gain;options.exclusive=s.exclusive;
+    options.minimum_hardware_rate=s.minimum_hardware_rate;
     return options;
 }
 void check(const Settings& s) {
     validate(s.config);audio::validate_options(options_for(s));
+    if((s.playback_ready||s.playback_heartbeat||s.playback_finish)&&
+       !(s.playback_ready&&s.playback_heartbeat&&s.playback_finish))
+        throw std::invalid_argument("Incomplete Legacy playback interlock");
+    if(s.ft_slot&&(!s.playback_ready||FtSlot::audio_start(s.config.mode,s.ft_slot->utc)!=s.ft_slot->utc))
+        throw std::invalid_argument("Invalid direct-radio FT slot");
     if((s.signing.ring||!s.signing.signer.empty()||!s.signing.public_keys.empty())&&
        (!s.signing.ring||s.signing.signer.empty()||!carries_signed_text(s.config.mode)))
         throw std::invalid_argument("Choose a local Legacy signing key and a PSK or Olivia mode");
@@ -30,6 +37,18 @@ void check_text(const std::string& text) {
     if(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos)
         throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
 }
+// The output worker owns one interlock for each physical send. Its normal
+// release can report a failure. During unwinding preserve the first error.
+struct PlaybackGate {
+    const Settings& settings;
+    bool ready=false,finished=false;
+    explicit PlaybackGate(const Settings& s):settings(s) {}
+    PlaybackGate(const PlaybackGate&)=delete;
+    void finish() {
+        if(!std::exchange(finished,true)&&settings.playback_finish)settings.playback_finish();
+    }
+    ~PlaybackGate() {try{finish();}catch(...){}}
+};
 }
 struct Session::Impl {
     mutable execution::Mutex mutex;
@@ -177,6 +196,7 @@ struct Session::Impl {
                     std::string error;
                     try {send(tx_stop,job.output,job.text,true);}
                     catch(const std::exception& e) {error=e.what();}
+                    catch(...) {error="Unexpected Legacy playback failure";}
                     update([&](auto& out) {
                         out.transmitting=false;
                         if(!tx_stop.stop_requested()) {
@@ -193,7 +213,12 @@ struct Session::Impl {
     void send(std::stop_token stop,const Settings& s,const std::string& text,bool loopback=false) {
         const bool signing=bool(s.signing.ring),announce=!s.signing.public_keys.empty();
         const auto count=announce?s.signing.public_keys.size():1;
-        for(std::size_t part=0;part<count&&!stop.stop_requested();++part) {
+        for(std::size_t part=0;part<count;++part) {
+            if(part&&stop.stop_requested())return;
+            PlaybackGate gate(s);
+            // An accepted send owns its cleanup even if removed from the
+            // queue before the worker first gets to run.
+            if(stop.stop_requested())return;
             std::string body=text;
             if(signing) {
                 update([&](auto& out){out.status="Signing "+std::to_string(part+1)+" of "+std::to_string(count);});
@@ -224,33 +249,74 @@ struct Session::Impl {
                     update([&](auto& out){out.status=action+" · "+std::to_string(percent)+"% encoded";});
                 }
             });
+            using namespace std::chrono;
+            std::optional<system_clock::time_point> slot_start;
+            // At 19200 baud the IC-7100 took 0.64 s for full split
+            // readback and 0.67 s to verify the final pre-PTT state.
+            // Allow a pending dial step, audio open and PTT confirmation.
+            const auto lead=s.playback_ready?FtSlot::radio_lead:milliseconds(0);
+            const auto check_clock=[&] {
+                if(s.ft_slot&&!s.ft_slot->clock_valid(system_clock::now(),steady_clock::now()))
+                    throw std::runtime_error("Legacy clock moved before FT playback");
+            };
             if(is_ft(s.config.mode)) {
-                // Slot timing is public UTC. Stay cancellable while waiting,
-                // and never prepend chat framing to a standard FT message.
-                using namespace std::chrono;
-                const auto slot=s.config.mode==Mode::ft8?milliseconds(15000):milliseconds(7500);
-                const auto now=system_clock::now();
-                const auto start=floor<milliseconds>(now).time_since_epoch();
-                // FT4's leading ramp occupies a full 48 ms before the
-                // first sync symbol at slot + 0.5 s.
-                const auto offset=s.config.mode==Mode::ft4?milliseconds(452):milliseconds(500);
-                const auto due=system_clock::time_point{(start/slot)*slot+offset};
-                const auto target=due<now?due+slot:due;
+                // Never roll a delayed direct-radio handoff into a later slot.
+                slot_start=s.ft_slot?s.ft_slot->utc:FtSlot::audio_start(s.config.mode,system_clock::now()+lead);
                 update([](auto& out){out.status="Waiting for UTC transmit slot…";});
-                while(!stop.stop_requested()&&system_clock::now()<target)
+                while(!stop.stop_requested()&&system_clock::now()<*slot_start-lead) {
+                    check_clock();
                     execution::sleep_for(milliseconds(2));
+                }
+                check_clock();
+                if(s.ft_slot&&system_clock::now()>*slot_start-lead+FtSlot::tolerance)
+                    throw std::runtime_error("Legacy audio handoff missed the FT slot");
             }
             if(stop.stop_requested())return;
             update([&](auto& out){out.status=signing?action+" · 0% encoded":action;});
+            const auto opened=[&](const audio::StreamFormat& format) {
+                check_format(s,format);
+                if(!s.playback_ready)return;
+                if(gate.ready)throw std::runtime_error("Legacy playback device reopened during transmission");
+                check_clock();
+                if(slot_start&&system_clock::now()>=*slot_start)
+                    throw std::runtime_error("Legacy audio missed the FT slot before keying");
+                const auto deadline=steady_clock::now()+lead;
+                if(stop.stop_requested()||!s.playback_ready(stop)||stop.stop_requested())
+                    throw std::runtime_error("Legacy transmitter did not confirm readiness");
+                if(slot_start) {
+                    // Bound the keyed wait even if UTC steps backward. Refuse
+                    // to start late if keying itself overran the opening.
+                    if(system_clock::now()>=*slot_start)
+                        throw std::runtime_error("Legacy transmitter missed the FT slot while keying");
+                    while(!stop.stop_requested()&&system_clock::now()<*slot_start) {
+                        check_clock();
+                        if(steady_clock::now()>=deadline)
+                            throw std::runtime_error("Legacy clock moved during FT keying");
+                        execution::sleep_for(milliseconds(2));
+                    }
+                    check_clock();
+                    if(system_clock::now()>*slot_start+FtSlot::tolerance)
+                        throw std::runtime_error("Legacy FT slot lost before playback");
+                }
+                gate.ready=true;
+            };
+            std::uint64_t rendered=0;
             audio::playback(sample_rate,s.device,[&](std::span<float> out) {
                 if(stop.stop_requested())return std::size_t{};
+                if(s.playback_ready&&!gate.ready)throw std::runtime_error("Legacy output is not ready");
                 const auto n=transmitter.read(out);
                 if(n) {
                     if(!loopback)samples(out.first(n));
                     update([&](auto& state){state.generated_samples+=n;});
+                    if(s.playback_heartbeat&&(stop.stop_requested()||!s.playback_heartbeat()))
+                        throw std::runtime_error("Legacy transmitter lost readiness during playback");
+                    rendered+=n;
                 }
                 return n;
-            },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),options_for(s));
+            },stop,opened,audio::output_channels(s.mono,s.channel_mode),options_for(s));
+            gate.finish();
+            if(s.playback_ready&&!stop.stop_requested()&&(!gate.ready||rendered!=total))
+                throw std::runtime_error("Legacy radio playback ended before the complete waveform");
             if(!stop.stop_requested()&&signing)
                 append(announce?"Signed public key sent\n":text+'\n',true,s.signing.signer);
             else if(!stop.stop_requested()&&!lines)append("\n",true);
@@ -275,6 +341,7 @@ struct Session::Impl {
         worker=execution::Task([this,s,tx,text=std::move(text)](std::stop_token stop) {
             try {if(tx)send(stop,s,text);else receive(stop,s);}
             catch(const std::exception& e) {if(!stop.stop_requested())update([&](auto& out){out.error=e.what();});}
+            catch(...) {if(!stop.stop_requested())update([](auto& out){out.error="Unexpected Legacy audio failure";});}
             update([&](auto& out) {
                 pending.reset();
                 out.active=out.listening=out.transmitting=false;

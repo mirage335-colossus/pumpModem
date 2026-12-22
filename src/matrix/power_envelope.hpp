@@ -11,9 +11,8 @@ inline double smooth_power_mix(double from, double to, double x) {
     return std::lerp(from, to, x*x*(3.-2.*x));
 }
 
-// A shallow variation across the scheduled tones of one DATA word.
-// Reuse the first transmitted phase quadrant. No extra keystream draw,
-// payload-dependent choice, or agreement with a receiver is required.
+// Reverse the variation across each DATA word with the scheduled phase.
+// No additional keystream draw, payload-dependent choice or RX state.
 class PowerEnvelope {
     double fraction_, direction_;
 public:
@@ -22,12 +21,13 @@ public:
 
     double gain(double offset, double word_samples) const {
         if (fraction_ == 1.) return 1.;
-        // This odd perturbation sums to zero over the word's power
-        // samples. Its value and slope vanish at each end. Power remains
-        // within 7.16% of the mean even when adjacent phases disagree.
+        // The odd perturbation cancels in the discrete word mean. Value
+        // and slope vanish at both boundaries, even on a reversal.
+        // v²(2u-1) reaches ±1/(25√5) at 2u-1 = ±1/√5.
         const double u = std::clamp(offset / word_samples, 0., 1.);
         const double v = u * (1. - u);
-        return std::sqrt(fraction_ * (1. + direction_ * 4. * v * v * (2. * u - 1.)));
+        const double scale = courtesy_ripple * 25. * std::sqrt(5.);
+        return std::sqrt(fraction_ * (1. + direction_ * scale * v * v * (2. * u - 1.)));
     }
 };
 

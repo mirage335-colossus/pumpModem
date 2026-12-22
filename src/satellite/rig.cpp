@@ -264,6 +264,16 @@ int power_band(const Bytes& frequency) {
     }
     return ic7100_power_group(hz);
 }
+bool valid_tone(unsigned tenths) {
+    // The 50 CTCSS frequencies in the IC-7100 full manual, section 4.
+    static constexpr unsigned tones[]{
+        670,693,719,744,770,797,825,854,885,915,948,974,1000,1035,1072,1109,1148,
+        1188,1230,1273,1318,1365,1413,1462,1514,1567,1598,1622,1655,1679,1713,
+        1738,1773,1799,1835,1862,1899,1928,1966,1995,2035,2065,2107,2181,2257,
+        2291,2336,2418,2503,2541
+    };
+    return std::ranges::binary_search(tones, tenths);
+}
 }
 
 struct Rig::Impl {
@@ -276,13 +286,16 @@ struct Rig::Impl {
         bool operator==(const State&) const = default;
     };
     State original, applied;
+    RigProfile profile = RigProfile::data;
+    unsigned tone_tenths_hz = 0;
     struct Power { Bytes frequency, original, applied; };
     std::optional<Power> power;
     // 1A 03 belongs to the selected mode/filter. The 1A 05 connector
     // settings persist independently of VFO changes. Borrow them only
-    // while the verified USB-D profile is selected.
+    // while the corresponding profile is selected.
     struct Setting { Bytes query, original, applied; };
-    std::vector<Setting> audio;
+    using Settings = std::vector<Setting>;
+    Settings audio, rx_tones, tx_tones;
 
     bool opened = false, configured = false, uncertain = false, cat_keyed = false, manual_session = false, key_failed = false;
     bool snapshot_lost=false;
@@ -428,58 +441,123 @@ struct Rig::Impl {
         command.insert(command.end(), target.begin(), target.end());
         Bytes value;
         if (!set(std::move(command), end, error) || !get(setting.query, value, end, error)) return false;
-        if (value != target) { error = "IC-7100 USB audio or filter readback mismatch"; return false; }
+        if (value != target) { error = "IC-7100 audio, tone or filter readback mismatch"; return false; }
         return true;
     }
-    bool audio_unchanged(Deadline end, std::string& error) {
-        for (const auto& setting : audio) {
+    bool settings_unchanged(const Settings& settings, Deadline end, std::string& error) {
+        for (const auto& setting : settings) {
             Bytes value;
             if (!get(setting.query, value, end, error)) return false;
             if (value != setting.applied) {
-                error = "IC-7100 USB audio or IF filter changed outside Satellite"; return false;
+                error = "IC-7100 audio, tone or IF filter changed outside Satellite"; return false;
             }
         }
         return true;
+    }
+    bool audio_unchanged(Deadline end, std::string& error) {
+        return settings_unchanged(audio, end, error) && settings_unchanged(rx_tones, end, error);
     }
     bool verify_tx_frequency(Deadline end, std::string& error) {
         // Firmware 1.10 also exposes the actual TX frequency independently
         // of the two relative VFO registers (important on repeater memories).
         Bytes dial;
         if (!get({0x1c,3},dial,end,error)) return false;
-        if (dial != applied.frequency[1]) {
-            error = "IC-7100 TX frequency disagrees with the split uplink";
+        const bool split = applied.split == Bytes{1};
+        if (dial != applied.frequency[split ? 1 : 0]) {
+            error = split ? "IC-7100 TX frequency disagrees with the split uplink" :
+                "IC-7100 TX frequency disagrees with the simplex dial";
             return false;
         }
         return true;
     }
-    bool restore_audio(Deadline end, std::string& error) {
-        for (const auto& setting : audio) {
+    bool restore_settings(Settings& settings, Deadline end, std::string& error) {
+        // Undo a tone enable before restoring a previously selected, mutually
+        // exclusive tone function on this VFO.
+        for (auto it = settings.rbegin(); it != settings.rend(); ++it) {
+            const auto& setting = *it;
             if (setting.original != setting.applied &&
                 !write_setting(setting, setting.original, end, error)) return false;
         }
-        audio.clear();
+        settings.clear();
         return true;
     }
-    bool configure_audio(bool split, Deadline end, std::string& error) {
-        // IC-7100 advanced manual 20-5 / 20-7. Never alter the ordinary
-        // voice modulation source (0090) or a calibrated USB drive level.
-        std::vector<Setting> next{
-            {{0x1a,0x03}, {}, {}},                 // USB-D FIL1 IF width
+    bool restore_audio(Deadline end, std::string& error) {
+        return restore_settings(rx_tones, end, error) && restore_settings(audio, end, error);
+    }
+    bool configure_tones(Settings& settings, unsigned tenths, bool squelch, Deadline end, std::string& error) {
+        // IC-7100 command tables 16 42/43/4B and 1B 00/01. These settings
+        // address the selected VFO. Clear other tone functions first.
+        Settings next;
+        const int enable = !tenths ? -1 : squelch ? 0x43 : 0x42;
+        for (const std::uint8_t id : {0x42, 0x43, 0x4b}) {
+            Bytes value;
+            if (!get({0x16,id}, value, end, error)) return false;
+            if (value != Bytes{0} && value != Bytes{1}) {
+                error = "Invalid IC-7100 FM tone function"; return false;
+            }
+            next.push_back({{0x16,id}, value, {std::uint8_t(id == enable)}});
+        }
+        if (tenths) {
+            const Bytes query{0x1b, std::uint8_t(squelch ? 1 : 0)};
+            Bytes value;
+            if (!get(query, value, end, error)) return false;
+            // The leading 00 is optional. Retain the radio's representation.
+            unsigned original = 0;
+            for (const auto b : value) {
+                if ((b >> 4) > 9 || (b & 15) > 9) { error = "Invalid IC-7100 tone BCD"; return false; }
+                original = 100 * original + 10 * (b >> 4) + (b & 15);
+            }
+            if ((value.size() != 2 && !(value.size() == 3 && value.front() == 0)) || !valid_tone(original)) {
+                error = "Invalid IC-7100 tone frequency"; return false;
+            }
+            Bytes target = value;
+            for (auto i = target.rbegin(); i != target.rend(); ++i) {
+                *i = std::uint8_t((tenths / 10 % 10) * 16 + tenths % 10);
+                tenths /= 100;
+            }
+            next.push_back({query, value, target});
+            const auto enabled = std::ranges::find_if(next, [enable](const Setting& s) {
+                return s.query[0] == 0x16 && s.query[1] == enable;
+            });
+            std::rotate(enabled, enabled+1, next.end());
+        }
+        if (!receiving(end, error)) return false;
+        for (const auto& setting : next)
+            if (setting.original != setting.applied &&
+                !write_setting(setting, setting.applied, end, error)) return false;
+        if (!settings_unchanged(next, end, error)) return false;
+        settings = std::move(next);
+        return true;
+    }
+    bool configure_audio(bool split, RigProfile requested, Deadline end, std::string& error) {
+        // IC-7100 advanced manual 20-5 / 20-7. USB-D and speech use
+        // distinct modulation inputs. Preserve the calibrated USB drive.
+        const bool data = requested == RigProfile::data || console_data(requested);
+        const bool playback = split || console_data(requested);
+        const bool ssb = data || requested == RigProfile::ssb_voice;
+        Settings next;
+        if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
+        if (requested != RigProfile::quiet) next.insert(next.end(), {
             {{0x1a,0x05,0,0x83}, {}, {0}},         // USB audio regardless of squelch
             {{0x1a,0x05,0,0x84}, {}, {0}},         // demodulated AF, not 12 kHz IF
             {{0x1a,0x05,0,0x85}, {}, {}},          // ACC/USB AF output level
             {{0x21,0x01}, {}, {0}},                // disable RIT, preserve its stored offset
+        });
+        if (data) next.insert(next.end(), {
             // USB-D can inherit speech processing. Prevent suppression
             // of narrow or intermittent signals before USB capture.
             {{0x16,0x22}, {}, {0}},                // noise blanker
             {{0x16,0x40}, {}, {0}},                // noise reduction
             {{0x16,0x41}, {}, {0}},                // automatic notch
             {{0x16,0x48}, {}, {0}}                 // manual notch
-        };
-        if (split) {
+        });
+        if (playback || !data)
             next.push_back({{0x16,0x46}, {}, {0}}); // VOX off before opening transmit audio
-            next.push_back({{0x1a,0x05,0,0x91}, {}, {3}}); // DATA MOD = USB
-            next.push_back({{0x1a,0x05,0,0x89}, {}, {}});  // USB MOD level
+        if (playback) {
+            if (data) {
+                next.push_back({{0x1a,0x05,0,0x91}, {}, {3}}); // DATA MOD = USB
+                next.push_back({{0x1a,0x05,0,0x89}, {}, {}});  // USB MOD level
+            } else next.push_back({{0x1a,0x05,0,0x90}, {}, {0}}); // DATA OFF MOD = MIC
         }
         for (auto& setting : next) {
             auto& value = setting.original;
@@ -495,12 +573,10 @@ struct Rig::Impl {
                     (value[1] & 15) > 9 || (value[0] == 2 && value[1] > 0x55)) {
                     error = "Invalid IC-7100 USB audio level"; return false;
                 }
-                if (id == 0x89 && value == Bytes{0,0}) {
-                    error = "IC-7100 USB MOD level is muted. Calibrate drive before transmitting.";
-                    return false;
-                }
-                setting.applied = value == Bytes{0,0} ? Bytes{1,0x28} : value;
-            } else if (value.size() != 1 || value[0] > (id == 0x91 ? 3 : 1)) {
+                // USB MOD zero is safe for RX. Preserve it. Both the arming
+                // check and the last keying check require nonzero drive.
+                setting.applied = id == 0x85 && value == Bytes{0,0} ? Bytes{1,0x28} : value;
+            } else if (value.size() != 1 || value[0] > (id == 0x90 || id == 0x91 ? 3 : 1)) {
                 error = "Invalid IC-7100 USB or receive filter setting"; return false;
             }
         }
@@ -520,29 +596,44 @@ struct Rig::Impl {
         }
         return true;
     }
-    // The RF power memory belongs to the selected band. Exchange the two
-    // VFO contents while in RX to access the split transmitter's band, then
-    // exchange back and verify the complete saved dial/mode state.
-    bool other_power(Bytes& value, const Bytes* target, Deadline end, std::string& error) {
+    // Power and FM tones are accessed on the selected band / VFO. Verify
+    // both VFOs on each exchange and never exchange while keyed.
+    bool exchange_vfos(bool to_tx, Deadline end, std::string& error) {
         if (!receiving(end, error)) return false;
         uncertain = true;
         if (!set({0x07, 0xb0}, end, error)) return false;
         State swapped;
         auto expected = applied;
-        std::swap(expected.frequency[0], expected.frequency[1]);
-        std::swap(expected.mode[0], expected.mode[1]);
+        if (to_tx) {
+            std::swap(expected.frequency[0], expected.frequency[1]);
+            std::swap(expected.mode[0], expected.mode[1]);
+        }
         if (!read_state(swapped, end, error) || swapped != expected) {
-            if (error.empty()) error = "CI-V power VFO exchange mismatch";
+            if (error.empty()) error = "CI-V VFO exchange mismatch";
             return false;
         }
+        return true;
+    }
+    enum class ToneAction { configure, verify, restore };
+    bool other_tones(ToneAction action, unsigned tone, Deadline end, std::string& error) {
+        if (action != ToneAction::configure && tx_tones.empty()) return true;
+        if (!exchange_vfos(true, end, error)) return false;
+        bool ok;
+        if (action == ToneAction::configure)
+            ok = configure_tones(tx_tones, tone, false, end, error);
+        else {
+            ok = settings_unchanged(tx_tones, end, error);
+            if (ok && action == ToneAction::restore) ok = restore_settings(tx_tones, end, error);
+        }
+        if (!exchange_vfos(false, end, error)) return false;
+        uncertain = !ok;
+        return ok;
+    }
+    bool other_power(Bytes& value, const Bytes* target, Deadline end, std::string& error) {
+        if (!exchange_vfos(true, end, error)) return false;
         const auto finish = [&](bool success, bool known_power) {
             const auto previous_error = error;
-            if (!receiving(end, error) || !set({0x07, 0xb0}, end, error)) return false;
-            State returned;
-            if (!read_state(returned, end, error) || returned != applied) {
-                if (error.empty()) error = "CI-V power VFO return mismatch";
-                return false;
-            }
+            if (!exchange_vfos(false, end, error)) return false;
             uncertain = !known_power;
             if (!success) error = previous_error;
             return success;
@@ -578,7 +669,8 @@ struct Rig::Impl {
     }
     bool restore(Deadline end, std::string& error) {
         if (!unchanged(end, error) || !receiving(end, error)) return false;
-        if (!audio_unchanged(end, error) || !restore_power(end, error) || !restore_audio(end, error)) return false;
+        if (!audio_unchanged(end, error) || !other_tones(ToneAction::restore, 0, end, error) ||
+            !restore_power(end, error) || !restore_audio(end, error)) return false;
         if (original == applied) return true;
         if (applied.split[0]==1 && !set({0x0f, 0}, end, error)) return false;
         for (std::uint8_t vfo : {0, 1}) {
@@ -639,9 +731,12 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
-    if(!r.opened||!r.configured||r.uncertain||r.cat_keyed||r.key_failed||
-       r.applied.split!=Bytes{1}||!r.power)
-        return "No verified split transmission is ready for CI-V PTT";
+    const bool split=r.profile==RigProfile::data&&r.applied.split==Bytes{1}&&r.power;
+    const bool simplex=console_data(r.profile)&&!r.power&&
+        (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10});
+    if((!split&&!simplex)||!r.opened||!r.configured||r.uncertain||r.cat_keyed||r.key_failed)
+        return "No verified data transmission is ready for CI-V PTT";
+    if(!usb_mod_level().value_or(0))return "IC-7100 USB MOD level is muted";
     std::string error;
     const auto end=Clock::now()+std::chrono::seconds(2);
     Bytes vox;
@@ -649,7 +744,7 @@ std::string Rig::key_transmit(const std::function<bool()>& authorized) {
        !r.verify_tx_frequency(end,error)||!r.get({0x16,0x46},vox,end,error))return error;
     if(vox!=Bytes{0})return "Disable VOX before satellite playback";
     Bytes power;
-    if(!r.other_power(power,nullptr,end,error))return error;
+    if(split&&!r.other_power(power,nullptr,end,error))return error;
     if(authorized&&!authorized())return "Satellite transmission cancelled before PTT";
     // The write may key the transmitter even if its acknowledgement is lost.
     // Own cleanup before sending it and never repeat an uncertain TX request.
@@ -704,12 +799,14 @@ std::string Rig::release(bool restore) {
         if (r.uncertain || (r.configured && !r.opened))
             error = "Radio state unknown, verify dials and split";
         else if (r.configured)
-            r.restore(Clock::now() + std::chrono::seconds(2), error);
+            r.restore(Clock::now() + std::chrono::seconds(r.tx_tones.empty() ? 2 : 4), error);
     }
     r.disconnect();
     r.configured = r.uncertain = false;
     r.power.reset();
     r.audio.clear();
+    r.rx_tones.clear();
+    r.tx_tones.clear();
     r.manual_session=false;
     r.key_failed=false;
     r.snapshot_lost=false;
@@ -717,6 +814,25 @@ std::string Rig::release(bool restore) {
 }
 
 std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
+    const bool quiet = plan.profile == RigProfile::quiet;
+    const bool console = console_profile(plan.profile);
+    const bool simplex_data = console_data(plan.profile);
+    const bool fm = quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
+    const bool am = plan.profile == RigProfile::console_am;
+    const bool data = plan.profile == RigProfile::data || simplex_data;
+    if (!data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
+    if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
+        (simplex_data ? plan.receive_only || plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
+                        std::round(plan.rx_dial_hz) != std::round(plan.tx_dial_hz)
+                      : !plan.receive_only || plan.tx_dial_hz != 0)))
+        return "Invalid Console simplex plan";
+    if (quiet) {
+        plan.receive_only = true;
+        if (!plan.tone_tenths_hz) plan.tone_tenths_hz = 2541;
+    }
+    if (plan.tone_tenths_hz && (!fm || !valid_tone(plan.tone_tenths_hz)))
+        return "Invalid IC-7100 FM tone";
+    if (!data && transmitting) return "Return to RX before retuning voice or parking";
     if (!civ_dial_hz(plan.rx_dial_hz) ||
         (!plan.receive_only && !civ_dial_hz(plan.tx_dial_hz)))
         return "Invalid radio dial frequency";
@@ -741,7 +857,6 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         if (!r.transport->open(error)) { r.disconnect(); return error.empty() ? "Cannot open serial port" : error; }
         r.opened = true;
     }
-    const auto end = Clock::now() + std::chrono::seconds(2);
     auto fail = [&]() {
         if(r.cat_keyed||r.manual_session) {
             const auto cause=error;
@@ -762,34 +877,52 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
             r.configured=false;
             r.power.reset();
             r.audio.clear();
+            r.rx_tones.clear();
+            r.tx_tones.clear();
             error+=" · radio disconnected. Previous settings cannot be restored. Checking fresh state on reconnect";
         }
         return error;
     };
     const auto rx = frequency_bytes(std::llround(plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
-    const std::uint8_t split = plan.receive_only ? 0 : 1;
-    const std::uint8_t tx_mode = plan.tx_lsb ? 0 : 1;
+    const std::uint8_t split = plan.receive_only || console ? 0 : 1;
+    const Bytes rx_mode{std::uint8_t(fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
+                        std::uint8_t(data), 1};
+    const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data), 1};
     // A change of power group can recall a different radio mode.
     // Reassert and verify the mode on that transition. Doppler crossing
     // a decimal digit boundary in the same group needs only a dial update.
     const auto split_matches=[&](std::uint8_t value) {
         return value==split || (!split && value==0x10);
     };
-    const bool setup = !r.configured || !split_matches(r.applied.split[0]) ||
+    const bool setup = !r.configured || r.profile != plan.profile || r.tone_tenths_hz != plan.tone_tenths_hz ||
+        !split_matches(r.applied.split[0]) ||
         power_band(r.applied.frequency[0]) != power_band(rx) ||
-        (split && (r.applied.mode[1][0] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
+        (split && (r.applied.mode[1] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
+    // FM split setup can require over 100 transactions at 19200 baud,
+    // including changing and verifying the tone and power on the TX VFO.
+    // Leave the ordinary Doppler tracking deadline unchanged.
+    const bool fm_change = setup && ((fm && split) || !r.tx_tones.empty());
+    const auto end = Clock::now() + std::chrono::seconds(fm_change ? 4 : 2);
     const bool change_rx = setup || r.applied.frequency[0] != rx;
     const bool change_tx = split && (setup || r.applied.frequency[1] != tx);
     const bool power_transition = r.power.has_value() != (!plan.receive_only && plan.tx_power_watts.has_value()) ||
         (r.power && !tx.empty() && power_band(r.power->frequency) != power_band(tx));
     const bool change_power = r.power && wanted_power && r.power->applied != *wanted_power;
     const bool verify_power = r.power && !transmitting && (force_check || reopening);
-    if (transmitting && (!r.configured || setup || power_transition || change_power))
+    if (transmitting && (!r.configured || setup || power_transition || change_power || (console && change_rx)))
         return "Return to RX before changing satellite mode, band or power";
     const bool check_audio = setup || force_check || reopening || Clock::now() >= r.next_check;
     if (!r.configured) {
-        if (!r.read_state(r.original, end, error, reopening && !transmitting)) return fail();
+        // Take the VFO snapshot after leaving a channel. Command 07 has
+        // no memory-write payload and retains the selected A/B VFO.
+        if (!data || console) {
+            if (!r.receiving(end, error)) return fail();
+            r.uncertain = true;
+            if (!r.set({0x07}, end, error)) return fail();
+        }
+        if (!r.read_state(r.original, end, error, data && !console && reopening && !transmitting)) return fail();
+        r.uncertain = false;
         r.applied = r.original;
     } else if (change_rx || change_tx || power_transition || change_power ||
                verify_power || check_audio) {
@@ -799,6 +932,9 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     } else return {};
     // Fast Doppler retunes must not keep postponing USB and filter checks.
     if (check_audio) r.next_check = Clock::now() + std::chrono::seconds(5);
+    if (!r.tx_tones.empty() && (setup || force_check || reopening) &&
+        !r.other_tones(setup ? Impl::ToneAction::restore : Impl::ToneAction::verify, 0, end, error))
+        return fail();
     if (power_transition && r.power) {
         if (!r.restore_power(end, error)) return fail();
     } else if (verify_power || change_power) {
@@ -807,25 +943,26 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         if (change_power) r.power->applied = *wanted_power;
     }
     if (!change_rx && !change_tx && !power_transition && !change_power) {
-        if (split && !transmitting && (force_check || reopening) &&
+        if (!transmitting && ((split && (force_check || reopening)) || (simplex_data && force_check)) &&
             !r.verify_tx_frequency(end, error)) return fail();
         return {};
     }
-    if (!transmitting && (setup || r.power || plan.tx_power_watts) && !r.receiving(end, error)) return fail();
+    if (!transmitting && (!data || console || setup || r.power || plan.tx_power_watts) && !r.receiving(end, error))
+        return fail();
     r.uncertain = true;
     if (setup) {
         // Use relative addressing without switching the operator's A/B
         // selection. Set the mode after changing bands.
         if (!r.restore_audio(end, error) || !r.set({0x0f, 0}, end, error) ||
             (r.applied.split[0]>=0x11 && !r.set({0x0f, 0x10}, end, error)) ||
-            !r.set_vfo(0x25, 0, rx, end, error) || !r.set({0x26, 0, 1, 1, 1}, end, error)) return fail();
+            !r.set_vfo(0x25, 0, rx, end, error) || !r.set_vfo(0x26, 0, rx_mode, end, error)) return fail();
         if (split && (!r.set_vfo(0x25, 1, tx, end, error) ||
-                      !r.set({0x26, 1, tx_mode, 1, 1}, end, error) || !r.set({0x0f, 1}, end, error))) return fail();
+                      !r.set_vfo(0x26, 1, tx_mode, end, error) || !r.set({0x0f, 1}, end, error))) return fail();
         Impl::State actual;
         if (!r.read_state(actual, end, error)) return fail();
         if (!split_matches(actual.split[0]) || actual.frequency[0] != rx ||
-            actual.mode[0] != Bytes{1,1,1} ||
-            (split && (actual.frequency[1] != tx || actual.mode[1] != Bytes{tx_mode,1,1})) ||
+            actual.mode[0] != rx_mode ||
+            (split && (actual.frequency[1] != tx || actual.mode[1] != tx_mode)) ||
             (!split && (actual.frequency[1] != r.applied.frequency[1] || actual.mode[1] != r.applied.mode[1]))) {
             error = "CI-V setup readback mismatch"; return fail();
         }
@@ -834,7 +971,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         // writes. In that case we still own an exactly verified dial state
         // and can immediately undo the retune. Never guess after a write.
         r.uncertain = false;
-        if (!r.configure_audio(split, end, error)) {
+        if (!r.configure_audio(split, plan.profile, end, error)) {
             std::string rollback;
             if (!r.uncertain && r.restore(Clock::now()+std::chrono::seconds(2), rollback)) {
                 r.configured = false;
@@ -843,6 +980,15 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
                 error += " · check dials, split, USB audio and FIL1";
             }
             return fail();
+        }
+        if (fm) {
+            if (!r.configure_tones(r.rx_tones, quiet ? plan.tone_tenths_hz : 0, quiet, end, error))
+                return fail();
+            if (split && (!r.other_tones(Impl::ToneAction::configure, plan.tone_tenths_hz, end, error) ||
+                          !r.audio_unchanged(end, error))) {
+                r.uncertain = true;
+                return fail();
+            }
         }
     } else {
         for (std::uint8_t vfo : {0, 1}) {
@@ -861,11 +1007,13 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
         r.power = Impl::Power{tx, std::move(before), *wanted_power};
     }
     r.configured = true;
+    r.profile = plan.profile;
+    r.tone_tenths_hz = plan.tone_tenths_hz;
     r.uncertain = false;
-    if (split && !transmitting && (setup || force_check || reopening) &&
+    if (!transmitting && ((split && (setup || force_check || reopening)) || (simplex_data && force_check)) &&
         !r.verify_tx_frequency(end, error)) {
         std::string rollback;
-        if (r.restore(Clock::now()+std::chrono::seconds(2), rollback)) r.configured = false;
+        if (r.restore(Clock::now()+std::chrono::seconds(r.tx_tones.empty() ? 2 : 4), rollback)) r.configured = false;
         else { r.uncertain = true; error += " · verify radio settings"; }
         return fail();
     }

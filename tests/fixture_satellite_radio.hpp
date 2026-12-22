@@ -14,7 +14,13 @@
 namespace datapump::satellite::fixture {
 struct FakeRadio {
     using Bytes=std::vector<std::uint8_t>;
+    struct Tones {
+        std::array<Bytes,2> frequencies{Bytes{0,0x08,0x85},Bytes{0,0x08,0x85}};
+        std::uint8_t encode=0,squelch=0,dtcs=0;
+        bool operator==(const Tones&) const=default;
+    };
     std::mutex mutex;
+    std::array<Tones,2> tones{};
     std::array<Bytes,2> frequency{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
     std::array<Bytes,2> mode{Bytes{1,0,2},Bytes{0,0,2}};
     std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
@@ -25,7 +31,7 @@ struct FakeRadio {
     std::atomic<bool> pause_power=false, power_waiting=false;
     unsigned key_delay_ms=0;
     unsigned vox_queries=0, throw_vox_query=0;
-    bool held_ptt=false, unsupported_po=false, unsupported_alc=false;
+    bool muted_usb_mod=false, held_ptt=false, unsupported_po=false, unsupported_alc=false;
     Bytes po_meter{0,0}, alc_meter{0,0x38};
 };
 class LocalRadio final:public CivTransport {
@@ -71,6 +77,17 @@ public:
         }
         else if(c==Bytes{0x16,0x46})r={0x16,0x46,radio->vox};
         else if(c==Bytes{0x16,0x46,0}||c==Bytes{0x16,0x46,1}){radio->vox=c[2];r={0xfb};}
+        else if((c.size()==2||c.size()==3)&&c[0]==0x16&&(c[1]==0x42||c[1]==0x43||c[1]==0x4b)) {
+            auto& tones=radio->tones[0];
+            auto& flag=c[1]==0x42?tones.encode:c[1]==0x43?tones.squelch:tones.dtcs;
+            if(c.size()==2)r={0x16,c[1],flag};
+            else {flag=c[2];r={0xfb};}
+        }
+        else if((c.size()==2||c.size()==5)&&c[0]==0x1b&&c[1]<=1) {
+            auto& tone=radio->tones[0].frequencies[c[1]];
+            if(c.size()==2){r=c;r.insert(r.end(),tone.begin(),tone.end());}
+            else {tone=Bytes(c.begin()+2,c.end());r={0xfb};}
+        }
         else if(c==Bytes{0x21,1})r={0x21,1,0};
         else if(c==Bytes{0x16,0x22}||c==Bytes{0x16,0x40}||
                 c==Bytes{0x16,0x41}||c==Bytes{0x16,0x48})r={0x16,c[1],0};
@@ -81,12 +98,15 @@ public:
         else if(c==Bytes{0x1a,3})r={0x1a,3,0x34};
         else if(c.size()==4&&c[0]==0x1a&&c[1]==5) {
             r=c;
-            if(c.back()==0x85||c.back()==0x89)r.insert(r.end(),{1,0x28});
+            if(c.back()==0x89&&radio->muted_usb_mod)r.insert(r.end(),{0,0});
+            else if(c.back()==0x85||c.back()==0x89)r.insert(r.end(),{1,0x28});
             else r.push_back(c.back()==0x91?3:0);
         }
         else if(c==Bytes{0x0f})r={0x0f,radio->split};
         else if(c.size()==2&&c[0]==0x0f){radio->split=c[1];r={0xfb};}
+        else if(c==Bytes{7})r={0xfb};
         else if(c==Bytes{7,0xb0}) {
+            std::swap(radio->tones[0],radio->tones[1]);
             std::swap(radio->frequency[0],radio->frequency[1]);std::swap(radio->mode[0],radio->mode[1]);r={0xfb};
         } else if(c==Bytes{0x14,0x0a}) {
             r=c;r.insert(r.end(),radio->power[band].begin(),radio->power[band].end());

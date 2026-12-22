@@ -99,6 +99,7 @@ set(_aliases
   "matrix_audio_sub9=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
   "matrix_gpu_unavailable=test_matrix_simulation"
+  "legacy_ftx_fallback=test_legacy_ftx"
   "web_worker=datapump-worker" "web_preview=datapump-worker"
   "wasm_runtime=datapump-wasm-page" "wasm_live=datapump-wasm-page" "web_live=datapump-worker"
   "audio_entropy_helper_filter=test_audio_entropy_helper_filter")
@@ -142,7 +143,10 @@ foreach(_fsk_acoustic_case weak_echo_4 weak_echo_2 weak_echo_10ms broadband_post
 endforeach()
 set(_prerequisites_fast_fsk_binary_codec_contract test_fast_fsk_codec_contract)
 set(_prerequisites_gui_legacy_morse_suite test_gui_legacy_live)
+set(_prerequisites_gui_legacy_satellite test_gui_legacy_live)
 set(_prerequisites_gui_legacy_sos test_gui_legacy_live)
+set(_prerequisites_satellite_panel_maps test_satellite_panel)
+set(_prerequisites_satellite_panel_application test_satellite_panel)
 set(_prerequisites_fast_fsk_short_preamble_reserve test_fast_fsk_codec_contract)
 set(_prerequisites_fast_fsk_radio_preamble_reserve test_fast_fsk_codec_contract)
 set(_prerequisites_fast_parallel_fsk_preamble_reserve test_fast_parallel_fsk)

@@ -17,6 +17,9 @@ struct Frequency {
     std::optional<Mode> profile;
     std::string_view note;
     TimePreset time_preset=TimePreset::automatic;
+    int satellite_norad=0; // Nonzero for a nominal satellite downlink dial before Doppler.
 };
 std::span<const Frequency> frequencies();
+// Returns a stable reference into frequencies(), or nullptr for an unlisted pair.
+const Frequency* satellite_frequency(int norad,Mode profile);
 }

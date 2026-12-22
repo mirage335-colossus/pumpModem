@@ -1,5 +1,9 @@
 # IC-7100 RF power during satellite operation
 
+**22 December update.** The [mean demand model](automatic-demand.md)
+revises the LEO targets and floors. The [later RS-44 test](rs44-auto-field.md)
+gives raw output indications during FT4 audio at several settings.
+
 The [transponder calculation](transponder-budget.md#how-automatic-drive-is-chosen) derives the proposed RF setting before the radio rounds to a supported step.
 
 21 December 2026 UTC. The user has metered an IC-7100 operating successfully at its one-percent RF POWER setting. That observation motivates the low-percentage path below. It does not calibrate a different radio, band, load or modulation. This extends [the IC-7100 integration study](ic-7100.md) and the [two-leg thermal budget](thermal-model.md).

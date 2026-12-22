@@ -83,6 +83,11 @@ int ftx_find_candidates(const ftx_waterfall_t* power, int num_candidates, ftx_ca
 // Data Pump extension. Bounds are local trusted symbol offsets, last_time exclusive.
 int ftx_find_candidates_range(const ftx_waterfall_t* power, int num_candidates, ftx_candidate_t heap[], int min_score, int first_time, int last_time);
 
+// Data Pump extension. Optional normalized scores in [time_sub][freq_sub]
+// [time_offset - first_time][frequency] order, with num_bins - tones + 1
+// frequencies. NULL computes scores locally. Both routes use one heap.
+int ftx_select_candidates_range(const ftx_waterfall_t* power, int num_candidates, ftx_candidate_t heap[], int min_score, int first_time, int last_time, const int32_t* scores);
+
 /// Attempt to decode a message candidate. Extracts the bit probabilities, runs LDPC decoder, checks CRC and unpacks the message in plain text.
 /// @param[in] power Waterfall data collected during message slot
 /// @param[in] cand Candidate to decode

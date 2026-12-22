@@ -10,6 +10,19 @@
 
 namespace datapump::satellite {
 
+// Voice profiles are for the radio microphone and physical PTT only.
+// Quiet parking is simplex FM with receive tone squelch.
+// Console profiles tune one fixed, simplex dial. Only the two DATA
+// sidebands support explicit software PTT and neither controls RF power.
+enum class RigProfile { data, ssb_voice, fm_voice, quiet,
+                        console_usb, console_lsb, console_am, console_fm };
+constexpr bool console_data(RigProfile profile) {
+    return profile==RigProfile::console_usb||profile==RigProfile::console_lsb;
+}
+constexpr bool console_profile(RigProfile profile) {
+    return console_data(profile)||profile==RigProfile::console_am||profile==RigProfile::console_fm;
+}
+
 struct RigPlan {
     double rx_dial_hz = 0;
     double tx_dial_hz = 0;
@@ -17,9 +30,14 @@ struct RigPlan {
     bool receive_only = false;
     // Literal planned output, independent of the menu threshold. The
     // control spans 1–100%. Actual RF after attenuation must be measured.
-    // Empty leaves power alone and cannot arm a transmission.
+    // Empty leaves power alone and cannot arm a satellite transmission.
+    // Fixed Console profiles require an empty power setting.
     // Ignored for receive-only plans.
     std::optional<double> tx_power_watts{};
+    RigProfile profile = RigProfile::data;
+    // FM repeater uplink access tone, in tenths of one Hz (0 = none).
+    // Quiet uses this as the receive squelch tone, defaulting to 254.1 Hz.
+    unsigned tone_tenths_hz = 0;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc;
@@ -57,8 +75,9 @@ public:
     // allowed. Power inspection resumes in RX. The controller uses periodic
     // checks to detect front-panel changes.
     std::string tune(RigPlan, bool force_check = false, bool transmitting = false);
-    // Explicit playback-ready action. Requires a verified split, RX and VOX
-    // off. A failed or uncertain key attempt is never retried.
+    // Explicit data playback action. Requires a verified satellite split or
+    // a verified Console simplex dial, RX and VOX off. A failed or
+    // uncertain key attempt is never retried.
     // The optional authorization is checked after final power readback and
     // VFO restoration, immediately before the TX write.
     std::string key_transmit(const std::function<bool()>& authorized = {});
@@ -69,7 +88,7 @@ public:
     // explicitly opted-in manual-key session. Held external PTT may prevent it.
     std::string finish_transmit(bool manual = false);
     TransmitMeters transmit_meters(std::chrono::milliseconds budget = std::chrono::milliseconds(100));
-    // Last checked DATA USB modulation level on a configured split plan.
+    // Last checked DATA USB modulation level on a configured playback plan.
     std::optional<unsigned> usb_mod_level() const;
     // Last verified TX-band RF POWER control value (0-255). This is a
     // control setting, not a measurement of transmitted power.

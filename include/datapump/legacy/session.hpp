@@ -2,8 +2,12 @@
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/monitor.hpp"
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
+#include <stdexcept>
 #include "datapump/legacy/auth.hpp"
 namespace datapump::legacy {
 struct SignedTransmission {
@@ -11,6 +15,31 @@ struct SignedTransmission {
     std::string signer;
     // Empty for chat, otherwise one independently signed announcement per key.
     std::vector<std::string> public_keys;
+};
+// One direct-radio send. Pair the first audio sample's UTC with a monotonic
+// deadline at the operator's click, before stopping simplex reception.
+struct FtSlot {
+    std::chrono::system_clock::time_point utc;
+    std::chrono::steady_clock::time_point start;
+    static constexpr auto radio_lead=std::chrono::milliseconds(2100);
+    static constexpr auto capture_release=std::chrono::milliseconds(150);
+    static constexpr auto tolerance=std::chrono::milliseconds(50);
+    static std::chrono::system_clock::time_point audio_start(Mode mode,std::chrono::system_clock::time_point earliest) {
+        using namespace std::chrono;
+        if(!is_ft(mode))throw std::invalid_argument("Expected an FT4 or FT8 slot");
+        const auto slot=mode==Mode::ft8?milliseconds(15000):milliseconds(7500);
+        // FT4's leading ramp occupies a full 48 ms before the first sync symbol.
+        const auto offset=mode==Mode::ft4?milliseconds(452):milliseconds(500);
+        const auto due=system_clock::time_point{(earliest.time_since_epoch()/slot)*slot+offset};
+        return due<earliest?due+slot:due;
+    }
+    static FtSlot next(Mode mode,std::chrono::system_clock::time_point utc,std::chrono::steady_clock::time_point tick) {
+        const auto start=audio_start(mode,utc+radio_lead+capture_release);
+        return {start,tick+std::chrono::duration_cast<std::chrono::steady_clock::duration>(start-utc)};
+    }
+    bool clock_valid(std::chrono::system_clock::time_point now,std::chrono::steady_clock::time_point tick) const {
+        return std::chrono::abs((utc-now)-(start-tick))<=tolerance;
+    }
 };
 struct Settings {
     Config config;
@@ -25,6 +54,15 @@ struct Settings {
     SignedTransmission signing;
     // Optional dated alternative for PCM, preserving observer for boundaries.
     Monitor::TimedObserver timed_observer;
+    // Optional output interlock, supplied as a complete set. Only an explicit
+    // send uses it. Ready follows source validation and opening the device.
+    // Finish releases each part on drain, cancellation or failure, including
+    // setup failures before ready. An exception prevents draft commitment.
+    std::function<bool(std::stop_token)> playback_ready;
+    std::function<bool()> playback_heartbeat;
+    std::function<void()> playback_finish;
+    std::uint32_t minimum_hardware_rate=0;
+    std::optional<FtSlot> ft_slot={};
 };
 struct TextEvent {
     std::uint64_t serial=0;

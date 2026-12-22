@@ -10,7 +10,7 @@
 using namespace std::chrono_literals;
 namespace fixture {
 std::atomic<int> inputs=0,outputs=0;
-std::atomic<bool> overlap=false,fail_after_generation=false;
+std::atomic<bool> overlap=false,fail_after_generation=false,narrow_output=false;
 std::atomic<std::size_t> samples=0;
 std::atomic<double> last_gain=1.0;
 std::atomic<bool> last_exclusive=false;
@@ -30,14 +30,14 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
 }
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode) {
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
-    if(format)format({rate,rate,3900,4096});
+    struct Close {~Close(){--fixture::outputs;}} close;
+    if(format)format({rate,rate,fixture::narrow_output?25.:3900.,4096});
     std::vector<float> block(137);
     while(!stop.stop_requested()) {
         const auto n=source(block);if(!n)break;fixture::samples+=n;
         {std::lock_guard lock(fixture::pcm_mutex);for(std::size_t i=0;i<n;++i)fixture::pcm.push_back(block[i]);}
         std::this_thread::sleep_for(1ms);
     }
-    --fixture::outputs;
     if(fixture::fail_after_generation)throw std::runtime_error("fixture drain failure");
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
@@ -115,6 +115,94 @@ void line_breaks(datapump::legacy::Mode mode) {
     bool too_long=false;
     try{cancelled.transmit_text(std::string(text_byte_limit+1,'x'));}catch(const std::invalid_argument&){too_long=true;}
     check(too_long,"Session draft allowance increased with codec separator allowance");
+}
+void direct_ft_slots() {
+    using namespace datapump::legacy;
+    using namespace std::chrono;
+    const auto base=system_clock::time_point{120s};
+    const auto tick=steady_clock::time_point{20s};
+    for(auto mode:{Mode::ft4,Mode::ft8}) {
+        const auto period=mode==Mode::ft4?7500ms:15000ms;
+        const auto start=base+period+(mode==Mode::ft4?452ms:500ms);
+        const auto cutoff=start-FtSlot::radio_lead-FtSlot::capture_release;
+        const auto target=FtSlot::next(mode,cutoff,tick);
+        check(target.utc==start&&target.start==tick+(start-cutoff),"Wrong direct FT waveform start");
+        check(FtSlot::next(mode,cutoff+1ms,tick).utc==start+period,"Too little time for capture release");
+        check(target.clock_valid(cutoff+2s,tick+2s)&&!target.clock_valid(cutoff+3s,tick+2s)&&
+              !target.clock_valid(cutoff+1s,tick+2s),"FT slot ignored a UTC step");
+        for(bool jumped:{false,true}) {
+            const auto now=system_clock::now();
+            const auto mono=steady_clock::now();
+            Settings settings{{mode,1500},"fixture",true};
+            settings.ft_slot=jumped?FtSlot::next(mode,now,mono-1s):FtSlot::next(mode,now-1min,mono-1min);
+            unsigned ready=0,finished=0;
+            settings.playback_ready=[&](std::stop_token){++ready;return true;};
+            settings.playback_heartbeat=[]{return true;};
+            settings.playback_finish=[&]{++finished;};
+            Session session;
+            session.configure(settings);
+            session.transmit_text("CQ AB3PI EM10");
+            wait([&]{return !session.active();});
+            const auto result=session.poll();
+            check(!ready&&finished==1&&!result.sent_bytes&&!result.generated_samples&&
+                  result.error.find(jumped?"clock moved":"handoff missed")!=std::string::npos,
+                  "Missed FT slot rolled over, keyed or committed a draft");
+        }
+    }
+}
+void playback_interlock() {
+    using namespace datapump::legacy;
+    enum Case {success,bad_text,bad_format,refused,key_error,cancel,early_cancel,lease_lost,drain_error,unkey_error};
+    for(const auto test:{success,bad_text,bad_format,refused,key_error,cancel,early_cancel,lease_lost,drain_error,unkey_error}) {
+        Settings settings{{test==bad_text?Mode::ft4:Mode::morse,750},"fixture",true};
+        std::atomic<unsigned> ready=0,beats=0,finished=0;
+        std::atomic<bool> ordered=true;
+        Session session;
+        settings.playback_ready=[&](std::stop_token stop) {
+            if(fixture::outputs!=1||fixture::samples||beats||finished)ordered=false;
+            ++ready;
+            if(test==key_error)throw key_error; // Even a non-standard exception must release PTT.
+            if(test==cancel||test==early_cancel)while(!stop.stop_requested())std::this_thread::sleep_for(1ms);
+            return test!=refused&&!stop.stop_requested();
+        };
+        bool rejected=false;
+        try{session.configure(settings);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"Incomplete Legacy interlock accepted");
+        settings.playback_heartbeat=[&] {
+            if(ready!=1||fixture::outputs!=1||finished)ordered=false;
+            ++beats;
+            return test!=lease_lost;
+        };
+        settings.playback_finish=[&] {
+            if(fixture::outputs)ordered=false;
+            ++finished;
+            if(test==unkey_error)throw std::runtime_error("fixture unkey failure");
+        };
+        session.configure(settings);
+        if(test==success) {
+            session.listen();wait([]{return fixture::inputs==1;});
+            session.cancel();wait([&]{return !session.active();});
+            check(!ready&&!beats&&!finished,"Listening used the transmit interlock");
+        }
+        fixture::samples=0;
+        fixture::narrow_output=test==bad_format;
+        fixture::fail_after_generation=test==drain_error;
+        session.transmit_text(test==bad_text?"this is much too long for free text":"E");
+        if(test==cancel){wait([&]{return ready==1;});session.cancel();}
+        if(test==early_cancel)session.cancel();
+        wait([&]{return !session.active();});
+        fixture::narrow_output=fixture::fail_after_generation=false;
+        const auto state=session.poll();
+        check(ordered&&finished==1&&!fixture::outputs,"Legacy interlock release or ordering failed");
+        if(test!=early_cancel)
+            check(ready==(test==bad_text||test==bad_format?0u:1u),"Legacy keyed before validating output or text");
+        check(state.sent_bytes==(test==success?1u:0u),"Legacy interlock failure committed a draft or lost a valid send");
+        check(state.error.empty()==(test==success||test==cancel||test==early_cancel),"Legacy interlock error was lost");
+        if(test==success||test==drain_error||test==unkey_error)
+            check(beats>1&&fixture::samples==state.tx_samples,"Incomplete playback or missing heartbeat");
+        else
+            check(!fixture::samples&&beats==(test==lease_lost?1u:0u),"Legacy delivered audio without a valid lease");
+    }
 }
 int main() {
     try {
@@ -198,6 +286,8 @@ int main() {
         check(fixture::inputs==0&&!fixture::outputs,"Close leaked an audio operation");
         for(const auto mode:{Mode::bpsk31,Mode::bpsk125,Mode::olivia4_2000,Mode::contestia8_250,Mode::olivia8_250})line_breaks(mode);
         check(!fixture::overlap,"LF-wrapped transmission violated simplex audio isolation");
+        direct_ft_slots();
+        playback_interlock();
         std::cout<<"Legacy session incremental text, simplex and close checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

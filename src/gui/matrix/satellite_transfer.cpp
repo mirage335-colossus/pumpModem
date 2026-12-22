@@ -47,7 +47,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         const auto a=duration*i/n,b=duration*(i+1)/n;
         // The planner reserves margin for the lowest drive anywhere in
         // the train. Restore full drive in each clear physical interval.
-        if(transfer.affected&&op.courtesy_orbits) {
+        if(crossing&&op.courtesy_orbits) {
             const bool exposed=courtesy_overlap(op.index,op.offset,*op.courtesy_orbits,station,
                     op.radius_miles,transfer.start_utc+a,transfer.start_utc+b,op.correction,op.courtesy_adjustments).has_value();
             if(!exposed) {
@@ -133,7 +133,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     if(last<=first)return {};
     const double peak=std::clamp(pass.peak_utc,first,last);
     // Aim around culmination. Re-evaluate the weakest part of the WHOLE
-    // train after each rate change. Conservative bins can only get weaker.
+    // train after each rate change, including any shorter retry.
     // The short fixed search deliberately makes no global optimum claim.
     const auto condition=[&](double at) {
         auto budget=settings;
@@ -145,12 +145,27 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const auto reference=immediate?first:peak;
     auto p=legs(orbit,station,peer,reference,op.correction,op.reception_radius_miles);
     auto budget=condition(reference);
+    double evaluated=reference,previous_fit=reference;
+    bool retried=false;
     std::optional<CourtesyOverlap> affected;
     if(!p)return {};
     for(int iteration=0;iteration<8;++iteration) {
         auto link=satellite_link(mode,p->up,p->down,budget,op.offset);
         if(credit&&std::isfinite(link.cn0_db_hz))link=detail::sensitivity_quote(std::move(link),credit);
-        if(!link.plan.fits)return {};
+        if(!link.plan.fits) {
+            // A stronger instantaneous link can select a longer UTC train.
+            // Its weak edge may rule out every profile there, yet a shorter
+            // train can still fit around the peak. Try one intermediate
+            // geometry, then recheck the entire new interval as usual.
+            if(retried||evaluated==previous_fit)return {};
+            retried=true;
+            evaluated=(evaluated+previous_fit)*.5;
+            p=legs(orbit,station,peer,evaluated,op.correction,op.reception_radius_miles);
+            if(!p)return {};
+            budget=condition(evaluated);
+            continue;
+        }
+        previous_fit=evaluated;
         const auto& profile=link.plan.profile;
         const unsigned lead=profile.wide_eme_capture&&profile.eme_rolling_waveform()?
             repeats.value_or(link.plan.recommended_lead_in_repeats):0u;
@@ -183,7 +198,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             const auto current=condition(when);
             const auto power=satellite_cn0(mode,sample->up,sample->down,current,credit);
             if(!std::isfinite(power))return {};
-            if(power<lowest) {p=sample;lowest=power;budget=current;}
+            if(power<lowest) {p=sample;lowest=power;budget=current;evaluated=when;}
         }
         if(lowest+1e-8<link.plan.cn0_db_hz)continue;
         SatelliteTransfer result{op.index,std::move(link),start,begin,begin+duration,lead,quiet,{}};
@@ -264,6 +279,9 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
     if(!(first<last))return 0;
     const auto& mode=catalog()[op.index];
+    // Decide the possible drive envelope before freezing RF. Otherwise
+    // the later courtesy check would attenuate a self-exposed relay twice.
+    if(op.courtesy_orbits)settings.automatic_courtesy=true;
     // Each sample applies the operator policy and actual exciter scale.
     // The nominal watts representing Auto must not cap the minimum over the pass.
     double watts=std::numeric_limits<double>::infinity();

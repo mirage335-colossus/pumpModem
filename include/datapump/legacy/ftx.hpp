@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/legacy/modem.hpp"
 #include <complex>
+#include <string>
 
 namespace datapump::legacy {
 // Standard 8 kHz complex baseband, with the lowest tone at zero Hz. The
@@ -14,6 +15,10 @@ std::vector<std::complex<float>> ftx_baseband(Mode,std::string_view);
 struct FtxStatistics {
     std::uint64_t windows=0,candidates=0,decoded=0;
     std::uint64_t subtractions=0,historical_decoded=0;
+    // Count completed GPU Costas searches, including residual drift and
+    // subtraction passes. All LDPC and CRC checks use the native CPU decoder.
+    std::uint64_t gpu_windows=0;
+    std::string gpu_status;
 };
 class FtxBrowser {
 public:
@@ -30,7 +35,7 @@ public:
     FtxBrowser(bool historical_search,TimedCallback);
     // Optional fine timing, frequency and residual drift search of the
     // strongest synchronization candidates, using received PCM only.
-    FtxBrowser(bool historical_search,GridCallback,bool refine=false);
+    FtxBrowser(bool historical_search,GridCallback,bool refine=false,bool gpu_enabled=false);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;
     FtxBrowser& operator=(const FtxBrowser&)=delete;
@@ -38,6 +43,8 @@ public:
     // duplicate history are bounded independently of input or message lengths.
     void push(std::span<const float>);
     void reset();
+    // Switch proposal scoring without losing rolling PCM or duplicate history.
+    void gpu_enabled(bool);
     FtxStatistics statistics() const;
 private:
     struct Impl;

@@ -123,6 +123,7 @@ enum class Slot {
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
     legacy_suite_noise, legacy_suite_spread, legacy_suite_received,
     legacy_suite_input, legacy_suite_squelch, legacy_sos_notifications, legacy_sos_search,
+    legacy_rig, legacy_console_sideband, legacy_rig_status, legacy_ft_gpu, legacy_ft_status, legacy_console_status,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -753,11 +754,15 @@ struct DesktopLayout {
             int x=margin;
             for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+legacy_gap;}
         };
-        const int extra_width=std::clamp(width-legacy_min_width,0,150);
-        legacy_row(112,{{Slot::legacy_profile,185+extra_width/2},{Slot::legacy_carrier,110+extra_width/4},
-                        {Slot::legacy_console_dial,130+extra_width/4}});
-        out[Slot::legacy_send_key]={width-margin-390,111,230,action_height};
-        out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
+        // Keep the radio mode and source next to the dial. Fit these and
+        // the FT search controls without sacrificing waterfall history.
+        const int extra_width=std::max(0,width-legacy_min_width);
+        const int unit=std::min(28,extra_width/8);
+        legacy_row(112,{{Slot::legacy_profile,185+2*unit},{Slot::legacy_carrier,90+unit},
+                        {Slot::legacy_console_dial,125+unit},{Slot::legacy_rig,114+2*unit},
+                        {Slot::legacy_console_sideband,72+unit}});
+        out[Slot::legacy_send_key]={width-margin-212-unit,111,100+unit,action_height};
+        out[Slot::legacy_transmit]={width-margin-102,111,102,action_height};
         // Stack both search options beside the key settings on compact
         // consoles so their full captions fit without shortening the plot.
         if(legacy_width>=190+108+240+250+180+250+5*legacy_gap) {
@@ -774,8 +779,9 @@ struct DesktopLayout {
             out[Slot::legacy_historical_search]={search_x,143,250,field_height};
             out[Slot::legacy_sos_search]={search_x,173,250,field_height};
         }
-        legacy_row(203,{{Slot::legacy_hide_messages,126},{Slot::legacy_block_unsigned,146},
-            {Slot::legacy_monitor,232},{Slot::legacy_send_selected,310}});
+        legacy_row(206,{{Slot::legacy_ft_gpu,128+unit},{Slot::legacy_ft_status,116+extra_width-4*unit},
+            {Slot::legacy_hide_messages,118+unit},{Slot::legacy_block_unsigned,126+unit},
+            {Slot::legacy_monitor,165},{Slot::legacy_send_selected,145+unit}});
         constexpr int legacy_body_y=258;
         const int legacy_body_bottom=height-104;
         const int legacy_text_width=(legacy_width-legacy_gap)*54/100;
@@ -820,6 +826,11 @@ struct DesktopLayout {
         out[Slot::legacy_volume]={volume_x,height-31,volume_width,field_height};
         out[Slot::legacy_exclusive]={exclusive_x,height-31,exclusive_width,field_height};
         out[Slot::legacy_status]={margin,height-31,volume_x-audio_gap-margin,24};
+        // Only Console shares the footer with the radio connection.
+        // Other pages keep the full width for Legacy status messages.
+        const int rig_width=std::min(420,230+extra_width/3);
+        out[Slot::legacy_rig_status]={volume_x-audio_gap-rig_width,height-31,rig_width,24};
+        out[Slot::legacy_console_status]={margin,height-31,volume_x-2*audio_gap-rig_width-margin,24};
 
         out[Slot::legacy_keys_directory]={margin,112,legacy_width-200,field_height};
         out[Slot::legacy_open_keys]={width-margin-190,111,190,action_height};

@@ -1,7 +1,9 @@
 # Legacy frequency reference
 
-The frequency selector is an operating aid. It does not control the radio.
-Select a row, then set the indicated dial frequency and mode on the radio.
+In **Manual**, selecting a row in **Frequencies** leaves the radio untouched.
+With **IC-7100 USB** selected on Console, RF Shift and sideband changes
+also retune the connected radio. A LEO
+satellite row also prepares the [Satellite tab](#satellite-search-presets).
 For a dial change alone, choose a named **Shift oscillator** preset or
 type the dial in whole Hz into **RF Shift (Hz)** on **Console** or
 **Frequencies**. Both tabs show the same value. Enter `0` for audio only.
@@ -54,7 +56,7 @@ Data Pump profile. Check for traffic across the whole occupied bandwidth.
 ## WSPR, FT8 and FT4
 
 The [WSJT-X 3.0.2 working-frequency list](https://github.com/WSJTX/wsjtx/blob/v3.0.2/models/FrequencyList.cpp)
-provides these conventional USB dial settings. The
+provides the terrestrial USB dial settings. The
 [WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
 notes that conventions can change. FT4 entries marked provisional in
 WSJT-X are included as listening suggestions. The 60 m allocations and
@@ -77,7 +79,47 @@ The eight FT8 **DXpedition** entries are separate listening references.
 An expedition may announce a different dial. Selecting a reference uses
 the ordinary FT8 decoder with its [existing message format limits](legacy-modem.md).
 Tune the physical radio to the displayed USB dial and listen across
-the passband. The app does not control the radio.
+the passband.
+
+### Satellite search presets
+
+In **Frequencies**, select the satellite's **FT4** or **FT8** row to set
+the modem and 1500 Hz first tone. For a low Earth orbit (LEO) satellite
+this also selects the target for **Satellite**. Open that tab to use radio
+tracking. Check the station coordinates and pass display. The dial sent
+to the radio changes with Doppler, so it will usually differ from this table.
+
+| Satellite | Nominal downlink USB dial (MHz) | Use |
+|---|---:|---|
+| RS-44 | 435.612000 | FT4 search, occasional FT8 reported |
+| JO-97 | 145.857000 | FT4 search |
+| AO-73 | 145.952000 | Check transponder schedule and drift |
+| TO-108 | 145.917000 | Intermittent relay, a complete frame may be impossible |
+| QO-100 NB | 10489.540000 | Microwave reference only, requires suitable converters |
+
+The LEO FT8 rows search the same windows as FT4. These are starting
+points derived from operator practice. A preset implies neither a dedicated
+channel nor permission to transmit.
+
+Leave **Offset (Hz)** blank on Satellite to follow the automatic search
+window. For FT4 and FT8 this moves the RS-44 dial to 435.610300 MHz
+(−1700 Hz) and JO-97 to 145.855800 MHz (−1200 Hz), before Doppler.
+Other modes and satellites use zero. On RS-44, 79 of 82 first tones in
+[one tracked pass](../_ref/satellite/Astra-6.3/rs44-legacy-field.md)
+would have been below the nominal dial. The JO-97 choice places the
+[earlier low tone](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
+near 760 Hz and higher examples around 2.1–2.5 kHz. These are search
+windows. They can miss activity elsewhere in the passband.
+
+Enter **0** and click **Apply** for the nominal dial. A signed number
+overrides the automatic offset even if the target changes. For example,
+−2000 places the first 1500 Hz tone near 435.611500 MHz on RS-44 before
+Doppler. Clearing the box and applying restores automatic selection.
+The matching uplink moves in the opposite direction on an inverting relay.
+
+QO-100 requires simultaneous monitoring of one's own downlink and a
+signal below beacon level. A single half-duplex radio cannot provide this.
+See the [evidence, paired uplinks and FM repeater notes](../_ref/satellite/Astra-6.3/legacy-satellite-presets.md).
 
 ## Time signals
 

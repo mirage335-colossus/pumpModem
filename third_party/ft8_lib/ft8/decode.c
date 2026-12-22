@@ -4,6 +4,7 @@
 #include "ldpc.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <math.h>
 
 // #define LOG_LEVEL LOG_DEBUG
@@ -112,6 +113,11 @@ static int sync_scores(const ftx_waterfall_t* wf, const ftx_candidate_t* first, 
 
 int ftx_find_candidates_range(const ftx_waterfall_t* wf, int num_candidates, ftx_candidate_t heap[], int min_score, int first_time, int last_time)
 {
+    return ftx_select_candidates_range(wf, num_candidates, heap, min_score, first_time, last_time, NULL);
+}
+
+int ftx_select_candidates_range(const ftx_waterfall_t* wf, int num_candidates, ftx_candidate_t heap[], int min_score, int first_time, int last_time, const int32_t* scores)
+{
     if (num_candidates <= 0 || min_score > INT16_MAX)
         return 0;
     const int frequencies = wf->num_bins - (wf->protocol == FTX_PROTOCOL_FT4 ? 4 : 8) + 1;
@@ -129,14 +135,14 @@ int ftx_find_candidates_range(const ftx_waterfall_t* wf, int num_candidates, ftx
                     const int bins = frequencies - start < SYNC_BINS ? frequencies - start : SYNC_BINS;
                     sync_sum_t sums[SYNC_BINS] = { 0 };
                     candidate.freq_offset = (int16_t)start;
-                    const int count = sync_scores(wf, &candidate, bins, sums);
+                    const int count = scores ? 1 : sync_scores(wf, &candidate, bins, sums);
                     for (int i = 0; i < bins; ++i)
                     {
                         // For positive thresholds, reject before dividing. Keep
                         // C integer truncation for negative scores and ties.
-                        if (min_score > 0 && sums[i] < min_score * count)
+                        if (!scores && min_score > 0 && sums[i] < min_score * count)
                             continue;
-                        candidate.score = (int16_t)(sums[i] / count);
+                        candidate.score = (int16_t)(scores ? *scores++ : sums[i] / count);
                         if (candidate.score < min_score)
                             continue;
                         candidate.freq_offset = (int16_t)(start + i);

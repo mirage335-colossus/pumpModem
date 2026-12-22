@@ -44,6 +44,26 @@ void budget() {
         check(std::abs(driven.cn0_db_hz-satellite_cn0(rs,reference,reference,{40*fraction}))<1e-8,
               "courtesy not applied at the transmitter");
     }
+    SatelliteSettings automatic;
+    automatic.automatic_power=true;
+    automatic.automatic_courtesy=true;
+    const auto ao=path(1450,60);
+    const auto& a=satellite::catalog()[3];
+    const auto voice=satellite_link(a,ao,ao,automatic);
+    const auto fraction=satellite::nominal_demand_fraction(a,1450,0,voice.mean_watts());
+    check(voice.courtesy==matrix::AveragePower::voice&&voice.effective_watts==23.5&&
+          std::abs(voice.mean_watts()-4.7)<1e-12&&std::abs(voice.peak_watts()-4.794)<1e-12&&
+          fraction>.197&&fraction<=.2&&voice.cn0_db_hz==satellite_cn0(a,ao,ao,automatic)&&
+          std::abs(voice.cn0_db_hz-satellite_cn0(a,ao,ao,{4.7}))<1e-8,
+          "self-exposed Auto budget did not compensate the same envelope it actually sends");
+    automatic.courtesy=matrix::AveragePower::voice;
+    const auto mixed=satellite_link(rs,reference,reference,automatic);
+    check(mixed.effective_watts==37.5&&mixed.mean_watts()==7.5,
+          "transient overlap must not leave excess RF when the pass clears");
+    automatic.automatic_courtesy=false;
+    const auto steady=satellite_link(rs,reference,reference,automatic);
+    check(steady.effective_watts==50&&steady.mean_watts()==10,
+          "fixed courtesy did not compensate up to the available radio scale");
     const auto weak=satellite_cn0(rs,distant,reference,{1});
     check(std::abs((uncapped-weak)-6.0206)<.001,"unsaturated uplink failed to track inverse-square power");
     check(std::abs(satellite_cn0(rs,reference,reference,{.25})-weak)<1.e-9,
@@ -135,7 +155,7 @@ void microwave_chain() {
         auto general=s;
         general.bands=SatelliteBands::extended;
         const auto output=satellite_drive_watts(custom,p,general);
-        check(satellite_in_bands(custom,general.bands)&&output>4&&output<=10&&
+        check(satellite_in_bands(custom,general.bands)&&output==ic7100_power_scale_watts(satellite_dials(custom,0,general).tx_hz)&&
               !satellite_in_bands(geo,general.bands),"general-coverage planning");
     }
     // Either side of the signal can cross the edge. The selected satellite
@@ -257,7 +277,7 @@ void amplification() {
     for(auto i:{3,4}) {
         const auto ao=transponder(catalog()[i]);
         const auto scale=std::pow(10.,target_eirp_dbw(catalog()[i],3218.688)/10.);
-        check(std::abs(scale-(i==3?18.:50./15))<1e-8,"AO-7 reference EIRP lost its polarization plane");
+        check(std::abs(scale-(i==3?90.*.2*1.3:50.*.2*1.6/3))<1e-8,"AO-7 reference EIRP lost its polarization plane");
         const auto geometry=path(3218.688,30);
         const auto eirp=10*std::log10(i==3?90.:50.);
         auto peak=ao;
@@ -295,6 +315,16 @@ void independent_limits() {
     const auto& rs=mode(44909);
     const Position p{0,0,1300,0,65,1300,0};
     SatelliteSettings settings{40,0,13,NoiseEnvironment::typical,true};
+    const auto automatic=satellite_link(rs,p,p,settings);
+    settings.relay_model.gain_delta_db=10;
+    const auto compressed=satellite_link(rs,p,p,settings);
+    check(automatic.effective_watts==50&&compressed.effective_watts==50&&
+          compressed.relay.compression_db>0&&automatic.relay.compression_db==0&&
+          compressed.relay.spacecraft_input_dbm==automatic.relay.spacecraft_input_dbm,
+          "uncertain relay gain changed Auto RF or ignored shared saturation");
+    // Compare the same weak, linear 3 W station at both gains.
+    settings.relay_model={};
+    settings.watts=3;
     const auto baseline=satellite_link(rs,p,p,settings);
     const auto reference=baseline.relay;
     check(baseline.effective_watts==3&&reference.other_eirp_watts==0&&
@@ -420,14 +450,14 @@ void planning() {
           "sensitivity diagnostic changed actual transmit power or requested reserve");
     const auto controlled=satellite_link(rs,high,high,{40,0,13,satellite::NoiseEnvironment::typical,true});
     const auto limited=satellite_link(rs,high,high,{4,0,13,satellite::NoiseEnvironment::typical,true});
-    check(controlled.effective_watts>0&&controlled.effective_watts<=4&&
-          controlled.cn0_db_hz==limited.cn0_db_hz&&
-          controlled.inputs.transmit_dbm==limited.inputs.transmit_dbm,
-          "a full-range selection increased power past the illumination target");
+    check(controlled.effective_watts==50&&limited.effective_watts==4&&
+          controlled.cn0_db_hz>limited.cn0_db_hz&&
+          std::abs(controlled.inputs.transmit_dbm-limited.inputs.transmit_dbm-10*std::log10(50./4))<1e-9,
+          "full-range drive and 4 W station did not reach their respective limits");
     const auto full=satellite_link(rs,low,low,{5,0,13,satellite::NoiseEnvironment::typical,true});
     const auto capped=satellite_link(rs,low,low,{4,0,13,satellite::NoiseEnvironment::typical,true});
     const auto manual=satellite_link(rs,low,low,{5});
-    check(full.effective_watts>5&&full.effective_watts<=10&&capped.effective_watts==4&&
+    check(full.effective_watts==50&&capped.effective_watts==4&&
           full.cn0_db_hz>capped.cn0_db_hz&&manual.effective_watts==5,
           "full-range selection, 4 W ceiling and manual watts did not remain distinct");
     const auto unachievable=satellite_link(rs,high,high,
@@ -602,7 +632,7 @@ void coverage() {
     // near nadir. As range increases, a usable step can appear farther out.
     // Check the outer edge against an independent bounded angular sweep.
     const double auto_altitude=1500.;
-    SatelliteSettings automatic{4,10,13};
+    SatelliteSettings automatic{4,23,13};
     automatic.automatic_power=true;
     check(satellite::uplink_watts(rs,coverage_path(auto_altitude,0),automatic.watts,
                                   automatic.gain_db)==0,

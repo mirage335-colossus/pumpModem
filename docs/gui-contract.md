@@ -21,8 +21,23 @@ settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
-Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
-tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
+Legacy has **Console**, **Satellite**, **Web of trust**, **World map** and
+**Frequencies** tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
+[Legacy Satellite](legacy-modem.md#live-satellite-operation) shares the
+draft, waterfall, receiver and monitor with Console. Console optionally
+uses **IC-7100 USB** to follow RF Shift without changing RF power. Satellite
+takes exclusive tracking control with the paired USB codec and shows its
+own live map. Both views continuously search for FT4 and FT8, with
+optional history and Vulkan candidate search. Entering Satellite starts passive
+tracking unless the operator explicitly stopped it. Leaving cancels the
+live send and releases the station. Never transfer an outstanding request
+to another relay, a future pass, Console audio or practice playback.
+Voice uses the radio's microphone and physical PTT. Show confirmed tuning
+separately from predicted visibility. Keep direct digital audio drive
+independent of RF power. A muted USB modulation input allows reception
+and inhibits software keying. Preserve manual volume and higher mixer
+levels. Release a borrowed mixer setting after PTT using the original
+device handle. Distinguish zero indicated output from a missing sample.
 The default **Simulation** runs the Morse suite offline and keeps Console
 transmission simplex. **Live loopback** changes the Console action to
 **Run loopback**. Start playback only after input samples arrive. Keep

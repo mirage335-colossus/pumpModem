@@ -114,6 +114,8 @@ void legacy_compact_geometry() {
         if(size.w==1244&&size.h==800)
             check(shared&&waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
         for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_mono,
+                             Slot::legacy_rig,Slot::legacy_console_sideband,Slot::legacy_rig_status,
+                             Slot::legacy_ft_gpu,Slot::legacy_ft_status,Slot::legacy_console_status,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
                              Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
                              Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive,
@@ -250,9 +252,22 @@ void legacy_compact_geometry() {
               "Legacy map source controls overlap");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
             shift=layout[Slot::legacy_console_dial],send=layout[Slot::legacy_send_key];
+        const auto rig=layout[Slot::legacy_rig],mode_choice=layout[Slot::legacy_console_sideband];
         check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<shift.x&&
-              shift.y==carrier.y&&shift.w>=125&&shift.x+shift.w<send.x,
-              "Legacy modulation, carrier, RF shift and send controls overlap");
+              shift.y==carrier.y&&shift.w>=125&&shift.x+shift.w<rig.x&&rig.y==shift.y&&
+              rig.w>=114&&rig.x+rig.w<mode_choice.x&&mode_choice.y==rig.y&&mode_choice.w>=72&&
+              mode_choice.x+mode_choice.w<send.x&&send.x+send.w<layout[Slot::legacy_transmit].x,
+              "Legacy modulation, RF shift, radio mode and send controls overlap");
+        const auto rig_status=layout[Slot::legacy_rig_status],audio_status=layout[Slot::legacy_console_status];
+        check(audio_status.w>=330&&audio_status.x+audio_status.w<rig_status.x&&rig_status.w>=230&&
+              rig_status.x+rig_status.w+12==volume.x&&rig_status.y==volume.y,
+              "Legacy radio connection status overlaps the audio controls");
+        const auto search=layout[Slot::legacy_ft_gpu],backend=layout[Slot::legacy_ft_status];
+        const auto callsign=layout[Slot::legacy_callsign];
+        check(search.label_above().y>callsign.y+callsign.h&&search.w>=128&&search.x+search.w<backend.x&&
+              backend.w>=116&&backend.x+backend.w<layout[Slot::legacy_hide_messages].x&&
+              backend.y==search.y&&backend.y+backend.h<transcript.label_above().y,
+              "Legacy FT4/FT8 processing controls overlap another row or the message controls");
         const std::array options{layout[Slot::legacy_signature],layout[Slot::legacy_receive_keys],
             layout[Slot::legacy_historical_search],layout[Slot::legacy_sos_search],layout[Slot::legacy_sos_notifications]};
         const auto call=layout[Slot::legacy_callsign];

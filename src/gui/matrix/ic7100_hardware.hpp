@@ -1,0 +1,30 @@
+#pragma once
+#include "ic7100_mixer.hpp"
+#include "datapump/satellite/monitor.hpp"
+
+namespace datapump::gui::matrix_ui {
+// All three endpoints belong to the same station. Empty hooks select the
+// native local devices. Tests supply an in-memory radio and paired audio.
+struct SatelliteHardware {
+    std::shared_ptr<satellite::Monitor> monitor;
+    std::function<Ic7100Usb(std::string_view,std::string_view)> discover;
+    std::function<Ic7100Playback(const Ic7100Usb&)> playback;
+
+    bool native_mixer=false;
+
+    void use_local_defaults() {
+        if(!discover)discover=[](std::string_view port,std::string_view serial) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+            return ic7100_usb(port,serial);
+#else
+            (void)port;(void)serial;
+            return Ic7100Usb{{},{},{},{},"Direct USB control requires native Linux."};
+#endif
+        };
+        if(!playback) {
+            playback=ic7100_playback;
+            native_mixer=true;
+        }
+    }
+};
+}

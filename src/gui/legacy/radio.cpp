@@ -40,7 +40,7 @@ std::string station_name(const legacy::Frequency& entry) {
 std::optional<std::uint64_t> value(std::string_view s) {
     std::uint64_t hz=0;
     const auto result=std::from_chars(s.data(),s.data()+s.size(),hz);
-    if(s.empty()||result.ec!=std::errc{}||result.ptr!=s.data()+s.size()||hz>10000000000ULL)return {};
+    if(s.empty()||result.ec!=std::errc{}||result.ptr!=s.data()+s.size()||hz>100000000000ULL)return {};
     return hz;
 }
 bool in_range(std::uint64_t hz) {

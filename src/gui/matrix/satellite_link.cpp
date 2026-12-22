@@ -1,6 +1,7 @@
 #include "satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
@@ -77,11 +78,19 @@ double satellite_drive_watts(const satellite::Mode& mode,const satellite::Positi
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
     if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,settings.bands))return 0;
     const auto gain=mode.norad==43700&&settings.qo100?settings.qo100->tx_gain_db:settings.gain_db;
-    return satellite::uplink_watts(mode,up,settings.watts,gain,dials.tx_hz);
+    // Reserve for the highest possible mean while RF is held. A sensitive
+    // target remains exposed for its whole pass. On other targets a
+    // temporary overlap can clear, restoring full amplitude during TX.
+    const auto level=settings.automatic_courtesy?
+        (satellite::power_sensitive(mode)?matrix::AveragePower::voice:matrix::AveragePower::full):
+        settings.courtesy;
+    return satellite::uplink_watts(mode,up,settings.watts,gain,dials.tx_hz,
+                                  matrix::average_fraction(level),matrix::peak_fraction(level));
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
     if(mode.receive_only())return {};
+    if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
     const double watts=satellite_drive_watts(mode,up,settings);
     return path_budget(mode,up,down,settings,watts);
 }
@@ -101,6 +110,7 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
+    if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
     result.courtesy=settings.courtesy;
     if(mode.receive_only()) {
         result.cn0_db_hz=result.relay.cn0_db_hz;

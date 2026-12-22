@@ -34,7 +34,16 @@ public:
     std::map<unsigned,Bytes> audio{
         {0x22,{0}}, {0x40,{0}}, {0x41,{0}}, {0x46,{0}}, {0x48,{0}},
         {3,{0x34}}, {0x83,{0}}, {0x84,{0}},
-        {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x91,{3}}};
+        {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x90,{3}}, {0x91,{3}}};
+    // Tone functions and frequencies follow the selected VFO. Seed the
+    // other side with a different squelch and an old access tone.
+    struct Tones {
+        std::uint8_t enabled = 0;
+        Bytes repeater{0,0x08,0x85}, squelch{0,0x10,0};
+        bool operator==(const Tones&) const = default;
+    };
+    std::array<Tones,2> tones{Tones{0x43},Tones{0x4b}};
+    bool ignore_tones=false;
     bool ignore_audio = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
     bool lose_on_read=false, lose_on_dial_write=false, lost=false;
     Bytes po_meter{0,0}, alc_meter{0,0x38};
@@ -46,7 +55,7 @@ public:
     bool reads_only() const {
         return std::all_of(commands.begin(), commands.end(), [](const Bytes& cmd) {
             return cmd==Bytes{0x21,1} || cmd==Bytes{0x1c,3} || (cmd[0] == 0x1a && cmd.size() == (cmd[1] == 3 ? 2 : 4)) || cmd == Bytes{0x0f} || cmd == Bytes{0x1c,0} || cmd == Bytes{0x14,0x0a} ||
-                (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26 || cmd[0] == 0x16));
+                (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26 || cmd[0] == 0x16 || cmd[0] == 0x1b));
         });
     }
     bool open(std::string&) override { opened = true; lost=false; ++opens; return true; }
@@ -79,7 +88,7 @@ public:
             else {reply=cmd;const auto& value=cmd[1]==0x11?po_meter:alc_meter;reply.insert(reply.end(),value.begin(),value.end());}
         } else if (cmd == Bytes{0x1c,3}) {
             reply=cmd;
-            const auto& tx=freq[split==1&&!wrong_tx?1:0];
+            const auto& tx=freq[(split==1)!=wrong_tx?1:0];
             reply.insert(reply.end(),tx.begin(),tx.end());
         } else if(cmd==Bytes{0x1c,0,1}||cmd==Bytes{0x1c,0,0}) {
             if(cmd.back()||!held_ptt)keyed=cmd.back();
@@ -87,7 +96,25 @@ public:
             ack();
         } else if(cmd==Bytes{0x21,1})reply={0x21,1,rit};
         else if(cmd==Bytes{0x21,1,0}||cmd==Bytes{0x21,1,1}) {rit=cmd[2];ack();}
-        else if (cmd[0] == 0x1a || cmd[0] == 0x16) {
+        else if (cmd[0] == 0x16 && (cmd[1] == 0x42 || cmd[1] == 0x43 || cmd[1] == 0x4b)) {
+            check(mode[0][0]==5,"tone function outside FM");
+            if(cmd.size()==2)reply={0x16,cmd[1],std::uint8_t(tones[0].enabled==cmd[1])};
+            else {
+                check(cmd.size()==3&&cmd[2]<=1,"malformed tone function");
+                if(!ignore_tones)tones[0].enabled=cmd[2]?cmd[1]:0;
+                ack();
+            }
+        } else if (cmd[0] == 0x1b) {
+            check(mode[0][0]==5&&cmd[1]<=1,"tone frequency outside FM");
+            auto& setting=cmd[1]?tones[0].squelch:tones[0].repeater;
+            if(cmd.size()==2) {
+                reply=cmd;reply.insert(reply.end(),setting.begin(),setting.end());
+            } else {
+                check(cmd.size()==2+setting.size(),"malformed tone frequency");
+                if(!ignore_tones)setting.assign(cmd.begin()+2,cmd.end());
+                ack();
+            }
+        } else if (cmd[0] == 0x1a || cmd[0] == 0x16) {
             const Bytes key(cmd.begin(),cmd.begin() + (cmd[0] == 0x16 || cmd[1] == 3 ? 2 : 4));
             auto& value = audio.at(key.back());
             if (cmd == key) {
@@ -104,7 +131,7 @@ public:
                 ack();
             }
         } else if (cmd == Bytes{0x07,0xb0}) {
-            std::swap(freq[0],freq[1]);std::swap(mode[0],mode[1]);ack();
+            std::swap(freq[0],freq[1]);std::swap(mode[0],mode[1]);std::swap(tones[0],tones[1]);ack();
         } else if (cmd == Bytes{0x14,0x0a}) {
             reply={0x14,0x0a};
             reply.insert(reply.end(),power[band()].begin(),power[band()].end());
@@ -300,7 +327,14 @@ void data_profile() {
         const auto initial=f->freq;const auto modes=f->mode;
         if(failure==0){f->audio[3]={0x10};f->ignore_audio=true;}
         if(failure==1)f->audio[3]={0x2a};
-        if(failure==2)f->audio[0x89]={0,0};
+        if(failure==2) {
+            f->audio[0x89]={0,0};
+            check(rig.tune(split).empty()&&rig.usb_mod_level()==0&&!rig.key_transmit().empty()&&
+                  !f->keyed&&f->audio.at(0x89)==Bytes{0,0},"muted split must stay receive-only");
+            check(rig.release().empty()&&f->freq==initial&&f->mode==modes&&!f->split,
+                  "muted split restore");
+            continue;
+        }
         if(failure==3)f->audio[0x84]={2};
         if(failure==5)f->wrong_tx=true;
         if(failure==4) {
@@ -312,6 +346,149 @@ void data_profile() {
             if(failure!=0)check(f->freq==initial&&f->mode==modes&&!f->split,
                     "known setup failure left a changed dial or split");
         }
+    }
+}
+void console_profiles() {
+    const RigPlan usb{14074000,14074000,false,false,{},RigProfile::console_usb};
+    const RigPlan lsb{7074000,7074000,true,false,{},RigProfile::console_lsb};
+    const RigPlan am{10000000,0,false,true,{},RigProfile::console_am};
+    const RigPlan fm{146520000,0,false,true,{},RigProfile::console_fm};
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        f->split=0x12;f->audio[0x46]={1};f->audio[0x91]={1};f->audio[3]={0x12};
+        const auto freq=f->freq,mode=f->mode;
+        const auto audio=f->audio;
+        const auto tones=f->tones;
+        const auto power=f->power;
+        for(auto plan:{usb,lsb,fm,am}) {
+            const bool data=console_data(plan.profile);
+            const auto code=std::uint8_t(data?(plan.tx_lsb?0:1):plan.profile==RigProfile::console_fm?5:2);
+            // The first profile leaves DUP+ with explicit SIMPLEX (0x10).
+            // Subsequent changes need only the ordinary split-off command.
+            const auto simplex=plan.profile==RigProfile::console_usb?0x10:0;
+            check(rig.tune(plan).empty()&&rig.tune(plan,true).empty()&&f->mode[0]==Bytes{code,std::uint8_t(data),1}&&
+                  f->split==simplex&&f->freq[1]==freq[1]&&f->mode[1]==mode[1]&&f->audio[0x46]==Bytes{0}&&!rig.rf_power_level(),
+                  "Console mode, simplex selection or VOX");
+            if(data) {
+                check(rig.usb_mod_level()==128&&f->audio.at(0x91)==Bytes{3}&&f->audio.at(3)==Bytes{0x34},
+                      "Console USB audio or width");
+                check(rig.key_transmit().empty()&&f->keyed,"Console CI-V PTT");
+                auto moved=plan;
+                moved.rx_dial_hz+=1;moved.tx_dial_hz+=1;
+                check(!rig.tune(moved,false,true).empty()&&f->keyed,"Console retuned during TX");
+                check(rig.finish_transmit().empty()&&!f->keyed,"Console PTT cleanup");
+            } else check(!rig.key_transmit().empty()&&!rig.usb_mod_level(),"AM or FM permitted software PTT");
+        }
+        check(rig.release().empty()&&f->audio==audio&&f->tones==tones&&f->power==power&&
+              f->mode==mode&&f->freq==freq&&f->split==0x12,"Console failed to restore operator settings");
+        check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+            return c[0]==0x14||c==Bytes{7,0xb0}||c==Bytes{0x0f,1};
+        }),"Console touched RF power, exchanged VFOs or enabled split");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto powered=usb;powered.tx_power_watts=1;
+        auto split=usb;split.tx_dial_hz++;
+        auto wrong_side=usb;wrong_side.tx_lsb=true;
+        auto voice_tx=fm;voice_tx.receive_only=false;voice_tx.tx_dial_hz=voice_tx.rx_dial_hz;
+        for(auto plan:{powered,split,wrong_side,voice_tx})
+            check(!rig.tune(plan).empty()&&!f->opens,"invalid Console plan accessed a radio");
+        f->audio[0x89]={0,0};
+        check(rig.tune(usb).empty()&&rig.usb_mod_level()==0&&!rig.key_transmit().empty()&&!f->keyed,
+              "muted USB drive should allow RX only");
+        check(rig.release().empty(),"muted Console release");
+        f->audio[0x89]={1,0x28};f->wrong_tx=true;
+        check(rig.tune(usb).empty()&&!rig.key_transmit().empty()&&!f->keyed,
+              "simplex TX frequency was not independently verified");
+    }
+}
+void voice_profiles() {
+    const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};
+    const RigPlan fm{437801640,145989423,false,false,2.,RigProfile::fm_voice,670};
+    const RigPlan voice{435612123,145965123,true,false,.5,RigProfile::ssb_voice};
+    for (bool short_tone : {false,true}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        if(short_tone) {
+            f->tones[0].squelch={0x08,0x85};
+            f->tones[1].repeater={0x08,0x85};
+        }
+        f->audio[0x46]={1};f->audio[0x91]={1};
+        const auto saved_dial=f->freq,saved_modes=f->mode;
+        const auto saved_audio=f->audio;
+        const auto saved_tones=f->tones;
+        const auto saved_power=f->power;
+        bool active=true;
+        check(rig.tune(park).empty()&&f->split==0&&f->mode[0]==Bytes({5,0,1})&&
+              f->freq[0]==Bytes({0,0,0,0x40,4})&&f->freq[1]==saved_dial[1]&&
+              f->tones[0].enabled==0x43&&f->tones[0].squelch==(short_tone?Bytes{0x25,0x41}:Bytes{0,0x25,0x41})&&
+              rig.transmit_state(active).empty()&&!active&&!rig.key_transmit().empty(),
+              "quiet parking or TSQL failed");
+        check(std::count(f->commands.begin(),f->commands.end(),Bytes{0x07})==1,"voice did not select VFO");
+        check(rig.tune(fm).empty()&&f->split==1&&f->mode[0]==Bytes({5,0,1})&&f->mode[1]==Bytes({5,0,1})&&
+              f->tones[0].enabled==0&&f->tones[1].enabled==0x42&&
+              f->tones[1].repeater==(short_tone?Bytes{0x06,0x70}:Bytes{0,0x06,0x70})&&
+              f->audio[0x90]==Bytes{0}&&f->audio[0x91]==Bytes{1}&&f->audio[0x46]==Bytes{0}&&
+              rig.rf_power_level()&&!rig.key_transmit().empty(),
+              "split FM microphone routing or TX-only repeater tone failed");
+        auto next=fm;next.tx_dial_hz+=13;next.rx_dial_hz-=40;
+        const auto before=f->commands.size();
+        check(rig.tune(next).empty()&&f->commands.size()-before<=10&&
+              std::none_of(f->commands.begin()+before,f->commands.end(),[](const Bytes& b) {
+                  return b[0]==0x07||b[0]==0x1b||b[0]==0x14;
+              }),"ordinary FM tracking reconfigured the tone, power or VFOs");
+        check(rig.tune(next,true).empty(),"static FM check failed");
+        next.tone_tenths_hz=744;
+        check(rig.tune(next).empty()&&f->tones[1].repeater.back()==0x44,"access tone did not change");
+        next.tone_tenths_hz=0;
+        check(rig.tune(next).empty()&&f->tones[1].enabled==0,"simple FM kept an access tone");
+        check(rig.tune(voice).empty()&&f->split&&f->mode[0]==Bytes({1,0,1})&&f->mode[1]==Bytes({0,0,1})&&
+              f->tones==saved_tones&&f->audio[0x90]==Bytes{0}&&f->audio[0x91]==Bytes{1}&&
+              !rig.key_transmit().empty()&&!rig.usb_mod_level(),"SSB voice setup or FM handoff failed");
+        next=voice;next.tx_lsb=false;
+        check(rig.tune(next).empty()&&f->mode[1]==Bytes({1,0,1}),"non-inverting voice sideband");
+        next.profile=RigProfile::data;
+        check(rig.tune(next).empty()&&f->mode[0]==Bytes({1,1,1})&&f->mode[1]==Bytes({1,1,1})&&
+              f->audio[0x90]==saved_audio.at(0x90)&&f->audio[0x91]==Bytes{3}&&rig.usb_mod_level(),
+              "voice to data handoff failed");
+        check(rig.tune(fm).empty()&&rig.release().empty()&&f->freq==saved_dial&&f->mode==saved_modes&&
+              f->audio==saved_audio&&f->tones==saved_tones&&f->power==saved_power&&!f->split,
+              "FM release did not restore dials, tones, inputs and power");
+        check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& b) {
+            return b.size()==3&&b[0]==0x1c&&b[1]==0;
+        }),"voice control sent a PTT command");
+    }
+    for(auto profile:{park,voice,fm}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        f->keyed=1;
+        check(!rig.tune(profile).empty()&&f->reads_only(),"initial mic PTT overwritten");
+        f->keyed=0;
+        check(rig.tune(profile).empty(),"setup after releasing mic PTT");
+        f->commands.clear();f->keyed=1;
+        bool active=false;
+        check(rig.transmit_state(active).empty()&&active,"mic PTT not detected");
+        profile.rx_dial_hz+=250;
+        check(!rig.tune(profile,false,true).empty()&&!rig.tune(profile).empty()&&
+              f->reads_only()&&f->keyed,"retuned or unkeyed physical PTT");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto invalid=fm;invalid.tone_tenths_hz=679;
+        check(!rig.tune(invalid).empty()&&!f->opens,"invalid FM tone requested hardware access");
+        f->ignore_tones=true;
+        check(!rig.tune(park).empty(),"unverified quiet squelch accepted");
+    }
+    for (const auto& malformed:{Bytes{0,0x07,0xff},Bytes{0,0x99,0x99}}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        f->tones[0].squelch=malformed;
+        check(!rig.tune(park).empty()&&f->tones[0].squelch==malformed,
+              "malformed FM tone snapshot accepted for restoration");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(fm).empty(),"FM handoff change fixture");
+        f->tones[1].repeater={0,0x07,0x44};
+        check(!rig.tune(park).empty()&&f->tones[1].repeater==Bytes({0,0x07,0x44}),
+              "FM handoff overwrote an operator tone change");
     }
 }
 void explicit_keying() {
@@ -700,7 +877,7 @@ void handoff() {
 }
 int main() {
     try {
-        handoff();
+        handoff();voice_profiles();console_profiles();
         blank_memory_vfo();data_profile();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();

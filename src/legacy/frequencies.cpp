@@ -6,6 +6,12 @@ constexpr auto wspr_window="Receive-only WSPR reference. The audio window is cen
 constexpr auto ft_activity="General activity. The audio cursor is the starting tone.";
 constexpr auto expedition="DXpedition listening reference. Some expedition message formats are unsupported.";
 constexpr auto provisional="Provisional WSJT-X dial. Check local activity and band plan.";
+constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint64_t dial,int norad) {
+    const auto note=norad==43700?"Microwave reference only. Requires converters and full-duplex monitoring.":
+                    mode==Mode::ft8?"FT8 search using the FT4 dial. Open Satellite for Doppler tracking.":
+                                     "FT4 search dial. Open Satellite for Doppler tracking.";
+    return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",1500,mode,note,TimePreset::automatic,norad};
+}
 constexpr Frequency entries[] = {
     // WSJT-X 3.0.2 working frequencies. USB dial values, not RF tone centers.
     {"WSPR","WSPR 2200 m",136000,"USB",1500,std::nullopt,wspr_window},
@@ -152,7 +158,24 @@ constexpr Frequency entries[] = {
     {"Time","DCF77 77.5 kHz",76500,"USB",1000,std::nullopt,"DCF77 amplitude code; phase code is not decoded."},
     {"LowFER","185.185 kHz activity",183685,"USB",1500,std::nullopt,"Reported SIW WSPR-15 and Opera-32 activity. Schedules can change."},
     {"LowFER","185.3 kHz activity",183800,"USB",1500,std::nullopt,"Observed US beacon activity area; not an exclusive channel."},
+    // Operator search dials. See _ref/satellite/Astra-6.3/legacy-satellite-presets.md.
+    satellite_preset(Mode::ft8,"FT8 RS-44 search",435612000,44909),
+    satellite_preset(Mode::ft8,"FT8 JO-97 search",145857000,43803),
+    satellite_preset(Mode::ft8,"FT8 AO-73 search",145952000,39444),
+    satellite_preset(Mode::ft8,"FT8 TO-108 search",145917000,44881),
+    satellite_preset(Mode::ft8,"FT8 QO-100 reference",10489540000ULL,43700),
+    satellite_preset(Mode::ft4,"FT4 RS-44 search",435612000,44909),
+    satellite_preset(Mode::ft4,"FT4 JO-97 search",145857000,43803),
+    satellite_preset(Mode::ft4,"FT4 AO-73 search",145952000,39444),
+    satellite_preset(Mode::ft4,"FT4 TO-108 search",145917000,44881),
+    satellite_preset(Mode::ft4,"FT4 QO-100 reference",10489540000ULL,43700),
 };
 }
 std::span<const Frequency> frequencies() {return entries;}
+const Frequency* satellite_frequency(int norad,Mode profile) {
+    if(norad<=0)return nullptr;
+    for(const auto& entry:entries)
+        if(entry.satellite_norad==norad&&entry.profile==profile)return &entry;
+    return nullptr;
+}
 }

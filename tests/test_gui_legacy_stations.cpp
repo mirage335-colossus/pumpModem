@@ -65,6 +65,8 @@ void streams() {
     stream.segment=1;
     stream.detections={{{M::ft8,800},"CQ RU N9OY EN43"},{{M::morse,700},"DE K1ABC QTH FN"},{{M::morse,700},"42 "},
         {{M::olivia4_2000,1500},"QTH IO91\n"},{{M::bpsk31,1000},"QTH FM"}};
+    stream.detections.front().standard_grid=true;
+    stream.detections.push_back({{M::ft4,1100},"CQ W1XYZ FN44"}); // Free text with no encoded grid.
     traffic.consume(stream,{M::ft4,1500});
     stream.segment=2;stream.detections={{{M::bpsk31,1000},"19\n"}};
     traffic.consume(stream,{M::ft4,1500});

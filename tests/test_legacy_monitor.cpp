@@ -103,15 +103,18 @@ namespace fixture {
 std::mutex mutex;
 std::condition_variable changed;
 bool hold=false,entered=false,release=false,emit=true,large=false,fail=false;
+bool scripted_ft=false;
 std::atomic<unsigned> browsers=0,fts=0,pushes=0,ft_pushes=0;
+std::atomic<unsigned> gpu_switches=0;
+std::atomic<std::size_t> live_ft_pcm=0,history_ft_pcm=0;
 std::atomic<std::size_t> samples=0;
 std::thread::id dsp_thread;
 std::vector<float> received;
 const char* stage="initial";
 void check(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 void reset() {
-    std::lock_guard lock(mutex);hold=entered=release=large=fail=false;emit=true;
-    pushes=ft_pushes=0;samples=0;received.clear();dsp_thread={};
+    std::lock_guard lock(mutex);hold=entered=release=large=fail=scripted_ft=false;emit=true;
+    pushes=ft_pushes=gpu_switches=0;samples=live_ft_pcm=history_ft_pcm=0;received.clear();dsp_thread={};
 }
 }
 namespace datapump::legacy {
@@ -138,10 +141,23 @@ void SignalBrowser::flush() {}
 void SignalBrowser::reset() {}
 std::size_t SignalBrowser::track_count() const {return 1;}
 bool SignalBrowser::overloaded() const {return false;}
-struct FtxBrowser::Impl {Callback callback;};
+struct FtxBrowser::Impl {Callback callback;bool historical=false;GridCallback grid{};};
 FtxBrowser::FtxBrowser(bool,Callback callback):impl_(std::make_unique<Impl>(Impl{std::move(callback)})) {++fixture::fts;}
+FtxBrowser::FtxBrowser(bool historical,GridCallback grid,bool refine,bool):impl_(std::make_unique<Impl>()) {
+    // Non-satellite monitors also use this callback to distinguish encoded
+    // grid fields from grid-like free text. Only the scripted satellite
+    // stream requires the additional live refinement bank.
+    if(fixture::scripted_ft)fixture::check(historical||refine,"Satellite live search lost fine refinement");
+    impl_->historical=historical;impl_->grid=std::move(grid);++fixture::fts;
+}
+void FtxBrowser::gpu_enabled(bool) {++fixture::gpu_switches;}
 FtxBrowser::~FtxBrowser() {--fixture::fts;}
-void FtxBrowser::push(std::span<const float>) {++fixture::ft_pushes;}
+void FtxBrowser::push(std::span<const float> pcm) {
+    if(fixture::scripted_ft&&impl_->grid)
+        impl_->grid({Mode::ft4,1200+100.*pcm.front()},"CQ K1ABC FN42",0,true);
+    (impl_->historical?fixture::history_ft_pcm:fixture::live_ft_pcm)+=pcm.size();
+    ++fixture::ft_pushes;
+}
 void FtxBrowser::reset() {}
 FtxStatistics FtxBrowser::statistics() const {return {};}
 }
@@ -157,6 +173,70 @@ template<class Predicate> void until(Predicate done) {
     }
 }
 void close(Monitor& monitor) {monitor.close();until([&]{return monitor.ready_to_close();});}
+void satellite_corrected_boundaries() {
+    fixture::reset();fixture::emit=false;fixture::scripted_ft=true;
+    Monitor monitor;
+    monitor.configure(true,1,false,Monitor::Scope::satellite);
+    const auto observe=monitor.timed_observer([step=0](std::span<const float>,double,std::span<float> output) mutable {
+        if(++step==2)return false;
+        std::fill(output.begin(),output.end(),step==1?.25f:step==3?.5f:.9f);
+        return true;
+    });
+    const auto origin=std::chrono::steady_clock::now();
+    const std::vector<float> pcm(400);
+    observe({},sample_rate,origin);
+    const auto segment=monitor.poll().segment;
+    const auto send=[&](unsigned i){observe(pcm,sample_rate,origin+i*50ms);};
+    send(1);monitor.poll();until([]{return fixture::ft_pushes==2;});
+    const auto same=monitor.poll();
+    check(same.detections.size()==1&&!same.detections.front().ft_corrected,
+          "Corrected copy 25 Hz from raw duplicated an FT message");
+    send(2);
+    until([]{return fixture::ft_pushes==3&&fixture::fts==1;});
+    send(3);until([]{return fixture::ft_pushes==5;});
+    const auto separate=monitor.poll();
+    check(separate.segment==segment&&separate.detections.size()==1&&separate.detections.front().ft_corrected&&
+          separate.detections.front().config.carrier_hz==1250&&separate.detections.front().sample_end==40320+800,
+          "Correction gap lost a distinct carrier or the original sample position");
+    send(4);until([]{return fixture::ft_pushes==7;});
+    monitor.retune();
+    check(monitor.poll().detections.empty(),"An old virtual-dial hit escaped after retuning");
+    close(monitor);
+}
+void satellite_history_boundaries() {
+    fixture::reset();fixture::emit=false;
+    Monitor monitor;const auto observe=monitor.observer();
+    constexpr auto scope=Monitor::Scope::satellite;
+    monitor.configure(true,1,false,scope);
+    observe({},sample_rate);
+    const auto segment=monitor.poll().segment;
+    const std::vector<float> block(sample_rate);
+    for(unsigned i=0;i<61;++i) {
+        observe(block,sample_rate);
+        until([&]{return monitor.poll().sample_end==(i+1)*sample_rate;});
+    }
+    check(!fixture::history_ft_pcm,"Disabled history processed captured PCM");
+    monitor.configure(true,1,true,scope,true);
+    until([&]{return fixture::history_ft_pcm>=60*sample_rate;});
+    check(fixture::history_ft_pcm==60*sample_rate&&fixture::live_ft_pcm==61*sample_rate&&
+          fixture::gpu_switches==1&&monitor.poll().segment==segment,
+          "History retention or GPU toggle interrupted live satellite decoding");
+    monitor.configure(true,1,false,scope);
+    until([&]{return fixture::fts==1;});
+    monitor.discard_detections();
+    monitor.configure(true,1,true,scope);
+    observe(block,sample_rate);
+    until([&]{return fixture::history_ft_pcm>=61*sample_rate;});
+    check(fixture::history_ft_pcm==61*sample_rate&&monitor.poll().sample_end==62*sample_rate,
+          "Clearing satellite history replayed stale PCM or reset the sample clock");
+    monitor.retune();
+    observe(block,sample_rate);
+    until([&]{return fixture::history_ft_pcm>=62*sample_rate;});
+    const auto fresh=monitor.poll();
+    check(fixture::history_ft_pcm==62*sample_rate&&fresh.segment>segment&&fresh.sample_end==sample_rate,
+          "Retune spliced two satellite tracks into one FT search");
+    close(monitor);
+}
 void configured_without_audio_closes_immediately() {
     fixture::reset();Monitor monitor;monitor.configure(true,1,false);monitor.poll();
     monitor.observer()({},8000);monitor.poll();monitor.close();
@@ -454,6 +534,8 @@ int main() {
         const auto run=[](const char* stage,auto test){fixture::stage=stage;test();};
         run("idle close",configured_without_audio_closes_immediately);
         run("lifecycle",lifecycle_and_drain);
+        run("satellite FT history",satellite_history_boundaries);
+        run("satellite corrected FT boundaries",satellite_corrected_boundaries);
         run("gap deliveries",published_text_survives_gap);
         run("clear deliveries",clear_deliveries);
         run("SOS history",[]{fixture::reset();historical_sos(sample_rate);});
@@ -475,7 +557,124 @@ int main() {
 #else
 #include "legacy_practice_sos.hpp"
 #include <map>
+#include <random>
 using namespace datapump::legacy;
+
+void satellite_ft_correction() {
+    using namespace std::chrono;
+    // Real input at 3.1 kHz drifts down by 50 Hz/s. Translate the received
+    // samples to a virtual 1.25 kHz dial on a second FT path only.
+    const auto wave=ftx_baseband(Mode::ft4,"CQ K1ABC FN42");
+    const auto phase=[](double carrier,double seconds) {
+        return 2*std::numbers::pi*seconds*(carrier-25*seconds);
+    };
+    std::vector<float> pcm(10*sample_rate);
+    constexpr std::size_t offset=2*sample_rate+5600;
+    for(std::size_t n=0;n<wave.size();++n) {
+        const auto angle=phase(3100,double(n)/sample_rate);
+        pcm[offset+n]=.5f*std::imag(wave[n]*std::polar(1.f,float(angle)));
+    }
+    const auto origin=steady_clock::now()-1h;
+    const auto expected=duration<double>((system_clock::now()-1h).time_since_epoch()).count();
+    const auto producer=std::this_thread::get_id();
+    std::atomic<bool> clock_ok=true;
+    Monitor monitor;
+    monitor.configure(true,1,false,Monitor::Scope::satellite);
+    const auto observe=monitor.timed_observer([&,n=std::size_t{},anchor=0.](std::span<const float> input,
+            double utc,std::span<float> output) mutable {
+        if(!n)anchor=utc;
+        if(std::abs(anchor-expected)>.1||std::abs(utc-anchor-double(n)/sample_rate)>1e-6||
+           std::this_thread::get_id()==producer||input.size()!=output.size())clock_ok=false;
+        if(n<2*sample_rate) {n+=input.size();return false;}
+        for(std::size_t i=0;i<input.size();++i,++n) {
+            const auto t=utc-anchor+(double(i)-offset)/sample_rate;
+            output[i]=float(2*std::cos(phase(1850,t))*input[i]);
+        }
+        return true;
+    });
+    observe({},sample_rate,origin);
+    const auto segment=monitor.poll().segment;
+    unsigned hits=0;
+    for(unsigned second=0;second<10;++second) {
+        // Buffer delivery jitters after the initial captured timestamp.
+        observe(std::span(pcm).subspan(second*sample_rate,sample_rate),sample_rate,
+                origin+seconds(second+1)+(second%2?150ms:0ms));
+        const auto deadline=steady_clock::now()+5s;
+        for(;;) {
+            const auto state=monitor.poll();
+            if(state.loss||state.segment!=segment)throw std::runtime_error("Corrected FT capture lost continuity");
+            for(const auto& hit:state.detections)if(is_ft(hit.config.mode)) {
+                if(hit.config.mode!=Mode::ft4||!hit.ft_corrected||hit.config.historical_search||
+                   !hit.standard_grid||hit.text!="CQ K1ABC FN42"||std::abs(hit.config.carrier_hz-1250)>12||
+                   std::abs(double(hit.sample_end)-offset-wave.size())>500)
+                    throw std::runtime_error("Incorrect corrected FT4 carrier, message or capture timestamp");
+                ++hits;
+            }
+            if(state.sample_end==(second+1)*sample_rate)break;
+            if(steady_clock::now()>deadline)throw std::runtime_error("FT correction monitor timed out");
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+    if(hits!=1||!clock_ok)throw std::runtime_error("Failed to recover one drifting FT4 from the captured sample clock");
+}
+
+void satellite_ft_search() {
+    using namespace std::chrono_literals;
+    // Deliberately bury the second FT4 CQ 5 Hz from the first. Revisit
+    // recorded PCM only after the whole FT8 transmission has finished.
+    const auto wave=[](Mode mode,double hz,std::string text) {
+        auto tx=detail::ftx_transmitter({mode,hz},std::move(text),{});
+        std::vector<float> samples(15*sample_rate);
+        samples.resize(tx->read(samples));
+        return samples;
+    };
+    const auto loud=wave(Mode::ft4,1234.5,"CQ K1ABC FN42");
+    const auto faint=wave(Mode::ft4,1239.5,"CQ W9XYZ EN37");
+    const auto eight=wave(Mode::ft8,2291,"CQ K1ABC FN42");
+    std::vector<float> pcm(24*sample_rate);
+    constexpr std::size_t offset=5600;
+    std::mt19937 random(1976);std::normal_distribution<float> noise(0,.02f);
+    for(std::size_t n=0;n<loud.size();++n)pcm[offset+n]=loud[n]+.08f*faint[n]+noise(random);
+    std::copy(eight.begin(),eight.end(),pcm.begin()+offset+8*sample_rate);
+    Monitor monitor;
+    monitor.configure(true,1,false,Monitor::Scope::satellite);
+    const auto observe=monitor.observer();
+    observe({},sample_rate);
+    const auto segment=monitor.poll().segment;
+    unsigned live4=0,live8=0,recovered=0;
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+10s;
+        for(;;) {
+            const auto state=monitor.poll();
+            if(state.loss||state.segment!=segment)throw std::runtime_error("Satellite FT lost its input segment");
+            for(const auto& hit:state.detections)if(is_ft(hit.config.mode)) {
+                const bool ft8=hit.config.mode==Mode::ft8;
+                const auto end=offset+(ft8?8*sample_rate+eight.size():loud.size());
+                if(!hit.standard_grid||std::abs(double(hit.sample_end)-end)>1500)
+                    throw std::runtime_error("Satellite FT lost standard grid or original sample clock");
+                if(hit.text=="CQ K1ABC FN42"&&!hit.config.historical_search)
+                    ++(ft8?live8:live4);
+                else if(hit.text=="CQ W9XYZ EN37"&&!ft8&&hit.config.historical_search)
+                    ++recovered;
+                else throw std::runtime_error("Unexpected live or duplicate retrospective FT result - "+hit.text);
+            }
+            if(done(state))return;
+            if(std::chrono::steady_clock::now()>deadline)
+                throw std::runtime_error("Satellite FT monitor timeout - "+state.ft_status);
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    for(std::size_t at=0;at<pcm.size();at+=sample_rate) {
+        observe(std::span(pcm).subspan(at,sample_rate),sample_rate);
+        wait([&](const auto& state){return state.sample_end==at+sample_rate;});
+    }
+    if(live4!=1||live8!=1||recovered)throw std::runtime_error("Satellite live search missed FT4 or FT8");
+    monitor.configure(true,1,true,Monitor::Scope::satellite);
+    wait([](const auto& state){
+        return state.ft_status.find(" deep")!=std::string::npos&&state.ft_status.find("pending")==std::string::npos;
+    });
+    if(live4!=1||live8!=1||recovered!=1)throw std::runtime_error("Satellite history failed to add exactly one weak CQ");
+}
 
 void practice_session(const std::vector<morse_fixture::PracticeCall>& calls,double hz,
                       double tolerance,bool historical) {
@@ -556,6 +755,8 @@ void consecutive_calls() {
 
 int main() {
     try {
+        satellite_ft_correction();
+        satellite_ft_search();
         historical_sos(16000);
         practice_sos({},false);
         practice_sos({.first=7,.second=7,.inner=2},true);

@@ -25,6 +25,9 @@ Local changes to the retained core are as follows.
 * Accumulate Costas neighbor differences across contiguous frequency bins.
   A fixed tile bounds the workspace and preserves partial sync groups, integer
   scoring, search order and the ordering of tied candidates in the heap.
+* Expose that same heap through `ftx_select_candidates_range` for the
+  optional Vulkan search. The host supplies the same observation order and
+  truncating integer normalization as the tiled CPU search.
 * In `bp_decode`, map each parity check to its incident variable edges once
   per codeword needing correction. The three variable messages are stored
   in contiguous streams. Each outgoing check product omits one factor while

@@ -58,6 +58,158 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Automatic satellite power and RS-44 return pass, 22 December 2026 UTC
+
+The [Auto calculation](../_ref/satellite/Astra-6.3/automatic-demand.md)
+uses the nominal sustained shared output and input gain of each LEO
+mode. The [step checks](../tests/test_satellite_planning.cpp) cover the
+4 W operator boundary, VHF and UHF floors, AO-7 B, positive antenna gain,
+AO-73 peak limit, extended dials and external attenuation. The
+[two-leg tests](../tests/test_satellite_link.cpp) keep the 3 W linear
+comparison and separately check an Auto case that compresses under
+higher gain. The [pass checks](../tests/test_satellite_transfer.cpp)
+independently reconstruct the RS-44 demand over the common pass and
+exercise fixed, self-exposed and changing courtesy. A 29 W setting at
++3 dBi is the highest VHF step within 20% at closest approach in that
+fixture. These are calculations with assumed conversion gains.
+
+The [panel fixture](../tests/test_satellite_panel.cpp) caught a JO-97
+case in which a 3 W selection worked while 4 W appeared to need another
+3 dB. At 4 W the peak quote selected a 262.144 s train whose edges fell
+too low. A single intermediate geometry can now recover a 196.608 s
+train. The planner checks its full interval again, including the launch
+allowance. The [adjacent UHF steps](../tests/test_satellite_transfer.cpp)
+at 2.1 and 2.45 W still fell short by 0.25 dB. Each step from 2.8
+through 3.85 W admitted the shorter train. The panel's reference 2 W
+selection still requires 1.25 dB more sensitivity. This bounded retry
+does not prove optimality.
+
+The [attended field record](../_ref/satellite/Astra-6.3/rs44-auto-field.md)
+documents 40 incoming FT4 log lines and 17 local FT4 transmissions,
+including one nominal 20 W and three nominal 30 W calls. The latter
+three showed raw Po 101, 95 and 97 out of 255, each with ALC 11.
+The paired USB mixer returned to its original setting. This was a
+bounded Legacy controller exercise. There was no calibrated RF or
+satellite output measurement, independent reception of AB3PI, or
+on-air verification of Matrix scheduling, Auto at full scale or
+the courtesy envelope. [Session](../tests/test_legacy_session.cpp)
+and [virtual radio](../tests/test_gui_legacy_live.cpp) checks cover
+fixed FT slots, cancellation, late handoff and clock changes.
+Building the separate GUI polling fixture exposed a duplicate Legacy
+session implementation at link time. Its test double and the real
+controller now share the [slot calculation](../include/datapump/legacy/session.hpp)
+without having to link a second session.
+
+The first full Matrix group passed 38 of 40 tests. The panel exceeded
+60 seconds and the Matrix GUI missed its 30-second six-replay deadline
+with one replay still running. The GUI passed in isolation in 140.90 s
+overall, retaining the family deadline. CTest now runs it serially.
+The panel passed in a direct run but exceeded 60 seconds even in the
+isolated CTest run. Instrumentation under load put about 21 s in radio
+and setup, 32 s in map and row checks and 34 s in the remaining
+application checks. They now have separate CTest entries, each with
+the same 60 s limit. Running the binary with no arguments still checks
+all three in order. Changing only the TX radius now invalidates the
+link assessments while reusing the same pass geometry when the orbital
+adjustments and station centers are unchanged.
+
+All **39 focused tests passed** after the repairs, including the three
+panel groups in 12.70, 23.12 and 27.56 seconds respectively, the Legacy
+polling fixture and the live GUI fixture with virtual hardware. The
+**28 shared contract checks passed**, including the native offline
+check. The native GUI, Rev GUI and WebAssembly worker built, and the
+Web worker and renderer checks passed. The full Matrix group was not
+repeated after the focused reruns. These results apply to the local
+builds and fixtures. The Rev compiler also reported an existing width
+comparison warning in `src/gui/bitmap.hpp`.
+
+## Legacy live radio, FT search and drive checks, 22 December 2026 UTC
+
+A [Cedar Park field study](../_ref/satellite/Astra-6.3/rs44-legacy-field.md)
+records the site assumptions, elements, waveform timing, decoded text,
+spectrum measurements and drive settings. An attended diagnostic using
+the native components with the offline guard logged 82 tracked RS-44
+FT4 events, no FT8 and no reply or independent spot for AB3PI. Seven
+FT4 and one FT8 playback completed through PTT release with zero indicated
+Po. Two earlier preflights declined to key. A separate terrestrial
+comparison at the same 8 W request and 0.78 peak on both channels gave
+Po 0 then 50/255 as the paired mixer moved from −23 to −12 dB. ALC was
+13/255 for both. This is evidence for checking drive, without a calibrated
+RF or noise measurement. A subsequent low pass yielded the LASARsat
+CW identifier.
+
+The [field measurements](../_ref/satellite/Astra-6.3/rs44-legacy-field.md)
+retain the event geometry and a short waveform with complementary
+decoder outcomes. They support repeatable comparisons that counts
+alone cannot provide. The larger scratch recordings and per-callback
+logs served to check the field counts and select this excerpt. After
+the replay and validation record agree, retire temporary investigation
+binaries, intermediate build logs and redundant working copies. Preserve
+the research measurements and their provenance.
+
+The raw live replay and deeper pass found 79 and one additional FT4 event
+across the five main segments. Their union with the field log contains 88.
+The two searches had different window boundaries. This is not a count
+from one integrated GUI run. Rebuilding the [native replay](../_ref/satellite/Astra-6.3/calculations/rs44-tracked-replay.cpp)
+on the retained 35.9685 s excerpt reproduced six field events, five raw
+live and one additional historical event, five common to both methods.
+An early capture lost its detector windows on short adjacent callbacks.
+The [monitor fixture](../tests/test_satellite_monitor.cpp) exercises this
+pattern, corrected and raw audio continuity, cancellation, muted input
+and control loss. The [Legacy monitor fixture](../tests/test_legacy_monitor.cpp)
+checks duplicate handling, historical coverage and capture isolation.
+
+With the production Legacy controller and the Linux offline guard, a
+receive-only hardware check followed RF Shift from 144.170 to 144.174 MHz
+USB-D, resumed continuous FT search, parked at 440 MHz FM with TSQL
+while waiting for RS-44, returned to 144.174 MHz USB-D and closed.
+A separate no-playback check of the new mixer code read both channels
+at 105/128, verified 116/128, then verified restoration to 105/128.
+No physical unplug, new udev rule, microphone exchange or on-air send
+through the final GUI was tested. The process still had NoNewPrivs set.
+Memory-only tests cover port changes, reconnect, delayed PTT and restoration.
+
+The [FT fixture](../tests/test_legacy_ftx.cpp) ran with `--require-gpu` on
+the local Ryzen 5 PRO 5650U, 15,677,412 KiB RAM, AMD Radeon Graphics
+(RADV RENOIR). This exercised the intended integrated GPU on the radio
+host. Twelve synchronization grids and both recorded modes agreed with
+the CPU. FT4 live and history found 14 and 16 messages with 15 and 10 GPU
+candidate searches. FT8 found eight in each with 71 and 42 searches.
+Only integer synchronization search used Vulkan. FFT, ranking, decoding
+and subtraction ran on CPU. These are functional checks. No throughput,
+maximum sensitivity or broader hardware qualification follows.
+
+The native GUI and Rev build linked. All 41 focused GUI, Legacy, radio,
+satellite and offline CTest selections passed, as did the 28 contract
+checks, forced FT fallback, Legacy boundary and USB installer fixtures.
+The WebAssembly worker built and the worker and renderer tests passed.
+During development a narrow footer layout failed, a split restoration
+fixture confused duplex with simplex, and a scripted monitor assumed a
+grid callback always implied refined reception. The layout and fixtures
+were corrected and rerun. Native USB and Vulkan results apply only to
+the native paths. The earlier receive-only trial below predates these
+new field checks.
+
+## Legacy live satellite tracking, 21 December 2026 UTC
+
+The [dial and station tests](../tests/test_satellite_legacy.cpp) exercise
+both Doppler signs, inversion, waterfall selection, CTCSS, simplex parking,
+replacement USB devices, muted playback and loss of a pass. The
+[Legacy GUI fixture](../tests/test_gui_legacy_live.cpp) exercises the
+Frequencies → Satellite path, missing USB, a live Morse send through
+in-memory CI-V and audio, failed playback with draft retention and resumed
+RX, then return to Console. [Radio](../tests/test_satellite_rig.cpp) and
+[monitor](../tests/test_satellite_monitor.cpp) checks cover physical PTT
+holds, split, tones, voice and USB-D transitions and restoration.
+
+The [Cedar Park check](../_ref/satellite/Astra-6.3/legacy-satellite-presets.md#direct-usb-checks-in-cedar-park)
+exercised physical receive tuning and built-in audio with the native
+offline guard enabled on the tracking runs. No on-air identification,
+voice exchange, physical keying, output measurement or contact is claimed.
+The [permission tests](../tests/test_ic7100_usb_access.py) used fixtures.
+The existing serial ACL worked. A no-new-privileges launch prevented the
+optional udev installation, so persistence across a real unplug is untested.
+
 ## Satellite reception area, 21 December 2026 UTC
 
 The [reception-area calculation](../_ref/satellite/Astra-6.3/reception-area.md)

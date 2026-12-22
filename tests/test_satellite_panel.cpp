@@ -316,8 +316,10 @@ void model() {
     check(status.find("site error alone may exceed search")!=std::string::npos,
           "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
-    check(panel.effective_watts()&&*panel.effective_watts()<=10.&&
+    check(panel.effective_watts()&&*panel.effective_watts()==50.&&
           status.find("USB Auto · up to 100%")!=std::string::npos&&
+          status.find("Est. relay demand ")!=std::string::npos&&
+          status.find("Auto target 20% mean · nominal gain")!=std::string::npos&&
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
     check(panel.select(F::satellite_power,"4"),"could not switch from Auto to a station limit");
@@ -489,8 +491,15 @@ void transient_map_coverage() {
         const double radius=satellite_coverage_rad(*it,pos->altitude_km,settings);
         check(radius>0,"missing reference FSK range");
         settings.health=spacecraft_state(orbit,*it,utc,SpacecraftScenario::stressed);
-        check(settings.health.relay&&satellite_coverage_rad(*it,pos->altitude_km,settings)==0,
-              "fixture must exercise a powered but faded relay");
+        const double faded=satellite_coverage_rad(*it,pos->altitude_km,settings);
+        check(settings.health.relay&&faded>0&&faded<radius,
+              "full-range fixture must exercise reduced coverage on a powered relay");
+        settings.watts=4;
+        check(satellite_coverage_rad(*it,pos->altitude_km,settings)==0,
+              "station limit did not expose the faded outage");
+        settings.health={};
+        check(satellite_coverage_rad(*it,pos->altitude_km,settings)>0,
+              "station limit alone removed the reference footprint");
         const auto range="R "+std::to_string(std::lround(6371*radius))+" km";
         for(bool expanded:{false,true}) {
             constexpr unsigned width=545,height=249;
@@ -568,12 +577,22 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
-    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.75 dB"),
+    check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 3.3min"),
+          "Auto failed to use the full radio range "+line(0)+" / "+line(1));
+    panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
+    check(line(0).ends_with("10b 16.4s")&&line(1).ends_with("10b -1.75 dB"),
           "variable payload did not affect the JO-97 sensitivity estimate "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.25 dB"),
+    check(line(0).ends_with("10b 16.4s")&&line(1).ends_with("10b -1.25 dB"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     check(line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
+    // JO-97's longer peak-geometry profile fails near the edges at 4 W.
+    // The shorter profile available at 3 W remains serviceable at both.
+    for(auto watts:{"3","4"}) {
+        panel.select(F::satellite_power,watts);panel.poll(t,true,false,false);
+        check(line(1).ends_with("10b 3.3min"),"a usable JO-97 train was discarded "+line(1));
+    }
+    panel.select(F::satellite_power,"40");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
     check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
@@ -983,6 +1002,12 @@ void courtesy() {
     panel.poll(pass,true,false,false);
     check(panel.channel().has_value()&&status.find("FO-29 V/u")!=std::string::npos,
           "explicit operator selection unavailable "+status);
+    check(panel.begin_transmit(40)&&panel.transmit_power().current()==Power::voice,
+          "manual radio did not reduce drive on FO-29");
+    panel.update_transmit_power(pass+3600);
+    check(panel.transmit_power().current()==Power::full,
+          "uncompensated manual radio kept courtesy after the sensitive relay set");
+    panel.end_transmit();
     panel.select(F::satellite_target,"auto");
     panel.poll(pass,true,false,false);
     check(panel.channel()&&status.find("FO-29 V/u")!=std::string::npos,
@@ -1825,10 +1850,25 @@ void application() {
     app.close();
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
-        power_menu();courtesy();scheduled_contact(false,true);
-        console_power_handoff();places();station_height();geo_availability();geo_equipment();geo_contact(false);geo_contact(true);scheduled_contact(false);scheduled_contact(true);moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        const std::string_view group=argc==2?argv[1]:"";
+        const bool all=argc==1;
+        if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
+            throw std::invalid_argument("Unknown satellite panel test group");
+        if(all||group=="--radio") {
+            power_menu();courtesy();scheduled_contact(false,true);console_power_handoff();
+            places();station_height();geo_availability();geo_equipment();geo_contact(false);
+            geo_contact(true);scheduled_contact(false);scheduled_contact(true);
+        }
+        if(all||group=="--maps") {
+            moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();
+            transient_map_coverage();accelerated_map();
+        }
+        if(all||group=="--application") {
+            simulated_reception();relay_hypotheses();listening_forecast();
+            application();private_file();saved_height();
+        }
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

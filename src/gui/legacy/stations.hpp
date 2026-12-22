@@ -4,6 +4,7 @@
 #include "../ui_contract.hpp"
 #include <array>
 #include <deque>
+#include <span>
 #include <string>
 
 namespace datapump::gui::legacy_ui {
@@ -27,6 +28,7 @@ public:
         }
     }
     bool publish();
+    std::span<const MapPoint> points() const {return points_;}
     BitmapSource bitmap() const {return world_map(points_);}
     std::uint64_t revision() const {return revision_;}
     std::string caption() const;

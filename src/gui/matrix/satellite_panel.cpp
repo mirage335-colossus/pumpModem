@@ -89,6 +89,19 @@ std::string drive_text(double watts) {
     if(watts>0&&watts<1)return compact(watts*1e3)+" mW";
     return compact(watts)+" W";
 }
+// Reference demand uses the same nominal gain and free-space loss as RF
+// control. Report the actual radio step, even when the target is unreachable.
+std::string demand_text(const Mode& m,double range,double gain,double watts,
+                        matrix::AveragePower level,bool automatic) {
+    const double fraction=nominal_demand_fraction(m,range,gain,watts);
+    if(!std::isfinite(fraction)||!(watts>0))return {};
+    const double mean=fraction*matrix::average_fraction(level);
+    const double peak=fraction*matrix::peak_fraction(level);
+    auto percent=[](double x) {return x>0&&x<.0005?std::string("<0.05%"):number(x*100,1)+"%";};
+    auto text="Est. relay demand "+percent(mean)+" mean · "+percent(peak)+" peak";
+    if(automatic)text+="\nAuto target "+number(100*nominal_output_target)+"% mean · nominal gain";
+    return text+"\n";
+}
 double parse(std::string_view text,double limit,const char* label) {
     if(text.starts_with('+'))text.remove_prefix(1);
     double value{};
@@ -489,7 +502,7 @@ std::optional<std::string> SatellitePanel::calibration_context(bool require_veri
     const auto control=std::to_string(percent);
     const auto band=std::to_string(ic7100_power_group(tx_dial_));
     const auto level=monitor_->usb_mod_level();
-    if(!level||usb_mixer_.muted)return {};
+    if(!level.value_or(0)||usb_mixer_.muted)return {};
     // A failed mixer read must not match a prior failure and thereby
     // "verify" the gain of the direct Linux playback path.
     if(usb_&&(!*usb_||usb_mixer_.description.empty()))return {};
@@ -554,7 +567,9 @@ void SatellitePanel::update_transmit_power(double utc) {
     auto& tx=*live_courtesy_;
     if(utc>=tx.updated&&utc-tx.updated<.2)return;
     const auto affected=exposure(tx.target,tx.offset,tx.site,tx.radius,utc);
-    tx.level->store(affected?matrix::AveragePower::voice:matrix::AveragePower::full,std::memory_order_relaxed);
+    // An elevated RF setting for a sensitive target must never run at
+    // full audio during a transient loss of the overlap prediction.
+    tx.level->store((tx.hold_reduced||affected)?matrix::AveragePower::voice:matrix::AveragePower::full,std::memory_order_relaxed);
     tx.updated=utc;
 }
 bool SatellitePanel::begin_transmit(double applied_watts) {
@@ -563,9 +578,11 @@ bool SatellitePanel::begin_transmit(double applied_watts) {
     if(automatic_courtesy()&&predictions_.site) {
         // The in-flight control survives hiding the tab. A later Console
         // transmission never inherits it, even on the same audio device.
+        const bool compensating=field(F::satellite_rig).selected=="auto"&&channel_&&
+                                active_&&power_sensitive(catalog()[*active_]);
         live_courtesy_=LiveCourtesy{channel_?active_:std::nullopt,active_?offset(*active_):0.,
             *predictions_.site,predictions_.radius_miles,
-            std::make_shared<std::atomic<matrix::AveragePower>>(matrix::AveragePower::full),-1e20};
+            std::make_shared<std::atomic<matrix::AveragePower>>(matrix::AveragePower::full),-1e20,compensating};
         update_transmit_power(last_tick_);
     }
     if(field(F::satellite_rig).selected=="auto") {
@@ -669,13 +686,18 @@ void SatellitePanel::reset_receiver(bool hardware_changed) {
     ++context_revision_;
     predictions_.relay_observations.clear();
     predictions_.adjustments.clear();
-    forecasts_.clear();
     if(hardware_changed) {
+        forecasts_.clear();
         predictions_.observations.clear();
         if(!simulating_)clear_diagnostics();
+    } else {
+        // Changing only the TX uncertainty radius leaves both pass centers
+        // and the RX disk unchanged. Drop the radius-dependent assessments.
+        // forecast() rechecks the orbit corrections before reusing geometry.
+        for(auto& [id,f]:forecasts_)f.rows.clear();
+        for(auto& [id,history]:predictions_.observations)
+            for(auto& sample:history)sample.receiver_tag=0;
     }
-    else for(auto& [id,history]:predictions_.observations)
-        for(auto& sample:history)sample.receiver_tag=0;
     for(auto& e:entries_) {
         if(hardware_changed)e.recovery.reset();
         e.fit_result=ReferenceProgress::collecting;
@@ -1088,6 +1110,8 @@ bool SatellitePanel::select(F f,std::string_view id) {
     }
     if(f==F::satellite_ptt) {dirty_=true;return true;}
     if(f==F::satellite_courtesy) {
+        // A change in the steady envelope can change the RF command too.
+        if(field(F::satellite_rig).selected=="auto")accepted_channel_.reset();
         for(auto& [id,forecast]:forecasts_)forecast.rows.clear();
         dirty_=true;
         return true;
@@ -1469,7 +1493,7 @@ void SatellitePanel::update_relay_model(double utc) {
                 <<(mode.inverting?"average reference 1.6 W":"ratings differ by source")<<"\n";
     if(mode.norad==7530&&!mode.inverting)
         evidence<<"Historical reduced sensitivity · compare −14 dB gain and 0 or +14 dB RX noise. Current state unknown.\n";
-    evidence<<"Automatic RX target "<<number(target_input_dbm(mode),1)<<" dBm\n";
+    evidence<<"Auto target at satellite RX "<<number(target_input_dbm(mode),1)<<" dBm\n";
     if(!predictions_.site) {out<<evidence.str();text=out.str();return;}
     const auto up=position(i,utc);
     const auto down=adjusted_position(orbits_.at(mode.norad),utc,peer(),correction(mode.norad,utc));
@@ -1481,10 +1505,16 @@ void SatellitePanel::update_relay_model(double utc) {
     if(simulate)budget.health=spacecraft_state(orbits_.at(mode.norad),mode,utc,budget.scenario);
     if(automatic_courtesy()&&exposure(i,offset(i),*predictions_.site,predictions_.radius_miles,utc))
         budget.courtesy=matrix::AveragePower::voice;
-    if(transfer_) {
+    const bool automatic=budget.automatic_power&&budget.watts>satellite_power_limit_threshold_watts;
+    if(transfer_&&transfer_->index==i) {
         budget.watts=transfer_->link.effective_watts;
         budget.automatic_power=false;
+        if(utc<transfer_->start_utc)budget.courtesy=transfer_->link.courtesy;
+    } else if(active_==i&&channel_&&watts_) {
+        budget.watts=*watts_;
+        budget.automatic_power=false;
     }
+    if(live_courtesy_&&active_==i)budget.courtesy=transmit_power().current();
     const auto quote=satellite_link(mode,*up,*down,budget,offset(i));
     // Hold the very same local drive for the comparison. A better gain
     // hypothesis cannot improve the estimate by commanding more watts.
@@ -1492,7 +1522,9 @@ void SatellitePanel::update_relay_model(double utc) {
     reference.watts=quote.effective_watts;reference.automatic_power=false;
     reference.relay_model={};
     const auto base=satellite_link(mode,*up,*down,reference,offset(i));
-    out<<"Local drive "<<drive_text(quote.effective_watts)<<" peak / "<<drive_text(quote.mean_watts())<<" mean\n";
+    out<<"RF setting "<<drive_text(quote.effective_watts)<<" · "<<drive_text(quote.mean_watts())
+       <<" mean · "<<drive_text(quote.peak_watts())<<" peak\n"
+       <<demand_text(mode,up->range_km,budget.gain_db,quote.effective_watts,quote.courtesy,automatic);
     if(!std::isfinite(quote.cn0_db_hz)||!std::isfinite(base.cn0_db_hz)) {
         out<<"No usable modeled relay path or output at this instant.\n"<<evidence.str();
         text=out.str();return;
@@ -1560,7 +1592,7 @@ SatelliteSettings SatellitePanel::settings() const {
         noise=="quiet"?NoiseEnvironment::quiet:noise=="noisy"?NoiseEnvironment::noisy:NoiseEnvironment::typical,
         field(F::satellite_rig).selected=="auto",
         !simulating_||health=="reference"?SpacecraftScenario::reference:
-        health=="stressed"?SpacecraftScenario::stressed:SpacecraftScenario::typical,{},manual_courtesy(),relay_model(),aging,chain,bands()};
+        health=="stressed"?SpacecraftScenario::stressed:SpacecraftScenario::typical,{},manual_courtesy(),relay_model(),aging,chain,bands(),automatic_courtesy()};
 }
 void SatellitePanel::forecast(double utc) {
     if(!predictions_.site)return;
@@ -2299,6 +2331,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         if(h.fade_db<-.1)s<<"Pattern fade "<<number(h.fade_db,1)<<" dB\n";
                     }
                 }
+                const bool automatic=budget.automatic_power&&budget.watts>satellite_power_limit_threshold_watts;
                 if(budget.automatic_power&&!transfer_) {
                     double watts=satellite_drive_watts(m,p,budget,x);
                     if(transmitting_watts_)watts=*transmitting_watts_;
@@ -2336,9 +2369,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         s<<" declared · "<<drive_text(minimum)<<" nominal at 1%\nVerify station output after attenuation.\n";
                         const double gain=m.norad==43700?budget.qo100->tx_gain_db:budget.gain_db;
                         const double target=target_drive_watts(m,p.range_km,gain);
-                        if(budget.watts>target)
+                        if(budget.watts*matrix::average_fraction(budget.courtesy)>target)
                             s<<"1% exceeds modeled target of "<<drive_text(target)<<" · check attenuation\n";
                     } else s<<" nominal · verify output\n";
+                    if(p.elevation_deg>0)
+                        s<<demand_text(m,p.range_km,budget.gain_db,budget.watts,budget.courtesy,automatic);
                     if(!amateur_rf_hz(plan.tx_dial_hz))s<<"Extended dial · nominal scale only. Measure RF output.\n";
                     if(tx_lo!=0)s<<"External converter · check gain and actual uplink power.\n";
                 } else if(power_unavailable)
@@ -2354,6 +2389,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         // Keep a viable nominal tuning declaration, but publish
                         // the reduced forecast and send only the reduced drive.
                         auto nominal=budget;
+                        nominal.automatic_courtesy=false;
                         nominal.courtesy=matrix::AveragePower::full;
                         const auto tuning=satellite_link(m,p,*rx,nominal,x);
                         if(tuning.plan.fits) {
@@ -2365,6 +2401,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     const auto& legs=quote.relay;
                     const auto relay=transponder(m);
                     const auto eirp_mw=1000*std::pow(10.,legs.carrier_eirp_dbw/10.);
+                    if(!plan.tx_power_watts&&p.elevation_deg>0)
+                        s<<demand_text(m,p.range_km,budget.gain_db,quote.effective_watts,budget.courtesy,automatic);
                     if(quote.courtesy!=matrix::AveragePower::full)
                         s<<"Full drive "<<drive_text(quote.effective_watts)
                          <<(transfer_?" · plan avg ":" · avg ")<<drive_text(quote.mean_watts())<<"\n";

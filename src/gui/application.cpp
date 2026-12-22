@@ -50,12 +50,12 @@ constexpr WindowSizing matrix_window_sizing{
     .min_width=ui::min_width,.min_height=ui::matrix_min_height,.fit_display_height=true};
 }
 struct Application::Impl {
-    explicit Impl(const Launch& launch):controller(!launch.smoke),
+    Impl(const Launch& launch,matrix_ui::SatelliteHardware hardware):controller(!launch.smoke),
         fast_controller([this] {
             return legacy_controller.release_audio()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
             return !fast_controller.using_device()&&!matrix_controller.using_device()&&controller.can_start_audio();
-        },fast_ui::system_clock_control().set),matrix_controller([this] {
+        },fast_ui::system_clock_control().set,std::move(hardware)),matrix_controller([this] {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
         fast_controller.set_capture_observer(legacy_controller.observer());
@@ -171,7 +171,9 @@ const Application::Impl::Modem Application::Impl::modems[]={
     {"matrix","Matrix Modem",[](const Impl& app){return app.matrix_controller.simulation_startup();}},
     {"legacy","Legacy Modem",nullptr}
 };
-Application::Application(Launch options):launch(std::move(options)),impl_(std::make_unique<Impl>(launch)) {
+Application::Application(Launch options):Application(std::move(options),{}) {}
+Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
+    :launch(std::move(options)),impl_(std::make_unique<Impl>(launch,std::move(hardware))) {
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
     impl_->fast_controller.set_developer_mode(launch.smoke);
@@ -524,6 +526,14 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         }
         return;
     }
+    if(control.bitmap==ui::Bitmap::legacy_sat_map) {
+        if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
+           x<width&&y<height) {
+            impl_->legacy_controller.satellite_click(x,y,width,height,revision,right);
+            impl_->next_presentation={};
+        }
+        return;
+    }
     if(right)return;
     if(control.bitmap==ui::Bitmap::legacy_map) {
         if(detached||!click||dragging||!accepts_input(control)||!width||!height||width>16384||height>16384||
@@ -674,6 +684,7 @@ bool Application::page_visible(ui::Page page) const {
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
         if(page!=ui::Page::console&&page!=ui::Page::legacy_trust&&page!=ui::Page::legacy_map&&
+           (page!=ui::Page::legacy_satellite||launch.simulation_only||launch.smoke)&&
            page!=ui::Page::legacy_radio&&page!=ui::Page::legacy_practice&&page!=ui::Page::legacy_suites)return false;
     } else return false;
     const auto& definitions=ui::pages();
@@ -947,10 +958,13 @@ std::uint64_t Application::revision() const { return impl_->controller.revision(
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
-        if(impl_->legacy_selected()&&impl_->page==ui::Page::console&&page!=impl_->page)
+        if(impl_->legacy_selected()&&(impl_->page==ui::Page::console||impl_->page==ui::Page::legacy_satellite)&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
-            if(impl_->legacy_selected())impl_->legacy_controller.console_page(page==ui::Page::console);
+            if(impl_->legacy_selected()) {
+                impl_->legacy_controller.console_page(page==ui::Page::console||page==ui::Page::legacy_satellite);
+                impl_->legacy_controller.satellite_page(page==ui::Page::legacy_satellite);
+            }
             if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
             impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
             if(page==ui::Page::legacy_suites)impl_->legacy_controller.suite_page(true);
@@ -1055,6 +1069,12 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
             BitmapPresentation view;view.source=impl_->legacy_controller.practice_bitmap(height);
             view.revision=impl_->legacy_controller.practice_revision();
             view.title=control.label;view.caption=impl_->legacy_controller.practice_caption();return view;
+        }
+        if(control.bitmap==ui::Bitmap::legacy_sat_map) {
+            BitmapPresentation view;view.source=impl_->legacy_controller.satellite_map();
+            view.revision=impl_->legacy_controller.satellite_map_revision();
+            view.title=control.label;view.caption=impl_->legacy_controller.satellite_map_caption();
+            return view;
         }
         if(control.bitmap==ui::Bitmap::legacy_map) {
             BitmapPresentation view;view.source=impl_->legacy_controller.map_bitmap();

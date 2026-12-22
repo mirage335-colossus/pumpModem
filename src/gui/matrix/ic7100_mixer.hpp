@@ -11,6 +11,8 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__) && __has_include(<sound/asound.h>) && __has_include(<sound/tlv.h>)
@@ -55,11 +57,26 @@ inline std::optional<double> ic7100_pcm_gain_db(long raw, long min, long max,
     return {};
 }
 
+// This target is only for the IC-7100 codec with a documented 1 dB step.
+// Do not infer a safe setting from an arbitrary mixer range.
+inline std::optional<long> ic7100_pcm_target(long min,long max,unsigned type,int db_min,
+                                            unsigned step,const std::vector<long>& raw,
+                                            const std::vector<long>& switches,int target_db) {
+    const bool scale=type==1&&(step==100||step==0x10064);
+    const bool range=(type==4||type==5)&&step==0;
+    if(min!=0||max!=128||db_min!=-12800||(!scale&&!range)||target_db>0||target_db< -30||
+       raw.size()!=2||raw[0]!=raw[1]||raw[0]<98||raw[0]>=128+target_db||
+       switches.empty()||switches.size()>2||
+       !std::all_of(switches.begin(),switches.end(),[](long v){return v==1;}))return {};
+    return 128+target_db;
+}
+
 struct Ic7100Playback {
     std::string description;
     // Unknown metadata does not imply silence. Reject an explicitly muted
     // channel because the radio's internal mono mix is not known.
     bool muted = false;
+    bool weak_drive = false;
     bool operator==(const Ic7100Playback&) const = default;
 };
 
@@ -86,10 +103,64 @@ inline Ic7100Playback ic7100_pcm_description(long min, long max, unsigned type, 
         else out << std::fixed << std::setprecision(2) << *db << " dB";
         out << ", " << (enabled ? "on" : "off") << ")";
     }
-    return {out.str(), muted};
+    return {out.str(), muted,
+            ic7100_pcm_target(min,max,type,db_min,db_value,raw,switches,-12).has_value()};
 }
 
-inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
+// Borrow only the paired codec's PCM playback control. Keep its original fd
+// so that reuse of a card number can never redirect the restoration.
+class Ic7100PcmLease {
+public:
+    Ic7100PcmLease()=default;
+    Ic7100PcmLease(const Ic7100PcmLease&)=delete;
+    Ic7100PcmLease& operator=(const Ic7100PcmLease&)=delete;
+    ~Ic7100PcmLease(){restore();}
+    bool restore() noexcept {
+#ifdef DATAPUMP_IC7100_ALSA_MIXER
+        if(fd_<0)return true;
+        const int fd=std::exchange(fd_,-1);
+        auto check=applied_;
+        bool ok=::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_READ,&check)==0;
+        // Leave a subsequent physical or mixer adjustment alone.
+        if(ok&&equal(check,applied_)) {
+            ok=::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_WRITE,&original_)==0&&
+               ::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_READ,&check)==0&&equal(check,original_);
+        }
+        ::close(fd);
+        return ok;
+#else
+        return true;
+#endif
+    }
+#ifdef DATAPUMP_IC7100_ALSA_MIXER
+    bool apply(int fd,const snd_ctl_elem_value& original,const snd_ctl_elem_value& wanted,unsigned count) {
+        if(fd_<0&&count>=1&&count<=2) {
+            count_=count;
+            auto check=original;
+            if(::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_READ,&check)||!equal(check,original))return false;
+            fd_=::fcntl(fd,F_DUPFD_CLOEXEC,0);
+            if(fd_<0)return false;
+            original_=original;applied_=wanted;
+            auto write=wanted;
+            if(!::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_WRITE,&write)&&
+               !::ioctl(fd,SNDRV_CTL_IOCTL_ELEM_READ,&check)&&equal(check,wanted))return true;
+            restore();
+        }
+        return false;
+    }
+private:
+    int fd_=-1;
+    unsigned count_=0;
+    snd_ctl_elem_value original_{},applied_{};
+    bool equal(const snd_ctl_elem_value& a,const snd_ctl_elem_value& b) const {
+        for(unsigned i=0;i<count_;++i)
+            if(a.value.integer.value[i]!=b.value.integer.value[i])return false;
+        return true;
+    }
+#endif
+};
+
+inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lease,int target_db) {
 #ifdef DATAPUMP_IC7100_ALSA_MIXER
     namespace fs = std::filesystem;
     if (!usb || usb.serial.empty() || ic7100_usb(usb.port, usb.serial) != usb) return {};
@@ -114,7 +185,7 @@ inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
         }
         if (card < 0) return {};
         const auto path = "/dev/snd/controlC" + std::to_string(card);
-        const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        const int fd = ::open(path.c_str(), (lease?O_RDWR:O_RDONLY) | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) return {};
         struct Close { int fd; ~Close() { ::close(fd); } } close{fd};
         struct stat st{};
@@ -159,6 +230,17 @@ inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
         std::vector<long> raw, enabled;
         for (unsigned i = 0; i < volume.count; ++i) raw.push_back(values.value.integer.value[i]);
         for (unsigned i = 0; i < mute.count; ++i) enabled.push_back(switches.value.integer.value[i]);
+        if(lease) {
+            const auto target=ic7100_pcm_target(volume.value.integer.min,volume.value.integer.max,
+                tlv.words[0],static_cast<int>(tlv.words[2]),tlv.words[3],raw,enabled,target_db);
+            if(target) {
+                auto wanted=values;
+                wanted.value.integer.value[0]=wanted.value.integer.value[1]=*target;
+                if(!(volume.access&SNDRV_CTL_ELEM_ACCESS_WRITE)||ic7100_usb(usb.port,usb.serial)!=usb||
+                   !lease->apply(fd,values,wanted,volume.count))return {};
+                raw[0]=raw[1]=*target;
+            }
+        }
         auto result = ic7100_pcm_description(volume.value.integer.min, volume.value.integer.max,
             tlv.words[0], static_cast<int>(tlv.words[2]), tlv.words[3], raw, enabled);
         // Recheck the physical pairing after the open and all reads. A
@@ -166,8 +248,30 @@ inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
         return ic7100_usb(usb.port, usb.serial) == usb ? result : Ic7100Playback{};
     } catch (const std::exception&) { return {}; }
 #else
-    (void)usb;
+    (void)usb;(void)lease;(void)target_db;
     return {};
 #endif
+}
+inline Ic7100Playback ic7100_playback(const Ic7100Usb& usb) {
+    return ic7100_pcm_access(usb,nullptr,0);
+}
+
+// At USB MOD 44, raising the paired codec from −23 to −12 dB produced
+// nonzero forward indication at a fixed RF setting. This is a lower bound
+// on playback gain for the tested weak-drive case, never an RF servo.
+// Keep higher operator levels and unknown or muted configurations intact.
+inline bool ic7100_weak_drive_profile(std::optional<unsigned> usb_mod) {
+    return usb_mod&&*usb_mod>0&&*usb_mod<=44;
+}
+inline Ic7100Playback ic7100_prepare_drive(const Ic7100Usb& usb,Ic7100PcmLease& lease,
+        Ic7100Playback current,std::optional<unsigned> usb_mod,bool native_mixer) {
+    if(current.muted)throw std::runtime_error("IC-7100 USB playback is muted");
+    if(!native_mixer||!current.weak_drive||current.description.empty()||!ic7100_weak_drive_profile(usb_mod))return current;
+    auto set=ic7100_pcm_access(usb,&lease,-12);
+    if(set.description.empty()||set.muted||ic7100_playback(usb)!=set) {
+        lease.restore();
+        throw std::runtime_error("Cannot verify paired IC-7100 playback level");
+    }
+    return set;
 }
 }

@@ -1,4 +1,5 @@
 #include "datapump/legacy/ftx.hpp"
+#include "../src/legacy/ftx_search.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 using namespace datapump::legacy;
 namespace {
@@ -147,6 +149,60 @@ void quiet_and_noise() {
     pcm[12]=std::numeric_limits<float>::quiet_NaN();pcm[500]=std::numeric_limits<float>::infinity();
     check(receive(pcm,true).text.empty(),"Noise-only PCM produced a false FT message");
 }
+void search_backend(bool require_gpu) {
+    // Include partially observed groups, edge tones, signed division, ties,
+    // every search phase and both full-width and drift-search geometries.
+    detail::FtxSearch search(true);
+    std::mt19937 random(1242);
+    for(const bool ft4:{false,true})for(const bool small:{false,true}) {
+        const int blocks=ft4?166:100,bins=small?13:(ft4?188:625);
+        std::vector<std::uint8_t> mag(static_cast<std::size_t>(blocks*4*bins));
+        ftx_waterfall_t wf{blocks,blocks,bins,2,2,mag.data(),4*bins,ft4?FTX_PROTOCOL_FT4:FTX_PROTOCOL_FT8};
+        for(auto& value:mag)value=static_cast<std::uint8_t>(random());
+        const int first=ft4?-5:-7,last=blocks-(ft4?99:71);
+        for(int threshold:{-255,10,0}) {
+            if(!threshold)std::fill(mag.begin(),mag.end(),123);
+            const int limit=small?4*(last-first)*bins:240;
+            std::vector<ftx_candidate_t> cpu(limit),actual(limit);
+            const int n=ftx_find_candidates_range(&wf,limit,cpu.data(),threshold,first,last);
+            const int m=search.find(wf,limit,actual.data(),threshold,first,last);
+            auto fields=[](const auto& c){return std::tie(c.score,c.time_offset,c.freq_offset,c.time_sub,c.freq_sub);};
+            check(n==m,"FT backend changed the number of search results");
+            for(int i=0;i<n;++i)check(fields(cpu[i])==fields(actual[i]),"FT backend changed a hypothesis or tie order");
+        }
+    }
+    std::cout<<search.status<<" · "<<search.gpu_windows<<" GPU candidate searches\n";
+    if(require_gpu)check(search.gpu_windows==12&&search.status.starts_with("Vulkan"),"Physical FT GPU dispatch required");
+    else check(!search.gpu_windows&&search.status.starts_with("CPU fallback"),"Unavailable GPU needs explicit fallback");
+
+    // Toggle during an unfinished packet. Compare timing, frequency, grid,
+    // payload order and pass attribution through the actual decoder.
+    using Message=std::tuple<Mode,double,std::string,std::int64_t,bool,bool>;
+    for(const bool historical:{false,true}) {
+        std::vector<Message> expected,observed;
+        auto record=[](auto& list) {
+            return [&list](Config c,std::string_view text,std::int64_t at,bool grid) {
+                list.emplace_back(c.mode,c.carrier_hz,text,at,grid,c.historical_search);
+            };
+        };
+        FtxBrowser cpu(historical,record(expected),!historical),other(historical,record(observed),!historical);
+        for(const auto name:{"ft4-wsjtx-000000_000002.s16le","ft8-wsjtx-210703_133430.s16le"}) {
+            cpu.reset();other.reset();other.gpu_enabled(false);
+            check(other.statistics().gpu_status=="CPU"&&!other.statistics().gpu_windows,"FT search reset retained stale GPU counts");
+            expected.clear();observed.clear();
+            const auto pcm=fixture(name);
+            cpu.push(pcm);
+            const auto view=std::span<const float>(pcm);
+            other.push(view.first(sample_rate*3));other.gpu_enabled(true);other.push(view.subspan(sample_rate*3));
+            const auto a=cpu.statistics(),b=other.statistics();
+            check(!expected.empty()&&expected==observed&&a.candidates==b.candidates&&a.windows==b.windows&&
+                a.subtractions==b.subtractions,"FT backend transition changed capture results");
+            if(require_gpu)check(b.gpu_windows>b.windows&&b.gpu_status.starts_with("Vulkan"),"Live drift or historical GPU search missing");
+            else check(!b.gpu_windows&&b.gpu_status.starts_with("CPU fallback"),"FT browser hid a CPU fallback");
+            std::cout<<name<<(historical?" historical":" live")<<" · "<<a.decoded<<" messages · "<<b.gpu_windows<<" GPU searches\n";
+        }
+    }
+}
 void packing() {
     transmit(Mode::ft8,1500,"hello world");
     transmit(Mode::ft4,1500,"K1ABC W9XYZ R FN42");
@@ -159,8 +215,11 @@ void packing() {
     }
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--require-gpu"){search_backend(true);return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--require-fallback"){search_backend(false);return 0;}
+        check(argc==1,"Expected --require-gpu or --require-fallback");
         packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);

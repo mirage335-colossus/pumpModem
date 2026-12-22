@@ -18,10 +18,10 @@ struct MapSatellite {
     std::string name;
     double latitude_deg=0,longitude_deg=0,altitude_km=0;
     bool enabled=false,active=false;
-    int evidence=0; // 0 unconfirmed, 1 power, 2 decoded FT4/FT8
+    int evidence=0; // -1 geometry only, 0 unconfirmed, 1 power, 2 decoded FT4/FT8
     std::vector<satellite::Site> track;
-    // Usable Matrix coverage radius between geodetic normals, in radians.
-    // Zero suppresses the footprint.
+    // Coverage radius between geodetic normals in radians. Matrix supplies
+    // its usable link radius, Legacy the visibility radius. Zero hides it.
     double coverage_rad=0;
     bool relay_off=false; // Simulated outage. The dashed ring shows potential range.
 };
@@ -36,8 +36,8 @@ struct MapReception {
 // The flat map keeps its shorter preview. Fits may vary during the track.
 std::vector<satellite::Site> future_track(double utc,double period_seconds,
     const std::function<std::optional<satellite::Position>(double)>& project,MapView view={});
-// Snapshots use geodetic coordinates. Footprints use the supplied Matrix
-// link-budget radius on a spherical Earth.
+// Snapshots use geodetic coordinates. Footprints use the supplied angular
+// radius on a spherical Earth.
 // A five-mile location uses the point marker. Larger radii show a geographic
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,

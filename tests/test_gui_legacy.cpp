@@ -18,6 +18,40 @@ const ui::Control& control(ui::Field field) {
     for(const auto& c:ui::console_screen())if(c.field==field)return c;
     throw std::runtime_error("Missing Legacy control");
 }
+void satellite_geometry(const Application& app) {
+    using F=ui::Field;using B=ui::Bitmap;using P=ui::Page;
+    const auto& screen=ui::console_screen();
+    const auto satellite=[&](auto match)->const ui::Control& {
+        for(const auto& c:screen)if(c.page==P::legacy_satellite&&match(c))return c;
+        throw std::runtime_error("Missing Legacy Satellite control");
+    };
+    const auto field=[&](F id)->const ui::Control& {
+        return satellite([&](const auto& c){return c.field==id;});
+    };
+    const auto& map=satellite([](const auto& c){return c.bitmap==B::legacy_sat_map;});
+    const auto& waterfall=satellite([](const auto& c){return c.bitmap==B::legacy_waterfall;});
+    check(map.pointer_coordinates&&map.secondary_pointer&&field(F::legacy_ft_gpu).kind==ui::Kind::choice&&
+          field(F::legacy_historical_search).kind==ui::Kind::toggle&&field(F::legacy_sat_status).read_only,
+          "Satellite needs a clickable station map, live tuning and FT search controls");
+    for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
+                         ui::Rect{0,0,ui::legacy_default_width,ui::legacy_default_height},
+                         ui::Rect{0,0,1920,1080}}) {
+        const auto frame=[&](const ui::Control& c){return app.control_layout(c,size.w,size.h).frame;};
+        const auto world=frame(map),list=frame(field(F::legacy_sat_list)),detail=frame(field(F::legacy_sat_detail));
+        const auto status=frame(field(F::legacy_sat_status)),gpu=frame(field(F::legacy_ft_gpu));
+        const auto history=frame(field(F::legacy_historical_search)),backend=frame(field(F::legacy_ft_status));
+        const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
+        check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==list.y&&
+              detail.x==list.x&&detail.y+detail.h<=list.y+list.h&&list.y+list.h<status.y&&
+              status.h>=64&&status.y+status.h<size.h,
+              "Satellite setup and list must share the space next to a live, readable map");
+        check(status.x+status.w<gpu.x&&gpu.x+gpu.w<history.x&&history.x+history.w<size.w&&
+              gpu.y+gpu.h<=backend.y&&backend.y+backend.h<frame(field(F::legacy_profile)).label_above().y&&
+              plot.w>=340&&plot.h>=150&&plot.x+plot.w<transcript.x&&
+              transcript.y+transcript.h<draft.label_above().y&&draft.x+draft.w<size.w,
+              "Satellite FT search, waterfall or real-time text controls overlap");
+    }
+}
 void presentation_and_isolation() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
@@ -37,6 +71,7 @@ void presentation_and_isolation() {
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
           "Legacy selection must apply its compact native window size");
+    satellite_geometry(app);
     std::size_t actions=0,editors=0,plots=0;
     for(const auto& c:ui::console_screen()) {
         const auto view=app.control(c);

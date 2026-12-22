@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -96,7 +96,10 @@ enum class Field {
     satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_ft_uplink, satellite_orbit_scenario, satellite_map_filter, satellite_history,
     satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands,
     satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status,
-    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_orbit, count
+    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_orbit,
+    legacy_sat_operation, legacy_sat_target, legacy_sat_list, legacy_sat_latitude, legacy_sat_longitude,
+    legacy_sat_port, legacy_sat_offset, legacy_sat_power, legacy_sat_minimum, legacy_sat_status, legacy_sat_detail,
+    legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -150,14 +153,16 @@ enum class Command {
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
     satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
-    satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx
+    satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
+    legacy_sat_apply, legacy_sat_listen, legacy_sat_setup
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
-    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map
+    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map,
+    legacy_sat_map
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

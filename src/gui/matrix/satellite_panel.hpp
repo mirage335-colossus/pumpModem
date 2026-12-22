@@ -1,10 +1,9 @@
 #pragma once
 #include "../ui_contract.hpp"
-#include "ic7100_mixer.hpp"
+#include "ic7100_hardware.hpp"
 #include "satellite_map.hpp"
 #include "satellite_transfer.hpp"
 #include "datapump/capture_observer.hpp"
-#include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -17,14 +16,6 @@
 #endif
 
 namespace datapump::gui::matrix_ui {
-// All three endpoints belong to the same station. Empty hooks select the
-// native local devices. Tests supply an in-memory radio and paired audio.
-struct SatelliteHardware {
-    std::shared_ptr<satellite::Monitor> monitor;
-    std::function<Ic7100Usb(std::string_view,std::string_view)> discover;
-    std::function<Ic7100Playback(const Ic7100Usb&)> playback;
-};
-
 // One owner on the application thread. Capture sees only the passive tap.
 // Defer filesystem access, propagation and worker creation until first use.
 class SatellitePanel {
@@ -184,6 +175,7 @@ private:
         unsigned radius;
         std::shared_ptr<std::atomic<matrix::AveragePower>> level;
         double updated;
+        bool hold_reduced;
     };
     std::optional<LiveCourtesy> live_courtesy_;
     void forecast(double utc);

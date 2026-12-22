@@ -279,13 +279,15 @@ can make the closer spacing ineligible even with a small instantaneous
 Doppler residual.
 
 For the bundled RS-44 example at Unix second 1797778980, Cedar Park to
-a station 3° south, Typical noise, 0 dBi and 13 dB reserve, automatic
-power gives a nominal **3 W** at that instant. In this scenario the
+a station 3° south, Typical noise, 0 dBi and 13 dB reserve, set a
+**3 W** limit to reproduce the reference calculation. In this scenario the
 uplink is strong and the modeled downlink sets the limit. Auto selects
 31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word plus closure takes
-**12.29 s**. Starting the pass search 20 minutes earlier gives a
-**2.5 W** setting held through closest approach with the same overall
-duration. At a manually declared 1 W the instantaneous quote becomes
+**12.29 s**. The [pass test](../tests/test_satellite_transfer.cpp)
+starts the search 20 minutes earlier and uses **2.5 W** as a fixed
+comparison, with the same overall duration. Both examples hold drive low
+to isolate the waveform choice. **Auto** TX power can request much more.
+At a manually declared 1 W the instantaneous quote becomes
 6.25 Bd at 31.25 Hz and 40.96 s. A complete pass check can require more
 time as the path varies. See the [gain sensitivity calculations](../_ref/satellite/Astra-6.3/relay-gain.md).
 With 1 W and 18 dB reserve, the instantaneous quote takes 266.24 s.
@@ -445,10 +447,10 @@ continues. They are locked during a pending transfer and inactive in
 live audio. **Sim FT4** changes distant callers separately. None of these
 choices increases a radio power setting.
 
-Try Reference spacecraft conditions and vary only gain first. For the
-RS-44 pass above, −10 dB gave a **3.75 dB shortfall**, −6 dB took
+Try Reference spacecraft conditions and vary only gain first. In the
+RS-44 pass test above, −10 dB gave a **3.75 dB shortfall**, −6 dB took
 **122.88 s**, 0 dB took **12.29 s** and +10 dB took **2.05 s** at
-the same 2.5 W automatic drive. These are examples of uncertainty.
+the same 2.5 W station limit. These are examples of uncertainty.
 A received call does not determine which gain fits your own uplink.
 The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md) explains
 which values have measurement support.
@@ -610,7 +612,8 @@ link settings. **Run simulation** never arms the live transmitter.
    can shift or suppress the tones being measured. It checks and restores
    the borrowed settings on normal release. Split setup selects **LSB-D**
    on an inverting uplink or **USB-D** otherwise, sets **DATA MOD** to USB,
-   and checks that USB MOD is unmuted. **DATA OFF MOD** for voice stays as
+   and reads USB MOD. Zero permits reception and prevents software
+   transmission. **DATA OFF MOD** for voice stays as
    configured. Retain a measured USB drive setting and check it into a
    dummy load. Split setup temporarily turns VOX off. A changed VOX,
    dial, power or audio setting can invalidate the final preflight.
@@ -620,8 +623,9 @@ link settings. **Run simulation** never arms the live transmitter.
    In **Pass and radio**, check **Playback** for both channels of the
    paired Linux USB codec. During split setup, compare **USB MOD** with
    the radio's calibrated input level. The controls affect different
-   points along the path. The software reads the mixer without raising
-   its gain. A muted channel or a change since the last display check
+   points along the path. Matrix reads the mixer without raising
+   its gain. [Legacy direct playback](legacy-modem.md#live-satellite-operation)
+   can temporarily raise a recognized low setting. A muted channel or a change since the last display check
    prevents starting direct satellite playback. If the level is
    unavailable, verify it separately. A missing readout cannot confirm
    automatic Linux calibration.
@@ -837,6 +841,25 @@ elevate. Run from a normal local desktop or grant access to the current
 device in an authorized terminal. Reconnection can replace the node.
 See [offline startup and local permissions](security.md#offline-native-operation).
 
+For access after reconnection, the optional [Linux setup tool](../tools/ic7100_usb_access.py)
+can install a [udev rule](https://www.freedesktop.org/software/systemd/man/latest/udev.html)
+for this radio and account. With the radio connected, run the preview from
+the source tree as the intended user. Substitute the current A port.
+
+```sh
+python3 tools/ic7100_usb_access.py --dry-run /dev/ttyUSB0
+python3 tools/ic7100_usb_access.py --install /dev/ttyUSB0
+```
+
+Review the printed rule before running the second command. It uses
+`sudo -n` for exclusive file creation with GNU `dd` and a udev rules reload.
+It leaves existing rules and sudo policy unchanged. On the next connection,
+`setfacl` grants the invoking numeric UID read/write access to the matching
+IC-7100 A serial port, even if its device number changes. This applies to
+all processes running as that UID. To revoke persistent access, have an
+administrator remove only the printed file, reload the rules and reconnect
+the idle radio. Remove the rule before reassigning the UID.
+
 The antenna gain, TX power and margin menus default to **0 dB**, **Auto** and
 **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
@@ -853,7 +876,7 @@ lower ceiling. Simulation, extended dials and converter IFs use the same rule.
 
 | Selection | What Auto can request |
 |---|---|
-| **Auto** (default) | Up to **100%** of the radio’s range, subject to the modeled satellite drive target. |
+| **Auto** (default) | Up to **100%** of the radio’s range. Check the modeled demand and the actual return. |
 | **4 W or less** | At most the selected station power in the model. Auto can reduce it further for a closer pass or higher antenna gain. |
 | **Below the first radio step** | The radio uses **1%**. The selection declares the station output you expect at that setting. |
 
@@ -863,6 +886,14 @@ lower setting to protect the relay. **Pass and radio** shows the actual
 requested percentage and estimated watts. The calculation uses the
 lowest required drive across the remaining pass so the setting can
 stay fixed while transmitting.
+
+For linear LEO relays the goal is **20% of nominal sustained output
+averaged over active words**. This is the estimated demand of your carrier
+before compression. It is a planning choice, with no reserved share for
+anyone. **TX power** is the ground radio setting. **Average power courtesy**
+sets the mean signal power relative to that setting. When a reduction
+will stay in effect, Auto can raise the RF setting to recover the same
+mean demand. See [how the percentages interact](#average-power-courtesy).
 
 **Manual dials** uses the selected watts directly for planning. Set
 and measure the radio output yourself. When switching from **Auto** to
@@ -879,7 +910,13 @@ or confirmation is needed. Verify actual output with your equipment.
 Data Pump cannot tell how much attenuation is present. If you included
 antenna losses in TX power, avoid counting them again in antenna gain.
 
-In **Pass and radio**, read **Sat RX** and **Sat S/N** for the signal
+In **Pass and radio**, **Est. relay demand** gives the mean and peak
+of the modeled envelope at the current range. It uses nominal gain and
+the selected radio step. **Auto target** is the goal. A floor, a ceiling,
+a changing range or temporary overlap can put these numbers apart.
+The estimate cannot measure the satellite's remaining headroom.
+
+Read **Sat RX** and **Sat S/N** for the signal
 reaching the satellite. The estimated gain translates that input into
 **Carrier**, the EIRP of this signal alone. The shared rating is for
 all users. **Ground RX** includes the separate downlink loss. **Net RF
@@ -890,23 +927,43 @@ the model reduces gain for everyone. Spare capacity does not increase
 a weak signal automatically. Excessive drive can interfere with other
 users. Most of the catalog lacks measured input-to-output curves.
 
-For AO-7 B the sustained reference uses the historical 1.6 W average.
-The 8 W figure is peak envelope power. AO-7 A uses a 1.3 W reference.
-Illumination, loading and the selected hardware scenario can lower these
-figures. Neither the quoted gain nor the power limit describes measured
-present-day headroom.
+The [automatic power model and examples for every LEO mode](../_ref/satellite/Astra-6.3/automatic-demand.md)
+use nominal conversion gain, uplink frequency and range, antenna gains
+and a 3 dB polarization allowance. A weak downlink or missed decode
+cannot raise the request. Simulated gain changes, degraded power and
+other traffic affect the link estimate independently of the RF command.
+For example, at 2,135 km from RS-44, 50 W into 0 dBi at full
+drive implies about 5.85% demand. If actual gain is 13 dB higher, the same
+signal would request about 117% before limiting. Monitor the downlink
+and reduce drive if necessary.
 
-The [automatic power model](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen)
-targets a strong satellite input using the mode, uplink range and
-antenna gain. It does not increase power in response to a weak downlink
-or a missed decode. The additional modeled EIRP ceilings are 10 W for LEO
-and 100 W for QO-100. It rounds down to whole percentages with a 1%
-minimum. **USB target** shows the control setting and distinguishes a
+* **AO-7 A and B** use historical sustained references of 1.3 and 1.6 W,
+  giving goals of 0.26 and 0.32 W respectively. The 8 W figure for B
+  is peak envelope power. Illumination, other users and equipment aging
+  can leave much less headroom than these reference values suggest.
+* **AO-73** retains a modeled peak EIRP limit of about 25 W, based on
+  the [operator's 5 W into 7 dBi guidance](https://funcube.org.uk/working-documents/latest-two-line-elements/).
+  Auto accounts for the declared gain and maximum envelope level.
+  There is no general 10 W LEO EIRP ceiling.
+* **QO-100** keeps its own −123.45 dBm input target and 100 W station
+  EIRP ceiling. Its illustrative beam budget supplies no percentage
+  target. [Monitor your return against the beacons](#qo-100-narrowband).
+
+**USB target** shows the control setting and distinguishes a
 lower declared output from the nominal radio output. The [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/?open=4)
 rate the SSB output at up to 50 W on 144 MHz and 35 W on 430 MHz.
 At 1% the nominal values are 0.50 and 0.35 W respectively. These scales
 also apply just below 144 and 430 MHz. On extended frequencies the
 [scale is an estimate](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
+
+At 0 dBi, **Auto** uses a 1.75 W minimum RF setting for LEO, except
+**AO-7 B** at 0.35 W. Rounding the minimum up to a whole radio step
+gives **4% (2 W)** on 2 m, **5% (1.75 W)** on 70 cm and **1% (0.35 W)**
+for AO-7 B. Positive net gain lowers the minimum. Ordinary drive and
+limits round down. These minima apply before courtesy and can put demand
+above the goal on a close pass. They give no assurance of a harmless
+uplink. Selecting a numeric limit through **4 W** removes the Auto minimum.
+
 If you selected an output below the nominal first step, 1% remains
 available even if the model recommends still less power. **Pass and
 radio** warns when your declaration exceeds the current target. Check
@@ -964,7 +1021,7 @@ the transmitted audio for text, files and **Transmit noise**. The setting
 does not carry into a new Console transmission. Receive processing is the
 same at every setting.
 
-| Selection | Mean drive relative to the usual signal |
+| Selection | Mean signal power at the same RF setting |
 |---|---|
 | Auto | **20%** if at least one power-sensitive relay could receive the uplink, **100%** otherwise |
 | 10% | One tenth, about −10 dB |
@@ -973,11 +1030,19 @@ same at every setting.
 
 Auto counts **AO-7** (both modes), **AO-73** and **FO-29** because of
 [reported power limitations](../_ref/satellite/Astra-6.3/courtesy-operators.md).
-Several matches still give **20%**. This comparison uses conversational
-SSB without speech processing. It costs about **7 dB** on a linear path
-at equal airtime. The link estimate accounts for the lower input before
-calculating relay gain, limiting and noise. Allow for a slower rate or
-reduced margin.
+Several matches still give **20%**. This fraction approximates conversational
+SSB without speech processing. At fixed RF power it costs about **7 dB**
+on a linear path. The link estimate applies the resulting mean input
+before calculating relay gain, limiting and noise.
+
+With a steady reduction, the LEO planner divides the ideal RF setting by
+the selected fraction before applying radio steps and limits. At 20%
+that means up to five times the original setting. For example, on AO-7 B
+at 1,450 km and 0 dBi, **1.05 W** at full drive and **5.25 W** with Auto
+courtesy both give about **19.4%** modeled mean demand. Actual output
+depends on the radio and the relay. A station limit or insufficient radio
+range can leave the mean well below target. Check **Full drive** and
+**avg** in **Pass and radio**.
 
 Check **TX courtesy** in **Pass and radio**. Auto includes disabled targets,
 the station radius, predicted horizon and Doppler at each input passband.
@@ -987,19 +1052,30 @@ sensitive relay in view counts. A **possible** match includes uncertain
 geometry or tuning. Old predictions can miss a pass. Neither a disabled
 target nor an absent beacon proves a relay is off.
 
-During live playback Auto follows changing overlap, even for a long noise
-transmission. The simulator reserves link margin for the lowest planned
-drive and restores full drive in clear time intervals. The setting never
+When targeting a relay outside the sensitive group, Auto courtesy can
+return to full drive as an overlap ends. The planner then sizes the fixed RF command for full
+drive and accepts lower demand during the overlap. During live playback
+Auto follows changing overlap, even for a long noise transmission on
+manual dials. When automatic RF control compensates for a sensitive
+target, the reduced envelope stays in place through the end of playback.
+This avoids a sudden rise to full amplitude at the higher RF setting.
+The simulator reserves link margin for the lowest planned drive and
+restores full drive in clear time intervals. The setting never
 prohibits a digital transmission. The existing radio setup and calibration
 checks still apply.
 
-These percentages describe **mean signal power over active words**.
-At 4 W full drive, 20% aims for 0.8 W. The tones stay on their ordinary
-schedule. No extra silent slots are inserted. The radio setting and peak
-calibration remain at full drive. Check actual peak and mean output into a
-load with compression, ALC and any converter or amplifier accounted for.
-Monitor the return and follow the operator's limits. Software cannot set a
-satellite's duty cycle or guarantee its power supply is safe.
+At a fixed 4 W setting, 20% aims for 0.8 W averaged over active words.
+The reduced envelope varies smoothly by **±2% of its mean power**,
+giving at most 0.816 W from that shaping alone. Auto changes blend over
+50 ms. Tones keep their ordinary schedule without extra silent slots.
+The full-drive waveform and receiver are unchanged.
+
+Compensating for courtesy can use up the entire saving in average load.
+For a given mean, a constant envelope already has the lowest possible
+peak. Shaping alone cannot establish a reduction in spacecraft supply
+surges. Check actual peak and mean output into a load, including compression,
+ALC and any converter or amplifier. Monitor the return and follow the
+operator's limits. Software cannot set a satellite's duty cycle.
 
 ### Work within an area
 
@@ -1060,8 +1136,8 @@ instructions and your authorization before transmitting.
 
 **Average power courtesy** still considers FO-29 while it is off in the
 list. With courtesy set to **Auto**, a possible overlap with its visible
-uplink reduces mean signal power to 20% even when using another relay.
-This can reduce power supply stress but cannot guarantee protection.
+uplink selects 20% mean signal power relative to the current RF setting
+even when using another relay. Check [how Auto sets the RF power](#average-power-courtesy).
 
 Auto favors the least recently served plan, using elevation to break ties. It can change targets
 after 180 seconds or on loss of visibility. If the center is below the

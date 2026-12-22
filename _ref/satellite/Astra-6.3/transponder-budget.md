@@ -1,5 +1,10 @@
 # How much signal reaches the spacecraft and the distant receiver?
 
+**22 December update.** The [mean demand calculation](automatic-demand.md)
+replaces the LEO drive targets and common EIRP ceiling used below.
+The [RS-44 return pass](rs44-auto-field.md) checks the ground radio's
+response without determining the relay's actual gain.
+
 **21 December correction.** The [relay gain study](relay-gain.md)
 supersedes the individual cap, the gain calculation from an assumed
 share, and the affected high-drive examples below. The old 1% points

@@ -41,6 +41,26 @@ public:
     void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
               double dial_slope_hz_s=0, const std::string& device={},
               double beacon_hz=0, double beacon_utc=0);
+    // The radio acknowledged the current window. Small follow-up Doppler
+    // corrections may still be in flight. This is not TX authorization.
+    bool tuned(std::size_t mode_index) const;
+    // Opt in to bounded, receive-only reacquisition of the current station
+    // after a lost or stale session. A failed transmission never resumes.
+    void set_auto_reconnect(bool enabled);
+    // Pin pending playback to one acknowledged receive window. A stop,
+    // reconnect or handoff invalidates it, even if the dial returns to the
+    // same value before the next GUI tick. Safe in key_transmit's callback.
+    std::uint64_t connection_epoch() const noexcept;
+    // One stateful 8 kHz alternative to the raw FT search, for a single DSP
+    // worker. Construct after tune() and replace on connection_epoch changes.
+    // The input timestamp is UTC at the first sample. Output retains the
+    // sample count with a 31-sample FIR delay. False means discard this block
+    // and reset the corrected decoder, keeping the raw decoder running.
+    using FtCorrector=std::function<bool(std::span<const float>,double,std::span<float>)>;
+    static FtCorrector ft_corrector(std::weak_ptr<Monitor> radio,std::size_t mode);
+    // Last measured physical PTT on a voice, quiet or Console profile. The serial
+    // owner waits for release before changing the station or dials.
+    bool physical_ptt() const;
     // Wait for the serial worker to relinquish the port. Passing false skips
     // restoration, while still returning an opted-in keying session to RX.
     void stop(bool restore_radio = true);
@@ -48,10 +68,15 @@ public:
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.
     bool begin_transmit(std::size_t mode_index, double maximum_watts);
+    // A separate preflight for one fixed USB-D or LSB-D Console dial.
+    // Neither sets nor restores an operator's RF power.
+    bool begin_console_transmit(std::size_t mode_index);
     // Playback worker only, after the output device and source are ready.
     // Manual waits cancellably for physical PTT, with VOX disabled. CI-V
     // verifies RX before keying. Neither may create a logical TX session.
-    bool key_transmit(TransmitKeying, std::stop_token = {});
+    // An optional live-pass check runs on the serial thread just before
+    // CI-V PTT. It must not block or call the monitor except connection_epoch.
+    bool key_transmit(TransmitKeying, std::stop_token = {}, std::function<bool()> current = {});
     // Call from playback callbacks while the keyed source is advancing.
     // A stalled source expires after three seconds and requests RX.
     bool transmit_heartbeat();
@@ -60,7 +85,10 @@ public:
     // Cleared by the next explicit transmission preflight or session reset.
     std::string transmit_error() const;
     // Optional raw, uncalibrated PO/ALC peaks from sparse bounded polling.
-    // Missing/unsupported readings never change drive or TX decisions.
+    // Zero is an actual meter reading. An absent value means no usable
+    // response. Results survive a normal return to RX until the next
+    // verified send or equipment handoff and never change drive decisions.
+    TransmitMeters meter_peaks() const;
     std::string meter_status() const;
     void transmitting(bool active);
     bool power_ready(std::size_t mode_index, double maximum_watts) const;
@@ -76,6 +104,7 @@ public:
     std::vector<SpectrumRow> spectrum() const;
     std::string status() const;
 private:
+    bool verify_transmit(std::size_t mode_index, std::optional<double> maximum_watts);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

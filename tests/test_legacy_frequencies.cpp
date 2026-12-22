@@ -27,6 +27,10 @@ int main() {
         std::array<bool,wspr_dials.size()> wspr_seen{};
         std::array<bool,ft8_dials.size()> ft8_seen{};
         std::array<bool,ft4_dials.size()> ft4_seen{};
+        struct SatelliteDial {int norad;std::uint64_t dial_hz;};
+        constexpr SatelliteDial satellites[]={
+            {44909,435612000},{43803,145857000},{39444,145952000},{44881,145917000},{43700,10489540000ULL}};
+        std::size_t satellite_count=0;
         std::set<std::string_view> labels;
         bool wwv=false,wwvb=false,dcf=false,low=false,psk20=false,olivia20=false;
         bool bpc=false,bpm=false,rbu=false,rtz=false,rwm=false,als=false,chu=false,below=false,mikes=false;
@@ -40,7 +44,15 @@ int main() {
             while(group<groups.size()&&groups[group]!=f.group)++group;
             require(group<groups.size(),"Unknown group");
             ++counts[group];
-            require(f.dial_hz>0&&f.dial_hz<=1300000000,"Outside reference range");
+            if(f.satellite_norad) {
+                ++satellite_count;
+                require(f.profile&&satellite_frequency(f.satellite_norad,*f.profile)==&f,
+                        "Satellite profile lookup must be unique");
+            }
+            if(f.satellite_norad==43700)
+                require(f.dial_hz==10489540000ULL&&f.note.find("reference only")!=f.note.npos,
+                        "QO-100 must retain its full microwave reference");
+            else require(f.dial_hz>0&&f.dial_hz<=1300000000,"Outside reference range");
             if(f.group=="Time"&&f.radio_mode=="USB") {
                 require(f.audio_hz==1000,"Time signals require a 1000 Hz USB beat");
                 for(std::size_t i=0;i<usb_time_rf.size();++i)
@@ -98,6 +110,16 @@ int main() {
         for(bool seen:wspr_seen)require(seen,"Missing WSPR dial");
         for(bool seen:ft8_seen)require(seen,"Missing FT8 dial");
         for(bool seen:ft4_seen)require(seen,"Missing FT4 dial");
+        require(satellite_count==2*std::size(satellites),"Unexpected number of satellite presets");
+        for(const auto& sat:satellites)for(auto mode:{Mode::ft4,Mode::ft8}) {
+            const auto* f=satellite_frequency(sat.norad,mode);
+            require(f&&f->profile==mode&&f->group==(mode==Mode::ft4?"FT4":"FT8")&&
+                    f->dial_hz==sat.dial_hz&&f->audio_hz==1500&&f->radio_mode=="USB",
+                    "Satellite FT mode or nominal dial changed");
+        }
+        require(!satellite_frequency(0,Mode::ft8)&&!satellite_frequency(-1,Mode::ft4)&&
+                !satellite_frequency(24278,Mode::ft8)&&!satellite_frequency(44909,Mode::bpsk31),
+                "No fallback to terrestrial, unlisted satellite or unsupported profile");
         require(counts[0]>=10&&counts[1]>=10&&counts[2]>=3&&counts[3]>=10&&counts[4]>=1,"Incomplete groups");
         require(wwv&&!chu&&wwvb&&dcf&&low&&psk20&&olivia20&&bpc&&bpm&&rbu&&rtz&&rwm&&als&&below&&mikes,
                 "Missing or retired reference frequency");

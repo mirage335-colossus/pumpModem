@@ -1,6 +1,7 @@
 #include "datapump/matrix/session.hpp"
 #include "matrix/frequency_path.hpp"
 #include "matrix/power_envelope.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -16,21 +17,34 @@ namespace {
 void check(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 void envelope() {
     constexpr int n=8192;
-    const detail::PowerEnvelope a(AveragePower::voice,0), b(AveragePower::voice,1);
-    double energy=0,dc=0;
-    std::array<std::complex<double>,7> harmonics{};
-    for(int i=0;i<n;++i) {
-        const auto g=a.gain(i,n);
-        check(g>0&&g<1&&std::abs(g-b.gain(n-i,n))<1e-13,"tone schedule envelope lost symmetry");
-        energy+=g*g/n;
-        dc+=g/n;
-        for(std::size_t j=0;j<harmonics.size();++j)
-            harmonics[j]+=std::polar(g/n,2*std::numbers::pi*(j+1)*i/n);
+    const detail::PowerEnvelope full(AveragePower::full,1);
+    check(peak_fraction(AveragePower::full)==1&&full.gain(0,n)==1&&full.gain(n/3,n)==1,
+          "full drive changed");
+    for(const auto setting:{AveragePower::tenth,AveragePower::voice,AveragePower::half}) {
+        const detail::PowerEnvelope a(setting,0), b(setting,1);
+        const auto mean=average_fraction(setting);
+        double energy=0,dc=0,minimum=1,maximum=0;
+        std::array<std::complex<double>,7> harmonics{};
+        for(int i=0;i<n;++i) {
+            const auto g=a.gain(i,n);
+            check(g>0&&g<1&&std::abs(g-b.gain(n-i,n))<1e-13,"tone schedule envelope lost symmetry");
+            minimum=std::min(minimum,g*g);
+            maximum=std::max(maximum,g*g);
+            energy+=g*g/n;
+            dc+=g/n;
+            for(std::size_t j=0;j<harmonics.size();++j)
+                harmonics[j]+=std::polar(g/n,2*std::numbers::pi*(j+1)*i/n);
+        }
+        double near=dc*dc;
+        for(auto c:harmonics)near+=2*std::norm(c);
+        check(std::abs(minimum/mean-.98)<1e-8&&std::abs(maximum/mean-1.02)<1e-8&&
+              std::abs(maximum-peak_fraction(setting))<1e-8&&maximum<=peak_fraction(setting),
+              "settled courtesy crest disagrees with the RF planner");
+        check(a.gain(n,n)==b.gain(0,n)&&std::abs(a.gain(n-1,n)-a.gain(n,n))<2e-8,
+              "courtesy stepped at a word boundary");
+        check(std::abs(energy-mean)<1e-12&&dc*dc/energy>.99995&&dc*dc/energy<.99996&&
+              (energy-near)/energy<2e-9,"changed envelope energy or coherent response");
     }
-    double near=dc*dc;
-    for(auto c:harmonics)near+=2*std::norm(c);
-    check(std::abs(energy-.2)<1e-12&&dc*dc/energy>.9994&&dc*dc/energy<.9995&&
-          (energy-near)/energy<1e-7,"changed envelope energy or coherent response");
 }
 void curve() {
     const std::array knots{SimulationFrequency{0,2}, SimulationFrequency{2,6}, SimulationFrequency{4,-2}};

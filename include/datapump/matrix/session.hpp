@@ -40,6 +40,13 @@ constexpr double average_fraction(AveragePower power) {
     throw std::invalid_argument("Invalid Matrix average power");
 }
 
+// Settled power ripple around the active-word mean. Transitions to
+// full drive can reach unity and must be budgeted separately.
+inline constexpr double courtesy_ripple = .02;
+constexpr double peak_fraction(AveragePower power) {
+    return power == AveragePower::full ? 1. : average_fraction(power) * (1. + courtesy_ripple);
+}
+
 // Optional bounds for a single committed transmission, in absolute UTC.
 struct TransmitWindow {
     UtcTime earliest, latest_end;

@@ -1,6 +1,7 @@
 # Keep radio control and orbit acquisition local even on hosts that permit
 # networking. This is a source boundary check, not an OS sandbox.
 file(GLOB_RECURSE sources "${ROOT}/src/satellite/*" "${ROOT}/include/datapump/satellite/*"
+     "${ROOT}/src/gui/legacy/satellite*" "${ROOT}/src/gui/legacy/console_rig*" "${ROOT}/src/gui/matrix/ic7100*"
      "${ROOT}/src/gui/matrix/satellite*" "${ROOT}/src/gui/satellite*"
      "${ROOT}/third_party/sgp4/*.cpp" "${ROOT}/third_party/sgp4/*.h"
      "${ROOT}/tests/test_satellite*.cpp")

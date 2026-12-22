@@ -935,8 +935,12 @@ void require_average_power_courtesy() {
             const double ratio = energy(reduced) / energy(full);
             check(std::abs(ratio - fraction) < .008 * fraction + .0002,
                   "Courtesy PCM mean power missed its requested fraction");
-            check(peak(reduced) <= peak(full) * std::sqrt(fraction) * 1.20 + 1.e-5,
-                  "Courtesy increased the expected peak drive");
+            // The sampled carrier and envelope maxima need not share a
+            // frame. Check both undershoot and overshoot against the
+            // planner's settled crest at the output of each renderer.
+            const double crest = double(peak(reduced)) / peak(full);
+            check(std::abs(crest*crest / peak_fraction(setting) - 1.) < .0005,
+                  "Courtesy PCM peak differs from the planned crest");
             bool varies = false;
             // Compare two well-separated parts of the same keyed word.
             // The envelope varies smoothly with its scheduled phase.
@@ -1083,7 +1087,7 @@ void require_live_average_power() {
         const auto mid_up = ratio(restore + fade * 2 / 5, fade / 5);
         const auto high = ratio(restore + 2 * fade, fade);
         if (!(early_down > .85 && mid_down > .40 && mid_down < .68 &&
-              low > .18 && low < .22 && early_up > .17 && early_up < .24 &&
+              low > .195 && low < .205 && early_up > .19 && early_up < .22 &&
               mid_up > .40 && mid_up < .68 && std::abs(high - 1.) < .02))
             throw std::runtime_error("Live Matrix courtesy did not fade down and back up");
         if (reference != render(false))

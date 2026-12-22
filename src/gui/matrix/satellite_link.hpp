@@ -39,6 +39,7 @@ struct SatelliteSettings {
     satellite::OrbitScenario orbit_scenario=satellite::OrbitScenario::standard;
     std::optional<Qo100Station> qo100{};
     SatelliteBands bands=SatelliteBands::amateur;
+    bool automatic_courtesy=false;
 };
 
 struct SatelliteLink {
@@ -51,6 +52,7 @@ struct SatelliteLink {
     satellite::RelayBudget relay;
     matrix::AveragePower courtesy=matrix::AveragePower::full;
     double mean_watts() const {return effective_watts*matrix::average_fraction(courtesy);}
+    double peak_watts() const {return effective_watts*matrix::peak_fraction(courtesy);}
 };
 
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,

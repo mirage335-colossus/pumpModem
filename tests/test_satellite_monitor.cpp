@@ -1,10 +1,13 @@
 #include "fixture_satellite_radio.hpp"
+#include "datapump/legacy/ftx.hpp"
+#include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "../src/satellite/dial_history.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <numbers>
 #include <deque>
@@ -28,6 +31,74 @@ template<class Test> void await(Test test,const char* message,int limit=250) {
     }
     check(false,message);
 }
+void voice_monitor() {
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto frequency=radio->frequency;
+    const auto tones=radio->tones;
+    const auto power=radio->power;
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    RigPlan plan{436795000,145850000,false,false,1.,RigProfile::fm_voice,670};
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{return monitor.tuned(0);},"voice window not acknowledged");
+    check(!monitor.tuned(1)&&!monitor.physical_ptt()&&!monitor.power_ready(0,1.)&&
+          !monitor.begin_transmit(0,1.)&&!monitor.usb_mod_level(),"voice allowed computer playback");
+    monitor.transmitting(true);
+    check(!monitor.transmit_ready()&&!monitor.key_transmit(TransmitKeying::civ)&&
+          !monitor.key_transmit(TransmitKeying::manual),"voice was software keyed");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->mode[0]==Bytes{5,0,1}&&radio->split&&radio->tones[1].encode&&
+              radio->tones[1].frequencies[0]==Bytes{0,0x06,0x70},"FM split or access tone missing");
+    }
+    plan.tone_tenths_hz=744;
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{return monitor.tuned(0);},"tone-only update not acknowledged");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->tones[1].frequencies[0]==Bytes{0,0x07,0x44},"tone-only update ignored");
+        radio->held_ptt=true;radio->keyed=1;
+    }
+    await([&]{return monitor.physical_ptt();},"idle voice worker did not observe microphone PTT");
+    unsigned polls;
+    {
+        std::lock_guard lock(radio->mutex);
+        polls=radio->vox_queries;radio->commands.clear();
+    }
+    plan.rx_dial_hz+=200;plan.tx_dial_hz-=50;
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    const auto parking=catalog().size();
+    monitor.tune(parking,{440000000,0,false,true,{},RigProfile::quiet},0,true,0,"fake-local");
+    await([&]{std::lock_guard lock(radio->mutex);return radio->vox_queries>polls;},
+          "operator key no longer checked after handoff request");
+    check(monitor.physical_ptt()&&!monitor.tuned(parking),"parked before microphone release");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->keyed&&radio->split&&std::ranges::all_of(radio->commands,[](const Bytes& c){
+            return c==Bytes{0x16,0x46}||c==Bytes{0x1c,0};
+        }),"worker changed radio while operator was transmitting");
+        radio->held_ptt=false;radio->keyed=0;
+    }
+    await([&]{return !monitor.physical_ptt()&&monitor.tuned(parking);},"did not resume newest plan after RX");
+    check(!monitor.tuned(0)&&!monitor.begin_transmit(parking,1.),"quiet profile armed");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->split&&radio->frequency[0]==Bytes{0,0,0,0x40,4}&&radio->tones[0].squelch,
+              "idle parking did not select simplex 440 MHz FM with tone squelch");
+    }
+    plan.profile=RigProfile::ssb_voice;plan.tone_tenths_hz=0;plan.tx_lsb=true;
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{return monitor.tuned(0);},"voice after quiet not acknowledged");
+    check(!monitor.begin_transmit(0,1.),"SSB microphone profile armed playback");
+    plan.profile=RigProfile::data;
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{return monitor.tuned(0);},"same-dial USB-D handoff not acknowledged");
+    check(monitor.usb_mod_level()&&monitor.begin_transmit(0,1.),"data preflight did not recover from voice");
+    monitor.transmitting(false);
+    monitor.stop();
+    check(!monitor.tuned(0)&&!monitor.physical_ptt()&&radio->frequency==frequency&&
+          radio->tones==tones&&radio->power==power&&!radio->key_entered,"voice handoff lost radio snapshot or keyed TX");
+}
 void explicit_transmission() {
     using Bytes=FakeRadio::Bytes;
     const RigPlan plan{435612123,145965123,true,false,.5};
@@ -41,6 +112,8 @@ void explicit_transmission() {
         monitor.tune(0,plan,0,true,0,"fake-local");
         check(monitor.begin_transmit(0,.5)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
         await([&]{monitor.transmit_heartbeat();return !monitor.meter_status().empty();},"raw meters unavailable");
+        const auto first=monitor.meter_peaks();
+        check(first.forward==0&&first.alc==38,"raw zero PO or nonzero ALC missing from meter snapshot");
         check(monitor.meter_status().find("PO 0/255")!=std::string::npos&&
               monitor.meter_status().find("ALC 38/255")!=std::string::npos,"raw meter readout");
         {
@@ -50,10 +123,18 @@ void explicit_transmission() {
         await([&]{monitor.transmit_heartbeat();return monitor.meter_status().find("PO 5/255")!=std::string::npos;},
               "independent raw meter peak not updated",400);
         monitor.transmitting(false);
-        check(monitor.transmit_error().empty()&&monitor.meter_status().find("ALC 38/255")!=std::string::npos,
+        const auto last=monitor.meter_peaks();
+        check(last.forward==5&&last.alc==38&&monitor.transmit_error().empty()&&
+              monitor.meter_status().find("ALC 38/255")!=std::string::npos,
               "normal finish lost raw peaks or reported fault");
         check(monitor.begin_transmit(0,.5)&&monitor.meter_status().empty(),"new preflight retained prior raw peaks");
+        check(!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc,"new preflight retained raw snapshot");
+        check(monitor.key_transmit(TransmitKeying::civ),"second meter playback");
+        await([&]{monitor.transmit_heartbeat();return monitor.meter_peaks().forward==5;},"second PO peak missing");
         monitor.transmitting(false);
+        check(!monitor.meter_peaks().alc,"unsupported ALC was reported as zero or inherited from last playback");
+        monitor.tune(0,plan,0,true,0,"replacement-device");
+        check(!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc,"meter peaks crossed equipment change");
     }
     for(bool release:{true,false}) {
         const auto radio=std::make_shared<FakeRadio>();
@@ -222,6 +303,65 @@ void explicit_transmission() {
               "fault left TX active or retried keying");
     }
 }
+void console_reconnect() {
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_power=radio->power;
+    std::atomic<unsigned> attempts=0;
+    Monitor monitor([&] {
+        if(++attempts==1)throw std::runtime_error("injected open failure");
+        return std::make_unique<LocalRadio>(radio);
+    });
+    const auto index=catalog().size()+1;
+    RigPlan plan{7074000,7074000,true,false,{},RigProfile::console_lsb};
+    monitor.set_auto_reconnect(true);
+    monitor.tune(index,plan,0,true,0,"same-device");
+    await([&]{return monitor.status().find("injected open failure")!=std::string::npos;},"open fault missing");
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+    check(attempts==1&&!monitor.tuned(index),"unbounded reconnect loop");
+    await([&]{return monitor.tuned(index);},"no automatic receive retry after failed open",500);
+    const auto first=monitor.connection_epoch();
+    check(monitor.usb_mod_level()==128&&!monitor.rf_power_level()&&!monitor.begin_transmit(index,1.)&&
+          !monitor.key_transmit(TransmitKeying::civ),"unexpected satellite control over Console");
+    {
+        std::lock_guard lock(radio->mutex);
+        radio->mode[0]={5,0,2}; // stale VFO snapshot, USB identity unchanged
+    }
+    check(!monitor.begin_console_transmit(index),"stale Console state authorized TX");
+    await([&]{return monitor.connection_epoch()!=first&&monitor.tuned(index);},"stale session never recovered",500);
+    check(attempts==3&&!monitor.transmit_ready()&&!radio->key_entered&&
+          !monitor.key_transmit(TransmitKeying::civ),"reconnect replayed failed TX preflight");
+    const auto second=monitor.connection_epoch();
+    check(monitor.begin_console_transmit(index)&&!monitor.key_transmit(TransmitKeying::manual)&&
+          monitor.key_transmit(TransmitKeying::civ,{},[&]{return monitor.connection_epoch()==second;})&&
+          monitor.transmit_heartbeat(),"fresh Console preflight or keying failed");
+    monitor.tune(index,plan,0,true,0,"same-device");
+    check(monitor.transmit_ready()&&monitor.connection_epoch()==second,"unchanged Console plan interrupted playback");
+    await([&]{monitor.transmit_heartbeat();return monitor.meter_peaks().forward==0;},"Console PO reading missing");
+    radio->throw_vox=true;
+    await([&]{return monitor.connection_epoch()!=second&&!monitor.transmit_ready();},
+          "keyed USB fault did not invalidate playback");
+    await([&]{return monitor.tuned(index);},"listener did not recover after a keyed transport failure",500);
+    check(attempts==4&&!monitor.transmit_error().empty()&&!monitor.transmit_heartbeat()&&
+          !monitor.key_transmit(TransmitKeying::civ)&&!monitor.meter_peaks().forward&&!monitor.meter_peaks().alc,
+          "keyed session resurrected, lost error or retained stale meters");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed&&radio->power==original_power&&
+              std::count(radio->commands.begin(),radio->commands.end(),Bytes{0x1c,0,1})==1,
+              "Console reconnect rekeyed, left TX active or changed RF power");
+    }
+    const auto third=monitor.connection_epoch();
+    check(monitor.begin_console_transmit(index)&&monitor.key_transmit(TransmitKeying::civ),
+          "explicit new Console playback unavailable");
+    plan.rx_dial_hz+=1;plan.tx_dial_hz+=1;
+    monitor.tune(index,plan,0,true,0,"same-device");
+    check(!monitor.transmit_ready()&&monitor.connection_epoch()!=third,"one-Hz Console change retained TX");
+    await([&]{return monitor.tuned(index);},"Console did not retune after stopping TX");
+    const auto fourth=monitor.connection_epoch();
+    monitor.stop();
+    check(!radio->keyed&&monitor.connection_epoch()!=fourth,"stop retained radio or authorization");
+}
 void extended_power_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
@@ -313,6 +453,20 @@ void full_power_monitor() {
           "operator power change was overwritten");
 }
 void powered_monitor() {
+    {
+        const auto muted=std::make_shared<FakeRadio>();
+        muted->muted_usb_mod=true;
+        Monitor rx([muted]{return std::make_unique<LocalRadio>(muted);});
+        rx.tune(0,{435612123,145965123,true,false,.5},0,true,0,"fake-local");
+        await([&]{return rx.tuned(0);},"muted split lost reception");
+        check(rx.usb_mod_level()==0&&!rx.power_ready(0,.5)&&!rx.begin_transmit(0,.5)&&
+              rx.transmit_error().find("muted")!=std::string::npos,"muted split armed");
+        rx.transmitting(true);
+        check(!rx.transmit_ready()&&!rx.key_transmit(TransmitKeying::civ)&&
+              !rx.key_transmit(TransmitKeying::manual)&&!muted->key_entered&&rx.tuned(0),
+              "mute allowed manual or automatic playback");
+        rx.stop();
+    }
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
     const auto original_frequency=radio->frequency;
@@ -402,6 +556,120 @@ void ft_dial_history() {
                   !detail::associate({},1,d,120,true),"missing acknowledged history trained a slope");
         }
     }
+}
+void ft_corrector() {
+    using namespace std::chrono;
+    using Bytes=FakeRadio::Bytes;
+    const auto now=[] {return duration<double>(system_clock::now().time_since_epoch()).count();};
+    const auto radio=std::make_shared<FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    RigPlan plan{435600000,145965123,true,false,.5};
+    monitor->tune(4,plan,0,true,0,"same-device");
+    await([&]{return monitor->tuned(4);},"corrector did not acquire radio");
+    auto correct=Monitor::ft_corrector(monitor,4);
+    auto chunked=Monitor::ft_corrector(monitor,4);
+    auto wrong=Monitor::ft_corrector(monitor,3);
+    constexpr double rate=8000, tau=2*std::numbers::pi;
+    std::array<float,3360> tone{},mixed{},parts{};
+    for(std::size_t i=0;i<tone.size();++i)tone[i]=std::cos(tau*1200*i/rate);
+    check(!correct(tone,now()-1,mixed),"corrector extrapolated before first verified dial");
+    std::this_thread::sleep_for(milliseconds(400));
+    const double first=now();
+    const auto origin=steady_clock::now();
+    std::this_thread::sleep_until(origin+milliseconds(100));
+    const auto step=[&](double hz,const Bytes& dial) {
+        plan.rx_dial_hz=hz;
+        monitor->tune(4,plan,0,true,0,"same-device");
+        await([&]{std::lock_guard lock(radio->mutex);return radio->frequency[0]==dial;},"corrector dial change");
+    };
+    step(435600100,{0,1,0x60,0x35,4});
+    std::this_thread::sleep_until(origin+milliseconds(255));
+    step(435599900,{0,0x99,0x59,0x35,4});
+    std::this_thread::sleep_until(origin+milliseconds(430));
+    check(!wrong(tone,first,mixed)&&correct(tone,first,mixed),"verified multi-dial correction unavailable");
+    const auto amplitude=[&](std::size_t offset,double frequency) {
+        std::complex<double> value{};
+        for(std::size_t i=0;i<320;++i)
+            value+=double(mixed[offset+i])*std::polar(1.,-tau*frequency*i/rate);
+        return std::abs(value)/160;
+    };
+    check(amplitude(240,1200)>.95&&amplitude(1360,1300)>.95&&amplitude(2800,1100)>.95&&
+          amplitude(1360,1100)<.02&&amplitude(2800,1300)<.02,"wrong dial, sideband or mixer image");
+    for(std::size_t pos=0;pos<tone.size();pos+=168)
+        for(auto offset:{pos,pos+160}) {
+            const auto count=offset==pos?160u:8u;
+            check(chunked({tone.data()+offset,count},first+offset/rate,{parts.data()+offset,count}),
+                  "corrector lost a contiguous short tail");
+        }
+    double squared_error=0;
+    for(std::size_t i=0;i<parts.size();++i)squared_error+=std::pow(parts[i]-mixed[i],2);
+    check(squared_error/parts.size()<.025,"Doppler mixer phase restarted at callback boundaries");
+    const auto input=std::span<const float>(tone).first(160);
+    auto output=std::span<float>(parts).first(160);
+    check(!correct(input,first+.55,output)&&correct(input,first+.42,output),"gap did not reset mixer");
+    check(!correct(input,first+.44,output.first(40))&&!correct(input,now()+2,output)&&
+          !correct(input,now()-200,output),"corrector accepted bad length, future or stale data");
+    check(monitor->begin_transmit(4,.5)&&monitor->key_transmit(TransmitKeying::civ),"corrector TX fixture");
+    check(!correct(input,now()-.02,output),"corrector active while transmitting");
+    monitor->transmitting(false);
+    const double before=now();
+    monitor->tune(4,plan,0,true,2000,"same-device");
+    const double change=(before+now())*.5;
+    // Current physical dial is 100 Hz low. A real tone at +100 Hz with
+    // +2 kHz/s drift should land on 1200 Hz throughout this receive block.
+    for(std::size_t i=0;i<tone.size();++i) {
+        const double t=.01+i/rate;
+        tone[i]=std::cos(tau*(1300*t+1000*t*t));
+    }
+    std::this_thread::sleep_for(milliseconds(450));
+    check(correct(tone,change+.01,mixed)&&amplitude(240,1200)>.95&&amplitude(2800,1200)>.95,
+          "virtual dial rate did not remove a known chirp");
+    std::this_thread::sleep_for(milliseconds(400));
+    auto excessive=Monitor::ft_corrector(monitor,4);
+    check(!excessive(input,now()-.02,output),"corrector used a shift beyond its bound");
+    monitor->stop();
+    monitor->tune(4,plan,0,true,0,"same-device");
+    await([&]{return monitor->tuned(4);},"corrector fixture reconnect");
+    std::this_thread::sleep_for(milliseconds(400));
+    auto fresh=Monitor::ft_corrector(monitor,4);
+    const auto when=now()-.02;
+    check(!correct(input,when,output)&&fresh(input,when,output),"stale corrector survived reconnection");
+    monitor.reset();
+    check(!fresh(input,when+.02,output),"corrector retained a disconnected radio");
+}
+void adjacent_capture_blocks() {
+    // The 48 kHz USB duplex path can deliver a 160 sample main block
+    // and 8 sample tail back-to-back after conversion to 8 kHz. Preserve
+    // the entire rolling FT4 window when the DSP thread takes the first.
+    constexpr std::size_t rate=8000, main=160, tail=8, frame=main+tail;
+    constexpr std::size_t start=3616, blocks=(8*rate+frame-1)/frame;
+    constexpr auto message="CQ K1ABC FN42";
+    const auto tx=datapump::legacy::ftx_baseband(datapump::legacy::Mode::ft4,message);
+    std::vector<float> pcm(blocks*frame);
+    std::uint32_t random=127;
+    for(auto& sample:pcm) {
+        random=1664525u*random+1013904223u;
+        sample=static_cast<float>((double(random)/4294967296.-.5)*.05);
+    }
+    check(start+tx.size()<=pcm.size(),"FT4 test waveform does not fit");
+    for(std::size_t i=0;i<tx.size();++i) {
+        const double phase=2*std::numbers::pi*1200*i/rate;
+        pcm[start+i]+=static_cast<float>(std::real(std::complex<double>(tx[i])*std::polar(.2,phase)));
+    }
+    Monitor monitor;
+    monitor.tune(4,{435600000,0,false,true},0,false);
+    const auto epoch=std::chrono::steady_clock::now();
+    for(std::size_t i=0;i<pcm.size();i+=frame) {
+        std::this_thread::sleep_until(epoch+std::chrono::microseconds((i+frame)*1000000/rate));
+        monitor.audio({pcm.data()+i,main},rate);
+        monitor.audio({pcm.data()+i+main,tail},rate);
+    }
+    await([&] {
+        for(const auto& event:monitor.take())
+            if(event.mode_index==4&&event.detection.kind==Detection::ft4&&event.detection.text==message&&
+               event.detection.qth&&std::abs(event.detection.audio_hz-1200)<5)return true;
+        return false;
+    },"adjacent duplex capture blocks lost the FT4 window",600);
 }
 void stepped_dial() {
     Monitor monitor;
@@ -514,7 +782,11 @@ int main() {
         extended_power_monitor();
         minimum_power_monitor();
         full_power_monitor();
+        voice_monitor();
+        console_reconnect();
         explicit_transmission();
+        ft_corrector();
+        adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
         std::cout<<"Satellite monitor passed\n";

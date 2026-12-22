@@ -1,5 +1,6 @@
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "analytic.hpp"
 #include "dial_history.hpp"
 #include <algorithm>
 #include <array>
@@ -8,8 +9,10 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <iterator>
 #include <limits>
 #include <mutex>
+#include <numbers>
 #include <utility>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <thread>
@@ -28,17 +31,20 @@ bool valid(RigPlan p,bool automatic) {
     const auto dial=[automatic](double hz) {
         return automatic?civ_dial_hz(hz):std::isfinite(hz)&&hz>0&&hz<=1e11;
     };
-    return dial(p.rx_dial_hz)&&(p.receive_only||dial(p.tx_dial_hz));
+    return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
-    return std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
+    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&
+        std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
         a.receive_only==b.receive_only&&(a.receive_only||
         (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
 }
 // Small tuning corrections within a receive window do not discard a partially
 // accumulated FT frame. A change of window starts a new observation.
 bool same_window(RigPlan a,RigPlan b) {
-    return a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
+    if(console_profile(a.profile))return same(a,b);
+    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&
+        a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
 }
 constexpr std::size_t block_samples=4096, block_count=64, max_results=128;
 struct Block {
@@ -49,6 +55,35 @@ struct Block {
     std::uint64_t generation=0;
 };
 using detail::Dial;
+struct FtMixer {
+    static constexpr double rate=8000., tau=2*std::numbers::pi;
+    detail::Analytic analytic;
+    double phase=0, next_utc=0;
+    bool reset() {
+        analytic.reset();
+        phase=next_utc=0;
+        return false;
+    }
+    bool shift(std::span<const float> input,double first,std::span<float> output,
+               std::span<const Dial> pieces) {
+        // Mix at the time represented by the FIR output, including when the
+        // delay straddles a physical retune. The oscillator phase never jumps.
+        std::size_t piece=0;
+        for(std::size_t i=0;i<input.size();++i) {
+            const double at=first+i/rate;
+            while(piece+1<pieces.size()&&pieces[piece+1].utc<=at)++piece;
+            const auto& d=pieces[piece];
+            const double hz=d.hz-virtual_at(d,at);
+            if(!std::isfinite(input[i])||!std::isfinite(hz)||std::abs(hz)>1500.)return reset();
+            std::complex<float> z;
+            if(!analytic.push(input[i],z)) {output[i]=0;continue;}
+            output[i]=(z*std::polar(1.f,static_cast<float>(phase))).real();
+            if(!std::isfinite(output[i]))return reset();
+            phase=std::remainder(phase+tau*(hz-.5*d.virtual_rate/rate)/rate,tau);
+        }
+        return true;
+    }
+};
 struct SpectrumSnapshot {
     std::uint64_t display_epoch;
     std::vector<SpectrumRow> rows;
@@ -62,15 +97,18 @@ struct Monitor::Impl {
     std::mutex control;
     std::condition_variable wake;
     std::atomic<bool> dropped{false};
+    std::atomic<std::uint64_t> connection_epoch{0};
     bool closing=false, requested=false, automatic=false, ready=false, radio_busy=false, transmitting=false;
     bool detector_failed=false, radio_failed=false, radio_owned=false, restore_on_stop=true;
-    bool snapshot_lost=false;
+    bool snapshot_lost=false, external_ptt=false, auto_reconnect=false;
     bool key_requested=false, key_actions=false, keyed=false, manual_key=false, manual_checked=false, tx_fault=false, finish_requested=false;
     std::uint64_t key_ticket=0, key_done=0, finish_ticket=0, finish_done=0;
     std::stop_token key_stop;
+    std::function<bool()> current_pass;
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
     Steady::time_point next_meter_check{};
-    std::optional<unsigned> meter_po, meter_alc;
+    TransmitMeters peaks;
+    std::uint64_t meter_session=0;
     std::size_t mode=0;
     RigPlan desired{}, applied{};
     double slope=0, dial_slope=0, beacon_hz=0, beacon_utc=0;
@@ -80,7 +118,7 @@ struct Monitor::Impl {
     std::deque<Dial> dials;
     std::vector<Reception> results;
     std::shared_ptr<const SpectrumSnapshot> spectrum_snapshot;
-    double listen_after=0;
+    double listen_after=0, ft_after=0;
     std::string device;
     std::string state="Satellite listening is off", tx_error;
     std::optional<unsigned> usb_mod, rf_power;
@@ -109,12 +147,17 @@ struct Monitor::Impl {
         head=count=0;
         results.clear();
     }
+    void clear_meters() {
+        ++meter_session;
+        peaks={};
+    }
     void boundary(bool keep_display=false) {
+        ++connection_epoch;
         ++window;
         clear_audio(keep_display);
         dials.clear();
         ready=false;
-        listen_after=0;
+        listen_after=ft_after=0;
     }
     void accept(RigPlan p,bool controlled,double rate) {
         const double now=utc_now();
@@ -138,11 +181,54 @@ struct Monitor::Impl {
         }
         if(!key_actions)state=controlled?"IC-7100 USB · CI-V acknowledged":"Listening with the operator's dial";
     }
+    // Retire every pending TX authorization before reopening a port. The
+    // latest receive plan survives, but no PTT command or queued preflight
+    // can cross this boundary. Frequent Doppler updates do not defeat the
+    // retry interval. Stop and device handoff remain immediately interruptible.
+    void retry_receive(std::unique_lock<std::mutex>& lock) {
+        clear_meters();
+        if(transmitting||key_actions||verify_request!=verify_done)tx_error=state;
+        transmitting=keyed=key_requested=key_actions=finish_requested=false;
+        key_done=key_ticket;finish_done=finish_ticket;verify_done=verify_request;
+        current_pass={};key_stop={};
+        external_ptt=false;
+        boundary();
+        tx_fault=true;
+        state+=" · retrying receive";
+        const auto previous=device;
+        wake.notify_all();
+        wake.wait_for(lock,std::chrono::seconds(1),[&]{
+            return closing||!requested||!automatic||!auto_reconnect||device!=previous;
+        });
+        if(auto_reconnect)tx_fault=false;
+    }
     void radio_loop() noexcept {
-        try {
+        for(;;) {
+            std::string failure="Radio worker stopped";
+            try { radio_session(); return; }
+            catch(const std::exception& e) {failure+=std::string(": ")+e.what();}
+            catch(...) {}
+            // The Rig destructor has completed its bounded PTT cleanup.
+            std::unique_lock lock(mutex);
+            radio_busy=radio_owned=false;
+            state=std::move(failure);
+            if(!auto_reconnect||closing) {
+                clear_meters();
+                radio_failed=true;ready=false;transmitting=keyed=false;clear_audio();
+                tx_error=state;
+                wake.notify_all();
+                return;
+            }
+            snapshot_lost|=ready;
+            retry_receive(lock);
+        }
+    }
+    void radio_session() {
             std::unique_ptr<Rig> rig;
             std::string open_device;
             auto next_check=Steady::time_point::max();
+            auto next_ptt=Steady::time_point::max();
+            bool watch_ptt=false;
             std::unique_lock lock(mutex);
             for(;;) {
                 const auto now=Steady::now();
@@ -163,6 +249,7 @@ struct Monitor::Impl {
                     const auto error=rig?rig->finish_transmit(manual):std::string("Radio connection lost before RX verification");
                     lock.lock();radio_busy=false;
                     keyed=key_requested=key_actions=false;
+                    ft_after=utc_now();
                     key_done=key_ticket;
                     if(!error.empty()) {
                         tx_fault=true;ready=false;
@@ -178,24 +265,67 @@ struct Monitor::Impl {
                 }
                 if(rig&&(abandoned||tx_fault)) {
                     const bool restore=!tx_fault&&(requested||restore_on_stop);
+                    clear_meters();
                     lock.unlock();
                     const auto error=rig->release(restore);
                     rig.reset();
-                    lock.lock();radio_owned=false;
+                    lock.lock();radio_owned=false;watch_ptt=external_ptt=false;
                     if(!error.empty()) {
                         state="Satellite control released · "+error;
-                        if(key_ticket||transmitting||tx_fault)tx_error=state;
+                        if(transmitting||(!auto_reconnect&&(key_ticket||tx_fault)))tx_error=state;
                     }
                     wake.notify_all();
                 }
                 if(closing)break;
+                if(tx_fault&&auto_reconnect&&requested&&automatic&&!detector_failed) {
+                    retry_receive(lock);
+                    continue;
+                }
                 if(!requested||!automatic||detector_failed||tx_fault) {
                     wake.wait(lock,[&]{return closing||finish_requested||
-                        (requested&&automatic&&!detector_failed&&!tx_fault)||
+                        (requested&&automatic&&!detector_failed&&(!tx_fault||auto_reconnect))||
                         (rig&&(!requested||!automatic||device!=open_device));});
                     continue;
                 }
                 if(rig&&device!=open_device)continue;
+                // The old profile still owns the physical dials even after
+                // tune() requests a new receive window. Never exchange VFOs,
+                // change power or follow Doppler under the operator's PTT.
+                // A missing reply also cannot establish a safe return to RX.
+                if(watch_ptt&&!key_actions&&(now>=next_ptt||now>=next_check||!ready||
+                    !same(desired,applied)||verify_request>verify_done)) {
+                    radio_busy=true;
+                    lock.unlock();
+                    bool active=false;
+                    const auto error=rig->transmit_state(active);
+                    lock.lock();radio_busy=false;
+                    next_ptt=Steady::now()+std::chrono::milliseconds(200);
+                    wake.notify_all();
+                    if(closing||!requested||!automatic||device!=open_device||detector_failed||tx_fault)continue;
+                    if(!error.empty()||active) {
+                        if(!error.empty()) {
+                            if(ready){snapshot_lost|=auto_reconnect;boundary();}
+                            state="Waiting for IC-7100 RX verification · "+error;
+                            if(auto_reconnect)tx_fault=true;
+                        } else {
+                            if(!external_ptt)clear_audio();
+                            external_ptt=true;
+                            state="Microphone PTT active · holding dials";
+                        }
+                        // An attempted handoff to computer playback fails
+                        // promptly. The caller must explicitly try again.
+                        if(verify_request>verify_done) {
+                            verify_done=verify_request;tx_error=state;
+                            wake.notify_all();
+                        }
+                        wake.wait_until(lock,next_ptt,[&]{return closing||!requested||!automatic||
+                            device!=open_device||detector_failed||tx_fault||finish_requested||verify_request>verify_done;});
+                        continue;
+                    }
+                    if(external_ptt)ft_after=utc_now();
+                    if(external_ptt&&ready)state="IC-7100 USB · CI-V acknowledged";
+                    external_ptt=false;
+                }
                 const auto verification=verify_request;
                 const bool arming=verification>verify_done;
                 const bool unchanged=rig&&ready&&same(desired,applied);
@@ -209,13 +339,17 @@ struct Monitor::Impl {
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
+                    watch_ptt=error.empty()&&plan.profile!=RigProfile::data;
+                    if(watch_ptt)next_ptt=Steady::now()+std::chrono::milliseconds(200);
                     const bool lost_snapshot=rig->previous_state_lost();
                     lock.lock();radio_busy=false;
                     snapshot_lost|=lost_snapshot;
                     if(arming) {
                         verify_done=verification;
                         if(!error.empty())tx_error=error;
-                        if(error.empty()&&requested&&automatic&&!detector_failed&&!radio_failed&&!closing&&window==this_window)
+                        else if(!rig->usb_mod_level().value_or(0))tx_error="IC-7100 USB MOD level is muted";
+                        else if((plan.profile==RigProfile::data||console_data(plan.profile))&&requested&&automatic&&
+                           !detector_failed&&!radio_failed&&!closing&&window==this_window)
                             transmitting=true;
                     }
                     wake.notify_all();
@@ -226,7 +360,8 @@ struct Monitor::Impl {
                         next_check=Steady::now()+std::chrono::seconds(5);
                         if(!ready||!same(plan,applied))accept(plan,true,rate);
                     } else {
-                        if(ready){clear_audio();dials.clear();}
+                        if(ready){snapshot_lost|=auto_reconnect;clear_audio();dials.clear();}
+                        clear_meters();
                         ready=false;
                         state="Radio control failed: "+error;
                         if(transmitting||key_actions) {
@@ -234,6 +369,7 @@ struct Monitor::Impl {
                             tx_error=state;
                             wake.notify_all();continue;
                         }
+                        if(auto_reconnect){tx_fault=true;continue;}
                         const auto before=window;
                         wake.wait_for(lock,std::chrono::seconds(2),[&]{
                             return closing||finish_requested||!requested||!automatic||window!=before;
@@ -265,7 +401,7 @@ struct Monitor::Impl {
                     } else if(!already_keyed&&!manual) {
                         error=rig->key_transmit([this,ticket,this_window,key_stop_token] {
                             std::lock_guard authorize(mutex);
-                            return !key_stop_token.stop_requested()&&ticket==key_ticket&&window==this_window&&
+                            return !key_stop_token.stop_requested()&&(!current_pass||current_pass())&&ticket==key_ticket&&window==this_window&&
                                 requested&&automatic&&transmitting&&key_actions&&key_requested&&!manual_key&&
                                 !finish_requested&&!closing&&!tx_fault&&!radio_failed&&!detector_failed;
                         });
@@ -299,11 +435,15 @@ struct Monitor::Impl {
                 // admitted only after keying, health and tuning work.
                 if(keyed&&!finish_requested&&!tx_fault&&transmitting&&same(desired,applied)&&
                    Steady::now()>=next_meter_check&&lease-Steady::now()>std::chrono::milliseconds(200)) {
+                    const auto session=meter_session;
                     radio_busy=true;lock.unlock();
                     const auto meters=rig->transmit_meters();
                     lock.lock();radio_busy=false;
-                    if(meters.forward)meter_po=std::max(meter_po.value_or(0),*meters.forward);
-                    if(meters.alc)meter_alc=std::max(meter_alc.value_or(0),*meters.alc);
+                    // A late response must not populate the next radio's meters.
+                    if(session==meter_session) {
+                        if(meters.forward)peaks.forward=std::max(peaks.forward.value_or(0),*meters.forward);
+                        if(meters.alc)peaks.alc=std::max(peaks.alc.value_or(0),*meters.alc);
+                    }
                     next_meter_check=Steady::now()+std::chrono::seconds(1);
                     wake.notify_all();
                     // A stop that arrived during the bounded read wins over
@@ -311,6 +451,7 @@ struct Monitor::Impl {
                     if(finish_requested||closing||!transmitting)continue;
                 }
                 auto deadline=next_check;
+                if(watch_ptt&&!key_actions)deadline=std::min(deadline,next_ptt);
                 if(key_requested)deadline=std::min(deadline,next_key_check);
                 if(keyed)deadline=std::min(deadline,lease);
                 if(keyed&&next_meter_check>Steady::now())deadline=std::min(deadline,next_meter_check);
@@ -320,17 +461,6 @@ struct Monitor::Impl {
                     detector_failed||tx_fault||device!=open_device||!ready||verify_request>verify_done||
                     window!=current_window||key_ticket!=current_key||!same(desired,applied);});
             }
-        } catch(const std::exception& e) {
-            std::lock_guard lock(mutex);
-            radio_failed=true;ready=false;transmitting=keyed=false;clear_audio();state=std::string("Radio worker stopped: ")+e.what();
-            tx_error=state;
-            wake.notify_all();
-        } catch(...) {
-            std::lock_guard lock(mutex);
-            radio_failed=true;ready=false;transmitting=keyed=false;clear_audio();state="Radio worker stopped";
-            tx_error=state;
-            wake.notify_all();
-        }
     }
     void dsp_loop() noexcept {
         try {
@@ -451,6 +581,13 @@ struct Monitor::Impl {
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()> factory):impl_(std::make_unique<Impl>(std::move(factory))) {}
 Monitor::~Monitor()=default;
+void Monitor::set_auto_reconnect(bool enabled) {
+    auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    if(s.auto_reconnect==enabled)return;
+    s.auto_reconnect=enabled;
+    s.wake.notify_all();
+}
 void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device,
                    double beacon_hz,double beacon_utc) {
     auto& s=*impl_;
@@ -460,13 +597,19 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if(!valid(p,automatic)||!std::isfinite(slope)||std::abs(slope)>1000.||
        !std::isfinite(dial_slope)||std::abs(dial_slope)>2000.||
        !std::isfinite(beacon_hz)||beacon_hz<0||beacon_hz>1e11||!std::isfinite(beacon_utc)) {
-        s.requested=false;s.boundary();s.state="Invalid satellite tuning plan";
+        s.requested=false;s.boundary();s.clear_meters();s.state="Invalid satellite tuning plan";
         if(s.transmitting||s.key_actions){s.tx_error=s.state;s.tx_fault=true;}
         s.wake.notify_all();return;
     }
     if(!s.requested||device!=s.device)s.snapshot_lost=false;
+    if(!s.requested||device!=s.device||automatic!=s.automatic)s.clear_meters();
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
+    if((s.transmitting||s.key_actions)&&
+        (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window : p.profile!=RigProfile::data)) {
+        s.transmitting=false;
+        s.tx_error="Playback stopped for a radio profile or dial change";
+    }
     if(new_window&&!s.requested&&!s.key_actions)s.tx_fault=false;
     if(new_window)s.boundary(s.requested&&device==s.device&&automatic==s.automatic);
     const bool changed=new_window||!same(p,s.desired);
@@ -476,17 +619,85 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if(changed)++s.request;
     if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
         s.accept(p,false,dial_slope);
-    else if(automatic&&s.ready&&same(p,s.applied)&&!s.dials.empty()&&s.dials.back().virtual_rate!=dial_slope)
+    else if(automatic&&s.ready&&!s.external_ptt&&same(p,s.applied)&&!s.dials.empty()&&s.dials.back().virtual_rate!=dial_slope)
         s.accept(p,true,dial_slope);
     else if(automatic&&!s.ready&&new_window)s.state="Waiting for IC-7100 CI-V";
     s.wake.notify_all();
+}
+bool Monitor::tuned(std::size_t mode) const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    return s.requested&&s.automatic&&s.ready&&!s.closing&&!s.tx_fault&&!s.radio_failed&&
+        !s.detector_failed&&s.mode==mode&&same_window(s.desired,s.applied);
+}
+std::uint64_t Monitor::connection_epoch() const noexcept {
+    return impl_->connection_epoch.load();
+}
+Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor> radio,std::size_t mode) {
+    const auto initial=radio.lock();
+    const auto epoch=initial?initial->connection_epoch():0;
+    return [radio=std::move(radio),mode,epoch,mixer=FtMixer{}]
+        (std::span<const float> input,double first_utc,std::span<float> output) mutable {
+        const auto owner=radio.lock();
+        const double end=first_utc+input.size()/FtMixer::rate;
+        const double now=utc_now();
+        if(!owner||input.empty()||input.size()!=output.size()||input.size()>block_samples||
+           !std::isfinite(first_utc)||first_utc<now-180.||end>now+.25||
+           (mixer.next_utc&&std::abs(first_utc-mixer.next_utc)>.001))return mixer.reset();
+        const double first=first_utc-detail::hilbert_delay/FtMixer::rate;
+        const double last=first+input.size()/FtMixer::rate;
+        const auto& s=*owner->impl_;
+        const auto usable=[&] {
+            return s.connection_epoch.load()==epoch&&s.mode==mode&&s.requested&&s.automatic&&
+                s.ready&&s.radio_owned&&!s.closing&&!s.tx_fault&&!s.radio_failed&&!s.detector_failed&&
+                !s.transmitting&&!s.external_ptt&&!s.key_actions&&s.verify_request==s.verify_done&&
+                (s.applied.profile==RigProfile::data||s.applied.profile==RigProfile::ssb_voice)&&
+                first>=std::max(s.listen_after,s.ft_after)&&!s.dials.empty();
+        };
+        // A bounded copy for this block only. Do not run the FIR, mixer or
+        // decoder while the serial worker or capture callback needs the lock.
+        std::array<Dial,64> pieces;
+        std::size_t count=0;
+        const auto collect=[&] {
+            std::lock_guard lock(s.mutex);
+            if(!usable())return false;
+            auto at=std::upper_bound(s.dials.begin(),s.dials.end(),first,
+                [](double utc,const Dial& dial){return utc<dial.utc;});
+            if(at==s.dials.begin())return false;
+            for(--at;at!=s.dials.end()&&at->utc<last;++at) {
+                if(count==pieces.size())return false;
+                pieces[count++]=*at;
+            }
+            return count!=0;
+        };
+        if(!collect())return mixer.reset();
+        if(!mixer.shift(input,first,output,{pieces.data(),count}))return false;
+        bool valid;
+        {
+            std::lock_guard lock(s.mutex);
+            valid=usable()&&s.dials.front().utc<=first;
+            if(valid) {
+                const auto after=std::lower_bound(s.dials.begin(),s.dials.end(),last,
+                    [](const Dial& dial,double utc){return dial.utc<utc;});
+                valid=after!=s.dials.begin()&&std::prev(after)->utc==pieces[count-1].utc;
+            }
+        }
+        if(!valid)return mixer.reset();
+        mixer.next_utc=end;
+        return true;
+    };
+}
+bool Monitor::physical_ptt() const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    return s.external_ptt&&s.radio_owned&&!s.radio_failed&&!s.closing;
 }
 void Monitor::stop(bool restore_radio) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
     s.restore_on_stop=restore_radio;
-    s.requested=false;s.transmitting=false;++s.request;s.boundary();
+    s.requested=false;s.transmitting=false;++s.request;s.boundary();s.clear_meters();
     s.state="Satellite listening is off";
     s.wake.notify_all();
     // The GUI can give control back to another page as soon as we return.
@@ -494,30 +705,52 @@ void Monitor::stop(bool restore_radio) {
     s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
 }
 bool Monitor::begin_transmit(std::size_t mode,double watts) {
+    return verify_transmit(mode,watts);
+}
+bool Monitor::begin_console_transmit(std::size_t mode) {
+    return verify_transmit(mode,{});
+}
+bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
     if(s.transmitting)return false;
-    s.tx_error.clear();s.meter_po.reset();s.meter_alc.reset();
-    if(!std::isfinite(watts)||watts<=0||!s.requested||!s.automatic||
-       s.radio_failed||s.detector_failed||s.tx_fault||s.closing||s.mode!=mode||s.desired.receive_only||
-       !s.desired.tx_power_watts||*s.desired.tx_power_watts>watts)return false;
+    s.tx_error.clear();
+    const auto eligible=[watts](const RigPlan& p) {
+        if(p.receive_only)return false;
+        if(!watts)return console_data(p.profile)&&!p.tx_power_watts&&
+            std::round(p.rx_dial_hz)==std::round(p.tx_dial_hz)&&
+            p.tx_lsb==(p.profile==RigProfile::console_lsb);
+        return p.profile==RigProfile::data&&std::isfinite(*watts)&&*watts>0&&
+            p.tx_power_watts&&*p.tx_power_watts>0&&*p.tx_power_watts<=*watts;
+    };
+    if(!s.requested||!s.automatic||s.external_ptt||s.key_actions||!eligible(s.desired)||
+       s.radio_failed||s.detector_failed||s.tx_fault||s.closing||s.mode!=mode)return false;
+    if(!watts&&(!s.ready||!same(s.desired,s.applied)||!s.usb_mod.value_or(0))) {
+        if(s.ready&&!s.usb_mod.value_or(0))s.tx_error="IC-7100 USB MOD level is muted";
+        return false;
+    }
     const auto ticket=++s.verify_request;
     s.wake.notify_all();
     s.wake.wait(lock,[&]{return s.verify_done>=ticket||s.radio_failed||s.detector_failed||s.closing;});
-    const bool verified=s.transmitting&&std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
-        !s.radio_failed&&!s.detector_failed&&s.mode==mode&&!s.applied.receive_only&&
-        s.applied.tx_power_watts&&same(s.desired,s.applied)&&*s.applied.tx_power_watts<=watts;
+    const bool verified=s.transmitting&&s.requested&&s.automatic&&s.ready&&
+        !s.radio_failed&&!s.detector_failed&&!s.tx_fault&&!s.external_ptt&&s.mode==mode&&
+        s.usb_mod.value_or(0)&&eligible(s.applied)&&same(s.desired,s.applied);
     if(!verified)s.transmitting=false;
+    else s.clear_meters();
     return verified;
 }
-bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop) {
+bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::function<bool()> current) {
     auto& s=*impl_;
     std::unique_lock lock(s.mutex);
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
+       s.external_ptt||!s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
+       (s.applied.profile!=RigProfile::data&&
+        (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
        s.key_actions||s.tx_fault||s.radio_failed||s.detector_failed||s.closing)return false;
     const auto ticket=++s.key_ticket;
-    s.key_stop=stop;
+    s.clear_meters();
+    s.key_stop=stop;s.current_pass=std::move(current);
     s.manual_key=keying==TransmitKeying::manual;
     s.manual_checked=false;
     s.key_requested=s.key_actions=true;s.keyed=false;
@@ -550,6 +783,7 @@ bool Monitor::transmit_ready() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
     return s.transmitting&&s.ready&&s.requested&&!s.tx_fault&&!s.radio_failed&&!s.detector_failed&&!s.closing&&
+        (s.applied.profile==RigProfile::data||console_data(s.applied.profile))&&
         (!s.key_actions||(!s.keyed&&Steady::now()<s.manual_deadline)||
          (s.keyed&&Steady::now()<s.lease));
 }
@@ -557,15 +791,19 @@ std::string Monitor::transmit_error() const {
     std::lock_guard lock(impl_->mutex);
     return impl_->tx_error;
 }
-std::string Monitor::meter_status() const {
+TransmitMeters Monitor::meter_peaks() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
-    if(!s.meter_po&&!s.meter_alc)return {};
+    return s.peaks;
+}
+std::string Monitor::meter_status() const {
+    const auto peaks=meter_peaks();
+    if(!peaks.forward&&!peaks.alc)return {};
     std::string result="Raw peaks · ";
-    if(s.meter_po)result+="PO "+std::to_string(*s.meter_po)+"/255";
-    if(s.meter_alc) {
-        if(s.meter_po)result+=" · ";
-        result+="ALC "+std::to_string(*s.meter_alc)+"/255";
+    if(peaks.forward)result+="PO "+std::to_string(*peaks.forward)+"/255";
+    if(peaks.alc) {
+        if(peaks.forward)result+=" · ";
+        result+="ALC "+std::to_string(*peaks.alc)+"/255";
     }
     return result+" · uncalibrated";
 }
@@ -573,6 +811,7 @@ void Monitor::transmitting(bool active) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
+    if(active&&(s.external_ptt||(s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
     s.transmitting=active;
     std::uint64_t finish=0;
     if(!active&&s.key_actions) {
@@ -587,17 +826,30 @@ bool Monitor::power_ready(std::size_t mode,double watts) const {
     std::lock_guard lock(s.mutex);
     return std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
         !s.radio_busy&&!s.radio_failed&&!s.detector_failed&&s.mode==mode&&
-        !s.applied.receive_only&&s.applied.tx_power_watts&&same(s.desired,s.applied)&&
+        s.applied.profile==RigProfile::data&&!s.applied.receive_only&&s.usb_mod.value_or(0)&&
+        s.applied.tx_power_watts&&same(s.desired,s.applied)&&
         *s.applied.tx_power_watts<=watts;
 }
 void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
     auto& s=*impl_;
     std::unique_lock lock(s.mutex,std::try_to_lock);
-    if(!lock.owns_lock()) {s.dropped.store(true,std::memory_order_release);return;}
+    if(!lock.owns_lock()) {
+        // 48 kHz USB capture can deliver a 160-sample block followed
+        // immediately by its 8-sample tail at 8 kHz. The DSP worker
+        // may still be taking the first block. A single try_lock miss
+        // would discard the entire FT window, even for a short overlap.
+        // Never wait for a slow consumer or for serial I/O.
+        const auto until=Steady::now()+std::chrono::microseconds(200);
+        do {
+            std::this_thread::yield();
+            if(lock.try_lock())break;
+        } while(Steady::now()<until);
+        if(!lock.owns_lock()) {s.dropped.store(true,std::memory_order_release);return;}
+    }
     if(samples.empty()||rate<8000||rate>192000) {
         s.clear_audio();s.dropped.store(false,std::memory_order_release);return;
     }
-    if(!s.requested||!s.ready||s.closing)return;
+    if(!s.requested||!s.ready||s.closing||s.external_ptt||s.applied.profile==RigProfile::quiet)return;
     const auto blocks=(samples.size()+block_samples-1)/block_samples;
     if(s.dropped.exchange(false,std::memory_order_acq_rel)||blocks>block_count-s.count) {
         s.clear_audio();
@@ -634,7 +886,8 @@ std::vector<SpectrumRow> Monitor::spectrum() const {
 std::optional<unsigned> Monitor::usb_mod_level() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
-    if(!s.ready||!s.automatic||!s.requested||s.applied.receive_only||s.radio_failed)return {};
+    if(!s.ready||!s.automatic||!s.requested||s.applied.receive_only||s.radio_failed||
+       (s.applied.profile!=RigProfile::data&&!console_data(s.applied.profile)))return {};
     return s.usb_mod;
 }
 std::optional<unsigned> Monitor::rf_power_level() const {
@@ -654,12 +907,21 @@ Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()>):Monitor() {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double) {}
+void Monitor::set_auto_reconnect(bool) {}
+std::uint64_t Monitor::connection_epoch() const noexcept {return 0;}
+Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor>,std::size_t) {
+    return [](std::span<const float>,double,std::span<float>){return false;};
+}
+bool Monitor::tuned(std::size_t) const {return false;}
+bool Monitor::physical_ptt() const {return false;}
 void Monitor::stop(bool) {}
 bool Monitor::begin_transmit(std::size_t,double) {return false;}
-bool Monitor::key_transmit(TransmitKeying,std::stop_token) {return false;}
+bool Monitor::begin_console_transmit(std::size_t) {return false;}
+bool Monitor::key_transmit(TransmitKeying,std::stop_token,std::function<bool()>) {return false;}
 bool Monitor::transmit_heartbeat() {return false;}
 bool Monitor::transmit_ready() const {return false;}
 std::string Monitor::transmit_error() const {return {};}
+TransmitMeters Monitor::meter_peaks() const {return {};}
 std::string Monitor::meter_status() const {return {};}
 void Monitor::transmitting(bool) {}
 bool Monitor::power_ready(std::size_t,double) const {return false;}
