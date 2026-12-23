@@ -68,6 +68,18 @@ stopped.
    were skipped or the state is unknown, check PTT, both VFOs, split,
    modes, power and audio at the station before using the radio again.
 
+**Resuming satellite audio.** When you return from Matrix, Legacy waits
+for the previous input to close and the IC-7100 to confirm tuning. The
+waterfall keeps its history while the radio is parked between passes.
+The status below it distinguishes this idle period from stopped tracking,
+missing USB hardware and an input that is still opening.
+
+During passive satellite reception, Legacy requests a restart if the
+paired sound card delivers no samples for two seconds, including when
+the first block never arrives. Silent samples count as working audio.
+Legacy waits for capture to close before trying the paired device again.
+It never switches to the computer microphone or retries a transmission.
+
 **Finding a pass.** Choose **Passes** to see current and upcoming windows
 in order of rise. **Auto** includes compatible satellites for the selected
 operation. Pin a satellite to see only its passes. **Min. elevation** in

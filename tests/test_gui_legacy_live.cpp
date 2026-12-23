@@ -42,7 +42,7 @@ namespace fixture {
 std::mutex mutex;
 std::vector<float> input,output;
 std::size_t position=0;
-std::atomic<int> inputs=0,outputs=0,capture_starts=0;
+std::atomic<int> inputs=0,outputs=0,capture_starts=0,default_captures=0;
 std::atomic<unsigned> playback_starts=0;
 std::atomic<bool> playback_had_input=false;
 std::atomic<bool> overlap=false;
@@ -65,7 +65,8 @@ std::string device,capture_device,playback_device;
 }
 namespace datapump::audio {
 std::vector<Device> devices() {return {{"fixture","Test input"}};}
-void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
+void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
+    if(device=="default")++fixture::default_captures;
     ++fixture::capture_starts;++fixture::inputs;if(fixture::outputs||fixture::inputs>1)fixture::overlap=true;
     if(format)format({rate,rate,3900,4096});
     while(!stop.stop_requested()) {
@@ -883,6 +884,127 @@ void satellite_audio() {
     until(ctrl,"reacquiring Console dial",[&]{return fixture::inputs==1&&ctrl.enabled(C::legacy_transmit)&&
          ctrl.field(F::legacy_rig_status).text.find("144100000")!=std::string::npos;});
     ctrl.close();until(ctrl,"releasing satellite audio",[&]{return ctrl.ready_to_close();});
+}
+void satellite_modem_handoff() {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;using P=ui::Page;
+    const auto tle=satellite::builtin_elements().at(44909);
+    const auto point=satellite::Orbit(tle.line1,tle.line2).at(
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(),{});
+    check(bool(point),"Missing virtual station for satellite handoff");
+    const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    std::atomic<bool> connected=true;
+    matrix_ui::SatelliteHardware station;
+    station.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    station.discover=[&](auto,auto) {
+        if(connected)return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};
+        return matrix_ui::Ic7100Usb{.error="Fixture IC-7100 disconnected"};
+    };
+    station.playback=[](auto const&) {return matrix_ui::Ic7100Playback{"Test hardware",false};};
+    const auto outputs=fixture::playback_starts.load();
+    const auto defaults=fixture::default_captures.load();
+    fixture::overlap=false;fixture::suite_capture=true;replace_input({});
+    Application app({.simulation=true},std::move(station));
+    app.start();
+    const auto wait=[&](auto done,const char* why) {
+        const auto deadline=std::chrono::steady_clock::now()+8s;
+        do {
+            app.tick();
+            if(done())return;
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw std::runtime_error(std::string(why)+" · "+app.field(F::legacy_status).text+
+                    " / "+app.field(F::legacy_sat_status).text+" / "+app.field(F::matrix_status).text);
+            std::this_thread::sleep_for(5ms);
+        } while(true);
+    };
+    const auto paired=[&] {
+        if(fixture::inputs!=1)return false;
+        std::lock_guard lock(fixture::mutex);return fixture::capture_device==pcm;
+    };
+    const auto feed=[] {replace_input(std::vector<float>(4800,0.05f));};
+    const auto set_site=[&](double lat,double lon) {
+        app.dispatch(C::legacy_sat_setup);
+        app.edit(F::legacy_sat_latitude,std::to_string(lat));
+        app.edit(F::legacy_sat_longitude,std::to_string(lon));
+        app.activate(C::legacy_sat_apply);
+        app.dispatch(C::legacy_sat_satellites);
+    };
+    app.select(F::fast_mode,"legacy");app.navigate(P::legacy_satellite);
+    const auto modes=satellite::catalog();
+    const auto rs=std::ranges::find(modes,44909,&satellite::Mode::norad);
+    app.select(F::legacy_sat_target,std::to_string(rs-modes.begin()));app.select(F::legacy_sat_operation,"data");
+    set_site(-point->latitude_deg,std::remainder(point->longitude_deg+180,360));
+    wait([&]{return !fixture::inputs&&app.field(F::legacy_status).text.starts_with("No eligible pass");},
+         "Parked satellite receiver reported a sound card wait");
+    set_site(point->latitude_deg,point->longitude_deg);
+    feed();
+    const auto& screen=ui::console_screen();
+    const auto waterfall=std::ranges::find(screen,ui::Bitmap::legacy_waterfall,&ui::Control::bitmap);
+    check(waterfall!=screen.end(),"Missing Legacy waterfall");
+    app.bitmap(*waterfall,640,10);
+    wait([&]{return paired()&&app.field(F::legacy_history_scroll).scroll.maximum>0;},
+         "Legacy did not receive satellite audio");
+    wait([] {
+        std::lock_guard lock(fixture::mutex);return fixture::position==fixture::input.size();
+    },"Legacy did not consume the supplied audio");
+    // The device stays open but provides no more callbacks. It should recover
+    // on its own, and resume rendering once samples become available.
+    const int before_stall=fixture::capture_starts.load();
+    wait([&]{return fixture::capture_starts>before_stall&&paired();},
+         "Stalled satellite capture was never reopened");
+    const auto old_scroll=app.field(F::legacy_history_scroll).scroll.maximum;
+    feed();
+    wait([&]{return app.field(F::legacy_history_scroll).scroll.maximum>old_scroll;},
+         "Waterfall did not resume after stalled capture");
+    // Continuous silent blocks are valid audio and must not trigger recovery.
+    fixture::suite_loopback=2;
+    const int working=fixture::capture_starts.load();
+    const auto steady_until=std::chrono::steady_clock::now()+2500ms;
+    wait([&]{return std::chrono::steady_clock::now()>=steady_until;},
+         "Timed out checking continuous audio");
+    check(fixture::capture_starts==working&&paired(),"Valid silent audio caused a restart");
+    fixture::suite_loopback=0;replace_input({});
+    app.select(F::fast_mode,"satellite");
+    app.select(F::matrix_source,"live");
+    wait([&]{return paired()&&fixture::capture_starts>working&&app.field(F::satellite_operation).selected=="listen";},
+         "Matrix did not acquire the paired satellite input");
+    feed();
+    wait([&]{return app.field(F::matrix_status).text.starts_with("Passive satellite survey");},
+         "Matrix did not receive live satellite samples");
+    // Switch back while the device is stalled. The next Legacy capture
+    // receives no first block, so a live status would be misleading.
+    replace_input({});
+    const int matrix=fixture::capture_starts.load();
+    app.select(F::fast_mode,"legacy");app.navigate(P::legacy_satellite);
+    wait([&]{return paired()&&fixture::capture_starts>matrix;},"Legacy did not reacquire satellite audio");
+    const int reopened=fixture::capture_starts.load();
+    check(app.field(F::legacy_status).text.starts_with("Opening IC-7100"),"Reported RX before the first sample");
+    wait([&]{return paired()&&fixture::capture_starts>reopened;},"Missing first sample after Matrix stranded RX");
+    const auto before=app.field(F::legacy_history_scroll).scroll.maximum;
+    app.bitmap(*waterfall,640,10);feed();
+    wait([&]{return paired()&&app.field(F::legacy_history_scroll).scroll.maximum>before&&
+                    app.field(F::legacy_status).text.starts_with("Listening");},
+         "Legacy waterfall did not resume after Matrix");
+    app.dispatch(C::legacy_sat_listen);app.navigate(P::console);app.navigate(P::legacy_satellite);
+    wait([&]{return !fixture::inputs&&app.field(F::legacy_status).text.find("Tracking stopped")!=std::string::npos;},
+         "Stopped tracking still reports an audio wait");
+    check(app.command_label(C::legacy_sat_listen)=="Start tracking","Reopening restarted stopped tracking");
+    connected=false;app.dispatch(C::legacy_sat_listen);
+    wait([&]{return app.field(F::legacy_status).text.find("Fixture IC-7100 disconnected")!=std::string::npos;},
+         "Disconnected satellite station did not report its error");
+    check(!fixture::inputs,"Disconnected station retained an audio input");
+    connected=true;feed();
+    const auto last=app.field(F::legacy_history_scroll).scroll.maximum;
+    wait([&]{return paired()&&app.field(F::legacy_history_scroll).scroll.maximum>last;},
+         "Reconnecting the paired radio did not restore the Legacy waterfall");
+    app.close();wait([&]{return app.finished()&&!fixture::inputs;},"Satellite handoff did not close");
+    check(!fixture::overlap&&fixture::default_captures==defaults&&fixture::playback_starts==outputs&&!radio->key_entered,
+          "Satellite handoff overlapped input, used a default microphone, or transmitted");
+    fixture::suite_capture=false;
+#endif
 }
 void detached_radio_handoff() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -2445,7 +2567,7 @@ int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
         if(argc==2&&std::string_view(argv[1])=="--satellite") {
-            satellite_navigation();legacy_scan_audio();satellite_audio();
+            satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
             std::cout<<"Legacy satellite navigation and audio checks passed\n";
             return 0;
         }

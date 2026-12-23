@@ -1082,6 +1082,13 @@ bool SatellitePanel::can_send() const {
         !plan_.receive_only&&plan_.tx_power_watts&&hardware_.monitor->tuned(*target_)&&
         hardware_.monitor->usb_mod_level().value_or(0)>0;
 }
+std::string SatellitePanel::receive_wait_reason() const {
+    if(!tracking_)return "Tracking stopped · Start tracking to resume RX";
+    if(!usb_)return usb_.error.empty()?"Looking for the IC-7100 USB audio device…":usb_.error;
+    if(hardware_.monitor&&hardware_.monitor->physical_ptt())return "Microphone PTT held · RX paused";
+    if(!target_)return "No eligible pass · RX idle";
+    return "Waiting for IC-7100 tuning confirmation…";
+}
 Monitor::FtCorrector SatellitePanel::ft_corrector() const {
     if(!ready_||!target_||plan_.profile==RigProfile::fm_voice||
        f(F::legacy_sat_operation).selected=="beacon")return {};

@@ -55,9 +55,10 @@ struct Application::Impl {
             return legacy_controller.release_audio()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
             return !fast_controller.using_device()&&!matrix_controller.using_device()&&controller.can_start_audio();
-        },fast_ui::system_clock_control().set,std::move(hardware)),matrix_controller([this] {
+        },fast_ui::system_clock_control().set,hardware),matrix_controller([this] {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
-        },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
+        },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
+           {},std::make_shared<const matrix_ui::SatelliteHardware>(std::move(hardware))) {
         fast_controller.set_capture_observer(legacy_controller.observer());
         matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");

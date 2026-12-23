@@ -142,6 +142,8 @@ struct Controller::Impl {
     std::string radio_tx_error;
     bool radio_output=false;
     Waterfall::Clock::time_point capture_retry{};
+    Waterfall::Clock::time_point last_satellite_audio{};
+    std::string satellite_wait;
     bool selected=false,watch_keys=false,closing=false,valid=true,failed=false,reconfigure=false,cancelling=false;
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
@@ -610,6 +612,7 @@ struct Controller::Impl {
         clock.invalidate_latest();time_readout();
     }
     void changed_settings() {
+        satellite_wait.clear();
         ft_replies.clear();reply_options();
         radio.describe(settings.config.carrier_hz);
         configure_monitor();overlay();refresh();estimate();key_estimate();
@@ -753,6 +756,9 @@ struct Controller::Impl {
             } else if(!next.active||next.transmission!=ft_attempt->transmission)ft_attempt.reset();
         }
         if(next.revision!=snapshot.revision) {
+            const bool satellite_rx=satellites.visible()&&!scan&&next.listening&&!next.transmitting;
+            if(satellite_rx&&next.audio_revision!=snapshot.audio_revision)
+                last_satellite_audio=Waterfall::Clock::now();
             if(!next.error.empty()) {
                 // A failed live send ends that attempt. Resume paired RX,
                 // preserving the diagnostic until the next explicit send.
@@ -761,9 +767,12 @@ struct Controller::Impl {
                 if(failed&&controlled())capture_retry=Waterfall::Clock::now()+std::chrono::seconds(2);
                 if(send_failure)radio_tx_error=next.error;
                 f(F::legacy_status).text=next.error;
-            } else if(valid&&!reconfigure&&(next.status!=snapshot.status||!snapshot.error.empty()))
-                f(F::legacy_status).text=controlled()&&!radio_tx_error.empty()?
-                    next.status+" · "+radio_tx_error:next.status;
+            } else if(valid&&!reconfigure&&(next.status!=snapshot.status||!snapshot.error.empty()||
+                      (satellite_rx&&!pending_tx&&next.sample_end&&!snapshot.sample_end))) {
+                auto status=satellite_rx&&!next.sample_end?"Opening IC-7100 USB audio…":next.status;
+                if(controlled()&&!radio_tx_error.empty())status+=" · "+radio_tx_error;
+                f(F::legacy_status).text=std::move(status);
+            }
             if(!next.active)radio_output=false;
             snapshot=std::move(next);tx_time();++revision;
         }
@@ -808,7 +817,8 @@ void Controller::satellite_page(bool visible) {
     if(!visible)p.console_rig.show(p.selected);
     if(visible)p.satellite_profile();
     p.monitor.retune(visible?legacy::TimePreset::automatic:p.radio.time_preset());
-    p.f(F::legacy_status).text=visible?"Waiting for satellite audio…":"Waiting for audio…";
+    p.f(F::legacy_status).text=!p.valid?"Check the carrier frequency for the selected mode.":
+        visible?"Checking satellite receiver…":"Waiting for audio…";
     p.changed_settings();
 }
 bool Controller::sos_alert() const {return impl_->traffic.presentation.has_sos();}
@@ -979,7 +989,7 @@ void Controller::poll() {
         auto observed=p.monitor.poll();
         auto& ft=p.f(F::legacy_ft_status).text;
         auto message=std::move(observed.ft_status);
-        if(message.empty()&&p.snapshot.listening)message="FT4 + FT8 · listening";
+        if(message.empty()&&p.snapshot.listening&&p.snapshot.sample_end)message="FT4 + FT8 · listening";
         if(ft!=message){ft=std::move(message);++p.revision;}
         if(p.suite_running) {
             if(p.simulation.selected())p.update_simulation();
@@ -1057,6 +1067,19 @@ void Controller::poll() {
     const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&Waterfall::Clock::now()<
         p.pending_tx->slot->start-legacy::FtSlot::radio_lead-legacy::FtSlot::capture_release;
     if(p.session.active()) {
+        // A USB stream can stay open through a handoff but never supply
+        // another block. Silent PCM still advances audio_revision. Cancel
+        // only passive RX and let the old worker release its device before
+        // the normal acquisition path checks the pass and paired codec again.
+        if(p.satellites.visible()&&!p.scan&&!p.pending_tx&&!p.reconfigure&&
+           p.snapshot.listening&&!p.snapshot.transmitting&&
+           Waterfall::Clock::now()-p.last_satellite_audio>=std::chrono::seconds(2)) {
+            p.reconfigure=true;
+            p.session.cancel();
+            p.f(F::legacy_status).text="No USB samples · restarting satellite RX…";
+            ++p.revision;
+            return;
+        }
         if(p.pending_tx&&p.pending_tx->slot&&!keep_rx)p.session.cancel();
         if(p.pending_tx&&!p.simplex()&&p.snapshot.listening&&!p.reconfigure) {
             try {p.start_loopback();p.observe();}
@@ -1082,6 +1105,7 @@ void Controller::poll() {
     try {
         if(p.acquire_audio&&!p.acquire_audio()) {
             if(p.selected&&p.f(F::legacy_status).text!="Waiting for the other modem to release audio…") {
+                p.satellite_wait.clear();
                 p.f(F::legacy_status).text="Waiting for the other modem to release audio…";++p.revision;
             }
             return;
@@ -1100,10 +1124,19 @@ void Controller::poll() {
             if(p.pending_tx) {
                 p.pending_tx.reset();p.refresh();
                 report_error("Radio no longer ready. Draft retained.");
+            } else if(p.satellites.visible()&&!p.scan) {
+                // Report changes once, without covering subsequent operator
+                // errors or notifications with the same idle explanation.
+                auto reason=p.satellites.receive_wait_reason();
+                if(reason!=p.satellite_wait) {
+                    p.satellite_wait=std::move(reason);
+                    p.f(F::legacy_status).text=p.satellite_wait;
+                    ++p.revision;
+                }
             }
             return;
         }
-        p.session.configure(settings);p.reconfigure=false;p.failed=false;
+        p.session.configure(settings);p.reconfigure=false;p.failed=false;p.satellite_wait.clear();
         if(simplex) {
             const auto& submitted=*p.pending_tx;
             const bool announcement=!submitted.signing.public_keys.empty();
@@ -1116,6 +1149,7 @@ void Controller::poll() {
             p.pending_tx.reset();
         } else {
             p.listening=settings.config;p.traffic.reset_tuned();p.session.listen();
+            if(p.satellites.visible())p.last_satellite_audio=Waterfall::Clock::now();
             if(p.pending_tx&&!keep_rx)p.start_loopback();
         }
         p.observe();

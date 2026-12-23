@@ -61,7 +61,7 @@ struct MenuPresentation {
 class Application {
 public:
     explicit Application(Launch options);
-    Application(Launch options, matrix_ui::SatelliteHardware legacy_hardware);
+    Application(Launch options, matrix_ui::SatelliteHardware station);
     ~Application();
     Launch launch;
     Application(const Application&) = delete;
