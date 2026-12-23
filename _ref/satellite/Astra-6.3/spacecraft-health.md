@@ -1,5 +1,10 @@
 # Spacecraft condition, shared RF power and frequency stability
 
+**23 December update.** The original tests below required an uninterrupted
+relay. [Interruption-aware planning](relay-interruptions.md) now evaluates
+finite words through recurring TO-108 gaps and selected rotation fades.
+Power loss and mode changes remain separate availability constraints.
+
 20 December 2026, Cedar Park date. The [operating guide](../../../docs/matrix-satellite.md#compare-spacecraft-conditions) describes the three choices. **Variable** is the new simulation default. **Reference** isolates the earlier nominal link budget. **Stressed** challenges the same station and orbit with less favorable hardware. None is a probability distribution, a health report or a guarantee of emergency service. The native application uses only local data.
 
 **21 December update.** The [revised shared-output calculation](relay-gain.md)

@@ -167,7 +167,9 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         for(int j=0;j<probes;++j) {
             const auto t=transfer.start_utc+a+(b-a)*(j+.5)/probes;
             const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
-            settings.health=spacecraft_state(orbit,mode,t,settings.scenario);
+            // The periodic RF gate is rendered at IQ resolution. Sampling
+            // its off phase here would erase an entire geometry interval.
+            settings.health=spacecraft_state(orbit,mode,t,settings.scenario,RelayView::powered);
             if(!actual||!settings.health.relay) {db.reset();break;}
             const double level=satellite_cn0(mode,actual->up,actual->down,settings);
             if(!std::isfinite(level)) {db.reset();break;}
@@ -212,7 +214,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         for(int i=0;i<=count;++i) {
             const double dt=duration*i/count;
             const double utc=transfer.start_utc+dt;
-            settings.health=spacecraft_state(orbit,mode,utc,settings.scenario);
+            settings.health=spacecraft_state(orbit,mode,utc,settings.scenario,RelayView::powered);
             double hz=settings.health.frequency_hz;
             if(variable||settings.health.load_response_hz!=0) {
                 const auto path=legs(orbit,physical,peer,utc,simulated_orbit_error(orbit,utc,settings.orbit_scenario));
@@ -303,7 +305,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         auto budget=settings;
         if(schedule!=SatelliteSchedule::simulated)budget.relay_model={};
         budget.health=schedule==SatelliteSchedule::simulated?
-            spacecraft_state(orbit,mode,at,settings.scenario):SpacecraftState{};
+            planning_health(orbit,mode,at,settings):SpacecraftState{};
         return budget;
     };
     auto budget=condition(reference);
@@ -334,11 +336,10 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         const auto start=opening(std::max(first,immediate||pass.continuous?first:peak-(duration+slack)*.5),profile);
         const double begin=seconds(start);
         duration=satellite_airtime(profile,words,lead,quiet,matrix::utc_transmit_word_address(profile,start,0));
-        // The illustrative relay duty belongs to simulation. Live forecasts
-        // remain conditional on the actual spacecraft being in this mode.
-        // A simulated TO-108 burst must still cover the entire train.
+        // A recoverable cyclic gate is distinct from a bus trip, mode
+        // change or command outage. The latter still invalidate a train.
         if(begin+duration+slack>last||(schedule==SatelliteSchedule::simulated&&
-            !spacecraft_covers(orbit,mode,begin,duration,settings.scenario)))return {};
+            !spacecraft_covers(orbit,mode,begin,duration,settings.scenario,RelayView::powered)))return {};
         if(schedule==SatelliteSchedule::conditional&&
            !live_illumination_covers(orbit,mode,begin,begin+duration+slack,op.correction))return {};
         // Check this proposed emission interval, not a whole orbit or the
@@ -394,9 +395,9 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             min_demand=std::min(min_demand,legs_budget.demand_eirp_dbw);
             if(power<lowest) {p=sample;lowest=power;budget=current;evaluated=when;}
         }
-        // Keep the independent weakest physical quote even when a shared
-        // profile could tolerate a still weaker signal.
-        if(lowest+1e-8<(link.shared_cn0_db_hz?link.cn0_db_hz:link.plan.cn0_db_hz))continue;
+        // Preserve the actual weakest physical quote even if it stays in
+        // the same rounded planner bin. A long word can span much of a dB.
+        if(lowest+1e-8<link.cn0_db_hz)continue;
         SatelliteTransfer result{op.index,std::move(link),start,begin,begin+duration,lead,quiet,{}};
         result.schedule=schedule;
         result.target=target;
@@ -573,13 +574,12 @@ std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,Satellite
     const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
     // When the best geometry crossed an outage, try the separate powered
     // portions of this LEO pass. A complete train stays inside one portion.
-    // The TO-108 on interval is shorter than a minimum Matrix word and physical closure.
-    if(mode.norad==44881||!(last>first&&last-first<7200)||
+    if(!(last>first&&last-first<7200)||
        !std::isfinite(first)||std::abs(first)>1.e10)return {};
     std::optional<double> start;
     constexpr auto step=satellite::spacecraft_step_seconds;
     for(double t=first;;t=std::min(last,(std::floor(t/step)+1)*step)) {
-        const bool active=t<last&&spacecraft_state(orbit,mode,t,settings.scenario).relay;
+        const bool active=t<last&&spacecraft_state(orbit,mode,t,settings.scenario,RelayView::powered).relay;
         if(active&&!start)start=t;
         if(!active&&start) {
             if(*start==first&&t==last)return {}; // already tried
@@ -735,7 +735,8 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
        !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
        utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
     const auto& mode=catalog()[transfer.index];
-    if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz)return false;
+    if(orbit.norad()!=mode.norad||!transfer.link.inputs.carrier_hz||
+       transfer.link.inputs.interruption!=matrix_interruption(mode,budget.gap_seconds))return false;
     if(!live_illumination_covers(orbit,mode,utc,transfer.latest_end_utc,adjustment))return false;
     if(transfer.target!=UplinkTarget::normal&&(!budget.automatic_power||
        !(budget.watts>satellite_power_limit_threshold_watts)||transfer.affected||
@@ -767,6 +768,15 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
         throw std::invalid_argument("Conditional satellite forecast has no simulated physical path.");
     if(!std::isfinite(transfer.residual_hz))
         throw std::invalid_argument("Invalid satellite Doppler residual.");
+    if(transfer.index>=catalog().size()||!std::isfinite(transfer.start_utc))
+        throw std::invalid_argument("Invalid satellite relay or opening.");
+    sim.relay_cycle.reset();
+    const auto cycle=relay_cycle(catalog()[transfer.index]);
+    if(cycle.period_seconds) {
+        const auto period=cycle.period_seconds;
+        const auto phase=transfer.start_utc-period*std::floor(transfer.start_utc/period);
+        sim.relay_cycle=matrix::SimulationRelayCycle{period,cycle.on_seconds,phase};
+    }
     auto frequencies=transfer.frequencies;
     double common=transfer.residual_hz;
     if(std::abs(common)>31.25) {

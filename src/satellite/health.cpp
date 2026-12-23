@@ -94,7 +94,7 @@ const History& history(const Orbit& o,const Mode& mode,double t,SpacecraftScenar
         item.emplace(o,mode,s,first);
     return *item;
 }
-SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenario scenario) {
+SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenario scenario,RelayView view) {
     SpacecraftState h;
     const auto stop=[&](Service why,bool beacon=false) {
         h.service=why;h.relay=false;h.beacon=beacon&&mode.beacon_hz>0;
@@ -129,7 +129,9 @@ SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenar
         if(b!=mode.inverting)return stop(Service::other_mode);
     }
     if(dynamic&&!v.powered)return stop(Service::undervoltage);
-    if(mode.norad==44881&&within(t,7)>=2)return stop(Service::intermittent);
+    const auto cycle=relay_cycle(mode);
+    if(view==RelayView::instantaneous&&cycle.period_seconds&&
+       within(t,cycle.period_seconds)>=cycle.on_seconds)return stop(Service::intermittent);
     if(!dynamic)return h;
 
     const auto bus=parameters(mode.norad,stress);
@@ -191,10 +193,10 @@ SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenar
     return h;
 }
 }
-SpacecraftState spacecraft_state(const Orbit& o,const Mode& m,double t,SpacecraftScenario s) {
-    auto h=at(o,m,t,s);
+SpacecraftState spacecraft_state(const Orbit& o,const Mode& m,double t,SpacecraftScenario s,RelayView view) {
+    auto h=at(o,m,t,s,view);
     if(h.dynamic&&h.relay) {
-        const auto next=at(o,m,t+.125,s);
+        const auto next=at(o,m,t+.125,s,view);
         if(next.relay) {
             h.frequency_rate_hz_s=8*(next.frequency_hz-h.frequency_hz);
             h.load_response_hz_s=8*(next.load_response_hz-h.load_response_hz);
@@ -202,13 +204,15 @@ SpacecraftState spacecraft_state(const Orbit& o,const Mode& m,double t,Spacecraf
     }
     return h;
 }
-bool spacecraft_covers(const Orbit& o,const Mode& m,double t,double duration,SpacecraftScenario s) {
-    if(!(duration>0&&duration<=day&&std::isfinite(t))||!at(o,m,t,s).relay)return false;
+bool spacecraft_covers(const Orbit& o,const Mode& m,double t,double duration,SpacecraftScenario s,RelayView view) {
+    if(!(duration>0&&duration<=day&&std::isfinite(t))||!at(o,m,t,s,view).relay)return false;
     // Test every discontinuity of the bus and command schedule. The fast
     // repeating mode must never be checked only at equally spaced samples.
-    if(m.norad==44881&&duration>2.-within(t,7))return false;
+    const auto cycle=relay_cycle(m);
+    if(view==RelayView::instantaneous&&cycle.period_seconds&&
+       duration>cycle.on_seconds-within(t,cycle.period_seconds))return false;
     for(double next=t-within(t,step)+step;next<t+duration;next+=step)
-        if(!at(o,m,next,s).relay)return false;
+        if(!at(o,m,next,s,view).relay)return false;
     return true;
 }
 const char* service_description(Service reason) {

@@ -24,6 +24,15 @@ struct IfRadio {
     std::string_view oscillator;
 };
 
+// One contiguous loss per word, or a repeating loss with unknown phase.
+// A longer isolated fade can also be requested on a cyclic path. Neither
+// hypothesis changes the instantaneous link power or the keyed waveform.
+struct Interruption {
+    double gap_seconds = 0, period_seconds = 0, on_seconds = 0;
+    bool operator==(const Interruption&) const = default;
+    double surviving_fraction(double word_seconds, double tone_seconds) const;
+};
+
 struct LinkInputs {
     double transmit_dbm = 0;
     double path_loss_db = 154;
@@ -72,6 +81,7 @@ struct LinkInputs {
     // than the local physical shift. This reference only enlarges that
     // envelope. It never changes the nominal carrier or audio translation.
     std::optional<double> rf_reference_hz{};
+    Interruption interruption{};
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;
@@ -114,7 +124,7 @@ struct LinkPlan {
     double block_en0_db = 0;
     double required_en0_db = 0;
     double margin_db = 0;
-    // Sub9 diversity plans quote margin_db under modeled lost tone visits.
+    // Sub9 diversity and interruption-aware MFSK quote margin after lost visits.
     std::optional<double> uninterrupted_margin_db;
     double modeled_outage_fraction = 0;
     double margin_shortfall_db = 0; // Positive when an eligible candidate falls short of the requested reserve.

@@ -552,6 +552,49 @@ struct CaptureLevel {
     double scale;
 };
 
+// The capture clock owns the gate, so independent source clock error cannot
+// change the relay schedule. Integer sample periods avoid accumulated drift
+// and do not allocate one event per cycle for long transmissions.
+struct RelayCycleSamples {
+    SampleIndex period, on, phase, origin;
+
+    std::pair<bool, SampleIndex> segment(SampleIndex first) const {
+        const auto relative = (first % period + period - origin % period) % period;
+        const auto current = (relative + phase) % period;
+        const bool active = current < on;
+        return {active, active ? on - current : period - current};
+    }
+};
+
+RelayCycleSamples relay_cycle_samples(const SimulationRelayCycle& cycle, double rate, double data_arrival) {
+    // Doubles must resolve individual samples throughout a period. Leave
+    // room for modular additions in the unsigned sample representation.
+    constexpr double maximum = 0x1p52;
+    const auto ticks = [rate](double seconds) {
+        const double value = seconds * rate;
+        if (!(std::isfinite(value) && value >= 0 && value <= maximum))
+            throw std::invalid_argument("Matrix relay cycle exceeds the sample range");
+        return static_cast<SampleIndex>(std::round(value));
+    };
+    if (!(std::isfinite(cycle.period_seconds) && std::isfinite(cycle.on_seconds) &&
+          std::isfinite(cycle.phase_seconds) && cycle.period_seconds > 0 &&
+          cycle.on_seconds > 0 && cycle.on_seconds < cycle.period_seconds &&
+          cycle.phase_seconds >= 0 && cycle.phase_seconds < cycle.period_seconds))
+        throw std::invalid_argument("Invalid Matrix relay cycle");
+    const auto period = ticks(cycle.period_seconds);
+    const auto on = ticks(cycle.on_seconds);
+    const auto phase = ticks(cycle.phase_seconds);
+    const double origin = data_arrival * rate;
+    if (!(on > 0 && on < period && phase < period && std::isfinite(origin) && origin >= 0 && origin <= maximum))
+        throw std::invalid_argument("Matrix relay cycle must retain distinct sample intervals");
+    // Use the first sample at or after nominal DATA arrival, with the
+    // same roundoff allowance used for DATA-relative capture intervals.
+    const auto nearest = std::round(origin);
+    const auto tolerance = std::min(.25, 8 * std::numeric_limits<double>::epsilon() * std::abs(origin));
+    return {period, on, phase, static_cast<SampleIndex>(
+        std::abs(origin - nearest) <= tolerance ? nearest : std::ceil(origin))};
+}
+
 template<class Event, class Scale>
 std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, double rate,
                                          SampleIndex samples, Scale scale,
@@ -2102,7 +2145,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (uses_streamed_source(profile)) {
         const bool device_render = !courtesy && !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
-            settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
+            settings.path_gains.empty() && !settings.relay_cycle && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, source_bytes, device_render);
         setup_carrier();
         if (courtesy) rendered.power_words.reserve(payloads.size());
@@ -2358,7 +2401,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             requested.configured_start || requested.acquisition_window_samples ||
             settings.channel != Channel::flat || !settings.oscillators || settings.wrong_key_control ||
             settings.helper || settings.carrier || settings.cover_power_ratio || settings.radio_restart || !settings.data_outages.empty() ||
-            !settings.impulses.empty() || !settings.path_gains.empty() || !emitted_frequency.empty() || settings.inter_message_quiet_slots ||
+            !settings.impulses.empty() || !settings.path_gains.empty() || settings.relay_cycle ||
+            !emitted_frequency.empty() || settings.inter_message_quiet_slots ||
             observe || observe_tone || observe_received)
             throw std::invalid_argument("Matrix false-admission simulation requires continuous blind UTC flat-channel capture");
         if (endurance->compute_limit.count() < 0)
@@ -2655,6 +2699,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto path_levels = capture_levels(settings.path_gains, iq_rate, output_count, [](const auto& event) {
         return event.gain_db ? amplitude_scale(*event.gain_db) : 0.;
     }, settings.path_gains_from_data ? std::optional{data_arrival_seconds} : std::nullopt);
+    const auto relay_cycle = settings.relay_cycle ?
+        std::optional{relay_cycle_samples(*settings.relay_cycle, iq_rate, data_arrival_seconds)} : std::nullopt;
     const auto impulse_levels = capture_levels(endurance ? endurance_impulses : settings.impulses,
         iq_rate, output_count, [](const auto& event) {
         return amplitude_scale(event.excess_db);
@@ -2921,7 +2967,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 if (lane.fhss_loss->at(source_index(i) - double(source.data_start)) == detail::FhssLoss::noisy)
                     noise[i] *= noise_scale;
         }
-        if (path_levels.empty() && impulse_levels.empty()) {
+        if (path_levels.empty() && impulse_levels.empty() && !relay_cycle) {
             if (block.source_finished) {
                 for (std::size_t i = 0; i < chunk.size(); ++i) store(i, noise[i]);
             } else {
@@ -2931,7 +2977,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             for (SampleIndex first = offset, after; first < offset + chunk.size(); first = after) {
                 after = offset + chunk.size();
-                const auto gain = capture_level_at(path_levels, lane.path_interval, first, after, 1.);
+                auto gain = capture_level_at(path_levels, lane.path_interval, first, after, 1.);
+                if (relay_cycle) {
+                    const auto [active, remaining] = relay_cycle->segment(first);
+                    after = first + std::min(after - first, remaining);
+                    if (!active) gain = 0.;
+                }
                 const auto impulse = capture_level_at(impulse_levels, lane.impulse_interval, first, after, 0.);
                 for (std::size_t i = first - offset; i < after - offset; ++i) {
                     auto value = propagated(i) * gain + noise[i];
@@ -3290,7 +3341,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const bool gpu_required = search.compute == Compute::gpu;
     if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
-        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty() ||
+        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || relay_cycle || !impulse_levels.empty() ||
             !emitted_frequency.empty() || !source.power_words.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
         } else if (static_cast<long double>(source.physical_end) <= detail::simulation_vulkan_maximum_source_samples &&

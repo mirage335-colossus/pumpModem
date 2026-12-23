@@ -105,6 +105,7 @@ public:
     std::uint64_t revision() const {return revision_;}
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;
+    matrix::Interruption tracking_interruption() const;
     void commit_link(std::optional<double> accepted,std::string error={});
     std::string console_notice() const;
     static double now();

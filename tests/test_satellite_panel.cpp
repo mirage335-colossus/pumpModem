@@ -599,6 +599,10 @@ void receiver_controls() {
     check(indoor.visible&&indoor.enabled&&indoor.selected=="0"&&indoor.options.size()==16&&
           indoor.options.back().id=="70"&&!panel.select(F::satellite_indoor_loss,"-10"),
           "invalid default, visibility or range for peer indoor loss");
+    const auto& gaps=get(F::satellite_relay_gaps);
+    check(gaps.visible&&gaps.enabled&&gaps.selected=="auto"&&gaps.options.size()==6&&
+          gaps.options[1].id=="off"&&gaps.options.back().id=="20"&&
+          !panel.select(F::satellite_relay_gaps,"2"),"invalid relay gap defaults or choices");
     const auto status=[&]()->const std::string& {return get(F::satellite_status).text;};
     const auto tx_line=[&] {
         const auto start=status().find("LSB TX ");
@@ -674,6 +678,14 @@ void receiver_controls() {
     check(panel.select(F::satellite_indoor_loss,"0"),"could not restore unobstructed receiver");
     panel.poll(utc,true,false,false);
     check(panel.cn0()==physical_cn0,"indoor loss remained after clearing it");
+    check(panel.select(F::satellite_relay_gaps,"5"),"relay gap choice rejected");
+    panel.poll(utc,true,false,false);
+    check(status().find("Relay gap setting · 5")!=status().npos&&
+          panel.tracking_interruption().gap_seconds==5&&panel.cn0()==physical_cn0,
+          "relay gap choice changed physical signal strength or did not reach tracking");
+    check(panel.select(F::satellite_relay_gaps,"off")&&panel.tracking_interruption().gap_seconds==0&&
+          panel.select(F::satellite_relay_gaps,"auto")&&panel.tracking_interruption().gap_seconds==10,
+          "relay gap choice did not restore the satellite default");
     check(panel.select(F::satellite_shared_cn0,"auto"),"could not return to automatic link selection");
     get(F::satellite_rx_trim).text="nan";
     check(!panel.activate(C::satellite_set_site),"invalid receive correction applied");
@@ -684,14 +696,16 @@ void receiver_controls() {
     check(!panel.select(F::satellite_trim_target,"mode-1")&&
           !get(F::satellite_rx_trim).enabled&&!get(F::satellite_tx_trim).enabled&&
           !panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
-          !panel.select(F::satellite_indoor_loss,"10")&&!panel.activate(C::satellite_set_site)&&
+          !panel.select(F::satellite_indoor_loss,"10")&&!panel.select(F::satellite_relay_gaps,"5")&&
+          !panel.activate(C::satellite_set_site)&&
           !panel.activate(C::satellite_reset_calibration),
           "queued message allowed destination gain or receive calibration changes");
     panel.finish_transfer();
     check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rx_trim).visible&&
           !get(F::satellite_peer_gain).visible&&get(F::satellite_rx_lo).visible&&get(F::satellite_tx_lo).visible,
           "GEO controls overlap LEO receiver settings");
-    check(!get(F::satellite_shared_cn0).visible&&!indoor.visible&&!panel.select(F::satellite_indoor_loss,"10")&&
+    check(!get(F::satellite_shared_cn0).visible&&!indoor.visible&&!gaps.visible&&
+          !panel.select(F::satellite_relay_gaps,"5")&&!panel.select(F::satellite_indoor_loss,"10")&&
           get(F::satellite_qo_reference).visible&&
           get(F::satellite_qo_tx_gain).visible&&get(F::satellite_qo_rx_gain).visible&&
           !panel.select(F::satellite_shared_cn0,"35"),"LEO shared profile obscured GEO station controls");
@@ -834,13 +848,6 @@ void transient_map_coverage() {
         check(settings.health.relay&&faded>0&&faded<radius,
               "full-range fixture must exercise reduced coverage on a powered relay");
         settings.watts=4;
-        if(id==44881) {
-            // The narrower receive windows keep a reduced TO-108 footprint
-            // at 4 W. Exercise an outage with a lower station declaration.
-            const auto limited=satellite_coverage_rad(*it,pos->altitude_km,settings);
-            check(limited>0&&limited<faded,"TO-108 coverage ignored station power");
-            settings.watts=.25;
-        }
         check(satellite_coverage_rad(*it,pos->altitude_km,settings)==0,
               "station limit did not expose the faded outage");
         settings.health={};
@@ -923,6 +930,10 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
+    check(line(0).ends_with("10b 41.0s")&&line(1).ends_with("10b 1.0s"),
+          "RS-44 fade allowance missing or leaked to JO-97 "+line(0)+" / "+line(1));
+    check(panel.select(F::satellite_relay_gaps,"off"),"cannot compare uninterrupted service");
+    panel.poll(t,true,false,false);
     check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 1.0s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
@@ -931,7 +942,7 @@ void row_diagnostics() {
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
     check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b 4.1s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
-    check(line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
+    check(line(7).ends_with("10b -31.5 dB"),"wrong TO-108 continuous shortfall "+line(7));
     // The bounded offset windows recover a shorter JO-97 waveform at
     // both caps while preserving each station limit and complete train.
     for(const auto [watts,duration]:{std::pair{"3","10b 3.1s"},std::pair{"4","10b 2.0s"}}) {
@@ -1247,6 +1258,7 @@ void listening_forecast() {
     get(F::matrix_source).selected="simulation";
     panel.select(F::satellite_rig,"manual"); // Exercise the uncapped 40 W forecast.
     panel.select(F::satellite_margin,"22");
+    panel.select(F::satellite_relay_gaps,"off"); // Historical continuous waveform comparison.
     panel.select(F::satellite_health,"reference");
     constexpr double t=1797778980;
     panel.poll(t,true,false,false);
@@ -1927,7 +1939,7 @@ void satellite_subtabs() {
         app.activate(cmd);
         check(app.field(F::satellite_status).visible,"direct command opened a hidden developer pane");
     }
-    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss})
+    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps})
         check(app.control(control(f)).visible,"ordinary LEO link setting hidden");
     geometry(2);
     app.toggle(F::developer_mode,true);
@@ -2317,6 +2329,10 @@ void application() {
     app.select(control(F::satellite_shared_cn0),"35");
     check(app.field(F::satellite_shared_cn0).selected=="35","shared waveform application route failed");
     app.select(control(F::satellite_shared_cn0),"auto");
+    check(app.field(F::satellite_relay_gaps).selected=="auto","relay gaps are not automatic");
+    app.select(control(F::satellite_relay_gaps),"10");
+    check(app.field(F::satellite_relay_gaps).selected=="10","relay gap application route failed");
+    app.select(control(F::satellite_relay_gaps),"auto");
     check(app.field(F::satellite_relay_gain).selected=="0"&&
           app.field(F::satellite_relay_noise).selected=="0"&&
           app.field(F::satellite_relay_output).selected=="100"&&
@@ -2334,7 +2350,8 @@ void application() {
     check(!app.control(control(F::satellite_relay_status)).visible&&
           !app.control(control(F::satellite_relay_gain)).visible&&
           app.control(control(F::satellite_shared_cn0)).visible&&
-          app.control(control(F::satellite_indoor_loss)).visible,"wrong controls in Pass");
+          app.control(control(F::satellite_indoor_loss)).visible&&
+          app.control(control(F::satellite_relay_gaps)).visible,"wrong controls in Pass");
     check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
         return c.page==P::matrix_satellite&&(c.field==F::matrix_message_bits||c.command==C::matrix_use_bits_draft);
     }),"binary editor exposed");

@@ -9,6 +9,15 @@ namespace datapump::satellite {
 // keeps illumination, mode selection and the observed short duty cycle.
 inline constexpr double spacecraft_step_seconds=30;
 enum class SpacecraftScenario { reference, typical, stressed };
+// Keep the instantaneous radio view distinct from the underlying powered
+// relay. Only the Matrix channel renderer supplies the fast cycle separately.
+enum class RelayView { instantaneous, powered };
+struct RelayCycle {
+    double period_seconds=0,on_seconds=0;
+};
+constexpr RelayCycle relay_cycle(const Mode& mode) {
+    return mode.norad==44881?RelayCycle{7.,2.}:RelayCycle{};
+}
 enum class Service { active, eclipse, undervoltage, other_mode, telemetry, uncommanded, intermittent, unknown };
 struct SpacecraftState {
     bool relay=true,beacon=true;
@@ -24,7 +33,9 @@ struct SpacecraftState {
     bool dynamic=false;
 };
 
-SpacecraftState spacecraft_state(const Orbit&,const Mode&,double utc,SpacecraftScenario);
-bool spacecraft_covers(const Orbit&,const Mode&,double utc,double duration,SpacecraftScenario);
+SpacecraftState spacecraft_state(const Orbit&,const Mode&,double utc,SpacecraftScenario,
+                                 RelayView=RelayView::instantaneous);
+bool spacecraft_covers(const Orbit&,const Mode&,double utc,double duration,SpacecraftScenario,
+                       RelayView=RelayView::instantaneous);
 const char* service_description(Service);
 } // namespace datapump::satellite

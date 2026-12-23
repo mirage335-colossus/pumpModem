@@ -183,7 +183,7 @@ void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak)
     for(int level:{36,48}) {
         const auto& m=satellite::catalog()[0];
         const auto expected=gui::matrix_ui::shared_satellite_plan(
-            m.uplink_hz+gui::matrix_ui::matrix_channel(m).offset_hz,level,13);
+            m.uplink_hz+gui::matrix_ui::matrix_channel(m).offset_hz,level,13,gui::matrix_ui::matrix_interruption(m));
         check(expected.fits,"missing shared receiver reference");
         const auto& p=expected.profile;
         std::string waveform="Tracking · FSK "+format_number(p.fsk_rate_hz())+

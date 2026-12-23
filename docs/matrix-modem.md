@@ -1924,6 +1924,11 @@ power, noise, delay and Doppler history of the link. [Nonstationary diffuse limi
 
 #### Equal-airtime interleaving checks
 
+These long-word checks use a different geometry from short satellite
+coded MFSK. For recurring interruptions on a linear transponder, see
+[Relay gaps](matrix-satellite.md#relay-gaps) and the
+[satellite replay cases](../_ref/satellite/Astra-6.3/relay-interruptions.md#native-recovery-checks).
+
 At the 180 dB reserve point (−9 dB-Hz), one-, two- and four-visit geometry
 all recovered DATA and confirmed one scored quiet slot for propagation
 seed `58111` at +5.75 s UTC clock mismatch. The four-visit Auto geometry
@@ -2743,6 +2748,10 @@ During channel label validation the same channel 0 control (seed 15891,
 168 ms arrival, −5.75 s UTC offset, one CPU worker) missed at 8.451
 and 8.382 against 8.50. The unchanged replay also passed with fresh
 noise. These runs cannot isolate a change in sensitivity.
+During the satellite interruption checks, the same continuous
+non-satellite trial missed at 8.066 against 8.50. The unmodified
+replay suite passed on a new background. No gap allowance or relay
+gate was active in that trial.
 Allow for misses near the provisional cutoff.
 
 #### Shorter rolling visits

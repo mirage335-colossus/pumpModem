@@ -44,6 +44,9 @@ void scenarios() {
         }
         for(int i=0;i<1440;++i) {
             const auto b=spacecraft_state(o,m,epoch+i*60,stressed);
+            if(b.service==Service::undervoltage)
+                check(!spacecraft_covers(o,m,epoch+i*60,1,stressed,RelayView::powered),
+                      "Cycle-tolerant planning ignored a power outage");
             if(b.service==Service::undervoltage)trip=true;
             if(trip&&b.relay)restart=true;
             if(!b.relay||b.gain_db!=0||b.available<1)impairment=true;
@@ -72,7 +75,8 @@ void service() {
     const double on=7*std::ceil(epoch/7);
     check(spacecraft_covers(cas,modes[7],on,2,reference)&&
           !spacecraft_covers(cas,modes[7],on+1.5,1,reference)&&
-          !spacecraft_covers(cas,modes[7],on,448,reference),"TO-108 duty alias");
+          !spacecraft_covers(cas,modes[7],on,448,reference)&&
+          spacecraft_covers(cas,modes[7],on+3,448,reference,RelayView::powered),"TO-108 duty alias");
     check(!spacecraft_covers(ao,a,NAN,2,reference)&&
           !spacecraft_covers(ao,a,epoch,0,reference)&&
           !spacecraft_state(ao,modes[1],epoch,reference).relay,"invalid service accepted");

@@ -313,6 +313,11 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     for(int db:{0,3,6,10,15,20,25,30,35,40,45,50,55,60,65,70})
         indoor.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
     indoor.selected="0";
+    auto& gaps=field(F::satellite_relay_gaps);
+    gaps.options={{"auto","Auto"},{"off","Off"}};
+    for(int seconds:{1,5,10,20})
+        gaps.options.push_back({std::to_string(seconds),std::to_string(seconds)+" s"});
+    gaps.selected="auto";
     field(F::satellite_power).selected=ui::satellite_auto_power_id;
     power_options();
     auto& courtesy=field(F::satellite_courtesy);
@@ -1243,10 +1248,11 @@ bool SatellitePanel::eligible(std::size_t i) const {
 void SatellitePanel::model_controls() {
     const bool show=field(F::satellite_status).visible||field(F::satellite_relay_status).visible;
     for(auto f:qo_controls)field(f).visible=show&&geo_only();
-    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss})field(f).visible=show&&!geo_only();
+    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps})
+        field(f).visible=show&&!geo_only();
 }
 bool SatellitePanel::select(F f,std::string_view id) {
-    const bool leo_budget=f==F::satellite_shared_cn0||f==F::satellite_indoor_loss;
+    const bool leo_budget=f==F::satellite_shared_cn0||f==F::satellite_indoor_loss||f==F::satellite_relay_gaps;
     if(leo_budget&&geo_only())return false;
     if((f==F::satellite_peer||f==F::satellite_rx_radius||f==F::satellite_peer_gain||leo_budget)&&
        (transfer_||transmitting_watts_))return false;
@@ -1853,6 +1859,8 @@ void SatellitePanel::update_relay_model(double utc) {
         else out<<"shared "<<shared<<" dB-Hz · Margin "<<field(F::satellite_margin).selected<<" dB\n"
                 <<"Match the satellite, shared level and Margin at both stations.";
         out<<"\nPeer indoor loss "<<field(F::satellite_indoor_loss).selected<<" dB · assumed";
+        out<<"\nRelay gaps "<<field(F::satellite_relay_gaps).selected
+           <<" · match at both stations";
     }
     out<<"\n"<<(simulate?"Simulation assumptions":"Spacecraft simulation controls inactive in live audio")<<'\n';
     std::optional<std::size_t> selected=active_;
@@ -1902,7 +1910,11 @@ void SatellitePanel::update_relay_model(double utc) {
         text=out.str();return;
     }
     auto budget=settings();
-    if(simulate)budget.health=spacecraft_state(orbits_.at(mode.norad),mode,utc,budget.scenario);
+    if(simulate) {
+        budget.health=planning_health(orbits_.at(mode.norad),mode,utc,budget);
+        if(matrix_interruption(mode,budget.gap_seconds).gap_seconds)
+            out<<"On-state link estimate · gap allowance in waveform margin\n";
+    }
     if(automatic_courtesy()&&exposure(i,offset(i),*predictions_.site,predictions_.radius_miles,utc))
         budget.courtesy=matrix::AveragePower::voice;
     const bool automatic=budget.automatic_power&&budget.watts>satellite_power_limit_threshold_watts;
@@ -1972,6 +1984,10 @@ std::optional<Qo100Station> SatellitePanel::tracking_converter() const {
     if(!channel_||!active_||catalog()[*active_].norad!=43700)return {};
     return settings().qo100;
 }
+matrix::Interruption SatellitePanel::tracking_interruption() const {
+    if(!channel_||!active_)return {};
+    return matrix_interruption(catalog()[*active_],settings().gap_seconds);
+}
 SatelliteBands SatellitePanel::bands() const {
     const auto& choice=field(F::satellite_bands).selected;
     return choice=="microwave"?SatelliteBands::microwave:
@@ -2003,7 +2019,10 @@ SatelliteSettings SatellitePanel::settings() const {
             parse(field(F::satellite_peer_gain).selected,40,"peer receive gain"),
         geo_only()||field(F::satellite_shared_cn0).selected=="auto"?std::optional<double>{}:
             parse(field(F::satellite_shared_cn0).selected,55,"shared C/N0"),
-        geo_only()?0.:parse(field(F::satellite_indoor_loss).selected,70,"peer indoor loss"),trims_};
+        geo_only()?0.:parse(field(F::satellite_indoor_loss).selected,70,"peer indoor loss"),trims_,
+        geo_only()||field(F::satellite_relay_gaps).selected=="auto"?std::optional<double>{}:
+            field(F::satellite_relay_gaps).selected=="off"?0.:
+            parse(field(F::satellite_relay_gaps).selected,20,"relay gap")};
 }
 void SatellitePanel::forecast(double utc) {
     if(!predictions_.site)return;
@@ -2037,7 +2056,7 @@ std::vector<std::string> SatellitePanel::live_choices() const {
     for(auto f:{F::matrix_source,F::satellite_operation,F::satellite_target,F::satellite_rig,F::satellite_orbit,F::satellite_bands,
                 F::satellite_ptt,F::satellite_power,F::satellite_gain,F::satellite_margin,
                 F::satellite_noise,F::satellite_courtesy,F::satellite_peer,F::satellite_rx_radius,F::satellite_peer_gain,
-                F::satellite_shared_cn0,F::satellite_indoor_loss,F::matrix_radio_mode})
+                F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps,F::matrix_radio_mode})
         result.push_back(field(f).selected);
     result.push_back(field(F::satellite_rx_trim).text);
     result.push_back(field(F::satellite_tx_trim).text);
@@ -2293,7 +2312,7 @@ bool SatellitePanel::MapState::same_as(const MapState& b) const {
         const auto& x=s.budget;
         return std::tie(s.radius,s.auto_courtesy,
                         x.watts,x.gain_db,x.margin_db,x.noise,x.automatic_power,x.scenario,x.courtesy,x.relay_model,x.qo100,x.bands,
-                        x.peer_gain_db,x.trims,x.shared_cn0_db_hz,x.indoor_loss_db);
+                        x.peer_gain_db,x.trims,x.shared_cn0_db_hz,x.indoor_loss_db,x.gap_seconds);
     };
     return inputs(*this)==inputs(b)&&modes==b.modes&&adjustments==b.adjustments;
 }
@@ -2547,7 +2566,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
     for(auto f:{F::satellite_rx_trim,F::satellite_trim_target,F::satellite_peer_gain})
         field(f).enabled=!transfer_&&!transmitting&&!geo_only();
     field(F::satellite_tx_trim).enabled=field(F::satellite_rx_trim).enabled&&!catalog()[trim_index_].receive_only();
-    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss})field(f).enabled=!geo_only()&&!transfer_&&!transmitting;
+    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps})
+        field(f).enabled=!geo_only()&&!transfer_&&!transmitting;
     field(F::satellite_excellent).enabled=!geo_only();
     field(F::satellite_courtesy).enabled=!transmitting&&!transfer_;
     auto& ptt=field(F::satellite_ptt);
@@ -2697,6 +2717,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         }
         if(!geo_only()&&field(F::satellite_indoor_loss).selected!="0")
             s<<"Peer indoor loss "<<field(F::satellite_indoor_loss).selected<<" dB · assumed\n";
+        if(!geo_only()&&field(F::satellite_relay_gaps).selected!="auto")
+            s<<"Relay gap setting · "<<field(F::satellite_relay_gaps).selected
+             <<" · match both stations\n";
         if(picking_rx_)s<<"Left-click the map to set the RX center.\n";
         else if(rx_draft_)s<<"RX coordinates pending · Apply RX on the full map.\n";
         else if(reception_)s<<"Schedule RX · "<<reception_label()
@@ -2934,7 +2957,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 s<<'\n';
                 if(simulate) {
                     const auto h=spacecraft_state(orbits_.at(m.norad),m,utc,budget.scenario);
-                    budget.health=h;
+                    budget.health=planning_health(orbits_.at(m.norad),m,utc,budget);
                     s<<"Sim "<<m.name<<" · "<<service_description(h.service)<<'\n'
                      <<"Sun "<<number(100*h.sunlight)<<"%";
                     if(h.charge<0)s<<" · solar only";
@@ -2948,6 +2971,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         s<<"Relay shift "<<number(h.frequency_hz,1)<<" Hz · "<<number(h.frequency_rate_hz_s,2)<<" Hz/s\n";
                         if(h.fade_db<-.1)s<<"Pattern fade "<<number(h.fade_db,1)<<" dB\n";
                     }
+                    if(budget.health.relay&&(!h.relay||h.fade_db!=budget.health.fade_db))
+                        s<<"Forecast uses the on-state link. Simulation retains the fade or gap.\n";
                 }
                 const bool automatic=budget.automatic_power&&budget.watts>satellite_power_limit_threshold_watts;
                 if(budget.automatic_power&&!transfer_) {
@@ -3059,6 +3084,15 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                          <<" dB · check return level\n";
                     link_summary_=std::string(m.name)+(transfer_?" · planned ":" · forecast ");
                     if(quote.plan.fits) {
+                        const auto& gap=quote.inputs.interruption;
+                        if(gap.gap_seconds>0&&quote.plan.uninterrupted_margin_db) {
+                            s<<"Relay gap "<<number(gap.gap_seconds,1)<<" s";
+                            if(gap.period_seconds>0)s<<" / "<<number(gap.period_seconds,1)<<" s cycle";
+                            s<<" · word "<<number(quote.plan.word_seconds,2)<<" s · "
+                             <<number(100*quote.plan.modeled_outage_fraction,1)<<"% tone loss budget"
+                             <<" · margin "<<number(quote.plan.margin_db,1)<<" dB ("
+                             <<number(*quote.plan.uninterrupted_margin_db,1)<<" dB clear)\n";
+                        }
                         matrix_search_=search_bounds(m.downlink_hz+(m.inverting?-x:x),
                             quote.plan.search.carrier_radius_hz,&profile,true);
                         if(simulate&&budget.health.relay&&

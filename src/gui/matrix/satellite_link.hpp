@@ -57,6 +57,7 @@ struct SatelliteSettings {
     std::optional<double> shared_cn0_db_hz{}; // Agreed LEO waveform reference, never physical gain.
     double indoor_loss_db=0; // Extra LEO downlink loss at the destination only.
     satellite::FrequencyTrims trims{}; // Independent, spacecraft-frame RX and TX corrections.
+    std::optional<double> gap_seconds{}; // Auto, explicit zero for continuous, or single fade.
 };
 
 struct SatelliteLink {
@@ -73,9 +74,15 @@ struct SatelliteLink {
     double peak_watts() const {return effective_watts*matrix::peak_fraction(courtesy);}
 };
 
+matrix::Interruption matrix_interruption(const satellite::Mode&,std::optional<double> gap_seconds={});
+// Model slow service constraints here. Fast RF gaps are priced in the
+// waveform and retained separately in simulated observations.
+satellite::SpacecraftState planning_health(const satellite::Orbit&,const satellite::Mode&,
+                                          double utc,const SatelliteSettings&);
 // Select a common UTC profile independently of either station's power,
 // antenna or current geometry. This alone does not establish a usable link.
-matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db);
+matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db,
+                                      matrix::Interruption interruption);
 // Bound both independent ground RF references of any catalog LEO relay
 // sharing this public uplink channel. No change to the channel identifier.
 void apply_satellite_rf_reference(matrix::LinkInputs&);

@@ -27,6 +27,13 @@ const satellite::Mode& mode(int id) {
     if(it==modes.end())throw std::runtime_error("Missing mode");
     return *it;
 }
+// Existing power, tuning and coverage comparisons use an uninterrupted
+// relay. Gap-aware planning is checked separately below.
+SatelliteLink continuous_link(const satellite::Mode& mode,const satellite::Position& up,
+                              const satellite::Position& down,SatelliteSettings settings={},double offset=0) {
+    settings.gap_seconds=0.;
+    return satellite_link(mode,up,down,settings,offset);
+}
 satellite::Position path(double range,double elevation) {
     return {0,0,0,0,elevation,range,0};
 }
@@ -399,7 +406,7 @@ void uplink_tracking() {
         t.end_utc=start+4.096;
         t.latest_end_utc=t.end_utc+15.;
         t.link.inputs.carrier_hz=carrier;
-        t.link.plan=shared_satellite_plan(carrier,55,13);
+        t.link.plan=shared_satellite_plan(carrier,55,13,{});
         const auto& p=t.link.plan.profile;
         check(p.fsk_rate_hz()==62.5&&p.tone_spacing_hz()==62.5&&p.position_count()==32,
               "unexpected geometry for the short JO-97 train");
@@ -1025,18 +1032,18 @@ void gain_envelope() {
 void planning() {
     const auto& rs=mode(44909);
     const auto high=path(1300,75),low=path(2100,10);
-    const auto quote=satellite_link(rs,high,high,{4});
+    const auto quote=continuous_link(rs,high,high,{4});
     check(quote.inputs.path_loss_db==quote.path_loss_db&&quote.inputs.reserve_db==13&&
           quote.inputs.shift_oscillator=="ic-7100"&&quote.inputs.spread=="hf-best","satellite declarations");
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
           quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
-    const auto strong=satellite_link(rs,high,high,{4,6},500);
+    const auto strong=continuous_link(rs,high,high,{4,6},500);
     check(strong.plan.fits&&strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&
           strong.ten_seconds<quote.ten_seconds,"Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
-    const auto shifted=satellite_link(rs,high,high,{4},500);
+    const auto shifted=continuous_link(rs,high,high,{4},500);
     check(shifted.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"cache lost RF carrier");
-    const auto weak=satellite_link(rs,low,low,{.1});
+    const auto weak=continuous_link(rs,low,low,{.1});
     check(!weak.plan.fits&&!weak.ten_seconds,"inadequate energy quoted as a usable duration");
     const auto better=detail::sensitivity_quote(weak,3.25);
     check(std::abs(better.cn0_db_hz-weak.relay.with_rx_improvement(3.25))<1.e-10&&
@@ -1044,23 +1051,23 @@ void planning() {
           better.inputs.transmit_dbm==weak.inputs.transmit_dbm&&
           better.effective_watts==weak.effective_watts,
           "sensitivity diagnostic changed actual transmit power or requested reserve");
-    const auto controlled=satellite_link(rs,high,high,{40,0,13,satellite::NoiseEnvironment::typical,true});
-    const auto limited=satellite_link(rs,high,high,{4,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto controlled=continuous_link(rs,high,high,{40,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto limited=continuous_link(rs,high,high,{4,0,13,satellite::NoiseEnvironment::typical,true});
     check(controlled.effective_watts==50&&limited.effective_watts==4&&
           controlled.cn0_db_hz>limited.cn0_db_hz&&
           std::abs(controlled.inputs.transmit_dbm-limited.inputs.transmit_dbm-10*std::log10(50./4))<1e-9,
           "full-range drive and 4 W station did not reach their respective limits");
-    const auto full=satellite_link(rs,low,low,{5,0,13,satellite::NoiseEnvironment::typical,true});
-    const auto capped=satellite_link(rs,low,low,{4,0,13,satellite::NoiseEnvironment::typical,true});
-    const auto manual=satellite_link(rs,low,low,{5});
+    const auto full=continuous_link(rs,low,low,{5,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto capped=continuous_link(rs,low,low,{4,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto manual=continuous_link(rs,low,low,{5});
     check(full.effective_watts==50&&capped.effective_watts==4&&
           full.cn0_db_hz>capped.cn0_db_hz&&manual.effective_watts==5,
           "full-range selection, 4 W ceiling and manual watts did not remain distinct");
-    const auto unachievable=satellite_link(rs,high,high,
+    const auto unachievable=continuous_link(rs,high,high,
         {40,36,13,satellite::NoiseEnvironment::typical,true});
     check(!unachievable.effective_watts&&!unachievable.plan.fits&&!std::isfinite(unachievable.cn0_db_hz),
           "sub-percent automatic power produced a fictitious usable link");
-    const auto relaxed=satellite_link(rs,high,high,{4,0,3});
+    const auto relaxed=continuous_link(rs,high,high,{4,0,3});
     check(relaxed.plan.fits&&relaxed.ten_seconds<quote.ten_seconds,"requested margin ignored");
     const auto& p=quote.plan.profile;
     const auto raw=matrix::encode_message(matrix::MessageKind::raw_bits,std::array<std::uint8_t,10>{});
@@ -1103,7 +1110,7 @@ void waveform_tradeoff() {
         in.nominal_rf_shift_hz=in.shift_hz;
         return matrix::plan_link(in,matrix::Profile{.address_mode=matrix::AddressMode::utc});
     };
-    const auto link=satellite_link(rs,tx,rx,{1,0,18});
+    const auto link=continuous_link(rs,tx,rx,{1,0,18});
     const auto control=narrow(link.inputs);
     check(control.fits&&control.profile.position_count()==64&&control.profile.tone_spacing_hz()==31.25&&
           control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-266.24)<.001,
@@ -1113,7 +1120,7 @@ void waveform_tradeoff() {
           p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-655.36)<.001&&link.plan.search.mfsk_windows()==1&&
           std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
           "overlong word was given unjustified narrow-window gain");
-    const auto stronger=satellite_link(rs,tx,rx,{1,3,19});
+    const auto stronger=continuous_link(rs,tx,rx,{1,3,19});
     const auto& fast=stronger.plan.profile;
     const auto previous=narrow(stronger.inputs);
     check(previous.profile.position_count()==64&&previous.profile.mfsk_looks==5&&
@@ -1121,15 +1128,73 @@ void waveform_tradeoff() {
           stronger.plan.fits&&stronger.plan.margin_db>=19&&fast.coded_mfsk&&
           stronger.plan.search.mfsk_windows()==6&&fast.fsk_rate_hz()==6.25&&
           std::abs(stronger.ten_seconds-30.72)<.001,"lost the faster banked RS-44 forecast");
-    const auto wider=satellite_link(rs,tx,rx,{1,6,22});
+    const auto wider=continuous_link(rs,tx,rx,{1,6,22});
     check(wider.plan.fits&&wider.plan.margin_db>=22&&wider.plan.profile.position_count()==32&&
           wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
           std::abs(wider.ten_seconds-12.288)<.001,"forced narrower spacing on a faster wide path");
     const auto alternate=satellite_15hz_seconds(stronger);
     check(alternate&&std::abs(*alternate-262.144)<.001&&
-          satellite_link(rs,tx,rx,{1,3,19}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
-    check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
+          continuous_link(rs,tx,rx,{1,3,19}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
+    check(!satellite_15hz_seconds(continuous_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
+}
+void relay_interruptions() {
+    const auto& rs=mode(44909);
+    const auto& to=mode(44881);
+    const auto& ao=mode(39444);
+    const auto& jo=mode(43803);
+    const auto& ao7=mode(7530);
+    const auto cycle=matrix_interruption(to);
+    check(cycle==matrix::Interruption{5,7,2}&&matrix_interruption(to,1.)==cycle&&
+          matrix_interruption(to,10.)==matrix::Interruption{10,7,2}&&
+          matrix_interruption(to,0.)==matrix::Interruption{},
+          "TO-108 cycle or operator override lost");
+    check(matrix_interruption(rs)==matrix::Interruption{10,0,0}&&
+          matrix_interruption(ao)==matrix::Interruption{1,0,0}&&
+          matrix_interruption(jo)==matrix::Interruption{}&&
+          matrix_interruption(ao7)==matrix::Interruption{}&&
+          matrix_interruption(jo,5.)==matrix::Interruption{5,0,0}&&
+          matrix_interruption(mode(43700),5.)==matrix::Interruption{}&&
+          matrix_interruption(mode(62391),5.)==matrix::Interruption{},
+          "Relay-specific interruption assumptions leaked to another mode");
+    // The RS-44 and AO-7 A uplinks overlap. Their selected relay policies
+    // must remain distinct even at the same absolute carrier.
+    check(std::abs(rs.uplink_hz-ao7.uplink_hz)<(rs.bandwidth_hz+ao7.bandwidth_hz)/2&&
+          matrix_interruption(rs)!=matrix_interruption(ao7),
+          "Overlapping relay policy fixture is invalid");
+    check(cycle.surviving_fraction(13.99,.125)==0&&
+          std::abs(cycle.surviving_fraction(14.,.125)-3.25/14.)<1.e-12&&
+          std::abs(matrix_interruption(rs).surviving_fraction(20.,.125)-9.75/20.)<1.e-12,
+          "Finite-word survival bound lost switching or partial-tone allowance");
+    const double carrier=to.uplink_hz;
+    const auto clear=shared_satellite_plan(carrier,48,8,{});
+    const auto gap=shared_satellite_plan(carrier,48,8,cycle);
+    const auto again=shared_satellite_plan(carrier,48,8,{});
+    check(clear.fits&&gap.fits&&again.fits&&gap.word_seconds>=14&&
+          gap.uninterrupted_margin_db&&gap.modeled_outage_fraction>0&&
+          std::abs(gap.cn0_db_hz-clear.cn0_db_hz)<1.e-9&&
+          *gap.uninterrupted_margin_db>gap.margin_db&&gap.margin_db>=8&&
+          clear.profile.copies==again.profile.copies&&clear.word_seconds==again.word_seconds&&
+          !again.uninterrupted_margin_db,
+          "Interruption-aware plan lost energy, clearance, or cache isolation");
+    const auto& p=gap.profile;
+    const double tone=p.tone_samples()/p.iq_rate_hz();
+    const double active=p.tone_count()*tone;
+    const double surviving=cycle.surviving_fraction(active,tone);
+    check(surviving>0&&std::abs(gap.modeled_outage_fraction-(1.-surviving))<1.e-9&&
+          *gap.uninterrupted_margin_db-gap.margin_db>=-10*std::log10(surviving)-1.e-8,
+          "Lost tones must reduce usable energy and saturating score capacity");
+    matrix::LinkInputs in;
+    in.carrier_hz=to.uplink_hz;
+    for(const auto invalid:{matrix::Interruption{5,2,7},matrix::Interruption{-1,0,0},
+                            matrix::Interruption{0,7,2},
+                            matrix::Interruption{std::numeric_limits<double>::quiet_NaN(),0,0}}) {
+        in.interruption=invalid;
+        bool rejected=false;
+        try {(void)matrix::plan_link(in,matrix::Profile{.address_mode=matrix::AddressMode::utc});}
+        catch(const std::invalid_argument&) {rejected=true;}
+        check(rejected,"Invalid interruption accepted");
+    }
 }
 // Great-circle displacement of a zero-height receiver in geodetic coordinates.
 // The vector form also works at either pole and across the date line.
@@ -1288,6 +1353,7 @@ int main() {
         planning();
         receive_only_targets();
         waveform_tradeoff();
+        relay_interruptions();
         coverage();
         std::cout<<"Satellite link checks passed\n";
         return 0;

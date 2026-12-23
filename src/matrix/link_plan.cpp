@@ -1697,6 +1697,22 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
     profile = std::move(p);
 }
 
+double Interruption::surviving_fraction(double word, double tone) const {
+    if (!(gap_seconds > 0.)) return 1.;
+    // Require two periods, or twice the isolated fade duration.
+    if (word < 2. * std::max(gap_seconds, period_seconds)) return 0.;
+    double usable = word - gap_seconds - 2. * tone;
+    if (period_seconds > 0.) {
+        const double cycles = std::floor(word / period_seconds);
+        const double tail = word - cycles * period_seconds;
+        const double worst = cycles * on_seconds + std::max(0., tail - (period_seconds - on_seconds));
+        // Discard one placement per possible switching edge. The two
+        // loss cases are alternatives, not simultaneous predictions.
+        usable = std::min(usable, worst - 2. * (cycles + 1.) * tone);
+    }
+    return std::max(0., std::floor(usable / tone) * tone / word);
+}
+
 double interruption_energy_limit(double uninterrupted_margin_db) {
     if (!(uninterrupted_margin_db > 0.)) return 0.;
     return -std::expm1(-uninterrupted_margin_db * (std::log(10.) / 10.)) / 3.;
@@ -2144,6 +2160,9 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         (p.iq_rate_hz() * (1. - aperture.clock_trial_ppm * 1.e-6)) > drift_room) break;
                     if (p.tone_count() <= minimum_tones) continue;
                     const auto active = p.tone_count() * tone_seconds(p);
+                    const auto retained = inputs.interruption.surviving_fraction(active, tone_seconds(p));
+                    const auto surviving = retained * p.tone_count();
+                    if (surviving <= minimum_tones) continue;
                     // Skip even ideally insufficient candidates before constructing
                     // the RF list and running the Auto dwell observer comparison.
                     const auto looks = double(p.tone_count()) * (coherent ? 1 : length);
@@ -2151,8 +2170,13 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     // Solving S / sqrt(1 + (S / saturation)^2) >= cutoff
                     // charges the signal's contribution even below saturation.
                     const auto required = mfsk_required(cutoff, looks);
-                    const auto ideal = 10. * std::log10(required / response) -
+                    const auto continuous = 10. * std::log10(required / response) -
                         5. * std::log10(1. - minimum_tones / p.tone_count());
+                    // Lost rows still add noise. Retain the full look count
+                    // and price saturation using only surviving placements.
+                    const auto ideal = retained == 1. ? continuous :
+                        10. * std::log10(required / (response * retained)) -
+                        5. * std::log10(1. - minimum_tones / surviving);
                     if (plan.block_en0_db - ideal < inputs.reserve_db) continue;
                     try {
                         if (inputs.fhss.enabled()) configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
@@ -2178,6 +2202,10 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     plan.required_en0_db = ideal - 10. * std::log10(gain);
                     plan.margin_db = plan.block_en0_db - plan.required_en0_db;
                     if (plan.margin_db < inputs.reserve_db) continue;
+                    if (retained < 1.) {
+                        plan.uninterrupted_margin_db = plan.margin_db + (ideal - continuous);
+                        plan.modeled_outage_fraction = 1. - retained;
+                    }
                     plan.profile = p;
                     plan.word_seconds = p.mean_word_seconds();
                     plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
@@ -2304,6 +2332,16 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
     profile.mfsk_looks = 10;
     std::vector<LinkPlan> short_plans;
     auto plan = plan_fixed_if(inputs, profile, waveform, short_plans);
+    if (inputs.interruption.gap_seconds > 0.) {
+        // An uninterrupted winner is not an eligible airtime or workspace
+        // reference. Use the ordinary no-baseline MFSK work limit and
+        // never fall back to an unprotected short word.
+        plan.fits = false;
+        plan.margin_shortfall_db = 0.;
+        if (auto candidate = prefer_mfsk(plan, inputs, profile)) return *candidate;
+        plan.limit = "No coded MFSK word fits the interruption, receiver and margin limits.";
+        return plan;
+    }
     if (inputs.fhss.enabled() && plan.fits) {
         try {
             double allowed_loss = 0.;
@@ -2332,6 +2370,12 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
 }
 
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    const auto [gap, period, on] = inputs.interruption;
+    if (inputs.interruption != Interruption{} &&
+        (!(gap > 0. && gap <= 86400.) ||
+         !((period == 0. && on == 0.) || (period > on && on > 0. && period <= 86400.)) ||
+         waveform || inputs.fhss.enabled() || profile.address_mode != AddressMode::utc))
+        throw std::invalid_argument("Invalid Matrix interruption or incompatible waveform");
     if (inputs.fhss.mode != FhssMode::fcc && inputs.fhss.mode != FhssMode::eu)
         return plan_link_once(inputs, profile, waveform);
 

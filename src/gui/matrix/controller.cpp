@@ -806,6 +806,7 @@ struct Controller::Impl {
         std::optional<Qo100Station> converter;
         std::optional<double> shared_cn0;
         double indoor_loss_db;
+        datapump::matrix::Interruption interruption;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1813,8 +1814,10 @@ struct Controller::Impl {
             if(motion.rf_environment)inputs.rf_oscillator_environment=parse_oscillator_environment(*motion.rf_environment);
         }
         if(satellite_attempt&&!satellite_attempt->converter&&
-           inputs.carrier_hz==satellite_attempt->carrier)
+           inputs.carrier_hz==satellite_attempt->carrier) {
             apply_satellite_rf_reference(inputs);
+            inputs.interruption=satellite_attempt->interruption;
+        }
         return inputs;
     }
     void refresh_oscillator_options(const datapump::matrix::LinkInputs* inputs=nullptr) {
@@ -1924,7 +1927,8 @@ struct Controller::Impl {
             base.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
             if(!satellite_attempt->shared_cn0)return datapump::matrix::plan_link(inputs,base);
             // Track the agreed profile even on a weak return path.
-            auto plan=shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db);
+            auto plan=shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
+                                             inputs.interruption);
             plan.profile.epoch=base.epoch;
             plan.profile.fec_channel=base.fec_channel;
             return plan;
@@ -4336,7 +4340,8 @@ void Controller::update_satellite(bool visible) {
             p.fields[index(Field::satellite_orbit)].selected=="geo"||
             p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
                 choice(Field::satellite_shared_cn0),
-            p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss)};
+            p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss),
+            p.satellites.tracking_interruption()};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still

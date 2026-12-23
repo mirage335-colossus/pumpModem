@@ -159,7 +159,7 @@ bool satellite_field(Field field) {
     return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
            field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
            field==Field::satellite_peer_gain||field==Field::satellite_calibration_status||
-           field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||
+           field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||field==Field::satellite_relay_gaps||
            field==Field::satellite_tx_plan;
 }
 bool owns(Field field) {
@@ -440,10 +440,12 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Same follows the radio bar. Override with measured total microwave EIRP gain relative to radio PEP, including converter, amplifier, feeder and antenna. Verify actual output before transmitting.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,655,113,28},"QO RX dBi",
         "Same follows the radio bar. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
-    setting(Kind::choice,F::satellite_shared_cn0,{814,655,193,28},"Shared C/N₀",
+    setting(Kind::choice,F::satellite_shared_cn0,{814,655,128,28},"Shared C/N₀",
         "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate.");
-    setting(Kind::choice,F::satellite_indoor_loss,{1007,655,193,28},"Peer indoor loss",
+    setting(Kind::choice,F::satellite_indoor_loss,{942,655,129,28},"Peer indoor loss",
         "Additional LEO downlink loss at the receiver, in dB. Choose a scenario for walls or other obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
+    setting(Kind::choice,F::satellite_relay_gaps,{1071,655,129,28},"Relay gaps",
+        "Match this choice at both stations. Auto uses the TO-108 cycle, a 10 s RS-44 design gap and a 1 s AO-73 design gap. Off removes the planning reserve while simulation retains physical effects. A selected gap retains the TO-108 cycle.");
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,557,386,73});

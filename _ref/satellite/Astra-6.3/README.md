@@ -164,6 +164,10 @@ uses the actual exciter dial, including on extended frequencies.
 
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the earlier automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 
+**Relay interruptions.** The [finite-word study and native replay checks](relay-interruptions.md)
+cover recurring TO-108 interruptions, RS-44 and AO-73 fades, recovery
+after a frequency step and the limits of interleaving across each relay.
+
 **Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
 
 **Pass diagnostics and direct radio control.** See [raw orbital Doppler and open-loop uplink limits](pass-readouts.md), [whole-pass sensitivity shortfalls](pass-deficit.md), [IC-7100 percentage control and metering limits](ic7100-power.md) and [offline station time](station-time.md). These update the earlier descriptions of UTC-only presentation, peak-only airtime and manual power settings.

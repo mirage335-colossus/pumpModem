@@ -176,6 +176,10 @@ struct SimulationPathGain {
     std::optional<double> gain_db; // An empty value is a complete RF blackout.
 };
 
+struct SimulationRelayCycle {
+    double period_seconds = 0, on_seconds = 0, phase_seconds = 0;
+};
+
 struct SimulationFrequency {
     // Emitted time relative to the first DATA sample. Linear interpolation
     // between knots, constant endpoint extrapolation, continuous phase.
@@ -295,6 +299,11 @@ struct Simulation {
     // Offset path_gains (only) from nominal first DATA arrival. This includes
     // any Helper lead and propagation delay already in the capture timeline.
     bool path_gains_from_data = false;
+    // Optional periodic capture-domain RF gate, multiplied by path_gains.
+    // Phase is measured at nominal first DATA arrival. Time values are
+    // rounded to the nearest IQ sample and must retain distinct on/off
+    // intervals after rounding. The gate also applies before DATA.
+    std::optional<SimulationRelayCycle> relay_cycle{};
     // Source waveform. block_en0_db already includes the mean uplink cost.
     AveragePower courtesy = AveragePower::full;
     // Satellite Auto only. Clear intervals in an otherwise voice-level

@@ -23,6 +23,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
         double dbm,loss,reserve,carrier;
         std::optional<double> residual,slew;
         std::optional<double> rf_reference;
+        matrix::Interruption interruption;
         std::optional<matrix::Waveform> waveform;
         matrix::LinkPlan plan;
     };
@@ -30,7 +31,8 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     for(const auto& q:quotes)
         if(q.dbm==in.transmit_dbm&&q.loss==in.path_loss_db&&q.reserve==in.reserve_db&&
            q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
-           q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&q.waveform==waveform)return q.plan;
+           q.slew==in.carrier_slew_hz_per_second&&q.rf_reference==in.rf_reference_hz&&
+           q.interruption==in.interruption&&q.waveform==waveform)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     auto plan=matrix::plan_link(in,base,waveform);
@@ -39,7 +41,7 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     // its history view without discarding the last sweep on every tick.
     if(quotes.size()>=512)quotes.pop_front();
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,
-        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,waveform,plan});
+        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,in.rf_reference_hz,in.interruption,waveform,plan});
     return plan;
 }
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
@@ -74,7 +76,7 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
 void quote_plan(SatelliteLink& quote) {
     const auto& in=quote.inputs;
     quote.plan=quote.shared_cn0_db_hz?
-        shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db):cached_plan(in);
+        shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption):cached_plan(in);
     quote.ten_seconds=0;
     if(!quote.plan.fits)return;
     // A shared plan fixes the waveform, not the actual link. The receiver
@@ -149,10 +151,27 @@ void apply_satellite_rf_reference(matrix::LinkInputs& in) {
     }
     if(reference>std::abs(in.shift_hz))in.rf_reference_hz=reference;
 }
-matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve) {
+matrix::Interruption matrix_interruption(const satellite::Mode& mode,std::optional<double> gap) {
+    if(gap&&!(*gap>=0.&&*gap<=86400.))throw std::invalid_argument("Invalid relay gap.");
+    if(mode.receive_only()||mode.geostationary()||gap==0.)return {};
+    // Single-event engineering cases, not guaranteed fade durations.
+    // Use the selected relay, never guess from overlapping uplinks.
+    const auto cycle=satellite::relay_cycle(mode);
+    const auto off=cycle.period_seconds-cycle.on_seconds;
+    const double seconds=gap.value_or(mode.norad==44909?10.:mode.norad==39444?1.:off);
+    return {std::max(seconds,off),cycle.period_seconds,cycle.on_seconds};
+}
+satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const satellite::Mode& mode,
+                                          double utc,const SatelliteSettings& settings) {
+    auto health=spacecraft_state(orbit,mode,utc,settings.scenario,satellite::RelayView::powered);
+    if(matrix_interruption(mode,settings.gap_seconds).gap_seconds>0)health.fade_db=0.;
+    return health;
+}
+matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,matrix::Interruption interruption) {
     if(!(cn0>=20&&cn0<=55&&cn0==std::floor(cn0)))
         throw std::invalid_argument("Invalid shared C/N₀.");
     auto in=satellite_inputs(carrier,reserve);
+    in.interruption=interruption;
     // A canonical pair avoids step rounding or local wattage selecting
     // different rates at the same declared reference. Never send this
     // calculation's reference level to the exciter or audio calibration.
@@ -302,6 +321,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     }
     auto& in=result.inputs;
     in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db);
+    in.interruption=matrix_interruption(mode,settings.gap_seconds);
     if(!mode.geostationary())result.shared_cn0_db_hz=settings.shared_cn0_db_hz;
     in.transmit_dbm=30+10*std::log10(result.effective_watts);
     // The system temperature has already been charged. Use the default Matrix
@@ -406,7 +426,8 @@ SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvemen
     return quote;
 }
 std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
-    if(quote.shared_cn0_db_hz||!quote.plan.fits||quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
+    if(quote.shared_cn0_db_hz||quote.inputs.interruption.gap_seconds||!quote.plan.fits||
+       quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
     matrix::LinkPlan plan;
     try {
         plan=cached_plan(quote.inputs,matrix::Waveform::mid_15);

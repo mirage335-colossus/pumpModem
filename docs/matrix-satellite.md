@@ -350,7 +350,8 @@ centers and **span** as the distance from the first center to the last.
 Actual occupied bandwidth also depends on the pulse shape and motion.
 **Carrier search** is a separate receiver allowance. Where the same link
 and reserve admit a 15.625 Hz option, the panel compares its ten-bit duration
-without changing Auto.
+without changing Auto. This continuous comparison is omitted when planning
+for relay interruptions or using an agreed waveform.
 
 Satellite Auto also compares **64 coded positions at 31.25 Hz** where the
 entire carrier search fits. A 32 ms coherent observation separates those
@@ -398,8 +399,8 @@ following before the pass.
 1. Select the same satellite and **Uplink Δ Hz** at both stations. Match
    the Matrix version, key, address epoch, FEC channel (including leading
    zeroes), quiet interval and clock settings. Check both UTC clocks.
-2. Choose the same **Shared C/N₀** under **Pass and radio** and the same
-   **Margin** in the top row.
+2. Choose the same **Shared C/N₀** and [**Relay gaps**](#relay-gaps)
+   under **Pass and radio** and the same **Margin** in the top row.
    For example, try 40 dB-Hz with 13 dB margin if both planned paths
    support that level. The choices run from 20 to 55 dB-Hz. The number
    is a common reference for selecting a waveform, in dB-Hz, distinct
@@ -419,6 +420,39 @@ provides no credit in the physical link budget. While listening with
 either profile selection, a change in Auto radio power alone leaves
 the current receive stream running.
 See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/contact-planning.md).
+
+### Relay gaps
+
+Leave **Relay gaps** at **Auto** for the LEO defaults below. A short
+interruption can erase a whole word and look like the end of a message.
+Auto spreads each coded MFSK word across more time and estimates how many
+complete tone placements survive at an unfavorable start time. The planner
+charges for those losses before comparing the remaining margin with your
+reserve. **Pass and radio** shows the word length, tone loss allowance and
+margins with and without the interruption. A longer message may require
+a different pass. Check the scheduled end including the closing silence.
+
+| Relay | What Auto allows for |
+| --- | --- |
+| TO-108 | At least two modeled cycles per word, each with 2 seconds on and 5 seconds off. At 62.5 Bd a 14.336 s word can span both cycles. Check the actual service pattern. |
+| RS-44 | A single 10 s deep fade per word. Try **20 s** at both ends for longer fades if the pass has time. Fades can exceed either allowance. |
+| AO-73 | A single 1 s gap per word as a test assumption. Verify the uplink offset when cold and check that the relay is active. |
+| JO-97 | No fixed gap. After a restart, verify the return frequency. A step beyond the receiver search needs retuning. |
+| AO-7 A/B and FO-29 | No fixed gap. Check illumination, mode and actual service. A power trip or mode change can end a contact. Follow FO-29's published SSB/CW guidance. |
+
+**1 s**, **5 s**, **10 s** and **20 s** replace the single-fade assumption.
+TO-108 also retains its cycle. The more demanding of those two cases
+determines the allowance. **Off** selects the uninterrupted planning
+baseline. Simulation still applies the physical fades and TO-108 cycle.
+GEO uses its separate converter and frequency reference settings. Neither
+FM nor beacon-only targets enter Matrix scheduling.
+
+For example, at a shared 40 dB-Hz and 13 dB margin, the TO-108 test
+profile needs 49.152 seconds per coded word. A short test message can
+therefore take several minutes. These are design cases, with no guarantee
+of reception. More drive cannot fill a relay blackout. The receiver still
+scores the actual quiet slots, with no acknowledgments or automatic
+retransmissions. See [observations, assumptions and native replay tests](../_ref/satellite/Astra-6.3/relay-interruptions.md).
 
 ## Try a pass without radio hardware
 
@@ -1729,8 +1763,10 @@ reception or using **Search bands** remains useful with obsolete elements.
 Live Matrix scheduling checks sunlight during the train and launch
 allowance, tries illuminated portions of a mixed pass, and checks again
 before transmission. Sunlight alone cannot tell which mode is running.
-On TO-108, verify that relay operation lasts long enough for a full train.
-Simulated interruptions have an illustrative phase independent of live use.
+On TO-108, check that the relay keeps returning for the duration of the
+train. The simulator applies the [cycle](#relay-gaps) to received samples
+with an illustrative phase independent of live use. A simulated loss of
+power, a mode change or an inactive command state still rules out a train.
 
 During live surveys Matrix message decoding pauses. The waterfall shows
 roughly 305–2,750 Hz of the detector's audio spectrum. Each 128 ms row shows
