@@ -556,7 +556,7 @@ public:
     bool pannable=false;
     bool secondary_pointer=false;
     std::function<void(int)> wheel;
-    std::function<void(int,std::uint64_t)> revision_wheel;
+    std::function<void(int,std::uint64_t,unsigned)> revision_wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
     }
@@ -594,7 +594,8 @@ public:
         if((stepping||pressing)&&active_r()&&Fl::event_inside(this)&&!display_ready_)Fl::flush();
         if(stepping&&active_r()&&Fl::event_inside(this)) {
             if(display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()})
-                revision_wheel(-Fl::event_dy(),displayed_revision_);
+                revision_wheel(-Fl::event_dy(),displayed_revision_,
+                    static_cast<unsigned>(widgets::bitmap_sample_extent(x(),w(),displayed_scale_)));
             return 1;
         }
         if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
@@ -1292,8 +1293,8 @@ private:
                 }
                 b.bitmap->key_surface=[this]{return application.key_edges_active();};
                 b.bitmap->secondary_pointer=control.secondary_pointer;
-                if(control.bitmap_wheel)b.bitmap->revision_wheel=[this,c=&control](int steps,std::uint64_t revision) {
-                    application.bitmap_wheel(*c,ui::ControlInteractions::wheel_steps(steps),revision);
+                if(control.bitmap_wheel)b.bitmap->revision_wheel=[this,c=&control](int steps,std::uint64_t revision,unsigned width) {
+                    application.bitmap_wheel(*c,ui::ControlInteractions::wheel_steps(steps),revision,width);
                 };
                 if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
                     application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging,right);

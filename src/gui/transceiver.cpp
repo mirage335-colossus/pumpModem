@@ -5,6 +5,7 @@
 #include "launch_command.hpp"
 #include "satellite_scale.hpp"
 #include "fhss_profile.hpp"
+#include "../frequency_parse.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -12,6 +13,12 @@
 
 namespace datapump::gui {
 namespace {
+const satellite::Mode* linear_target(const Transceiver::ScaleFrame& frame) {
+    const auto modes=satellite::catalog();
+    if(!frame.index||*frame.index>=modes.size())return nullptr;
+    const auto& m=modes[*frame.index];
+    return !m.receive_only()&&!m.fm_only&&m.bandwidth_hz>0?&m:nullptr;
+}
 std::optional<std::string> plain_hz(const std::string& value) {
     try {
         const auto number=launch_command::parse_matrix_rf_shift(value);
@@ -39,6 +46,7 @@ bool Transceiver::direct() const {
     return legacy.scanning()||legacy.field(F::legacy_rig).selected=="usb";
 }
 void Transceiver::view(const std::string& selected,P visible,bool live) {
+    if(modem!=selected||page!=visible)offset_edit.reset();
     modem=selected;page=visible;running=live;
     if(modem=="matrix"&&page==P::matrix_satellite)force="matrix";
     else if(modem!="legacy"&&force=="matrix")force="auto";
@@ -89,12 +97,26 @@ const ui::FieldState& Transceiver::field(F id) const {
     const bool in_legacy=modem=="legacy"&&!observing();
     const auto paired=radio_audio();
     switch(id) {
-    case F::transceiver_tuning:
-        state.options={{"auto","Auto"},{"matrix","FORCE: Matrix Modem",modem!="fast"&&(modem!="matrix"||page==P::matrix_satellite)},
-                       {"legacy","FORCE: Legacy Modem",!lab}};
+    case F::transceiver_tuning: {
+        const bool pinned=modem=="matrix"&&page==P::matrix_satellite;
+        const auto frame=scale();
+        const auto* m=linear_target(frame);
+        state.options={{"auto","Auto",!pinned},{"matrix","FORCE: Matrix Modem",modem!="fast"&&modem!="matrix"},
+                       {"legacy","FORCE: Legacy Modem",!lab&&!pinned}};
         state.selected=force;
-        state.enabled=editable&&!(modem=="matrix"&&page==P::matrix_satellite);
+        state.enabled=editable&&(!pinned||m);
+        state.text_history_revision=offset_revision;
+        const auto owner=std::ranges::find(state.options,force,&ui::Option::id)->label;
+        std::string current;
+        if(m) {
+            if(const auto point=satellite_scale_at(*m,frame.frequency))
+                current=std::to_string(std::llround(point->uplink_hz-m->uplink_hz));
+            state.transient_text=state.disabled_text=owner;
+            state.text=offset_edit.value_or(current);
+        } else state.text=owner;
+        state.options.push_back({"offset","Offset frequency "+(current.empty()?"—":current+" Hz"),false});
         break;
+    }
     case F::transceiver_radio:
         state.options={{"manual","Manual"},{"usb","IC-7100 USB",!lab||matrix_satellite()}};
         state.selected=direct()?"usb":"manual";
@@ -186,14 +208,18 @@ void Transceiver::matrix_preset() {
 }
 void Transceiver::edit(F id,const std::string& value) {
     if(value.size()>32||!field(id).enabled)return;
-    if(id==F::transceiver_rf_shift)set_dial(value);
+    if(id==F::transceiver_tuning) {
+        const auto frame=scale();
+        if(linear_target(frame))offset_edit=value;
+    }
+    else if(id==F::transceiver_rf_shift)set_dial(value);
     else if(id==F::transceiver_fhss_lower||id==F::transceiver_fhss_upper)matrix.edit(id,value);
 }
 void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
     switch(id) {
-    case F::transceiver_tuning:force=value;reconcile();break;
+    case F::transceiver_tuning:offset_edit.reset();force=value;reconcile();break;
     case F::transceiver_radio:
         // Selecting the USB radio is an explicit station preset. Apply its
         // clock assumptions once, so later manual refinements survive polls,
@@ -231,17 +257,40 @@ void Transceiver::select(F id,const std::string& value) {
     }
     route_audio();
 }
-std::optional<std::size_t> Transceiver::scale_index() const {
-    if(matrix_satellite())return matrix.scale_index();
-    if(legacy_satellite())return legacy.scale_index();
+Transceiver::ScaleFrame Transceiver::scale() const {
+    ScaleFrame frame{{{},matrix_satellite(),page,locked()}};
+    if(frame.matrix) {frame.index=matrix.scale_index();frame.frequency=matrix.scale_hz();}
+    else if(legacy_satellite()) {frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();}
+    if(offset_target!=frame) {
+        offset_target=frame;
+        offset_edit.reset();
+        ++offset_revision;
+    }
+    return frame;
+}
+std::string Transceiver::commit_offset() {
+    const auto frame=scale();
+    const auto* m=linear_target(frame);
+    if(frame.locked||!m||!offset_edit)return {};
+    const auto delta=frequency_input::parse(*offset_edit);
+    if(!delta||std::round(*delta)!=*delta)return "Enter a signed whole number of Hz from the satellite uplink center.";
+    auto point=satellite_scale_at(*m,m->downlink_hz+(m->inverting?-*delta:*delta));
+    if(!point)return "Offset is outside the satellite's tunable passband.";
+    // Exact entry moves the channel. Only a deliberate preset click should
+    // switch a survey to Track Matrix or select a different FT mode.
+    point->mark=ScaleMark::tuning;
+    if(!tune(*point))return "Satellite tuning is busy. Check the active target and station settings.";
     return {};
 }
-double Transceiver::scale_hz() const {return matrix_satellite()?matrix.scale_hz():legacy.scale_hz();}
 bool Transceiver::tune(const ScalePoint& point) {
     if(locked()||!satellite())return false;
-    if(matrix_satellite())return matrix.tune_scale(point);
-    if(!legacy.tune_scale(point))return false;
-    route_audio();
+    if(matrix_satellite()) {
+        if(!matrix.tune_scale(point))return false;
+    } else {
+        if(!legacy.tune_scale(point))return false;
+        route_audio();
+    }
+    offset_edit.reset();
     return true;
 }
 }

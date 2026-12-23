@@ -70,6 +70,20 @@ stay inactive. The live scheduler fixture advances the clock through
 the opening of a pass with a disconnected USB radio. The reservation
 expires without opening host audio or keying PTT.
 
+The same fixture tests **Satellite Tuning** with an exact signed offset,
+zero, units, malformed and out-of-band entries, a target change during
+typing and a locked reservation. Advancing the fixture clock eight
+seconds during **Search bands** initially erased an edit as the needle
+moved. The corrected editor keeps the draft on the same target and
+applies the exact receive channel on Enter. The Legacy case preserves
+the FT mode while translating from the common uplink reference. In the native FLTK
+fixture, entering `+1237 Hz` left the receiver unchanged until Enter,
+then updated the disabled offset row. The scale checks straddle the
+three-pixel threshold at widths of 120 and 121 pixels for a 2 kHz strip.
+They also check the wider FT and Matrix capture zones on RS-44 and the
+FT zone on a 4000-pixel JO-97 plot. These are simulated control and
+geometry tests.
+
 The [scale tests](../tests/test_satellite_scale.cpp) compare nominal
 uplink and downlink pairs, beacon and FM targets, FT and Matrix presets,
 skipped gaps, and partial repaints against the catalog. Six FLTK probes

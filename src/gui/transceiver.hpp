@@ -15,6 +15,24 @@ struct ScalePoint;
 class Transceiver {
     using F=ui::Field;
     using P=ui::Page;
+public:
+    // Passive scans move the needle within a target. Only pointer gestures
+    // depend on that moving frequency, while an edit belongs to the target.
+    struct ScaleTarget {
+        std::optional<std::size_t> index;
+        bool matrix=false;
+        P page{};
+        bool locked=false;
+        bool operator==(const ScaleTarget&) const=default;
+    };
+    struct ScaleFrame : ScaleTarget {
+        double frequency=0;
+        bool operator==(const ScaleFrame&) const=default;
+    };
+private:
+    mutable ScaleTarget offset_target;
+    mutable std::uint64_t offset_revision=1;
+    mutable std::optional<std::string> offset_edit;
     fast_ui::Controller& fast;
     legacy_ui::Controller& legacy;
     matrix_ui::Controller& matrix;
@@ -43,8 +61,8 @@ public:
     void edit(F id,const std::string& value);
     void legacy_preset();
     void matrix_preset();
-    std::optional<std::size_t> scale_index() const;
-    double scale_hz() const;
+    ScaleFrame scale() const;
+    std::string commit_offset();
     bool tune(const ScalePoint&);
 };
 }

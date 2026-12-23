@@ -31,7 +31,25 @@ struct Strip {
     }
     double frequency(int pixel) const {
         if(right-left<=1)return (low+high)/2;
-        return std::round(low+(high-low)*(pixel-left)/(right-left-1));
+        return low+(high-low)*(pixel-left)/(right-left-1);
+    }
+    double pixels_per_50_hz() const {
+        return high>low?50.*(right-left-1)/(high-low):0.;
+    }
+    double grid() const {
+        // The available width excludes reference pads and gaps. Keep at least
+        // three pixels per 50 Hz step when possible.
+        return pixels_per_50_hz()>=3.?50.:100.;
+    }
+    int preset_radius() const {
+        // Keep the familiar six-pixel reach on desktop strips, and at
+        // least three ordinary grid cells across a preset on wide strips.
+        const double reach=std::min(1.5*pixels_per_50_hz(),double(right-left));
+        return std::min(std::max(6,static_cast<int>(std::ceil(reach))),(right-left)/28);
+    }
+    double snap(double hz) const {
+        const double step=grid();
+        return std::clamp(std::round(hz/step)*step,low,high);
     }
 };
 
@@ -117,9 +135,10 @@ struct Scale {
             if(x<s.left||x>=s.right)continue;
             double hz=s.frequency(x);
             if(s.kind==Mark::tuning) {
-                // Snap at the tick, leaving the rest of the scale available
-                // for free tuning. The wheel can tune through either mark.
-                int radius=std::min(6,(s.right-s.left)/28);
+                hz=s.snap(hz);
+                // Named presets retain their exact frequency and a wider
+                // capture area than the regular tuning grid.
+                int radius=s.preset_radius();
                 for(double f:{ft,matrix})if(f>=s.low&&f<=s.high) {
                     const auto distance=std::abs(s.x(f)-x);
                     if(distance<=radius) {hz=f;radius=distance-1;}
@@ -297,9 +316,17 @@ std::optional<ScalePoint> satellite_scale_pick(const Mode& m,unsigned x,unsigned
     return Scale(m,static_cast<int>(width)).pick(m,static_cast<int>(x));
 }
 
-std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps) {
-    if(!std::isfinite(hz)||!steps)return {};
+std::optional<ScalePoint> satellite_scale_at(const Mode& m,double hz) {
+    if(!std::isfinite(hz)||hz<=0)return {};
     const Scale scale(m,512);
+    const auto* s=scale.find(hz);
+    if(!s||s->kind!=Mark::tuning)return {};
+    return scale.point(m,*s,hz);
+}
+
+std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps,unsigned width) {
+    if(!std::isfinite(hz)||!steps||width>max_extent)return {};
+    const Scale scale(m,static_cast<int>(width));
     if(hz<=0)hz=m.downlink_hz;
     const Strip* previous=nullptr;
     for(unsigned i=0;i<scale.count;++i) {
@@ -308,8 +335,25 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
             if(steps>0)return scale.point(m,s,s.low);
             return previous?scale.point(m,*previous,previous->high):scale.point(m,s,s.low);
         }
-        if(hz<s.high||(hz==s.high&&steps<0))
-            return scale.point(m,s,std::clamp(hz+100.*steps,s.low,s.high));
+        if(hz<s.high||(hz==s.high&&steps<0)) {
+            if(s.kind!=Mark::tuning)return scale.point(m,s,hz);
+            const double grid=s.grid();
+            const int direction=steps>0?1:-1;
+            long long remaining=steps>0?static_cast<long long>(steps):-static_cast<long long>(steps);
+            while(remaining-->0) {
+                // Move to the next grid point from an exact preset or typed
+                // frequency. Visit off-grid presets without trapping the wheel.
+                double next=direction>0?(std::floor(hz/grid)+1)*grid:(std::ceil(hz/grid)-1)*grid;
+                for(double f:{scale.ft,scale.matrix})
+                    if(f>=s.low&&f<=s.high&&direction*(f-hz)>0&&direction*(next-f)>0)
+                        next=f;
+                next=std::clamp(next,s.low,s.high);
+                if(next==hz)break;
+                hz=next;
+                if(hz==s.low||hz==s.high)break;
+            }
+            return scale.point(m,s,hz);
+        }
         previous=&s;
     }
     if(previous)return scale.point(m,*previous,previous->high);

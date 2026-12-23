@@ -260,7 +260,7 @@ struct Bridge::Impl {
            <<",\"momentary\":"<<(c.release!=ui::Command::none?"true":"false")
            <<",\"styledText\":"<<(c.styled_text?"true":"false")
            <<",\"followTail\":"<<(c.follow_tail?"true":"false")<<",\"activateOnSelect\":"<<(c.activate_on_select?"true":"false")
-           <<",\"submit\":"<<(c.submit!=ui::Command::none?"true":"false")
+           <<",\"submit\":"<<(app.submit_gesture(c,false,false)||app.submit_gesture(c,true,false)?"true":"false")
            <<",\"submitEnter\":"<<(app.submit_gesture(c,false,false)?"true":"false")
            <<",\"submitCtrlEnter\":"<<(app.submit_gesture(c,true,false)?"true":"false")
            <<",\"tabNavigation\":"<<(c.tab_navigation?"true":"false")
@@ -829,7 +829,7 @@ Result Bridge::accept(const Event& e) {
             if(c.bitmap_wheel) {
                 if(!c.pointer_coordinates||e.value!=std::to_string(target.pointer_revision))
                     return reject("Stale or invalid bitmap wheel target");
-                s.app.bitmap_wheel(c,e.amount,target.pointer_revision);
+                s.app.bitmap_wheel(c,e.amount,target.pointer_revision,target.pointer_width);
                 break;
             }
             const auto commands=ui::ControlInteractions::wheel(c,e.amount,e.ctrl);

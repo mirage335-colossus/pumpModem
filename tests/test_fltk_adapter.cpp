@@ -102,10 +102,28 @@ void NativeApp::verify_transceiver_bar() {
             return b->control->field==F::transceiver_tuning;
         });
         const auto clear=ui::DesktopLayout(window->w(),window->h())[ui::Slot::clear];
-        require(tuning!=bindings.end()&&(*tuning)->choice&&(*tuning)->choice->visible_r()&&
-                (*tuning)->choice->x()+(*tuning)->choice->w()<clear.x&&
-                (*tuning)->choice->y()<clear.y+clear.h&&(*tuning)->label->visible_r()&&
+        require(tuning!=bindings.end()&&(*tuning)->input&&(*tuning)->input->visible_r()&&
+                (*tuning)->suggestions&&(*tuning)->suggestions->visible_r()&&
+                (*tuning)->suggestions->x()+(*tuning)->suggestions->w()<clear.x&&
+                (*tuning)->input->y()<clear.y+clear.h&&(*tuning)->label->visible_r()&&
                 (*tuning)->label->y()>=0,"Tuning owner must appear on the top row before Clear");
+        auto* editor=(*tuning)->input;
+        auto* menu=(*tuning)->suggestions;
+        require(editor->active_r()&&menu->size()==5&&!menu->menu()[3].active()&&
+                std::string_view(menu->menu()[3].label()).starts_with("Offset frequency "),
+                "Missing disabled satellite offset readout");
+        const auto before=application.bitmap(*(*bar)->control).revision;
+        editor->value("+1237 Hz");editor->do_callback();apply();
+        require(application.bitmap(*(*bar)->control).revision==before&&
+                std::string_view(editor->value())=="+1237 Hz","Partial offset retuned or lost the draft");
+        const auto key=Fl::e_keysym,state=Fl::e_state;
+        Fl::e_keysym=FL_Enter;Fl::e_state=0;
+        require(editor->handle(FL_KEYDOWN),"Native tuning editor ignored Enter");
+        Fl::e_keysym=key;Fl::e_state=state;
+        apply();Fl::flush();
+        require(std::string_view(menu->menu()[3].label())=="Offset frequency 1237 Hz"&&
+                !menu->menu()[3].active()&&application.field(F::transceiver_tuning).selected=="matrix",
+                "Native exact entry did not refresh the readout or changed tuning owner");
         const auto geometry=application.control_layout(*(*bar)->control,window->w(),window->h());
         if(!plot->visible_r()||!plot->active_r()||plot->w()<320||plot->h()<48||
            plot->y()+plot->h()>tabs.y||(*bar)->caption->visible_r())
@@ -747,7 +765,10 @@ void styled_transcript_and_pointer() {
     require(calls==8,"Enabled map right click did not use displayed backing grid");
     const auto saved_dy=Fl::e_dy;
     std::vector<std::pair<int,std::uint64_t>> wheel;
-    bitmap.revision_wheel=[&](int steps,std::uint64_t revision){wheel.emplace_back(steps,revision);};
+    bitmap.revision_wheel=[&](int steps,std::uint64_t revision,unsigned width) {
+        require(width==(revision==45?330U:220U),"Wheel step used the wrong displayed grid width");
+        wheel.emplace_back(steps,revision);
+    };
     Fl::e_dy=-1;bitmap.handle(FL_MOUSEWHEEL);
     Fl::e_dy=2;bitmap.handle(FL_MOUSEWHEEL);
     bitmap.set({},46);bitmap.handle(FL_MOUSEWHEEL);

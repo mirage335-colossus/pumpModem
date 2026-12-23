@@ -376,7 +376,7 @@ struct Session::Impl {
         const auto shown=presented_pointers.find(id);
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
         if(wheel) {
-            if(item.control.bitmap_wheel)app.bitmap_wheel(item.control,ui::ControlInteractions::wheel_steps(wheel),shown->second.revision);
+            if(item.control.bitmap_wheel)app.bitmap_wheel(item.control,ui::ControlInteractions::wheel_steps(wheel),shown->second.revision,static_cast<unsigned>(r.w)*cw);
             return;
         }
         const bool dragging=!click&&bitmap_grab&&*bitmap_grab==id;

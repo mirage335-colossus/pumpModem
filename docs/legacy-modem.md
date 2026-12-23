@@ -145,8 +145,9 @@ it, so use short overs when Doppler is changing rapidly.
 
 **Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
 in the shared transceiver row shows the nominal downlink and the paired
-uplink on hover. Click or drag
-to tune, or use the wheel for 100 Hz steps within the passband. A click
+uplink on hover. Click, drag or scroll to tune in 50 Hz steps where
+the strip has at least three pixels per step, otherwise 100 Hz. FT and
+Matrix presets have wider snap zones. A click
 pins the displayed satellite. **FT4** selects the FT search at the preset
 dial with 1500 Hz audio, keeping FT8 if already selected. The preset
 can differ slightly from the automatic survey placement. Selecting a
@@ -155,6 +156,13 @@ without activating a repeater timer. An ordinary sweep keeps a compatible
 voice or data mode. The **Matrix** mark is a frequency reference here.
 When following Matrix, the strip uses the Matrix tracker's tuning rules.
 Frequency changes never trigger a transmission.
+
+For an exact channel on the displayed linear satellite, replace the
+number in **Satellite Tuning** and press **Enter**. The dimmed **Offset
+frequency** menu item tracks the signed displacement from the nominal
+uplink center. Legacy converts that displacement to its receive offset
+relative to the selected mode or FT preset. The two numbers can differ
+in magnitude or sign. An edit here pins the displayed satellite.
 
 **Offset (Hz)** is available with Developer mode off. Leave it on **Auto**
 for ordinary operation. Click the field to enter a signed channel offset

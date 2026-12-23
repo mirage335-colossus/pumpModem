@@ -498,7 +498,7 @@
                         bound.suggestions->resolved.hidden==!checked,
                         "Rev FHSS offset fields and presets did not follow Developer mode");
                 }
-                auto* tuning=by_field(ui::Field::transceiver_tuning).choice;
+                auto* tuning=by_field(ui::Field::transceiver_tuning).editor;
                 require(tuning&&!tuning->resolved.hidden&&tuning->rect.y<selector->rect.y+selector->rect.h&&
                     tuning->rect.y+tuning->rect.h>selector->rect.y&&
                     tuning->rect.x>=toggle->rect.x+toggle->rect.w,

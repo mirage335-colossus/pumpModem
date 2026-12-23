@@ -362,7 +362,7 @@ struct Session::Impl {
         const auto shown=presented_pointers.find(identity(item));
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
         if(event.type==Event::Type::wheel) {
-            if(c.bitmap_wheel)app.bitmap_wheel(c,ui::ControlInteractions::wheel_steps(event.wheel),shown->second.revision);
+            if(c.bitmap_wheel)app.bitmap_wheel(c,ui::ControlInteractions::wheel_steps(event.wheel),shown->second.revision,static_cast<unsigned>(r.w));
             return;
         }
         if(c.bitmap_wheel&&click&&!right&&!dragging)drag=identity(item);

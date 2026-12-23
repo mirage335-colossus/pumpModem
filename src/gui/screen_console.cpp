@@ -65,8 +65,8 @@ const std::vector<Control>& console_screen() {
                 "Show advanced controls and inspection tabs. Hiding them keeps their current settings, including command-line overrides."),
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
                 "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
-            transceiver(Kind::choice,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
-                "Auto follows the active view. Force Matrix to follow its satellite schedule or Legacy to follow its selected satellite."),
+            transceiver(Kind::text,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
+                "Choose Auto or force a modem to control tuning. On a linear satellite, type a signed offset in Hz from the uplink center and press Enter. On inverting relays positive offsets move the needle left."),
             [] {auto c=shared(Kind::action,Field::count,Command::matrix_cancel,"Cancel Matrix TX",Slot::clear,
                 "Cancel the scheduled or active Matrix transmission while monitoring it from another modem.");
                 c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),
@@ -89,7 +89,7 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",
                 "Upper offset in Hz from RF shift. Auto adds the configured hop span. Use 0 for a negative lower offset. Satellite hopping is disabled."),
             [] {auto scale=shared(Kind::bitmap,Field::count,Command::none,"Satellite tuning",Slot::transceiver_scale,
-                "Hover for downlink and uplink frequencies. Click a channel or scroll to listen across the passband. Beacons are receive only.");
+                "Hover for downlink and uplink frequencies. Click or scroll in 50 or 100 Hz steps. Presets have wider snap zones. Type an exact offset in Satellite Tuning. Beacons are receive only.");
                 scale.bitmap=Bitmap::satellite_tuning_bar;
                 scale.bitmap_caption=BitmapCaption::compact;
                 scale.pointer_coordinates=scale.bitmap_wheel=scale.hide_label=scale.wide_bitmap=true;

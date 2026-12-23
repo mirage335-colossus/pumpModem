@@ -159,9 +159,9 @@ void settings(Application& app) {
     check_header(app,false);
     check(app.field(F::transceiver_device).selected=="fixture"&&app.field(F::transceiver_channels).selected=="right",
           "Modem switch lost the station settings");
-    app.select(row(F::transceiver_tuning),"matrix");
+    app.preset(row(F::transceiver_tuning),"matrix");
     check(app.field(F::transceiver_tuning).selected=="auto","Fast accepted Matrix satellite scheduling");
-    app.select(row(F::transceiver_tuning),"legacy");
+    app.preset(row(F::transceiver_tuning),"legacy");
     check_header(app,true);
     check(app.field(F::transceiver_tuning).selected=="legacy"&&!app.control(row(F::transceiver_fhss_upper)).enabled,
           "Fast could not borrow Legacy tuning or allowed hopping during tracking");
@@ -171,9 +171,9 @@ void settings(Application& app) {
           "Matrix Console discarded explicit Legacy tuning");
     app.select(F::matrix_fhss,"fake-fcc");
     check(app.field(F::matrix_fhss).selected=="off","Forced satellite tuning allowed frequency hopping");
-    app.select(row(F::transceiver_tuning),"auto");
+    app.preset(row(F::transceiver_tuning),"auto");
     check_header(app,false);
-    app.select(row(F::transceiver_tuning),"matrix");
+    app.preset(row(F::transceiver_tuning),"matrix");
     check(app.field(F::transceiver_tuning).selected=="auto","Console accepted its own satellite scheduler");
     check(app.field(F::transceiver_fhss_lower).text=="100"&&app.field(F::transceiver_fhss_upper).text=="20100",
           "Returning to terrestrial operation lost custom FHSS bounds");
@@ -188,10 +188,18 @@ unsigned marker(ScaleMark kind) {
 }
 void sweep(Application& app) {
     app.select(F::fast_mode,"satellite");
+    const auto& tuning=row(F::transceiver_tuning);
+    const auto readout=[&] {
+        const auto& state=app.field(F::transceiver_tuning);
+        const auto it=std::ranges::find(state.options,"offset",&ui::Option::id);
+        check(tuning.kind==ui::Kind::text&&it!=state.options.end()&&!it->enabled,
+              "The satellite offset must be an informational row in an editable menu");
+        return it->label;
+    };
     check_header(app,true);
     check(app.page()==P::matrix_satellite&&app.field(F::transceiver_tuning).selected=="matrix",
           "Satellite shortcut did not assign the scheduler");
-    app.select(row(F::transceiver_tuning),"legacy");
+    app.preset(row(F::transceiver_tuning),"legacy");
     check(app.field(F::transceiver_tuning).selected=="matrix"&&!app.control(row(F::transceiver_fhss_lower)).enabled,
           "Satellite page permitted a second radio owner or FHSS");
     app.select(F::satellite_target,"mode-0");
@@ -206,14 +214,45 @@ void sweep(Application& app) {
     check(hint.find("435.")!=hint.npos&&hint.find("145.")!=hint.npos&&hint.find("FT4")!=hint.npos,
           "FT hover omitted the uplink, downlink or mode · "+hint);
     point(ScaleMark::beacon,true);
-    check(app.field(F::satellite_operation).selected=="beacon","Beacon click did not retune RX");
+    check(app.field(F::satellite_operation).selected=="beacon"&&readout()=="Offset frequency —",
+          "A beacon must not report a paired uplink offset");
+    app.edit(tuning,"+1237 Hz");
+    check(app.submit(tuning,false,false)&&readout()=="Offset frequency 1237 Hz"&&
+          app.field(F::satellite_operation).selected=="listen","Exact entry from a beacon must only move RX");
     point(ScaleMark::matrix,true);
     check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto",
           "Matrix marker did not restore the paired preset");
-    app.bitmap_wheel(bar,1,view().revision);
-    check(app.field(F::satellite_offset).text!="Auto","Wheel did not adjust the paired tuning");
+    const auto start=view().revision;
+    app.preset(tuning,"offset");
+    app.preset(tuning,"auto");
+    for(const auto* text:{"-","12hz3","+-1","1.5","30001","-30001","999999999999999999999"}) {
+        app.edit(tuning,text);
+        check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).selected=="matrix"&&
+              app.field(F::satellite_offset).text=="Auto"&&view().revision==start,
+              "Incomplete, invalid or out-of-band entry displaced the Matrix preset");
+    }
+    app.edit(tuning,"-1.237 kHz");
+    check(!app.submit(tuning,true,false)&&!app.submit(tuning,false,true)&&
+          view().revision==start&&app.field(F::transceiver_tuning).text=="-1.237 kHz",
+          "Typing or a modified Enter applied the draft");
+    check(app.submit(tuning,false,false)&&app.field(F::satellite_offset).text=="-1237"&&
+          readout()=="Offset frequency -1237 Hz","Typed exact offset was snapped or used the wrong sign");
+    app.edit(tuning,"0");
+    app.submit(tuning,false,false);
+    check(readout()=="Offset frequency 0 Hz","Zero did not tune the transponder center");
+    app.bitmap_wheel(bar,1,view().revision,width);
+    check(readout()=="Offset frequency -100 Hz","Coarse wheel step did not pair the inverted uplink");
+    constexpr unsigned large=3800;
+    app.bitmap_wheel(bar,1,app.bitmap(bar,large,height).revision,large);
+    check(readout()=="Offset frequency -150 Hz","Wide scale did not use a 50 Hz wheel step");
+    app.edit(tuning,"4321");
+    const auto history=app.field(F::transceiver_tuning).text_history_revision;
     const auto stale=view().revision;
     app.select(F::satellite_target,"mode-1");
+    const auto next=readout();
+    app.submit(tuning,false,false);
+    check(readout()==next&&app.field(F::transceiver_tuning).text!="4321"&&
+          app.field(F::transceiver_tuning).text_history_revision!=history,"Draft crossed a relay change");
     app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,stale);
     check(app.field(F::satellite_operation).selected=="track","Old relay click retuned a newly selected relay");
     app.select(F::satellite_target,"mode-0");
@@ -245,7 +284,14 @@ void reservation(Application& app) {
               !app.enabled(C::legacy_sat_listen),"Legacy activated a second satellite tuner during observation");
         const auto& bar=scale();
         const auto image=app.bitmap(bar,width,height);
-        app.bitmap_wheel(bar,1,image.revision);
+        const auto& tuning=row(F::transceiver_tuning);
+        const auto offset=app.field(F::satellite_offset).text;
+        app.edit(tuning,"-217");
+        app.submit(tuning,false,false);
+        app.preset(tuning,"auto");
+        check(!app.control(tuning).enabled&&app.field(F::satellite_offset).text==offset&&
+              app.field(F::transceiver_tuning).selected=="matrix","Editor displaced an armed pass");
+        app.bitmap_wheel(bar,1,image.revision,width);
         app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,image.revision);
         check(app.field(F::satellite_operation).selected=="track"&&app.control(cancel).enabled,
               "Legacy gestures displaced the reserved Matrix pass");
@@ -259,7 +305,7 @@ void reservation(Application& app) {
     app.activate(cancel);
     check(!app.control(cancel).visible&&app.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
           "Observer's header action failed to cancel the Matrix message");
-    app.select(row(F::transceiver_tuning),"auto");
+    app.preset(row(F::transceiver_tuning),"auto");
     check_header(app,true);
     app.select(F::legacy_sat_target,"0");
     const auto before=app.poll_count();
@@ -269,6 +315,12 @@ void reservation(Application& app) {
     app.bitmap_pointer(bar,marker(ScaleMark::ft),10,width,height,true,image.revision);
     check(app.field(F::legacy_sat_operation).selected.starts_with("ft"),
           "Legacy tuning was not restored after ending Matrix observation");
+    const auto& tuning=row(F::transceiver_tuning);
+    const auto operation=app.field(F::legacy_sat_operation).selected;
+    app.edit(tuning," +1777 Hz ");
+    check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text=="1777"&&
+          app.field(F::legacy_sat_operation).selected==operation&&app.field(F::transceiver_tuning).selected=="auto",
+          "Legacy did not translate the exact uplink offset relative to the FT preset");
     app.select(F::fast_mode,"satellite");
     app.navigate(P::console);
     check_header(app,false);
@@ -306,6 +358,29 @@ void live_reservation(Application& app,double& wall) {
     wall+=10;
     poll_until(app,[&]{return !app.control(cancel).visible&&plan.starts_with("No TX scheduled");},
                "USB pairing timeout did not disarm a live reservation while observing");
+
+    // Search bands updates the displayed frequency with time. A new needle
+    // position on the same satellite must not eat the operator's keystrokes.
+    app.select(F::fast_mode,"satellite");
+    app.select(F::satellite_target,"mode-0");
+    app.select(F::satellite_operation,"scan");
+    const auto& tuning=row(F::transceiver_tuning);
+    const auto& bar=scale();
+    const auto previous=app.bitmap(bar,width,height).revision;
+    check(app.field(F::satellite_operation).selected=="scan"&&app.control(tuning).enabled,
+          "The disconnected receiver did not enter Search bands");
+    app.edit(tuning,"-1733");
+    const auto history=app.field(F::transceiver_tuning).text_history_revision;
+    wall+=8;
+    poll_until(app,[&]{return app.bitmap(bar,width,height).revision!=previous;},
+               "Passive scan did not move the displayed tuning needle");
+    check(app.field(F::transceiver_tuning).text=="-1733"&&
+          app.field(F::transceiver_tuning).text_history_revision==history,
+          "Passive scan discarded an unfinished offset");
+    check(app.submit(tuning,false,false)&&app.field(F::satellite_target).selected=="mode-0"&&
+          app.field(F::satellite_operation).selected=="listen"&&
+          app.field(F::transceiver_tuning).options.back().label=="Offset frequency -1733 Hz",
+          "Enter during Search bands did not pin the exact receive channel");
 }
 #endif
 }

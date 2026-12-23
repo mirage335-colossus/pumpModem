@@ -1380,13 +1380,28 @@ these signal centers because of the audio frequency, sideband, Doppler,
 local calibration and any converters. A needle alone does not confirm
 that a radio has tuned or that a relay is active.
 
-Click a preset or sweep by dragging along a passband. Wheel steps move
-by 100 Hz inside a continuous band. Separate beacon and FM positions
+Click a preset or sweep by dragging along a passband. The bar uses a
+50 Hz grid where each step spans at least three pixels and a 100 Hz
+grid elsewhere. Each continuous strip uses its own width, excluding
+beacon pads and gaps. FT and Matrix marks have wider snap zones and
+keep their exact frequencies. The wheel moves to the next grid point
+or intervening preset. Separate beacon and FM positions
 represent individual frequencies. Gaps omit unavailable spectrum, so
 equal pixel distances across gaps need not correspond to equal RF steps.
 Choosing a position pins the displayed target. With an armed Matrix
 reservation, the bar still shows frequencies but cannot retune the send.
 Tuning alone never keys the radio.
+
+For finer positioning, open **Satellite Tuning** to read the dimmed
+**Offset frequency** line. Click in the text field, replace the value
+with a signed whole number of hertz and press **Enter**. For example,
+on RS-44, `+1237 Hz` selects 145.966237 MHz uplink and 435.638763 MHz
+downlink in the spacecraft frame. Positive offsets move the downlink
+needle left on an inverting relay and right on a non-inverting one.
+Use `0` for the center if it is tunable. The field rejects gaps such as
+QO-100's center beacon guard. Exact entry bypasses snapping and follows
+the ordinary passband rules below, even at a named frequency. Click the
+mark itself to recall its operating mode.
 
 On Matrix, select **FT4** for an FT receive survey or a beacon for
 reference reception. FM positions are receive-only here. In **Listen

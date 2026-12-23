@@ -85,18 +85,12 @@ struct Application::Impl {
     std::vector<audio::Device> previous_devices;
     // Bind gestures to the displayed relay and controller. A different view
     // of the same satellite must also reject delayed input.
-    struct ScaleFrame {
-        std::optional<std::size_t> index;
-        double frequency=0;
-        bool matrix=false;
-        ui::Page page{};
-        bool operator==(const ScaleFrame&) const=default;
-    };
+    using ScaleFrame=Transceiver::ScaleFrame;
     mutable ScaleFrame shown_scale;
     mutable std::uint64_t scale_revision=0;
     mutable std::string scale_hint;
     const ScaleFrame& scale() const {
-        const ScaleFrame next{station.scale_index(),station.scale_hz(),station.matrix_satellite(),page};
+        const auto next=station.scale();
         if(next!=shown_scale||!scale_revision) {
             shown_scale=next;
             ++scale_revision;scale_hint.clear();
@@ -342,6 +336,10 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     const auto& options=control(declaration).state.options;
     const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;});
     if(found==options.end())return;
+    if(declaration.field==ui::Field::transceiver_tuning) {
+        select(declaration.field,id);
+        return;
+    }
     if(declaration.field==ui::Field::matrix_fec_channel&&id=="suggest") {
         impl_->matrix_controller.suggest_fec_channel();
         return;
@@ -633,12 +631,12 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
     impl_->legacy_controller.pointer(x,y,width,height,click,revision,dragging);
 }
-void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_t revision) {
-    if(!steps||!control.bitmap_wheel||control.bitmap!=ui::Bitmap::satellite_tuning_bar||!accepts_input(control))return;
+void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_t revision,unsigned width) {
+    if(!steps||!width||width>16384||!control.bitmap_wheel||control.bitmap!=ui::Bitmap::satellite_tuning_bar||!accepts_input(control))return;
     const auto& frame=impl_->scale();
     const auto catalog=satellite::catalog();
     if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
-    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64));
+    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64),width);
        point&&impl_->station.tune(*point))impl_->next_presentation={};
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
@@ -1112,6 +1110,7 @@ ui::Page Application::page() const { return impl_->page; }
 bool Application::smoke_passed() const { return impl_->passed; }
 bool Application::submit_gesture(const ui::Control& control,bool ctrl,bool shift) const {
     if(control.read_only)return false;
+    if(control.field==ui::Field::transceiver_tuning)return control.kind==ui::Kind::text&&!ctrl&&!shift;
     if(control.submit==ui::Command::none||shift)return false;
     if(control.field==ui::Field::legacy_text&&control.submit==ui::Command::legacy_transmit)return ctrl;
     const bool wants_ctrl=(control.field==ui::Field::fast_text&&control.submit==ui::Command::fast_transmit)||
@@ -1120,6 +1119,14 @@ bool Application::submit_gesture(const ui::Control& control,bool ctrl,bool shift
 }
 bool Application::submit(const ui::Control& control,bool ctrl,bool shift) {
     if(!submit_gesture(control,ctrl,shift))return false;
+    if(control.field==ui::Field::transceiver_tuning) {
+        if(accepts_input(control)) {
+            if(auto error=impl_->station.commit_offset();!error.empty())report_error(std::move(error));
+            ++impl_->presentation_revision;
+            impl_->next_presentation={};
+        }
+        return true;
+    }
     if(control.field==ui::Field::legacy_text&&control.submit==ui::Command::legacy_transmit) {
         if(accepts_input(control)&&impl_->legacy_selected()) {
             impl_->legacy_controller.transmit();

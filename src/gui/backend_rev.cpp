@@ -1643,7 +1643,7 @@ public:
                     if(c.bitmap_wheel)b.bitmap->onMouseWheel(callback(lifetime,alive,[this,control=&c,container,plot=b.bitmap](re::Event& event) {
                         const int steps=ui::ControlInteractions::wheel_steps(event.mouse.wheel.y/120.0);
                         if(!steps||!allows_input(container))return;
-                        if(plot->pointer_position(event))application.bitmap_wheel(*control,steps,plot->revision);
+                        if(plot->pointer_position(event))application.bitmap_wheel(*control,steps,plot->revision,plot->sample_width());
                         event.propagate=false;
                     }));
                     if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {

@@ -111,9 +111,70 @@ void check_wheel(const satellite::Mode& m) {
     const auto back=satellite_scale_step(m,up->downlink_hz,-2);
     check(back&&back->mark==ScaleMark::matrix&&back->uplink_hz==known,"wheel round-trip");
 }
+
+void check_grid() {
+    satellite::Mode m{999999,"Test",145000000.,1000000.,2000.,true,0.,""};
+    const auto fine=satellite_scale_pick(m,10,121);
+    const auto coarse=satellite_scale_pick(m,10,120);
+    check(fine&&fine->downlink_hz==999150.&&coarse&&coarse->downlink_hz==999200.,
+          "grid should switch at three pixels per 50 Hz");
+    const auto up=satellite_scale_step(m,999100.,1,121);
+    const auto wide=satellite_scale_step(m,999100.,1,120);
+    const auto down=satellite_scale_step(m,999123.5,-1,121);
+    check(up&&up->downlink_hz==999150.&&wide&&wide->downlink_hz==999200.&&
+          down&&down->downlink_hz==999100.,"wheel grid or off-grid direction");
+    const auto exact=satellite_scale_at(m,999123.5);
+    check(exact&&exact->downlink_hz==999123.5&&exact->uplink_hz==145000876.5,
+          "exact lookup must preserve the requested frequency and inversion");
+    check(!satellite_scale_at(m,998999.)&&!satellite_scale_at(m,1001001.)&&
+          !satellite_scale_at(m,std::numeric_limits<double>::infinity())&&
+          !satellite_scale_step(m,999100.,1,0),"invalid lookup or width");
+}
+
+void check_references() {
+    for(const auto& m:satellite::catalog()) {
+        if(m.beacon_hz>0)check(!satellite_scale_at(m,m.beacon_hz),"beacon accepted as relay");
+        if(m.auxiliary_beacon_hz>0)
+            check(!satellite_scale_at(m,m.auxiliary_beacon_hz),"auxiliary accepted as relay");
+        if(m.receive_only())check(!satellite_scale_at(m,m.downlink_hz),"receive-only lookup");
+        if(m.norad==43700)
+            check(!satellite_scale_at(m,10489747500.)&&!satellite_scale_at(m,10489750000.)&&
+                  !satellite_scale_at(m,10489752500.),"protected QO-100 gap lookup");
+    }
+}
+
+void check_preset_snap() {
+    const auto& rs=satellite::catalog().front();
+    for(const unsigned width:{640u,4000u}) {
+        unsigned ft=0,matrix=0;
+        for(unsigned x=0;x<width;++x) {
+            const auto p=satellite_scale_pick(rs,x,width);
+            if(!p)continue;
+            if(p->mark==ScaleMark::ft) {
+                ++ft;
+                check(p->downlink_hz==435613500.&&
+                      satellite_scale_hover(rs,x,width).find("435.613500 MHz")!=std::string::npos,
+                      "FT snap and hover must agree across the entire preset");
+            } else if(p->mark==ScaleMark::matrix)++matrix;
+            else if(p->mark==ScaleMark::tuning)
+                check(std::fmod(p->downlink_hz,width==640?100.:50.)==0,"Off-grid passband click");
+        }
+        check(ft>=13&&matrix>=13,"The grid narrowed the FT or Matrix preset snap zone");
+    }
+    const auto& jo=satellite::catalog()[1];
+    unsigned ft=0;
+    for(unsigned x=0;x<4000;++x) {
+        const auto p=satellite_scale_pick(jo,x,4000);
+        if(p&&p->mark==ScaleMark::ft)++ft;
+    }
+    check(ft>=29,"Preset lost its wider reach on a high-resolution JO-97 strip");
+}
 }
 
 int main() try {
+    check_grid();
+    check_references();
+    check_preset_snap();
     for(const auto& m:satellite::catalog()) {
         check(!satellite_scale_pick(m,0,0)&&!satellite_scale_pick(m,512,512),"outside bar");
         for(const unsigned width:{257,641})check_points(m,width);
