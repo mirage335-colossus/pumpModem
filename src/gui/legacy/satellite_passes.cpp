@@ -11,28 +11,42 @@ namespace {
 constexpr double day=SatelliteTimeline::ahead;
 constexpr double forecast_refresh=600.;
 
-std::string interval(int ticks) {
-    return std::to_string(ticks/60)+":"+(ticks%60<10?"0":"")+std::to_string(ticks%60);
+std::string interval(int seconds) {
+    // Keep units on the values when the heading has scrolled out of view.
+    if(seconds<60)return std::to_string(seconds)+"s";
+    const bool hours=seconds>=3600;
+    const int ticks=hours?(seconds+59)/60:seconds;
+    return std::to_string(ticks/60)+(hours?"h":"m")+(ticks%60<10?"0":"")+
+           std::to_string(ticks%60)+(hours?"m":"s");
 }
 std::string local_start(Site site,double utc) {
     // Keep MM-DD and the zone at rise (a forecast can span a DST change).
     const auto stamp=station_time(site,utc);
     if(stamp.size()<21)return "Unavailable";
-    return stamp.substr(5,11)+" "+stamp.substr(20,stamp.find(' ',20)-20);
+    const auto zone=stamp.substr(20,stamp.find(' ',20)-20);
+    return stamp.substr(5,zone.size()>3?11:14)+" "+zone;
 }
 ui::Record columns(std::string id,std::string satellite,std::string start,std::string peak,
                    std::string span,std::string until,ui::TextTone tone,bool header=false) {
     return {std::move(id),{
         {std::move(satellite),4,0,81,24,12,tone,header},
-        {std::move(start),86,0,122,24,12,tone,header},
-        {std::move(peak),210,0,40,24,12,tone,header},
-        {std::move(span),251,0,44,24,12,tone,header},
-        {std::move(until),297,0,-1,24,12,tone,header}},!header};
+        {std::move(start),86,0,131,24,12,tone,header},
+        {std::move(peak),218,0,33,24,12,tone,header},
+        {std::move(span),252,0,48,24,12,tone,header},
+        {std::move(until),303,0,-1,24,12,tone,header}},!header};
 }
 }
 
+std::optional<std::size_t> SatellitePanel::forecast_mode(int norad) const {
+    const auto& target=f(F::legacy_sat_target).selected;
+    for(const auto& item:map_positions_)
+        if(item.compatible&&catalog()[item.index].norad==norad&&
+           (target=="auto"||target==std::to_string(item.index)))return item.index;
+    return {};
+}
+
 void SatellitePanel::update_passes() {
-    if(tab_!=ui::Command::legacy_sat_passes)return;
+    if(tab_!=ui::Command::legacy_sat_passes&&!pass_focus_)return;
     // Calculate once per physical orbit. Keep enough extra time to serve
     // a rolling 24-hour window between refreshes, including an ongoing pass.
     // Reloading the site/elements or dropping a receiver fit clears this cache.
@@ -43,6 +57,21 @@ void SatellitePanel::update_passes() {
             const auto fit=predictions_.adjustments.find(id);
             const auto correction=fit==predictions_.adjustments.end()?Adjustment{}:fit->second;
             for(const auto& p:predict_passes(orbit,site_,now,day+forecast_refresh,correction,map_minimum_)) {
+                // The planner splits at fit expiry to keep one model per
+                // transmission. Two touching, visible pieces are one pass
+                // in the list. Keep the higher of the two independent peaks.
+                if(!next.windows.empty()&&next.windows.back().norad==id&&
+                   p.start_utc==correction.reference_utc+Adjustment::lifetime) {
+                    auto& prior=next.windows.back().pass;
+                    if(prior.end_utc==std::nextafter(p.start_utc,now)) {
+                        prior.end_utc=p.end_utc;
+                        if(p.peak_elevation_deg>prior.peak_elevation_deg) {
+                            prior.peak_utc=p.peak_utc;
+                            prior.peak_elevation_deg=p.peak_elevation_deg;
+                        }
+                        continue;
+                    }
+                }
                 const auto key="pass-"+std::to_string(id)+"-"+
                     (p.continuous?"continuous":std::to_string(std::llround(p.start_utc)));
                 next.windows.push_back({id,p,key});
@@ -52,32 +81,29 @@ void SatellitePanel::update_passes() {
         forecast_=std::move(next);
     }
 
-    const auto& target=f(F::legacy_sat_target).selected;
-    const bool automatic=target=="auto";
+    const bool automatic=f(F::legacy_sat_target).selected=="auto";
     const auto& modes=catalog();
-    const auto eligible=[&](const SatelliteMap::Location& item) {
-        return item.compatible&&(automatic||target==std::to_string(item.index));
-    };
     auto& list=f(F::legacy_sat_passes);
     auto& rows=list.records;
     rows.clear();
     const auto note=[&](std::string id,std::string message,ui::TextTone tone) {
         rows.push_back({std::move(id),{{std::move(message),4,0,-2,24,12,tone}},false});
     };
-    if(std::ranges::any_of(map_positions_,[&](const auto& item) {
-        return eligible(item)&&std::abs(now-orbits_.at(modes[item.index].norad).epoch_utc())>7*day;
-    }))note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
-    rows.push_back(columns("head","Satellite","Start · local","Peak","mm:ss","In h:m",ui::TextTone::normal,true));
+    bool available=false,stale=false;
+    for(const auto& [id,orbit]:orbits_)if(forecast_mode(id)) {
+        available=true;
+        if(std::abs(now-orbit.epoch_utc())>7*day)stale=true;
+    }
+    if(stale)note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
+    rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",ui::TextTone::normal,true));
     const auto headings=rows.size();
     for(const auto& w:forecast_->windows) {
         const auto& pass=w.pass;
         if(pass.end_utc<=now||pass.start_utc>now+day)continue;
-        const auto it=std::ranges::find_if(map_positions_,[&](const auto& item) {
-            return modes[item.index].norad==w.norad&&eligible(item);
-        });
-        if(it==map_positions_.end())continue;
+        const auto index=forecast_mode(w.norad);
+        if(!index)continue;
         const bool underway=pass.start_utc<=now;
-        auto name=std::string(modes[it->index].name);
+        auto name=std::string(modes[*index].name);
         auto tone=underway?ui::TextTone::positive:ui::TextTone::normal;
         if(w.norad==7530) {
             // Both modes share one pass. Darkness at culmination does not
@@ -90,17 +116,22 @@ void SatellitePanel::update_passes() {
                 name+=" dark";tone=ui::TextTone::caution;
             }
         }
+        if(list.selected==w.id)pass_focus_=index;
         rows.push_back(columns(w.id,name,pass.continuous?"Continuous":local_start(site_,pass.start_utc),
             std::to_string(std::lround(pass.peak_elevation_deg))+"°",
             pass.continuous?"24h+":interval(std::lround(pass.end_utc-pass.start_utc)),
-            underway?"Now":interval(std::ceil((pass.start_utc-now)/60.)),tone));
+            underway?"Now":interval(std::ceil(pass.start_utc-now)),tone));
     }
     if(rows.size()==headings) {
-        if(std::ranges::none_of(map_positions_,eligible))
+        if(!available)
             note("no-orbit","No compatible orbit · check local predictions",ui::TextTone::caution);
         else note("no-pass","No pass above "+std::to_string(int(map_minimum_))+"° in the next 24 h",ui::TextTone::muted);
     }
-    if(std::ranges::find(rows,list.selected,&ui::Record::id)==rows.end())list.selected.clear();
+    if(pass_focus_&&std::ranges::find(rows,list.selected,&ui::Record::id)==rows.end()) {
+        list.selected.clear();
+        pass_focus_.reset();
+        map_time_.follow();
+    }
 }
 
 bool SatellitePanel::preview_pass(std::string_view id) {
@@ -110,11 +141,16 @@ bool SatellitePanel::preview_pass(std::string_view id) {
     if(row==list.records.end()||!row->enabled)return false;
     const auto w=std::ranges::find(forecast_->windows,id,&Window::id);
     if(w==forecast_->windows.end())return false;
+    const auto index=forecast_mode(w->norad);
+    if(!index)return false;
     // Peak may already be behind us or just beyond the right edge. The
     // nearest visible instant is preferable to advancing receiver time.
     const double dt=w->pass.continuous?0.:std::clamp(w->pass.peak_utc-map_now_,0.,day);
-    seek_map(static_cast<int>(std::lround(dt)),false);
+    map_time_.seek(static_cast<int>(std::lround(dt)),false);
+    f(F::legacy_sat_history).scroll=map_time_.scroll();
+    pass_focus_=index;
     list.selected=w->id;
+    render_map();
     return true;
 }
 }

@@ -101,7 +101,9 @@ private:
     SatelliteMap map_;
     SatelliteTimeline map_time_;
     std::vector<SatelliteMap::Location> map_positions_;
-    std::optional<std::size_t> map_selected_;
+    // The radio follows the live target even when the map is highlighting
+    // a different spacecraft from the forecast.
+    std::optional<std::size_t> map_selected_,pass_focus_;
     double map_now_=0,map_minimum_=5;
     void render_map();
     ui::Command tab_=ui::Command::legacy_sat_satellites;
@@ -116,6 +118,7 @@ private:
         std::vector<Window> windows;
     };
     std::optional<Forecast> forecast_;
+    std::optional<std::size_t> forecast_mode(int norad) const;
     void update_passes();
     bool preview_pass(std::string_view);
     GeoConverters geo_;

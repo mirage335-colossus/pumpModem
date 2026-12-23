@@ -749,6 +749,36 @@ void test_pass_list() {
     }
     check(!panel.select(F::legacy_sat_passes,"head")&&!panel.select(F::legacy_sat_passes,"pass-invalid"),
           "Header or invalid pass selected");
+    // Select a different future spacecraft from the live Auto target.
+    // Repainting the same instant with the slider must remove the emphasis
+    // without changing the live choice or the radio status.
+    const auto live=field(F::legacy_sat_status).text;
+    const auto next=std::ranges::find_if(list.records,[&](const auto& r) {
+        return r.enabled&&r.cells.back().text!="Now"&&
+               (r.id.starts_with("pass-44909-")||r.id.starts_with("pass-43803-"))&&
+               !live.starts_with(r.cells.front().text);
+    });
+    check(next!=list.records.end(),"Missing second satellite for preview");
+    const auto id=next->id,name=next->cells.front().text;
+    const auto snapshot=[&] {
+        constexpr unsigned w=802,h=441;
+        BitmapImage image(w,h,PixelFormat::rgb24);
+        panel.map_bitmap(true).paint({w,h,{0,0,w,h},1,false,true},
+            [&](unsigned x,unsigned y,PixelBlock b){image.blit(x,y,b);});
+        return image;
+    };
+    for(const auto projection:{"flat","globe"}) {
+        panel.select(F::legacy_sat_projection,projection);
+        check(panel.select(F::legacy_sat_passes,id)&&bar.position>0&&
+              panel.map_caption().starts_with("Preview "+name)&&list.selected==id,
+              "Pass preview did not identify the selected satellite");
+        const auto highlighted=snapshot();
+        panel.seek_map(bar.position,false);
+        check(list.selected.empty()&&!std::ranges::equal(highlighted.pixels(),snapshot().pixels())&&
+              field(F::legacy_sat_target).selected=="auto"&&field(F::legacy_sat_status).text==live,
+              "Preview emphasis missed the selected spacecraft or changed live tracking");
+        panel.seek_map(0,false);
+    }
     const auto pin=[&](int id){panel.select(F::legacy_sat_target,std::to_string(index_of(id)));};
     pin(44909);panel.poll(start+1,cw,false);
     auto site=Site{30.503322,-97.801092};
@@ -759,9 +789,10 @@ void test_pass_list() {
     const auto& pass=expected.back();
     const auto row=list.records.back();
     check(row.cells[0].text==mode(44909).name&&
-          row.cells[1].text.starts_with(station_time(site,pass.start_utc).substr(5,11))&&
-          row.cells[2].text==std::to_string(std::lround(pass.peak_elevation_deg))+"°",
-          "Local start or peak differs from propagation");
+          row.cells[1].text.starts_with(station_time(site,pass.start_utc).substr(5,14))&&
+          row.cells[2].text==std::to_string(std::lround(pass.peak_elevation_deg))+"°"&&
+          row.cells[3].text.ends_with("s")&&row.cells[4].text.ends_with("m"),
+          "Local start, peak, duration or countdown differs from propagation");
     const auto status=field(F::legacy_sat_status).text;
     check(panel.select(F::legacy_sat_passes,row.id)&&
           std::abs(bar.position-std::min(86400.,pass.peak_utc-start-1))<1&&
@@ -788,6 +819,54 @@ void test_pass_list() {
           "Site change failed to replace GEO forecast with continuous visibility");
     panel.poll(start+15*86400,cw,false);
     check(has("old-elements"),"Old predictions need a warning");
+    panel.show(false);
+}
+void test_pass_list_expiring_adjustment() {
+    // The corrected rise is about 617 s before this overhead crossing.
+    constexpr double expiry=1800000600., now=expiry-1200.;
+    Predictions saved;
+    saved.elements=builtin_elements();
+    const auto& e=saved.elements.at(44909);
+    const Orbit orbit(e.line1,e.line2);
+    const auto overhead=orbit.at(expiry,{});
+    check(overhead.has_value(),"Missing expiry fixture position");
+    const Site site{overhead->latitude_deg,overhead->longitude_deg,0};
+    const Adjustment adjustment{100.,0.,expiry-Adjustment::lifetime};
+    saved.site=site;
+    saved.adjustments.emplace(44909,adjustment);
+    save_predictions(prediction_directory(),saved,now);
+    const auto loaded=load_latest(prediction_directory());
+    check(loaded.adjustments.contains(44909)&&loaded.adjustments.at(44909)==adjustment,
+          "Expiry fixture did not load its correction");
+
+    const auto split=predict_passes(orbit,site,now,7200.,adjustment,5.);
+    const auto plain=predict_passes(orbit,site,now,7200.,{},5.);
+    check(split.size()>=2&&!plain.empty()&&split[0].start_utc>now&&
+          std::abs(split[0].end_utc-expiry)<0.1&&
+          std::abs(split[1].start_utc-expiry)<0.1&&
+          !split[0].continuous&&!split[1].continuous&&
+          std::abs(split[0].start_utc-plain[0].start_utc)>1.,
+          "Shared prediction must split at expiry and use the saved phase correction");
+    const auto corrected=adjusted_position(orbit,expiry,site,adjustment);
+    const auto uncorrected=adjusted_position(orbit,expiry,site,{});
+    check(corrected&&uncorrected&&corrected->elevation_deg>5&&uncorrected->elevation_deg>5,
+          "Both geometries must remain visible at expiry");
+
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto)->matrix_ui::Ic7100Usb {throw std::runtime_error("Forecast opened a radio");};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);panel.toggle_tracking();
+    panel.select(F::legacy_sat_target,std::to_string(index_of(44909)));
+    panel.poll(now,legacy::Config{legacy::Mode::morse,700},false);
+    panel.show_tab(ui::Command::legacy_sat_passes);
+    const auto& rows=fields[static_cast<std::size_t>(F::legacy_sat_passes)].records;
+    const auto id=[](double t){return "pass-44909-"+std::to_string(std::llround(t));};
+    const auto first=std::ranges::find(rows,id(split[0].start_utc),&ui::Record::id);
+    check(first!=rows.end()&&first->enabled&&first->cells[2].text=="90°"&&first->cells[3].text=="18m38s",
+          "Display did not keep the corrected rise, combined duration and higher peak");
+    check(std::ranges::find(rows,id(split[1].start_utc),&ui::Record::id)==rows.end(),
+          "One visible window was displayed as two at correction expiry");
     panel.show(false);
 }
 void test_sky() {
@@ -1321,6 +1400,7 @@ int main(int argc,char** argv) {
         test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
+        test_pass_list_expiring_adjustment();
         std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";
     }catch(const std::exception& ex) {std::cerr<<ex.what()<<'\n';return 1;}

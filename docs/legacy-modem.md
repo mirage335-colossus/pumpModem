@@ -15,6 +15,11 @@ starts receive tracking on native Linux. **Stop tracking** releases the
 radio and stays in effect until you choose **Start tracking**. The
 **Satellite Modem** shortcut in the main dropdown opens Matrix instead.
 
+The three buttons above the list switch between **Satellites** for live
+selection, **Passes** for the next 24 hours and **Setup** for station
+settings and operating notes. You can browse predictions with tracking
+stopped.
+
 1. Connect the IC-7100 directly by USB. Use CI-V address `88h` at 19200
    baud with firmware supporting commands 25 and 26. Close other radio
    controllers. Under **Setup**, leave **IC-7100 USB port** blank or give the
@@ -46,7 +51,6 @@ radio and stays in effect until you choose **Start tracking**. The
    The radio and pass list stay live. You can rotate the preview without
    selecting a new target. Return to the left edge for live map controls.
    Press **Escape** or **Back to Satellite** to return without retuning.
-   **Setup** replaces the list with station controls and operating notes.
    Check the schedule and listen before calling. Auto can follow FO-29
    and both AO-7 modes for CW or SSB. AO-7 needs sunlight. When both
    modes fit, Auto tries the other after 120 seconds on the current one.
@@ -63,6 +67,22 @@ radio and stays in effect until you choose **Start tracking**. The
    with. Parking is a separate operation. If USB disappeared, settings
    were skipped or the state is unknown, check PTT, both VFOs, split,
    modes, power and audio at the station before using the radio again.
+
+**Finding a pass.** Choose **Passes** to see current and upcoming windows
+in order of rise. **Auto** includes compatible satellites for the selected
+operation. Pin a satellite to see only its passes. **Min. elevation** in
+**Setup** sets the cutoff for both the forecast and live tracking.
+Each row shows the start in station time, peak elevation, total time above
+the cutoff and wait until rise. **Now** marks a pass already in progress.
+Auto shows both AO-7 modes as a single pass. **Dark** means AO-7 is in
+eclipse at the peak. Visibility alone cannot confirm an active relay.
+
+Click a pass to highlight the satellite on the map or globe at its peak.
+If the peak falls outside the preview window, the map shows the nearest
+available time. The live radio target stays unchanged and no transmission
+is scheduled. Drag the scrollbar to the left edge to return to live time.
+If the list warns about old orbital elements, update the local predictions
+and click **Apply**.
 
 **Voice.** Use **Voice · FM / SSB**, **FM voice** or **SSB voice** with the radio's
 speaker, microphone and physical PTT. FM sets the 67 Hz uplink access tone

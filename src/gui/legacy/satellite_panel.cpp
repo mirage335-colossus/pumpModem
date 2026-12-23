@@ -390,6 +390,8 @@ bool SatellitePanel::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::
 
 void SatellitePanel::reload() {
     forecast_.reset();
+    if(pass_focus_)map_time_.follow();
+    pass_focus_.reset();
     f(F::legacy_sat_passes).records.clear();
     f(F::legacy_sat_passes).selected.clear();
     const auto old=std::move(predictions_.elements);
@@ -468,16 +470,18 @@ void SatellitePanel::show(bool value) {
 void SatellitePanel::render_map() {
     const auto preview=map_time_.selection();
     map_.update(preview.value_or(map_now_),site_,map_minimum_,map_positions_,orbits_,
-                predictions_.adjustments,map_selected_,preview.has_value());
+                predictions_.adjustments,pass_focus_?pass_focus_:map_selected_,preview.has_value());
 }
 void SatellitePanel::seek_map(int position,bool dragging) {
     if(!visible_||!map_now_)return;
     f(F::legacy_sat_passes).selected.clear();
+    const bool focused=pass_focus_.has_value();
+    pass_focus_.reset();
     const auto previous=map_time_.selection();
     map_time_.seek(position,dragging);
     auto& field=f(F::legacy_sat_history);
     field.scroll=map_time_.scroll();
-    if(previous!=map_time_.selection()) {
+    if(focused||previous!=map_time_.selection()) {
         map_.invalidate();
         render_map();
     }
@@ -487,6 +491,12 @@ std::string SatellitePanel::map_caption() const {
     const double instant=selection.value_or(map_now_);
     if(!instant)return "Waiting for local predictions";
     const auto stamp=station_time(site_,instant);
+    if(pass_focus_) {
+        const auto& mode=catalog()[*pass_focus_];
+        const auto name=mode.norad==7530&&f(F::legacy_sat_target).selected=="auto"?
+            std::string("AO-7"):std::string(mode.name);
+        return (selection?"Preview ":"Live ")+name+" · "+stamp;
+    }
     return selection?"Preview "+stamp+" · left edge for live":"Live "+stamp+" · "+map_.caption();
 }
 void SatellitePanel::toggle_tracking() {
@@ -926,10 +936,15 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     const auto selected=pinned?pinned:best;
     if(!map_.fresh(map_.revision())||map_selected_!=selected||utc<map_now_||utc-map_now_>=1.) {
         map_now_=utc;map_minimum_=minimum;map_positions_=std::move(positions);map_selected_=selected;
+        const bool previewing=map_time_.selection().has_value();
         map_time_.update(utc,utc);
+        if(previewing&&!map_time_.selection()) {
+            pass_focus_.reset();
+            f(F::legacy_sat_passes).selected.clear();
+        }
+        update_passes();
         f(F::legacy_sat_history).scroll=map_time_.scroll();
         render_map();
-        update_passes();
     }
 
     auto& status=f(F::legacy_sat_status).text;

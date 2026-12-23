@@ -91,14 +91,14 @@ void add_satellite_screen(std::vector<Control>& controls) {
         add(c,cell);
     };
     tab(C::legacy_sat_satellites,{644,53,184,22},"Satellites","Show satellite selection.");
-    tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Show predicted passes over the next 24 hours.");
+    tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Show the next 24 hours for this operation and satellite selection.");
     tab(C::legacy_sat_setup,{992,53,188,22},"Setup","Show station settings and operating notes.");
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
         "Choose a satellite to follow. Elevation and the planned RX dial in MHz are predictions. Visibility does not confirm that a relay is active.");
     list.list_row_height=24;list.scrollable=list.hide_label=true;
     add(list,{644,78,536,237});
     auto passes=placed(Kind::list,F::legacy_sat_passes,"Predicted passes",Slot::none,page,
-        "Passes in the next 24 hours above the minimum elevation, in station time. Select a pass to preview its peak on the map without retuning.");
+        "Station time, peak elevation, time above the minimum elevation and countdown to rise. Select a pass to highlight it on the map at its peak. The radio stays live.");
     passes.list_row_height=24;passes.scrollable=passes.hide_label=true;
     passes.purpose=ControlPurpose::presentation;
     add(passes,{644,78,536,237});
