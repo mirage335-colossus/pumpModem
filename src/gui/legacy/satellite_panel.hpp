@@ -1,5 +1,6 @@
 #pragma once
 #include "satellite_map.hpp"
+#include "satellite_beacon_recovery.hpp"
 #include "../satellite_timeline.hpp"
 #include "../ui_contract.hpp"
 #include "../matrix/ic7100_hardware.hpp"
@@ -97,6 +98,10 @@ private:
     std::string port_,serial_,error_;
     std::optional<satellite::RadioRelease> release_result_;
     satellite::Predictions predictions_;
+    BeaconRecovery recovery_;
+    // Last disk evidence, distinct from any unsaved local measurements.
+    decltype(predictions_.observations) saved_observations_;
+    decltype(predictions_.adjustments) saved_adjustments_;
     satellite::Site site_{30.503322,-97.801092};
     std::map<int,satellite::Orbit> orbits_;
     SatelliteMap map_;
@@ -113,14 +118,17 @@ private:
         int norad;
         satellite::Pass pass;
         std::string id;
+        satellite::PassUncertainty uncertainty;
     };
     struct Forecast {
-        double from=0,minimum=0;
+        double from=0,minimum=0,refresh=0;
         std::vector<Window> windows;
+        std::map<int,satellite::Recovery::Spread> spreads;
     };
     std::optional<Forecast> forecast_;
     std::optional<std::size_t> forecast_mode(int norad) const;
     void update_passes();
+    void annotate_satellites();
     bool preview_pass(std::string_view);
     GeoConverters geo_;
     bool geo_selected() const;
@@ -137,7 +145,7 @@ private:
         std::uint64_t receiver=0;
     };
     std::map<std::size_t,Reference> references_;
-    void update_references(double utc,bool observe);
+    void update_references(double utc,bool observe,bool sending);
     satellite::FrequencyTrim calibration(std::size_t index,double utc,double q) const;
     void show_trim(std::size_t);
     void show_offset();

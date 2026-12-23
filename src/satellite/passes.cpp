@@ -1,4 +1,5 @@
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/region.hpp"
 
 #include <algorithm>
@@ -144,6 +145,78 @@ std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
 std::vector<Pass> predict_passes(const Orbit& orbit,Site site,double from,double horizon,
                                  Adjustment adjustment,double minimum) {
     return forecast(orbit,site,{},from,horizon,adjustment,minimum,0);
+}
+
+PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::optional<Pass> pass,
+        double minimum,unsigned radius,Adjustment fit,std::optional<Recovery::Spread> spread) {
+    PassUncertainty result;
+    if(!valid_site(site)||!std::isfinite(now)||!std::isfinite(minimum))return result;
+    if(!fit.current(now))fit={};
+    const auto model=[&](double t) {
+        // The planner extends an ongoing corrected pass back to its rise.
+        return t<fit.reference_utc+Adjustment::lifetime?fit:Adjustment{};
+    };
+    const auto phase=[&](double t,const Position& p,Adjustment a) {
+        if(a==Adjustment{}||!spread)return phase_seconds(orbit,p.altitude_km,t-orbit.epoch_utc());
+        const double dt=std::abs(t-a.reference_utc);
+        // Allow both extrapolation of the measured rate error and fresh
+        // along-track growth since validation. Keep the one-km floor.
+        const double base=phase_seconds(orbit,p.altitude_km,0);
+        return std::max(base,spread->seconds)+dt*(spread->rate+base/86400.);
+    };
+    const double t=pass&&!pass->continuous?pass->peak_utc:now;
+    const auto peak=model(t);
+    if(peak!=Adjustment{})result.source=spread?PassUncertainty::measured:PassUncertainty::corrected;
+    const auto p=adjusted_position(orbit,t,site,peak);
+    if(!p)return result;
+    const double seconds=phase(t,*p,peak);
+    if(!(seconds>0&&seconds<orbit.period_seconds()/4))return result;
+    double rate=0;
+    for(double sign:{-1.,1.}) {
+        auto alternate=peak;
+        alternate.shift_seconds+=sign*seconds;
+        auto q=adjusted_position(orbit,t,site,alternate);
+        if(!q)return result;
+        // Use the same conservative speed allowance for LEO with and
+        // without a fitted phase rate. Keep the actual low speed for GEO.
+        if(orbit.period_seconds()<7200.*2)q->fixed_speed_km_s=-1;
+        rate=std::max(rate,std::abs(q->range_rate_km_s-p->range_rate_km_s)+
+                              region_bounds(*q,radius).rate_error_km_s);
+    }
+    // A rate error changes the line-of-sight speed even at the anchor.
+    if(peak!=Adjustment{}&&spread)rate+=spread->rate/phase_seconds(orbit,p->altitude_km,0);
+    if(std::isfinite(rate))result.rate_km_s=rate;
+    if(!pass||pass->continuous)return result;
+    const double rise=pass->start_utc;
+    const auto start=model(rise);
+    if(start!=peak)result.source=PassUncertainty::mixed;
+    const auto reference=adjusted_position(orbit,rise,site,start);
+    // A clipped segment starting at fit expiry need not be a crossing.
+    if(!reference||std::abs(reference->elevation_deg-minimum)>.02)return result;
+    const double dt=phase(rise,*reference,start);
+    const double span=std::min(900.,orbit.period_seconds()*.2);
+    const double lo=rise-span,hi=std::min(rise+span,t);
+    if(!(dt>0&&dt<span&&hi>rise))return result;
+    double largest=0;
+    for(double sign:{-1.,1.})for(double side:{-1.,1.}) {
+        auto trial=start;
+        trial.shift_seconds+=sign*dt;
+        bool valid=true;
+        const auto elevation=[&](double utc) {
+            const auto q=adjusted_position(orbit,utc,site,trial);
+            if(!q){valid=false;return -90.;}
+            return q->elevation_deg+side*region_bounds(*q,radius).elevation_error_deg;
+        };
+        // A grazing pass may disappear under one perturbation. Do not
+        // silently substitute the next orbit or display a precise start.
+        if(!(elevation(lo)<minimum&&elevation(hi)>=minimum))return result;
+        const double shifted=crossing(elevation,lo,hi,minimum,true);
+        if(!valid||model(shifted)!=start)return result;
+        largest=std::max(largest,std::abs(shifted-rise));
+        if(!radius)break;
+    }
+    result.start_seconds=largest;
+    return result;
 }
 std::vector<Pass> predict_common_passes(const Orbit& orbit,Site tx,Site rx,double from,
                                         double horizon,Adjustment adjustment,double minimum,

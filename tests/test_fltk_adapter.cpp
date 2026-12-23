@@ -242,7 +242,8 @@ void legacy_satellite_wheel_for(ui::Field list_field) {
     };
     sibling->end();content->end();page->end();window.end();
     ui::FieldState state;
-    for(int i=0;i<11;++i)state.records.push_back({std::to_string(i),{{"Relay",5,0,101,24,12}},true,true});
+    for(int i=0;i<5;++i)state.records.push_back({std::to_string(i),
+        {{"Relay",5,0,101,24,12},{"Start ±20s · Doppler ±4Hz",5,19,300,20,12}},true,true});
     window.show();window.wait_for_expose();Fl::check();
     records->apply(state);Fl::check();
     const int old_x=Fl::e_x,old_y=Fl::e_y,old_dx=Fl::e_dx,old_dy=Fl::e_dy;

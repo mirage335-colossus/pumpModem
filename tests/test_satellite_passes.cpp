@@ -91,12 +91,75 @@ void geo() {
     check(predict_passes(o,{0,0,0},std::numeric_limits<double>::quiet_NaN()).empty(),
           "invalid time");
 }
+
+void uncertainty() {
+    const auto o=orbit(44909);
+    // Start well beyond the element epoch to exercise the age scenario.
+    const double now=o.epoch_utc()+45*86400.;
+    const auto overhead=o.at(now+600,{});
+    check(overhead.has_value(),"missing aged orbit position");
+    const Site site{overhead->latitude_deg,overhead->longitude_deg,0};
+    const auto raw=predict_passes(o,site,now,7200);
+    check(!raw.empty()&&!raw.front().continuous,"missing aged LEO pass");
+    const auto parent=pass_uncertainty(o,site,now,raw.front(),5,0);
+    check(parent.source==PassUncertainty::elements&&parent.start_seconds&&
+          parent.rate_km_s&&*parent.start_seconds>1&&*parent.rate_km_s>0,
+          "missing TLE sensitivity");
+    const auto area=pass_uncertainty(o,site,now,raw.front(),5,5);
+    check(area.start_seconds&&area.rate_km_s&&
+          *area.start_seconds>*parent.start_seconds&&*area.rate_km_s>*parent.rate_km_s,
+          "station radius did not expand uncertainty");
+
+    const Adjustment fit{30.,0.,now};
+    const auto passes=predict_passes(o,site,now,7200,fit);
+    check(!passes.empty(),"missing corrected pass");
+    const auto unmeasured=pass_uncertainty(o,site,now,passes.front(),5,0,fit);
+    const auto learned=pass_uncertainty(o,site,now,passes.front(),5,0,fit,
+                                       Recovery::Spread{0.3,1e-7});
+    check(unmeasured.source==PassUncertainty::corrected&&learned.source==PassUncertainty::measured&&
+          learned.start_seconds&&learned.rate_km_s&&unmeasured.start_seconds&&
+          *learned.start_seconds<*unmeasured.start_seconds&&
+          *learned.rate_km_s<*unmeasured.rate_km_s,
+          "validated observations did not narrow the old-element scenario");
+    // Independently propagate both perturbed orbits and locate their rises.
+    // A 0.3 s phase spread exceeds the one-kilometre floor for RS-44.
+    for(double sign:{-1.,1.}) {
+        auto perturbed=fit;
+        perturbed.shift_seconds+=sign*0.3;
+        const auto moved=predict_passes(o,site,now,7200,perturbed);
+        check(!moved.empty()&&std::abs(moved.front().start_utc-passes.front().start_utc)
+              <=*learned.start_seconds+0.1,"phase perturbation exceeded timing estimate");
+    }
+    // A correction that has expired cannot narrow the raw-element scenario.
+    const Adjustment expired{30.,0.,now-Adjustment::lifetime};
+    const auto stale=pass_uncertainty(o,site,now,raw.front(),5,0,expired,Recovery::Spread{0.3,1e-7});
+    check(stale.source==PassUncertainty::elements&&stale.start_seconds&&
+          *stale.start_seconds==*parent.start_seconds,"expired correction affected uncertainty");
+
+    // With a threshold just below the peak, the location envelope can remove
+    // the crossing altogether. Avoid displaying a precise rise in that case.
+    const double grazing=raw.front().peak_elevation_deg-0.001;
+    const auto thin=predict_passes(o,site,now,7200,{},grazing);
+    check(!thin.empty(),"missing grazing fixture");
+    const auto uncertain=pass_uncertainty(o,site,now,thin.front(),grazing,100);
+    check(!uncertain.start_seconds,"disappearing grazing pass reported a reliable rise");
+
+    const auto g=orbit(43700);
+    const auto continuous=predict_passes(g,{0,26,0},now,86400);
+    check(continuous.size()==1&&continuous.front().continuous,"missing continuous fixture");
+    const auto geo_error=pass_uncertainty(g,{0,26,0},now,continuous.front(),5,0);
+    check(!geo_error.start_seconds&&geo_error.rate_km_s,
+          "continuous GEO should have Doppler sensitivity without a rise");
+    const auto invalid=pass_uncertainty(o,{91,0,0},now,raw.front(),5,0);
+    check(!invalid.start_seconds&&!invalid.rate_km_s,"invalid site produced uncertainty");
+}
 }
 int main() {
     try {
         leo();
         reception_region();
         geo();
+        uncertainty();
         std::cout<<"Satellite pass checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

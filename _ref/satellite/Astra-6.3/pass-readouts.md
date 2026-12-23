@@ -22,6 +22,79 @@ The distance growth is a stated reference scenario chosen to expose geometry and
 
 [Riesing's ISS-deployed CubeSat study](https://digitalcommons.usu.edu/smallsat/2015/all2015/58/) reports considerably larger errors in a particular deployment. [Kovář and colleagues](https://doi.org/10.3390/s22082902) found dependence on orbital geometry as well as age in another object. [Constant and colleagues](https://doi.org/10.3389/fspas.2026.1819037) examine severe storm effects on drag and prediction. The [evidence review](orbit-forecasts.md) gives scope and limitations. A better estimator could stratify predictions by satellite, pass geometry and element age and evaluate signed frequency residuals on later independent passes. Only held-out coverage against a suitable time and frequency reference could support percentile labels. No such population calibration is assumed here.
 
+## Legacy pass start and receive Doppler
+
+23 December 2026. The [Legacy lists](../../../src/gui/legacy/satellite_passes.cpp)
+estimate the remaining timing and RX frequency uncertainty **around the
+trajectory in use**. A large difference between the raw and corrected
+orbits can coexist with a small remaining error. The Matrix comparison
+above answers a different question.
+
+The [pass calculation](../../../src/satellite/passes.cpp) uses the same
+1 km plus 1 km/day scenario for uncalibrated elements. For timing it
+perturbs orbital phase in both directions, retaining Earth rotation at
+the observation time. It solves for the rising crossing of the selected
+elevation under both signs of the [station disk's elevation allowance](../../../src/satellite/region.cpp)
+and takes the largest absolute change. A missing bracket, including a
+pass that may disappear at the cutoff, gets a dash. A continuous pass
+has no rise. A correction can expire during a pass. Each event uses the
+trajectory applicable to that part of the forecast.
+
+At culmination, compare the two displaced range rates with the nominal
+rate at **the same UTC**. Add the local disk's range-rate allowance for
+each alternative, then take the larger result. For LEO the calculation
+uses the conservative speed fallback for both raw and time-warped
+trajectories so that enabling a fitted rate does not by itself change
+the station allowance. For GEO it preserves the low Earth-fixed speed.
+Convert to hertz at the receive RF. Auto's combined AO-7 row takes the
+larger compatible value. In the absence of a distinct pass peak use
+current geometry. Display values round outward to 0.1 s and 1 Hz.
+
+### When beacon evidence can narrow the estimates
+
+The [native recovery calculation](../../../src/satellite/recovery.cpp)
+uses the [independent-pass validation procedure](spacing-grids-and-corrections.md).
+For a current correction with sufficient direct measurements, linearize
+the predicted received frequency in two coordinates, phase at validation
+and phase accumulated over the observation span. Both have units of
+seconds. The columns of the derivative matrix use symmetric half-second
+steps in these coordinates. Subtract each column's mean to project out
+a constant frequency offset, following the [passive estimation argument](passive-orbit-estimation.md).
+An unknown receiver or spacecraft offset must not masquerade as timing
+information.
+
+With centered derivative matrix J and N measurements, use G = JᵀJ/N.
+Take E as the largest of the training RMS, the individual later-pass
+RMS values using the frozen intercept, and half a 7.8125 Hz bin. Each
+axis allowance is E times the square root of the corresponding diagonal
+of G⁻¹. Divide the second allowance by the time span to obtain rate
+uncertainty. This tests sensitivity to an RMS perturbation of the
+observed curves. It gives no independent-sample bonus for dense FFT
+peaks on one pass. Reject ill-conditioned geometry and failed later
+checks. An unchanged incumbent may be rechecked on newer complete arcs
+as older ones leave the six-pass history. Its validation time stays fixed.
+
+At the event, allow the larger of one kilometre converted to phase and
+the measured phase allowance, plus elapsed time times the rate allowance
+and the 1 km/day growth scenario. Also allow the direct contribution of
+rate error to Doppler at the approximate orbital speed. Missing support
+falls back to the element-age allowance around the available correction.
+Neither the residual ellipse nor the chosen floors have calibrated
+coverage probabilities. Unmodeled drag, cross-track errors, maneuvers,
+timing, changing oscillators and uplink errors can all exceed these
+numbers. A local phase fit leaves the TLE itself unchanged.
+
+The [Legacy regression](../../../tests/test_satellite_legacy.cpp) starts
+40 days after the bundled RS-44 epoch, with a five-mile Cedar Park radius.
+It supplies moving synthetic RF over five passes with a −2,600 Hz
+intercept, a two-second phase shift and a rate of 10⁻⁶ s/s. The next
+window changed from ±10.4 s and ±147 Hz to ±5.5 s and ±63 Hz with this
+element set. Actual errors against the held-back synthetic trajectory
+also decreased. This isolates the observation-to-forecast path. No
+receiver noise, missed captures or live RF were involved in this case.
+The [geometry checks](../../../tests/test_satellite_passes.cpp) separately
+exercise disappearing passes, station radius, expiry and continuous GEO.
+
 ## Initial uplink control and its limits
 
 For a linearly operating transmitter, incident power flux at a given range scales approximately as conducted power times net directional gain divided by range squared. The [automatic policy](../../../include/datapump/satellite/uplink.hpp) uses this dependence in the direction that reduces power on closer passes. The illustrative LEO reference is 4 W EIRP at 1,000 km. The EIRP target also has a 10 W ceiling on distant paths. With range in kilometres and net gain in dBi,

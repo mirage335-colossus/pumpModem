@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/storage.hpp"
+#include <algorithm>
 
 namespace datapump::satellite {
 
@@ -38,5 +39,39 @@ inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode&
     }
     track.recheck_saved_arc();
     return track;
+}
+
+// Submit a screened moving primary carrier. The caller owns the motion
+// screening and supplies the same orbit, site and receiver context as the
+// snapshot. A returned job owns its inputs and can run away from the UI.
+inline Recovery::Fit submit_beacon_measurement(Recovery& recovery,Predictions& predictions,
+        const Orbit& orbit,Site site,const Mode& mode,const BeaconTrack& track,
+        double utc,double rf,std::uint64_t receiver,bool scan,bool allow_fit) {
+    const auto start=track.onset();
+    if(start)recovery.seed(orbit,site,mode.beacon_hz,start->first,start->second);
+    Recovery::Fit fit;
+    if(allow_fit) {
+        const auto old=predictions.adjustments.find(mode.norad);
+        const std::optional<Adjustment> prior=old==predictions.adjustments.end()?std::nullopt:
+            std::optional{old->second};
+        fit=recovery.prepare(orbit,site,mode.beacon_hz,utc,rf,prior,predictions.radius_miles);
+    } else recovery.seed(orbit,site,mode.beacon_hz,utc,rf);
+    auto& records=predictions.observations[mode.norad];
+    const bool disputed=track.disputed(utc);
+    const auto tag=!scan&&!disputed&&predictions.radius_miles<=5?receiver:0;
+    // Decimation may replace older samples. Search hits never acquire a
+    // receiver tag later, even when retained in the same arc.
+    std::map<double,std::uint64_t> tags;
+    if(!disputed)for(const auto& sample:records)
+        if(sample.beacon_hz==mode.beacon_hz)tags.emplace(sample.utc,sample.receiver_tag);
+    std::erase_if(records,[&](const auto& sample){return sample.beacon_hz==mode.beacon_hz;});
+    for(const auto& [t,f]:recovery.samples())
+        records.push_back({mode.beacon_hz,t,f,(t==utc||(start&&t==start->first))?tag:tags[t]});
+    std::ranges::sort(records,{},&BeaconSample::utc);
+    const auto duplicates=std::ranges::unique(records,{},&BeaconSample::utc);
+    records.erase(duplicates.begin(),duplicates.end());
+    if(records.size()>96)records.erase(records.begin(),records.end()-96);
+    if(records.empty())predictions.observations.erase(mode.norad);
+    return fit;
 }
 }

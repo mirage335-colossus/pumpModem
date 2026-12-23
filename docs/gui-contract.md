@@ -35,6 +35,10 @@ previews 24 hours of orbital geometry and day/night shading without
 advancing the receiver, scheduling a message or tuning the radio.
 Legacy follows live time at the left edge. Matrix also retains simulation
 history and provides **Follow receiver** to return from either direction.
+Legacy's **Satellites** and **Passes** rows share a second line for
+[pass-start and receive Doppler uncertainty](legacy-modem.md#live-satellite-operation).
+The first list uses the ongoing or next local pass. The second uses each
+listed window. Both stay on the live forecast clock during a map preview.
 The mouse wheel over the satellite list scrolls its rows. If all rows
 fit, the enclosing page can scroll. Neither action should seek the
 waterfall history or scroll another editor.

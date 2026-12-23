@@ -58,6 +58,25 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Legacy pass uncertainty, 23 December 2026 Central
+
+The [Legacy forecast check](../tests/test_satellite_legacy.cpp) used five
+synthetic RS-44 beacon passes at Cedar Park and evaluated a separate later
+pass. Both lists showed the same reduction in estimated start and RX
+Doppler error. Both errors against the known synthetic trajectory also
+decreased. The [measurement and assumptions](../_ref/satellite/Astra-6.3/pass-readouts.md#legacy-pass-start-and-receive-doppler)
+describe that one geometry. This check begins at screened RF observations.
+It cannot establish how often a live receiver will find suitable arcs.
+
+The [pass checks](../tests/test_satellite_passes.cpp) cover site radius,
+grazing and continuous visibility, independently propagated crossings and
+expiry. The [recovery checks](../tests/test_satellite_recovery.cpp) cover
+constant offsets and conflicting validation data. The development GUI
+built, all 17 focused checks and 28 contract checks passed, and the FLTK
+`--legacy-presentation` check passed on a virtual display. Both lists were
+inspected at the default and minimum window sizes with tracking stopped.
+No on-air transmission or receiver calibration was involved.
+
 ## Satellite daylight and time preview, 22 December 2026 Central
 
 The [map checks](../tests/test_satellite_map.cpp) cover day and night

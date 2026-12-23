@@ -62,7 +62,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
             if(controls[i].page==Page::console&&controls[i].slot==slot)add(controls[i],cell);
     };
     setting(Kind::choice,F::legacy_sat_operation,{0,22,245,28},"Operation",
-        "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface.");
+        "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface. Leave Beacon on Auto offset to refine predictions from repeated direct beacon passes.");
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
@@ -94,12 +94,12 @@ void add_satellite_screen(std::vector<Control>& controls) {
     tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Show the next 24 hours for this operation and satellite selection.");
     tab(C::legacy_sat_setup,{992,53,188,22},"Setup","Show station settings and operating notes.");
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
-        "Choose a satellite to follow. Elevation and the planned RX dial in MHz are predictions. Visibility does not confirm that a relay is active.");
-    list.list_row_height=24;list.scrollable=list.hide_label=true;
+        "Choose a satellite to follow. Elevation and RX dial (MHz) are live predictions. Start and RX Doppler are estimated uncertainties at rise and peak for the current or next pass in 24 h. Without a pass, Doppler is for now. Beacon observations can refine the orbit.");
+    list.list_row_height=40;list.scrollable=list.hide_label=true;
     add(list,{644,78,536,237});
     auto passes=placed(Kind::list,F::legacy_sat_passes,"Predicted passes",Slot::none,page,
-        "Station time, peak elevation, time above the minimum elevation and countdown to rise. Select a pass to highlight it on the map at its peak. The radio stays live.");
-    passes.list_row_height=24;passes.scrollable=passes.hide_label=true;
+        "Station time, peak, duration and wait. Estimated start and peak RX Doppler uncertainties include orbit and site radius. A dash means no reliable crossing. Select a pass to preview its peak. The radio stays live.");
+    passes.list_row_height=40;passes.scrollable=passes.hide_label=true;
     passes.purpose=ControlPurpose::presentation;
     add(passes,{644,78,536,237});
     // Station setup replaces the list, leaving the map and live controls

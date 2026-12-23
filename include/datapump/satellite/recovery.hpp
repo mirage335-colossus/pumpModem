@@ -61,6 +61,13 @@ public:
     std::vector<std::pair<double, double>> samples() const;
     // Pass groups with enough time coverage and samples for validation.
     std::size_t ready_passes() const;
+    // Local phase and rate sensitivity of a validated correction, after
+    // removing a constant RF intercept. Requires retained direct-beacon
+    // measurements through the validation pass. No covariance is inferred.
+    struct Spread {
+        double seconds, rate;
+    };
+    std::optional<Spread> spread(const Orbit&,Adjustment,unsigned radius_miles) const;
     // Unknown station displacement can masquerade as a rate change.
     // Validate against a second later pass when planning for an area.
     static constexpr unsigned required_passes(unsigned radius_miles) {

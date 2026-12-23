@@ -395,29 +395,11 @@ void SatellitePanel::reload() {
     pass_focus_.reset();
     f(F::legacy_sat_passes).records.clear();
     f(F::legacy_sat_passes).selected.clear();
-    const auto old=std::move(predictions_.elements);
-    const auto samples=std::move(predictions_.observations);
-    const auto old_radius=predictions_.radius_miles;
+    auto old=std::move(predictions_);
     predictions_={};
     try {predictions_=load_latest(prediction_directory());}
     catch(const std::exception&) {predictions_.warnings.push_back("Could not load local predictions.");}
     predictions_.elements.merge(builtin_elements());
-    std::erase_if(references_,[&](const auto& item) {
-        const auto id=catalog()[item.first].norad;
-        const auto a=old.find(id);
-        const auto b=predictions_.elements.find(id);
-        // Matrix may have saved a later arc since our last visit. Reload
-        // on new evidence even when the parent TLE itself has not changed.
-        if(const auto it=predictions_.observations.find(id);it!=predictions_.observations.end()) {
-            const auto prior=samples.find(id);
-            if(prior==samples.end()||!std::ranges::equal(it->second,prior->second,[](auto& x,auto& y) {
-                return x.utc==y.utc&&x.beacon_hz==y.beacon_hz&&x.received_rf_hz==y.received_rf_hz&&
-                       x.receiver_tag==y.receiver_tag;
-            }))return true;
-        } else if(samples.contains(id))return true;
-        return predictions_.radius_miles!=old_radius||a==old.end()||b==predictions_.elements.end()||
-            a->second.line1!=b->second.line1||a->second.line2!=b->second.line2;
-    });
     if(!initialized_) {
         initialized_=true;
         if(predictions_.site)site_=*predictions_.site;
@@ -430,6 +412,28 @@ void SatellitePanel::reload() {
        std::abs(site_.altitude_m-predictions_.site->altitude_m)>.01) {
         predictions_.adjustments.clear();
         predictions_.observations.clear();
+        predictions_.relay_observations.clear();
+    }
+    predictions_.site=site_;
+    // Page changes and unrelated Setup edits should not lose hours of
+    // measurements. A changed snapshot (even with identical elements),
+    // site, radius or receiver starts a separate validation history.
+    const bool reuse=old.site&&old.site->latitude_deg==site_.latitude_deg&&
+        old.site->longitude_deg==site_.longitude_deg&&old.site->altitude_m==site_.altitude_m&&
+        old.radius_miles==predictions_.radius_miles&&
+        (!predictions_.receiver_tag||predictions_.receiver_tag==old.receiver_tag)&&
+        std::ranges::equal(old.elements,predictions_.elements,[](const auto& a,const auto& b) {
+            return a.first==b.first&&a.second.line1==b.second.line1&&a.second.line2==b.second.line2;
+        })&&saved_observations_==predictions_.observations&&saved_adjustments_==predictions_.adjustments;
+    if(reuse) {
+        predictions_.receiver_tag=old.receiver_tag;
+        predictions_.observations=std::move(old.observations);
+        predictions_.adjustments=std::move(old.adjustments);
+    } else {
+        saved_observations_=predictions_.observations;
+        saved_adjustments_=predictions_.adjustments;
+        recovery_.reset();
+        references_.clear();
     }
     orbits_.clear();
     for(const auto& m:catalog()) {
@@ -756,13 +760,38 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
     return change||was_ready!=ready_||time_jump;
 }
 
-void SatellitePanel::update_references(double utc,bool observe) {
+void SatellitePanel::update_references(double utc,bool observe,bool sending) {
     const auto tag=beacon_receiver_tag(usb_.serial);
-    if(!tag) {references_.clear();return;}
-    if(predictions_.receiver_tag!=tag&&predictions_.bind_receiver(tag)) {
+    if(tag&&predictions_.receiver_tag!=tag&&predictions_.bind_receiver(tag)) {
+        recovery_.reset();
         references_.clear();
         forecast_.reset();
     }
+    // A snapshot can come from a station with a clock ahead of ours.
+    // Never activate future validation data as the local clock catches up.
+    if(!forecast_||utc<map_now_) {
+        bool removed=std::erase_if(predictions_.adjustments,[&](const auto& item) {
+            return item.second.reference_utc>utc;
+        })!=0;
+        for(auto& [id,history]:predictions_.observations)
+            removed|=std::erase_if(history,[&](const auto& s){return s.utc>utc;})!=0;
+        if(removed) {
+            recovery_.reset();
+            references_.clear();
+            forecast_.reset();
+        }
+    }
+    if(!sending&&(!hardware_.monitor||!hardware_.monitor->physical_ptt())) {
+        try {
+            if(recovery_.collect(predictions_)) {
+                forecast_.reset();
+                map_.invalidate();
+            }
+        } catch(const std::exception& e) {
+            error_=std::string("Passive fit failed · ")+e.what();
+        }
+    }
+    if(!tag) {references_.clear();return;}
     for(std::size_t i=0;i<catalog().size();++i) {
         const auto& m=catalog()[i];
         if(!direct_carrier(m)||!orbits_.contains(m.norad))continue;
@@ -780,15 +809,21 @@ void SatellitePanel::update_references(double utc,bool observe) {
     for(const auto& r:hardware_.monitor->take()) {
         const auto& d=r.detection;
         if(!observe||!ready_||r.mode_index!=target_||!references_.contains(r.mode_index)||
-           d.kind!=Detection::power||!std::isfinite(d.utc)||d.utc>utc+1||utc-d.utc>90)continue;
+           d.kind!=Detection::power||!std::isfinite(d.utc)||d.utc>utc||utc-d.utc>90)continue;
         const auto& m=catalog()[r.mode_index];
         auto& ref=references_.at(r.mode_index);
         if(ref.parent!=Adjustment{}&&!ref.parent.current(d.utc))continue;
         const auto p=adjusted_position(orbits_.at(m.norad),d.utc,site_,ref.parent);
         if(!p||p->elevation_deg<=0)continue;
         const double q=1-p->range_rate_km_s/299792.458,rf=r.dial_hz+d.audio_hz;
-        if(!offset_&&!(m.beacon_only&&trims_.get(m).rx_hz)&&beacon_candidate(m.norad,m.beacon_hz,rf,q,false))
-            ref.track.observe(d.utc,rf,m.beacon_hz*q,false,d.audio_hz,d.snr_db);
+        if(offset_||(m.beacon_only&&trims_.get(m).rx_hz)||!beacon_candidate(m.norad,m.beacon_hz,rf,q,false))continue;
+        const auto motion=ref.track.observe(d.utc,rf,m.beacon_hz*q,false,d.audio_hz,d.snr_db);
+        if(motion!=BeaconTrack::Motion::moving||ref.track.disputed(d.utc))continue;
+        try {
+            recovery_.observe(predictions_,orbits_.at(m.norad),site_,m,ref.track,d.utc,rf,tag);
+        } catch(const std::exception& e) {
+            error_=std::string("Cannot start passive fit · ")+e.what();
+        }
     }
 }
 FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q) const {
@@ -802,7 +837,7 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
 }
 void SatellitePanel::update(double utc,const legacy::Config& config,bool sending) {
     const auto& op=f(F::legacy_sat_operation).selected;
-    update_references(utc,op=="beacon"&&!sending&&tracking_&&!dirty_);
+    update_references(utc,op=="beacon"&&!sending&&tracking_&&!dirty_,sending);
     const auto& wanted=f(F::legacy_sat_target).selected;
     const auto minimum=std::stod(f(F::legacy_sat_minimum).selected);
     const double power=parse(f(F::legacy_sat_power).selected,100).value_or(0.);
@@ -873,9 +908,9 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             }
         }
         ui::Record row;row.id=id;
-        row.cells={{std::string(m.name),5,0,101,24,12},{p?fixed(p->elevation_deg,1)+"°":"—",108,0,54,24,12},
-            {candidate?mhz(candidate->rx_dial_hz):"—",164,0,116,24,12},
-            {reason.empty()?"Visible":reason,282,0,-2,24,12,reason.empty()?ui::TextTone::positive:ui::TextTone::muted}};
+        row.cells={{std::string(m.name),5,0,101,20,12},{p?fixed(p->elevation_deg,1)+"°":"—",108,0,54,20,12},
+            {candidate?mhz(candidate->rx_dial_hz):"—",164,0,116,20,12},
+            {reason.empty()?"Visible":reason,282,0,-2,20,12,reason.empty()?ui::TextTone::positive:ui::TextTone::muted}};
         rows.push_back(std::move(row));
     }
     // Retain the requested RF channel even when fixed-dial FT playback
@@ -945,7 +980,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     // Cache the same instant and positions that were painted. The radio
     // advances several times per frame and must never drive a preview seek.
     const auto selected=pinned?pinned:best;
-    if(!map_.fresh(map_.revision())||map_selected_!=selected||utc<map_now_||utc-map_now_>=1.) {
+    if(!forecast_||utc>=forecast_->refresh||!map_.fresh(map_.revision())||
+       map_selected_!=selected||utc<map_now_||utc-map_now_>=1.) {
         map_now_=utc;map_minimum_=minimum;map_positions_=std::move(positions);map_selected_=selected;
         const bool previewing=map_time_.selection().has_value();
         map_time_.update(utc,utc);
@@ -958,11 +994,12 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         render_map();
     }
 
+    annotate_satellites();
     auto& status=f(F::legacy_sat_status).text;
     if(best) {
         const auto& m=catalog()[*best];
         for(auto& row:rows)if(row.id==std::to_string(*best)) {
-            row.cells.front().bold=true;row.cells.back().text=ready_?"Tuned":"Selected";
+            row.cells.front().bold=true;row.cells[3].text=ready_?"Tuned":"Selected";
         }
         detail=notes(m);
         status=std::string(m.name)+" · El "+fixed(position.elevation_deg,1)+"° · Az "+fixed(position.azimuth_deg)+"°";
@@ -1034,6 +1071,10 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             if(const auto b=track.stable_bias(utc))status+=" · multi-pass "+fixed(*b)+" ±"+fixed(*track.stable_radius_hz(utc))+" Hz";
             else if(const auto b=track.bias(utc))status+=" · arc "+fixed(*b)+" Hz";
             else status+=" · acquiring";
+            if(const auto count=recovery_.ready_passes(m))
+                detail="Beacon passes "+std::to_string(count)+" · need at least "+
+                    std::to_string(Recovery::required_passes(predictions_.radius_miles))+
+                    " for validation. "+detail;
         }
         if(!scan_&&op!="beacon"&&(calibration.rx_hz||calibration.tx_hz!=0)) {
             const auto note=std::string(calibration.rx_hz&&!trims_.get(m).rx_hz?"Multi-pass RX ":"RX trim ")+

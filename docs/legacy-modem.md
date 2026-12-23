@@ -89,6 +89,24 @@ the cutoff and wait until rise. **Now** marks a pass already in progress.
 Auto shows both AO-7 modes as a single pass. **Dark** means AO-7 is in
 eclipse at the peak. Visibility alone cannot confirm an active relay.
 
+**How early should I listen?** The second line under **Satellites** describes
+the current or next pass above the cutoff in the next 24 hours. **Passes**
+shows the same estimates for each window. For example, **Start ±5.5s**
+suggests starting at least 5.5 seconds early. **Doppler ±63 Hz peak**
+estimates the remaining RX frequency uncertainty at peak elevation. Allow
+extra room for clock error, oscillators, transponder drift and other users'
+uplinks. Auto uses the larger of the two compatible AO-7 allowances.
+**Start —** means no reliable rise time, including continuous coverage,
+no pass in the window or a marginal pass that might disappear. **Hz now**
+uses the current geometry when there is no distinct peak to quote.
+
+These are [model estimates](../_ref/satellite/Astra-6.3/pass-readouts.md#legacy-pass-start-and-receive-doppler),
+including the site radius in the local prediction snapshot (default 5 mi).
+**TLE** uses element age. **Fit** uses a local correction supported by
+beacon measurements. **Fit (age)** retains the correction with the
+age-based allowance when the data cannot support a narrower estimate.
+**Fit/TLE** means the correction expires between rise and peak.
+
 Click a pass to highlight the satellite on the map or globe at its peak.
 If the peak falls outside the preview window, the map shows the nearest
 available time. The live radio target stays unchanged and no transmission
@@ -151,8 +169,26 @@ line and reuse eligible local measurements saved by Matrix. Cold acquisition
 uses the middle of the audio filter, then tracks the measured line at
 700 Hz. On RS-44, consistent displaced measurements on separate passes
 can refine Auto RX for the relay. Numeric Offset or an explicit RX trim
-overrides that automatic relay adjustment. Legacy keeps new observations
-in memory. No RX measurement changes the uplink or keys the radio.
+overrides that automatic relay adjustment.
+
+For passive timing updates, leave **Beacon · RX only** tracking with
+**Offset** on **Auto**. Choose **Auto** for available passes or pin a
+specific beacon. **Setup** shows the number of usable beacon passes
+collected for the active reference. The native application can fit a local
+orbital phase and rate from moving direct CW beacons on RS-44, AO-7,
+FO-29 and LASARsat. A valid solution needs at least five separate passes
+with a station radius, or four for an exact site. The last two passes
+(one for an exact site) independently check the prediction. A fixed
+frequency offset, FT contacts, FM activity and time spent running alone
+do not qualify. A weak, silent or unavailable beacon may give no update.
+
+Legacy applies a successful fit to the local forecast and subsequent
+Doppler tracking. It retains new evidence in memory while the station,
+receiver and local prediction source stay the same. It does not rewrite
+elements, save observations automatically, schedule a message or key the
+radio. A later failed comparison can retire a correction. Otherwise it
+expires seven days after validation. A new launch starts from local files.
+
 **FT8 search** and **FT4 search** start at 1500 Hz. Selecting a satellite row in
 **Frequencies** prepares the same target. See the
 [search dials and offset examples](legacy-frequencies.md#satellite-search-presets).

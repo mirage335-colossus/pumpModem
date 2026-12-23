@@ -12,6 +12,12 @@ struct OrbitError {
     bool from_fit;
 };
 
+// Reference displacement in seconds, using the mean circular speed.
+inline double phase_seconds(const Orbit& orbit,double altitude_km,double age_seconds) {
+    const double km=1+std::abs(age_seconds)/86400.;
+    return km*orbit.period_seconds()/(2*std::numbers::pi*(6378.137+altitude_km));
+}
+
 // What would be left by raw TLE tracking on the receive leg? A currently
 // supported local phase fit can supply a comparison. In its absence TLEs
 // have no covariance. Show a labeled along-track sensitivity scenario,
@@ -33,8 +39,7 @@ inline std::optional<OrbitError> orbit_error(const Orbit& orbit,Site site,double
     }
     // Engineering sensitivity only: 1 km at epoch, plus 1 km per
     // elapsed day. Approximate local speed with the mean circular speed.
-    const double km=1+std::abs(utc-orbit.epoch_utc())/86400.;
-    const double seconds=km*orbit.period_seconds()/(2*std::numbers::pi*(6378.137+nominal->altitude_km));
+    const double seconds=phase_seconds(orbit,nominal->altitude_km,utc-orbit.epoch_utc());
     const auto early=delta({-seconds,0,utc}),late=delta({seconds,0,utc});
     if(!early||!late)return {};
     return OrbitError{std::max(*early,*late),false};

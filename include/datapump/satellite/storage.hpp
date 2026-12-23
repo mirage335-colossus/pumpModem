@@ -23,6 +23,7 @@ struct BeaconSample {
     // Opaque local receiver configuration tag. Zero means legacy or
     // ineligible for tuning reuse. No device identity is stored.
     std::uint64_t receiver_tag = 0;
+    bool operator==(const BeaconSample&) const = default;
 };
 
 struct Predictions {

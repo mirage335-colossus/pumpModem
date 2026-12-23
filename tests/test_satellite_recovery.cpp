@@ -255,6 +255,12 @@ void recovery() {
     check(result.has_value(), "validated correction");
     check(named_result.has_value(),"field-observed beacon offset blocked orbital validation");
     check(retired&&forecast.adjustments.empty(),"rejected later pass retained a correction");
+    const auto spread=recovery.spread(orbit,*result,0);
+    const auto displaced=named_offset.spread(orbit,*named_result,0);
+    check(spread&&displaced&&spread->seconds>0&&spread->rate>0&&
+          std::abs(spread->seconds-displaced->seconds)<.01&&
+          !inconsistent.spread(orbit,*result,0),
+          "A fixed receiver offset distorted the spread or a conflicting holdout narrowed it");
     check(bool(detached),"restored training data prepares a fit");
     const auto restored_result=detached();
     check(restored_result.has_value(),"detached fit survives reset");

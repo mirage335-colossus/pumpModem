@@ -1534,19 +1534,10 @@ void SatellitePanel::observe(double utc) {
             store_relay(r.mode_index);
         }
         if(motion==BeaconTrack::Motion::moving&&reference_hz==m.beacon_hz&&direct_carrier(m)) {
-            const auto start=trajectory.onset();
-            if(start)e.recovery.seed(orbits_.at(m.norad),*predictions_.site,m.beacon_hz,start->first,start->second);
+            if(!scan&&e.beacon.bias(d.utc))e.restored_center=false;
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
-            Recovery::Fit fit;
-            if(fit_.valid()) {
-                e.recovery.seed(orbits_.at(m.norad),*predictions_.site,m.beacon_hz,d.utc,rf);
-            } else {
-                const auto old=predictions_.adjustments.find(m.norad);
-                const std::optional<Adjustment> prior=old==predictions_.adjustments.end()?std::nullopt:
-                    std::optional{old->second};
-                fit=e.recovery.prepare(orbits_.at(m.norad),*predictions_.site,m.beacon_hz,d.utc,rf,prior,
-                                       predictions_.radius_miles);
-            }
+            auto fit=submit_beacon_measurement(e.recovery,predictions_,orbits_.at(m.norad),
+                *predictions_.site,m,trajectory,d.utc,rf,beacon_receiver_tag(receiver_serial_),scan,!fit_.valid());
             if(fit) {
                 fit_revision_=context_revision_;fit_norad_=m.norad;fit_mode_=r.mode_index;
                 try {
@@ -1557,27 +1548,9 @@ void SatellitePanel::observe(double utc) {
             }
 #else
             // Browser and fiber builds have no independent worker for this fit.
-            e.recovery.seed(orbits_.at(m.norad),*predictions_.site,m.beacon_hz,d.utc,rf);
+            submit_beacon_measurement(e.recovery,predictions_,orbits_.at(m.norad),
+                *predictions_.site,m,trajectory,d.utc,rf,beacon_receiver_tag(receiver_serial_),scan,false);
 #endif
-            auto& records=predictions_.observations[m.norad];
-            // AO-7 modes share an orbit but use different beacon frequencies.
-            const bool disputed=e.beacon.disputed(d.utc);
-            const auto tag=!scan&&!disputed&&predictions_.radius_miles<=5?
-                beacon_receiver_tag(receiver_serial_):0;
-            if(!scan&&e.beacon.bias(d.utc))e.restored_center=false;
-            // Decimation may replace older samples. Preserve their provenance
-            // by timestamp. A search hit never acquires a receiver tag later.
-            std::map<double,std::uint64_t> tags;
-            if(!disputed)for(const auto& sample:records)
-                if(sample.beacon_hz==m.beacon_hz)tags.emplace(sample.utc,sample.receiver_tag);
-            std::erase_if(records,[&](const auto& sample){return sample.beacon_hz==m.beacon_hz;});
-            for(const auto& [t,f]:e.recovery.samples())
-                records.push_back({m.beacon_hz,t,f,(t==d.utc||(start&&t==start->first))?tag:tags[t]});
-            std::ranges::sort(records,{},&BeaconSample::utc);
-            const auto duplicates=std::ranges::unique(records,{},&BeaconSample::utc);
-            records.erase(duplicates.begin(),duplicates.end());
-            if(records.size()>96)records.erase(records.begin(),records.end()-96);
-            if(records.empty())predictions_.observations.erase(m.norad);
         }
     }
 }

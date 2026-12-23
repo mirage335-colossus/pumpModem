@@ -448,6 +448,60 @@ std::size_t Recovery::ready_passes() const {
     return static_cast<std::size_t>(std::ranges::count_if(impl_->passes, &Pass::ready));
 }
 
+std::optional<Recovery::Spread> Recovery::spread(const Orbit& orbit,Adjustment a,unsigned radius) const {
+    const auto& d=*impl_;
+    if(a==Adjustment{}||orbit.norad()!=d.norad||orbit.epoch_utc()!=d.epoch)return {};
+    std::vector<Pass> groups;
+    // A retained incumbent keeps its original validation time even after
+    // all its training passes roll out of the six-pass history. Recheck
+    // the same trajectory on the available window without renewing it.
+    for(const auto& pass:d.passes)if(pass.ready())groups.push_back(pass);
+    if(groups.size()<required_passes(radius)||groups.back().samples.back().utc<a.reference_utc)return {};
+    const auto training=groups.size()-(required_passes(radius)-3);
+    const auto train=score(orbit,d.site,d.frequency,groups,training,a);
+    const auto raw=score(orbit,d.site,d.frequency,groups,training,{});
+    if(!(train.rms<=training_rms_limit))return {};
+    // The 7.8125 Hz beacon bins warrant a half-bin floor even for an
+    // exact synthetic trajectory. Freeze the training intercept on every
+    // independent validation pass, just as in solve().
+    double error=std::max(7.8125/2,train.rms);
+    for(std::size_t i=training;i<groups.size();++i) {
+        const double rms=score(orbit,d.site,d.frequency,{groups[i]},1,a,train.bias).rms;
+        if(!(rms<=holdout_rms_limit)||(raw.loss<invalid_score&&
+           rms>score(orbit,d.site,d.frequency,{groups[i]},1,{},raw.bias).rms))return {};
+        error=std::max(error,rms);
+    }
+    // Linearize RF in two comparable coordinates: phase at validation,
+    // and phase accumulated over the observation span. Centering both
+    // columns eliminates the unknown oscillator offset. Use RMS, not the
+    // standard error of many correlated FFT samples from the same pass.
+    const double span=groups.back().samples.back().utc-groups.front().samples.front().utc;
+    if(!(span>0))return {};
+    double xx=0,xy=0,yy=0,mx=0,my=0,n=0;
+    for(const auto& group:groups)for(auto s:group.samples) {
+        const auto slope=[&](double shift,double rate) {
+            auto l=a,r=a;
+            l.shift_seconds-=shift;r.shift_seconds+=shift;
+            l.rate-=rate;r.rate+=rate;
+            const auto p=adjusted_position(orbit,s.utc,d.site,l);
+            const auto q=adjusted_position(orbit,s.utc,d.site,r);
+            if(!p||!q)return invalid_score;
+            return (p->range_rate_km_s-q->range_rate_km_s)*d.frequency/c_km_s;
+        };
+        const double x=slope(.5,0),y=slope(0,.5/span);
+        if(x==invalid_score||y==invalid_score)return {};
+        ++n;
+        const double dx=x-mx,dy=y-my;
+        mx+=dx/n;my+=dy/n;
+        xx+=dx*(x-mx);xy+=dx*(y-my);yy+=dy*(y-my);
+    }
+    // Project the RMS residual ellipse onto each coordinate separately.
+    // Decline to narrow a locally unobservable phase/rate combination.
+    const double det=xx*yy-xy*xy;
+    if(!(det>1e-8*xx*yy))return {};
+    return Spread{error*std::sqrt(n*yy/det),error*std::sqrt(n*xx/det)/span};
+}
+
 Recovery::Fit Recovery::prepare(const Orbit& orbit, Site site, double frequency,
                                 double utc, double rf, std::optional<Adjustment> incumbent,
                                 unsigned radius_miles) {

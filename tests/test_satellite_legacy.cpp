@@ -740,6 +740,13 @@ void test_pass_list() {
     auto& bar=field(F::legacy_sat_history).scroll;
     const auto has=[&](std::string_view id) {return std::ranges::find(list.records,id,&ui::Record::id)!=list.records.end();};
     check(list.visible&&list.records.size()>10&&!panel.tracking(),"Missing day of predictions with tracking stopped");
+    const auto ao=std::ranges::find_if(list.records,[](const auto& row){return row.id.starts_with("pass-7530-");});
+    const auto& modes=field(F::legacy_sat_list).records;
+    const auto a=index_of(7530);
+    check(ao!=list.records.end()&&modes[a+1].cells.front().text=="AO-7 B"&&
+          modes[a].cells.back().text!=modes[a+1].cells.back().text&&
+          ao->cells.back().text==modes[a+1].cells.back().text,
+          "Combined AO-7 forecast understated the higher-frequency Doppler allowance");
     std::set<std::string> seen;
     long long last=0;
     for(const auto& row:list.records)if(row.enabled) {
@@ -757,7 +764,7 @@ void test_pass_list() {
     // without changing the live choice or the radio status.
     const auto live=field(F::legacy_sat_status).text;
     const auto next=std::ranges::find_if(list.records,[&](const auto& r) {
-        return r.enabled&&r.cells.back().text!="Now"&&
+        return r.enabled&&r.cells[4].text!="Now"&&
                (r.id.starts_with("pass-44909-")||r.id.starts_with("pass-43803-"))&&
                !live.starts_with(r.cells.front().text);
     });
@@ -796,13 +803,24 @@ void test_pass_list() {
           row.cells[2].text==std::to_string(std::lround(pass.peak_elevation_deg))+"°"&&
           row.cells[3].text.ends_with("s")&&row.cells[4].text.ends_with("m"),
           "Local start, peak, duration or countdown differs from propagation");
+    const auto first_pass=std::ranges::find_if(list.records,[](const auto& r){return r.enabled;});
+    const auto& satellites=field(F::legacy_sat_list).records;
+    const auto satellite=std::ranges::find(satellites,std::to_string(index_of(44909)),&ui::Record::id);
+    check(first_pass!=list.records.end()&&satellite!=satellites.end()&&
+          first_pass->cells.size()==6&&satellite->cells.size()==5,
+          "Missing uncertainty line in the pass or satellite list");
+    const auto uncertainty=first_pass->cells.back().text;
+    check(uncertainty.starts_with("Start ±")&&uncertainty.find("s")!=std::string::npos&&
+          uncertainty.find("Doppler ±")!=std::string::npos&&uncertainty.find("Hz")!=std::string::npos&&
+          uncertainty.ends_with("TLE")&&satellite->cells.back().text==uncertainty,
+          "Satellite and next-pass uncertainty must describe the same prediction");
     const auto status=field(F::legacy_sat_status).text;
     check(panel.select(F::legacy_sat_passes,row.id)&&
           std::abs(bar.position-std::min(86400.,pass.peak_utc-start-1))<1&&
           panel.map_caption().starts_with("Preview")&&status==field(F::legacy_sat_status).text&&!panel.tracking(),
           "Pass selection must only move the preview");
     panel.poll(pass.peak_utc,cw,false);
-    check(has(row.id)&&std::ranges::find(list.records,row.id,&ui::Record::id)->cells.back().text=="Now",
+    check(has(row.id)&&std::ranges::find(list.records,row.id,&ui::Record::id)->cells[4].text=="Now",
           "Ongoing pass vanished at culmination");
     panel.poll(pass.end_utc+2,cw,false);
     check(!has(row.id)&&!panel.select(F::legacy_sat_passes,row.id),"Expired pass remained selectable");
@@ -818,6 +836,8 @@ void test_pass_list() {
     panel.edit(F::legacy_sat_latitude,"0");panel.edit(F::legacy_sat_longitude,"26");panel.apply();
     panel.show_tab(C::legacy_sat_passes);panel.poll(start+4,cw,false);
     check(has("pass-43700-continuous")&&list.records.back().cells[1].text=="Continuous"&&
+          list.records.back().cells.back().text.starts_with("Start —")&&
+          list.records.back().cells.back().text.find("Doppler ±")!=std::string::npos&&
           panel.select(F::legacy_sat_passes,"pass-43700-continuous")&&bar.position==0,
           "Site change failed to replace GEO forecast with continuous visibility");
     panel.poll(start+15*86400,cw,false);
@@ -1210,6 +1230,105 @@ void test_saved_reference() {
         panel.show(false);
     }
 }
+void test_passive_forecast() {
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+    Predictions data;
+    data.site=Site{30.503322,-97.801092,265};
+    data.elements=builtin_elements();
+    data.bind_receiver(beacon_receiver_tag("paired"));
+    const auto& m=mode(44909);
+    const auto& el=data.elements.at(m.norad);
+    const Orbit orbit(el.line1,el.line2);
+    const double start=orbit.epoch_utc()+40*86400.;
+    const auto passes=predict_passes(orbit,*data.site,start,3*86400.,{},15.);
+    check(passes.size()>=8,"Missing RS-44 validation arcs");
+    const double now=passes[4].end_utc+600;
+    const auto show=[&](const Predictions& snapshot,double stamp) {
+        save_predictions(prediction_directory(),snapshot,stamp);
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        matrix_ui::SatelliteHardware hw;
+        hw.discover=[](auto,auto)->matrix_ui::Ic7100Usb {throw std::runtime_error("Forecast opened a radio");};
+        legacy_ui::SatellitePanel panel(fields,hw);
+        panel.show(true);panel.toggle_tracking();
+        panel.select(F::legacy_sat_target,std::to_string(index_of(m.norad)));
+        panel.poll(now,{legacy::Mode::morse,700},false);
+        const auto& list=fields[static_cast<std::size_t>(F::legacy_sat_list)];
+        const auto text=list.records[index_of(m.norad)].cells.back().text;
+        panel.show_tab(ui::Command::legacy_sat_passes);
+        const auto& windows=fields[static_cast<std::size_t>(F::legacy_sat_passes)].records;
+        const auto next=std::ranges::find(windows,true,&ui::Record::enabled);
+        check(next!=windows.end()&&next->cells.back().text==text,"Corrected forecasts disagree");
+        panel.show(false);
+        return text;
+    };
+    const auto before=show(data,now-180);
+    legacy_ui::BeaconRecovery recovery;
+    BeaconTrack track(m.norad,m.beacon_hz);
+    const Adjustment actual{2.,.000001,start};
+    for(int i=0;i<5;++i) {
+        for(int dt=-100;dt<=100;dt+=2) {
+            const double t=passes[i].peak_utc+dt;
+            const auto predicted=orbit.at(t,*data.site);
+            const auto p=adjusted_position(orbit,t,*data.site,actual);
+            check(p&&predicted,"Missing beacon sample");
+            const double rf=m.beacon_hz*(1-p->range_rate_km_s/299792.458)-2600.;
+            const double expected=m.beacon_hz*(1-predicted->range_rate_km_s/299792.458);
+            const auto motion=track.observe(t,rf,expected,false,1400.+dt,16.);
+            if(motion==BeaconTrack::Motion::moving&&!track.disputed(t))
+                recovery.observe(data,orbit,*data.site,m,track,t,rf,data.receiver_tag);
+        }
+        if(i<4)check(!recovery.collect(data)&&data.adjustments.empty(),
+                     "A regional fit used too few independent passes");
+    }
+    for(int wait=0;wait<500&&!recovery.collect(data);++wait)std::this_thread::sleep_for(5ms);
+    check(data.adjustments.contains(m.norad),"Legacy did not validate five moving beacon arcs");
+    const auto fit=data.adjustments.at(m.norad);
+    check(std::abs(fit.shift_seconds-actual.shift_seconds-actual.rate*(fit.reference_utc-start))<.3,
+          "Station oscillator bias became an orbital correction");
+    const auto after=show(data,now-120);
+    std::cout<<"Synthetic RS-44 before and after five beacon passes\n"<<before<<'\n'<<after<<'\n';
+    const auto read=[](const std::string& s,std::string_view label) {
+        const auto k=s.find(label);
+        return k==s.npos?0.:std::stod(s.substr(k+label.size()));
+    };
+    check(before.ends_with("TLE")&&after.ends_with("Fit")&&
+          read(after,"Start ±")>0&&read(after,"Start ±")<read(before,"Start ±")&&
+          read(after,"Doppler ±")>0&&read(after,"Doppler ±")<read(before,"Doppler ±"),
+          "Independent observations did not narrow both estimates: "+before+" -> "+after);
+    // Verify improvement against an independent future orbit, not simply
+    // two smaller printed values. The synthetic truth is not an input to
+    // either the reconstruction or the error model.
+    const auto next=[&](Adjustment a) {
+        const auto p=predict_passes(orbit,*data.site,now,86400.,a);
+        check(!p.empty(),"Missing independent future pass");
+        return p.front();
+    };
+    const auto forecast=next(fit),truth=next(actual),raw=next({});
+    const auto error=[&](Adjustment a) {
+        const auto p=adjusted_position(orbit,forecast.peak_utc,*data.site,a);
+        const auto q=adjusted_position(orbit,forecast.peak_utc,*data.site,actual);
+        check(p&&q,"Missing independent Doppler comparison");
+        return std::abs(p->range_rate_km_s-q->range_rate_km_s)*m.downlink_hz/299792.458;
+    };
+    check(std::abs(forecast.start_utc-truth.start_utc)<std::abs(raw.start_utc-truth.start_utc)&&
+          error(fit)<error({}),"Learned trajectory failed to improve the next synthetic pass");
+    // A retained correction ages from its original validation even if
+    // new evidence displaces its first training passes from the ring.
+    Recovery rolling;
+    for(const auto& s:data.observations.at(m.norad))
+        rolling.seed(orbit,*data.site,m.beacon_hz,s.utc,s.received_rf_hz);
+    for(int i=5;i<8;++i)for(int dt=-100;dt<=100;dt+=20) {
+        const double t=passes[i].peak_utc+dt;
+        const auto p=adjusted_position(orbit,t,*data.site,fit);
+        check(p.has_value(),"Missing later beacon sample");
+        rolling.seed(orbit,*data.site,m.beacon_hz,t,m.beacon_hz*(1-p->range_rate_km_s/299792.458)-2600.);
+    }
+    check(rolling.ready_passes()==6&&rolling.spread(orbit,fit,data.radius_miles),
+          "Rolling observations lost support for a still-valid incumbent");
+    data.observations.clear();
+    check(show(data,now-60).ends_with("Fit (age)"),"Missing measurements granted false precision");
+#endif
+}
 void test_station() {
     auto radio=std::make_shared<fixture::FakeRadio>();
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
@@ -1405,7 +1524,7 @@ int main(int argc,char** argv) {
         test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
-        test_pass_list_expiring_adjustment();
+        test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";
     }catch(const std::exception& ex) {std::cerr<<ex.what()<<'\n';return 1;}

@@ -20,6 +20,18 @@ struct Pass {
     bool continuous=false;
 };
 
+// Sensitivity to along-track error and station radius. Compare opposite
+// phase displacements about the forecast, not the correction magnitude.
+// Missing start means no reliable rising crossing of the selected cutoff.
+struct PassUncertainty {
+    std::optional<double> start_seconds, rate_km_s;
+    enum Source { elements, corrected, measured, mixed } source=elements;
+};
+// The downlink reference is culmination, or now for continuous visibility
+// and the no-pass fallback. Multiply rate by the mode RF / c to obtain Hz.
+PassUncertainty pass_uncertainty(const Orbit&,Site,double now,std::optional<Pass>,
+    double minimum,unsigned radius_miles,Adjustment={},std::optional<Recovery::Spread> = {});
+
 // Forecast up to seven days from from_utc. Results are sorted by start time.
 // Evaluate on a coarse time grid, refine crossings and local maxima. A very
 // short grazing window between grid samples can be missed.

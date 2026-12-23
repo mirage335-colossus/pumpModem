@@ -28,12 +28,58 @@ std::string local_start(Site site,double utc) {
 }
 ui::Record columns(std::string id,std::string satellite,std::string start,std::string peak,
                    std::string span,std::string until,ui::TextTone tone,bool header=false) {
+    const int height=header?40:20;
     return {std::move(id),{
-        {std::move(satellite),4,0,81,24,12,tone,header},
-        {std::move(start),86,0,131,24,12,tone,header},
-        {std::move(peak),218,0,33,24,12,tone,header},
-        {std::move(span),252,0,48,24,12,tone,header},
-        {std::move(until),303,0,-1,24,12,tone,header}},!header};
+        {std::move(satellite),4,0,81,height,12,tone,header},
+        {std::move(start),86,0,131,height,12,tone,header},
+        {std::move(peak),218,0,33,height,12,tone,header},
+        {std::move(span),252,0,48,height,12,tone,header},
+        {std::move(until),303,0,-1,height,12,tone,header}},!header};
+}
+
+std::optional<Recovery::Spread> measured_spread(const Predictions& data,const Orbit& orbit,double now,
+                                               Adjustment fit) {
+    if(fit==Adjustment{}||!fit.current(now)||!data.site)return {};
+    const auto history=data.observations.find(orbit.norad());
+    if(history==data.observations.end())return {};
+    // AO-7's two modes have different oscillators. Never join their RF
+    // arcs to get an extra vote for the same physical pass.
+    for(const auto& mode:catalog())if(mode.norad==orbit.norad()&&direct_carrier(mode)) {
+        Recovery evidence;
+        for(const auto& s:history->second)
+            if(s.beacon_hz==mode.beacon_hz&&s.utc<=now)
+                evidence.seed(orbit,*data.site,s.beacon_hz,s.utc,s.received_rf_hz);
+        if(auto support=evidence.spread(orbit,fit,data.radius_miles))return support;
+    }
+    return {};
+}
+
+double reference_rf(const Mode& mode,bool beacon) {
+    return beacon&&mode.selected_beacon_hz()?mode.selected_beacon_hz():mode.downlink_hz;
+}
+
+void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now) {
+    std::string text="Start ";
+    if(estimate.start_seconds) {
+        const auto ticks=std::max(1L,std::lround(std::ceil(*estimate.start_seconds*10)));
+        text+="±"+std::to_string(ticks/10)+"."+std::to_string(ticks%10)+"s";
+    } else text+="—";
+    text+=" · Doppler ";
+    if(estimate.rate_km_s) {
+        const double hz=*estimate.rate_km_s*rf/299792.458;
+        text+="±"+std::to_string(std::max(1L,std::lround(std::ceil(hz))))+" Hz";
+        text+=now?" now":" peak";
+    } else text+="—";
+    if(estimate.rate_km_s||estimate.start_seconds) {
+        text+=" · est. ";
+        switch(estimate.source) {
+        case PassUncertainty::elements:text+="TLE";break;
+        case PassUncertainty::corrected:text+="Fit (age)";break;
+        case PassUncertainty::measured:text+="Fit";break;
+        case PassUncertainty::mixed:text+="Fit/TLE";break;
+        }
+    }
+    row.cells.push_back({std::move(text),5,19,-2,20,12,ui::TextTone::muted});
 }
 }
 
@@ -45,17 +91,45 @@ std::optional<std::size_t> SatellitePanel::forecast_mode(int norad) const {
     return {};
 }
 
+void SatellitePanel::annotate_satellites() {
+    auto& rows=f(F::legacy_sat_list).records;
+    const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
+    for(std::size_t i=0;i<rows.size();++i) {
+        const auto& mode=catalog()[i];
+        const int id=mode.norad;
+        const auto window=std::ranges::find_if(forecast_->windows,[&](const auto& w) {
+            return w.norad==id&&w.pass.end_utc>map_now_&&w.pass.start_utc<=map_now_+day;
+        });
+        if(window!=forecast_->windows.end()) {
+            annotate(rows[i],reference_rf(mode,beacon),window->uncertainty,window->pass.continuous);
+            continue;
+        }
+        PassUncertainty fallback;
+        if(const auto orbit=orbits_.find(id);orbit!=orbits_.end()) {
+            const auto fit=predictions_.adjustments.find(id);
+            const auto spread=forecast_->spreads.find(id);
+            fallback=pass_uncertainty(orbit->second,site_,map_now_,{},map_minimum_,predictions_.radius_miles,
+                fit==predictions_.adjustments.end()?Adjustment{}:fit->second,
+                spread==forecast_->spreads.end()?std::nullopt:std::optional{spread->second});
+        }
+        annotate(rows[i],reference_rf(mode,beacon),fallback,true);
+    }
+}
+
 void SatellitePanel::update_passes() {
-    if(tab_!=ui::Command::legacy_sat_passes&&!pass_focus_)return;
     // Calculate once per physical orbit. Keep enough extra time to serve
     // a rolling 24-hour window between refreshes, including an ongoing pass.
     // Reloading the site/elements or dropping a receiver fit clears this cache.
     const double now=map_now_;
-    if(!forecast_||now<forecast_->from||now>=forecast_->from+forecast_refresh||map_minimum_!=forecast_->minimum) {
-        Forecast next{now,map_minimum_,{}};
+    if(!forecast_||now<forecast_->from||now>=forecast_->refresh||map_minimum_!=forecast_->minimum) {
+        Forecast next{now,map_minimum_,now+forecast_refresh,{},{}};
         for(const auto& [id,orbit]:orbits_) {
             const auto fit=predictions_.adjustments.find(id);
             const auto correction=fit==predictions_.adjustments.end()?Adjustment{}:fit->second;
+            if(correction.current(now))next.refresh=std::min(next.refresh,correction.reference_utc+Adjustment::lifetime);
+            const auto spread=measured_spread(predictions_,orbit,now,correction);
+            if(spread)next.spreads.emplace(id,*spread);
+            const auto first=next.windows.size();
             for(const auto& p:predict_passes(orbit,site_,now,day+forecast_refresh,correction,map_minimum_)) {
                 // The planner splits at fit expiry to keep one model per
                 // transmission. Two touching, visible pieces are one pass
@@ -74,12 +148,18 @@ void SatellitePanel::update_passes() {
                 }
                 const auto key="pass-"+std::to_string(id)+"-"+
                     (p.continuous?"continuous":std::to_string(std::llround(p.start_utc)));
-                next.windows.push_back({id,p,key});
+                next.windows.push_back({id,p,key,{}});
+            }
+            for(auto i=first;i<next.windows.size();++i) {
+                auto& w=next.windows[i];
+                w.uncertainty=pass_uncertainty(orbit,site_,now,w.pass,map_minimum_,
+                                               predictions_.radius_miles,correction,spread);
             }
         }
         std::ranges::sort(next.windows,{},[](const Window& w){return w.pass.start_utc;});
         forecast_=std::move(next);
     }
+    if(tab_!=ui::Command::legacy_sat_passes&&!pass_focus_)return;
 
     const bool automatic=f(F::legacy_sat_target).selected=="auto";
     const auto& modes=catalog();
@@ -121,6 +201,14 @@ void SatellitePanel::update_passes() {
             std::to_string(std::lround(pass.peak_elevation_deg))+"°",
             pass.continuous?"24h+":interval(std::lround(pass.end_utc-pass.start_utc)),
             underway?"Now":interval(std::ceil(pass.start_utc-now)),tone));
+        const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
+        double rf=reference_rf(modes[*index],beacon);
+        // Auto collapses AO-7 A and B. Quote the larger of the two RX
+        // uncertainties instead of implicitly assuming the 10 m mode.
+        if(automatic&&w.norad==7530)for(const auto& location:map_positions_)
+            if(location.compatible&&modes[location.index].norad==w.norad)
+                rf=std::max(rf,reference_rf(modes[location.index],beacon));
+        annotate(rows.back(),rf,w.uncertainty,pass.continuous);
     }
     if(rows.size()==headings) {
         if(!available)
