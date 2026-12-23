@@ -1,6 +1,8 @@
 # Data Pump · Matrix and Fast Modem link planning
 
-**Operator and AI reference · Data Pump 001_00 · source 15232636 · 18 December 2026**
+**Operator and AI reference · Data Pump 001_00 · numerical examples from 15232636 · 18 December 2026**
+
+Satellite operating guidance updated 23 December 2026. The original numerical examples retain their stated scope.
 
 This standalone guide covers technical feasibility. **Operating decisions belong to the operator.** The most useful advice depends on what needs to get through, who can receive it and how much time is available. Numerical examples describe the stated conditions. The operator's measurements and priorities take precedence.
 
@@ -19,7 +21,7 @@ This standalone guide covers technical feasibility. **Operating decisions belong
 | A short speaker-to-microphone message | **Matrix** may reach farther or work at a lower volume. **Fast Short acoustic** can finish sooner as the message grows. | Audible time, room noise, echoes and the lowest level that delivers reliably. |
 | A brief SSB satellite pass | **Matrix** may work with omnidirectional antennas. Higher-rate **Fast** settings may need directional gain. | The weaker leg, antenna pattern, Doppler tracking, shared power and time to finish. |
 
-The modems cannot talk to each other. Matrix sends **10 bits per DATA word** using frequency-shift keying (FSK). Fast can use a single carrier with quadrature or amplitude/phase modulation (QAM or APSK), parallel subcarriers (OFDM), or single or parallel FSK. Both ends configure the protocol in advance. **Auto uses declarations. It cannot hear the path, negotiate with the other station or set physical RF power.**
+The modems cannot talk to each other. Matrix sends **10 bits per DATA word** using frequency-shift keying (FSK). Fast can use a single carrier with quadrature or amplitude/phase modulation (QAM or APSK), parallel subcarriers (OFDM), or single or parallel FSK. Both ends configure the protocol in advance. **Console Auto uses declarations.** It cannot hear the path, negotiate with the other station or set physical RF power. The separate [Matrix Satellite planner](docs/matrix-satellite.md#choosing-tx-power) can command the radio's RF setting for an operator-authorized send.
 
 ### Talking through a link
 
@@ -332,6 +334,10 @@ The power settings above are model inputs. They give no direct conversion to a v
 **The useful window is the part of the pass when both stations have a workable path.** For [urgent traffic](#distress-and-urgent-traffic), a short message to a prepared listener may fit even when a long conversation cannot. The estimates here describe possible links. The cited trials do not establish an on-air satellite contact with either modem.
 
 #### Antennas and link margin
+
+For Matrix FSK, plan for the complete message to reach the intended omnidirectional receiver. Allow for building entry loss **in addition to** the desired reserve if reception indoors matters. Work forward from actual station output through uplink loss, satellite receiver noise, conversion gain and shared output limiting, then downlink loss and receiver noise. A large ground power setting alone cannot establish the available downlink margin.
+
+**During a supervised test, use the current pass.** An assisting agent should check whether the ground station is delivering enough drive for the existing relay demand target before considering a larger target. Follow the [in-pass checks](docs/matrix-satellite.md#power-decisions-during-a-pass). The [one-way transfer rule](docs/security.md#one-way-transfers) applies throughout. Data Pump must never use an answer or its absence to trigger a retry or power increase.
 
 Matrix can trade airtime for sensitivity. A few words may get through with fixed omnidirectional antennas when a higher-rate Fast link needs a directional antenna to achieve enough SNR. Either modem can use either antenna type. Extra gain helps most on the weaker leg. If local noise limits the downlink, better receiving gain or a quieter receiving site can help without adding any load to the spacecraft.
 

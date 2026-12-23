@@ -44,6 +44,8 @@ and indoor requirements. It includes the two-radio frequency allowance,
 the [comparison of 1,080 RS-44 forecasts](one-way-link-margin.md#comparing-the-same-1080-forecasts),
 native receiver trials with building loss and examples of paths that remain too weak.
 No return channel or failed on-air attempt is required.
+For supervised trials, see [interpreting evidence during a pass](one-way-link-margin.md#interpreting-evidence-during-a-pass)
+and the [one-way transfer boundary](../../../docs/security.md#one-way-transfers).
 
 **Applying the 22 December results.** [Two-station Matrix planning](contact-planning.md)
 connects the independent FT4 recording to receive tuning, reply timing,

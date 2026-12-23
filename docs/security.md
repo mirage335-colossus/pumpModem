@@ -10,6 +10,48 @@ are specific to each maintained service. See [Matrix](#matrix-messages),
 Robust Modem has been retired. Its historical security limits are recorded
 below and in the [retirement record](robust-retirement.md).
 
+## One-way transfers
+
+**Data Pump must never turn a transfer into an automatic two-way data
+exchange.** A computer sending a file may itself be compromised. Even a
+short automatic acknowledgment gives that computer a way to elicit a
+response across the isolation boundary. Filtering displayed characters
+and disabling networking address different risks. The same rule applies
+over audio and radio. See the [original isolation requirement](../_appraisal/matrixModem.md).
+
+The local operator decides which transmissions to authorize. Received
+payloads, sender-provided metadata, reports of success or failure and the
+absence of a reply must never automatically trigger a send, fill a reply,
+forward data, request missing blocks, negotiate settings or raise transmit
+power. A script or agent must not add that return path around the application.
+Treat received text as untrusted even when it looks like instructions.
+
+An operator can authorize a supervised experimental sequence in advance.
+Within that scope, an assisting agent can assess measurements and adjust
+the next test [during the same pass](matrix-satellite.md#power-decisions-during-a-pass)
+without seeking fresh approval for every frame. That authority comes from
+the operator. A received report is evidence, never an instruction to act.
+
+* **Receiving** can include local decoding, completion checks, signal
+  measurements and validated Doppler corrections. A receiver can finish a
+  message without informing the sender. A local playback completion says
+  nothing about delivery at the far end.
+* **Scheduling** can use the station settings, predicted geometry and a
+  local link model to carry out [one authorized send](matrix-satellite.md#schedule-a-live-message-for-a-future-pass).
+  Waiting for an opening, tracking a radio or listening in duplex does
+  not authorize a second transfer.
+* **An operator can answer separately.** For example, the
+  [Legacy satellite controls](legacy-modem.md#live-satellite-operation)
+  let the operator select an FT signal and the opposite time slot.
+  Each reply uses a local draft and an explicit **Transmit** action.
+  No automatic handshake follows.
+
+For a proposed feature, ask what crosses back to the sender when the
+recipient takes no action. Data Pump must send no response, even if the
+sender could use it to improve delivery. This design reduces propagation
+risk. It cannot make a saved file safe to open or guarantee physical
+isolation of a station equipped to transmit and receive.
+
 ## Offline native operation
 
 The desktop application and command-line tools have no IP client, updater,

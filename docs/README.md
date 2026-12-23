@@ -27,7 +27,9 @@ open qualification.
 
 The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
 single-radio tracking and passive searches, USB control, and the limits of
-satellite identification and prediction recovery.
+satellite identification and prediction recovery. For supervised tests,
+see [power decisions during a pass](matrix-satellite.md#power-decisions-during-a-pass)
+and the [one-way transfer requirement](security.md#one-way-transfers).
 
 The [human-curated regression suites study](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)
 traces how operator feedback shaped testing during AI-assisted development.

@@ -396,6 +396,13 @@ a missed reply. There is no blanket 10 W LEO EIRP limit. AO-73 retains a
 modeled peak EIRP limit of about 25 W. Choose a lower station limit as
 needed, especially for a directional antenna.
 
+During an attended test, [check the uplink and the return separately](matrix-satellite.md#power-decisions-during-a-pass)
+while the pass is still usable. The higher demand comparisons described
+there belong to Matrix scheduling. Legacy **Tune / reply** still needs an
+operator-selected signal, a local draft and an explicit **Transmit**.
+An FT report is evidence for the experimenter. It cannot authorize another
+send or change the power target. See [one-way transfers](security.md#one-way-transfers).
+
 At 0 dBi the Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or
 **1.75 W on 70 cm**, except **AO-7 B** at **0.35 W**. Positive net gain
 reduces these minima. Numeric ceilings bypass the Auto minimum. **Auto**

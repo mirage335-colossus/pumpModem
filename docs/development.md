@@ -424,6 +424,11 @@ programs that reproduce them, together with their recorded outputs.
 
 ## Shared security and presentation
 
+Preserve [one-way transfers](security.md#one-way-transfers) in every modem,
+frontend and integration. Check both a received message and silence after
+a send. Neither may initiate a reply, a retry or a negotiation. Test local
+prediction and operator-authorized scheduling independently of delivery.
+
 Restrict received content before it reaches native GUI text, clipboard requests,
 CLI text output, or transmit-draft processing. The allowed-byte policy and
 Developer/Shellcode exception are defined in [security](security.md#received-content-presentation)

@@ -186,6 +186,41 @@ level. An operator can compare a known output with a timestamped
 independent observation later. That is a separate measurement procedure.
 It never becomes an automatic two-way exchange in Data Pump.
 
+### Interpreting evidence during a pass
+
+**23 December 2026 · operating clarification.** For a supervised experiment,
+including one with AI assistance, use the remaining pass to distinguish
+an underdriven uplink from a downlink that falls short at the intended
+receiver. The [in-pass checklist](../../../docs/matrix-satellite.md#power-decisions-during-a-pass)
+and the [one-way transfer rule](../../../docs/security.md#one-way-transfers)
+apply together. The operator can act promptly on independent evidence.
+Building a spot watcher or a reply detector that automatically requests
+more power, another transmission or a different waveform would violate
+that rule.
+
+Three observations illustrate why the distinction matters.
+
+* [No transmission](rs44-evening-pass.md#why-the-outbound-test-failed).
+  Two controllers competed for the radio. A received call and an empty
+  spot search supplied no test of the proposed uplink power.
+* [A weak meter indication](field-lessons.md). On the later RS-44 pass,
+  the IC-7100 indicated 16–19 on its 0–255 Po scale at the 4 W setting.
+  N2YZH and KK7MNC nevertheless reported receiving AB3PI. Those numbers
+  are instrument readings and a requested setting. They do not calibrate
+  radiated watts or identify a generally adequate power.
+* [A delayed report](second-pass.md#what-the-other-stations-sent).
+  The spot for the 15:51:00 UTC call was absent at 15:53:19 and visible
+  at 16:00:46. A two-minute timeout would have mistaken reporting delay
+  for evidence of a failed call.
+
+For a useful comparison, [record](field-lessons.md#what-to-record) the UTC
+slot, both path geometries, radio command, measured output if available,
+assumed relay gain and load, and independent receiver level with its
+reference bandwidth. Label unknowns. The FT4 observations constrain the
+combined path for those stations. Demonstrating the indoor Matrix goal
+requires a complete Matrix decode at the intended receiver under stated
+antenna, building and noise conditions.
+
 ## An indoor receiver
 
 [ITU-R P.2109-2, Annex 1](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.2109-2-202308-I!!PDF-E.pdf#page=4)

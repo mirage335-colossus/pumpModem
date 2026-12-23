@@ -15,6 +15,11 @@ native desktop console, optional terminal/framebuffer/browser frontends, audio
 channel simulation, and bounded in-memory receive handling. Communication uses
 PCM or analog audio interfaces. Saves are explicit.
 
+Data Pump is designed for [one-way transfers](docs/security.md#one-way-transfers)
+between computers. To limit the spread of malware, Data Pump must never
+let incoming data trigger an automatic reply or take control of a send.
+Transmission authority comes from the local operator.
+
 ## Modem availability
 
 Fast, Matrix and Legacy are available. Ordinary launches open **Screensaver**,

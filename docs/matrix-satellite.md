@@ -7,6 +7,14 @@ an orbital-data service or start Gpredict. Use locally supplied files or paste
 elements into the tab. The [research notes](../_ref/satellite/Astra-6.3/README.md)
 cover the signal model, sources, catalog and limitations.
 
+Plan for the destination to receive the **complete Matrix FSK message on
+an omnidirectional antenna**, with substantial reserve for indoor reception
+where feasible. Set the [receiving area and building loss](#set-a-reception-area)
+before assessing the path. The receiver can be entirely passive.
+[One-way operation](security.md#one-way-transfers) rules out automatic
+delivery reports and retries. For an attended field test, see
+[power decisions during a pass](#power-decisions-during-a-pass).
+
 ## Work on the Satellite tab
 
 Select **Satellite Modem** immediately below **Matrix Modem** in the modem
@@ -1091,11 +1099,11 @@ a weak result to the satellite. For an agreed **Shared C/N₀**, the plan
 must still supply that level at the destination with the selected indoor
 loss. If it cannot, select a more robust common profile or a better path.
 
-The planner needs no previous on-air attempt, return channel, decode,
-acknowledgment or report. It sends no probe and never retransmits a message
-because the receiver was silent. The receiving station need not transmit.
-A readable remote FT report and the local RF meter cannot establish
-transponder output. See the [field evidence and preflight procedure](../_ref/satellite/Astra-6.3/one-way-link-margin.md).
+**A failed fit is a forecast.** The planner can compare complete candidate
+windows in the current pass before the first emission. There is no need
+to wait for a pass to end or for an on-air failure. It sends no probe,
+waits for no acknowledgment and never retransmits or raises the target
+because the receiver was silent. See the [preflight calculation](../_ref/satellite/Astra-6.3/one-way-link-margin.md#decision-before-a-single-emission).
 
 **Radio control → Manual** uses the selected watts directly for planning. Set
 and measure the radio output yourself. When switching from **Auto** to
@@ -1215,6 +1223,53 @@ Satellite link planning and synthetic relay audio now use the same
 These are scenarios, without measurements of your radio or the payload.
 The menu changes the forecast and simulated signal levels. It does not
 alter the live radio's noise figure or detector threshold.
+
+### Power decisions during a pass
+
+For an operator or an AI agent assisting with an authorized, supervised
+experiment, **diagnose a weak return while the pass is still useful**.
+Prepare the radio, clock and any independent receiver before acquisition.
+An agent working within an operator-authorized test sequence can adjust
+the next test in the same pass. Do not wait out the pass to see whether
+a reporting website eventually posts a spot. These are decisions about
+separate test transmissions. Data Pump does not run this procedure as
+an automatic feedback loop.
+
+1. **Check what went up.** Verify the slot, inversion, Doppler-corrected
+   split, data mode, USB audio route and drive. Compare commanded power
+   with measured RF output if available. Include antenna gain and feed
+   loss. A power setting, Po indication or successful audio playback
+   alone cannot establish radiated power.
+2. **Check whether the current target is being reached.** Use measured
+   or estimated ground output, net gain and range at the time of the test
+   to estimate spacecraft input. **Sat RX** and **Sat S/N** show the
+   modeled input and its ratio to receiver noise in 2.5 kHz. Compare
+   demand before compression with **Auto target**.
+   Check **Carrier** for estimated output after shared limiting.
+   Correct routing or tuning errors first. If the uplink is underdriven
+   and there is headroom, raise ground RF power toward the existing
+   target for the next authorized test. Recheck as the range closes.
+3. **Check what reaches the intended listener.** Compare a time-matched
+   independent return, if available, with the downlink estimate for that
+   receiver. Hearing another strong caller does not establish your uplink.
+   A weak return alone cannot separate relay gain, loading, propagation
+   and receiver losses. In a Matrix plan, check **min RX margin** and
+   **Extra RX loss after reserve** with realistic peer gain and indoor
+   loss across the message.
+4. **Consider a higher demand target only if needed.** If the uplink
+   appears to meet the target yet the receiver still lacks margin, assess
+   a higher target now. Matrix Auto compares [eligible targets](#choosing-tx-power)
+   during preflight. Respect station limits, relay operator guidance,
+   courtesy and overlapping passbands. Reduce drive if the return shows
+   overload. If the radio or relay is already at its limit, consider a
+   more robust shared waveform, a better opening or a better receive path.
+   Make adjustments between tests. Matrix holds the radio's RF setting
+   through each send while courtesy can still vary the audio envelope.
+
+Record the settings, geometry, measured levels and uncertainties separately.
+The [Cedar Park examples](../_ref/satellite/Astra-6.3/one-way-link-margin.md#interpreting-evidence-during-a-pass)
+show why a missing spot and a low meter reading are poor reasons to increase
+drive on their own.
 
 ### Average power courtesy
 
