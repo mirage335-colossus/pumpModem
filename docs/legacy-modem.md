@@ -55,9 +55,11 @@ stopped.
    [serial access and optional persistent setup](matrix-satellite.md#transmitting-under-direct-control).
 2. Check latitude and east longitude. The initial site comes from saved
    predictions, otherwise Cedar Park, Texas. Enter negative longitude for
-   locations west of Greenwich. **Apply** also reloads the
-   local prediction file and fills gaps with bundled elements. Site changes
-   here are local to Legacy. The tab never downloads orbital data.
+   locations west of Greenwich. **Apply** reloads the shared local prediction
+   files and applies the station edits for this session. Use **Setup → Save
+   predictions** to keep the applied station and changes to live beacon
+   measurements and fits. Matrix reads the same directory. Neither modem
+   downloads orbital data. See [updating, reloading and undoing predictions](matrix-satellite.md#import-and-save-local-predictions).
 3. Select an operation. Click a satellite or use **Auto** to take the
    highest eligible pass and stay with it above **Min. elevation**.
    The list shows predicted elevation, planned RX dial in MHz for compatible
@@ -125,7 +127,7 @@ no pass in the window or a marginal pass that might disappear. **Hz now**
 uses the current geometry when there is no distinct peak to quote.
 
 These are [model estimates](../_ref/satellite/Astra-6.3/pass-readouts.md#legacy-pass-start-and-receive-doppler),
-including the site radius in the local prediction snapshot (default 5 mi).
+including the site radius in the shared station settings (default 5 mi).
 **TLE** uses element age. **Fit** uses a local correction supported by
 beacon measurements. **Fit (age)** retains the correction with the
 age-based allowance when the data cannot support a narrower estimate.
@@ -267,6 +269,13 @@ For weak FT4 signals it can also combine the phases of three adjacent
 symbols when ordinary decoding of a stationary candidate fails. In a
 [crowded RS-44 recording](../_ref/satellite/Astra-6.3/rs44-morning-pass.md#a-bounded-intensive-ft4-retry)
 this recovered three more callers. The retry is specific to FT4.
+
+For FT4, Intensive also looks for weak bursts with energy concentrated
+in the four possible tones. After a decode, it can check the same audio
+frequency and slot timing again 15 and 30 seconds later while the recording
+remains continuous. Each new message must pass its own parity, CRC and
+format checks. These are receive-only searches. They neither reply nor
+adjust transmit power. See the [Highland replay and limits](../_ref/satellite/Astra-6.3/rs44-highland-reception.md).
 
 The **GPU** checkbox immediately to its right requests the shared Matrix
 Vulkan backend for Legacy live and historical synchronization candidates,

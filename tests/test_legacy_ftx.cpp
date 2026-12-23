@@ -133,6 +133,69 @@ void independent_audio() {
         ft4.text.contains("K1JT WB4HXE 559 GA"),"FT Roundup exchanges were lost or incorrectly unpacked");
     check(ft4.stats.decoded==ft4.text.size(),"Overlapping windows duplicated one FT4 transmission");
 }
+void highland_ft4() {
+    // Each weak burst must also work from a cold start. There is no
+    // preceding call, UTC alignment input, or known text in the decoder.
+    for(const auto* file:{"ft4-highland-261223_143022.s16le","ft4-highland-261223_143037.s16le"}) {
+        const auto pcm=fixture(file);
+        const auto result=receive(pcm,true);
+        check(result.stats.decoded==1&&result.text.contains("CQ KD2YIB FN22"),
+              "Independent weak FT4 burst missed or duplicated");
+        check(result.stats.contrast_refinements>0&&result.stats.contrast_refinements<=6*result.stats.windows&&
+              !result.stats.repeat_refinements,"Cold-start FT4 exceeded its search budget");
+    }
+    // Two different messages on the same carrier, separated by a silent
+    // slot. The next same-parity slot is also silent.
+    auto pcm=fixture("ft4-highland-261223_142852.s16le");
+    pcm.resize(15*sample_rate);
+    const auto next=fixture("ft4-highland-261223_142907.s16le");
+    pcm.insert(pcm.end(),next.begin(),next.end());
+    pcm.resize(38*sample_rate);
+    unsigned reports=0,signoffs=0;
+    FtxBrowser browser(true,[&](Config c,std::string_view text,std::int64_t at,bool grid) {
+        check(c.mode==Mode::ft4&&at>=0&&(at<sample_rate||
+              (at>=15*sample_rate&&at<16*sample_rate)),"FT4 history invented a burst in a silent slot");
+        if(text=="WB0WQS NF3R +15") {
+            check(at<sample_rate&&!grid,"FT4 report lost its time or type");
+            ++reports;
+        } else if(text=="WB0WQS NF3R RR73") {
+            check(at>=15*sample_rate&&std::abs(c.carrier_hz-1421)<6,"FT4 signoff lost its time or carrier");
+            ++signoffs;
+        } else check(text=="CQ KD2YIB FN22","Unexpected FT4 text in Highland audio");
+    });
+    browser.push(pcm);
+    const auto stats=browser.statistics();
+    check(reports==1&&signoffs==1&&stats.repeat_refinements>0&&stats.repeat_refinements<=4*stats.windows,
+          "FT4 repeat search missed a changed payload or exceeded its budget");
+    browser.reset();
+    browser.push(std::span<const float>(pcm).last(16*sample_rate));
+    const auto reset=browser.statistics();
+    check(!reset.repeat_refinements&&!reset.decoded,"FT4 history crossed a reset");
+}
+void ft4_repeat_interference() {
+    // A real decode arms later timing hypotheses. The entire remainder
+    // contains noise and a carrier inside the first symbol's tone bin.
+    constexpr double carrier=1354.;
+    const auto burst=transmit(Mode::ft4,carrier,"CQ K1ABC FN42");
+    std::vector<float> pcm(38*sample_rate);
+    std::copy(burst.begin(),burst.end(),pcm.begin()+sample_rate/2);
+    std::mt19937 random(331798);
+    std::normal_distribution<float> noise(0,.08f);
+    for(std::size_t n=7*sample_rate;n<pcm.size();++n)
+        pcm[n]=noise(random)+.15f*float(std::sin(2*std::numbers::pi*(carrier+4)*n/sample_rate));
+    FtxBrowser browser(true,[](Config c,std::string_view text,std::int64_t start,bool) {
+        check(c.mode==Mode::ft4&&text=="CQ K1ABC FN42"&&std::abs(start-sample_rate/2)<384,
+              "FT4 repeat search reported a message in interference");
+    });
+    for(int n=0;n<38;++n) {
+        browser.push(std::span<const float>(pcm).subspan(n*sample_rate,sample_rate));
+        if(n==7||n==22||n==37) {
+            const auto stats=browser.statistics();
+            check(stats.decoded==1&&stats.repeat_refinements==std::uint64_t((n-7)/15),
+                  "FT4 history did not try each repeat once, or duplicated a decode");
+        }
+    }
+}
 void unsupported_format() {
     // Synthetic i3=0, n3=3 Field Day codeword. The pinned FT4 encoder
     // produced these tones from 0c2830887395111100c0. Use continuous-phase
@@ -235,7 +298,9 @@ void historical_affine(Mode mode,double slope) {
         check(hits==unsigned(intensive)&&stats.historical_decoded==hits,
               "Intensive trajectory search failed to add exactly one complete FT signal");
         check((stats.trajectory_windows!=0)==intensive&&(stats.trajectory_refinements!=0)==intensive&&
-              stats.trajectory_windows<=48*stats.windows&&stats.trajectory_refinements<=44*stats.windows,
+              stats.trajectory_windows<=48*stats.windows&&stats.trajectory_refinements<=44*stats.windows&&
+              stats.contrast_refinements<=(intensive?6:0)*stats.windows&&
+              stats.repeat_refinements<=(intensive?4:0)*stats.windows,
               "Historical trajectory work escaped the per-window bounds");
         check(!stats.gpu_windows&&stats.gpu_status=="CPU","CPU FT history dispatched GPU work");
         browser.reset();
@@ -311,7 +376,9 @@ void search_backend(bool require_gpu) {
             const auto a=cpu.statistics(),b=other.statistics();
             check(!expected.empty()&&expected==observed&&a.candidates==b.candidates&&a.windows==b.windows&&
                 a.subtractions==b.subtractions&&a.trajectory_windows==b.trajectory_windows&&
-                a.trajectory_refinements==b.trajectory_refinements,"FT backend transition changed capture results");
+                a.trajectory_refinements==b.trajectory_refinements&&
+                a.contrast_refinements==b.contrast_refinements&&a.repeat_refinements==b.repeat_refinements,
+                "FT backend transition changed capture results");
             check((b.trajectory_windows>0)==historical,"Historical FT trajectory pass missing or active during ordinary search");
             if(require_gpu&&historical)check(b.gpu_windows>=b.trajectory_windows+2*b.windows,
                 "Intensive FT synchronization did not reach the GPU");
@@ -338,7 +405,8 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--require-gpu"){search_backend(true);return 0;}
         if(argc==2&&std::string_view(argv[1])=="--require-fallback"){search_backend(false);return 0;}
         check(argc==1,"Expected --require-gpu or --require-fallback");
-        tone_paths();packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
+        tone_paths();packing();physical_envelopes();independent_audio();highland_ft4();ft4_repeat_interference();
+        unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);
         weak_ft4_group();

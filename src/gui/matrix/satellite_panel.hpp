@@ -240,6 +240,7 @@ private:
     std::optional<double> path_loss_;
     unsigned excellent_=60;
     satellite::Predictions predictions_;
+    satellite::Predictions prediction_baseline_;
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;
     std::optional<double> custom_offset_,channel_,accepted_channel_;

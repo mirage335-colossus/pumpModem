@@ -20,6 +20,7 @@ struct RelayObservation {
     Detection::Kind kind = Detection::ft4;
     std::optional<Site> qth{};
     std::optional<double> rf_hz{};
+    bool operator==(const RelayObservation&) const = default;
 };
 
 // A local Listen-only aid. One instance per station, parent orbit and mode.

@@ -191,6 +191,26 @@ bool same(const Decoded& a,const Decoded& b,double frequency_tolerance) {
     return std::memcmp(a.message.payload,b.message.payload,10)==0&&std::abs(a.frequency-b.frequency)<frequency_tolerance&&std::abs(a.start-b.start)<sample_rate;
 }
 
+// Rank weak stationary FT4 proposals independently of their Costas score.
+// Over the 87 data symbols compare the strongest of the four possible
+// tones with the adjacent skirts on the same time/frequency subgrid.
+// No hard decisions, decoded bits or expected messages enter this score.
+int ft4_contrast(const ftx_waterfall_t& wf,const ftx_candidate_t& c) {
+    const int low=std::max(0,c.freq_offset-4),high=std::min(wf.num_bins,c.freq_offset+8);
+    const int neighbors=high-low-4;
+    int sum=0;
+    for(int t=1;t<FT4_NN-1;++t) {
+        if((t-1)%FT4_SYNC_OFFSET<FT4_LENGTH_SYNC)continue;
+        const auto* row=wf.mag+(c.time_offset+t)*wf.block_stride+
+            (c.time_sub*wf.freq_osr+c.freq_sub)*wf.num_bins;
+        const auto* tones=row+c.freq_offset;
+        sum+=neighbors*int(*std::max_element(tones,tones+4));
+        for(int k=low;k<c.freq_offset;++k)sum-=row[k];
+        for(int k=c.freq_offset+4;k<high;++k)sum-=row[k];
+    }
+    return sum*8/neighbors;
+}
+
 // Revisit a few complete Costas proposals using the received audio. The
 // coarse waterfall samples time and frequency in half-symbol/half-tone steps.
 // After removing the known sync tones, a short FFT estimates frequency within
@@ -452,7 +472,9 @@ private:
         Config config;config.mode=g_.mode;config.carrier_hz=decoded.frequency;config.historical_search=historical;
         if(callback_)callback_(config,decoded.text,decoded.start,decoded.standard_grid);
     }
-    std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,bool historical,std::span<const float> pcm) {
+    enum class Pass { ordinary, intensive, residual };
+    std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,Pass pass,std::span<const float> pcm) {
+        const bool historical=pass!=Pass::ordinary;
         std::array<ftx_candidate_t,240> candidates{};
         const int count=search_.find(wf,historical?240:160,candidates.data(),historical?8:10,
             -g_.first_data,wf.num_blocks-g_.last_data);
@@ -491,16 +513,16 @@ private:
                 accept(std::move(result));
         }
         if(live_refine_||historical) {
-            // Only revisit leading sync proposals. In live search, try a
+            // First revisit leading sync proposals. In live search, try a
             // given grid point once across overlapping rolling windows.
             const auto pcm_origin=static_cast<std::int64_t>(blocks_*g_.period)-static_cast<std::int64_t>(pcm.size());
-            auto refine=[&](ftx_candidate_t candidate,double shift,int step) {
-                auto result=proposal(candidate,shift);
+            auto fit=[&](Decoded result,int step,std::uint64_t& attempts,int bin_shift=0) {
                 const auto start=result.start-pcm_origin;
                 if(decoded.size()>=64||start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm.size()))return;
                 if(result.frequency<0||result.frequency>ftx_search_high_hz)return;
                 if(!historical) {
-                    const auto key=std::pair{result.start,2*candidate.freq_offset+candidate.freq_sub+int(shift)};
+                    const auto& c=result.candidate;
+                    const auto key=std::pair{result.start,2*c.freq_offset+c.freq_sub+bin_shift};
                     if(std::find(tried_.begin(),tried_.end(),key)!=tried_.end())return;
                     tried_.push_back(key);
                     if(tried_.size()>64)tried_.pop_front();
@@ -511,12 +533,16 @@ private:
                 };
                 if(std::any_of(decoded.begin(),decoded.end(),covered)||
                     (!historical&&std::any_of(remembered_.begin(),remembered_.end(),covered)))return;
-                if(historical)++stats_.trajectory_refinements;
+                if(historical)++attempts;
                 if(refinement_->decode(pcm,static_cast<int>(start),result,step,historical)&&
                    (!historical||(result.frequency>=0&&result.frequency<ftx_search_high_hz)))accept(std::move(result));
             };
-            for(int n=0;n<std::min(historical?10:6,count)&&candidates[n].score>=(historical?10:12);++n)
-                refine(candidates[n],0,0);
+            auto refine=[&](ftx_candidate_t candidate,double shift,int step) {
+                fit(proposal(candidate,shift),step,stats_.trajectory_refinements,int(shift));
+            };
+            int leading=0;
+            while(leading<std::min(historical?10:6,count)&&candidates[leading].score>=(historical?10:12))
+                refine(candidates[leading++],0,0);
             // Each hop adds that many complete frame starts. Overlap one
             // block for the half-symbol grid and include the first window.
             const int last=wf.num_blocks-g_.symbols+2;
@@ -541,6 +567,40 @@ private:
             });
             for(std::size_t n=0;n<std::min<std::size_t>(retry.size(),12);++n)
                 refine(retry[n].candidate,retry[n].shift,retry[n].step);
+            // A weak burst can rank far below the first ten sync peaks.
+            // Keep the original search intact. Spend six more fits only
+            // on newly complete starts in the original Intensive window.
+            if(pass==Pass::intensive&&g_.mode==Mode::ft4) {
+                std::array<std::pair<int,int>,candidates.size()> ranked;
+                int used=0;
+                for(int n=leading;n<count;++n) {
+                    const auto& c=candidates[n];
+                    if(c.time_offset<first||c.time_offset>=last)continue;
+                    const auto start=proposal(c).start-pcm_origin;
+                    if(start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm.size()))continue;
+                    ranked[used++]={-ft4_contrast(wf,c),n};
+                }
+                const int limit=std::min(used,6);
+                std::partial_sort(ranked.begin(),ranked.begin()+limit,ranked.begin()+used);
+                for(int n=0;n<limit;++n)
+                    fit(proposal(candidates[ranked[n].second]),0,stats_.contrast_refinements);
+
+                // A caller may return on the same parity after two or four
+                // slots. Use only its measured time and frequency. The new
+                // frame can carry entirely different text or be absent.
+                const auto end=pcm_origin+static_cast<std::int64_t>(pcm.size());
+                const auto latest=end-g_.symbols*g_.period;
+                const auto previous=latest-g_.hop*g_.period;
+                const auto budget=stats_.repeat_refinements+4;
+                for(auto it=remembered_.rbegin();it!=remembered_.rend()&&stats_.repeat_refinements<budget;++it) {
+                    Decoded next;
+                    next.frequency=it->frequency;
+                    next.start=it->start+15*sample_rate;
+                    if(next.start<=previous)next.start+=15*sample_rate;
+                    if(next.start>previous&&next.start<=latest)
+                        fit(std::move(next),0,stats_.repeat_refinements);
+                }
+            }
         }
         return decoded;
     }
@@ -558,13 +618,13 @@ private:
         ++stats_.windows;
         auto wf=spectrum_.wf;wf.num_blocks=static_cast<int>(magnitudes_.size()/wf.block_stride);wf.mag=magnitudes_.data();
         const auto origin=end-static_cast<std::int64_t>(wf.num_blocks*g_.period);
-        auto found=decode(wf,origin,false,pcm_);
+        auto found=decode(wf,origin,Pass::ordinary,pcm_);
         for(const auto& result:found)publish(result,false);
         if(!historical_)return;
         // Revisit the same immutable recorded observations. At most two
         // successfully fitted signals are removed before one residual pass.
         // This remains bounded even in a crowded band or a noise-only stream.
-        for(const auto& result:decode(wf,origin,true,pcm_))publish(result,true);
+        for(const auto& result:decode(wf,origin,Pass::intensive,pcm_))publish(result,true);
         if(found.empty())return;
         auto residual=pcm_;const auto pcm_origin=end-static_cast<std::int64_t>(residual.size());
         unsigned removed=0;
@@ -581,7 +641,7 @@ private:
                 if(offset/g_.period>=skip)residual_magnitudes.insert(residual_magnitudes.end(),next.begin(),next.end());
             }
             auto residual_wf=residual_spectrum.wf;residual_wf.num_blocks=wf.num_blocks;residual_wf.mag=residual_magnitudes.data();
-            for(const auto& result:decode(residual_wf,origin,true,residual))publish(result,true);
+            for(const auto& result:decode(residual_wf,origin,Pass::residual,residual))publish(result,true);
         }
     }
     bool subtract(std::vector<float>& residual,std::int64_t origin,const Decoded& decoded) {
@@ -715,6 +775,8 @@ FtxStatistics FtxBrowser::statistics()const {
     result.gpu_status=impl_->search.status;result.gpu_windows=impl_->search.gpu_windows;
     result.trajectory_windows+=other.trajectory_windows;
     result.trajectory_refinements+=other.trajectory_refinements;
+    result.contrast_refinements+=other.contrast_refinements;
+    result.repeat_refinements+=other.repeat_refinements;
     result.windows+=other.windows;result.candidates+=other.candidates;result.decoded+=other.decoded;
     result.subtractions+=other.subtractions;result.historical_decoded+=other.historical_decoded;return result;
 }

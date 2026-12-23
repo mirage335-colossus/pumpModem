@@ -3,6 +3,7 @@
 #include "datapump/satellite/terrain.hpp"
 #include "../src/gui/application.hpp"
 #include "fixture_keyfile.hpp"
+#include "fixture_satellite_radio.hpp"
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -172,6 +173,52 @@ void saved_height() {
     check(changed.site&&changed.site->altitude_m==274.25&&changed.adjustments.empty()&&changed.observations.empty(),
           "height override lost geoid conversion or reused old beacon context");
 }
+void prediction_events() {
+    const auto root=std::filesystem::temp_directory_path()/("dp-satellite-events-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(std::filesystem::create_directory(root),"temporary prediction directory");
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup(){std::error_code e;std::filesystem::remove_all(root,e);}
+    } cleanup{root};
+#ifdef _WIN32
+    check(!_wputenv_s(L"LOCALAPPDATA",root.c_str()),"set prediction directory");
+#elif defined(__APPLE__)
+    check(!setenv("HOME",root.c_str(),1),"set prediction directory");
+#else
+    check(!setenv("XDG_DATA_HOME",root.c_str(),1),"set prediction directory");
+#endif
+    const auto dir=prediction_directory();
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    check(panel.activate(C::satellite_show_gpredict),"open prediction panel");
+    const std::string rs=
+        "1 44909U 19096E   20121.19801016  .00000010  00000-0  00000+0 0  9993\n"
+        "2 44909  82.5240  27.3787 0217431 339.6534  19.6000 12.79706684 16018";
+    fields[static_cast<unsigned>(F::satellite_import)].text=rs;
+    check(panel.activate(C::satellite_load),"import one satellite");
+    Predictions external;
+    external.elements[43803]={
+        "1 43803U 18099AX  26354.41881063  .00007959  00000-0  20451-3 0  9991",
+        "2 43803  97.3908  58.4078 0004220 336.2762  23.8289 15.39557772442222"};
+    save_predictions(dir,external,1800000000.);
+    check(panel.activate(C::satellite_save),"save local changes after external update");
+    auto combined=load_latest(dir);
+    check(combined.elements.at(44909).line1==rs.substr(0,rs.find('\n'))&&
+          combined.elements.at(43803).line1==external.elements.at(43803).line1,
+          "saving one satellite overwrote another update");
+    fields[static_cast<unsigned>(F::satellite_import)].text=rs;
+    check(panel.activate(C::satellite_load),"repeat import");
+    // A local unsaved station edit must be discarded on explicit reload.
+    panel.edit_position(F::satellite_latitude,"41");
+    check(panel.activate(C::satellite_set_site),"edit station");
+    check(panel.activate(C::satellite_reload),"reload shared predictions");
+    check(combined.site&&std::abs(std::stod(fields[static_cast<unsigned>(F::satellite_latitude)].text)-
+          combined.site->latitude_deg)<1e-6,"reload did not restore saved station");
+    check(panel.activate(C::satellite_save)&&
+          fields[static_cast<unsigned>(F::satellite_feedback)].text.find("No prediction changes")!=std::string::npos,
+          "reload created spurious changes");
+}
 const ui::Control& control(F f,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.field==f&&c.page==page)return c;
     throw std::runtime_error("control not found");
@@ -264,7 +311,12 @@ void moving_globe() {
 void model() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
-    SatellitePanel panel(fields);
+    auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    SatelliteHardware hardware;
+    hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    SatellitePanel panel(fields,hardware);
     const auto el=builtin_elements().at(44909);
     Orbit orbit(el.line1,el.line2);
     const auto utc=orbit.epoch_utc()+360;
@@ -358,6 +410,10 @@ void model() {
     panel.poll(utc+4,true,true,false);
     check(status.find("Rejected test budget")!=std::string::npos&&panel.console_notice()=="Rejected test budget",
           "rejected plan not reported");
+    // The missing-port case above releases the receiver on each poll.
+    // Give acquisition a continuous dwell on an in-memory radio.
+    get(F::satellite_serial).text="fixture";
+    check(panel.activate(C::satellite_set_site),"Could not apply fixture radio port");
     panel.commit_link(panel.channel());
     for(int seconds:{5,20,35,46})panel.poll(utc+seconds,true,true,false,300.,1.,&applied);
     const auto stepped=panel.scale_windows().matrix;
@@ -2361,7 +2417,7 @@ int main(int argc,char** argv) {
         }
         if(all||group=="--application") {
             simulated_reception();relay_hypotheses();listening_forecast();
-            satellite_subtabs();application();private_file();saved_height();
+            satellite_subtabs();application();private_file();saved_height();prediction_events();
         }
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

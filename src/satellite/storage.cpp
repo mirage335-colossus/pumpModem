@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -31,6 +32,9 @@ constexpr std::size_t max_samples = 96;
 constexpr std::size_t max_relay_samples = 9 * 32;
 constexpr std::size_t max_relay_total = 8192;
 constexpr std::string_view magic = "DATAPUMP-SATELLITES 1";
+constexpr std::string_view station_magic = "DATAPUMP-STATION 1";
+constexpr std::string_view learning_magic = "DATAPUMP-LEARNING 1";
+enum class Event { elements, station, learning };
 
 [[noreturn]] void invalid(const char* message) {
     throw std::invalid_argument(message);
@@ -115,6 +119,13 @@ bool has_learned_data(const Predictions& p) {
     return !p.adjustments.empty() || !p.observations.empty() || !p.relay_observations.empty();
 }
 
+void clear_station_learning(Predictions& p) {
+    p.adjustments.clear();
+    p.observations.clear();
+    p.relay_observations.clear();
+    p.receiver_tag = 0;
+}
+
 bool direct_beacon(int id, double frequency) {
     const auto modes = catalog();
     return std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
@@ -191,9 +202,13 @@ int validated_id(std::string_view a, std::string_view b) {
 
 // A saved snapshot includes original TLE lines and independent station
 // adjustments. A partial or malformed file is never applied.
-Predictions parse_snapshot(std::string_view text) {
+Predictions parse_snapshot(std::string_view text, Event& kind) {
     const auto ls = lines(text);
-    if (ls.size() < 3 || ls.front() != magic) invalid("Unknown satellite snapshot format");
+    if (ls.size() < 3) invalid("Incomplete satellite file");
+    if (ls.front() == magic) kind = Event::elements;
+    else if (ls.front() == station_magic) kind = Event::station;
+    else if (ls.front() == learning_magic) kind = Event::learning;
+    else invalid("Unknown satellite snapshot format");
     Predictions p;
     bool site_seen = false, radius_seen = false, receiver_seen = false, ended = false;
     std::size_t relay_total = 0;
@@ -239,7 +254,8 @@ Predictions parse_snapshot(std::string_view text) {
             if ((!radius && value != "exact") || !valid_radius(radius)) invalid("Invalid station radius");
             p.radius_miles = radius;
             radius_seen = true;
-        } else if (tag == "TLE") {
+        } else if ((kind == Event::elements && tag == "TLE") ||
+                   (kind == Event::learning && tag == "PARENT")) {
             int id = 0;
             if (!(in >> id) || (in >> extra) || i + 2 >= ls.size())
                 invalid("Invalid snapshot TLE record");
@@ -355,7 +371,9 @@ Predictions parse_snapshot(std::string_view text) {
             invalid("Unknown satellite snapshot record");
         }
     }
-    if (!ended || p.elements.empty() || (!p.site && !p.adjustments.empty()))
+    if (!ended || (p.elements.empty() != (kind == Event::station)) ||
+        (kind != Event::elements && (!site_seen || !radius_seen)) ||
+        (!p.site && has_learned_data(p)))
         invalid("Incomplete satellite snapshot or missing ground station");
     for (const auto& [id, a] : p.adjustments) {
         (void)a;
@@ -367,18 +385,19 @@ Predictions parse_snapshot(std::string_view text) {
     return p;
 }
 
-std::string serialize(const Predictions& p) {
-    if (p.elements.empty() || p.elements.size() > max_records ||
+std::string serialize(const Predictions& p, Event kind) {
+    if ((p.elements.empty() != (kind == Event::station)) || p.elements.size() > max_records ||
         p.adjustments.size() > max_records || p.observations.size() > max_records ||
         p.relay_observations.size() > max_records)
         invalid("Invalid satellite count");
-    if (!p.site && (!p.adjustments.empty() || !p.observations.empty() || !p.relay_observations.empty()))
+    if (!p.site && (kind != Event::elements || has_learned_data(p)))
         invalid("Satellite adjustments and observations require a ground station");
     if (!valid_radius(p.radius_miles)) invalid("Invalid station radius");
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
-    out << magic << '\n';
+    out << (kind == Event::station ? station_magic :
+            kind == Event::learning ? learning_magic : magic) << '\n';
     if (p.site) {
         validate_site(*p.site);
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
@@ -389,7 +408,8 @@ std::string serialize(const Predictions& p) {
         out << "RECEIVER " << tag << '\n';
     for (const auto& [id, e] : p.elements) {
         if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
-        out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
+        out << (kind == Event::learning ? "PARENT " : "TLE ")
+            << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
     }
     for (const auto& [id, a] : p.adjustments) {
         if (!p.elements.contains(id)) invalid("Adjustment has no matching TLE");
@@ -443,7 +463,7 @@ std::string serialize(const Predictions& p) {
 }
 
 // Return the lexicographic date plus numeric collision suffix. Only names
-// created by this application participate in newest-snapshot selection.
+// in the event naming convention participate in replay.
 std::optional<std::pair<std::string, int>> snapshot_name(std::string_view s) {
     if (!s.ends_with(".satpred")) return {};
     s.remove_suffix(8);
@@ -513,11 +533,7 @@ bool Predictions::bind_receiver(std::uint64_t tag) {
     if (!tag) return false;
     const auto previous = effective_receiver_tag(*this);
     const bool invalidated = previous && previous != tag && has_learned_data(*this);
-    if (previous && previous != tag) {
-        adjustments.clear();
-        observations.clear();
-        relay_observations.clear();
-    }
+    if (previous && previous != tag) clear_station_learning(*this);
     receiver_tag = tag;
     return invalidated;
 }
@@ -623,46 +639,143 @@ std::filesystem::path prediction_directory() {
     throw std::runtime_error("No user data directory is configured");
 }
 
+namespace {
+bool same_station(const Predictions& a, const Predictions& b) {
+    return a.site == b.site && a.radius_miles == b.radius_miles;
+}
+
+template<class Map>
+bool same_entry(const Map& a, const Map& b, int id) {
+    const auto ai = a.find(id), bi = b.find(id);
+    return ai == a.end() ? bi == b.end() : bi != b.end() && ai->second == bi->second;
+}
+
+auto relay_range(const Predictions& p, int id) {
+    return std::ranges::subrange(p.relay_observations.lower_bound({id, 0}),
+        p.relay_observations.upper_bound({id, std::numeric_limits<std::int64_t>::max()}));
+}
+
+bool same_learning(const Predictions& a, const Predictions& b, int id) {
+    return same_entry(a.adjustments, b.adjustments, id) &&
+        same_entry(a.observations, b.observations, id) &&
+        std::ranges::equal(relay_range(a, id), relay_range(b, id));
+}
+
+bool has_learning(const Predictions& p, int id) {
+    return p.adjustments.contains(id) || p.observations.contains(id) ||
+        !relay_range(p, id).empty();
+}
+
+void clear_learning(Predictions& p, int id) {
+    p.adjustments.erase(id);
+    p.observations.erase(id);
+    const auto rows = relay_range(p, id);
+    p.relay_observations.erase(rows.begin(), rows.end());
+}
+
+void replace_learning(Predictions& dest, const Predictions& source, int id) {
+    clear_learning(dest, id);
+    if (const auto it = source.adjustments.find(id); it != source.adjustments.end())
+        dest.adjustments.insert(*it);
+    if (const auto it = source.observations.find(id); it != source.observations.end())
+        dest.observations.insert(*it);
+    const auto rows = relay_range(source, id);
+    dest.relay_observations.insert(rows.begin(), rows.end());
+}
+
+// A learning file identifies its parent orbit. It can never install that
+// orbit, even if the operator later removes the original publication.
+bool apply_event(Predictions& result, const Predictions& event, Event kind) {
+    if (event.site && !same_station(result, event)) {
+        if (kind == Event::learning) return false;
+        result.site = event.site;
+        result.radius_miles = event.radius_miles;
+        clear_station_learning(result);
+    }
+    bool compatible = true;
+    for (const auto& [id, elements] : event.elements) {
+        auto it = result.elements.find(id);
+        if (it == result.elements.end()) continue; // Publisher may cover other spacecraft.
+        if (it->second != elements) {
+            if (kind == Event::learning) {
+                compatible = false;
+                continue;
+            }
+            it->second = elements;
+        } else if (!event.site) continue; // Identical published TLE.
+        // Remove all superseded histories before deciding whether the
+        // incoming receiver can coexist with the remaining measurements.
+        clear_learning(result, id);
+    }
+    if (!has_learned_data(result)) result.receiver_tag = 0;
+    if (!has_learned_data(event)) return compatible;
+    for (const auto& [id, elements] : event.elements) {
+        if (!has_learning(event, id) || !same_entry(result.elements, event.elements, id)) continue;
+        // Unlike binding a live receiver, replay cannot give unidentified
+        // records the identity from a different file. One station can hold
+        // only one receiver history. Prefer identified data when mixed.
+        if (result.receiver_tag != event.receiver_tag && has_learned_data(result)) {
+            if (!event.receiver_tag) return false;
+            clear_station_learning(result);
+            compatible = false;
+        }
+        result.receiver_tag = event.receiver_tag;
+        replace_learning(result, event, id);
+    }
+    return compatible;
+}
+} // namespace
+
+void Predictions::retain_session_learning(const Predictions& session, const Predictions& baseline) {
+    if (!same_station(*this, session) ||
+        (has_learned_data(*this) && receiver_tag != session.receiver_tag))
+        return;
+    for (const auto& [id, orbit] : elements) {
+        if (!same_entry(elements, session.elements, id) ||
+            !same_learning(*this, baseline, id) || same_learning(*this, session, id)) continue;
+        replace_learning(*this, session, id);
+        receiver_tag = session.receiver_tag;
+    }
+}
+
 Predictions load_latest(const std::filesystem::path& dir) {
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
-    Predictions fallback;
-    fallback.elements = builtin_elements();
+    Predictions result;
+    result.elements = builtin_elements();
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec)) {
-        if (ec) fallback.warnings.push_back("Cannot inspect satellite directory: " + ec.message());
-        return fallback;
+        if (ec) result.warnings.push_back("Cannot inspect satellite directory: " + ec.message());
+        return result;
     }
     std::vector<std::pair<std::pair<std::string, int>, std::filesystem::path>> files;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (auto key = snapshot_name(it->path().filename().string()))
             files.emplace_back(*key, it->path());
     }
-    if (ec) fallback.warnings.push_back("Cannot list satellite directory: " + ec.message());
-    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
-        return a.first > b.first;
-    });
+    if (ec) result.warnings.push_back("Cannot list satellite directory: " + ec.message());
+    std::sort(files.begin(), files.end());
     for (const auto& [key, path] : files) {
         (void)key;
         try {
-            auto p = parse_snapshot(read_snapshot(path));
-            // A newer application may add satellites absent from an older
-            // snapshot. Preserve the user's revisions for existing IDs.
-            for (const auto& [id, elements] : builtin_elements())
-                p.elements.try_emplace(id, elements);
-            p.warnings = std::move(fallback.warnings);
-            return p;
+            if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)) || ec)
+                invalid("Expected a regular local file");
+            Event kind;
+            const auto event = parse_snapshot(read_snapshot(path), kind);
+            if (!apply_event(result, event, kind) && result.warnings.size() < 32)
+                result.warnings.push_back("Skipped incompatible observations in " + path.filename().string());
         } catch (const std::exception& e) {
-            fallback.warnings.push_back("Skipped " + path.filename().string() + ": " + e.what());
+            if (result.warnings.size() < 32)
+                result.warnings.push_back("Skipped " + path.filename().string() + ": " + e.what());
         }
     }
-    return fallback;
+    return result;
 }
 
-std::filesystem::path save_predictions(const std::filesystem::path& dir,
-                                       const Predictions& p, double utc) try {
+namespace {
+std::filesystem::path publish(const std::filesystem::path& dir,
+                              const std::string& data, double utc) try {
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
     const auto base = timestamp(utc);
-    const auto data = serialize(p);
     std::filesystem::create_directories(dir);
     Staging stage;
     // mkdir is exclusive even across independent application instances.
@@ -693,7 +806,12 @@ std::filesystem::path save_predictions(const std::filesystem::path& dir,
 #endif
     // Hard links provide atomic publication without replacement. Fail safely on
     // filesystems that cannot create them.
-    for (int i = 0; i <= 999; ++i) {
+    int next = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const auto key = snapshot_name(entry.path().filename().string());
+        if (key && key->first == base) next = std::max(next, key->second + 1);
+    }
+    for (int i = next; i <= 999; ++i) {
         std::ostringstream suffix;
         if (i) suffix << '-' << std::setfill('0') << std::setw(3) << i;
         auto dest = dir / (base + suffix.str() + ".satpred");
@@ -707,6 +825,66 @@ std::filesystem::path save_predictions(const std::filesystem::path& dir,
 } catch (const std::filesystem::filesystem_error& e) {
     // filesystem_error::what() embeds full paths, including user names.
     throw std::runtime_error("Cannot save satellite predictions: " + e.code().message());
+}
+} // namespace
+
+std::filesystem::path save_predictions(const std::filesystem::path& dir,
+                                       const Predictions& p, double utc) {
+    return publish(dir, serialize(p, Event::elements), utc);
+}
+
+std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
+                                              const Predictions& current,
+                                              Predictions& baseline, double utc) {
+    Predictions publication, station, learning;
+    const bool moved = !same_station(current, baseline);
+    station.site = learning.site = current.site;
+    station.radius_miles = learning.radius_miles = current.radius_miles;
+    learning.receiver_tag = effective_receiver_tag(current);
+    for (const auto& [id, elements] : current.elements) {
+        const bool changed = !same_entry(current.elements, baseline.elements, id);
+        if (changed) publication.elements.emplace(id, elements);
+        // Changing station or elements already invalidates the old evidence.
+        // Otherwise an empty replacement explicitly retires a rejected fit.
+        const bool save_learning = (changed || moved) ? has_learning(current, id) :
+            !same_learning(current, baseline, id);
+        if (save_learning) {
+            learning.elements.emplace(id, elements);
+            replace_learning(learning, current, id);
+        }
+    }
+    if (publication.elements.empty() && !moved && learning.elements.empty()) return {};
+
+    // A second panel or a separate updater may have written since we loaded.
+    // Leave unrelated changes alone. Require a reload for conflicting edits.
+    const auto disk = load_latest(dir);
+    if (moved || !learning.elements.empty()) {
+        if (!same_station(disk, baseline) && !same_station(disk, current))
+            invalid("Station changed on disk. Reload predictions before saving.");
+    }
+    if (has_learned_data(learning) && disk.receiver_tag && disk.receiver_tag != baseline.receiver_tag &&
+        disk.receiver_tag != learning.receiver_tag)
+        invalid("Receiver changed on disk. Reload predictions before saving.");
+    for (const auto& [id, elements] : current.elements) {
+        if (!publication.elements.contains(id) && !learning.elements.contains(id)) continue;
+        if (!same_entry(disk.elements, baseline.elements, id) &&
+            !same_entry(disk.elements, current.elements, id))
+            invalid("Orbit changed on disk. Reload predictions before saving.");
+        if (learning.elements.contains(id) && !moved && !publication.elements.contains(id) &&
+            !same_learning(disk, baseline, id) && !same_learning(disk, current, id))
+            invalid("Observations changed on disk. Reload predictions before saving.");
+    }
+
+    // Validate every part before publishing. Each file can be removed
+    // independently. Only the element event can replace a published orbit.
+    std::vector<std::string> events;
+    if (!publication.elements.empty()) events.push_back(serialize(publication, Event::elements));
+    if (moved) events.push_back(serialize(station, Event::station));
+    if (!learning.elements.empty()) events.push_back(serialize(learning, Event::learning));
+    std::filesystem::path last;
+    for (const auto& data : events) last = publish(dir, data, utc);
+    baseline = current;
+    return last;
 }
 
 int import_elements(Predictions& p, std::string_view text) {
@@ -770,9 +948,7 @@ int import_elements(Predictions& p, std::string_view text) {
         if (old == p.elements.end() || old->second.line1 != e.line1 ||
             old->second.line2 != e.line2) {
             p.elements[id] = std::move(e);
-            p.adjustments.erase(id);
-            p.observations.erase(id);
-            std::erase_if(p.relay_observations, [id](const auto& item) { return item.first.first == id; });
+            clear_learning(p, id);
             ++count;
         }
     }

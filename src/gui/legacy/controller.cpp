@@ -1545,6 +1545,9 @@ void Controller::activate(C command) {
         if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup) {
             p.satellites.show_tab(command);++p.revision;return;
         }
+        if(command==C::legacy_sat_save) {
+            p.satellites.save_predictions();++p.revision;return;
+        }
         if(command==C::legacy_sat_apply||command==C::legacy_sat_listen) {
             if(command==C::legacy_sat_apply)p.satellites.apply();
             else p.satellites.toggle_tracking();
@@ -1751,7 +1754,7 @@ bool Controller::enabled(C command) const {
         command==C::legacy_send_key||command==C::legacy_send_selected||command==C::legacy_scan_start||
         command==C::legacy_practice_transmit||(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)))
         return false;
-    if(p.observing()&&(command==C::legacy_sat_apply||command==C::legacy_sat_listen))return false;
+    if(p.observing()&&(command==C::legacy_sat_apply||command==C::legacy_sat_listen||command==C::legacy_sat_save))return false;
     if(p.scan)return command==C::legacy_scan_start||command==C::legacy_clear_received;
     if(command>=C::legacy_scan_add&&command<=C::legacy_scan_start) {
         if(!p.radio_page||!p.selected||p.pending_tx||p.snapshot.transmitting||p.cancelling||
@@ -1762,6 +1765,9 @@ bool Controller::enabled(C command) const {
     }
     if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup)
         return p.satellites.visible()&&!reviewing_distress();
+    if(command==C::legacy_sat_save)
+        return p.satellites.tab()==C::legacy_sat_setup&&p.satellites.can_save_predictions()&&
+            !transmitting()&&!reviewing_distress();
     if(command==C::legacy_sat_apply||command==C::legacy_sat_listen)
         return p.satellites.visible()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling&&!reviewing_distress();
     if(p.controlled()) {

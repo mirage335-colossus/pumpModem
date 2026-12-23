@@ -50,6 +50,21 @@ Select a decoded signal on the live waterfall to tune. The offline
 PSK and Olivia support readable signed chat and public-key exchange. See the
 [Legacy reference](docs/legacy-modem.md).
 
+## Update satellite predictions
+
+Matrix and Legacy share `~/.local/share/datapump/satellites-predictions`
+on Linux by default. Run [the standalone Bash updater](update-satellite-predictions.sh)
+yourself from the repository root. Data Pump never invokes it.
+
+```bash
+./update-satellite-predictions.sh                 # Download published TLEs from AMSAT
+./update-satellite-predictions.sh one-satellite.tle  # Import a local file offline
+```
+
+Each run adds a timestamped file. A one-satellite update leaves all other
+orbits in place. See [reloading and undoing updates](docs/matrix-satellite.md#import-and-save-local-predictions)
+for both modems, offline transfer and saved observations.
+
 ## Build and run
 
 ```sh

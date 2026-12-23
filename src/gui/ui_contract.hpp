@@ -160,9 +160,9 @@ enum class Command {
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
-    satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
+    satellite_set_site, satellite_open, satellite_load, satellite_reload, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
-    legacy_sat_apply, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
+    legacy_sat_apply, legacy_sat_save, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
     satellite_show_calibration, satellite_reset_calibration, satellite_follow
 };

@@ -399,13 +399,22 @@ void SatellitePanel::reload() {
     f(F::legacy_sat_passes).selected.clear();
     auto old=std::move(predictions_);
     predictions_={};
-    try {predictions_=load_latest(prediction_directory());}
+    baseline_valid_=false;
+    try {predictions_=load_latest(prediction_directory());baseline_valid_=true;}
     catch(const std::exception&) {predictions_.warnings.push_back("Could not load local predictions.");}
     predictions_.elements.merge(builtin_elements());
-    if(!initialized_) {
+    // Preserve the actual disk state before applying this panel's station.
+    // Saving later must append only local changes, including a changed site.
+    const auto previous=std::move(baseline_);
+    baseline_=predictions_;
+    // Follow an updated shared station when the operator has no local edit.
+    const bool using_saved_site=previous.site?previous.site==site_:
+        (site_.latitude_deg==default_site.latitude_deg&&site_.longitude_deg==default_site.longitude_deg);
+    if(!initialized_||(!screensaver_&&!dirty_&&using_saved_site&&old.site==site_&&
+                       previous.site!=predictions_.site)) {
         initialized_=true;
-        if(predictions_.site)site_=*predictions_.site;
-        else site_.altitude_m=terrain_height_m(site_.latitude_deg,site_.longitude_deg)+geoid_undulation_m(site_);
+        site_=predictions_.site.value_or(default_site);
+        if(!predictions_.site)site_.altitude_m=terrain_height_m(site_.latitude_deg,site_.longitude_deg)+geoid_undulation_m(site_);
         f(F::legacy_sat_latitude).text=fixed(site_.latitude_deg,6);
         f(F::legacy_sat_longitude).text=fixed(site_.longitude_deg,6);
     }
@@ -417,23 +426,13 @@ void SatellitePanel::reload() {
         predictions_.relay_observations.clear();
     }
     predictions_.site=site_;
-    // Page changes and unrelated Setup edits should not lose hours of
-    // measurements. A changed snapshot (even with identical elements),
-    // site, radius or receiver starts a separate validation history.
-    const bool reuse=old.site&&old.site->latitude_deg==site_.latitude_deg&&
-        old.site->longitude_deg==site_.longitude_deg&&old.site->altitude_m==site_.altitude_m&&
-        old.radius_miles==predictions_.radius_miles&&
-        (!predictions_.receiver_tag||predictions_.receiver_tag==old.receiver_tag)&&
-        std::ranges::equal(old.elements,predictions_.elements,[](const auto& a,const auto& b) {
-            return a.first==b.first&&a.second.line1==b.second.line1&&a.second.line2==b.second.line2;
-        })&&saved_observations_==predictions_.observations&&saved_adjustments_==predictions_.adjustments;
-    if(reuse) {
-        predictions_.receiver_tag=old.receiver_tag;
-        predictions_.observations=std::move(old.observations);
-        predictions_.adjustments=std::move(old.adjustments);
-    } else {
-        saved_observations_=predictions_.observations;
-        saved_adjustments_=predictions_.adjustments;
+    // Preserve unrelated live samples even when another orbit changed.
+    // Reset any pending fit that might reference superseded data.
+    predictions_.retain_session_learning(old,previous);
+    if(old.site!=predictions_.site||old.radius_miles!=predictions_.radius_miles||
+       old.elements!=predictions_.elements||old.observations!=predictions_.observations||
+       old.adjustments!=predictions_.adjustments||
+       (predictions_.receiver_tag&&old.receiver_tag!=predictions_.receiver_tag)) {
         recovery_.reset();
         references_.clear();
     }
@@ -443,6 +442,18 @@ void SatellitePanel::reload() {
         if(it==predictions_.elements.end())continue;
         try {orbits_.try_emplace(m.norad,it->second.line1,it->second.line2);}
         catch(const std::exception&) {predictions_.warnings.push_back("Invalid elements for "+std::string(m.name));}
+    }
+}
+void SatellitePanel::save_predictions() {
+    if(!can_save_predictions())return;
+    try {
+        const double utc=std::chrono::duration<double>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto path=save_prediction_changes(prediction_directory(),predictions_,baseline_,utc);
+        error_=path.empty()?"No new predictions to save":
+            "Predictions saved · "+path.filename().string();
+    } catch(const std::exception& e) {
+        error_=std::string("Could not save predictions · ")+e.what();
     }
 }
 void SatellitePanel::invalidate() {

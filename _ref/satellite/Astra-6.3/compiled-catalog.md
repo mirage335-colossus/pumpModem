@@ -54,6 +54,56 @@ The centers and widths describe the spacecraft-frame passband envelope. For an u
 
 ### 23 December 2026 refresh
 
+#### 14:15–14:30 UTC · Cedar Park pass
+
+See the [paired Cedar Park and Highland observations](rs44-highland-reception.md)
+for the tracking geometry and what the receiver recovered.
+
+The [standalone updater](../../../update-satellite-predictions.sh) retrieved
+the [AMSAT General Perturbations TLE bulletin](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.tle)
+outside the application. Its local `2026-12-23-14_15.satpred` file contained
+91 distinct TLE pairs. All 182 lines passed the 69-column, catalog number
+and checksum checks. SHA-256 of the **converted prediction file**, which
+omits the bulletin's spacecraft names, was
+`e3d8a3470535fe1e4f680f9c62a95bd3cf4febdef2432ba5ba7b7a5c5ad514ad`.
+
+AMSAT supplied eight newer [compiled orbits](../../../src/satellite/elements.cpp)
+with matching international designators and an unchanged JO-97 pair.
+This bulletin included AO-7 and omitted LASARsat.
+
+At 14:30 UTC the [CelesTrak amateur group](https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle)
+and [individual LASARsat query](https://celestrak.org/NORAD/elements/gp.php?CATNR=62391&FORMAT=tle)
+supplied the same newer pair for LASARsat. All 94 group pairs and the
+individual pair passed the line length, identity and checksum checks.
+The SHA-256 hashes of the group and individual downloads were
+`e3c661c1fcbc4e379fe3179d8ba9a46211cd260de9232c52a9bb94f89bb88428`
+and `aa178679830cc392c8f3f1e10b392ffb2124ab075fa4e7ae2fd480ca44bc60da`
+respectively.
+
+The nine common objects had the same epochs in both feeds. Differences
+included the exponent sign for zero terms and a one-unit change in the last
+eccentricity digit for FO-29, ISS and QO-100. We retained the complete
+AMSAT pairs on ties. The feeds share orbital data, so matching epochs
+cannot establish independent orbit accuracy.
+Epochs below are rounded to the nearest second. The bulletin indicates
+orbital parameters only. Doppler residuals and transponder availability
+require separate observations.
+
+| Spacecraft | NORAD ID | Epoch in UTC | Change since the preceding bundle |
+| --- | ---: | --- | --- |
+| RS-44 | 44909 | 23 Dec 01:04:08 | Newer AMSAT pair |
+| JO-97 | 43803 | 22 Dec 10:24:29 | Identical AMSAT pair |
+| QO-100 | 43700 | 23 Dec 05:21:22 | Newer AMSAT pair |
+| AO-7 | 7530 | 23 Dec 07:58:26 | Newer AMSAT pair |
+| AO-73 | 39444 | 22 Dec 20:05:04 | Newer AMSAT pair |
+| FO-29 | 24278 | 23 Dec 06:50:39 | Newer AMSAT pair |
+| TO-108 | 44881 | 23 Dec 07:30:05 | Newer AMSAT pair |
+| LASARsat | 62391 | 23 Dec 03:28:03 | Newer CelesTrak pair |
+| SO-50 | 27607 | 23 Dec 00:15:16 | Newer AMSAT pair |
+| ISS | 25544 | 23 Dec 06:03:41 | Newer AMSAT pair |
+
+#### Earlier bulletin · 00:00 UTC
+
 The compiled fallback was refreshed from the current
 [AMSAT General Perturbations TLE bulletin](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.tle)
 and individual CelesTrak GP records for

@@ -27,6 +27,8 @@ struct FtxStatistics {
     // Extra historical work only. One trajectory window covers all audio
     // frequencies at the newly available complete start hypotheses.
     std::uint64_t trajectory_windows=0,trajectory_refinements=0;
+    // Separate bounds for weak FT4 on original audio only, per FT4 hop.
+    std::uint64_t contrast_refinements=0,repeat_refinements=0;
 };
 class FtxBrowser {
 public:

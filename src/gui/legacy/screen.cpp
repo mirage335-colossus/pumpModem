@@ -124,7 +124,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna. Enter a measured value.");
     setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
-    readout(F::legacy_sat_detail,{644,280,536,42},"Station and operating notes",
+    button(C::legacy_sat_save,{1000,280,180,28},"Save predictions",
+        "Append applied station settings and validated passive observations to the shared local predictions directory. Nothing is saved automatically.");
+    readout(F::legacy_sat_detail,{644,280,352,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");

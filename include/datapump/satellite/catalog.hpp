@@ -46,6 +46,7 @@ inline bool direct_carrier(const Mode& m) {
 
 struct Elements {
     std::string line1, line2;
+    bool operator==(const Elements&) const = default;
 };
 
 // Includes conditionally available modes, with caveats in advisory. A catalog

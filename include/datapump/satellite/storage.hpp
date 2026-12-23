@@ -50,6 +50,10 @@ struct Predictions {
     // Returns true when learned data was removed.
     bool bind_receiver(std::uint64_t tag);
 
+    // On a passive page refresh, keep unsaved observations only for objects
+    // whose orbit and saved learning have not changed since the last load.
+    void retain_session_learning(const Predictions& session, const Predictions& baseline);
+
     // Only call for a completed fit against this exact site and orbit.
     // A rejected later validation retires a previously accepted trajectory.
     bool finish_validation(int norad, std::optional<Adjustment> result) {
@@ -67,12 +71,19 @@ bool local_path(const std::filesystem::path& path);
 // Display only. Home is replaced at a complete path-component boundary.
 std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home);
 std::string display_prediction_directory();
-// Loads the newest valid timestamped snapshot, or the compiled catalog.
+// Replay timestamped files in order per satellite, with built-ins as the base.
 Predictions load_latest(const std::filesystem::path& dir);
-// Publishes an immutable snapshot with a UTC YYYY-MM-DD-HH_MM name. Throws on
+// Publish exactly the supplied records as an immutable, self-contained file.
+// Use save_prediction_changes for interactive edits and passive observations.
+// Uses a UTC YYYY-MM-DD-HH_MM name. Throws on
 // invalid data or I/O failure. Concurrent saves do not replace existing files.
 std::filesystem::path save_predictions(const std::filesystem::path& dir,
                                       const Predictions&, double utc);
+// Append only changes since this panel's last load or save. Updates baseline
+// on success. An empty path means there were no changes to persist.
+std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
+                                              const Predictions& current,
+                                              Predictions& baseline, double utc);
 // Accepts a Gpredict [Satellite] .sat file or a collection of plain TLEs.
 // Only known catalog IDs are replaced. Invalid input leaves the object intact.
 int import_elements(Predictions&, std::string_view text);

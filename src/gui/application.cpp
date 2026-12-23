@@ -942,6 +942,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
     if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
         view.visible=field(ui::Field::satellite_import).visible;
+    if(declaration.command==ui::Command::legacy_sat_save)
+        view.visible=field(ui::Field::legacy_sat_latitude).visible;
     if(declaration.command==ui::Command::satellite_reset_calibration)
         view.visible=view.visible&&field(ui::Field::satellite_trim_target).visible;
     if(impl_->matrix_selected()&&impl_->matrix_controller.satellite_owns(declaration.field))view.enabled=false;

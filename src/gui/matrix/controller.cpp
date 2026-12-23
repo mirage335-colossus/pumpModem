@@ -6473,10 +6473,10 @@ bool Controller::enabled(Command command) const {
        !impl_->fields[index(Field::satellite_import)].visible)return false;
     if(command>=Command::satellite_set_site&&command<=Command::satellite_save) {
 #ifdef __EMSCRIPTEN__
-        if(command==Command::satellite_save)return false;
+        if(command==Command::satellite_save||command==Command::satellite_reload)return false;
 #endif
         return impl_->selected&&!impl_->closing&&!transmitting()&&
-            (command!=Command::satellite_open||!impl_->pending_file);
+            ((command!=Command::satellite_open&&command!=Command::satellite_reload)||!impl_->pending_file);
     }
     if((command==Command::matrix_load_link_command||command==Command::matrix_fhss_apply)&&impl_->satellite_carrier)return false;
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.has_text();

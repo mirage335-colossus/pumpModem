@@ -78,6 +78,10 @@ receive. A survey never opens an audio output or keys a transmitter.
 **FT4/FT8 Intensive** enables a second search through recently retained
 Doppler-corrected survey audio in live reception and simulation. It
 starts off and shares its value with Legacy Console and Legacy Satellite.
+The [weak FT4 search](../_ref/satellite/Astra-6.3/rs44-highland-reception.md)
+uses both the energy in the four possible tones and recent carrier timing.
+Only observations within a decoder bank are available for that timing check.
+An FT decode does not acknowledge a Matrix transmission or set its power.
 In automatic **Listen only**, Intensive also samples adjacent windows
 when the ordinary tuning uncertainty fits one window. The five 30-second
 visits use the primary window, +1.8 kHz, primary, −1.8 kHz and primary.
@@ -1688,19 +1692,77 @@ New elements update positions and Doppler. They carry no payload status.
 Check the [mode-specific operating guidance](../_ref/satellite/Astra-6.3/operating-requirements.md)
 and the operator's latest notices. The application never fetches them.
 
-**Save predictions** creates a timestamped `YYYY-MM-DD-HH_MM.satpred` snapshot
-in the directory displayed in the editor. The timestamp is UTC. On first use
-in a session, Data Pump loads the newest valid snapshot and falls back to the compiled
-elements when none is available. The displayed home prefix is `~/` where
-applicable. On Linux the usual location is
-`~/.local/share/datapump/satellites-predictions`, or the corresponding
-`XDG_DATA_HOME` location. Other platforms use their user application-data
-directory. Files can be managed with the local file manager. Keep the latest
-valid snapshot if you want to retain its station, elements and observations.
-Saves in the same minute receive a numeric suffix. Use a genuinely local
-directory on a filesystem supporting hard links. Avoid network-backed drives,
-automounted shares and redirected home directories. The snapshot contains
-station coordinates even though the on-screen path abbreviates your home.
+Matrix, Legacy and Screensaver read the same local directory. On Linux it is
+`~/.local/share/datapump/satellites-predictions` unless an absolute
+`XDG_DATA_HOME` replaces `~/.local/share`. On macOS it is
+`~/Library/Application Support/datapump/satellites-predictions`, and on
+Windows it is `%LOCALAPPDATA%\DataPump\satellites-predictions`. The editor
+abbreviates the home directory as `~/`. Use local storage with hard links.
+Avoid network drives, automounted shares and redirected home directories.
+
+### Get published elements or import a single satellite
+
+Run the [standalone Bash script](../update-satellite-predictions.sh) from the
+repository root on Linux or macOS. Choose one command.
+
+```bash
+./update-satellite-predictions.sh                 # Download the AMSAT TLE feed
+./update-satellite-predictions.sh received.tle    # Local file, no download
+./update-satellite-predictions.sh - < received.tle  # Read from standard input
+```
+
+Only the no-argument command uses the network. It needs `curl` and uses
+[AMSAT's published orbital elements](https://orbdata.amsat.org/). Follow
+AMSAT's download guidance. Data Pump never starts the script, schedules
+downloads or contacts the publisher. For an isolated machine, bring over
+just the TLE file and run the local command there. A single pair of intact
+69-character TLE lines, optionally preceded by a name, suffices after an HF
+transfer. The script checks line lengths, catalog IDs and checksums.
+The application validates the orbits before use. Check the source and
+element epoch yourself. A checksum cannot establish authenticity or freshness.
+
+### Save, reload or undo changes
+
+**Save predictions** in Matrix's **Gpredict** panel or Legacy's **Setup**
+appends only changes since that panel last loaded or saved. In Legacy,
+apply pending edits first. Published elements, station changes and live
+learning go into separate files, so one save can create several. Saving
+again with no changes writes nothing. Simulation results stay out of the
+files. The first line identifies the kind of update. `DATAPUMP-SATELLITES 1`
+holds published elements or an older snapshot, `DATAPUMP-STATION 1` stores a
+station, and `DATAPUMP-LEARNING 1` stores local corrections or resets.
+Keep station, learning and older snapshot files private. They can contain coordinates,
+receiver fingerprints and observation history.
+
+On load, Data Pump starts with the bundled elements and applies valid files
+in UTC filename order, `YYYY-MM-DD-HH_MM.satpred`, then `-001.satpred`,
+`-002.satpred` and so on within the same minute. It ignores filesystem
+modification times. The last published pair for **each NORAD ID** wins,
+even if its element epoch is older. For example, a file containing only
+RS-44 leaves JO-97 on its previous elements. An invalid file is skipped as
+a unit. Older complete snapshots remain readable.
+
+- A changed TLE invalidates that satellite's earlier fits and observations.
+  Repeating the identical pair in a publication preserves them.
+- A learning file replaces the saved history for each changed satellite and
+  records its exact parent TLE. A later save can include earlier samples.
+  It cannot install an orbit. Removing the parent publication leaves
+  incompatible corrections unused. A different station, radius or identified
+  receiver invalidates incompatible learning across satellites. The reader
+  keeps one receiver history. If old files contain measurements with no
+  receiver identity, they cannot be combined with another satellite's
+  identified measurements. The identified history takes precedence and the
+  loader warns about the skipped observations. Both orbits remain available.
+- To undo a bad update, move that file outside the directory. To supersede
+  it, add a later update for the affected satellite. Keep earlier files
+  needed by other satellites. The newest file alone is generally incomplete.
+
+To see changes made elsewhere, use **Gpredict → Reload predictions** in
+Matrix, **Apply** in Legacy, or reopen Screensaver. Matrix reload replaces
+unsaved prediction and station edits. Save anything you want to keep first.
+Finish or cancel any pending Matrix transmission before reloading.
+
+### Passive recovery
 
 The passive recovery path can estimate a bounded local phase correction from
 candidate direct-beacon measurements. Automatic USB control supplies
@@ -1748,8 +1810,8 @@ on each validation pass after accounting for frequency bias estimated on trainin
 data. Reloading an already complete validation group waits for another pass
 before trying again. A retained fit keeps its original expiration. The **TLE** age always
 counts from the original element epoch, even with a validated local correction.
-A snapshot keeps the original TLE and can also
-store measurements and a validated correction. With automatic USB control,
+Learning records keep the original TLE as context for measurements and
+a validated correction. With automatic USB control,
 **Save predictions** can also preserve recent moving peaks for the same
 receiver. At Exact site or 5 miles, the app can reconstruct a center
 from these observations on restart. Look for **(restored)**. This requires
@@ -1768,8 +1830,8 @@ Neither this center nor a simulated signal can retune the uplink.
 After recalibration or a receiver change the app cannot detect, use
 **Gpredict → Reset learning** with the live source. This clears the live
 measurements, fits and diagnostic marks in memory. It keeps the site,
-elements and existing files. Use **Save predictions** to make a clean
-snapshot for the next start. In Simulation, Reset learning clears only
+elements and existing files. Use **Save predictions** to record the reset
+for the next start. In Simulation, Reset learning clears only
 the simulated survey and its history. Finish or cancel a pending transfer
 first.
 

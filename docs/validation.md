@@ -58,6 +58,32 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## FT4 weak-signal replay, 23 December 2026 Central
+
+The [Highland pass study](../_ref/satellite/Astra-6.3/rs44-highland-reception.md)
+records the continuous 77-slot comparison, including the extra native
+decode, cold-start misses and absence of a local FT4 transmission.
+Intensive matched 91 of 91 WSJT-X messages on this recording after the
+change, up from 89. Ordinary remained at 86. The
+[browser](../tests/test_legacy_ftx.cpp) and
+[Matrix survey](../tests/test_satellite_detector.cpp) also recovered
+the weak cold-start examples and a changed signoff. A seeded test of
+the browser tried both repeat times after one genuine frame, with only
+noise and a nearby steady tone present, and reported no further messages.
+These checks cover CPU replay. They do not qualify an uplink, live
+processing capacity, GPU performance or a new link budget.
+
+The development GUI built with the [updated elements](../_ref/satellite/Astra-6.3/compiled-catalog.md).
+All 28 contract checks and 17 focused satellite, device-access and
+offline checks passed. The Legacy group passed 45 of 46. The room SOS
+case at 30 WPM and 700 Hz in `legacy_morse_channels` returned zero
+matches, as [previously observed](#focused-morse-practice-keys-19-december-2026).
+The unchanged test passed once standalone and once through CTest.
+It feeds `SosSearch` directly with fresh simulated noise and bypasses
+the FT receiver. The cause remains unresolved. The focused FT browser
+and explicit fallback checks both passed again after the interference
+test was added.
+
 ## Shared transceiver and satellite tuning, 23 December 2026 Central
 
 The [station fixture](../tests/test_satellite_transceiver.cpp) exercises

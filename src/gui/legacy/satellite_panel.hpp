@@ -84,6 +84,11 @@ public:
     }
     void toggle_tracking();
     void apply();
+    bool can_save_predictions() const {
+        return visible_&&!observing_&&!screensaver_&&!dirty_&&baseline_valid_&&
+            (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&!hardware_.monitor->transmit_ready()));
+    }
+    void save_predictions();
     bool edit(ui::Field,std::string_view);
     bool select(ui::Field,std::string_view);
     void preset(const legacy::Frequency&);
@@ -118,10 +123,8 @@ private:
     std::string port_,serial_,error_;
     std::optional<satellite::RadioRelease> release_result_;
     satellite::Predictions predictions_;
+    satellite::Predictions baseline_;
     BeaconRecovery recovery_;
-    // Last disk evidence, distinct from any unsaved local measurements.
-    decltype(predictions_.observations) saved_observations_;
-    decltype(predictions_.adjustments) saved_adjustments_;
     static constexpr satellite::Site default_site{30.503322,-97.801092};
     satellite::Site site_=default_site;
     std::map<int,satellite::Orbit> orbits_;
@@ -187,7 +190,7 @@ private:
     bool scan_warning_=false;
     double next_update_=0,next_usb_=0;
     bool visible_=false,observing_=false,external_operator_=false,tracking_=true,screensaver_=false;
-    bool initialized_=false,dirty_=false,ready_=false;
+    bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false;
     struct LivePass;
     std::shared_ptr<LivePass> lease_;
     struct TxHistory;

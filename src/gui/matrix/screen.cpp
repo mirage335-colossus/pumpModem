@@ -457,11 +457,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
     paste.multiline=paste.scrollable=paste.tab_navigation=true;paste.byte_limit=1024*1024;
     paste.purpose=ControlPurpose::setup;
     add(paste,{814,480,386,76});
-    button(C::satellite_reset_learning,{814,561,386,28},"Reset learning",
+    button(C::satellite_reset_learning,{814,561,193,28},"Reset learning",
         "Clear the current source’s learned offsets, observations and fits after a clock or radio calibration change. Keep your station, elements and saved files.");
+    button(C::satellite_reload,{1007,561,193,28},"Reload predictions",
+        "Load the shared local prediction files. Replaces unsaved local prediction and station edits.");
     button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat or TLE file.");
     button(C::satellite_load,{931,594,122,28},"Import paste","Validate pasted text and update matching satellites.");
-    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save time-stamped elements, station and local corrections.");
+    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed elements, station and live corrections to the shared directory.");
     auto note=readout(F::satellite_feedback,"Prediction file status",page,0);
     note.hide_label=note.scrollable=true;
     add(note,{814,631,386,52});

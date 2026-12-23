@@ -479,6 +479,7 @@ void SatellitePanel::initialize() {
 #endif
     // A snapshot from an older release may predate a new catalog member.
     predictions_.elements.merge(builtin_elements());
+    prediction_baseline_=predictions_;
     field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
     if(predictions_.site)set_site(*predictions_.site);
     else for(const auto& place:satellite_places)if(place.name=="Cedar Park TX") {
@@ -1093,11 +1094,33 @@ bool SatellitePanel::activate(C command) {
                 reset_observations();
                 error("Live learning reset · station and elements kept. Save predictions to keep this reset.");
             }
+        } else if(command==C::satellite_reload) {
+            if(transfer_||transmitting_watts_)return false;
+#ifndef __EMSCRIPTEN__
+            // Load before changing the current session so an I/O failure
+            // leaves the operator's unsaved work intact.
+            auto loaded=load_latest(prediction_directory());
+            reset_observations();
+            predictions_=std::move(loaded);
+            predictions_.elements.merge(builtin_elements());
+            prediction_baseline_=predictions_;
+            field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
+            if(predictions_.site)set_site(*predictions_.site);
+            else for(const auto& place:satellite_places)if(place.name=="Cedar Park TX") {
+                set_site(at_ground(place.site));break;
+            }
+            rebuild();
+            error(predictions_.warnings.empty()?"Reloaded local predictions.":
+                  "Reloaded local predictions · "+predictions_.warnings.front());
+#else
+            return false;
+#endif
         } else if(command==C::satellite_save) {
-            // Simulation owns a separate survey. Only live slopes belong in this snapshot.
-            for(std::size_t i=0;i<entries_.size();++i)store_relay(i);
-            const auto path=save_predictions(prediction_directory(),predictions_,now());
-            error("Saved "+path.filename().string()+(simulating_?" · simulated observations excluded":""));
+            // Live observations are persisted in predictions_ when accepted.
+            // Do not replace them with a partially seeded or simulated survey.
+            const auto path=save_prediction_changes(prediction_directory(),predictions_,prediction_baseline_,now());
+            error((path.empty()?std::string("No prediction changes to save."):
+                  "Saved "+path.filename().string())+(simulating_?" · simulated observations excluded":""));
         } else if(command==C::satellite_load)import(field(F::satellite_import).text);
         return true;
     } catch(const std::filesystem::filesystem_error& e) {error("Prediction file error · "+e.code().message());}

@@ -44,6 +44,148 @@ constexpr const char* tle1 =
 constexpr const char* tle2 =
     "2 44909  82.5240  27.3787 0217431 339.6534  19.6000 12.79706684 16018";
 
+std::string contents(const fs::path& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+void check_updater(const fs::path& file) {
+    const auto text = contents(file);
+    const auto loaded = load_latest(file.parent_path());
+    if (!loaded.warnings.empty()) throw std::runtime_error(loaded.warnings.front());
+    for (const int id : {44909, 43803}) {
+        const auto& el = loaded.elements.at(id);
+        require(text.find("TLE " + std::to_string(id) + "\n" + el.line1 + "\n" + el.line2 + "\n")
+                != std::string::npos, "Native loader did not use the updater's TLE");
+    }
+    require(!loaded.site && loaded.observations.empty(), "Updater set a station or observations");
+}
+
+void receiver_history() {
+    TemporaryDirectory tmp;
+    constexpr double now = 1700000000;
+    const auto orbits = builtin_elements();
+    Predictions rs;
+    rs.site = Site{40., -78., 123.5};
+    rs.receiver_tag = 888;
+    rs.elements.emplace(44909, orbits.at(44909));
+    rs.adjustments[44909] = {1, 0, now};
+    save_predictions(tmp.path, rs, now);
+    auto untagged = rs;
+    untagged.receiver_tag = 0;
+    untagged.adjustments[44909].shift_seconds = 2;
+    save_predictions(tmp.path, untagged, now);
+    auto loaded = load_latest(tmp.path);
+    require(!loaded.receiver_tag && loaded.adjustments == untagged.adjustments,
+            "Untagged replacement inherited the previous receiver");
+
+    untagged.elements.clear();
+    untagged.elements.emplace(43803, orbits.at(43803));
+    untagged.adjustments.clear();
+    untagged.adjustments[43803] = {3, 0, now};
+    save_predictions(tmp.path, untagged, now);
+    auto baseline = load_latest(tmp.path);
+    auto current = baseline;
+    current.receiver_tag = 888;
+    current.adjustments[44909] = rs.adjustments.at(44909);
+    const auto tagged = save_prediction_changes(tmp.path, current, baseline, now);
+    loaded = load_latest(tmp.path);
+    require(loaded.receiver_tag == 888 && loaded.adjustments == rs.adjustments &&
+            !loaded.warnings.empty() && loaded.elements == orbits,
+            "A newly tagged fit assigned its receiver to unrelated untagged history");
+    save_predictions(tmp.path, untagged, now);
+    loaded = load_latest(tmp.path);
+    require(loaded.receiver_tag == 888 && loaded.adjustments == rs.adjustments,
+            "An untagged partial update displaced unrelated identified evidence");
+    fs::remove(tagged);
+    loaded = load_latest(tmp.path);
+    require(!loaded.receiver_tag && loaded.adjustments.size() == 2,
+            "Removing the tagged event did not restore untagged history");
+}
+
+void prediction_history() {
+    TemporaryDirectory tmp;
+    constexpr double now = 1700000000;
+    auto initial = load_latest(tmp.path);
+    initial.site = Site{40., -78., 123.5};
+    initial.radius_miles = 10;
+    initial.receiver_tag = 888;
+    initial.adjustments[44909] = {3, 0, now};
+    initial.adjustments[43803] = {4, 0, now};
+    initial.observations[44909] = {{435605000, now, 435605100, 888}};
+    const auto first = save_predictions(tmp.path, initial, now);
+    Predictions rs;
+    rs.elements[44909] = {tle1, tle2};
+    require(initial.elements.at(44909) != rs.elements.at(44909), "Choose a distinct fixture orbit");
+    const auto orbit = save_predictions(tmp.path, rs, now);
+    auto baseline = load_latest(tmp.path);
+    require(baseline.site == initial.site && baseline.radius_miles == 10 &&
+            baseline.receiver_tag == 888 && baseline.adjustments.at(43803).shift_seconds == 4 &&
+            !baseline.adjustments.contains(44909) && baseline.observations.empty(),
+            "Single-orbit update lost unrelated state or reused observations");
+    auto session = initial, refreshed = baseline;
+    session.adjustments[43803].shift_seconds = 8;
+    session.adjustments[44909].shift_seconds = 7;
+    refreshed.retain_session_learning(session, initial);
+    require(refreshed.adjustments.at(43803).shift_seconds == 8 &&
+            !refreshed.adjustments.contains(44909) && refreshed.observations.empty(),
+            "Passive reload lost unrelated work or applied stale learning to a new orbit");
+    refreshed.adjustments[43803].shift_seconds = 9;
+    refreshed.retain_session_learning(session, initial);
+    require(refreshed.adjustments.at(43803).shift_seconds == 9, "Reload undid another panel's saved fit");
+    auto current = baseline;
+    current.adjustments[44909] = {5, 0, now};
+    current.observations[44909] = {{435605000, now, 435605050, 888}};
+    const auto learned = save_prediction_changes(tmp.path, current, baseline, now);
+    const auto text = contents(learned);
+    require(text.starts_with("DATAPUMP-LEARNING 1\n") && text.find("PARENT 44909\n") != text.npos &&
+            text.find("TLE ") == text.npos && text.find("PARENT 43803") == text.npos,
+            "Learning file published an orbit or copied another satellite");
+    require(save_prediction_changes(tmp.path, current, baseline, now).empty(), "No-op save wrote history");
+    const auto repeat = save_predictions(tmp.path, rs, now);
+    auto loaded = load_latest(tmp.path);
+    require(loaded.adjustments == current.adjustments && loaded.observations == current.observations,
+            "Identical published TLE reset passive work");
+    fs::remove(repeat);
+    fs::remove(orbit);
+    loaded = load_latest(tmp.path);
+    require(loaded.elements == initial.elements && loaded.adjustments == initial.adjustments &&
+            loaded.observations == initial.observations && !loaded.warnings.empty(),
+            "Orphaned observations reinstalled a deleted orbit");
+    const auto next = save_predictions(tmp.path, rs, now);
+    require(next.filename() == "2023-11-14-22_13-003.satpred" && fs::exists(first),
+            "Deleted suffix was reused ahead of a surviving event");
+    loaded = load_latest(tmp.path);
+    require(!loaded.adjustments.contains(44909), "Skipped observations applied to a later publication");
+    fs::remove(learned);
+    baseline = loaded;
+    current = baseline;
+    current.adjustments.erase(43803);
+    const auto reset = save_prediction_changes(tmp.path, current, baseline, now);
+    require(load_latest(tmp.path).adjustments.empty(), "Explicit retirement was ignored");
+    fs::remove(reset);
+    require(load_latest(tmp.path).adjustments.contains(43803), "Retirement was not reversible");
+    baseline = load_latest(tmp.path);
+    current = baseline;
+    current.adjustments[44909] = {6, 0, now};
+    fs::remove(next);
+    require_error([&] { save_prediction_changes(tmp.path, current, baseline, now); },
+                  "Stale panel saved observations for a replaced orbit");
+    require(!baseline.adjustments.contains(44909), "Failed save advanced the panel baseline");
+
+    baseline = load_latest(tmp.path);
+    current = baseline;
+    current.site->latitude_deg += 1;
+    current.adjustments.clear();
+    current.observations.clear();
+    const auto station = save_prediction_changes(tmp.path, current, baseline, now);
+    require(contents(station).starts_with("DATAPUMP-STATION 1\n") &&
+            load_latest(tmp.path).adjustments.empty(), "Station change retained incompatible fits");
+    fs::remove(station);
+    require(load_latest(tmp.path).observations == initial.observations,
+            "Removing station change did not restore observations");
+}
+
 void paths() {
     require(local_path("satellites/file.satpred"), "Relative local path rejected");
     for (const auto* path : {"", "//server/share/file", R"(\\server\share\file)",
@@ -531,8 +673,14 @@ void tagged_observations() {
 }
 } // namespace
 
-int main() {
-    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); tagged_observations(); receiver_binding(); }
+int main(int argc, char** argv) {
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "--check-updater") check_updater(argv[2]);
+        else {
+            paths(); mixed_beacons(); radii(); exercise(); prediction_history(); receiver_history();
+            relay_persistence(); tagged_observations(); receiver_binding();
+        }
+    }
     catch (const std::exception& e) {
         std::cerr << "Satellite storage test failed: " << e.what() << '\n';
         return 1;

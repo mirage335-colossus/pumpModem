@@ -1,5 +1,7 @@
 # Independent FT8 and FT4 captures
 
+## WSJT-X samples
+
 These two raw little-endian signed-16 PCM fixtures have an 8000 Hz mono rate.
 They are derived from the WSJT-X sample directory at revision
 `967c85a6119110788b0df3782cf796485b2cee14`, fetched on 2026-12-18.
@@ -53,3 +55,32 @@ ramp energy. FT8 uses 160 samples at 8000 Hz, or 20 ms. FT4 uses its complete
 384-sample R symbol, or 48 ms. The previous 6 ms FT4 taper fails this check even
 though ordinary receive/decode tests still pass. The duration follows QEX
 2020 p.10 and WSJT-X `gen_ft4wave.f90` at the pinned revision above.
+
+## Highland satellite reception
+
+These four 8 kHz mono signed-16 little-endian clips each contain one
+7.5 s slot received by [W2NDG in Highland](http://w2ndg.mynetgear.com:8073/)
+on 23 December 2026. See [recording, correction and measurement limits](../../../_ref/satellite/Astra-6.3/rs44-highland-reception.md).
+The filename truncates the half-second. The 14:28:52.5 and 14:29:07.5
+pair exercises a changing message on a recent carrier. The 14:30:22.5
+and 14:30:37.5 clips test weak acquisition without previous messages.
+Keep these inputs while testing both the native FT browser and Matrix
+satellite detector. Only the tests insert silence between the two earlier
+clips. No signals were isolated or synthesized in the fixture files.
+
+Conversion of the corrected 12 kHz PCM uses 48 taps centered on input
+coordinate `1.5 n` for output sample `n`. For integer input indices from
+`floor(1.5 n) − 23` through `floor(1.5 n) + 24` inside the slot, set
+`d = π (1.5 n − index)`. Weight each by
+`(sin(0.64 d) / d) × (1 + cos(d / 24)) / 2`, with weight 0.64 at zero.
+Divide by the sum of included weights, round to nearest with ties away
+from zero and saturate to signed 16 bits. In the full-stream browser
+comparison the normalized samples went directly to float without the
+last rounding step.
+
+| File | SHA-256 |
+| --- | --- |
+| [ft4-highland-261223_142852.s16le](ft4-highland-261223_142852.s16le) | `b7ddda3a21ad0c5ec386567454c9f68815af4088769012bc917a7759702057cd` |
+| [ft4-highland-261223_142907.s16le](ft4-highland-261223_142907.s16le) | `ae93915555aebce036bbd5cbd0e046f893b7e484f95693990e778251bc60fe40` |
+| [ft4-highland-261223_143022.s16le](ft4-highland-261223_143022.s16le) | `9c9063e213d87ef06cd98c0db4adb68761c2c46c08163087b407a2a63f2226d6` |
+| [ft4-highland-261223_143037.s16le](ft4-highland-261223_143037.s16le) | `16865446b89eda385cb562353b7d44220c417f340d60385d88a1f3a209bc2b6b` |

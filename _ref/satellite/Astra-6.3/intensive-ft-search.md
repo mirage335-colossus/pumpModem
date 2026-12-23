@@ -96,6 +96,13 @@ Strong interference, abrupt tuning changes, curved tracks, unresolved
 nearby carriers and signals outside the audio passband can still cause
 misses. A different search or subtraction strategy may do better.
 
+The [23 December Highland replay](rs44-highland-reception.md) adds
+two FT4-only searches on the original audio. Their separate bounds
+are six additional stationary fits and four repeat-time fits per FT4
+window. The earlier 44-attempt bound above still applies to the original
+search including subtraction. With both additions the total is at most
+54 fine fits per FT4 window. FT8 is unchanged.
+
 When Legacy requests GPU processing, the [shared Vulkan path](../../../src/legacy/ftx_search.cpp)
 scores the ordinary, intensive and residual Costas positions, including
 the shifted planes. Sorting, waveform fitting, soft demodulation, LDPC,

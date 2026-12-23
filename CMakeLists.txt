@@ -448,6 +448,14 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     endif()
     set_tests_properties(satellite_${component} PROPERTIES TIMEOUT 60)
   endforeach()
+  if(UNIX)
+    find_program(DATAPUMP_BASH bash)
+    if(DATAPUMP_BASH)
+      add_test(NAME satellite_updater COMMAND "${DATAPUMP_BASH}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_satellite_updater.sh" $<TARGET_FILE:test_satellite_storage>)
+      set_tests_properties(satellite_updater PROPERTIES TIMEOUT 30)
+    endif()
+  endif()
   target_link_libraries(test_satellite_cw PRIVATE datapump_legacy_ftx datapump_legacy)
   # Fixed-time geometry tests link their own dated element snapshot. The
   # production definition lives in a separate static-library object, so it is

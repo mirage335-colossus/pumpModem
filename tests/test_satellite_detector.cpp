@@ -223,8 +223,7 @@ void spectrum_history() {
     rows=detector.take_spectrum();
     check(!rows.empty()&&rows.size()<10&&rows.back()==satellite::SpectrumRow{},"spectrum gap reset");
 }
-void independent_capture(bool ft4) {
-    const auto name=ft4?"ft4-wsjtx-000000_000002.s16le":"ft8-wsjtx-210703_133430.s16le";
+std::vector<float> read_capture(const char* name) {
     std::ifstream input(std::filesystem::path(__FILE__).parent_path()/"fixtures"/"legacy"/name,std::ios::binary);
     check(bool(input),"independent capture unavailable");
     std::vector<float> pcm;
@@ -234,6 +233,10 @@ void independent_capture(bool ft4) {
                    static_cast<std::uint16_t>(static_cast<unsigned char>(pair[1])<<8);
         pcm.push_back(static_cast<std::int16_t>(value)/32768.f);
     }
+    return pcm;
+}
+void independent_capture(bool ft4) {
+    auto pcm=read_capture(ft4?"ft4-wsjtx-000000_000002.s16le":"ft8-wsjtx-210703_133430.s16le");
     pcm.resize(pcm.size()+3*8000);
     satellite::Detector detector;
     int hits=0;
@@ -244,6 +247,44 @@ void independent_capture(bool ft4) {
         i+=n;
     }
     check(hits>=3,"independent WSJT-X capture lost FT decodes");
+}
+void highland_ft4() {
+    // Already Doppler-corrected. Exercise Matrix's analytic filter, live
+    // detector and replay together without supplying a carrier or callsign.
+    const auto replay=[](const std::vector<float>& pcm,double epoch) {
+        satellite::Detector detector;
+        detector.set_ft_intensive(true);
+        std::vector<satellite::Detection> hits;
+        const auto collect=[&](const auto& events) {
+            for(const auto& event:events)if(event.kind==satellite::Detection::ft4)hits.push_back(event);
+        };
+        for(std::size_t i=0;i<pcm.size();i+=800)
+            collect(detector.push(std::span(pcm).subspan(i,800),8000,epoch+i/8000.,0));
+        for(int n=0;n<500&&detector.ft_pending();++n)collect(detector.replay_ft());
+        check(!detector.ft_pending(),"Highland FT replay did not drain");
+        return hits;
+    };
+    for(const auto& [file,epoch]:{std::pair{"ft4-highland-261223_143022.s16le",1798036222.5},
+                                  std::pair{"ft4-highland-261223_143037.s16le",1798036237.5}}) {
+        const auto pcm=read_capture(file);
+        check(pcm.size()==60000,"incomplete Highland FT4 slot");
+        const auto hits=replay(pcm,epoch);
+        check(hits.size()==1&&hits.front().text=="CQ KD2YIB FN22"&&hits.front().qth&&
+              std::abs(hits.front().utc-epoch-2.94)<.1&&std::abs(hits.front().audio_hz-1289)<6,
+              "weak Highland FT4 slot missed, duplicated or misplaced");
+    }
+    // The carrier returns with a different message after a silent slot.
+    auto pcm=read_capture("ft4-highland-261223_142852.s16le");
+    const auto signoff=read_capture("ft4-highland-261223_142907.s16le");
+    check(pcm.size()==60000&&signoff.size()==60000,"incomplete Highland FT4 pair");
+    pcm.resize(120000);
+    pcm.insert(pcm.end(),signoff.begin(),signoff.end());
+    constexpr double epoch=1798036132.5;
+    const auto hits=replay(pcm,epoch);
+    check(hits.size()==4&&std::ranges::count_if(hits,[&](const auto& hit){
+        return hit.text=="WB0WQS NF3R RR73"&&!hit.qth&&std::abs(hit.utc-epoch-17.91)<.1&&
+               std::abs(hit.audio_hz-1421)<6;
+    })==1,"Matrix replay lost the changed FT4 signoff or invented a grid");
 }
 void observed_ft4(const std::filesystem::path& measurements) {
     // A complete captured JO-97 candidate slot, with no synthetic lead or tail.
@@ -488,7 +529,7 @@ int main(int argc,char** argv) {
         residual_drift(true,-15,-3,1024,{.predicted_drift=-15,.seed=217});
         residual_drift(true,-10.7,-6,2116,{.predicted_drift=-10.7,.seed=810});
         virtual_dial();observed_ft4(measurements);observed_rs44(measurements);observed_contacts(measurements);
-        independent_capture(true);independent_capture(false);bank_rollover();
+        independent_capture(true);independent_capture(false);highland_ft4();bank_rollover();
         std::cout<<"satellite detector checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -14,6 +14,7 @@ struct Site {
     double latitude_deg = 0;
     double longitude_deg = 0;
     double altitude_m = 0;
+    bool operator==(const Site&) const = default;
 };
 
 struct Position {

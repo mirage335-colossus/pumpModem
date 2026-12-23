@@ -1347,6 +1347,57 @@ void test_ft_radio_hold() {
     {std::lock_guard lock(radio->mutex);check(!radio->keyed,"JO-97 replay left PTT asserted");}
     panel.show(false);
 }
+void test_explicit_prediction_save() {
+    // The test executable sets XDG_DATA_HOME / LOCALAPPDATA / HOME to a
+    // fresh private directory before this test. No operator files are used.
+    const auto dir=prediction_directory();
+    check(!std::filesystem::exists(dir),"Prediction save fixture is not isolated");
+    const auto count=[&] {
+        if(!std::filesystem::exists(dir))return std::size_t{0};
+        return static_cast<std::size_t>(std::distance(
+            std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{}));
+    };
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto)->matrix_ui::Ic7100Usb {throw std::runtime_error("Save opened a radio");};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    panel.show_tab(ui::Command::legacy_sat_setup);
+    check(panel.edit(F::legacy_sat_latitude,"30.6"),"Could not edit fixture site");
+    check(!panel.can_save_predictions(),"Pending edits must not be saved");
+    panel.save_predictions();
+    check(count()==0,"Pending edits wrote predictions");
+    panel.apply();
+    check(count()==0&&panel.can_save_predictions(),"Apply wrote predictions or prevented explicit save");
+    panel.save_predictions();
+    const auto loaded=load_latest(dir);
+    check(count()==1&&loaded.site&&std::abs(loaded.site->latitude_deg-30.6)<1e-6,
+          "Explicit save did not persist the applied station");
+    panel.save_predictions();
+    check(count()==1,"Unchanged predictions created another file");
+    panel.show(false);
+    panel.show(true,true);
+    check(!panel.can_save_predictions(),"Observer must not save predictions");
+    panel.save_predictions();
+    check(count()==1,"Observer wrote predictions");
+    panel.show(false);
+    panel.show_screensaver(true);
+    check(!panel.can_save_predictions(),"Screensaver must not save predictions");
+    panel.save_predictions();
+    check(count()==1,"Screensaver wrote predictions");
+    panel.show_screensaver(false);
+    std::filesystem::remove_all(dir);
+    // A second panel can publish its first station while Legacy is open.
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> other{};
+    legacy_ui::SatellitePanel reader(other,hw);
+    reader.show(true);
+    auto base=load_latest(dir);
+    save_prediction_changes(dir,loaded,base,1700000000.);
+    reader.apply();
+    check(reader.applied_site()==loaded.site,"Apply did not pick up the newly saved station");
+    reader.show(false);
+    std::filesystem::remove_all(dir);
+}
 void test_saved_reference() {
     const auto id=index_of(44909);
     const auto& m=catalog()[id];
@@ -1717,6 +1768,7 @@ int main(int argc,char** argv) {
 #else
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
+        test_explicit_prediction_save();
         test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
