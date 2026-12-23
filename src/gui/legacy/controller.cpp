@@ -1368,6 +1368,17 @@ void Controller::edit(F field,std::string value) {
         }
     }
 }
+void Controller::set_station_gain(const std::string& gain) {
+    // The station can change while Legacy is an observer with disabled
+    // satellite controls. Do not switch profiles or claim the radio here.
+    auto& p=*impl_;
+    auto& state=p.f(F::legacy_sat_gain);
+    if(p.closing||transmitting()||state.selected==gain||
+       std::ranges::find(state.options,gain,&ui::Option::id)==state.options.end())return;
+    state.selected=gain;
+    p.satellites.invalidate();
+    ++p.revision;
+}
 void Controller::select(F field,std::string value) {
     dismiss_distress();
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}

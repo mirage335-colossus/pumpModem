@@ -32,12 +32,13 @@ The second leaves the dials, audio route, power and keying with you.
 **PTT → Manual** is a separate choice that keeps direct tuning but puts
 keying in your hands. Simulation uses the selected model without
 controlling a radio. Satellite tuning disables Matrix FHSS, including
-when a Console borrows the Legacy tracker.
+when a Console borrows the Legacy tracker. Set **Gain (dBi)** on this
+same row for the local antenna. Legacy and Matrix share the setting.
 
 The lower right corner opens on **Pass and radio**. Under the pass details
 you can set **Shared C/N₀** and **Peer indoor loss** for LEO or the reference
-and station gains for QO-100. Choose **Gpredict** in the same row to manage
-predictions. **Developer mode** adds **Relay model** for simulation experiments
+and optional gain overrides for QO-100. Choose **Gpredict** in the same
+row to manage predictions. **Developer mode** adds **Relay model** for simulation experiments
 and **Calibration** for manual LEO frequency corrections. Turning it off
 while either is open returns to **Pass and radio**. Applied settings stay
 in effect. The send draft, received signals, selected text or file details,
@@ -412,8 +413,8 @@ See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/cont
    periods, weak passes and elevation-dependent fades are intentional.
 2. For an FT4 and FT8 exercise without waiting for a low-orbit pass, select
    **GEO only**, choose **QO-100 NB** and place the simulated station in London. Enter the
-   example RX LO `10345000000` and click **Apply station**. Open **Relay
-   model** and compare **QO RX dBi** at **35 dBi** and **0 dBi**. Restore
+   example RX LO `10345000000` and click **Apply station**. Open **Pass and
+   radio** and compare **QO RX dBi** at **35 dBi** and **0 dBi**. Restore
    35 dBi to [try a Matrix message](#qo-100-narrowband).
 3. Choose **1×, 10×, 100× or 1000×**. The clock starts at current UTC and
    defaults to a **1000× target**. **Pass and radio** shows achieved speed, simulated date,
@@ -779,9 +780,10 @@ encodable dials on both sides, including in Simulation. A direct
 To try this without hardware, select **Simulation**, **GEO only**, **Incl. microwave**,
 **QO-100 NB** and **IC-7100 USB**. On the full map choose **London** for the station and
 **Amsterdam** for the destination. Under **Pass and radio**, leave **QO
-reference** at **Model only**, **QO TX net dB** at 12 and **QO RX dBi** at
-35. Enter RX LO `10345000000` and TX LO `2256000000` in Hz, leave the
-uplink offset at **Auto** and click **Apply station**.
+reference** at **Model only**. For this directional example set **QO TX net dB**
+to **12 dB** and **QO RX dBi** to **35 dBi**. Enter RX LO `10345000000`
+and TX LO `2256000000` in Hz, leave the uplink offset at **Auto** and
+click **Apply station**.
 Type `Hi` and click **Run simulation**. The continuous pass allows the
 next suitable waveform opening. Both endpoints must see the satellite.
 Cedar Park, Texas is outside the footprint even though the map shows
@@ -800,8 +802,11 @@ both stations, IF radios, converters, LNB and relay. Entered LOs determine
 dial translation only. Data Pump cannot verify the declaration or lock
 an LNB automatically. The preview never qualifies a live transmission.
 
-- **QO TX net dB** converts the radio's PEP to microwave EIRP. Include
-  converter and amplifier gain, feeder loss and dish gain. Set an upper
+- Both QO gain controls default to **Same**, following **Gain (dBi)** on
+  the shared radio bar. If a path differs, set its total effective gain.
+  Each override replaces the bar value for that path. Do not add the
+  antenna gain twice. **QO TX net dB** converts the radio's PEP to microwave
+  EIRP. Include converter and amplifier gain, feeder loss and dish gain. Set an upper
   bound for power limiting. **QO RX dBi** is the receiving antenna gain
   toward the spacecraft after losses. Measure your own chain before
   relying on the forecast. The example assumes a directional station.
@@ -855,7 +860,7 @@ edge short. The **High** countdown still describes your local pass.
 Listening and the nominal satellite footprints stay independent of the target.
 
 For LEO, **Peer RX gain** describes the receiving station's net gain.
-**Same** follows your own **Antenna gain**. For example, a sender using
+**Same** follows **Gain (dBi)** on the radio bar. For example, a sender using
 a 6 dBi antenna can select **0 dBi** for a vertical at the destination.
 For an area, use a value appropriate to its least favorable receivers.
 Changing this value affects the downlink estimate and scheduling. Local
@@ -1023,13 +1028,14 @@ all processes running as that UID. To revoke persistent access, have an
 administrator remove only the printed file, reload the rules and reconnect
 the idle radio. Remove the rule before reassigning the UID.
 
-The antenna gain, TX power and margin menus default to **0 dB**, **Auto** and
+The **Gain (dBi)**, **TX power** and **Margin** menus default to **0 dBi**, **Auto** and
 **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
 and a linear relay gain with a shared power limit. Gain is in dBi at each
 ground end. Passive listening simulation applies it to the local receiver
 only. Use net gain toward the spacecraft, including any feed loss.
-[QO-100](#qo-100-narrowband) uses its own two gain controls in **Pass and radio**.
+[QO-100](#qo-100-narrowband) follows the same gain unless you override
+the transmit or receive path in **Pass and radio**.
 
 ### Choosing TX power
 

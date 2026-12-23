@@ -157,6 +157,26 @@ void voice_monitor() {
     {
         std::lock_guard lock(radio->mutex);
         check(radio->tones[1].frequencies[0]==Bytes{0,0x07,0x44},"tone-only update ignored");
+        radio->commands.clear();
+    }
+    // A power-only change must reach the TX VFO even when both dials and
+    // tones are unchanged. The IC-7100 VHF scale is 50 W at 100%.
+    for(const auto& [watts,raw]:{std::pair{25.,128u},std::pair{50.,255u}}) {
+        plan.tx_power_watts=watts;
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        await([&]{return monitor.rf_power_level()==raw;},"FM power-only update not acknowledged");
+        std::lock_guard lock(radio->mutex);
+        const Bytes expected{0x14,0x0a,std::uint8_t(raw/100),
+                             std::uint8_t((raw/10%10)*16+raw%10)};
+        check(radio->power[0]==Bytes({expected[2],expected[3]})&&
+              std::ranges::find(radio->commands,expected)!=radio->commands.end()&&
+              std::ranges::none_of(radio->commands,[](const Bytes& c){
+                  return c.size()>2&&c[0]==0x25;
+              }),"FM power update missed the VHF VFO or retuned a dial");
+        radio->commands.clear();
+    }
+    {
+        std::lock_guard lock(radio->mutex);
         radio->held_ptt=true;radio->keyed=1;
     }
     await([&]{return monitor.physical_ptt();},"idle voice worker did not observe microphone PTT");
@@ -165,18 +185,41 @@ void voice_monitor() {
         std::lock_guard lock(radio->mutex);
         polls=radio->vox_queries;radio->commands.clear();
     }
-    plan.rx_dial_hz+=200;plan.tx_dial_hz-=50;
+    plan.rx_dial_hz+=200;plan.tx_dial_hz-=50;plan.tx_power_watts=25.;
     monitor.tune(0,plan,0,true,0,"fake-local");
+    await([&]{std::lock_guard lock(radio->mutex);return radio->vox_queries>polls;},
+          "operator key no longer checked after handoff request");
+    check(monitor.physical_ptt(),"microphone PTT was not held");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->keyed&&radio->split&&radio->power[0]==Bytes({2,0x55})&&
+              std::ranges::all_of(radio->commands,[](const Bytes& c){
+            return c==Bytes{0x16,0x46}||c==Bytes{0x1c,0};
+        }),"worker changed radio while operator was transmitting");
+        radio->held_ptt=false;radio->keyed=0;
+    }
+    await([&]{return !monitor.physical_ptt()&&monitor.rf_power_level()==128;},
+          "deferred FM power change did not apply after microphone release");
+    {
+        std::lock_guard lock(radio->mutex);
+        radio->held_ptt=true;radio->keyed=1;
+    }
+    await([&]{return monitor.physical_ptt();},"second microphone PTT was not observed");
+    {
+        std::lock_guard lock(radio->mutex);
+        polls=radio->vox_queries;radio->commands.clear();
+    }
     const auto parking=catalog().size();
     monitor.tune(parking,{440000000,0,false,true,{},RigProfile::quiet},0,true,0,"fake-local");
     await([&]{std::lock_guard lock(radio->mutex);return radio->vox_queries>polls;},
-          "operator key no longer checked after handoff request");
-    check(monitor.physical_ptt()&&!monitor.tuned(parking),"parked before microphone release");
+          "operator key no longer checked after parking request");
+    check(monitor.physical_ptt()&&!monitor.tuned(parking),"parked during second microphone PTT");
     {
         std::lock_guard lock(radio->mutex);
-        check(radio->keyed&&radio->split&&std::ranges::all_of(radio->commands,[](const Bytes& c){
-            return c==Bytes{0x16,0x46}||c==Bytes{0x1c,0};
-        }),"worker changed radio while operator was transmitting");
+        check(radio->keyed&&radio->split&&radio->power[0]==Bytes({1,0x28})&&
+              std::ranges::all_of(radio->commands,[](const Bytes& c){
+                  return c==Bytes{0x16,0x46}||c==Bytes{0x1c,0};
+              }),"worker changed radio while parking was deferred");
         radio->held_ptt=false;radio->keyed=0;
     }
     await([&]{return !monitor.physical_ptt()&&monitor.tuned(parking);},"did not resume newest plan after RX");
@@ -191,6 +234,7 @@ void voice_monitor() {
     await([&]{return monitor.tuned(0);},"voice after quiet not acknowledged");
     check(!monitor.begin_transmit(0,1.),"SSB microphone profile armed playback");
     plan.profile=RigProfile::data;
+    plan.tx_power_watts=1.;
     monitor.tune(0,plan,0,true,0,"fake-local");
     await([&]{return monitor.tuned(0);},"same-dial USB-D handoff not acknowledged");
     check(monitor.usb_mod_level()&&monitor.begin_transmit(0,1.),"data preflight did not recover from voice");

@@ -108,7 +108,7 @@ enum class Field {
     satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan,
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels,
     transceiver_rf_shift, transceiver_baseband, transceiver_shift, transceiver_tuning,
-    transceiver_fhss_lower, transceiver_fhss_upper, count
+    transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

@@ -94,8 +94,18 @@ changes ownership. No received message can arm a send.
 
 Outside satellite operation, Developer mode exposes the editable
 **FHSS Lower** and **FHSS Upper** [Matrix hop offsets](matrix-modem.md#matrix-rf-hopping).
-When either satellite owner supplies tuning, suspend hopping and give
-the remaining width beside the oscillator selectors to the
+When either satellite owner supplies tuning, suspend hopping and show
+**Gain (dBi)** beside the oscillator selectors. Both satellite modems share
+one net antenna gain toward the spacecraft, including feedline loss.
+It defaults to **0 dBi** and accepts whole dBi from **−12** through **+40**.
+Changing owners preserves this setting. Lock it during an armed Matrix
+send. Ordinary fixed-dial operation has no satellite gain control.
+The [Legacy power plan](legacy-modem.md#live-satellite-operation) and
+[Matrix link budget](matrix-satellite.md#choosing-tx-power) use this gain.
+The Matrix peer and QO-100 paths follow it by default. Explicit path
+settings replace the corresponding gain and leave the shared value alone.
+
+Give the remaining width to the
 [satellite tuning bar](matrix-satellite.md#satellite-tuning-bar).
 There is one bar and one tuning owner, including when another modem
 observes. Use the full row height for the plot. A temporary hover readout

@@ -586,7 +586,7 @@ void satellite_navigation() {
           "Satellite needs a pass and radio readout with transmission disabled while disconnected");
     app.select(sat(F::legacy_sat_target),target(43700));
     check(app.field(F::legacy_sat_qo_monitor).visible&&app.field(F::legacy_sat_qo_monitor).selected=="rx"&&
-          app.field(F::legacy_sat_qo_rx_lo).visible&&!app.field(F::legacy_sat_gain).visible,
+          app.field(F::legacy_sat_qo_rx_lo).visible&&app.field(F::transceiver_gain).visible,
           "QO-100 Setup did not expose the separate converter chain");
     app.edit(F::legacy_sat_qo_rx_lo,"10050");
     app.edit(F::legacy_sat_qo_tx_lo,"2256");

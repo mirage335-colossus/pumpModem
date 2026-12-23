@@ -295,14 +295,13 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
                     {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
     rotate.selected="rotate";rotate.enabled=false;
     auto& gain=field(F::satellite_gain);
-    for(int db:{-12,-9,-6,-3,0,1,2,3,4,5,6,7,8,9,10,12,15,18,20,24,30,36,40})
-        gain.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
+    gain.options=ui::satellite_gain_options();
     gain.selected="0";
     auto& peer_gain=field(F::satellite_peer_gain);
     // Allow a separate adverse receive path comparable to the 17.7 dB
     // Highland discrepancy without changing the local antenna or relay.
     peer_gain.options={{"same","Same"},{"-18","-18 dBi"},{"-15","-15 dBi"}};
-    for(const auto& option:gain.options)peer_gain.options.push_back({option.id,option.id+" dBi"});
+    peer_gain.options.insert(peer_gain.options.end(),gain.options.begin(),gain.options.end());
     peer_gain.selected="same";
     auto& shared_cn0=field(F::satellite_shared_cn0);
     shared_cn0.options={{"auto","Auto"}};
@@ -366,9 +365,10 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     reference.selected="model";
     for(auto f:{F::satellite_qo_tx_gain,F::satellite_qo_rx_gain}) {
         auto& gain=field(f);
+        gain.options={{"same","Same"}};
         for(int db=-12;db<=40;++db)
             gain.options.push_back({std::to_string(db),std::to_string(db)+(f==F::satellite_qo_tx_gain?" dB":" dBi")});
-        gain.selected=f==F::satellite_qo_tx_gain?"12":"35";
+        gain.selected="same";
     }
     for(auto f:relay_controls) {field(f).visible=false;field(f).enabled=false;}
     field(F::satellite_relay_status).visible=false;
@@ -598,7 +598,7 @@ std::optional<std::string> SatellitePanel::calibration_context(bool require_veri
     // "verify" the gain of the direct Linux playback path.
     if(usb_&&(!*usb_||usb_mixer_.description.empty()))return {};
     const auto gain=catalog()[*active_].norad==43700?
-        field(F::satellite_qo_tx_gain).selected+"/"+number(tx_lo_):field(F::satellite_gain).selected;
+        station_gain(F::satellite_qo_tx_gain)+"/"+number(tx_lo_):field(F::satellite_gain).selected;
     return key(*active_)+"/"+band+"/"+control+"/"+gain+
            "/"+device_+"/"+usb_serial_+"/"+std::to_string(*level)+"/"+usb_mixer_.description;
 }
@@ -1894,6 +1894,10 @@ SatelliteBands SatellitePanel::bands() const {
     return choice=="microwave"?SatelliteBands::microwave:
            choice=="extended"?SatelliteBands::extended:SatelliteBands::amateur;
 }
+const std::string& SatellitePanel::station_gain(F override_field) const {
+    const auto& value=field(override_field).selected;
+    return value=="same"?field(F::satellite_gain).selected:value;
+}
 SatelliteSettings SatellitePanel::settings() const {
     const auto& age=field(F::satellite_orbit_scenario).selected;
     const auto aging=!simulating_?OrbitScenario::standard:age=="early"?OrbitScenario::early:
@@ -1903,8 +1907,8 @@ SatelliteSettings SatellitePanel::settings() const {
     const auto& ref=field(F::satellite_qo_reference).selected;
     const auto reference=ref=="stable"||(ref=="model"&&simulating_)?Qo100Reference::stable:
         ref=="tracked"?Qo100Reference::tracked:ref=="model"?Qo100Reference::preview:Qo100Reference::unverified;
-    const Qo100Station chain{reference,parse(field(F::satellite_qo_tx_gain).selected,40,"QO TX gain"),
-        parse(field(F::satellite_qo_rx_gain).selected,40,"QO RX gain"),tx_lo_,rx_lo_};
+    const Qo100Station chain{reference,parse(station_gain(F::satellite_qo_tx_gain),40,"QO TX gain"),
+        parse(station_gain(F::satellite_qo_rx_gain),40,"QO RX gain"),tx_lo_,rx_lo_};
     return {parse(field(F::satellite_power).selected,100,"power"),
         parse(field(F::satellite_gain).selected,40,"gain"),
         parse(field(F::satellite_margin).selected,30,"margin"),

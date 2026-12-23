@@ -98,6 +98,11 @@ const ui::FieldState& Transceiver::field(F id) const {
     const bool in_legacy=modem=="legacy"&&!observing();
     const auto paired=radio_audio();
     switch(id) {
+    case F::transceiver_gain:
+        state=matrix.field(F::satellite_gain);
+        state.visible=satellite();
+        state.enabled=state.visible&&editable&&!matrix.satellite_owns(F::satellite_gain);
+        return state;
     case F::transceiver_tuning: {
         const bool pinned=modem=="matrix"&&page==P::matrix_satellite;
         const auto frame=scale();
@@ -220,6 +225,11 @@ void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
     switch(id) {
+    case F::transceiver_gain:
+        if(value==current.selected)return;
+        matrix.set_station_gain(value);
+        legacy.set_station_gain(value);
+        return;
     case F::transceiver_tuning:offset_edit.reset();force=value;reconcile();break;
     case F::transceiver_radio:
         // Selecting the USB radio is an explicit station preset. Apply its

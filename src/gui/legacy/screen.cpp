@@ -66,7 +66,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
-        "Auto uses Matrix's full-amplitude power model for linear relays and 1 W for FM. A watt selection limits drive. Below the first step, declare station output at 1% RF. Check gain and actual output. Legacy does not reduce power for overlapping satellites.");
+        "Auto uses Matrix's full-amplitude model on linear relays. FM targets 25–50 W EIRP by range and antenna gain. Use the minimum needed. A watt selection limits drive. Below the first step, declare station output at 1% RF. Verify gain and output. Legacy does not reduce power for overlapping satellites.");
     button(C::legacy_sat_listen,{856,22,164,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
     auto scope=placed(Kind::choice,F::legacy_sat_pass_scope,"Pass list",Slot::none,page,
@@ -110,10 +110,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Station longitude in degrees east. Use negative values west of Greenwich.");
     setting(Kind::choice,F::legacy_sat_minimum,{996,96,184,28},"Min. elevation",
         "Track above this elevation. Trees and terrain can obstruct low passes.");
-    setting(Kind::text,F::legacy_sat_port,{644,142,182,28},"IC-7100 USB port",
+    setting(Kind::text,F::legacy_sat_port,{644,142,328,28},"IC-7100 USB port",
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
-    setting(Kind::choice,F::legacy_sat_gain,{826,142,146,28},"Net TX gain",
-        "Linear satellites only. Enter antenna gain toward the satellite less feedline losses. Higher gain reduces the requested radio power for the same modeled demand.");
     setting(Kind::choice,F::legacy_sat_trim_target,{644,188,176,28},"Trim for",
         "Choose the satellite mode to calibrate. Apply edits before switching. Values remain local to this Satellite panel.");
     setting(Kind::text,F::legacy_sat_rx_trim,{820,188,180,28},"RX trim Hz",
@@ -125,7 +123,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::legacy_sat_qo_tx_lo,{770,234,126,28},"TX LO MHz",
         "QO-100 low-side upconverter oscillator in MHz. Leave blank for receive only.");
     setting(Kind::text,F::legacy_sat_qo_gain,{896,234,132,28},"TX net dB",
-        "Total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna. Enter a measured value.");
+        "Blank follows the radio bar. Override with measured total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna.");
     setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
     button(C::legacy_sat_save,{1000,280,180,28},"Save predictions",

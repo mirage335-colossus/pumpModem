@@ -16,7 +16,7 @@ Control shared(Kind kind,Field field,Command command,const char* label,Slot slot
 Control transceiver(Kind kind,Field field,Slot slot,const char* label,const char* help) {
     auto control=shared(kind,field,Command::none,label,slot,help);
     if(field==Field::transceiver_mode||field==Field::transceiver_rf_shift||
-       field==Field::transceiver_baseband||field==Field::transceiver_shift)
+       field==Field::transceiver_baseband||field==Field::transceiver_shift||field==Field::transceiver_gain)
         control.purpose=ControlPurpose::operating_parameter;
     control.font_size=10;
     if(field==Field::transceiver_channels||field==Field::transceiver_fhss_lower||
@@ -85,6 +85,8 @@ const std::vector<Control>& console_screen() {
                 "Choose the baseband oscillator accuracy used to estimate timing and frequency uncertainty."),
             transceiver(Kind::choice,Field::transceiver_shift,Slot::transceiver_shift,"Shift osc.",
                 "Choose the shift oscillator accuracy used to estimate RF frequency uncertainty."),
+            transceiver(Kind::choice,Field::transceiver_gain,Slot::transceiver_gain,"Gain (dBi)",
+                "Antenna gain toward the satellite minus feedline loss. Shared by Legacy and Matrix for satellite power and Matrix receive estimates. Peer and QO-100 gains follow this value unless overridden."),
             transceiver(Kind::text,Field::transceiver_fhss_lower,Slot::transceiver_fhss_lower,"FHSS Lower",
                 "Lower hopping offset in Hz from RF shift. Satellite hopping is disabled."),
             transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",

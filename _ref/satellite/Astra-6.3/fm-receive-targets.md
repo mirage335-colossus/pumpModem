@@ -2,6 +2,9 @@
 
 Research snapshot checked 20 December 2026. The dates below distinguish operator status from frequency plans. A pass can be silent even while the hardware is available. These are receive-only comparison targets for observing a low-orbit downlink. They do not provide a transparent SSB passband for Matrix Modem.
 
+The receive-only scope applies to Matrix. For manually keyed repeater
+operation in Legacy see [Legacy FM voice uplink power](#legacy-fm-voice-uplink-power).
+
 ## International Space Station
 
 The [ARISS status page](https://www.ariss.org/current-status-of-iss-stations.html), dated 18 December 2026, lists the Columbus module's NA1SS radio in voice repeater mode, 145.990 MHz FM uplink with 67 Hz CTCSS and 437.800 MHz FM downlink. The page forecasts a power interruption for an EVA from 22 December 18:30 UTC to 24 December 10:50 UTC. Times can change. The Zvezda module's RS0ISS radio is described as under troubleshooting and testing, with APRS active at 437.825 MHz. Its listed interruption is 22 December 18:35 to 24 December 10:55 UTC. Consult the status page for the actual configuration before a pass. [AMSAT's FM list](https://www.amsat.org/live-fm-satellites/) updated 17 December independently lists the 145.990/437.800 voice pairing and points to ARISS for status.
@@ -48,3 +51,75 @@ measured conversion to flux, S-meter units or probability of detection.
 The [AMSAT linear list](https://www.amsat.org/live-linear-satellites/) gives JO-97 and AO-73 as UHF-to-VHF inverting SSB/CW services. JO-97 is listed at 435.100–435.120 MHz uplink and 145.875–145.855 MHz downlink. Its telemetry is inoperative. AO-73 is listed at 435.130–435.150 MHz uplink and 145.970–145.950 MHz downlink with transponder operation in eclipse and 145.935 MHz telemetry. [The FUNcube team’s December 2023 update](https://amsat-uk.org/2023/12/13/ao-73-back-in-transponder-mode/) describes the restart and temperature-dependent uplink drift. These LEO spacecraft can provide a closer comparison to linear reception when active, with different frequencies and orbital conditions. Check current transponder reports for the pass.
 
 The [December 2026 AMSAT bulletin](https://www.amsat.org/2026/12/) describes HADES-L (SO-132) as an experimental 29.472 MHz USB uplink to 436.665 MHz FM downlink service, four minutes in twelve, with no general opening announced. Two of sixteen reports through 5 December indicated the transponder was heard. It is a cross-mode example with a narrow FM output. It cannot preserve a linear SSB output spectrum. Its operation and availability require separate verification.
+
+## Legacy FM voice uplink power
+
+**23 December 2026.** The [SO-50 description](https://www.amsat.org/two-way-satellites/so-50-satellite-information/)
+gives a VHF receiver sensitivity of −124 dBm and a 15 kHz IF bandwidth.
+The spacecraft conditions and gates the recovered audio before feeding
+a 250 mW UHF transmitter. Increasing ground drive may help the receiver
+capture the intended signal, but it does not buy a larger share of a
+linear amplifier. It can suppress another caller. Neither the receiver
+figure nor the architecture establishes immunity to overload, a safe
+continuous duty cycle or a guaranteed usable return. The
+[ARISS contact guide](https://www.ariss.org/contact-the-iss.html)
+lists 145.990 MHz and 67 Hz for the cross-band repeater. Its description
+of a 25–100 W ground station for contacting the ISS does not establish a
+required repeater uplink power.
+
+[AMSAT's operating guidance](https://www.amsat.org/fm-satellites-good-operating-practices-for-beginning-and-experienced-operators/)
+describes successful operation with a 5 W handheld and directional antenna.
+The comparison depends on gain and pointing. A 5 W radio with 10 dBi of
+net gain toward the spacecraft gives 50 W **EIRP**. To get 50 W **ERP**
+from the same radio requires 10 dBd of net gain. Neither gain follows from
+the word “directional.” Listen for the repeater first, wait for a clear
+channel and use the minimum power needed, as also required in the US by
+[47 CFR §97.313(a)](https://www.law.cornell.edu/cfr/text/47/97.313).
+
+### Range model and limits
+
+The [Legacy planner](../../../src/gui/legacy/satellite_panel.cpp) replaces
+the former fixed 1 W Auto request with a range model for these two
+repeaters. The 700 km reference and 25–50 W EIRP range are design choices
+for a station with modest gain. No local measurement establishes either as
+necessary or sufficient. At a fixed frequency, the inverse-square factor
+follows [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525/en). For predicted
+slant range `r` in km and shared net antenna gain `G` in dBi, the targets
+before applying the radio limit, user ceiling and RF steps are
+
+```text
+target_EIRP_W = clamp(25 × (r / 700)², 25, 50)
+radio_W       = target_EIRP_W × 10^(−G/10)
+```
+
+**Theoretical examples.** At 145.850 MHz, free-space loss in dB is
+`20 log10(4π r × 145850000 / 299792.458)` with distance in km.
+For an isotropic receiving antenna and no other losses, input power in
+dBm is `10 log10(1000 × EIRP_W) − loss_dB`.
+
+| Slant range | EIRP | Ideal spacecraft input |
+|---|---:|---:|
+| 700 km, former setting at 0 dBi | 1 W | −102.6 dBm |
+| 700 km | 25 W | −88.6 dBm |
+| 840 km | 36 W | −88.6 dBm |
+| 1,000 km | 50 W | −88.7 dBm |
+| 2,500 km | 50 W | −96.7 dBm |
+
+Even 1 W can exceed the cited sensitivity in this idealized calculation.
+Extra power offers margin for imperfect paths. The model cannot measure
+polarization loss, antenna nulls, obstruction, competing signals or local
+noise. Its 3 dB rise compensates increasing range only from 700 km to
+about 990 km. It cannot restore a weak downlink or resolve a busy channel.
+
+Both uplinks use the 144 MHz band. [Icom lists](https://www.icomjapan.com/lineup/products/129/)
+2–50 W there and 2–35 W on 430 MHz for FM. The
+[RF percentage conversion](../../../include/datapump/satellite/uplink.hpp)
+is a nominal control model. The first positive step on 2 m corresponds to
+0.5 W in that model, below the published range. An explicit smaller
+selection declares measured station output at 1% with external losses.
+At very high gain even the first step can exceed 50 W EIRP. Check the
+warning and verify actual output independently. The
+[operating guide](../../../docs/legacy-modem.md#live-satellite-operation)
+covers lower ceilings and physical PTT. Legacy updates drive during
+reception, holds it during detected microphone PTT and never keys the
+repeater or increases power in response to received traffic.

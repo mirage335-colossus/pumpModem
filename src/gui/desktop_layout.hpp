@@ -132,13 +132,13 @@ enum class Slot {
     legacy_scan_clear, legacy_scan_start,
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
-    transceiver_scale,
+    transceiver_scale, transceiver_gain,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
 // common chrome and Matrix header controls are persistent in this helper.
 inline constexpr bool persistent_slot(Slot slot) {
-    if(slot>=Slot::transceiver_radio&&slot<=Slot::transceiver_scale)return true;
+    if(slot>=Slot::transceiver_radio&&slot<=Slot::transceiver_gain)return true;
     switch (slot) {
     case Slot::header: case Slot::fast_mode: case Slot::gpu: case Slot::ft_intensive:
     case Slot::developer_mode: case Slot::shellcode_mode: case Slot::clear:
@@ -229,12 +229,26 @@ struct DesktopLayout {
                 x+=w+gap;
             }
         };
-        if(satellite_scale)
-            row(2,{{Slot::transceiver_radio,92,4},{Slot::transceiver_mode,61,2},
-                {Slot::transceiver_device,73,7},{Slot::transceiver_channels,62,2},
-                {Slot::transceiver_rf_shift,85,7},{Slot::transceiver_baseband,79,7},
-                {Slot::transceiver_shift,62,5},{Slot::transceiver_scale,320,66}});
-        else
+        if(satellite_scale) {
+            // At the Legacy minimum, share the extra selector's width among
+            // the compact controls. Preserve the full tuning scale and
+            // restore the normal selector widths as the window grows.
+            const int deficit=std::clamp(950-width,0,70);
+            int capacity=0;
+            const auto compact=[&](int normal,int available) {
+                const int before=deficit*capacity/70;
+                capacity+=available;
+                return normal-(deficit*capacity/70-before);
+            };
+            const int radio=compact(92,16),mode=compact(61,0),device=compact(73,12),
+                channels=compact(62,1),rf=compact(85,24),baseband=compact(79,16),
+                shift=compact(62,1);
+            row(2,{{Slot::transceiver_radio,radio,4},{Slot::transceiver_mode,mode,2},
+                {Slot::transceiver_device,device,7},{Slot::transceiver_channels,channels,2},
+                {Slot::transceiver_rf_shift,rf,7},{Slot::transceiver_baseband,baseband,7},
+                {Slot::transceiver_shift,shift,5},{Slot::transceiver_gain,68,0},
+                {Slot::transceiver_scale,320,66}});
+        } else
             row(4,{{Slot::transceiver_radio,96,6},{Slot::transceiver_mode,64,2},
                 {Slot::transceiver_device,104,5},{Slot::transceiver_channels,70,4},
                 {Slot::transceiver_rf_shift,110,28},{Slot::transceiver_baseband,112,30},

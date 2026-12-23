@@ -199,6 +199,44 @@ void test_ft_uplink_trajectory(const std::filesystem::path& output={}) {
     check(split&&!legacy_ui::ft_uplink(historical,overhead,{},*split,ft8,1797913073.),
           "a too-wide FT8 sweep would be clipped");
 }
+void test_fm_power() {
+    const legacy::Config cw{legacy::Mode::morse,700};
+    using legacy_ui::radio_plan;
+    Position p{0,0,600,0,20,700,0};
+    for(int id:{25544,27607}) {
+        const auto& m=mode(id);
+        auto watts=[&](double range,double gain,double limit,std::string_view op="fm") {
+            p.range_km=range;
+            auto plan=radio_plan(m,p,op,cw,{},limit,gain);
+            check(plan&&plan->profile==RigProfile::fm_voice&&plan->tx_power_watts,
+                  "missing FM power plan");
+            return *plan->tx_power_watts;
+        };
+        for(double range:{300.,700.}) {
+            check(std::abs(watts(range,0,40)-25)<1e-8,"FM near power");
+            check(std::abs(watts(range,10,40)-2.5)<1e-8,"FM gain compensation");
+        }
+        check(std::abs(watts(840,0,40)-36)<1e-8,"FM range compensation");
+        for(double range:{1000.,1500.}) {
+            check(std::abs(watts(range,0,40)-50)<1e-8,"FM far power");
+            check(std::abs(watts(range,10,40)-5)<1e-8,"FM far gain compensation");
+            check(std::abs(watts(range,-10,40)-50)<1e-8,"FM negative gain ceiling");
+        }
+        check(std::abs(watts(700,40,40)-0.5)<1e-8,"FM hardware minimum");
+        check(std::abs(watts(1000,0,4)-4)<1e-8&&
+              std::abs(watts(1000,0,0.5)-0.5)<1e-8&&
+              std::abs(watts(1000,0,0.002)-0.002)<1e-8,"FM operator ceilings");
+        if(id==27607)
+            check(std::abs(watts(840,0,40,"so50-tone")-watts(840,0,40))<1e-8,
+                  "SO-50 activation tone power differs from voice");
+        p.range_km=0;
+        check(!radio_plan(m,p,"fm",cw,{},40,0),"invalid FM range accepted");
+        p.range_km=700;
+        check(!radio_plan(m,p,"fm",cw,{},40,std::numeric_limits<double>::quiet_NaN())&&
+              !radio_plan(m,p,"data",cw,{},40,0),"invalid FM gain or data accepted");
+    }
+}
+
 void test_dials() {
     legacy::Config ft{legacy::Mode::ft8,1500},cw{legacy::Mode::morse,700};
     using legacy_ui::radio_plan;
@@ -467,7 +505,7 @@ void test_converted_station() {
     check(preset&&!panel.scan_available(*preset,start)&&!panel.scan_prepare(*preset)&&
           !field(F::legacy_sat_qo_rx_lo).visible,"GEO leaked into local scan");
     panel.preset(*preset);
-    check(field(F::legacy_sat_qo_rx_lo).visible&&!field(F::legacy_sat_gain).visible&&
+    check(field(F::legacy_sat_qo_rx_lo).visible&&field(F::legacy_sat_gain).selected=="0"&&
           field(F::legacy_sat_qo_monitor).selected=="rx","missing explicit QO-100 setup");
     panel.edit(F::legacy_sat_latitude,"51.50");panel.edit(F::legacy_sat_longitude,"-0.12");
     panel.edit(F::legacy_sat_qo_rx_lo,"10050");panel.apply();
@@ -482,9 +520,14 @@ void test_converted_station() {
     };
     wait([&]{return monitor->tuned(index_of(43700));});
     check(!panel.can_send()&&!radio->key_entered,"RX LO alone permitted TX");
-    panel.edit(F::legacy_sat_qo_tx_lo,"2256");panel.edit(F::legacy_sat_qo_gain,"10");
+    panel.edit(F::legacy_sat_qo_tx_lo,"2256");
+    panel.select(F::legacy_sat_gain,"6");
     panel.select(F::legacy_sat_qo_monitor,"duplex");panel.apply();
     wait([&]{return panel.can_send();});
+    check(field(F::legacy_sat_status).text.find("TX gain 6 dB")!=std::string::npos,
+          "GEO blank override did not follow shared gain");
+    panel.edit(F::legacy_sat_qo_gain,"10");panel.apply();
+    wait([&]{return panel.can_send()&&field(F::legacy_sat_status).text.find("TX gain 10 dB")!=std::string::npos;});
     check(field(F::legacy_sat_status).text.find("Full duplex")!=std::string::npos&&!radio->key_entered,
           "GEO monitor reminder or unwanted PTT");
     legacy::Settings prepared;prepared.config=ft;
@@ -670,8 +713,7 @@ void test_search_windows() {
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
         const auto& power=field(F::legacy_sat_power);
-        check(power.selected=="40"&&field(F::legacy_sat_gain).selected=="0"&&
-              !field(F::legacy_sat_gain).visible,"Legacy default power or net gain");
+        check(power.selected=="40"&&field(F::legacy_sat_gain).selected=="0","Legacy default power or net gain");
         panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
         panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
         panel.apply();
@@ -690,8 +732,11 @@ void test_search_windows() {
         Site station{std::stod(field(F::legacy_sat_latitude).text),std::stod(field(F::legacy_sat_longitude).text)};
         station.altitude_m=terrain_height_m(station.latitude_deg,station.longitude_deg)+geoid_undulation_m(station);
         if(fm) {
-            check(status.find("1.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
-                  "Auto leaked a linear setting into FM");
+            const auto expected=legacy_ui::radio_plan(mode(norad),*orbit.at(utc,station),"fm",ft,{},40,0);
+            check(expected&&expected->tx_power_watts&&
+                  std::abs(target_watts()-*expected->tx_power_watts)<.0051&&
+                  target_watts()>=25&&detail.find("relay demand")==detail.npos,
+                  "FM Auto did not use its independent power plan");
             panel.select(F::legacy_sat_power,"0.5");
             panel.poll(utc+1,ft,false);
             check(status.find("0.50 W target")!=status.npos,"FM minimum RF");
@@ -753,7 +798,7 @@ void test_search_windows() {
             if(norad==44909) {
                 check(status.find("50.00 W target · RF 100%")!=status.npos,"RS-44 Auto did not reach full power");
                 panel.show_tab(ui::Command::legacy_sat_setup);
-                check(field(F::legacy_sat_gain).visible&&panel.select(F::legacy_sat_gain,"10"),"net TX gain selector");
+                check(panel.select(F::legacy_sat_gain,"10"),"net TX gain selector");
                 panel.select(F::legacy_sat_operation,"ft8");
                 panel.poll(utc+3,{legacy::Mode::ft8,1500},false);
                 check(status.find("50.00 W target")==status.npos&&status.find("TX gain 10 dBi")!=status.npos&&
@@ -1824,7 +1869,7 @@ int main(int argc,char** argv) {
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
         test_explicit_prediction_save();
-        test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
+        test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();

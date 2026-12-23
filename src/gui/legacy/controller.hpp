@@ -39,6 +39,7 @@ public:
     void radio_page(bool);
     void set_ft_intensive(bool);
     void satellite_page(bool);
+    void set_station_gain(const std::string&);
     bool sos_alert() const;
     void practice_page(bool);
     bool practice_key(ui::KeyStroke,bool down,bool repeat);

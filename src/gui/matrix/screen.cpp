@@ -280,12 +280,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
 
     setting(Kind::choice,F::satellite_operation,{0,22,146,28},"Operation",
         "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
-    setting(Kind::choice,F::satellite_target,{146,22,177,28},"Target",
+    setting(Kind::choice,F::satellite_target,{146,22,225,28},"Target",
         "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
-    setting(Kind::text,F::satellite_serial,{323,22,171,28},"USB port",
+    setting(Kind::text,F::satellite_serial,{371,22,224,28},"USB port",
         "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
-    setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
-        "Local antenna gain in dBi. The destination follows this gain unless Peer RX gain is set separately. QO-100 uses TX and RX settings in Pass and radio.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
         "With USB control, Auto can use full radio power. Before TX it checks 20% modeled relay demand, then 25% and 30% for eligible marginal links. No reply or test transmission is used. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
@@ -439,9 +437,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_qo_reference,{814,655,160,28},"QO reference",
         "Model only assumes combined ±100 Hz and 0.5 Hz/s. Verified choices require measured end-to-end bounds including the LNB and upconverter. Monitor your own downlink in live operation. Unverified leaves the Matrix link unqualified.");
     setting(Kind::choice,F::satellite_qo_tx_gain,{974,655,113,28},"QO TX net dB",
-        "Net microwave EIRP gain relative to radio PEP in dB, including converter, amplifier, feeder and dish. Enter the measured chain gain. Radio power alone does not establish microwave output.");
+        "Same follows the radio bar. Override with measured total microwave EIRP gain relative to radio PEP, including converter, amplifier, feeder and antenna. Verify actual output before transmitting.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,655,113,28},"QO RX dBi",
-        "Net receiving antenna gain in dBi after feeder losses. Used for QO-100 planning and simulated reception.");
+        "Same follows the radio bar. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
     setting(Kind::choice,F::satellite_shared_cn0,{814,655,193,28},"Shared C/N₀",
         "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate.");
     setting(Kind::choice,F::satellite_indoor_loss,{1007,655,193,28},"Peer indoor loss",

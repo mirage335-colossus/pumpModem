@@ -157,6 +157,7 @@ private:
     void annotate_satellites();
     bool preview_pass(std::string_view);
     GeoConverters geo_;
+    GeoConverters station_converters() const;
     bool geo_selected() const;
     void setup_visibility();
     void recall_ft(legacy::Mode);

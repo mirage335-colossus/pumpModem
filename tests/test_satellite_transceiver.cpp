@@ -66,6 +66,8 @@ void check_header(const Application& app,bool satellite) {
           "Both satellite modems must share a single header scale");
     check(app.control(bar).visible==satellite&&app.control(tuning).visible,
           "Scale visibility did not follow satellite tuning");
+    check(app.control(row(F::transceiver_gain)).visible==satellite,
+          "Station gain did not follow satellite tuning");
     for(auto f:{F::transceiver_fhss_lower,F::transceiver_fhss_upper})
         check(app.control(row(f)).visible==(!satellite&&app.field(F::developer_mode).checked),
               "FHSS visibility disagrees with the tuning owner or Developer mode");
@@ -97,7 +99,8 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     const auto& map=declaration([](const auto& c){return c.page==P::screensaver&&c.bitmap==ui::Bitmap::legacy_sat_map;});
     const auto& list=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::legacy_sat_passes;});
     check(app.page()==P::screensaver&&app.idle_view()&&app.control(map).visible&&app.control(list).visible&&
-          !app.control(scale()).visible&&!app.control(row(F::transceiver_radio)).visible,"Not a map-only startup");
+          !app.control(scale()).visible&&!app.control(row(F::transceiver_radio)).visible&&
+          !app.control(row(F::transceiver_gain)).visible,"Not a map-only startup");
     app.tick();
     const auto scene=app.bitmap(map).revision;
     for(int i=0;i<4;++i) {
@@ -239,6 +242,27 @@ unsigned marker(ScaleMark kind,std::size_t index=0) {
         if(const auto pick=satellite_scale_pick(target,x,width);pick&&pick->mark==kind)return x;
     throw std::runtime_error("Satellite tuning marker absent");
 }
+void shared_gain(Application& app) {
+    const auto& gain=row(F::transceiver_gain);
+    const auto verify=[&](const char* value) {
+        for(auto id:{F::transceiver_gain,F::satellite_gain,F::legacy_sat_gain})
+            check(app.field(id).selected==value,"Satellite modems disagree on antenna gain");
+    };
+    app.select(F::fast_mode,"legacy-satellite");
+    check(app.control(gain).visible&&app.control(gain).enabled,"Missing Legacy gain control");
+    verify("0");
+    app.select(gain,"11");
+    verify("11");
+    app.select(F::fast_mode,"satellite");
+    verify("11");
+    app.select(gain,"-5");
+    app.select(gain,"41");
+    verify("-5");
+    app.select(F::fast_mode,"legacy");
+    verify("-5");
+    app.select(gain,"0");
+    verify("0");
+}
 void sweep(Application& app) {
     app.select(F::fast_mode,"satellite");
     const auto& tuning=row(F::transceiver_tuning);
@@ -326,7 +350,7 @@ void sweep(Application& app) {
 void reservation(Application& app) {
     const auto& cancel=declaration([](const auto& c){return c.command==C::matrix_cancel&&c.persistent;});
     app.select(F::satellite_place,"Cedar Park TX");
-    app.select(F::satellite_gain,"0");
+    app.select(row(F::transceiver_gain),"0");
     app.select(F::satellite_margin,"13");
     app.select(F::satellite_speed,"1");
     app.select(F::satellite_operation,"listen");
@@ -347,6 +371,9 @@ void reservation(Application& app) {
         check_header(app,true);
         check(!app.field(F::legacy_sat_target).enabled&&!app.field(F::legacy_sat_operation).enabled&&
               !app.enabled(C::legacy_sat_listen),"Legacy activated a second satellite tuner during observation");
+        app.select(row(F::transceiver_gain),"10");
+        check(!app.control(row(F::transceiver_gain)).enabled&&app.field(F::satellite_gain).selected=="0"&&
+              app.field(F::legacy_sat_gain).selected=="0","Legacy changed gain during an armed Matrix plan");
         const auto& bar=scale();
         const auto image=app.bitmap(bar,width,height);
         const auto& tuning=row(F::transceiver_tuning);
@@ -506,6 +533,7 @@ int main() {
         Application app({.simulation=true},std::move(hardware));
         app.start();
         settings(app);
+        shared_gain(app);
         sweep(app);
         reservation(app);
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)

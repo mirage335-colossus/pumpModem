@@ -190,6 +190,7 @@ private:
     void model_controls();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";
+    const std::string& station_gain(ui::Field override_field) const;
     SatelliteSettings settings() const;
     satellite::RelayModel relay_model() const;
     void update_relay_model(double utc);

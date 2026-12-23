@@ -52,7 +52,7 @@ void transceiver_geometry() {
     scale.slot=Slot::transceiver_scale;
     scale.bitmap_caption=BitmapCaption::compact;
     scale.hide_label=true;
-    for(const int width:{legacy_min_width,legacy_default_width,1130,1131,min_width,default_width,1920}) {
+    for(const int width:{legacy_min_width,900,949,950,951,legacy_default_width,1130,1131,min_width,default_width,1920}) {
         const DesktopLayout layout(width,legacy_min_height);
         const auto selector=layout[Slot::fast_mode];
         const auto tabs_y=fast_page_top-28;
@@ -93,9 +93,10 @@ void transceiver_geometry() {
         right=0;
         for(const auto slot:{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_device,
                              Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
-                             Slot::transceiver_shift,Slot::transceiver_scale}) {
+                             Slot::transceiver_shift,Slot::transceiver_gain,Slot::transceiver_scale}) {
             const auto field=satellite[slot];
-            check(field.x>right&&field.w>=61&&field.y>=bar.frame.y&&field.y+field.h<=bar.frame.y+bar.frame.h,
+            check(field.x>right&&field.w>=61&&field.y>=bar.frame.y&&field.y+field.h<=bar.frame.y+bar.frame.h&&
+                  (slot!=Slot::transceiver_gain||field.w>=68),
                   "Satellite tuning controls must stay in one non-overlapping row");
             right=field.x+field.w;
         }
@@ -104,11 +105,19 @@ void transceiver_geometry() {
               "The scale must reach the right margin without moving Satellite Tuning or the tabs");
         const DesktopLayout ordinary(width,legacy_min_height,true,false,false,true,false);
         check(ordinary[Slot::transceiver_channels]==Rect{}&&ordinary[Slot::shellcode_mode]==Rect{}&&
+              ordinary[Slot::transceiver_gain].w>=68&&satellite[Slot::transceiver_gain].w>=68&&
+              ordinary[Slot::transceiver_shift].x+ordinary[Slot::transceiver_shift].w<ordinary[Slot::transceiver_gain].x&&
+              ordinary[Slot::transceiver_gain].x+ordinary[Slot::transceiver_gain].w<ordinary[Slot::transceiver_scale].x&&
+              ordinary[Slot::transceiver_scale].w>=320&&
               ordinary[Slot::transceiver_device].w>satellite[Slot::transceiver_device].w&&
               ordinary[Slot::transceiver_scale].w>satellite[Slot::transceiver_scale].w&&
               ordinary[Slot::transceiver_device].w<=115&&
               ordinary[Slot::transceiver_scale].x+ordinary[Slot::transceiver_scale].w==width-margin,
               "Hiding developer controls must return most of the space to the tuning scale");
+        check(layout[Slot::transceiver_gain]==Rect{}&&
+              satellite[Slot::transceiver_gain].label_above().y>selector.y+selector.h&&
+              ordinary[Slot::transceiver_gain].label_above().y>selector.y+selector.h,
+              "Gain must fit on the satellite row and leave the console row unchanged");
     }
 }
 
@@ -521,7 +530,8 @@ void supported_sizes() {
               "Audio volume labels overlap the preceding modem controls or waterfall");
         const auto active_slot=[](Slot slot) {
             switch(slot) {
-            case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:case Slot::transceiver_scale:
+            case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:
+            case Slot::transceiver_scale:case Slot::transceiver_gain:
             case Slot::legacy_console_dial:case Slot::legacy_rig:case Slot::legacy_console_sideband:
             case Slot::legacy_mono:case Slot::legacy_device:case Slot::legacy_suite_input:
             case Slot::legacy_dial:case Slot::legacy_sideband:

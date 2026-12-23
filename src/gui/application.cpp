@@ -437,6 +437,7 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     edit(declaration,found->id);
 }
 void Application::select(ui::Field field,std::string id) {
+    if(field==ui::Field::satellite_gain||field==ui::Field::legacy_sat_gain)field=ui::Field::transceiver_gain;
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->screensaver()&&field!=ui::Field::fast_mode) {
         if(viewer_field(field)&&impl_->viewer.select(field,id)) {

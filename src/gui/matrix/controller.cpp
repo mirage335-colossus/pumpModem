@@ -4164,6 +4164,15 @@ void Controller::set_radio_audio(std::optional<std::string> device,bool external
     if(p.transmit_worker)p.stop_playback();
     restart_live();
 }
+void Controller::set_station_gain(const std::string& gain) {
+    // The bar remains live when Legacy owns the rig. Invalidate stale
+    // forecasts without activating an idle Matrix receiver.
+    if(impl_->closing||station_armed()||satellite_owns(Field::satellite_gain))return;
+    if(impl_->satellites.select(Field::satellite_gain,gain)) {
+        if(impl_->on_satellite)update_satellite(true);
+        ++impl_->revision;
+    }
+}
 void Controller::set_station_channels(std::string id) {
     auto& p=*impl_;
     if(station_armed()||(id!="left"&&id!="right"&&id!="stereo"))return;

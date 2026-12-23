@@ -30,6 +30,7 @@ public:
     ~Controller();
     void selected(bool);
     void satellite_page(bool);
+    void set_station_gain(const std::string&);
     void dismiss_satellite_tools();
     void satellite_history(int position,bool dragging);
     bool private_ready() const;

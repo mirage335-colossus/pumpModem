@@ -80,7 +80,10 @@ void NativeApp::verify_transceiver_bar() {
     });
     require(bar!=bindings.end()&&(*bar)->bitmap,"Missing native tuning bar");
     auto* plot=(*bar)->bitmap;
-    require(!plot->visible_r(),"Satellite scale covered ordinary station controls");
+    const auto gain=std::ranges::find_if(bindings,[](const auto& b){return b->control->field==F::transceiver_gain;});
+    require(gain!=bindings.end()&&(*gain)->choice,"Missing native antenna gain selector");
+    auto* antenna=(*gain)->choice;
+    require(!plot->visible_r()&&!antenna->visible_r(),"Satellite controls covered ordinary station controls");
     for(const bool developer:{false,true,false}) {
         application.toggle(F::developer_mode,developer);apply();
         for(const auto field:{F::transceiver_fhss_lower,F::transceiver_fhss_upper}) {
@@ -98,6 +101,10 @@ void NativeApp::verify_transceiver_bar() {
     const auto verify=[&] {
         apply();window->wait_for_expose();window->redraw();Fl::flush();
         const auto tabs=application.tabs_bounds(window->w(),window->h());
+        require(antenna->visible_r()&&antenna->active_r()&&(*gain)->label->visible_r()&&
+                antenna->x()+antenna->w()<=plot->x()&&antenna->y()>=plot->y()&&
+                antenna->y()+antenna->h()<=plot->y()+plot->h()&&antenna->text()&&
+                std::string_view(antenna->text())=="0 dBi","Antenna gain missing or overlapping the tuning scale");
         const auto tuning=std::ranges::find_if(bindings,[](const auto& b){
             return b->control->field==F::transceiver_tuning;
         });
@@ -166,7 +173,7 @@ void NativeApp::verify_transceiver_bar() {
     window->size(size.min_width,size.min_height);
     verify();
     application.select(F::fast_mode,"matrix");apply();
-    require(!plot->visible_r(),"An idle observer retained the satellite strip on Matrix Console");
+    require(!plot->visible_r()&&!antenna->visible_r(),"An idle observer retained satellite controls on Matrix Console");
 }
 void transceiver_bar() {
     Launch launch;launch.simulation=true;

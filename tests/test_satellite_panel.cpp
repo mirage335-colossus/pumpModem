@@ -1449,6 +1449,8 @@ void geo_availability() {
           "default LEO scope includes GEO");
     panel.select(F::satellite_target,"mode-0");
     check(panel.select(F::satellite_orbit,"geo"),"GEO scope not selectable");
+    panel.select(F::satellite_qo_tx_gain,"12");
+    panel.select(F::satellite_qo_rx_gain,"35");
     panel.poll(t,true,false,false);
     const auto ring=[&]{return mode_row(rows,2).cells[2].text.starts_with("R ");};
     check(mode_row(rows,2).cells[1].text.ends_with("OFF")&&!ring()&&
@@ -1529,13 +1531,25 @@ void geo_equipment() {
     get(F::satellite_tx_lo).text="2256000000";
     panel.select(F::satellite_bands,"microwave");
     check(panel.activate(C::satellite_set_site),"QO-100 station");
+    check(get(F::satellite_qo_tx_gain).selected=="same"&&get(F::satellite_qo_rx_gain).selected=="same",
+          "Converter gains should default to the station antenna");
+    panel.select(F::satellite_gain,"30");
     panel.poll(t,true,false,false);
     const auto& status=get(F::satellite_status).text;
+    check(status.find("TX net 30 dB · RX 30 dBi")!=std::string::npos,
+          "QO-100 did not follow the common station gain on both legs "+status);
+    panel.select(F::satellite_qo_rx_gain,"35");
+    panel.select(F::satellite_qo_tx_gain,"12");
+    panel.select(F::satellite_gain,"16");
+    panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
     check(mode_row(rows,2).cells[2].text.starts_with("R ")&&mode_row(rows,2).cells[2].text.find("model")!=std::string::npos&&
           !panel.queue_live(t,1,1,{},true),"preview qualified live transmission");
     panel.select(F::satellite_qo_reference,"stable");
     panel.poll(t,true,false,false);
+    const auto measured=panel.tracking_converter();
+    check(measured&&measured->tx_gain_db==12&&measured->rx_gain_db==35,
+          "QO-100 added antenna gain to a calibrated total "+status);
     check(status.find("full duplex")!=std::string::npos&&status.find("below beacon")!=std::string::npos&&
           status.find("verify emissions within 2700 Hz")!=std::string::npos&&
           status.find("No unattended TX")!=std::string::npos,"missing QO-100 operating guidance");
@@ -1660,6 +1674,9 @@ void geo_contact(bool minimum_power) {
         session.select(F::satellite_qo_tx_gain,"40");
         session.select(F::satellite_qo_rx_gain,"40");
         session.select(F::satellite_power,"0.002");
+    } else {
+        session.select(F::satellite_qo_tx_gain,"12");
+        session.select(F::satellite_qo_rx_gain,"35");
     }
     session.activate(C::satellite_set_site);
     session.select(F::satellite_operation,"track");
@@ -2320,7 +2337,9 @@ void application() {
               app.field(F::satellite_health).selected=="reference"&&
               app.field(F::satellite_power).selected=="40","caller level changed spacecraft or local power");
     }
-    for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
+    check(control(F::transceiver_gain,P::console).kind==ui::Kind::choice&&
+          app.field(F::transceiver_gain).selected=="0","missing station antenna gain");
+    for(auto f:{F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="40"&&
           app.field(F::satellite_margin).selected=="13"&&app.field(F::satellite_noise).selected=="typical",
@@ -2367,8 +2386,8 @@ void application() {
           app.field(F::satellite_status).text.find("local 800 K")!=std::string::npos,
           "quiet ground noise setting did not update the plan");
     app.select(control(F::satellite_noise),"typical");
-    app.select(control(F::satellite_gain),"3");
-    app.select(control(F::satellite_gain),"6");
+    app.select(control(F::transceiver_gain,P::console),"3");
+    app.select(control(F::transceiver_gain,P::console),"6");
     app.select(control(F::satellite_margin),"9");
     app.select(control(F::satellite_power),"4");
     check(std::stod(app.field(F::matrix_link_loss).text)<sat_loss&&

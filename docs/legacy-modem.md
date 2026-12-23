@@ -158,8 +158,8 @@ physical PTT for two seconds and release it, then select **FM voice** to
 restore 67 Hz for the ten-minute window. Data Pump never sends the burst. If
 the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
 Inverting linear transponders use USB down and LSB up. Noninverting ones
-use USB both ways. Detected microphone PTT holds tuning until you release
-it, so use short overs when Doppler is changing rapidly.
+use USB both ways. Detected microphone PTT holds both tuning and RF power
+until you release it, so use short overs when Doppler is changing rapidly.
 
 **Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
 in the shared transceiver row shows the nominal downlink and the paired
@@ -384,14 +384,15 @@ correction. See the [JO-97 comparison and limitations](../_ref/satellite/Astra-6
 **RF power and audio drive.** Legacy Satellite and Matrix Satellite
 offer the same **TX power** choices under USB control. Each tab keeps
 its own selection. The default **Auto** can request full radio power
-for SSB voice, Morse, FT4, FT8 and other data on linear relays.
+for FM voice and for SSB voice, Morse, FT4, FT8 and other data on linear relays.
 The 13 numeric choices from **1 µW** through **4 W** are ceilings.
 For example, selecting 4 W lets the planner request 2 W if that is
-enough for the selected relay. Check **Setup → Net TX gain** before
-transmitting. Enter antenna gain toward the spacecraft less feedline
-and other station losses in dB.
-The default is 0 dBi. Higher gain reduces the radio power needed to reach
-the same target.
+enough for the selected relay. Before transmitting, check **Gain (dBi)** on
+the [shared radio bar](gui-contract.md#shared-transceiver-controls). Enter
+antenna gain toward the spacecraft less feedline and other station losses.
+The default is **0 dBi**. Higher gain reduces the radio power needed to
+reach the same target. Changing this value also changes Matrix satellite
+planning and its local receive estimate.
 
 Legacy preserves each mode's native waveform. Matrix courtesy settings
 have no effect here. Legacy does not lower drive automatically for
@@ -421,17 +422,35 @@ operator-selected signal, a local draft and an explicit **Transmit**.
 An FT report is evidence for the experimenter. It cannot authorize another
 send or change the power target. See [one-way transfers](security.md#one-way-transfers).
 
-At 0 dBi the Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or
+For LEO linear relays at 0 dBi the Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or
 **1.75 W on 70 cm**, except **AO-7 B** at **0.35 W**. Positive net gain
-reduces these minima. Numeric ceilings bypass the Auto minimum. **Auto**
-uses 1 W for FM repeaters. Console preserves the operator's RF setting.
+reduces these minima. Numeric ceilings bypass the Auto minimum.
+Console preserves the operator's RF setting.
+
+**FM voice on the ISS and SO-50.** Both uplinks use 2 m. At 0 dBi,
+**Auto** requests **25 W** through 700 km of slant range, **36 W** at
+840 km and **50 W** from about 990 km onward. Between the limits the
+target grows with range squared. With +10 dBi net gain the corresponding
+radio targets span **2.5–5 W**. Negative gain can bring the radio to full
+power sooner. The radio's maximum and any selected watt ceiling still
+apply. The same rule covers the manually keyed SO-50 timer tone.
+
+Check the planned RF percentage, then **Setup** for the range and estimated
+ground EIRP. A stronger uplink can help the repeater hear you. It does
+not set the repeater's downlink power. Auto uses geometry and station
+settings only. It never raises drive in response to activity or a missed
+reply. Listen first, wait for a clear channel and use the minimum power
+needed. Choose a lower ceiling when appropriate. See the
+[FM assumptions and limits](../_ref/satellite/Astra-6.3/fm-receive-targets.md#legacy-fm-voice-uplink-power).
 
 The pass display shows the planned RF setting as a percentage. Below
 the first radio step, a selection such as **2 mW** declares the station's
 effective output at **RF 1%**. Verify that output with the station's
 attenuation in place. The software cannot command a fraction of a radio
-step. If the planner itself needs less than one step with an ordinary
-ceiling, the split may be unavailable.
+step. If a linear plan needs less than one step with an ordinary
+ceiling, the split may be unavailable. FM holds at **RF 1%** and warns
+when that step would put the estimated EIRP above 50 W. Check gain and
+attenuation before keying.
 
 For linear Auto, check **Setup** for the chosen gain and the estimated
 demand at the current range and held setting. Hardware limits can leave
@@ -482,9 +501,11 @@ must deliver a frequency your receiver can tune. For example, with a
 10050 MHz LO the 10489.540 MHz FT dial becomes approximately 439.540 MHz.
 This example assumes a non-inverting converter and a suitable reference.
 
-To prepare a split, supply **TX LO MHz** and **TX net dB**. The latter
-is the measured gain from exciter output to uplink EIRP, including the
-converter, amplifier, antenna and losses. A 2256 MHz LO would put the
+To prepare a split, supply **TX LO MHz**. Leave **TX net dB** blank
+to follow **Gain (dBi)** on the radio bar. If the converter, amplifier
+or feed changes the effective gain, enter the measured total from exciter
+output to uplink EIRP, including the antenna and losses. This replaces
+the bar value for this uplink only. A 2256 MHz LO would put the
 2400.040 MHz USB dial near 144.040 MHz. Confirm tuning, linearity and the
 lowest usable drive independently. The station estimate cannot predict
 your return relative to the beacon.
