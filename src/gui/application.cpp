@@ -517,7 +517,8 @@ void Application::select(ui::Field field,std::string id) {
     } else if(legacy_ui::owns(field)) {
         if(impl_->legacy_selected()) {
             impl_->legacy_controller.select(field,std::move(id));
-            if(field==ui::Field::legacy_frequencies||field==ui::Field::legacy_shift_oscillator)
+            if(field==ui::Field::legacy_frequencies||field==ui::Field::legacy_shift_oscillator||
+               field==ui::Field::legacy_time_preset)
                 impl_->station.legacy_preset();
             sync_legacy_overlay();
         }

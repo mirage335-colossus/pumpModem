@@ -9,7 +9,7 @@
 namespace datapump::gui::legacy_ui {
 namespace {
 std::size_t console_index() {return satellite::catalog().size()+1;}
-std::optional<satellite::RigPlan> fixed_plan(std::string_view dial,std::string_view sideband) {
+std::optional<satellite::RigPlan> fixed_plan(std::string_view dial,std::string_view sideband,bool time=false) {
     std::uint64_t hz=0;
     const auto [end,ec]=std::from_chars(dial.data(),dial.data()+dial.size(),hz);
     if(ec!=std::errc{}||end!=dial.data()+dial.size()||!satellite::civ_dial_hz(double(hz)))return {};
@@ -17,7 +17,9 @@ std::optional<satellite::RigPlan> fixed_plan(std::string_view dial,std::string_v
     // sideband and the modem supplies the audio carrier exactly once.
     using Profile=satellite::RigProfile;
     Profile profile;
-    if(sideband=="USB")profile=Profile::console_usb;
+    if(time&&sideband=="USB")profile=Profile::time_usb;
+    else if(time&&sideband=="AM")profile=Profile::time_am;
+    else if(sideband=="USB")profile=Profile::console_usb;
     else if(sideband=="LSB")profile=Profile::console_lsb;
     else if(sideband=="AM")profile=Profile::console_am;
     else if(sideband=="FM")profile=Profile::console_fm;
@@ -54,6 +56,10 @@ ConsoleRig::ConsoleRig(std::span<ui::FieldState> fields,matrix_ui::SatelliteHard
 }
 ConsoleRig::~ConsoleRig() {release();}
 bool ConsoleRig::direct() const {return visible_&&(scanning_||f(F::legacy_rig).selected=="usb");}
+bool ConsoleRig::time_selected() const {
+    const auto& selected=f(F::legacy_time_preset).selected;
+    return !scanning_&&!selected.empty()&&selected!="auto";
+}
 void ConsoleRig::refresh(bool editable) {f(F::legacy_rig).enabled=editable;}
 void ConsoleRig::show(bool value) {
     if(value==visible_)return;
@@ -88,7 +94,7 @@ satellite::RadioRelease ConsoleRig::release(bool restore) {
     if(scanning_&&(result==satellite::RadioRelease::unknown||result==satellite::RadioRelease::released))
         scan_warning_=true;
     requested_=false;edited_=false;next_usb_=settle_until_=last_poll_=0;
-    usb_={};dial_.clear();sideband_.clear();
+    usb_={};dial_.clear();sideband_.clear();time_=false;
     return result;
 }
 bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view serial) {
@@ -124,7 +130,7 @@ bool ConsoleRig::current(bool operator_ptt) const {
     // playback. Keep the verified route across physical PTT only. Editing
     // the VFO, losing the USB identity or changing epoch still revokes it.
     return direct()&&!edited_&&!settle_until_&&requested_&&usb_&&dial_==(scanning_?scan_dial_:f(F::legacy_dial).text)&&
-        sideband_==(scanning_?scan_sideband_:f(F::legacy_sideband).selected)&&hardware_.monitor->tuned(console_index())&&
+        sideband_==(scanning_?scan_sideband_:f(F::legacy_sideband).selected)&&time_==time_selected()&&hardware_.monitor->tuned(console_index())&&
         (hardware_.monitor->physical_ptt()?operator_ptt&&!scanning_:ready_)&&
         hardware_.monitor->connection_epoch()==epoch_;
 }
@@ -139,12 +145,12 @@ bool ConsoleRig::poll(double utc,bool sending) {
     const auto& dial=scanning_?scan_dial_:f(F::legacy_dial).text;
     const auto& sideband=scanning_?scan_sideband_:f(F::legacy_sideband).selected;
     bool changed=false;
-    if(edited_||dial_!=dial||sideband_!=sideband) {
+    if(edited_||dial_!=dial||sideband_!=sideband||time_!=time_selected()) {
         changed=edited_||requested_;
         disarm();
         // A preset may be applied as a single change. Avoid chasing digits
         // in an editor or ever arming the old VFO while input settles.
-        dial_=dial;sideband_=sideband;
+        dial_=dial;sideband_=sideband;time_=time_selected();
         settle_until_=changed?utc+.35:0;
         edited_=false;
     }
@@ -154,7 +160,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
     }
     const bool retune=settle_until_!=0;
     settle_until_=0;
-    auto plan=fixed_plan(dial_,sideband_);
+    auto plan=fixed_plan(dial_,sideband_,time_);
     if(!plan) {
         if(requested_)release();
         status="Set RF Shift to a positive dial in whole Hz";
@@ -203,7 +209,8 @@ bool ConsoleRig::poll(double utc,bool sending) {
     }
     if(!ready_)status=radio->physical_ptt()?"PTT held · waiting for RX":radio->status();
     else {
-        status=sideband_+(plan->receive_only?" RX only ":"-D ")+dial_+" Hz · ";
+        const auto mode=time_&&sideband_=="USB"?"USB-D":sideband_;
+        status=mode+(plan->receive_only?" RX only ":"-D ")+dial_+" Hz · ";
         if(scanning_)status="Scan · "+status;
         const auto report=playback_?playback_->report.load():Playback::Report::none;
         // usb_mod_level reads the monitor's last CI-V snapshot. Never
@@ -227,10 +234,10 @@ bool ConsoleRig::poll(double utc,bool sending) {
 }
 
 bool ConsoleRig::can_send() const {
-    return !scanning_&&current()&&(sideband_=="USB"||sideband_=="LSB");
+    return !scanning_&&!time_&&current()&&(sideband_=="USB"||sideband_=="LSB");
 }
 bool ConsoleRig::operator_audio_tx() const {
-    return !scanning_&&current(true)&&(sideband_=="USB"||sideband_=="LSB")&&
+    return !scanning_&&!time_&&current(true)&&(sideband_=="USB"||sideband_=="LSB")&&
         hardware_.monitor->usb_mod_level().value_or(0)>0;
 }
 bool ConsoleRig::configure(legacy::Settings& settings,bool sending) {

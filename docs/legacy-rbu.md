@@ -24,8 +24,11 @@ fills the carrier gaps can prevent reception. Disable noise blanking and
 fast automatic gain changes when they distort this structure. RF tuning
 and the IC-7100 audio output still determine which signal reaches the app.
 
-Fixed correlators measure the paired sidebands during each modulation
-interval. The carrier gaps provide an independent sample clock. The
+Correlators measure the paired sidebands during each modulation interval.
+An 80 ms coherent sum can vanish at just 12.5 Hz of detuning. Trials
+at 10 Hz intervals cover ±60 Hz and require energy in both sidebands to
+reduce confusion with a strong carrier. Synthetic tests include offsets
+between 37 and 46 Hz in magnitude. The carrier gaps provide an independent sample clock. The
 decoder retains 1024 audio samples, a 600-bit frame and one prior valid
 calendar. It accepts two consecutive coherent frames with every fixed
 position intact, eight parity groups correct, legal decimal digits, a

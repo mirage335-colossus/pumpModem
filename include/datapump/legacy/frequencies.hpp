@@ -10,7 +10,12 @@ inline constexpr int satellite_ft_audio_hz=1500;
 // in demodulated audio, and the RF carrier is dial_hz.
 // DCF77-like civil and UTC encodings can have identical waveform bits.
 // A manual 25 MHz setting must not turn a UTC code into German civil time.
-enum class TimePreset { automatic, hla, mikes, ambiguous_dcf };
+// A shared RF carrier does not imply a shared code or calendar scale.
+// Keep manual audio discovery separate from explicit service selection.
+enum class TimePreset {
+    automatic, ambiguous_dcf, wwv, wwv_usb, hla, mikes, lf60, jjy, dcf,
+    bpc, als, pcsk, rbu, bpl, bpm, lol, rwm, vlf
+};
 struct Frequency {
     std::string_view group, label;
     std::uint64_t dial_hz;

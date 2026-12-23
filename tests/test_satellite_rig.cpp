@@ -34,7 +34,7 @@ public:
     std::array<Bytes,2> mode{Bytes{1,1,3},Bytes{5,0,1}};
     std::array<Bytes,2> freq{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
     std::map<unsigned,Bytes> audio{
-        {0x22,{0}}, {0x40,{0}}, {0x41,{0}}, {0x46,{0}}, {0x48,{0}},
+        {0x12,{1}}, {0x22,{0}}, {0x40,{0}}, {0x41,{0}}, {0x46,{0}}, {0x48,{0}},
         {3,{0x34}}, {0x83,{0}}, {0x84,{0}},
         {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x90,{3}}, {0x91,{3}}};
     // Tone functions and frequencies follow the selected VFO. Seed the
@@ -509,6 +509,37 @@ void console_receive_only() {
     auto invalid=usb;invalid.tx_dial_hz=invalid.rx_dial_hz;
     const auto opens=f->opens;
     check(!rig.tune(invalid).empty()&&f->opens==opens,"receive-only accepted a TX dial");
+}
+void time_receive_only() {
+    auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();
+    Rig rig(std::move(transport));
+    f->audio[0x12]={1};f->audio[0x22]={1};f->audio[0x40]={1};
+    f->audio[0x41]={1};f->audio[0x48]={1};f->audio[0x83]={1};
+    const auto saved=f->audio;const auto modes=f->mode;const auto freq=f->freq;const auto power=f->power;
+    for(const auto profile:{RigProfile::time_usb,RigProfile::time_am}) {
+        const bool usb=profile==RigProfile::time_usb;
+        const RigPlan plan{usb?59000.:2500000.,0,false,true,{},profile};
+        check(rig.tune(plan).empty()&&rig.tune(plan,true).empty(),"time receiver setup failed");
+        check(f->mode[0]==Bytes({std::uint8_t(usb?1:2),std::uint8_t(usb),1})&&
+              f->audio.at(0x12)==Bytes{3}&&f->audio.at(0x83)==Bytes{0}&&
+              f->audio.at(0x22)==Bytes{0}&&f->audio.at(0x40)==Bytes{0}&&
+              f->audio.at(0x41)==Bytes{0}&&f->audio.at(0x48)==Bytes{0}&&
+              !rig.key_transmit().empty()&&!f->keyed&&!rig.usb_mod_level(),
+              "time profile did not preserve the signal or permitted TX");
+    }
+    check(rig.release().empty()&&f->audio==saved&&f->mode==modes&&f->freq==freq&&f->power==power,
+          "time profile failed to restore radio");
+    check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+        return c[0]==0x14||c==Bytes{0x1c,0,1}||(c.size()==3&&c[0]==0x16&&c[1]==0x12&&c[2]>3);
+    }),"time reception modified power or keyed");
+    auto invalid=RigPlan{59000,59000,false,false,{},RigProfile::time_usb};
+    check(!rig.tune(invalid).empty(),"time profile accepted a TX plan");
+    f->commands.clear();
+    const RigPlan manual{59000,59000,false,false,{},RigProfile::console_usb};
+    check(rig.tune(manual).empty()&&std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c) {
+        return c.size()>=2&&c[0]==0x16&&c[1]==0x12;
+    }),"ordinary Console changed AGC");
+    check(rig.release().empty(),"ordinary Console failed to release");
 }
 void voice_profiles() {
     const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};
@@ -988,7 +1019,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();console_profiles();
-        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

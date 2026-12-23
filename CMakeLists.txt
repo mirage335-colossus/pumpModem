@@ -162,6 +162,7 @@ add_library(datapump_legacy STATIC EXCLUDE_FROM_ALL src/legacy/modem.cpp src/leg
   src/legacy/duration.cpp src/legacy/frequencies.cpp src/legacy/practice.cpp
   src/legacy/tones.cpp src/legacy/lowfer.cpp src/legacy/ticks.cpp src/legacy/clock.cpp
   src/legacy/wwv.cpp src/legacy/lf_time.cpp src/legacy/bpc.cpp src/legacy/als.cpp
+  src/legacy/wwvb_phase.cpp src/legacy/wwvb_extended.cpp src/legacy/dcf_phase.cpp src/legacy/bpl.cpp
   src/legacy/rbu.cpp src/legacy/pcsk.cpp src/legacy/wspr.cpp src/legacy/opera.cpp)
 target_include_directories(datapump_legacy PUBLIC include)
 target_link_libraries(datapump_legacy PRIVATE datapump datapump_legacy_sqi datapump_legacy_ftx)
@@ -405,7 +406,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
   foreach(component psk olivia session simulation morse sos morse_channels browser discovery fec auth ftx monitor
-          duration frequencies practice tones lowfer ticks clock wwv lf_time bpc als rbu pcsk wspr opera)
+          duration frequencies practice tones lowfer ticks clock wwv lf_time wwvb_phase wwvb_extended
+          dcf_phase bpl bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
     target_link_libraries(test_legacy_${component} PRIVATE datapump_legacy)
     add_test(NAME legacy_${component} COMMAND test_legacy_${component})
@@ -492,6 +494,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
   add_executable(test_gui_legacy_live tests/test_gui_legacy_live.cpp)
   target_link_libraries(test_gui_legacy_live PRIVATE datapump_gui_application datapump_legacy)
+  add_test(NAME gui_legacy_time_radio COMMAND test_gui_legacy_live --time-radio)
+  set_tests_properties(gui_legacy_time_radio PROPERTIES LABELS "gui;legacy" TIMEOUT 45)
   add_test(NAME gui_legacy_live COMMAND test_gui_legacy_live)
   set_tests_properties(gui_legacy_live PROPERTIES LABELS "gui")
   add_test(NAME gui_legacy_satellite COMMAND test_gui_legacy_live --satellite)

@@ -6,8 +6,9 @@
 #include <string_view>
 
 namespace datapump::legacy {
-// Observes repeated audio ticks. A pulse pattern alone cannot establish a
-// station identity, UTC date, or time of day.
+// Observes repeated audio ticks and, where a complete marker sequence permits,
+// DUT1/dUT1 codes. Reports are candidate signal observations. A pulse pattern
+// alone cannot establish a station identity, UTC date, or time of day.
 class TickDecoder {
 public:
     explicit TickDecoder(std::function<void(double,std::string_view)> announce);

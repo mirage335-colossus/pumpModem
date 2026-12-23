@@ -14,6 +14,7 @@ namespace {
 constexpr std::uint64_t rate=8000,slot=800,minute_samples=60*rate;
 constexpr std::uint64_t frame_tolerance=minute_samples/4000; // 250 ppm over one minute
 constexpr std::size_t window=640,history=1024,power_window=16;
+constexpr unsigned frequency_trials=13;
 using Complex=std::complex<double>;
 struct Frame {std::int64_t utc_ms;std::uint64_t boundary;};
 }
@@ -21,7 +22,7 @@ struct Frame {std::int64_t utc_ms;std::uint64_t boundary;};
 struct RbuDecoder::Impl {
     Announce announce;
     double carrier;
-    std::array<std::array<Complex,window>,4> references{};
+    std::array<std::array<std::array<Complex,window>,4>,frequency_trials> references{};
     std::array<float,history> audio{};
     std::array<double,power_window> power{};
     std::array<int,600> bits{};
@@ -33,11 +34,17 @@ struct RbuDecoder::Impl {
     Impl(Announce out,double frequency):announce(std::move(out)),carrier(frequency) {
         if(!std::isfinite(carrier)||carrier<500||carrier>3400)
             throw std::invalid_argument("RBU beat carrier must be between 500 and 3400 Hz");
-        for(unsigned side=0;side<4;++side) {
-            const double offset=side<2?100.:312.5;
-            const double frequency_hz=carrier+(side%2?offset:-offset);
-            for(std::size_t i=0;i<window;++i)
-                references[side][i]=std::polar(1.,-2*std::numbers::pi*frequency_hz*i/rate);
+        // An 80 ms coherent integration has its first null at 12.5 Hz
+        // of beat-frequency error. Search nearby offsets instead of
+        // requiring exact operator tuning.
+        for(unsigned f=0;f<frequency_trials;++f) {
+            const double error=10.*(static_cast<int>(f)-static_cast<int>(frequency_trials/2));
+            for(unsigned side=0;side<4;++side) {
+                const double offset=side<2?100.:312.5;
+                const double frequency_hz=carrier+error+(side%2?offset:-offset);
+                for(std::size_t i=0;i<window;++i)
+                    references[f][side][i]=std::polar(1.,-2*std::numbers::pi*frequency_hz*i/rate);
+            }
         }
     }
     void invalidate() {index=600;recent=recent_count=0;previous.reset();}
@@ -135,16 +142,34 @@ struct RbuDecoder::Impl {
         if(edge<slot||samples-edge>16||samples<window+80)return;
         // The modulation of the preceding tenth occupies -90 to -10 ms.
         const auto first=edge-720;
-        std::array<Complex,4> sums{};
         double total=0;
         for(std::size_t i=0;i<window;++i) {
             const double x=audio[(first+i)%history];total+=x*x;
-            for(unsigned j=0;j<4;++j)sums[j]+=x*references[j][i];
         }
-        const double zero=std::norm(sums[0])+std::norm(sums[1]);
-        const double one=std::norm(sums[2])+std::norm(sums[3]);
+        std::array<double,4> side_power{};
+        std::array<double,2> best{};
+        for(const auto& reference:references) {
+            std::array<double,4> power_at{};
+            for(unsigned j=0;j<4;++j) {
+                Complex sum{};
+                for(std::size_t i=0;i<window;++i)sum+=double(audio[(first+i)%history])*reference[j][i];
+                power_at[j]=std::norm(sum);
+            }
+            for(unsigned symbol=0;symbol<2;++symbol) {
+                // The unmodulated carrier is much stronger than either
+                // sideband. A wrong offset can put one trial sideband on
+                // that carrier. Require energy on both sides when ranking.
+                const double power=2*std::min(power_at[2*symbol],power_at[2*symbol+1]);
+                if(power>best[symbol]) {
+                    best[symbol]=power;
+                    side_power[2*symbol]=power_at[2*symbol];
+                    side_power[2*symbol+1]=power_at[2*symbol+1];
+                }
+            }
+        }
+        const double zero=best[0],one=best[1];
         const auto chosen=one>zero?1:0;
-        const auto a=std::norm(sums[chosen*2]),b=std::norm(sums[chosen*2+1]);
+        const auto a=side_power[chosen*2],b=side_power[chosen*2+1];
         if(total<1e-7||std::max(zero,one)<4*std::min(zero,one)||
            std::max(zero,one)<.025*window*total||std::min(a,b)<.2*std::max(a,b)) {
             invalidate();return;

@@ -30,6 +30,7 @@ public:
     bool can_hold() const {return !closing_&&!busy_&&review_.can_hold();}
     void hold() {editable();review_.hold();}
     bool held() const {return review_.held();}
+    bool has_reading() const {return review_.has_reading();}
     void release() {editable();review_.release();}
     bool can_sync() const {return !closing_&&!busy_&&review_.can_sync();}
     bool busy() const {return busy_;}

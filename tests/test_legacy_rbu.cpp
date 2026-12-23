@@ -112,6 +112,13 @@ void positive() {
     const auto other=decode(alternate,1510.);
     require(other.size()==2,"RBU alternate carrier/noisy waveform was not recovered");
     require(other.back().utc==epoch(2032y/February/29,0,2),"RBU leap calendar or negative offset failed");
+    // An 80 ms coherent sideband detector without frequency acquisition
+    // loses these at or near its integration nulls. Exercise both signs.
+    for(double beat:{1475.,1559.}) {
+        const auto off_tune=decode(alternate,beat);
+        require(off_tune.size()==other.size()&&off_tune.back().utc==other.back().utc,
+                "RBU off-tune beat prevented calendar acquisition");
+    }
 }
 std::vector<float> stretched(std::span<const float> pcm,double ppm) {
     const double scale=1.+ppm*1e-6;

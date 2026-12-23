@@ -15,12 +15,14 @@ namespace datapump::satellite {
 // Console profiles tune one fixed, simplex dial. Only the two DATA
 // sidebands support explicit software PTT and neither controls RF power.
 enum class RigProfile { data, ssb_voice, fm_voice, quiet,
-                        console_usb, console_lsb, console_am, console_fm };
+                        console_usb, console_lsb, console_am, console_fm,
+                        time_usb, time_am };
 constexpr bool console_data(RigProfile profile) {
     return profile==RigProfile::console_usb||profile==RigProfile::console_lsb;
 }
 constexpr bool console_profile(RigProfile profile) {
-    return console_data(profile)||profile==RigProfile::console_am||profile==RigProfile::console_fm;
+    return console_data(profile)||profile==RigProfile::console_am||profile==RigProfile::console_fm||
+        profile==RigProfile::time_usb||profile==RigProfile::time_am;
 }
 
 struct RigPlan {

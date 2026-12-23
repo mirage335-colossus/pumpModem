@@ -412,6 +412,8 @@ const std::vector<Control>& screen() {
             "Show received Morse location reports."),
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
             "Clear the received location reports."),
+        placed(Kind::choice,Field::legacy_time_preset,"Time signal",Slot::legacy_time_preset,Page::legacy_map,
+            "Select a time reference to tune the radio for reception. Current dial keeps the existing tuning."),
         [] {auto c=placed(Kind::text,Field::legacy_time_review,"Radio time correction (unauthenticated)",Slot::legacy_time_review,Page::legacy_map,
             "Positive advances the system clock. Radio propagation, receiver and capture latency can bias the estimate. Only hold verified live input.");
             c.multiline=true;c.read_only=true;return c;}(),

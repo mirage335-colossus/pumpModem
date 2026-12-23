@@ -901,13 +901,15 @@ audio. The LF decoders listen for a 1000 Hz beat, independently of the
 chat marker. The following observations share the existing capture
 stream. Click a receive-only label to inspect it without retuning chat.
 
-* [WWV/WWVH](legacy-wwv.md) needs 100 Hz audio in AM. For
-  [WWVB AM, DCF77 AM, MSF and JJY](legacy-lf-time.md), set USB 1000 Hz
+* Use **World map → Time signal** or **Frequencies → Time**.
+  [WWV/WWVH](legacy-wwv.md) can use 100 Hz audio in AM or either
+  sideband around a 1000 Hz USB beat. For
+  [WWVB, DCF77, MSF and JJY](legacy-lf-time.md), set USB 1000 Hz
   below the carrier. See the receiver guides for [ALS162](legacy-als.md),
   [BPC](legacy-bpc.md), [RBU/RTZ](legacy-rbu.md) and
   [PCSK225](legacy-pcsk.md). Use the explicit **MIKES** preset for
   its UTC interpretation of a DCF-like signal at 25 MHz.
-* A validated calendar produces a UTC waterfall label and a signed
+* A validated calendar produces a UTC waterfall label, an RX timestamp and a signed
   [clock correction](legacy-clock.md) on **World map**. Inspect the
   source, sign and size. **Hold latest time** freezes the choice.
   **Sync system clock** is a separate, privileged action. Radio time

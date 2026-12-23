@@ -2,6 +2,7 @@
 #include "../src/gui/legacy/controller.hpp"
 #include "../src/gui/legacy/presentation.hpp"
 #include "../src/gui/legacy/plots.hpp"
+#include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/practice.hpp"
 #include <algorithm>
 #include <array>
@@ -681,6 +682,7 @@ void radio_and_keying() {
     app.select(F::legacy_frequency_group,"Time");
     const auto& rows=app.field(F::legacy_frequencies).records;
     check(rows.size()>=15,"Time preset group incomplete");
+    const auto time_count=rows.size();
     const auto id=rows.front().id;
     app.select(F::legacy_frequencies,id);
     check(app.field(F::legacy_frequencies).selected==id&&app.field(F::legacy_sideband).selected=="AM"&&
@@ -696,6 +698,36 @@ void radio_and_keying() {
     check(app.field(F::legacy_profile).selected=="olivia8-250"&&app.field(F::legacy_carrier).text=="1500"&&
           app.field(F::legacy_sideband).selected=="USB","Calling preset did not apply modem settings");
     app.select_page(P::legacy_map);
+    const auto& time_picker=app.field(F::legacy_time_preset);
+    check(control(F::legacy_time_preset).kind==ui::Kind::choice&&time_picker.selected=="auto",
+          "World map needs a current-dial time reference selector");
+    check(time_picker.options.size()==time_count+1,"Frequencies and World map have different time references");
+    const auto catalog=legacy::frequencies();
+    for(std::size_t index=0;index<catalog.size();++index) {
+        const auto& entry=catalog[index];
+        if(entry.group!="Time")continue;
+        const auto key=std::to_string(index+1);
+        app.select(F::legacy_time_preset,key);
+        check(app.field(F::legacy_time_preset).selected==key&&
+              app.field(F::legacy_dial).text==std::to_string(entry.dial_hz)&&
+              app.field(F::legacy_sideband).selected==entry.radio_mode&&
+              app.field(F::legacy_profile).selected=="olivia8-250",
+              "World map did not apply the matching Time row to the receiver");
+    }
+    const auto lf_time=std::ranges::find_if(time_picker.options,[](const auto& option) {
+        return option.label.find("WWVB / MSF / JJY 60 kHz")!=std::string::npos;
+    });
+    check(lf_time!=time_picker.options.end(),"World map is missing the shared 60 kHz reference");
+    const auto lf_id=lf_time->id;
+    app.select(F::legacy_time_preset,lf_id);
+    check(app.field(F::legacy_time_preset).selected==lf_id&&app.field(F::legacy_dial).text=="59000"&&
+          app.field(F::legacy_sideband).selected=="USB"&&
+          app.control(console_dial).state.text=="59000"&&
+          app.control(control(F::transceiver_mode)).state.selected=="USB"&&
+          app.field(F::legacy_profile).selected=="olivia8-250",
+          "World map time reference failed to tune the receive path or changed the chat mode");
+    app.edit(console_dial,"59001");
+    check(app.field(F::legacy_time_preset).selected=="auto","Manual tuning left a stale time reference selected");
     check(control(F::legacy_time_review).read_only&&!app.enabled(C::legacy_hold_time)&&
           !app.enabled(C::legacy_sync_clock),"Clock controls admitted a missing fix");
     check(!app.page_visible(P::legacy_practice),"Practice visible outside Developer mode");

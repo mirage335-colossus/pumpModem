@@ -82,6 +82,7 @@ struct Options {
     double hz=1000.0,noise=0;int zone=0;int cut=0;
     bool corrupt=false,phase_code=false;int corrupt_frame=-1;
     bool positive=false,extra_am=false;int zone_bits=-1;
+    double residual=0;
 };
 std::vector<float> audio(Station station,std::int64_t utc,int frames,Options options={}) {
     std::vector<float> pcm;
@@ -117,7 +118,11 @@ std::vector<float> audio(Station station,std::int64_t utc,int frames,Options opt
                 else if(seconds<.1||(seconds<.2&&code[sec][0])||(seconds>=.2&&seconds<.3&&code[sec][1]))amplitude=0;
             }
             const auto index=pcm.size();
-            const double phase=options.phase_code&&((sec+static_cast<unsigned>(k))%3)&&i>=800?std::numbers::pi:0.;
+            amplitude=options.residual+(1-options.residual)*amplitude;
+            // WWVB phase symbols begin 100 ms after each second boundary and
+            // persist into the next second, even when capture starts mid-bit.
+            const auto symbol=(index+7200)/8000;
+            const double phase=options.phase_code&&((symbol*7+symbol/3)%5<2)?std::numbers::pi:0.;
             const double modulation=options.extra_am?1+.5*std::cos(2*std::numbers::pi*1000*static_cast<double>(index)/8000.):1;
             const double sample=.5*amplitude*modulation*std::cos(2*std::numbers::pi*options.hz*static_cast<double>(index)/8000.+.371+phase);
             pcm.push_back(static_cast<float>(sample)+static_cast<float>(options.noise)*noise(random));
@@ -126,14 +131,15 @@ std::vector<float> audio(Station station,std::int64_t utc,int frames,Options opt
     if(options.cut>0)pcm.erase(pcm.begin(),pcm.begin()+options.cut);
     return pcm;
 }
-std::vector<Event> receive(std::span<const float> pcm,double hz=1000,bool mikes=false) {
+using Channel=LfTimeDecoder::Channel;
+std::vector<Event> receive(std::span<const float> pcm,double hz=1000,Channel channel=Channel::discover) {
     std::vector<Event> result;
     std::uint64_t received=0;
     LfTimeDecoder decoder([&](double carrier,std::string_view name,std::int64_t utc,std::uint64_t sample) {
         require(carrier==hz,"LF decode changed its beat carrier");
         require(sample<=received+317,"LF decode claims an unobserved future sample");
         result.push_back({std::string(name),utc,sample});
-    },hz,mikes);
+    },hz,channel);
     while(!pcm.empty()) {
         const auto part=pcm.first(std::min<std::size_t>(317,pcm.size()));
         decoder.push(part);received+=part.size();pcm=pcm.subspan(part.size());
@@ -162,6 +168,56 @@ void successful_frames() {
         for(const auto& e:interrupted)require(e.utc>=date+300000,"LF time accepted nonconsecutive valid minutes");
     }
 }
+void detuned_frames() {
+    const auto date=epoch(2026,12,18,23,57);
+    const std::array stations{Station::wwvb,Station::dcf,Station::msf,Station::jjy};
+    constexpr std::array offsets{100.,-120.,180.,-180.};
+    constexpr std::array zones{0,1,0,9};
+    for(unsigned j=0;j<stations.size();++j) {
+        Options options{.hz=1000.+offsets[j],.noise=.035,.zone=zones[j],.cut=11213,
+                        .phase_code=stations[j]==Station::wwvb};
+        auto pcm=audio(stations[j],date,4,options);
+        // Slow fading and changing receiver gain across the capture.
+        for(std::size_t i=0;i<pcm.size();++i)
+            pcm[i]*=static_cast<float>(.75+.25*std::cos(2*std::numbers::pi*i/(8000.*17.)));
+        const auto result=receive(pcm,1000,stations[j]==Station::dcf?Channel::dcf77:Channel::shared60);
+        require(!result.empty(),"An offset LF beat was not acquired");
+        for(const auto& event:result)
+            require(std::llabs(event.utc-(date+(static_cast<std::int64_t>(event.sample)+options.cut)/8))<=12,
+                    "A detuned LF beat produced an incorrect UTC time");
+    }
+}
+void preset_isolation() {
+    const auto date=epoch(2026,12,18,8,12);
+    const auto wrong=[](double,std::string_view,std::int64_t,std::uint64_t) {
+        throw std::runtime_error("A time preset accepted an unrelated LF service");
+    };
+    LfTimeDecoder shared(wrong,1000,Channel::shared60);
+    shared.push(audio(Station::dcf,date,4,{.zone=1}));
+    require(shared.status().find("DCF")==std::string::npos,"60 kHz indicated a DCF77 frame");
+    LfTimeDecoder forty(wrong,1000,Channel::jjy40);
+    forty.push(audio(Station::wwvb,date,4,{}));
+    require(forty.status().find("WWVB")==std::string::npos,"40 kHz indicated a WWVB frame");
+}
+void shallow_modulation() {
+    const auto date=epoch(2026,12,18,23,57);
+    for(auto station:{Station::wwvb,Station::dcf,Station::msf,Station::jjy}) {
+        Options options{.hz=1120,.noise=.007,.zone=station==Station::dcf?1:station==Station::jjy?9:0,
+                        .cut=11213,.phase_code=station==Station::wwvb,.residual=.75};
+        const auto result=receive(audio(station,date,4,options),1000,station==Station::jjy?Channel::jjy40:Channel::discover);
+        require(!result.empty(),"Shallow LF modulation was not acquired");
+        for(const auto& event:result) {
+            const auto error=event.utc-(date+(static_cast<std::int64_t>(event.sample)+options.cut)/8);
+            if(std::llabs(error)>12)throw std::runtime_error("Shallow LF modulation UTC error: "+event.name+" "+std::to_string(error)+" ms");
+        }
+    }
+    LfTimeDecoder decoder([](double,std::string_view,std::int64_t,std::uint64_t){});
+    require(decoder.status().find("searching")!=std::string::npos,"Missing acquisition status");
+    const auto signal=audio(Station::wwvb,date,2,{.hz=1100,.noise=.01,.phase_code=true});
+    decoder.push(std::span(signal).first(80000));
+    require(decoder.status().find("LF beat 1100 Hz")!=std::string::npos,
+            "Displayed the nearest bin instead of the measured beat");
+}
 void calendar_cases() {
     for(const auto march:{epoch(2024,2,29,23,58),epoch(2000,2,29,23,58)})
       for(auto station:{Station::wwvb,Station::dcf,Station::msf,Station::jjy}) {
@@ -188,6 +244,11 @@ void calendar_cases() {
     bits[21]=0;bits[22]=1;bits[23]=0;bits[24]=1;
     bits[28]=0;for(unsigned i=21;i<28;++i)bits[28]^=bits[i];
     require(!detail::decode_dcf_time(bits),"DCF accepted an invalid BCD digit with valid parity");
+    const auto final=encode(Station::dcf,epoch(2016,12,31,23,59),1);
+    for(unsigned i=0;i<59;++i)bits[i]=final[i][0];
+    require(detail::decode_dcf_time(bits)==epoch(2017,1,1,0,0),"DCF midnight boundary");
+    bits[19]=1;
+    require(!detail::decode_dcf_time(bits),"DCF extrapolated a warned leap-minute boundary");
 }
 void bad_inputs() {
     std::vector<float> pcm(190*8000);
@@ -195,8 +256,13 @@ void bad_inputs() {
     std::mt19937 random(7164);std::normal_distribution<float> noise(0,.25f);
     for(auto& value:pcm)value=noise(random);
     require(receive(pcm).empty(),"Noise produced LF time");
+    LfTimeDecoder status({});
+    status.push(std::span(pcm).first(80000));
+    require(status.status().find("no steady LF beat")!=std::string::npos,"Noise displayed as an acquired LF tone");
     for(std::size_t i=0;i<pcm.size();++i)pcm[i]=static_cast<float>(.5*std::cos(2*std::numbers::pi*1000*static_cast<double>(i)/8000.));
     require(receive(pcm).empty(),"An unmodulated carrier produced LF time");
+    status.push(std::span(pcm).first(80000));
+    require(status.status().find("no pulse contrast")!=std::string::npos,"Steady carrier reported as pulsed");
     for(std::size_t i=0;i<pcm.size();++i)if(i%7919==0)pcm[i]=std::numeric_limits<float>::quiet_NaN();
     require(receive(pcm).empty(),"Invalid samples produced LF time");
     for(double hz:{0.,99.,3501.,std::numeric_limits<double>::infinity()}) {
@@ -253,7 +319,7 @@ void mikes_frames() {
     const auto start=epoch(2026,12,18,23,57);
     for(const bool positive:{false,true})for(int flags=0;flags<4;++flags) {
         Options options{.hz=1003.7,.noise=.01,.cut=11213,.positive=positive,.extra_am=!positive,.zone_bits=flags};
-        const auto result=receive(audio(Station::mikes,start,4,options),1000,true);
+        const auto result=receive(audio(Station::mikes,start,4,options),1000,Channel::mikes);
         require(!result.empty(),"MIKES did not acquire its explicitly selected UTC code");
         for(const auto& e:result) {
             require(e.name=="MIKES","MIKES preset emitted a competing LF time format");
@@ -261,13 +327,13 @@ void mikes_frames() {
                 "MIKES interpreted zone flags or pulse polarity as a UTC adjustment");
         }
     }
-    require(receive(audio(Station::mikes,start,4,{.corrupt=true,.positive=true}),1000,true).empty(),
+    require(receive(audio(Station::mikes,start,4,{.corrupt=true,.positive=true}),1000,Channel::mikes).empty(),
         "MIKES accepted damaged minute parity");
-    require(receive(audio(Station::mikes,start,2,{.positive=true}),1000,true).empty(),
+    require(receive(audio(Station::mikes,start,2,{.positive=true}),1000,Channel::mikes).empty(),
         "MIKES supplied time before two complete valid frames");
     for(const auto station:{Station::wwvb,Station::jjy,Station::msf}) {
         const int zone=station==Station::jjy?9:0;
-        require(receive(audio(station,start,4,{.zone=zone}),1000,true).empty(),
+        require(receive(audio(station,start,4,{.zone=zone}),1000,Channel::mikes).empty(),
             "Explicit MIKES reception emitted an unrelated time protocol");
     }
     const auto positive=audio(Station::mikes,start,4,{.positive=true});
@@ -275,7 +341,7 @@ void mikes_frames() {
 }
 }
 int main() {
-    try {successful_frames();calendar_cases();bad_inputs();wwvb_announcements();mikes_frames();std::cout<<"LF time pulse, calendar, continuity and negative controls passed\n";}
+    try {successful_frames();detuned_frames();preset_isolation();shallow_modulation();calendar_cases();bad_inputs();wwvb_announcements();mikes_frames();std::cout<<"LF time pulse, calendar, continuity and negative controls passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     return 0;
 }

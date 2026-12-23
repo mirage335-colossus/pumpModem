@@ -29,7 +29,10 @@ averages before retaining 500 observations per second. The filter's combined
 63-sample delay is removed from the reported anchor. Alternating synchronization
 symbols estimate carrier error and the two phase states. The first two symbols
 are excluded from that fit to avoid the preceding start sequence's filter tail.
-Acquisition accepts offsets up to eight hertz and resolves either phase polarity.
+The alternating preamble makes slope estimates ambiguous at 25 Hz intervals.
+Acquisition tries the nearby aliases within ±20 Hz and resolves either phase
+polarity. The header, CRC and parity checks still apply to each candidate.
+Synthetic packets at ±17 Hz exercise acquisition beyond the former ±8 Hz limit.
 It retains 1024 complex observations, independent of received content.
 
 Only the time header, fixed marker, CRC and all six RS syndromes can admit a

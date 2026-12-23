@@ -26,6 +26,11 @@ struct FakeRadio {
     std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
     std::vector<Bytes> commands;
     std::uint8_t split=0,keyed=0,vox=0,filter_width=0x34;
+    std::array<std::uint8_t,256> receive_dsp=[] {
+        std::array<std::uint8_t,256> result{};
+        result[0x12]=1;
+        return result;
+    }();
     std::atomic<bool> key_entered=false;
     std::atomic<bool> throw_vox=false;
     std::atomic<bool> pause_power=false, power_waiting=false;
@@ -89,8 +94,12 @@ public:
             else {tone=Bytes(c.begin()+2,c.end());r={0xfb};}
         }
         else if(c==Bytes{0x21,1})r={0x21,1,0};
-        else if(c==Bytes{0x16,0x22}||c==Bytes{0x16,0x40}||
-                c==Bytes{0x16,0x41}||c==Bytes{0x16,0x48})r={0x16,c[1],0};
+        else if((c.size()==2||c.size()==3)&&c[0]==0x16&&
+                (c[1]==0x12||c[1]==0x22||c[1]==0x40||c[1]==0x41||c[1]==0x48)) {
+            auto& value=radio->receive_dsp[c[1]];
+            if(c.size()==2)r={0x16,c[1],value};
+            else {value=c[2];r={0xfb};}
+        }
         else if(c==Bytes{0x1c,3}) {
             r=c;const auto& tx=radio->frequency[radio->split==1?1:0];
             r.insert(r.end(),tx.begin(),tx.end());

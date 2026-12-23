@@ -23,7 +23,7 @@ std::vector<Seen> decode(std::span<const float> pcm,std::size_t block=137) {
         check(hz==100&&source=="WWV/WWVH","WWV station or waterfall frequency changed");
         check(sample<=pcm.size(),"WWV observation points beyond input");
         seen.push_back({utc,sample});
-    });
+    },{},false);
     for(std::size_t i=0;i<pcm.size();i+=block)
         decoder.push(pcm.subspan(i,std::min(block,pcm.size()-i)));
     return seen;
@@ -107,10 +107,95 @@ void interruptions_and_noise() {
         check(decode(audio(ordinary(),wrong)).empty(),"WWV accepted time-like keying on an unrelated subcarrier");
     }
 }
+void usb_and_unverified_activity() {
+    // An SSB receiver tuned 1 kHz below the RF carrier translates the
+    // modulation to 900/1100 Hz. Generate the RF envelope independently of
+    // the detector, including a carrier and a small tuning error.
+    auto base=audio(ordinary());
+    for(const double offset:{0.,1.2,-1.2,5.,-5.,10.,-10.}) {
+        auto usb=base;
+        for(std::size_t i=0;i<usb.size();++i) {
+            const double carrier=std::cos(2*std::numbers::pi*(1000+offset)*i/rate+.31);
+            usb[i]=static_cast<float>((.7+usb[i])*carrier);
+        }
+        std::vector<std::int64_t> times;
+        WwvDecoder decoder([&](double hz,std::string_view source,std::int64_t utc,std::uint64_t) {
+            check(hz==100&&source=="WWV/WWVH","USB changed WWV announcement convention");
+            times.push_back(utc);
+        });
+        for(std::size_t i=0;i<usb.size();i+=397)
+            decoder.push(std::span(usb).subspan(i,std::min<std::size_t>(397,usb.size()-i)));
+        if(times.size()!=2)throw std::runtime_error("USB sideband failed to recover WWV calendar at offset "+std::to_string(offset));
+    }
+    auto frames=ordinary();
+    for(auto& f:frames) {f[0]=2;f[14]=1;} // valid position markers, non-WWV calendar
+    auto pcm=audio(frames);
+    unsigned activity=0,utc=0;
+    WwvDecoder decoder([&](double,std::string_view,std::int64_t,std::uint64_t){++utc;},
+        [&](double hz,std::uint64_t sample) {
+            check(hz==100&&sample<pcm.size(),"unverified activity has invalid provenance");
+            ++activity;
+        },false);
+    decoder.push(pcm);
+    check(activity>0&&utc==0,"BCD activity was confused with a verified UTC calendar");
+}
+Bits irig_h(unsigned day,unsigned hour,unsigned minute) {
+    Bits b{};b[0]=2;
+    for(unsigned i=0;i<60;i+=10)b[(i+59)%60]=2;
+    // IRIG 200, format H, table 7. Decimal weights in transmitted order.
+    const auto digit=[&](unsigned pos,unsigned n,unsigned width) {
+        for(unsigned i=0;i<width;++i)b[pos+i]=(n>>i)&1;
+    };
+    digit(10,minute%10,4);digit(15,minute/10,3);
+    digit(20,hour%10,4);digit(25,hour/10,2);
+    digit(30,day%10,4);digit(35,day/10%10,4);digit(40,day/100,2);
+    b[53]=1; // Uninterpreted control function
+    return b;
+}
+std::vector<float> irig_audio(std::span<const Bits> frames) {
+    std::vector<float> pcm(frames.size()*60*rate);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const auto second=i/rate;
+        const auto symbol=frames[second/60][second%60];
+        const double width=symbol==2?.8:symbol==1?.5:.2;
+        // IRIG-H has continuous mark/space modulation, with no WWV
+        // 30 ms blanking at the start of each second.
+        const double amplitude=(double(i%rate)/rate<width)?.20:.06;
+        pcm[i]=static_cast<float>(amplitude*std::sin(2*std::numbers::pi*100*i/rate+.4));
+    }
+    return pcm;
+}
+void hla_partial() {
+    const std::array<Bits,4> frames{irig_h(365,23,58),irig_h(365,23,59),
+        irig_h(1,0,0),irig_h(1,0,1)};
+    auto pcm=irig_audio(frames);
+    struct Partial {unsigned day,hour,minute;std::uint64_t sample;};
+    std::vector<Partial> seen;
+    unsigned utc=0;
+    WwvDecoder decoder([&](double,std::string_view,std::int64_t,std::uint64_t){++utc;},
+        {},false,[&](double hz,unsigned day,unsigned hour,unsigned minute,std::uint64_t sample) {
+            check(hz==100,"IRIG-H frequency convention changed");
+            seen.push_back({day,hour,minute,sample});
+        });
+    for(std::size_t i=0;i<pcm.size();i+=173)
+        decoder.push(std::span(pcm).subspan(i,std::min<std::size_t>(173,pcm.size()-i)));
+    check(utc==0&&seen.size()==2,"IRIG-H partial frame acquisition failed");
+    check(seen[0].day==1&&seen[0].hour==0&&seen[0].minute==0&&
+          std::abs(static_cast<std::int64_t>(seen[0].sample)-120*rate)<120,
+          "IRIG-H midnight rollover or frame epoch failed");
+    check(seen[1].day==1&&seen[1].minute==1,"IRIG-H minute progression failed");
+    auto bad=frames;
+    for(auto& f:bad)f[14]=1; // index marker must be zero
+    unsigned rejected=0;
+    WwvDecoder invalid({}, {},false,[&](double,unsigned,unsigned,unsigned,std::uint64_t){++rejected;});
+    invalid.push(irig_audio(bad));
+    check(rejected==0,"IRIG-H accepted invalid index markers");
+}
 }
 int main() {
     try {
         acquisition();gain_and_frequency();invalid_fields();rollovers();interruptions_and_noise();
+        usb_and_unverified_activity();hla_partial();
         std::cout<<"WWV/WWVH calendar, sample epochs, acquisition and rejection checks passed\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
     return 0;

@@ -18,7 +18,7 @@ std::vector<Result> decode(std::span<const float> pcm,double carrier=1000) {
     return result;
 }
 void positives() {
-    for(const auto offset:{-2.3,0.,3.7})for(const bool reverse:{false,true}) {
+    for(const auto offset:{-17.3,-2.3,0.,3.7,16.7})for(const bool reverse:{false,true}) {
         const auto pcm=signal(1000+offset,1.871,reverse?std::numbers::pi/4:std::numbers::pi/5,reverse);
         const auto out=decode(pcm);
         require(out.size()==2,"PCSK did not confirm three consecutive frames");

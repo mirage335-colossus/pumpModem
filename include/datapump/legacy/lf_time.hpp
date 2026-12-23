@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace datapump::legacy {
@@ -22,11 +23,15 @@ public:
     using Callback=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
     // MIKES is an explicit station choice. Its DCF-format calendar is UTC,
     // independently of the DCF77 zone flags. Other LF formats are disabled.
+    enum class Channel { discover, shared60, jjy40, dcf77, mikes };
+    LfTimeDecoder(Callback announce,double carrier_hz,Channel channel);
     explicit LfTimeDecoder(Callback announce,double carrier_hz=1000,bool mikes=false);
     ~LfTimeDecoder();
     LfTimeDecoder(const LfTimeDecoder&)=delete;
     LfTimeDecoder& operator=(const LfTimeDecoder&)=delete;
     void push(std::span<const float> pcm);
+    // Acquisition progress for display. Call on the same thread as push().
+    std::string status() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

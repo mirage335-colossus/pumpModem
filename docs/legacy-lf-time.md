@@ -1,7 +1,8 @@
 # Legacy longwave time reception
 
 Legacy receives the amplitude time codes of WWVB, DCF77, MSF and JJY from
-a 1000 Hz audio beat carrier. This monitoring frequency is independent of
+a 1000 Hz audio beat carrier. The 60 kHz and 77.5 kHz presets also run
+WWVB and DCF77 phase receivers respectively. This monitoring frequency is independent of
 the chat carrier setting. The decoder supplies a received UTC reference
 and its sample position to the time observation display. A valid code remains
 an unauthenticated radio observation. Decoding never sets the system clock.
@@ -78,7 +79,14 @@ and has no calibration for those radio settings.
 
 ## Validation and timing
 
-One native 10 ms complex tone measurement feeds all four format parsers.
+An exact 10 ms coherent measurement can cancel a carrier 100 Hz off tune.
+The receiver now combines four shorter measurements in nine frequency
+bins at 60 Hz intervals over ±240 Hz. Averaged power and hysteresis
+choose the envelope. The readout uses inter-block phase to refine the
+beat estimate and avoids reporting a random noise maximum as a lock.
+The beat indicator has no veto over decoding. The envelope detector
+can follow a clean signal with only 10% contrast. It still needs
+recognizable pulse widths and valid consecutive calendars.
 Recent amplitude percentiles provide a common level estimate. Short
 confirmations reject single-block amplitude glitches. Edge times use an
 interpolation between successive measurement centers. Storage is fixed or
@@ -110,8 +118,43 @@ no new reference. Its repeated position marker could resemble the next
 minute before the inserted second ends. Exceptional minute lengths are
 rejected, and reception must reacquire consecutive ordinary minutes. JJY minutes 15
 and 45 replace the year fields with the callsign, so they do not supply a
-complete new clock reference. The modern WWVB phase data and DCF77
-pseudorandom phase code are outside this amplitude decoder's support.
+complete new clock reference.
+
+## Phase reception
+
+The [NIST enhanced WWVB format, revision 1.01](https://www.nist.gov/system/files/documents/2017/05/09/NIST-Enhanced-WWVB-Broadcast-Format-1_01-2013-11-06.pdf)
+describes two phase formats alongside the legacy amplitude code.
+
+* For a normal minute, the receiver estimates carrier error from
+  squared phasors, resolves polarity from the 13-symbol sync word and
+  samples in the high-power part of each second. The nominal phase
+  transition is 100 ms after the amplitude edge. It checks the repeated
+  low bit, five parity equations, DST/leap status and two consecutive
+  minute counts since 2000. Bit positions 29 and 39 are unassigned.
+  The summer status follows table 4 and the corrected example in §6.
+  A leap warning at the last minute of a UTC month suppresses a fix
+  across that edge. The 10 ms phase estimator has an unambiguous
+  frequency interval of ±25 Hz. The amplitude search covers a wider
+  range. Severe phase distortion or an unstable oscillator can prevent
+  this receiver from locking even when the carrier is audible.
+* The published six-minute symbols starting at :10 and :40 UTC use
+  a fixed 106-bit timing word between a 127-bit sequence and its reverse.
+  The receiver checks the timing word and both halves against the 124
+  allowed choices. This supplies a time-of-day and DST **candidate**.
+  It supplies no date. A phase-only listener may need the remainder
+  of the six-minute sequence plus two ordinary minutes to see a full
+  calendar. The amplitude receiver continues throughout.
+
+The [PTB technical description, §4.3 and figure 8](https://www.ptb.de/cms/fileadmin/internet/fachabteilungen/abteilung_4/4.4_zeit_und_frequenz/4.42/dcf77.pdf)
+defines DCF77's 512-chip phase sequence. The phase receiver estimates
+the residual beat using a 10 ms lag, searches for the code beginning
+200 ms into each second and tracks its timing. Both polarities are
+tested. It validates the phase minute marker before using the common
+DCF77 calendar and parity checks. A2 at a prospective UTC leap boundary
+prevents extrapolating an ordinary minute. Preserve the sidebands in
+the receiver passband. A narrow CW filter can remove the phase code.
+
+## Reading the result
 
 The emitted UTC milliseconds refer to a measured minute edge, even if the
 callback arrives later while confirming its pulse. The caller must associate
@@ -131,6 +174,25 @@ conditions. Only its public abstract and introduction were consulted.
 Its measurements neither calibrate these four formats nor this radio path.
 
 ## Checks
+
+The World map controls are checked against every row in the Time group.
+The capture regression selects the 60 kHz preset, injects 182 seconds
+of synthetic WWVB with a 1003.7 Hz beat and phase reversals, and checks
+the acquisition readout, UTC date and invalidation on retune. Accelerated
+input remains historical and cannot authorize clock application. A separate
+virtual IC-7100 test verifies 59,000 Hz USB-D, AM recall, slow AGC, audio
+filter handling, absence of keying and restoration. These tests do not
+measure LF sensitivity at the operator's site.
+
+Native signal tests cover all four amplitude formats with partial starts,
+detuning, shallow modulation and gain changes. A DCF77 signal on the
+60 kHz preset and a WWVB signal on the 40 kHz preset must not advance
+their respective frame indicators. Phase tests include the NIST counter
+example, reserved marker values, both leap warning directions at a month
+boundary, alternate six-minute symbols, DCF77 detuning, parity errors and
+continuous carrier controls.
+The synthetic parameter values are regression cases and do not establish
+the minimum usable signal level in interference.
 
 `tests/test_legacy_lf_time.cpp` generates native specification-based audio
 for all four services without calling the production encoders or calendar

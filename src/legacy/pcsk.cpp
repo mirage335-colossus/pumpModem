@@ -83,8 +83,19 @@ struct PcskDecoder::Impl {
         Complex slope{};
         for(unsigned i=2;i<14;++i)slope+=preamble[i+2]*std::conj(preamble[i]);
         if(std::abs(slope)<11.8)return {};
-        const double per_symbol=std::arg(slope)/2;
-        if(std::abs(per_symbol)>tau*8/50)return {};
+        const double principal=std::arg(slope)/2;
+        // The alternating preamble measures phase over two symbols, so
+        // frequency aliases differ by 25 Hz. Try the physically nearby
+        // alternatives and let the full header, CRC and parity disambiguate.
+        for(double turn:{0.,-tau/2,tau/2}) {
+            const double per_symbol=principal+turn;
+            if(std::abs(per_symbol)>tau*20/50)continue;
+            if(const auto result=decode_symbols(at,preamble,per_symbol))return result;
+        }
+        return {};
+    }
+    std::optional<Candidate> decode_symbols(std::size_t at,const std::array<Complex,16>& preamble,
+                                             double per_symbol) const {
         const auto rotation=std::polar(1.,-per_symbol);
         Complex zero{},one{},phase=1;
         for(unsigned i=0;i<16;++i) {

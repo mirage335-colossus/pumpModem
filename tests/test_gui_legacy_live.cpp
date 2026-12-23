@@ -1030,6 +1030,64 @@ void shared_station_ownership() {
           "Borrowing the split changed ordinary Legacy voice routing");
     ctrl.close();until(ctrl,"closing borrowed station",[&]{return ctrl.ready_to_close();});
 }
+void time_radio_profiles() {
+    using namespace datapump;using namespace gui;using F=ui::Field;
+    const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    radio->receive_dsp[0x12]=1;
+    radio->receive_dsp[0x22]=radio->receive_dsp[0x40]=1;
+    radio->receive_dsp[0x41]=radio->receive_dsp[0x48]=1;
+    const auto original=radio->receive_dsp;
+    matrix_ui::SatelliteHardware station;
+    station.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    station.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    station.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    legacy_ui::Controller ctrl([]{return false;},{},std::move(station));
+    ctrl.selected(true);ctrl.radio_page(true);
+    const auto frequencies=legacy::frequencies();
+    const auto select_time=[&](std::string_view name) {
+        const auto found=std::find_if(frequencies.begin(),frequencies.end(),
+            [&](const auto& entry){return entry.group=="Time"&&entry.label==name;});
+        check(found!=frequencies.end(),"Missing time preset");
+        ctrl.select(F::legacy_time_preset,std::to_string(found-frequencies.begin()+1));
+    };
+    select_time("WWVB / MSF / JJY 60 kHz");
+    ctrl.select(F::legacy_rig,"usb");ctrl.open_monitor();
+    ctrl.station_role(false,true,false); // Exercise the shared operator audio route too.
+    until(ctrl,"tuning the 60 kHz time receiver",[&]{return ctrl.radio_audio()==pcm;});
+    check(ctrl.radio_dial()=="59000"&&ctrl.radio_mode()=="USB"&&!ctrl.operator_audio_tx(),
+          "Time preset exposed a TX route or selected the wrong dial");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->mode[0]==satellite::fixture::FakeRadio::Bytes({1,1,1})&&
+              radio->receive_dsp[0x12]==3&&radio->receive_dsp[0x22]==0&&
+              radio->receive_dsp[0x40]==0&&radio->receive_dsp[0x41]==0&&radio->receive_dsp[0x48]==0,
+              "Time USB did not configure slow AGC and preserve modulation");
+    }
+    select_time("WWV / WWVH 5 MHz");
+    until(ctrl,"switching to the AM time receiver",[&] {
+        if(ctrl.radio_audio()!=pcm)return false;
+        std::lock_guard lock(radio->mutex);
+        return radio->mode[0]==satellite::fixture::FakeRadio::Bytes({2,0,1});
+    });
+    check(ctrl.radio_dial()=="5000000"&&!ctrl.operator_audio_tx(),"AM time route was writable");
+    ctrl.select(F::legacy_time_preset,"auto");
+    ctrl.edit(F::legacy_dial,"59000");ctrl.select(F::legacy_sideband,"USB");
+    until(ctrl,"returning to ordinary Console audio",[&] {
+        if(ctrl.radio_audio()!=pcm)return false;
+        std::lock_guard lock(radio->mutex);
+        // Ordinary USB-D also borrows the noise filters. It must immediately
+        // return the AGC speed, and release the remaining filters on close.
+        return radio->mode[0]==satellite::fixture::FakeRadio::Bytes({1,1,1})&&
+               radio->receive_dsp[0x12]==original.at(0x12);
+    });
+    check(ctrl.operator_audio_tx(),"Ordinary Console TX permission did not return");
+    ctrl.close();until(ctrl,"restoring time receiver settings",[&]{return ctrl.ready_to_close();});
+    std::lock_guard lock(radio->mutex);
+    check(radio->receive_dsp==original&&!radio->key_entered,"Time receiver failed to restore or keyed");
+}
 void satellite_modem_handoff() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;using P=ui::Page;
@@ -2870,6 +2928,11 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--satellite") {
             shared_station_ownership();satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
             std::cout<<"Legacy satellite navigation and audio checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--time-radio") {
+            time_radio_profiles();
+            std::cout<<"Legacy time radio profile checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {

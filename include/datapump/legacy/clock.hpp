@@ -41,6 +41,7 @@ public:
     void receive(TimeFix);
     void invalidate_latest();
     std::string preview(std::string_view activity={}) const;
+    bool has_reading() const {return held_||latest_;}
     bool can_hold() const;
     void hold();
     bool held() const {return held_.has_value();}

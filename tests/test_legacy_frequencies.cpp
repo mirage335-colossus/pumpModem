@@ -65,6 +65,9 @@ int main() {
                 require(f.dial_hz==10489540000ULL&&f.note.find("independent full-duplex")!=f.note.npos,
                         "QO-100 must retain its full microwave reference");
             else require(f.dial_hz>0&&f.dial_hz<=1300000000,"Outside reference range");
+            if(f.group=="Time")
+                require(f.time_preset!=TimePreset::automatic&&f.time_preset!=TimePreset::ambiguous_dcf,
+                        "Every time preset must select a specific receiver");
             if(f.group=="Time"&&f.radio_mode=="USB") {
                 require(f.audio_hz==1000,"Time signals require a 1000 Hz USB beat");
                 for(std::size_t i=0;i<usb_time_rf.size();++i)

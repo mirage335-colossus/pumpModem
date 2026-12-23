@@ -102,7 +102,15 @@ Epoch decode_dcf(const Bits& b,bool utc=false) {
     const int du=lsb(b,36,4),dt=lsb(b,40,2),monu=lsb(b,45,4),mont=b[49];
     const int yu=lsb(b,50,4),yt=lsb(b,54,4),dow=lsb(b,42,3);
     if(mu>9||mt>5||hu>9||ht>2||du>9||monu>9||yu>9||yt>9||dow<1||dow>7)return {};
-    return civil(2000+10*yt+yu,10*mont+monu,10*dt+du,10*ht+hu,10*mt+mu,utc?0:b[17]?2:1,static_cast<unsigned>(dow%7));
+    auto result=civil(2000+10*yt+yu,10*mont+monu,10*dt+du,10*ht+hu,10*mt+mu,utc?0:b[17]?2:1,static_cast<unsigned>(dow%7));
+    // DCF77 announces the *next* minute. A2 warns of an exceptional
+    // second. A 60-second PM window alone cannot date that boundary.
+    if(result&&!utc&&b[19]&&*result%86400000==0) {
+        using namespace std::chrono;
+        const auto next=floor<days>(sys_time<milliseconds>{milliseconds{*result}});
+        if(year_month_day{next}.day()==day{1})return {};
+    }
+    return result;
 }
 Epoch decode_msf(const Bits& a,const Bits& b) {
     // Position zero is the long minute marker, remaining positions have A/B.
@@ -144,8 +152,19 @@ std::optional<std::int64_t> decode_dcf_time(std::span<const int> bits) {
 struct LfTimeDecoder::Impl {
     Callback announce;
     double carrier;
-    bool mikes;
+    const bool mikes,wwvb,jjy_enabled,dcf_enabled;
     std::complex<double> phase=1.,step,sum{};
+    // A 10 ms coherent integration has a null at a 100 Hz tuning error.
+    // Integrate four shorter pieces, then combine them at several nearby
+    // audio frequencies. Select a stable frequency using accumulated power.
+    // This keeps the narrowband processing gain when a USB beat is off dial.
+    static constexpr unsigned pieces=4,frequencies=9,piece_samples=block/pieces;
+    std::array<std::complex<double>,pieces> pieces_iq{};
+    std::array<std::array<std::complex<double>,pieces>,frequencies> rotations{};
+    std::array<double,frequencies> beat_hz{};
+    std::array<double,frequencies> power{};
+    std::array<std::complex<double>,frequencies> prior{},correlation{};
+    unsigned selected_frequency=frequencies/2;
     std::uint64_t count=0;
     unsigned accumulated=0;
     bool finite=true;
@@ -160,11 +179,22 @@ struct LfTimeDecoder::Impl {
     std::deque<Pulse> negative,positive;
     struct MsfSecond {std::uint64_t start;int a,b;};
     std::deque<MsfSecond> msf;
-    struct Candidate {Epoch epoch;std::uint64_t sample=0;};
+    struct Candidate {Epoch epoch;std::uint64_t sample=0;bool confirmed=false;};
     std::array<Candidate,6> candidates{};
-    Impl(Callback callback,double hz,bool mikes_):announce(std::move(callback)),carrier(hz),mikes(mikes_) {
+    static constexpr std::array<std::string_view,6> names{"WWVB AM","DCF77 AM","MSF","JJY AM","MIKES","MIKES"};
+    Impl(Callback callback,double hz,Channel channel):announce(std::move(callback)),carrier(hz),
+        mikes(channel==Channel::mikes),wwvb(channel==Channel::discover||channel==Channel::shared60),
+        jjy_enabled(wwvb||channel==Channel::jjy40),dcf_enabled(channel==Channel::discover||channel==Channel::dcf77||mikes) {
         if(!std::isfinite(hz)||hz<100||hz>3500)throw std::invalid_argument("LF time beat carrier must be between 100 and 3500 Hz");
         step=std::polar(1.,-2*std::numbers::pi*hz/rate);
+        for(unsigned f=0;f<frequencies;++f) {
+            // At the edges of the supported audio range avoid negative
+            // frequencies and the Nyquist image.
+            beat_hz[f]=std::clamp(hz+60.*(int(f)-int(frequencies/2)),50.,3950.);
+            const double offset=beat_hz[f]-hz;
+            for(unsigned p=0;p<pieces;++p)
+                rotations[f][p]=std::polar(1.,-2*std::numbers::pi*offset*(p*piece_samples)/rate);
+        }
     }
     void invalidate() {
         low_start.reset();high_start.reset();msf_start.reset();
@@ -173,11 +203,33 @@ struct LfTimeDecoder::Impl {
     }
     void confirm(unsigned source,Epoch epoch,std::uint64_t sample) {
         auto& old=candidates[source];
-        if(epoch&&old.epoch&&*epoch==*old.epoch+60000&&sample>old.sample&&near(sample-old.sample,minute,640)) {
-            constexpr std::array<std::string_view,6> names{"WWVB AM","DCF77 AM","MSF","JJY AM","MIKES","MIKES"};
+        const bool confirmed=epoch&&old.epoch&&*epoch==*old.epoch+60000&&sample>old.sample&&near(sample-old.sample,minute,640);
+        if(confirmed) {
             if(announce)announce(carrier,names[source],*epoch,sample);
         }
-        old={epoch,sample};
+        old={epoch,sample,confirmed};
+    }
+    std::string status() const {
+        // A noise maximum is guaranteed to win the bin search. Only show
+        // a beat when successive blocks have a stable phase increment.
+        // This is a display diagnostic, never a gate on the decoder.
+        if(ticks<100)return "searching for LF beat";
+        const auto i=selected_frequency;
+        if(power[i]<1e-14||std::abs(correlation[i])<.45*power[i])
+            return "no steady LF beat · check antenna or filter";
+        const auto phase_hz=carrier+std::arg(correlation[i])*(rate/block)/(2*std::numbers::pi);
+        const auto hz=phase_hz+std::round((beat_hz[i]-phase_hz)/(rate/block))*(rate/block);
+        const auto prefix="LF beat "+std::to_string(static_cast<int>(std::lround(hz)))+" Hz";
+        if(!initialized||invalid_ticks>=5)return prefix+" · no pulse contrast";
+        const auto pulses=std::min<std::size_t>(60,std::max({negative.size(),positive.size(),msf.size()}));
+        const Candidate* latest=nullptr;
+        unsigned source=0;
+        for(unsigned k=0;k<candidates.size();++k)
+            if(candidates[k].epoch&&count-candidates[k].sample<minute+5*second&&
+               (!latest||candidates[k].sample>latest->sample)) {latest=&candidates[k];source=k;}
+        auto result=prefix+" · "+std::to_string(pulses)+" pulses";
+        if(latest)result+=" · "+std::string(names[source])+(latest->confirmed?" 2/2 frames":" 1/2 frames");
+        return result;
     }
     void irig(const std::deque<Pulse>& pulses,bool jjy) {
         if(pulses.size()<2||irig_width(pulses.back().width,jjy)!=2||irig_width(pulses[pulses.size()-2].width,jjy)!=2)return;
@@ -256,7 +308,7 @@ struct LfTimeDecoder::Impl {
             if(low_start&&start>*low_start) {
                 negative.push_back({*low_start,start-*low_start});
                 if(negative.size()>62)negative.pop_front();
-                if(!mikes)irig(negative,false);
+                if(wwvb)irig(negative,false);
             }
             if(mikes)dcf(start,true);
             low_start.reset();high_start=start;
@@ -264,9 +316,12 @@ struct LfTimeDecoder::Impl {
             if(high_start&&start>*high_start) {
                 positive.push_back({*high_start,start-*high_start});
                 if(positive.size()>62)positive.pop_front();
-                if(!mikes)irig(positive,true);
+                if(jjy_enabled)irig(positive,true);
             }
-            high_start.reset();dcf(start);if(!mikes)msf_boundary(start);low_start=start;
+            high_start.reset();
+            if(dcf_enabled)dcf(start);
+            if(wwvb)msf_boundary(start); // MSF shares the WWVB carrier.
+            low_start=start;
         }
     }
     void envelope(double amplitude,bool good) {
@@ -287,7 +342,10 @@ struct LfTimeDecoder::Impl {
         const auto upper_index=mikes?n*19/20:n*9/10;
         std::nth_element(order.begin(),order.begin()+upper_index,order.begin()+n);
         const double upper=order[upper_index],spread=upper-low;
-        good=good&&upper>1e-7&&spread>upper*.5;
+        // Receiver AGC can compress the modulation substantially. A residual
+        // 10% envelope swing is useful when the beat is clean. Pulse timing,
+        // code checks and two consecutive frames still gate every announcement.
+        good=good&&upper>1e-7&&spread>upper*.10;
         if(!good) {
             ++invalid_ticks;pending=0;
             if(invalid_ticks>=50)invalidate();
@@ -317,8 +375,26 @@ struct LfTimeDecoder::Impl {
             finite=finite&&good;
             sum+=phase*static_cast<double>(good?input:0.f);
             phase*=step;++count;
-            if(++accumulated==block) {
-                envelope(std::abs(sum)/block,finite);
+            ++accumulated;
+            if(accumulated%piece_samples==0) {
+                pieces_iq[accumulated/piece_samples-1]=sum;
+                sum={};
+            }
+            if(accumulated==block) {
+                std::array<double,frequencies> amplitude{};
+                for(unsigned f=0;f<frequencies;++f) {
+                    std::complex<double> combined{};
+                    for(unsigned p=0;p<pieces;++p)combined+=pieces_iq[p]*rotations[f][p];
+                    amplitude[f]=std::abs(combined)/block;
+                    power[f]+=.035*(amplitude[f]*amplitude[f]-power[f]);
+                    combined/=block;
+                    correlation[f]+=.035*(combined*std::conj(prior[f])-correlation[f]);
+                    prior[f]=combined;
+                }
+                const auto best=static_cast<unsigned>(std::max_element(power.begin(),power.end())-power.begin());
+                // Avoid switching between near-equal bins on noise.
+                if(power[best]>1.12*power[selected_frequency])selected_frequency=best;
+                envelope(amplitude[selected_frequency],finite);
                 accumulated=0;sum={};finite=true;
                 const auto magnitude=std::abs(phase);
                 if(magnitude>0)phase/=magnitude;
@@ -326,7 +402,10 @@ struct LfTimeDecoder::Impl {
         }
     }
 };
-LfTimeDecoder::LfTimeDecoder(Callback callback,double carrier_hz,bool mikes):impl_(std::make_unique<Impl>(std::move(callback),carrier_hz,mikes)) {}
+LfTimeDecoder::LfTimeDecoder(Callback callback,double hz,Channel channel):impl_(std::make_unique<Impl>(std::move(callback),hz,channel)) {}
+LfTimeDecoder::LfTimeDecoder(Callback callback,double hz,bool mikes):
+    LfTimeDecoder(std::move(callback),hz,mikes?Channel::mikes:Channel::discover) {}
 LfTimeDecoder::~LfTimeDecoder()=default;
 void LfTimeDecoder::push(std::span<const float> pcm) {impl_->push(pcm);}
+std::string LfTimeDecoder::status() const {return impl_->status();}
 }

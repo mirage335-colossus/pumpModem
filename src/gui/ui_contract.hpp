@@ -77,7 +77,7 @@ enum class Field {
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse,
     legacy_map_list, legacy_map_detail, legacy_map_contestia,
     legacy_duration, legacy_key_duration, legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
-    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_practice_wpm,
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
     legacy_practice_example, legacy_practice_preview,
     legacy_practice_text, legacy_practice_status, legacy_history_scroll,

@@ -4,7 +4,17 @@ A decoded broadcast time is a received observation. The map page displays
 the proposed correction in signed milliseconds. `+125 ms` means the system
 clock would advance by 125 milliseconds. `-125 ms` means it would move back.
 The source, observation age and whether the value is held appear alongside
-the correction. The preview has no absolute UTC timestamp.
+the correction. **RX** identifies the decoded UTC instant at its measured
+sample boundary. The signed correction advances that reference to the
+time of review. The RX instant can consequently be almost a minute old
+even on a live signal. Long error messages take priority over the timestamp.
+
+The [World map receiver](legacy-world-map.md#review-a-radio-time-correction)
+also shows acquisition before a calendar is available. Elapsed audio,
+marker patterns, provisional frames and unverified partial time codes
+cannot authorize a correction. A capture gap or a new preset discards
+the unheld reading. A separately held observation remains subject to the
+normal age, clock-step and live-input checks.
 
 **Hold latest time** copies the current observation for review. Later
 decodes continue updating the latest value while the held value stays

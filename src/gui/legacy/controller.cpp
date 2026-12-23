@@ -123,6 +123,7 @@ struct Controller::Impl {
     std::string draft_time;
     std::string ft_airtime;
     std::chrono::steady_clock::time_point clock_update{};
+    std::string time_status;
     legacy::Config listening;
     std::string monitor_status;
     bool detached=false,background=false,hidden=false,blocked=false,monitor_loss=false,console=true;
@@ -301,7 +302,7 @@ struct Controller::Impl {
         practice_devices({});
         f(F::legacy_practice_status).text="Ready · silent practice";
         f(F::legacy_suite_status).text="Ready · choose a speed or simulate all 15 speeds";
-        f(F::legacy_time_review).text=clock.preview();
+        time_readout();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
         verification_status();
         estimate();
@@ -614,9 +615,37 @@ struct Controller::Impl {
         const auto progress=playing?practice.alphabet_status():"Listening for final letters";
         suite_status(progress+" · Round "+std::to_string(report.round())+" · "+report.totals());
     }
+    std::string time_prompt() const {
+        using T=legacy::TimePreset;
+        const auto* row=radio.station();
+        if(observing()||satellites.visible())return "Waiting for a valid time signal · satellite tuning active";
+        if(!row||row->group!="Time")
+            return "Waiting for a valid time signal · select a Time signal preset or use the current dial.";
+        const bool manual=!console_rig.direct();
+        const auto mode=!manual&&row->radio_mode=="USB"?"USB-D":row->radio_mode;
+        auto text=std::string(manual?"Tune manually · ":"IC-7100 target · ")+
+            std::to_string(row->dial_hz)+" Hz "+std::string(mode)+
+            " · "+std::to_string(row->audio_hz)+" Hz audio\n";
+        if(!time_status.empty())text+=time_status;
+        else if(!manual&&!f(F::legacy_rig_status).text.empty())
+            text+="Waiting for audio · "+f(F::legacy_rig_status).text;
+        else text+="Waiting for receive audio";
+        switch(row->time_preset) {
+        case T::lf60:case T::dcf:case T::jjy:case T::mikes:
+            return text+"\nAllow 2–3 clear minutes. Keep squelch open and use slow AGC.";
+        case T::wwv:return text+"\nIf AM filters out the 100 Hz code, try the matching USB preset.";
+        case T::wwv_usb:return text+"\nListening for the 900 and 1100 Hz sidebands of the time code.";
+        case T::vlf:return text+"\nBelow IC-7100 coverage. Use a VLF receiver or converter. Markers only.";
+        case T::bpl:return text+"\nExperimental Eurofix · time alignment unverified.";
+        case T::hla:return text+"\nHLA candidate only · shared frequency, no verified UTC calendar.";
+        case T::rwm:case T::bpm:case T::lol:
+            return text+"\nScheduled markers · no absolute date or time from ticks alone.";
+        default:return text+"\nKeep the receiver tuned through consecutive complete frames.";
+        }
+    }
     void time_readout() {
         auto& out=f(F::legacy_time_review).text;
-        auto next=clock.preview();
+        auto next=clock.has_reading()?clock.preview():time_prompt();
         if(out!=next) {out=std::move(next);++revision;}
         clock_update=Waterfall::Clock::now()+std::chrono::milliseconds(500);
     }
@@ -650,6 +679,7 @@ struct Controller::Impl {
         f(F::legacy_sos_search).enabled=!closing;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit&&!observing();
+        f(F::legacy_time_preset).enabled=edit&&!observing()&&!satellites.visible();
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
         f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
         f(F::legacy_suite_test_to_fail).enabled=edit&&suite&&!suite_running;
@@ -691,6 +721,7 @@ struct Controller::Impl {
     }
     void retune() {
         monitor.retune(radio.time_preset());
+        time_status.clear();
         clock.invalidate_latest();time_readout();
     }
     void changed_settings() {
@@ -1201,7 +1232,12 @@ void Controller::poll() {
         }
         if(p.capture_segment!=observed.capture_segment) {
             p.capture_segment=observed.capture_segment;
+            p.time_status.clear();
             p.clock.invalidate_latest();p.time_readout();
+        }
+        if(observed.segment==observed.capture_segment&&p.time_status!=observed.time_status) {
+            p.time_status=std::move(observed.time_status);
+            if(!p.clock.has_reading())p.time_readout();
         }
         p.ft_replies.update(observed,p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&
             !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,

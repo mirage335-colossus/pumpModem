@@ -70,6 +70,18 @@ RadioPanel::RadioPanel(Fields& fields):fields_(fields) {
     auto& side=field(F::legacy_sideband);
     for(auto id:{"USB","LSB","AM","FM"})side.options.push_back({id,id});
     side.selected="USB";
+    auto& time=field(F::legacy_time_preset);
+    time.options={{"auto","Current dial"}};
+    time.selected="auto";
+    std::size_t time_index=0;
+    for(const auto& entry:legacy::frequencies()) {
+        ++time_index;
+        if(entry.group=="Time") {
+            std::string label(entry.label);
+            if(!entry.label.ends_with(entry.radio_mode))label+=" · "+std::string(entry.radio_mode);
+            time.options.push_back({std::to_string(time_index),std::move(label)});
+        }
+    }
     auto& shift=field(F::legacy_shift_oscillator);
     shift.options={{"0","Off · audio only"},{"custom","Custom dial"}};
     shift.selected="0";field(F::legacy_dial).text="0";
@@ -187,6 +199,7 @@ bool RadioPanel::scan_action(ui::Command command) {
 }
 void RadioPanel::edit(std::string dial) {
     station_=nullptr;field(F::legacy_frequencies).selected.clear();
+    field(F::legacy_time_preset).selected="auto";
     field(F::legacy_dial).text=std::move(dial);
     auto& shift=field(F::legacy_shift_oscillator);
     const auto& id=field(F::legacy_dial).text;
@@ -195,10 +208,26 @@ void RadioPanel::edit(std::string dial) {
 void RadioPanel::load(const legacy::Frequency& item,std::string id) {
     edit(std::to_string(item.dial_hz));
     field(F::legacy_sideband).selected=item.radio_mode;
-    field(F::legacy_frequencies).selected=std::move(id);
     station_=&item;
+    if(item.group=="Time")field(F::legacy_time_preset).selected=std::move(id);
+    list();
 }
 bool RadioPanel::select(F id,const std::string& selection) {
+    if(id==F::legacy_time_preset) {
+        auto& time=field(id);
+        if(std::ranges::none_of(time.options,[&](const auto& option){return option.enabled&&option.id==selection;}))
+            return false;
+        if(selection=="auto") {
+            if(time.selected=="auto")return false;
+            time.selected="auto";station_=nullptr;field(F::legacy_frequencies).selected.clear();
+            return true;
+        }
+        const auto index=value(selection);
+        if(!index||!*index||*index>legacy::frequencies().size())return false;
+        const auto& entry=legacy::frequencies()[*index-1];
+        if(entry.group!="Time")return false;
+        load(entry,selection);return true;
+    }
     if(id==F::legacy_scan_list) {
         const auto index=value(selection);
         if(!index||!*index||*index>legacy::frequencies().size())return false;
@@ -219,7 +248,10 @@ bool RadioPanel::select(F id,const std::string& selection) {
     control.selected=selection;
     if(id==F::legacy_frequency_group)list();
     else if(id==F::legacy_shift_oscillator&&selection!="custom")edit(selection);
-    else {station_=nullptr;field(F::legacy_frequencies).selected.clear();}
+    else {
+        station_=nullptr;field(F::legacy_frequencies).selected.clear();
+        field(F::legacy_time_preset).selected="auto";
+    }
     return true;
 }
 std::string RadioPanel::frequency(double carrier) const {

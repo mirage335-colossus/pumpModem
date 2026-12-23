@@ -30,8 +30,32 @@ separate. The history ends when the application closes.
 
 ## Review a radio time correction
 
-Choose a [time reference](legacy-frequencies.md#time-signals) and tune
-the physical receiver. A complete calendar appears above the map as a
+Use **Time signal** above the map or select the same [time reference](legacy-frequencies.md#time-signals)
+on **Frequencies**. With **IC-7100 USB**, Data Pump requests that dial
+and mode and listens on the radio's USB audio input. With **Manual**,
+tune the external receiver yourself. **Current dial** keeps the dial,
+clears the service selection and returns to general audio monitoring.
+Retuning starts a fresh acquisition. The map's location filters do not
+control time reception.
+
+For **WWVB / MSF / JJY 60 kHz**, the USB dial is **59,000 Hz**. The
+receiver should hear a tone near **1,000 Hz**. Allow two complete clear
+minutes after finding the frame boundary, often about three minutes from
+an arbitrary start. Watch the elapsed audio time, beat and pulse progress.
+
+* **Waiting for audio** calls for checking the input device, radio control
+  and any other process using the radio. A timer that repeatedly starts
+  over can indicate capture interruptions.
+* **No steady LF beat** calls for checking the dial, antenna and interference.
+  Shortwave, VHF and UHF antennas can be very inefficient at 60 kHz.
+* **No pulse contrast** with a steady beat can mean a continuous carrier,
+  rapid gain changes or interference. Check slow AGC, open squelch and filter
+  settings. The WWVB phase receiver can still acquire a coherent signal.
+* A pulse count alone does not establish a calendar. **1/2 frames** means
+  the amplitude decoder needs a corroborating minute. Tick services and
+  unverified calendar candidates remain observations only.
+
+A validated calendar appears as a received UTC date and time and a
 signed correction. A positive value advances the computer clock. The
 preview uses elapsed time since the received sample, including while
 you review a held observation. Check the source and listen for evidence

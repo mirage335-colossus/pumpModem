@@ -1,6 +1,7 @@
 #include "datapump/legacy/clock.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -10,6 +11,18 @@ namespace {
 // 9999-12-31T23:59:59.999Z. A finite calendar range prevents arithmetic or
 // platform conversion overflow without restricting the size of a correction.
 constexpr std::int64_t last_utc_ms=253402300799999LL;
+std::string received_utc(std::int64_t utc_ms) {
+    using namespace std::chrono;
+    const sys_seconds time{seconds{utc_ms/1000}};
+    const auto day=floor<days>(time);
+    const year_month_day date{day};
+    const hh_mm_ss tod{time-day};
+    char text[32];
+    std::snprintf(text,sizeof text,"%04d-%02u-%02u %02u:%02u:%02u UTC",int(date.year()),
+        unsigned(date.month()),unsigned(date.day()),unsigned(tod.hours().count()),
+        unsigned(tod.minutes().count()),unsigned(tod.seconds().count()));
+    return text;
+}
 long double milliseconds(ClockReview::Clock::time_point value) {
     return std::chrono::duration<long double,std::milli>(value.time_since_epoch()).count();
 }
@@ -156,7 +169,7 @@ std::string ClockReview::preview(std::string_view activity) const {
         const auto age_text="Age "+std::to_string(age)+" s"+(fix->live?" | paced input":" | historical input");
         const auto uncertainty=fix->uncertainty_ms<0?std::string("UNCALIBRATED receive path"):
             "Stated uncertainty +/-"+std::to_string(static_cast<std::uint64_t>(std::ceil(fix->uncertainty_ms)))+" ms";
-        if(lines.size()<3) {lines.push_back(age_text);lines.push_back(uncertainty);}
+        if(lines.size()<3) {lines.push_back(age_text+" | RX "+received_utc(fix->utc_ms));lines.push_back(uncertainty);}
         else lines.push_back(age_text+" | "+uncertainty);
         std::string text;
         for(const auto& line:lines) {if(!text.empty())text+='\n';text+=shorten(line,68);}

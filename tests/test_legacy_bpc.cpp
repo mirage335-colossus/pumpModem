@@ -100,6 +100,14 @@ int main() {
                     "BPC frame-edge timestamp differs");
             }
         }
+        // Search around the configured beat rather than losing the
+        // coherent-bin gain when the receiver is tuned a little off.
+        for(double actual:{954.,1046.}) {
+            const auto events=decode(waveform(frames,actual,1743,true),1000.);
+            check(events.size()==3,"BPC off-tune beat failed acquisition");
+            check(events.back().utc==duration_cast<milliseconds>((start+seconds{60}-hours{8}).time_since_epoch()).count(),
+                "BPC off-tune calendar differs");
+        }
         auto bad=frames;
         for(auto& f:bad)f[9]^=1;
         check(decode(waveform(bad,1000,0,false)).empty(),"BPC accepted bad parity");

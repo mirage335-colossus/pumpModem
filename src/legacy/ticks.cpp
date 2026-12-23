@@ -1,6 +1,7 @@
 #include "datapump/legacy/ticks.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -31,6 +32,20 @@ int marker_ms(Shape s) {
     default:return 0;
     }
 }
+// RWM's 1 Hz mode doubles selected 100 ms pulses at +200 ms. The
+// marked seconds must form a consecutive run starting at the beginning
+// of one of the two sign groups. Missing pulses are not zero bits.
+int signed_run(std::uint64_t bits,unsigned positive,unsigned negative,unsigned width) {
+    const auto mask=(std::uint64_t{1}<<width)-1;
+    const auto pos=(bits>>positive)&mask,neg=(bits>>negative)&mask;
+    if((pos&&neg)||(pos&(pos+1))||(neg&(neg+1)))return 100;
+    return int(std::popcount(pos))-int(std::popcount(neg));
+}
+std::string hundredths(int n) {
+    const auto magnitude=std::abs(n);
+    return std::string(n<0?"-":"+")+std::to_string(magnitude/100)+"."+
+        char('0'+magnitude/10%10)+char('0'+magnitude%10);
+}
 }
 
 struct TickDecoder::Impl {
@@ -47,6 +62,23 @@ struct TickDecoder::Impl {
         unsigned run=0;
         bool marker=false;
     } tenths;
+    struct Fortieths {
+        std::uint64_t previous=0,last_report=0;
+        unsigned run=0;
+    } fortieths;
+    struct RwmMinute {
+        bool active=false,invalid=false;
+        std::uint64_t start=0,base=0,doubled=0;
+    } rwm;
+    struct ShortCode {
+        bool active=false,invalid=false;
+        std::uint64_t start=0,base=0,doubled=0;
+    } hla;
+    struct LengthCode {
+        bool active=false;
+        unsigned run=0;
+        std::uint64_t start=0,previous=0,seen=0,marked=0;
+    } lol;
     std::function<void(double,std::string_view)> announce;
     std::array<float,window> history{};
     std::array<std::array<double,window>,tones.size()> cosine{},sine{};
@@ -92,12 +124,141 @@ struct TickDecoder::Impl {
             s.last_report=start;
         }
     }
+    void forty_tick(std::uint64_t start,std::uint64_t length) {
+        auto& s=fortieths;
+        // A1N acquisition bursts at RAB/RJH use 12.5 ms pulses on
+        // a 25 ms grid. The short analysis window trims their edges.
+        if(length<8||length>16) {s={};return;}
+        const auto gap=start-s.previous;
+        if(!s.run||gap<23||gap>27) {s.run=1;s.last_report=0;}
+        else if(s.run<100)++s.run;
+        s.previous=start;
+        if(s.run>=40&&(!s.last_report||start-s.last_report>=30000)) {
+            if(announce)announce(1000.,"40 Hz 12.5 ms pulses (RAB/RJH-like)");
+            s.last_report=start;
+        }
+    }
+    void rwm_tick(std::uint64_t start,std::uint64_t length) {
+        if(shape(length)==Shape::marker500) {
+            if(rwm.active&&start>rwm.start&&
+               start-rwm.start>=59980&&start-rwm.start<=60020&&
+               !rwm.invalid) {
+                // Require every base pulse. In particular a missing signal
+                // during a sign group must never be interpreted as a zero.
+                constexpr auto required=(std::uint64_t{1}<<60)-2;
+                const int dut=signed_run(rwm.doubled,1,9,8);
+                const int fine=signed_run(rwm.doubled,21,31,4);
+                constexpr auto groups=(((std::uint64_t{1}<<16)-1)<<1)|
+                    (std::uint64_t{15}<<21)|(std::uint64_t{15}<<31);
+                if((rwm.base&required)==required&&!(rwm.doubled&~groups)&&
+                   dut!=100&&fine!=100&&announce) {
+                    const int total=dut*10+fine*2;
+                    const auto label="RWM-like 1 Hz DUT1 "+hundredths(dut*10)+
+                        " s, dUT1 "+hundredths(fine*2)+" s, UT1-UTC "+
+                        hundredths(total)+" s";
+                    announce(1000.,label);
+                }
+            }
+            rwm={true,false,start,0,0};
+            return;
+        }
+        if(!rwm.active||start<=rwm.start)return;
+        const auto elapsed=start-rwm.start;
+        if(elapsed>=60000) {rwm={};return;}
+        // A minute marker and subsequent 100 ms pulses share the same
+        // measurement-window delay. Allow a small amount of timing jitter.
+        if(length<85||length>110) {rwm.invalid=true;return;}
+        const auto second=(elapsed+10)/1000;
+        const auto remainder=std::int64_t(elapsed)-std::int64_t(second*1000);
+        if(second<1||second>59) {rwm.invalid=true;return;}
+        const auto bit=std::uint64_t{1}<<second;
+        if(std::abs(remainder)<=15) {
+            if(rwm.base&bit)rwm.invalid=true;
+            rwm.base|=bit;
+        } else if(std::abs(remainder-200)<=15) {
+            if(rwm.doubled&bit)rwm.invalid=true;
+            rwm.doubled|=bit;
+        } else rwm.invalid=true;
+    }
+    void hla_tick(std::uint64_t start,std::uint64_t length) {
+        if(shape(length)==Shape::marker800) {
+            if(hla.active&&start>hla.start&&start-hla.start>=59980&&
+               start-hla.start<=60020&&!hla.invalid&&announce) {
+                constexpr auto required=(std::uint64_t{1}<<17)-2;
+                const int dut=signed_run(hla.doubled,1,9,8);
+                if((hla.base&required)==required&&dut!=100) {
+                    const auto label="HLA-like doubled ticks DUT1 "+hundredths(dut*10)+" s";
+                    announce(1800.,label);
+                }
+            }
+            hla={true,false,start,0,0};
+            return;
+        }
+        if(!hla.active||start<=hla.start)return;
+        const auto elapsed=start-hla.start;
+        // Only the first sixteen seconds carry this code. Retain the
+        // candidate until the next minute marker confirms the frame.
+        if(elapsed>=17000)return;
+        if(length<2||length>18) {hla.invalid=true;return;}
+        const auto second=(elapsed+10)/1000;
+        if(second<1||second>16) {hla.invalid=true;return;}
+        const auto remainder=std::int64_t(elapsed)-std::int64_t(second*1000);
+        const auto bit=std::uint64_t{1}<<second;
+        if(std::abs(remainder)<=15) {
+            if(hla.base&bit)hla.invalid=true;
+            hla.base|=bit;
+        } else if(std::abs(remainder-100)<=15) {
+            if(hla.doubled&bit)hla.invalid=true;
+            hla.doubled|=bit;
+        } else hla.invalid=true;
+    }
+    void lol_tick(std::uint64_t start,std::uint64_t length) {
+        auto& s=lol;
+        const bool normal=length>=2&&length<=18;
+        // LOL uses lengthened 45 ms ticks for the ITU DUT1 code.
+        const bool marked=length>=32&&length<=55;
+        if(!normal&&!marked) {s={};return;}
+        const auto gap=start-s.previous;
+        if(s.run>=5&&gap>=1950&&gap<=2050) {
+            if(s.active&&start>s.start&&start-s.start>=59980&&start-s.start<=60020&&
+               announce) {
+                constexpr auto required=(std::uint64_t{1}<<59)-2;
+                const int dut=signed_run(s.marked,1,9,8);
+                constexpr auto code_bits=(std::uint64_t{1}<<17)-2;
+                if((s.seen&required)==required&&!(s.marked&~code_bits)&&dut!=100) {
+                    const auto label="LOL-like lengthened ticks DUT1 "+hundredths(dut*10)+" s";
+                    announce(1000.,label);
+                }
+            }
+            // A missing 59th tick identifies the next minute boundary.
+            s.active=true;s.start=start;s.seen=s.marked=0;s.run=1;
+        } else if(s.run&&gap>=950&&gap<=1050) {
+            if(s.run<100)++s.run;
+            if(s.active) {
+                const auto elapsed=start-s.start;
+                const auto second=(elapsed+10)/1000;
+                if(second>=1&&second<=58&&
+                   std::abs(std::int64_t(elapsed)-std::int64_t(second*1000))<=20) {
+                    const auto bit=std::uint64_t{1}<<second;
+                    s.seen|=bit;
+                    if(marked)s.marked|=bit;
+                } else s.active=false;
+            }
+        } else {s={};s.run=1;}
+        s.previous=start;
+    }
     void finished(std::size_t t,Track& s) {
         s.active=false;
         const auto length=s.last-s.first+1;
         const auto type=shape(length);
         const auto start=s.first;
-        if(tones[t]==1000.)fast_tick(start,length);
+        if(tones[t]==1000.) {
+            fast_tick(start,length);
+            forty_tick(start,length);
+            rwm_tick(start,length);
+            lol_tick(start,length);
+        }
+        if(tones[t]==1800.)hla_tick(start,length);
         if(tones[t]==hour_hz) {
             // The hour mark changes tone. Couple it only to a recent
             // short-tick train, then wait for that original tone to resume.

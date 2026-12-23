@@ -108,7 +108,7 @@ enum class Slot {
     legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia,
     legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
-    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_hold_time, legacy_sync_clock,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_hold_time, legacy_sync_clock,
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_keyer, legacy_practice_reverse, legacy_practice_guide,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
@@ -912,9 +912,13 @@ private:
         out[Slot::legacy_key_duration]={margin+346,height-80,legacy_width-346,action_height};
         // Keep the world projection at its natural 2:1 aspect. The reports
         // and selected report share the remaining space below the map.
-        legacy_row(112,{{Slot::legacy_map_ft,140},{Slot::legacy_map_psk,112},
-            {Slot::legacy_map_olivia,118},{Slot::legacy_map_contestia,130},
-            {Slot::legacy_map_morse,120},{Slot::legacy_map_clear,120}});
+        const int time_picker_width=std::min(300,std::max(220,legacy_width/4));
+        const int source_width=legacy_width-time_picker_width-6*legacy_gap;
+        const auto source=[&](int nominal){return nominal*source_width/740;};
+        legacy_row(112,{{Slot::legacy_map_ft,source(140)},{Slot::legacy_map_psk,source(112)},
+            {Slot::legacy_map_olivia,source(118)},{Slot::legacy_map_contestia,source(130)},
+            {Slot::legacy_map_morse,source(120)},{Slot::legacy_map_clear,source(120)},
+            {Slot::legacy_time_preset,time_picker_width}});
         out[Slot::legacy_map_clear].h=action_height;
         out[Slot::legacy_time_review]={margin,163,legacy_width-200,82};
         out[Slot::legacy_hold_time]={width-margin-183,164,183,action_height};

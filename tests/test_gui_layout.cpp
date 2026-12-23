@@ -211,7 +211,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
-                             Slot::legacy_time_review,Slot::legacy_hold_time,Slot::legacy_sync_clock,
+                             Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
                              Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
@@ -333,6 +333,10 @@ void legacy_compact_geometry() {
         check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
               "Legacy map source controls overlap");
+        const auto time_picker=layout[Slot::legacy_time_preset];
+        check(time_picker.x>=clear.x+clear.w&&time_picker.x+time_picker.w<=size.w-margin&&
+              time_picker.w>=220&&time_picker.y==clear.y&&time_picker.y+time_picker.h<review.label_above().y,
+              "Legacy time picker must fit beside the map controls");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
             ft_slot=layout[Slot::legacy_ft_slot],send=layout[Slot::legacy_send_key];
         check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&

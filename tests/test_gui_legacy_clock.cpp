@@ -1,15 +1,21 @@
 #include "legacy/clock_job.hpp"
 #include "legacy/controller.hpp"
+#include "datapump/legacy/frequencies.hpp"
 #include "legacy_pcsk_fixture.hpp"
+#include <algorithm>
+#include <array>
 #include <thread>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <iostream>
+#include <numbers>
+#include <cmath>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace datapump;
 using namespace std::chrono;
@@ -164,6 +170,98 @@ void monitor_to_clock_controls() {
             "Ended input left a stale reading actionable after Release");
     controller.close();wait([&]{controller.poll();return controller.ready_to_close();});
 }
+// NIST WWVB amplitude code, independently encoded from the published field
+// positions. The 1003.7 Hz beat represents a small tuning error on USB.
+std::vector<float> wwvb_audio() {
+    using Frame=std::array<int,60>;
+    const sys_time<milliseconds> first=sys_days{year{2026}/December/18}+hours{23}+minutes{56};
+    std::vector<float> pcm;
+    pcm.reserve(182*8000);
+    double phase=.371;
+    constexpr double step=2*std::numbers::pi*1003.7/8000;
+    for(int minute=0;minute<4;++minute) {
+        const auto date_time=first+minutes{minute};
+        const auto day=floor<days>(date_time);
+        const year_month_day date{day};
+        const hh_mm_ss tod{date_time-day};
+        const int doy=static_cast<int>((day-sys_days{date.year()/January/1}).count()+1);
+        const int y=int(date.year())%100;
+        const int h=static_cast<int>(tod.hours().count());
+        const int m=static_cast<int>(tod.minutes().count());
+        Frame frame{};
+        for(int i:{0,9,19,29,39,49,59})frame[i]=2;
+        const auto msb=[&](int pos,int count,int value) {
+            for(int i=0;i<count;++i)frame[pos+i]=(value>>(count-i-1))&1;
+        };
+        msb(1,3,m/10);msb(5,4,m%10);
+        msb(12,2,h/10);msb(15,4,h%10);
+        msb(22,2,doy/100);msb(25,4,(doy/10)%10);msb(30,4,doy%10);
+        msb(45,4,y/10);msb(50,4,y%10);
+        frame[36]=frame[38]=1;frame[55]=date.year().is_leap();
+        for(int sec=0;sec<60&&pcm.size()<182*8000;++sec) {
+            const double width=frame[sec]==2?.8:frame[sec]==1?.5:.2;
+            for(int i=0;i<8000;++i) {
+                const double amp=i<width*8000?.14:1.;
+                // WWVB's phase code begins 100 ms after the amplitude edge.
+                const auto symbol=(pcm.size()+7200)/8000;
+                const double flip=(symbol*7+symbol/3)%5<2?-1.:1.;
+                pcm.push_back(static_cast<float>(.5*amp*flip*std::cos(phase)));
+                phase+=step;
+                if(phase>2*std::numbers::pi)phase-=2*std::numbers::pi;
+            }
+        }
+    }
+    return pcm;
+}
+void world_map_time_preset() {
+    using F=gui::ui::Field;
+    using C=gui::ui::Command;
+    std::atomic<int> writes=0;
+    gui::legacy_ui::Controller controller([]{return false;},[&](auto,auto,std::stop_token) {++writes;});
+    controller.selected(true);
+    controller.radio_page(false);
+    controller.console_page(false);
+    const auto& frequencies=legacy::frequencies();
+    const auto entry=std::find_if(frequencies.begin(),frequencies.end(),[](const auto& f) {
+        return f.group=="Time"&&f.label.find("WWVB / MSF / JJY 60 kHz")!=std::string_view::npos;
+    });
+    require(entry!=frequencies.end(),"60 kHz time preset is missing");
+    const auto id=std::to_string(1+(entry-frequencies.begin()));
+    controller.select(F::legacy_time_preset,id);
+    require(controller.field(F::legacy_time_preset).selected==id,"World map did not select the 60 kHz preset");
+    require(controller.field(F::legacy_dial).text=="59000"&&controller.field(F::legacy_sideband).selected=="USB",
+            "60 kHz preset did not configure the 1 kHz USB beat");
+    const auto& preview=controller.field(F::legacy_time_review).text;
+    require(preview.find("Waiting")!=preview.npos,"World map omitted waiting state");
+    const auto capture=controller.observer();
+    const auto pcm=wwvb_audio();
+    capture({},8000);
+    bool progress=false;
+    // Feed accelerated test audio with a bounded queue. This deliberately
+    // makes the result historical, which must never authorize a clock write.
+    for(std::size_t i=0;i<pcm.size();i+=4000) {
+        capture(std::span(pcm).subspan(i,std::min<std::size_t>(4000,pcm.size()-i)),8000);
+        controller.poll();
+        if(i<100*8000&&preview.find("s audio")!=preview.npos&&
+           preview.find("LF beat")!=preview.npos)progress=true;
+        std::this_thread::sleep_for(milliseconds(35));
+    }
+    require(progress,"World map did not show LF beat and audio progress");
+    wait([&]{controller.poll();return preview.find("2026-12-18")!=preview.npos;});
+    require(preview.find("WWVB AM")!=preview.npos,"World map omitted the received UTC source");
+    require(preview.find("historical input")!=preview.npos,"Accelerated input was marked as live");
+    require(controller.enabled(C::legacy_hold_time),"Decoded historical time could not be reviewed");
+    controller.activate(C::legacy_hold_time);
+    require(!controller.enabled(C::legacy_sync_clock)&&writes==0,"Decoded audio changed the clock");
+    controller.activate(C::legacy_hold_time);
+    controller.select(F::legacy_time_preset,"auto");
+    controller.poll();
+    require(!controller.enabled(C::legacy_hold_time)&&preview.find("Waiting")!=preview.npos,
+            "Retuning retained a stale time fix");
+    capture({},0);
+    controller.close();wait([&]{controller.poll();return controller.ready_to_close();});
+    require(writes==0,"World map performed an unsolicited clock write");
+}
 void formatting_and_poll() {
     Fake f;gui::legacy_ui::ClockJob job(f.access(),f.setter());
     auto fix=f.fix();fix.source=std::string(96,'A');job.receive(fix);job.hold();
@@ -176,7 +274,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();
+        delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

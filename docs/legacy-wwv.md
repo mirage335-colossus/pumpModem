@@ -17,8 +17,15 @@ the lowest available RX high-pass setting and ensure the 100 Hz component
 reaches capture. Set **USB Audio SQL** to **OFF (OPEN)**. The
 [Icom connector instructions](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=331)
 distinguish AF output from the DRM IF output and describe the squelch gate.
-The IC-7100 hardware path has not been measured here. Ordinary SSB tuning
-can remove or translate the subcarrier, preventing this decoder from locking.
+The IC-7100 hardware path has not been measured here.
+
+If the 100 Hz component is missing, select the station's **USB** entry.
+Its dial is 1000 Hz below the carrier, so both AM sidebands lie in the
+SSB passband. The native receiver uses the carrier beat to recenter the
+900 and 1100 Hz projections and consolidates duplicate calendar reports.
+This route was exercised with synthetic beats including ±10 Hz errors.
+A weak carrier, incompatible audio filter or selective fade can prevent lock.
+The modulation follows [NIST SP 559](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication559r1.pdf#page=90).
 
 ## Timing and validation
 
@@ -85,5 +92,14 @@ A [KRISS-assigned patent](https://patents.google.com/patent/KR101465160B1/en)
 describes its AM IRIG-H service and an IRIG-B FSK alternative. Neither
 retrieved source specifies all current calendar-bit positions and the
 UTC-versus-Korean-Standard-Time conversion. Matching subcarrier frequency
-alone cannot qualify WWV's date interpretation for HLA. Its receive
-frequency can be listed, while HLA calendar decoding remains unqualified.
+alone cannot qualify WWV's date interpretation for HLA.
+
+On the HLA preset a separate parser looks for a standard IRIG-H reference
+marker pair, checks position markers and BCD, and requires consecutive
+minutes before reporting day of year, hour and minute. It uses [IRIG
+200, table 7](https://www2.nict.go.jp/sts/stmg/ivstdc/ivs/vsi/irig.pdf)
+as a candidate layout. [Historical Korean documentation](https://patents.google.com/patent/KR20140055388A/en)
+describes KST. There is no independently verified year or current
+time-scale mapping. These values stay in the acquisition display and
+observation log. HLA never borrows WWV's UTC interpretation. Synthetic
+tests include calendar rollover and a malformed position marker.

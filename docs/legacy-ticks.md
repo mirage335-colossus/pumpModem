@@ -16,8 +16,8 @@ The [BIPM 2025 survey](https://webtai.bipm.org/ftp/pub/tai/annual-reports/bipm-a
 lists HLA at 5 MHz with nine cycles of 1800 Hz per second and an
 800 ms minute marker at the same frequency. Its hour marker uses 1500 Hz.
 HLA's 100 Hz BCD subcarrier is also listed
-in the survey. The detector reports the audible ticks without identifying
-the station or decoding its BCD data.
+in the survey. The separate [IRIG-H detector](legacy-wwv.md#hla-frequency-reference)
+checks partial day and time fields on the HLA preset.
 
 WWV, WWVH and HLA can omit the second immediately before the minute.
 The detector accepts a two-second gap before an 800 ms marker in a
@@ -38,8 +38,20 @@ lists a prolonged minute pulse of 0.5 ms, shorter than a regular pulse.
 [Venghaus's 2023 RWM schedule](https://www.venghaus.eu/nautisch/Zeitzeichensender_RWM.pdf)
 instead gives 500 ms. The receiver reports a 500 ms marker only when it
 actually observes that duration between groups of tenths. RWM also sends
-additional pulses carrying UT1 corrections. The detector does not decode
-those data or infer UTC from the schedule.
+additional pulses carrying UT1 corrections. During the one-second service,
+the detector checks the full pulse pattern for positive, negative or zero
+DUT1 in 0.1 s steps and the additional dUT1 in 0.02 s steps. It reports
+their sum as a candidate UT1–UTC difference. Missing pulses cannot silently
+turn a partially heard correction into a zero correction.
+
+The [ITU station tables](https://www.itu.int/dms_pubrec/itu-r/rec/tf/R-REC-TF.768-5-200202-S%21%21PDF-E.pdf#page=6)
+describe lengthened LOL ticks. The decoder also tests for HLA-like
+doubled 1800 Hz ticks. The 100 ms double-pulse separation is a working
+assumption for HLA. Both interpretations remain provisional. For the
+scheduled RAB/RJH VLF services the receiver recognizes a 40 Hz acquisition
+burst of approximately 12.5 ms pulses. A suitable receiver or converter
+must supply that signal. These patterns provide no full calendar and
+the software does not infer one from a schedule.
 
 ## Receiver limits
 

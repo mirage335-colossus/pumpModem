@@ -15,7 +15,8 @@ leave the chat controls unchanged. The time decoders use the listed audio
 frequencies independently of the red chat marker. For USB, RF center equals dial plus audio
 frequency. For AM, the dial is the RF carrier and the listed audio frequency
 is a demodulated subcarrier or tone. The time monitor decodes WWV/WWVH
-100 Hz code, the amplitude codes of WWVB, DCF77, MSF and JJY, and the
+100 Hz code, the amplitude codes of WWVB, DCF77, MSF and JJY, the phase
+codes of WWVB and DCF77, and the
 phase or pulse codes of ALS162, BPC, RBU/RTZ and PCSK225. It also observes
 some audible and RF ticks without deriving a calendar time. A time-station
 entry does not imply a decoder for every format it transmits. All received
@@ -212,6 +213,23 @@ See the [evidence, paired uplinks and FM repeater notes](../_ref/satellite/Astra
 
 ## Time signals
 
+**World map → Time signal** and **Frequencies → Time** use the same catalog.
+An explicit selection limits calendar interpretation to the chosen service
+or, at 60 kHz, the three services sharing that preset. Select **Current dial**
+to resume general monitoring without changing the dial. Manual edits also
+clear the service selection. Use the named presets for the extra phase,
+USB sideband, BPL and HLA receivers. The ordinary text and FT receivers
+keep using the same capture. No time server or network lookup is involved.
+
+With IC-7100 USB control, time presets request receive-only AM or USB-D
+and borrow **AGC SLOW**. The radio retains its programmed time constants.
+The controller checks the settings, opens the USB audio squelch gate, takes
+demodulated AF and disables blanking, noise reduction and notches. It restores
+borrowed settings on normal release. A USB-D chat profile can keep using the
+filter settings after releasing the time receiver's AGC selection. These
+settings were tested with a simulated radio. See the [CI-V command table](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=361)
+and [AGC speed settings](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=98).
+
 The [BIPM 2025 time-signals survey](https://webtai.bipm.org/ftp/pub/tai/annual-reports/bipm-annual-report/TIMESIGNALS/timesignals_2025.pdf)
 uses information received in February and March 2026. It is a survey of
 services and schedules at that time, not a live status feed. The reference
@@ -224,44 +242,57 @@ and [NICT JJY](https://www.nict.go.jp/en/sts/jjy_signal.html) pages describe
 their respective services.
 
 * WWV and WWVH share 2.5, 5, 10 and 15 MHz. WWV also lists 20 and 25 MHz.
-  HLA shares 5 MHz. A carrier frequency alone cannot identify the station.
+  Each has AM and USB choices. Use the USB choice to move the 100 Hz
+  modulation to 900 and 1100 Hz if the radio attenuates low audio.
+  HLA shares 5 MHz. Its [IRIG-H candidate](legacy-wwv.md#hla-frequency-reference)
+  can provide a day of year and time without an unambiguous UTC calendar.
 * WWVB, MSF and JJY share 60 kHz. JJY also uses 40 kHz. DCF77 uses
   77.5 kHz. The suggested USB dial is 1000 Hz below the RF carrier to
-  produce a 1000 Hz audio beat. These decoders use the amplitude code,
-  including WWVB's legacy amplitude code, without decoding the phase code.
-  Check the radio filter and antenna.
+  produce a 1000 Hz audio beat. The [LF receivers](legacy-lf-time.md)
+  try amplitude codes and, on the relevant presets, independent WWVB and
+  DCF77 phase codes. Check the radio filter and antenna.
 * ALS162 (162 kHz) uses phase modulation for French civil time. BPC
   (68.5 kHz) uses phase and pulse widths for Chinese local time. RBU
   (200/3 kHz) and RTZ (50 kHz) use DXXXW pulses. PCSK225 (225 kHz)
   uses phase modulation and a coded frame. Their respective native
   calendar decoders use the 1000 Hz USB beat. Preserve the modulation
   sidebands, especially the 312.5 Hz sidebands for RBU/RTZ. An ordinary
-  AM envelope does not preserve carrier phase. BPL (100 kHz) uses a
-  multipulse phase code and remains a tuning reference without a decoder.
-  The [ITU-R BPL description](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-TF.2487-2021-PDF-E.pdf#page=64)
-  describes the wideband pulse timing. The narrow SSB audio path does
-  not deliver the original 100 kHz pulses.
+  AM envelope does not preserve carrier phase.
+* BPL at 100 kHz has an experimental Loran/Eurofix receiver. It looks for
+  nine-pulse groups at 60 ms intervals. The six modulated pulses convey
+  early, prompt or late positions. A 1 µs shift at 100 kHz corresponds
+  to 36° of phase, potentially observable after frequency translation.
+  The receiver checks the symbol alphabet, all 20 Reed–Solomon syndromes,
+  and CRC-14 before interpreting candidate type I date/time and type II
+  fractional time. It does no error correction. See [ITU-R TF.2487 §7.2,
+  tables 17–19](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-TF.2487-2021-PDF-E.pdf#page=66)
+  and [M.589-3 Annex 2](https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.589-3-200108-I%21%21PDF-E.pdf).
+  The subtype assignments are tentative. The deviation field follows
+  table 18's nine bits where the prose says ten. Synthetic PCM checks
+  cover both subtypes and shifted group boundaries. Real SSB filtering
+  may blur adjacent pulses, and the over-air packing and time reference
+  edge have no independent confirmation. These reports cannot set a clock.
 * BPM (2.5, 5, 10 and 15 MHz), LOL (10 and 15 MHz), RWM (4996, 9996 and
   14996 kHz) and the scheduled RAB/RJH services carry various time
   announcements or second/minute markers. The tick detector observes
   1000, 1200 and 1800 Hz audio pulses and corroborated 1500 Hz hour
-  markers. It reports repetition and
-  approximate duration without identifying a transmitter. HLA's 100 Hz
-  BCD subcarrier is not decoded. A marker alone cannot supply a UTC
-  calendar date. BPM alternates UTC and UT1 periods and must not be
+  markers. It reports repetition and approximate duration without
+  identifying a transmitter. A marker alone cannot supply a UTC calendar
+  date. BPM alternates UTC and UT1 periods and must not be
   treated as continuously transmitting UTC. RWM uses keyed RF pulses
   and DUT1 indications. The suggested USB dial places the carrier at
-  1000 Hz for observing its ticks. The scheduled RAB/RJH entries have
-  no dedicated decoder.
+  1000 Hz for observing its ticks. The [tick receiver](legacy-ticks.md)
+  checks RWM-like DUT1/dUT1 patterns, LOL and HLA correction candidates,
+  and 40 Hz RAB/RJH-like acquisition bursts. The BIPM lists RAB/RJH at
+  20.5–25.5 kHz, below the IC-7100's nominal receive range. These
+  frequencies require a suitable external receiver or frequency converter.
 * MIKES is 25 MHz (the BIPM table is in kHz). It uses DCF77-like
   amplitude coding in UTC with an additional 1 kHz modulation.
   Select **MIKES 25 MHz AM** for the keyed beeps or **MIKES 25 MHz USB**
   for a carrier beat at 1000 Hz. This choice controls calendar interpretation.
   DCF77 uses German civil time. Confusing the two can introduce a one- or
   two-hour error. Changing the dial or sideband clears the selection.
-  A manual dial within 4 kHz of 25 MHz withholds DCF-like fixes. The BIPM lists RAB/RJH at 20.5–25.5 kHz.
-  Those frequencies are below the IC-7100's nominal receive range.
-  A suitable external receiver or frequency converter is needed.
+  A manual dial within 4 kHz of 25 MHz withholds DCF-like fixes.
 * Canada's CHU formerly broadcast on 3330, 7850 and 14670 kHz.
   [NRC discontinued its shortwave time service on 22 June 2026](https://nrc.canada.ca/en/certifications-evaluations-standards/canadas-official-time/nrc-shortwave-station-broadcasts-chu).
   CHU is absent from the active list.

@@ -50,7 +50,10 @@ struct BpcDecoder::Impl {
     static constexpr unsigned history_size=2100;
     Announce announce;
     double carrier;
+    static constexpr unsigned pieces=4,frequency_trials=9;
     Complex oscillator{1.,0.},rotation,sum{};
+    std::array<Complex,pieces> partial{};
+    std::array<std::array<Complex,pieces>,frequency_trials> corrections{};
     double power=0.;
     unsigned within=0;
     std::uint64_t count=0,bins=0;
@@ -67,6 +70,13 @@ struct BpcDecoder::Impl {
         rotation(std::polar(1.,-tau*hz/rate)) {
         if(!std::isfinite(hz)||hz<100||hz>3900)
             throw std::invalid_argument("BPC audio carrier must be between 100 and 3900 Hz");
+        // A 10 ms coherent bin has a null at 100 Hz tuning error. Combine
+        // shorter pieces over a modest beat-frequency search instead.
+        for(unsigned f=0;f<frequency_trials;++f) {
+            const double offset=15.*(static_cast<int>(f)-static_cast<int>(frequency_trials/2));
+            for(unsigned p=0;p<pieces;++p)
+                corrections[f][p]=std::polar(1.,-tau*offset*p*(bin_samples/pieces)/rate);
+        }
     }
     double mean(std::uint64_t start,unsigned first,unsigned last) const {
         double value=0.;
@@ -135,15 +145,21 @@ struct BpcDecoder::Impl {
         for(float sample:pcm) {
             const double x=std::isfinite(sample)?sample:0.;
             sum+=x*oscillator;power+=x*x;
+            partial[within/(bin_samples/pieces)]+=x*oscillator;
             oscillator*=rotation;
             ++count;
             if(count%rate==0)oscillator/=std::abs(oscillator);
             if(++within<bin_samples)continue;
-            const double coherent=std::norm(sum);
+            double coherent=std::norm(sum);
+            for(const auto& correction:corrections) {
+                Complex value{};
+                for(unsigned p=0;p<pieces;++p)value+=partial[p]*correction[p];
+                coherent=std::max(coherent,std::norm(value));
+            }
             const double quality=power>1e-20?std::min(1.,2.*coherent/(bin_samples*power)):0.;
             const double amp=2.*std::sqrt(coherent)/bin_samples;
             envelope[bins%history_size]=quality>=.35?amp:0.;
-            ++bins;within=0;sum={};power=0.;
+            ++bins;within=0;sum={};partial={};power=0.;
             analyse();
         }
     }

@@ -42,6 +42,62 @@ std::vector<float> tenths() {
     }
     return audio;
 }
+std::vector<float> rwm_minute(int dut,int fine,bool damage=false) {
+    std::vector<float> audio(61*8000);
+    auto pulse=[&](int ms,int length) {
+        const auto start=std::size_t(ms)*8+135;
+        for(int j=0;j<length*8&&start+std::size_t(j)<audio.size();++j)
+            audio[start+j]+=.2f*std::sin(2*std::numbers::pi*1000*j/8000.);
+    };
+    for(int second=0;second<=60;++second) {
+        if(damage&&second==12)continue;
+        pulse(second*1000,second%60==0?500:100);
+        const bool marked=(dut>0&&second>=1&&second<=dut)||
+            (dut<0&&second>=9&&second<9-dut)||
+            (fine>0&&second>=21&&second<21+fine)||
+            (fine<0&&second>=31&&second<31-fine);
+        if(marked)pulse(second*1000+200,100);
+    }
+    return audio;
+}
+std::vector<float> fortieths(bool broken=false) {
+    std::vector<float> audio(3*8000);
+    for(int pulse=0;pulse<100;++pulse) {
+        if(broken&&pulse%20==0)continue;
+        const auto start=std::size_t(pulse*200+135);
+        for(int i=0;i<100;++i)
+            audio[start+i]+=.2f*std::sin(2*std::numbers::pi*1000*i/8000.);
+    }
+    return audio;
+}
+void add_tone(std::vector<float>& audio,int ms,int duration,double hz) {
+    const auto start=std::size_t(ms)*8+135;
+    for(int i=0;i<duration*8&&start+std::size_t(i)<audio.size();++i)
+        audio[start+i]+=.2f*std::sin(2*std::numbers::pi*hz*i/8000.);
+}
+std::vector<float> hla_dut(int dut,bool missing=false) {
+    std::vector<float> audio(61*8000);
+    add_tone(audio,0,800,1800);
+    add_tone(audio,60000,800,1800);
+    for(int s=1;s<=58;++s) {
+        if(s==29||(missing&&s==12))continue;
+        add_tone(audio,s*1000,5,1800);
+        if((dut>0&&s<=dut)||(dut<0&&s>=9&&s<9-dut))
+            add_tone(audio,s*1000+100,5,1800);
+    }
+    return audio;
+}
+std::vector<float> lol_dut(int dut,bool missing=false) {
+    std::vector<float> audio(67*8000);
+    for(int s=0;s<5;++s)add_tone(audio,s*1000,5,1000);
+    // The absent second 59 is represented by the gap before the next 00.
+    for(int s=0;s<=60;++s) {
+        if(s==59||(missing&&s==12))continue;
+        const bool marked=(dut>0&&s>=1&&s<=dut)||(dut<0&&s>=9&&s<9-dut);
+        add_tone(audio,6000+s*1000,marked?45:5,1000);
+    }
+    return audio;
+}
 using Reports=std::vector<std::pair<double,std::string>>;
 Reports decode(const std::vector<float>& audio) {
     Reports out;
@@ -70,6 +126,41 @@ void positives() {
     check(fast.size()==2&&fast[0].second.find("10 Hz ticks")!=std::string::npos&&
           fast[1].second.find("500 ms marker")!=std::string::npos,"RWM tenths or minute missed");
     check(!decode(waveform(1000,20,0,100.)).empty(),"20 ms ticks missed");
+    for(const auto& [dut,fine,expected]:std::vector<std::tuple<int,int,std::string>>{
+        {5,-3,"UT1-UTC +0.44 s"},{-8,4,"UT1-UTC -0.72 s"},
+        {0,2,"UT1-UTC +0.04 s"},{0,0,"UT1-UTC +0.00 s"}}) {
+        const auto r=decode(rwm_minute(dut,fine));
+        check(std::any_of(r.begin(),r.end(),[&](const auto& v) {
+            return v.second.find("RWM-like")!=std::string::npos&&
+                   v.second.find(expected)!=std::string::npos;
+        }),"RWM DUT1/dUT1 missed");
+    }
+    const auto damaged=decode(rwm_minute(5,-3,true));
+    check(std::none_of(damaged.begin(),damaged.end(),[](const auto& v) {
+        return v.second.find("RWM-like")!=std::string::npos;
+    }),"incomplete RWM minute accepted");
+    auto rab=decode(fortieths());
+    check(std::any_of(rab.begin(),rab.end(),[](const auto& r) {
+        return r.second.find("RAB/RJH-like")!=std::string::npos;
+    }),"RAB/RJH acquisition burst missed");
+    rab=decode(fortieths(true));
+    check(std::none_of(rab.begin(),rab.end(),[](const auto& r) {
+        return r.second.find("RAB/RJH-like")!=std::string::npos;
+    }),"broken RAB/RJH burst accepted");
+    for(int dut:{5,-2,0}) {
+        const auto hla=decode(hla_dut(dut));
+        const auto lol=decode(lol_dut(dut));
+        auto suffix=dut>0?"+0.50 s":dut<0?"-0.20 s":"+0.00 s";
+        check(std::any_of(hla.begin(),hla.end(),[&](const auto& r) {
+            return r.second.find("HLA-like")!=std::string::npos&&r.second.find(suffix)!=std::string::npos;
+        }),"HLA doubled DUT1 missed");
+        check(std::any_of(lol.begin(),lol.end(),[&](const auto& r) {
+            return r.second.find("LOL-like")!=std::string::npos&&r.second.find(suffix)!=std::string::npos;
+        }),"LOL lengthened DUT1 missed");
+    }
+    const auto bad_hla=decode(hla_dut(-2,true)),bad_lol=decode(lol_dut(-2,true));
+    for(const auto& r:bad_hla)check(r.second.find("HLA-like")==std::string::npos,"incomplete HLA accepted");
+    for(const auto& r:bad_lol)check(r.second.find("LOL-like")==std::string::npos,"incomplete LOL accepted");
     for(const auto& [hz,width,marker]:std::vector<std::tuple<double,int,int>>{
         {1000,5,800},{1200,5,800},{1800,5,800},{1000,10,300},{1000,100,300},{1000,100,500}}) {
         const auto r=decode(waveform(hz,width,marker,1000.,.0003));

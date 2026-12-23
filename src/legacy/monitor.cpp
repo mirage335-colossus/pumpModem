@@ -6,6 +6,9 @@
 #include "datapump/legacy/ticks.hpp"
 #include "datapump/legacy/wwv.hpp"
 #include "datapump/legacy/lf_time.hpp"
+#include "datapump/legacy/wwvb_phase.hpp"
+#include "datapump/legacy/dcf_phase.hpp"
+#include "datapump/legacy/bpl.hpp"
 #include "datapump/legacy/bpc.hpp"
 #include "datapump/legacy/als.hpp"
 #include "datapump/legacy/rbu.hpp"
@@ -72,6 +75,9 @@ struct RadioSignals {
     bool live=true;
     TimePreset preset;
     double last_hla_tick=-1000;
+    double next_status=0,activity_until=0,last_audio=-1000;
+    unsigned activity_priority=0;
+    std::string activity;
     ToneDecoder tones;
     LowferDecoder lowfer;
     TickDecoder ticks;
@@ -81,6 +87,29 @@ struct RadioSignals {
     AlsDecoder als;
     RbuDecoder rbu;
     PcskDecoder pcsk;
+    std::optional<WwvbPhaseDecoder> wwvb_phase;
+    std::optional<DcfPhaseDecoder> dcf_phase;
+    std::optional<BplDecoder> bpl;
+    bool discover() const {
+        return preset==TimePreset::automatic||preset==TimePreset::ambiguous_dcf;
+    }
+    static LfTimeDecoder::Channel channel(TimePreset selection) {
+        using C=LfTimeDecoder::Channel;
+        switch(selection) {
+        case TimePreset::lf60:return C::shared60;
+        case TimePreset::jjy:return C::jjy40;
+        case TimePreset::dcf:return C::dcf77;
+        case TimePreset::mikes:return C::mikes;
+        default:return C::discover;
+        }
+    }
+    bool envelope() const {return channel(preset)!=LfTimeDecoder::Channel::discover;}
+    void evidence(std::string_view label,double duration=35.,unsigned priority=0) {
+        if(elapsed<activity_until&&priority<activity_priority)return;
+        activity=label;
+        activity_until=elapsed+duration;
+        activity_priority=priority;
+    }
     auto observation() {
         return [this](double hz,std::string_view label){report(hz,label,{});};
     }
@@ -108,9 +137,35 @@ struct RadioSignals {
         :report(std::move(send)),preset(selection),tones(observation()),lowfer(observation()),
          ticks([this](double hz,std::string_view label) {
              if(hz==1800.)last_hla_tick=elapsed;
+             if((preset==TimePreset::hla&&hz==1800.)||
+                ((preset==TimePreset::lol||preset==TimePreset::bpm||
+                  preset==TimePreset::rwm||preset==TimePreset::vlf)&&hz==1000.)) {
+                 const bool correction=label.find("DUT1")!=label.npos;
+                 evidence(label,correction?65.:35.,correction?2:0);
+             }
              report(hz,label,{});
          }),
-         wwv(reference()),lf(reference(),1000.,selection==TimePreset::mikes),bpc(reference()),als(reference()),rbu(reference()),pcsk(reference()) {}
+         wwv(reference(),[this](double hz,std::uint64_t) {
+             evidence(std::to_string(int(hz))+" Hz code markers · calendar unconfirmed",15.,1);
+         },selection==TimePreset::wwv_usb,selection==TimePreset::hla?
+             WwvDecoder::HlaTime{[this](double hz,unsigned day,unsigned hour,unsigned minute,std::uint64_t) {
+                 char label[64];
+                 std::snprintf(label,sizeof label,"IRIG-H candidate · day %03u %02u:%02u · year unknown",day,hour,minute);
+                 evidence(label,65.,3);report(hz,label,{});
+             }}:WwvDecoder::HlaTime{}),
+         lf(reference(),1000.,channel(selection)),bpc(reference()),als(reference()),rbu(reference()),pcsk(reference()) {
+        if(preset==TimePreset::lf60)wwvb_phase.emplace(reference(),1000.,[this](double hz,std::string_view label) {
+            evidence(label,60.);report(hz,label,{});
+        });
+        if(preset==TimePreset::dcf)dcf_phase.emplace(reference());
+        if(preset==TimePreset::bpl)bpl.emplace([this](double hz,std::string_view label) {
+            // Keep the compact time field visible over periodic group
+            // detections. The complete, unverified record stays in the log.
+            if(label.starts_with("BPL type"))evidence(label.substr(0,label.find(" status")),35.,1);
+            else evidence("60 ms pulse groups · station unverified");
+            report(hz,label,{});
+        });
+    }
     void capture(const Input& block) {
         using namespace std::chrono;
         end=block.captured;
@@ -123,7 +178,27 @@ struct RadioSignals {
     }
     void push(std::span<const float> pcm) {
         tones.push(pcm);ticks.push(pcm);lowfer.push(pcm);
-        wwv.push(pcm);lf.push(pcm);bpc.push(pcm);als.push(pcm);rbu.push(pcm);pcsk.push(pcm);
+        const bool all=discover();
+        if(all||preset==TimePreset::wwv||preset==TimePreset::wwv_usb||preset==TimePreset::hla)wwv.push(pcm);
+        if(all||envelope())lf.push(pcm);
+        if(all||preset==TimePreset::bpc)bpc.push(pcm);
+        if(all||preset==TimePreset::als)als.push(pcm);
+        if(all||preset==TimePreset::rbu)rbu.push(pcm);
+        if(all||preset==TimePreset::pcsk)pcsk.push(pcm);
+        if(wwvb_phase)wwvb_phase->push(pcm);
+        if(dcf_phase)dcf_phase->push(pcm);
+        if(bpl)bpl->push(pcm);
+        if(!all&&std::any_of(pcm.begin(),pcm.end(),[](float x){return std::abs(x)>1e-6f;}))last_audio=elapsed;
+    }
+    std::string progress() {
+        if(discover()||elapsed<next_status)return {};
+        next_status=elapsed+.5;
+        auto text=std::to_string(std::uint64_t(elapsed))+" s audio · ";
+        if(elapsed-last_audio>1.)return text+"silent input · check source and squelch";
+        if(elapsed<activity_until)return text+activity;
+        if(wwvb_phase&&wwvb_phase->awaiting_confirmation())return text+"WWVB PM · 1/2 frames";
+        if(envelope())return text+lf.status();
+        return text+"searching for code or markers";
     }
 };
 struct Delivery {
@@ -187,7 +262,7 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
-        output.ft_status.clear();
+        output.ft_status.clear();output.time_status.clear();
         output.recent_samples.clear();output.sample_end=0;output.sample_origin.reset();++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
@@ -282,11 +357,12 @@ struct State {
         sync_output(epoch);
         output.sample_origin=start;
     }
-    void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded) {
+    void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded,std::string progress) {
         if(!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!valid(epoch))return;
         sync_output(epoch);output.active=true;output.sample_end+=pcm.size();
+        if(!progress.empty())output.time_status=std::move(progress);
         output.status=overloaded?"Legacy monitor listening; signal search capacity reached":"Legacy monitor listening";
         if(pcm.size()>=display_limit)output.recent_samples.assign(pcm.end()-display_limit,pcm.end());
         else {
@@ -732,7 +808,8 @@ struct Monitor::Impl {
                                     radio->push(part);
                                 }
                                 sos->push(part,next.sos_clear);
-                                s->audio(local_segment,part,browser&&browser->overloaded());pcm=pcm.subspan(part.size());
+                                s->audio(local_segment,part,browser&&browser->overloaded(),radio?radio->progress():std::string{});
+                                pcm=pcm.subspan(part.size());
                             }
                         };
                         auto feed=[&](std::span<const float> pcm) {
@@ -868,6 +945,7 @@ MonitorSnapshot Monitor::poll() {
             result.status="Legacy monitor received before input changed";
         }else {
             result.ft_status=s.output.ft_status;
+            result.time_status=s.output.time_status;
             result.detections=std::move(s.output.detections);s.output.detections.clear();
         }
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();

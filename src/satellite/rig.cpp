@@ -546,8 +546,9 @@ struct Rig::Impl {
         // distinct modulation inputs. Preserve the calibrated USB drive.
         const auto requested = plan.profile;
         const bool data = requested == RigProfile::data || console_data(requested);
+        const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
-        const bool ssb = data || requested == RigProfile::ssb_voice;
+        const bool ssb = data || requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
         if (requested != RigProfile::quiet) next.insert(next.end(), {
@@ -556,7 +557,7 @@ struct Rig::Impl {
             {{0x1a,0x05,0,0x85}, {}, {}},          // ACC/USB AF output level
             {{0x21,0x01}, {}, {0}},                // disable RIT, preserve its stored offset
         });
-        if (data) next.insert(next.end(), {
+        if (data || time) next.insert(next.end(), {
             // USB-D can inherit speech processing. Prevent suppression
             // of narrow or intermittent signals before USB capture.
             {{0x16,0x22}, {}, {0}},                // noise blanker
@@ -564,6 +565,9 @@ struct Rig::Impl {
             {{0x16,0x41}, {}, {0}},                // automatic notch
             {{0x16,0x48}, {}, {0}}                 // manual notch
         });
+        // A slow AGC preserves the modulation envelope of time codes.
+        // Borrow the speed selection only, leaving its time constants intact.
+        if (time) next.push_back({{0x16,0x12}, {}, {3}});
         // The owner also verifies physical PTT while receiving. A live
         // VOX setting makes that check fail even on a USB-D survey, so
         // save and restore it alongside the other borrowed settings.
@@ -593,6 +597,10 @@ struct Rig::Impl {
                 // USB MOD zero is safe for RX. Preserve it. Both the arming
                 // check and the last keying check require nonzero drive.
                 setting.applied = id == 0x85 && value == Bytes{0,0} ? Bytes{1,0x28} : value;
+            } else if (id == 0x12) {
+                if (value.size()!=1 || value[0]<1 || value[0]>3) {
+                    error = "Invalid IC-7100 AGC speed"; return false;
+                }
             } else if (value.size() != 1 || value[0] > (id == 0x90 || id == 0x91 ? 3 : 1)) {
                 error = "Invalid IC-7100 USB or receive filter setting"; return false;
             }
@@ -836,9 +844,10 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
     const bool fm = quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
-    const bool am = plan.profile == RigProfile::console_am;
+    const bool am = plan.profile == RigProfile::console_am || plan.profile == RigProfile::time_am;
+    const bool rx_data = plan.profile == RigProfile::time_usb;
     const bool data = plan.profile == RigProfile::data || simplex_data;
-    if (!data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
+    if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (plan.wide_rx && plan.profile != RigProfile::data) return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
         (simplex_data ? plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
@@ -907,7 +916,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
     const std::uint8_t split = plan.receive_only || console ? 0 : 1;
     const Bytes rx_mode{std::uint8_t(fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
-                        std::uint8_t(data), 1};
+                        std::uint8_t(data || rx_data), 1};
     const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data), 1};
     // A change of power group can recall a different radio mode.
     // Reassert and verify the mode on that transition. Doppler crossing

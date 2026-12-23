@@ -8,7 +8,9 @@ sensitivity and the audio path at LF are unmeasured. The 500 Hz beat
 used by the standalone recording test is specific to that recording.
 Recreate the decoder after an audio discontinuity.
 
-The decoder measures the carrier in 10 ms bins and interprets the reduced
+The decoder combines short coherent measurements into 10 ms bins and
+searches nearby beat frequencies across ±60 Hz. Synthetic cases exercise
+46 Hz of detuning in each direction. It interprets the reduced
 amplitude at the start of each second as a 100, 200, 300 or 400 ms symbol.
 Each frame covers 20 seconds. It checks both even parities, the reserved
 symbol, date, weekday and time ranges, then requires two consecutive frames

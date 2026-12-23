@@ -56,6 +56,8 @@ struct MonitorSnapshot {
     std::optional<std::chrono::steady_clock::time_point> sample_origin={};
     // Live satellite FT search, including actual accelerator/fallback status.
     std::string ft_status;
+    // Service observations and acquisition progress, never a clock reference.
+    std::string time_status;
 };
 // Observes an existing capture owner. It never opens or controls an audio
 // device. The observer copies a bounded block and never waits for DSP work.
