@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -179,12 +180,11 @@ void settings(Application& app) {
           "Returning to terrestrial operation lost custom FHSS bounds");
 }
 constexpr unsigned width=842,height=40;
-unsigned marker(ScaleMark kind) {
-    const auto& rs=satellite::catalog().front();
-    check(rs.norad==44909,"RS-44 target changed");
+unsigned marker(ScaleMark kind,std::size_t index=0) {
+    const auto& target=satellite::catalog()[index];
     for(unsigned x=0;x<width;++x)
-        if(const auto pick=satellite_scale_pick(rs,x,width);pick&&pick->mark==kind)return x;
-    throw std::runtime_error("RS-44 tuning marker absent");
+        if(const auto pick=satellite_scale_pick(target,x,width);pick&&pick->mark==kind)return x;
+    throw std::runtime_error("Satellite tuning marker absent");
 }
 void sweep(Application& app) {
     app.select(F::fast_mode,"satellite");
@@ -323,13 +323,35 @@ void reservation(Application& app) {
           "Legacy tuning was not restored after ending Matrix observation");
     const auto& tuning=row(F::transceiver_tuning);
     const auto operation=app.field(F::legacy_sat_operation).selected;
-    // RS-44's FT signal center is 435.613500 MHz, 26.5 kHz below the downlink center.
-    check(app.field(F::transceiver_tuning).text=="-26500","Legacy FT marker used the uplink sign");
+    check(app.field(F::transceiver_tuning).text=="-25600"&&app.field(F::legacy_sat_offset).text.empty(),
+          "Legacy FT marker bypassed automatic placement or used the uplink sign");
     app.edit(tuning," +1777 Hz ");
     check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text=="1777"&&
           app.field(F::legacy_sat_offset).text=="28277"&&
           app.field(F::legacy_sat_operation).selected==operation&&app.field(F::transceiver_tuning).selected=="auto",
           "Legacy did not translate the downlink offset relative to the FT preset");
+    // Compare the two user gestures for every relay, including the two
+    // AO-7 passbands. A manual sweep must never survive a preset recall.
+    for(std::size_t i=0;i<satellite::catalog().size();++i) {
+        const auto& m=satellite::catalog()[i];
+        if(m.receive_only())continue;
+        app.select(F::legacy_sat_target,std::to_string(i));
+        const auto x=marker(ScaleMark::ft,i);
+        for(const auto* op:{"ft4","ft8"}) {
+            app.select(F::legacy_sat_operation,op);
+            const auto automatic=app.field(F::transceiver_tuning).text;
+            const auto downlink=satellite_scale_pick(m,x,width)->downlink_hz;
+            check(automatic==std::to_string(std::lround(downlink-m.downlink_hz))&&
+                  app.field(F::legacy_sat_offset).text.empty(),"FT operation and bar disagree on "+std::string(m.name));
+            const auto manual=m.geostationary()?"-12345":"-1234";
+            app.edit(tuning,manual);
+            check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text==manual,
+                  "Legacy manual sweep failed on "+std::string(m.name));
+            app.bitmap_pointer(bar,x,10,width,height,true,app.bitmap(bar,width,height).revision);
+            check(app.field(F::legacy_sat_operation).selected==op&&app.field(F::legacy_sat_offset).text.empty()&&
+                  app.field(F::transceiver_tuning).text==automatic,"FT recall changed search on "+std::string(m.name));
+        }
+    }
     app.select(F::fast_mode,"satellite");
     app.navigate(P::console);
     check_header(app,false);

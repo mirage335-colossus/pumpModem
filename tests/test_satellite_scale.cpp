@@ -64,16 +64,23 @@ void check_points(const satellite::Mode& m,unsigned width) {
         if(p.mark==ScaleMark::ft) {
             ft=true;
             const auto presets=legacy::frequencies();
-            const auto it=std::find_if(presets.begin(),presets.end(),[&](const auto& f) {
-                return f.satellite_norad==m.norad&&f.profile==legacy::Mode::ft4&&
-                    static_cast<double>(f.dial_hz)+f.audio_hz==p.downlink_hz;
-            });
-            check(it!=presets.end()&&it->receive_only==(hover.find("RX only")!=std::string::npos),
-                  "wrong FT dial, tone offset or receive-only status");
+            const double placement=m.norad==44909?900.:m.norad==43803?-1200.:0.;
+            for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
+                const auto it=std::find_if(presets.begin(),presets.end(),[&](const auto& f) {
+                    return f.satellite_norad==m.norad&&f.profile==profile&&f.audio_hz==1500&&
+                        static_cast<double>(f.dial_hz)+f.audio_hz+placement==p.downlink_hz;
+                });
+                check(it!=presets.end()&&it->receive_only==(hover.find("RX only")!=std::string::npos),
+                      "wrong FT dial, tone offset or receive-only status");
+            }
             if(m.norad==44909)
-                check(hover.find("DL 435.613500 MHz")!=std::string::npos&&
-                      hover.find("UL 145.991500 MHz")!=std::string::npos&&
-                      hover.find("435.612000 MHz")!=std::string::npos,"RS-44 RF and dial");
+                check(hover.find("DL 435.614400 MHz")!=std::string::npos&&
+                      hover.find("UL 145.990600 MHz")!=std::string::npos&&
+                      hover.find("435.612900 MHz")!=std::string::npos,"RS-44 RF and dial");
+            if(m.norad==43803)
+                check(hover.find("DL 145.857300 MHz")!=std::string::npos&&
+                      hover.find("UL 435.117700 MHz")!=std::string::npos&&
+                      hover.find("145.855800 MHz")!=std::string::npos,"JO-97 RF and dial");
         }
         if(p.mark==ScaleMark::matrix) {
             matrix=true;
@@ -152,8 +159,8 @@ void check_preset_snap() {
             if(!p)continue;
             if(p->mark==ScaleMark::ft) {
                 ++ft;
-                check(p->downlink_hz==435613500.&&
-                      satellite_scale_hover(rs,x,width).find("435.613500 MHz")!=std::string::npos,
+                check(p->downlink_hz==435614400.&&
+                      satellite_scale_hover(rs,x,width).find("435.614400 MHz")!=std::string::npos,
                       "FT snap and hover must agree across the entire preset");
             } else if(p->mark==ScaleMark::matrix)++matrix;
             else if(p->mark==ScaleMark::tuning)
@@ -169,12 +176,72 @@ void check_preset_snap() {
     }
     check(ft>=29,"Preset lost its wider reach on a high-resolution JO-97 strip");
 }
+
+void check_ft_window() {
+    auto rs=satellite::catalog().front();
+    rs.beacon_hz=0; // 60 kHz continuous strip at 10 Hz per pixel
+    const auto preview=render(satellite_scale(rs,0),6001,64,PixelFormat::gray8,false);
+    const auto swept=render(satellite_scale(rs,0,{435622900.}),6001,64,PixelFormat::gray8,true);
+    const auto level=[](const BitmapImage& im,int x) {return im.pixels()[6001+x];};
+    const auto background=level(preview,100),outer=level(preview,300),inner=level(preview,400);
+    check(background<outer&&outer<inner,"FT shading should distinguish USB and wider decoder coverage");
+    check(satellite_scale_hover(rs,310,6001).find("outside modeled USB")!=std::string::npos&&
+          satellite_scale_hover(rs,1350,6001,false,{435622900.}).find("FT search")!=std::string::npos,
+          "FT hover lost the preview skirt or current search window");
+    for(int x=0;x<=6000;++x) {
+        const auto expected=[&](int dial) {
+            if(x>=dial+30&&x<=dial+270)return inner;
+            if(x>=dial&&x<=dial+390)return outer;
+            return background;
+        };
+        check(level(preview,x)==expected(290)&&level(swept,x)==expected(1290),
+              "FT shading did not follow the nominal USB dial or the search limits");
+    }
+}
+
+void check_matrix_window() {
+    auto rs=satellite::catalog().front();
+    rs.beacon_hz=0;
+    // 10 Hz/px and a manually displaced center. The positive and negative
+    // tone extents of an even-sized profile differ by one tone.
+    ScaleWindows view;
+    view.matrix=MatrixScaleSearch{435625000.,300.,435623700.,435626237.5,false};
+    const auto source=satellite_scale(rs,0,view);
+    const auto im=render(source,6001,64,PixelFormat::gray8,false);
+    check(render(source,6001,64,PixelFormat::gray8,true).pixels()==im.pixels(),"tiled Matrix bounds");
+    const auto row=[&](int x){return im.pixels()[2*6001+x];};
+    check(row(1369)<row(1370)&&row(1370)==row(1469)&&row(1469)<row(1470)&&
+          row(1470)==row(1530)&&row(1531)==row(1624)&&row(1624)>row(1625),
+          "Matrix carrier search and outer tone range have wrong edges");
+    const auto hint=satellite_scale_hover(rs,1500,6001,false,view);
+    check(hint.find("Matrix ±300.00 Hz")!=hint.npos&&hint.find("435.623700")!=hint.npos&&
+          hint.find("435.626238")!=hint.npos,"Matrix search hover lacks nominal bounds");
+    view.matrix->forecast=true;
+    check(satellite_scale_hover(rs,1500,6001,true,view).find("forecast")!=std::string::npos&&
+          render(satellite_scale(rs,0,view),6001,64,PixelFormat::gray8,false).pixels()!=im.pixels(),
+          "Matrix forecast looks like an applied search");
+    // Neither search may color the protected gap or any beacon pad.
+    const auto& qo=satellite::catalog()[2];
+    const ScaleWindows clipped{10489744000.,MatrixScaleSearch{10489745000.,300.,10489743800.,10489746200.,false}};
+    const auto before=render(satellite_scale(qo,0),2000,48,PixelFormat::gray8,false);
+    const auto after=render(satellite_scale(qo,0,clipped),2000,48,PixelFormat::gray8,true);
+    bool changed=false;
+    for(unsigned x=0;x<2000;++x) {
+        if(before.pixels()[2000+x]==after.pixels()[2000+x])continue;
+        const auto p=satellite_scale_pick(qo,x,2000);
+        check(p&&p->uplink_hz>0,"search crossed a QO-100 gap or beacon");
+        changed=true;
+    }
+    check(changed,"QO-100 search disappeared instead of clipping at band edge");
+}
 }
 
 int main() try {
     check_grid();
     check_references();
     check_preset_snap();
+    check_ft_window();
+    check_matrix_window();
     for(const auto& m:satellite::catalog()) {
         check(!satellite_scale_pick(m,0,0)&&!satellite_scale_pick(m,512,512),"outside bar");
         for(const unsigned width:{257,641})check_points(m,width);

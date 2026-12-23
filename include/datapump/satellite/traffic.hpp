@@ -13,6 +13,9 @@
 
 namespace datapump::satellite {
 
+// Nominal USB filter in the satellite receiver simulation and tuning guide.
+inline constexpr double usb_low_hz=300.,usb_high_hz=2700.;
+
 // Four-character grid containing the station, or empty for an invalid site.
 std::string maidenhead4(Site);
 // Spacecraft-frame RF center of the diagnostic receive window.

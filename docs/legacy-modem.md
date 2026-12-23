@@ -148,9 +148,12 @@ in the shared transceiver row shows the nominal downlink and the paired
 uplink on hover. Click, drag or scroll to tune in 50 Hz steps where
 the strip has at least three pixels per step, otherwise 100 Hz. FT and
 Matrix presets have wider snap zones. A click
-pins the displayed satellite. **FT4** selects the FT search at the preset
-dial with 1500 Hz audio, keeping FT8 if already selected. The preset
-can differ slightly from the automatic survey placement. Selecting a
+pins the displayed satellite. **FT4/8** recalls the same automatic
+placement as **FT4 search**, keeping FT8 if already selected. Both
+restore the 1500 Hz first tone and clear a previous manual channel
+offset. The amber window follows the nominal USB dial. Moving the audio
+cursor moves the needle within that window. See the
+[search placements and radio dials](legacy-frequencies.md#satellite-search-presets). Selecting a
 beacon switches to receive-only monitoring. An FM marker selects voice
 without activating a repeater timer. An ordinary sweep keeps a compatible
 voice or data mode. The **Matrix** mark is a frequency reference here.

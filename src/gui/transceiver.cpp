@@ -259,8 +259,13 @@ void Transceiver::select(F id,const std::string& value) {
 }
 Transceiver::ScaleFrame Transceiver::scale() const {
     ScaleFrame frame{{{},matrix_satellite(),page,locked()}};
-    if(frame.matrix) {frame.index=matrix.scale_index();frame.frequency=matrix.scale_hz();}
-    else if(legacy_satellite()) {frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();}
+    if(frame.matrix) {
+        frame.index=matrix.scale_index();frame.frequency=matrix.scale_hz();
+        frame.windows=matrix.scale_windows();
+    } else if(legacy_satellite()) {
+        frame.index=legacy.scale_index();frame.frequency=legacy.scale_hz();
+        frame.windows.ft_dial_hz=legacy.scale_ft_dial_hz();
+    }
     if(offset_target!=frame) {
         offset_target=frame;
         offset_edit.reset();

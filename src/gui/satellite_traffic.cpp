@@ -431,8 +431,10 @@ struct Waveforms {
             const int k=i-filter_size/2;
             const double arg=tau*i/(filter_size-1);
             const double window=.42-.5*std::cos(arg)+.08*std::cos(2*arg);
-            const double sinc=k?std::sin(tau*1200*k/fs)/(std::numbers::pi*k):2400/fs;
-            usb[i]=float(window*sinc)*std::polar(1.f,float(tau*1500*k/fs));
+            constexpr double half_width=(usb_high_hz-usb_low_hz)/2;
+            constexpr double center=(usb_high_hz+usb_low_hz)/2;
+            const double sinc=k?std::sin(tau*half_width*k/fs)/(std::numbers::pi*k):2*half_width/fs;
+            usb[i]=float(window*sinc)*std::polar(1.f,float(tau*center*k/fs));
         }
         // Precompute an analytic, formant-shaped voice envelope. Its pitch
         // modulation and formants vary through an eight-second loop.
@@ -702,7 +704,7 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 // the relay from the first sample. Check the lowest and
                 // highest nominal tone against the modeled USB filter.
                 const double span=s.kind==Signal::ft4?3/.048:7/.160;
-                state.coverage.in_band&=audio_hz>=300&&audio_hz+span<=2700;
+                state.coverage.in_band&=audio_hz>=usb_low_hz&&audio_hz+span<=usb_high_hz;
                 if(n<state.symbols.size())
                     state.burst_energy+=amplitude*amplitude*std::norm(state.symbols[n]);
                 if(n+1==state.symbols.size()&&state.coverage.complete) {

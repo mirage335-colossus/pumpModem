@@ -141,7 +141,7 @@ std::string roundup(const ftx_message_t& message) {
 
 class Spectrum {
 public:
-    explicit Spectrum(Geometry geometry):g(geometry),nfft(2*g.period),bins(static_cast<int>(3900.*g.period/sample_rate)+1),
+    explicit Spectrum(Geometry geometry):g(geometry),nfft(2*g.period),bins(static_cast<int>(ftx_search_high_hz*g.period/sample_rate)+1),
         frame(static_cast<std::size_t>(nfft)),window(frame.size()),input(frame.size()),output(frame.size()/2+1) {
         cfg=kiss_fftr_alloc(nfft,0,nullptr,nullptr);
         if(!cfg)throw std::bad_alloc();
@@ -498,7 +498,7 @@ private:
                 auto result=proposal(candidate,shift);
                 const auto start=result.start-pcm_origin;
                 if(decoded.size()>=64||start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm.size()))return;
-                if(result.frequency<0||result.frequency>3900)return;
+                if(result.frequency<0||result.frequency>ftx_search_high_hz)return;
                 if(!historical) {
                     const auto key=std::pair{result.start,2*candidate.freq_offset+candidate.freq_sub+int(shift)};
                     if(std::find(tried_.begin(),tried_.end(),key)!=tried_.end())return;
@@ -513,7 +513,7 @@ private:
                     (!historical&&std::any_of(remembered_.begin(),remembered_.end(),covered)))return;
                 if(historical)++stats_.trajectory_refinements;
                 if(refinement_->decode(pcm,static_cast<int>(start),result,step,historical)&&
-                   (!historical||(result.frequency>=0&&result.frequency<3900)))accept(std::move(result));
+                   (!historical||(result.frequency>=0&&result.frequency<ftx_search_high_hz)))accept(std::move(result));
             };
             for(int n=0;n<std::min(historical?10:6,count)&&candidates[n].score>=(historical?10:12);++n)
                 refine(candidates[n],0,0);
@@ -529,7 +529,7 @@ private:
             auto visit=[&](const ftx_waterfall_t& plane,ftx_candidate_t c,double shift,int step) {
                 if(!historical){refine(c,shift,0);return;}
                 auto result=proposal(c,shift);
-                if(decoded.size()>=64||result.frequency<0||result.frequency>=3900||
+                if(decoded.size()>=64||result.frequency<0||result.frequency>=ftx_search_high_hz||
                    result.start<pcm_origin||result.start+g_.symbols*g_.period>pcm_origin+static_cast<std::int64_t>(pcm.size()))return;
                 ftx_decode_status_t status{};
                 if(ftx_decode_candidate(&plane,&c,50,&result.message,&status))accept(std::move(result));

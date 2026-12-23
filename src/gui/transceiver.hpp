@@ -1,5 +1,6 @@
 #pragma once
 #include "ui_contract.hpp"
+#include "satellite_scale.hpp"
 #include <array>
 #include <optional>
 #include <string>
@@ -8,7 +9,6 @@ namespace datapump::gui {
 namespace fast_ui {class Controller;}
 namespace legacy_ui {class Controller;}
 namespace matrix_ui {class Controller;}
-struct ScalePoint;
 
 // The visible modem is not necessarily the owner of the station. In particular,
 // an observer never needs to release and reacquire a scheduled Matrix pass.
@@ -27,6 +27,7 @@ public:
     };
     struct ScaleFrame : ScaleTarget {
         double frequency=0;
+        ScaleWindows windows{};
         bool operator==(const ScaleFrame&) const=default;
     };
 private:

@@ -771,7 +771,7 @@ struct Controller::Impl {
         if(!wanted||(*wanted==Mode::morse&&!reset_data&&f(F::legacy_sat_operation).selected=="data"))return;
         if(!reset_data&&*wanted==settings.config.mode&&valid)return;
         settings.config.mode=*wanted;
-        settings.config.carrier_hz=*wanted==Mode::morse?700:1500;
+        settings.config.carrier_hz=*wanted==Mode::morse?700:legacy::satellite_ft_audio_hz;
         for(const auto& profile:profiles)if(profile.mode==*wanted)f(F::legacy_profile).selected=profile.id;
         f(F::legacy_carrier).text=std::to_string(int(settings.config.carrier_hz));
         valid=true;
@@ -897,6 +897,7 @@ void Controller::set_satellite_tracking(bool value) {
 }
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+std::optional<double> Controller::scale_ft_dial_hz() const {return impl_->satellites.scale_ft_dial_hz();}
 bool Controller::tune_scale(const ScalePoint& point) {
     auto& p=*impl_;
     if(p.closing||p.observing()||p.scan||!p.satellites.visible()||transmitting()||

@@ -33,6 +33,7 @@ public:
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    ScaleWindows scale_windows() const;
     bool tune_scale(const ScalePoint&);
     // The planned radio dial includes Doppler, possible IF conversion and
     // the audio offset. It is not an independent readback from the radio.
@@ -51,7 +52,8 @@ public:
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     // Returns true on a new presentation snapshot or tuning decision.
     bool poll(double utc,bool visible,bool live,bool transmitting,
-              std::optional<double> matrix_radius_hz={},double receiving_word_seconds=0);
+              std::optional<double> matrix_radius_hz={},double receiving_word_seconds=0,
+              const matrix::Profile* applied_profile=nullptr);
     audio::ReceiveTuning matrix_tuning();
     void matrix_data(double utc,std::uint64_t generation);
     void stop();
@@ -247,6 +249,7 @@ private:
     std::string offset_draft_;
     bool survey_ft_=false;
     double needle_hz_=0,rx_dial_=0;
+    std::optional<MatrixScaleSearch> matrix_search_;
     satellite::FrequencyTrims trims_;
     std::size_t trim_index_=0;
     void show_trim();

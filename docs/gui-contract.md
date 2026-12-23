@@ -84,6 +84,12 @@ observes. Use the full row height for the plot. A temporary hover readout
 overlays its lower edge. Resolve clicks, drag coordinates and wheel
 steps against the displayed satellite and owner. Reject stale input
 after a selection change.
+Resolve the FT marker, snapping, hover and automatic Legacy search from
+the [same preset and downlink placement](../src/gui/satellite_ft.hpp).
+A preset recall restores Auto. Typed offsets remain exact. Render the
+nominal FT dial and Matrix search bounds from the current tuning owner.
+Distinguish the forecast from the applied carrier and tone ranges.
+Receive calibration, converter shifts and Doppler stay off this scale.
 
 ### Legacy operation
 

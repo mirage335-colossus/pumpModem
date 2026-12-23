@@ -1,8 +1,10 @@
 #include "satellite_scale.hpp"
+#include "satellite_ft.hpp"
 #include "framebuffer_font.hpp"
 #include "matrix/satellite_link.hpp"
-#include "datapump/legacy/frequencies.hpp"
+#include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -103,15 +105,10 @@ struct Scale {
         if(!bands)return;
         const auto offset=matrix_ui::matrix_channel(m).offset_hz;
         matrix=m.downlink_hz+(m.inverting?-offset:offset);
-        for(const auto& p:legacy::frequencies()) {
-            if(p.satellite_norad!=m.norad||p.profile!=legacy::Mode::ft4)continue;
-            const double center=static_cast<double>(p.dial_hz)+p.audio_hz;
-            // AO-7 has two modes under the same catalog number.
-            if(std::abs(center-m.downlink_hz)>m.bandwidth_hz/2)continue;
-            ft=center;
-            ft_rx=p.receive_only;
-            dial=static_cast<double>(p.dial_hz);
-            break;
+        if(const auto* p=satellite_ft_preset(m)) {
+            ft=satellite_ft_marker_hz(m,*p);
+            ft_rx=p->receive_only;
+            dial=ft-p->audio_hz;
         }
     }
     const Strip* find(double hz) const {
@@ -190,7 +187,9 @@ struct Drawing {
     std::vector<Rect> rects;
     framebuffer::font::Size font;
     int height,mid,cursor=-1;
-    Drawing(int h,int width):font(framebuffer::font::sizes[h>=30&&width>=340?1:0]),height(h),mid(h/2) {}
+    bool mono;
+    Drawing(int h,int width,bool monochrome):font(framebuffer::font::sizes[h>=30&&width>=340?1:0]),
+        height(h),mid(h/2),mono(monochrome) {}
     void box(int l,int t,int r,int b,Color color) {
         if(l<r&&t<b)rects.push_back({l,t,r,b,color});
     }
@@ -205,7 +204,7 @@ struct Drawing {
         labels.push_back({left,top,std::move(text),color});
         return true;
     }
-    void strip(const Mode& m,const Scale& scale,const Strip& s) {
+    void strip(const Mode& m,const Scale& scale,const Strip& s,const ScaleWindows& windows) {
         const int l=s.left,r=s.right,center=(l+r)/2;
         if(s.kind!=Mark::tuning) {
             box(l,1,r,height-1,0x20314f);
@@ -220,6 +219,35 @@ struct Drawing {
             return;
         }
         box(l,1,r,mid,0x172e42);
+        // Keep the recall marker fixed while an active search moves. Paint
+        // audio relative to the USB dial, not symmetrically about the needle.
+        // Never extend the highlight through a beacon pad or a protected gap.
+        auto shade=[&](double from,double to,int top,int bottom,Color color) {
+            if(!std::isfinite(from)||!std::isfinite(to))return;
+            const double lo=std::max(s.low,from),hi=std::min(s.high,to);
+            if(lo<=hi)box(s.x(lo),top,s.x(hi)+1,bottom,color);
+        };
+        const double dial=windows.ft_dial_hz.value_or(scale.dial);
+        if(scale.ft&&std::isfinite(dial)) {
+            shade(dial,dial+legacy::ftx_search_high_hz,1,mid,0x504333);
+            shade(dial+satellite::usb_low_hz,dial+satellite::usb_high_hz,1,mid,0x93652b);
+            if(mono) {
+                shade(dial,dial+legacy::ftx_search_high_hz,1,2,ink);
+                shade(dial+satellite::usb_low_hz,dial+satellite::usb_high_hz,3,4,ink);
+            }
+        }
+        if(windows.matrix) {
+            const auto& w=*windows.matrix;
+            // Share the upper lane when a survey overlaps the Matrix
+            // channel. Leave the lower CW/voice band plan readable.
+            const bool overlap=scale.ft&&dial<=w.high_hz&&dial+legacy::ftx_search_high_hz>=w.low_hz;
+            const int top=overlap?mid/2:1;
+            shade(w.low_hz,w.high_hz,top,mid,w.forecast?0x194954:0x14625b);
+            shade(w.center_hz-w.radius_hz,w.center_hz+w.radius_hz,top,mid,w.forecast?0x256b69:0x228973);
+            // A thin edge remains visible on bands too narrow for a label.
+            shade(w.low_hz,w.high_hz,top,top+1,w.forecast?0x519695:mint);
+            if(mono)shade(w.center_hz-w.radius_hz,w.center_hz+w.radius_hz,top+2,top+3,ink);
+        }
         int begin=l;
         for(const auto& z:zones(m)) {
             const double end=zone_end(m,z);
@@ -243,7 +271,7 @@ struct Drawing {
             box(x-1,mid-3,x+2,mid+3,color);
             if(!label(x,true,l,r,name,color))label(x,true,l,r,short_name,color);
         };
-        preset(scale.ft,scale.ft_rx?"FT RX":"FT4","FT",amber);
+        preset(scale.ft,scale.ft_rx?"FT RX":"FT4/8","FT",amber);
         preset(scale.matrix,"Matrix","MX",mint);
         label(l,true,l,r,mhz(s.low,3),muted);
         label(r,true,l,r,mhz(s.high,3),muted);
@@ -273,10 +301,13 @@ struct Drawing {
             };
             for(const auto& b:rects)
                 if(y>=b.top&&y<b.bottom)span(b.left,b.right,b.color);
+            bool under_text=false;
             for(const auto& label:labels) {
                 const int dy=y-label.top;
                 if(dy<0||dy>=font.height)continue;
                 int origin=label.left;
+                if(cursor>=origin&&cursor<origin+static_cast<int>(label.text.size())*font.advance)
+                    under_text=true;
                 for(char ch:label.text) {
                     const auto start=font.offset+static_cast<std::size_t>(((ch-32)*font.height+dy)*font.width);
                     for(int x=std::max(origin,left);x<std::min(origin+font.width,right);++x) {
@@ -288,8 +319,9 @@ struct Drawing {
                     origin+=font.advance;
                 }
             }
-            if(cursor>=0) {
-                // High-contrast pointer and hairline remain legible in mono.
+            if(cursor>=0&&(!under_text||y<3||y>=height-3||std::abs(y-mid)<=1)) {
+                // Keep the pointer tips and exact center tick visible without
+                // striking through the preset name or beacon frequency.
                 const int width=std::max(0,5-std::min(y,height-1-y));
                 span(cursor-width-1,cursor+width+2,0x030b13);
                 span(cursor-width,cursor+width+1,needle);
@@ -360,7 +392,7 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
     return {};
 }
 
-std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool compact) {
+std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool compact,ScaleWindows windows) {
     if(x>=width||width>max_extent)return {};
     const Scale scale(m,static_cast<int>(width));
     const auto p=scale.pick(m,static_cast<int>(x));
@@ -368,6 +400,32 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
     std::string text="DL "+mhz(p->downlink_hz);
     if(p->uplink_hz>0)text+=(compact?" · UL ":" MHz · UL ")+mhz(p->uplink_hz);
     text+=" MHz";
+    if(windows.matrix&&(p->mark==Mark::matrix||p->mark==Mark::tuning)) {
+        const auto& w=*windows.matrix;
+        const auto* strip=scale.find(p->downlink_hz);
+        const double raw=strip?strip->frequency(static_cast<int>(x)):p->downlink_hz;
+        if((raw>=w.low_hz&&raw<=w.high_hz)||
+           (p->downlink_hz>=w.low_hz&&p->downlink_hz<=w.high_hz)) {
+            char radius[48];
+            std::snprintf(radius,sizeof radius,"%.2f",w.radius_hz);
+            text+=w.forecast?" · Matrix forecast":" · Matrix";
+            text+=" ±"+std::string(radius)+" Hz";
+            if(m.norad==24278)text+=" · SSB/CW only";
+            else if(!compact)text+=" · FSK "+mhz(w.low_hz)+"–"+mhz(w.high_hz)+" MHz";
+            return text;
+        }
+    }
+    if(p->mark==Mark::tuning&&scale.ft) {
+        const double dial=windows.ft_dial_hz.value_or(scale.dial);
+        const double audio=p->downlink_hz-dial;
+        if(audio>=0&&audio<=legacy::ftx_search_high_hz) {
+            text+=windows.ft_dial_hz?" · FT search":" · FT preview";
+            if(scale.ft_rx)text+=" · RX only";
+            if(!compact)text+=audio>=satellite::usb_low_hz&&audio<=satellite::usb_high_hz?
+                " · modeled USB passband":" · outside modeled USB";
+            return text;
+        }
+    }
     if(compact) {
         switch(p->mark) {
         case Mark::ft:return text+(scale.ft_rx?" · FT RX only":" · FT4/FT8");
@@ -383,7 +441,7 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
     text+=" · nominal RF";
     switch(p->mark) {
     case Mark::ft:
-        return text+" · FT4/FT8 search · USB dial "+mhz(scale.dial)+" MHz"+(scale.ft_rx?" · RX only":"");
+        return text+" · FT4/FT8 preset · USB "+mhz(scale.dial)+" MHz"+(scale.ft_rx?" · RX only":"");
     case Mark::matrix:
         return text+(m.norad==24278?" · Matrix reference only · SSB/CW relay":" · Matrix Auto");
     case Mark::auxiliary:return text+" · auxiliary reference · RX only";
@@ -396,12 +454,12 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
     return text;
 }
 
-BitmapSource satellite_scale(const Mode& m,double downlink_hz) {
-    return BitmapSource([m,downlink_hz](const BitmapRequest& req,const BitmapSink& sink,bool color) {
+BitmapSource satellite_scale(const Mode& m,double downlink_hz,ScaleWindows windows) {
+    return BitmapSource([m,downlink_hz,windows](const BitmapRequest& req,const BitmapSink& sink,bool color) {
         if(!req.width||!req.height||req.width>max_extent||req.height>max_extent)return;
         const Scale scale(m,static_cast<int>(req.width));
-        Drawing drawing(static_cast<int>(req.height),static_cast<int>(req.width));
-        for(unsigned i=0;i<scale.count;++i)drawing.strip(m,scale,scale.strips[i]);
+        Drawing drawing(static_cast<int>(req.height),static_cast<int>(req.width),req.monochrome);
+        for(unsigned i=0;i<scale.count;++i)drawing.strip(m,scale,scale.strips[i],windows);
         if(const auto* s=scale.find(downlink_hz))drawing.cursor=s->x(downlink_hz);
         drawing.paint(req,sink,color);
     });

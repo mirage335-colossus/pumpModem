@@ -12,7 +12,7 @@ constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint6
                     rx_only?"RX-only search suggestion, not a confirmed FT channel. AMSAT reports SSB/CW only on FO-29.":
                     mode==Mode::ft8?"FT8 search using the FT4 dial. Open Satellite for Doppler tracking.":
                                      "FT4 search dial. Open Satellite for Doppler tracking.";
-    return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",1500,mode,note,TimePreset::automatic,norad,
+    return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",satellite_ft_audio_hz,mode,note,TimePreset::automatic,norad,
             rx_only};
 }
 constexpr Frequency entries[] = {

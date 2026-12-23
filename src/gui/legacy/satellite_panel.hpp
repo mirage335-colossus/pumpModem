@@ -60,6 +60,7 @@ public:
     bool operator_audio_tx() const;
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    std::optional<double> scale_ft_dial_hz() const;
     bool tune_scale(const ScalePoint&);
     ui::Command tab() const {return tab_;}
     void show_tab(ui::Command);
@@ -147,6 +148,7 @@ private:
     GeoConverters geo_;
     bool geo_selected() const;
     void setup_visibility();
+    void recall_ft(legacy::Mode);
     std::optional<std::size_t> target_;
     double target_since_=0;
     std::uint64_t radio_epoch_=0;

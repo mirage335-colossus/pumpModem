@@ -3,6 +3,8 @@
 #include <optional>
 
 namespace datapump::legacy {
+// The satellite FT4 and FT8 presets use this first tone at recall.
+inline constexpr int satellite_ft_audio_hz=1500;
 // RF dial is the radio's displayed frequency. In USB the RF center is
 // dial_hz + audio_hz. For AM time stations audio_hz is the time subcarrier
 // in demodulated audio, and the RF carrier is dial_hz.

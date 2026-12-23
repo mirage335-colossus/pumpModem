@@ -4083,6 +4083,7 @@ bool Controller::transmitting() const {return impl_->transmit_worker||impl_->que
 bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+ScaleWindows Controller::scale_windows() const {return impl_->satellites.scale_windows();}
 bool Controller::tune_scale(const ScalePoint& point) {
     auto& p=*impl_;
     if(!p.selected||!p.on_satellite||p.closing||station_armed()||
@@ -4253,7 +4254,8 @@ void Controller::update_satellite(bool visible) {
         std::optional<double>{p.applied_link->search.carrier_radius_hz}:std::nullopt;
     const auto word_seconds=radius&&p.live_listener&&p.running&&!p.survey_listener?
         p.applied_link->profile.max_word_samples()/p.applied_link->profile.iq_rate_hz():0.;
-    if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),radius,word_seconds)) {
+    if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),
+                         radius,word_seconds,radius?&p.applied_link->profile:nullptr)) {
         ++p.revision;
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }

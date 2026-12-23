@@ -84,6 +84,10 @@ double satellite_audio_hz(double nominal_uplink_hz);
 double matrix_rx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
 double matrix_tx_trim_hz(const satellite::Mode&,const SatelliteSettings&);
 bool satellite_channel_in_passband(const satellite::Mode&,double offset,const SatelliteSettings&);
+// Possible DATA tone centers relative to the carrier, before sideband
+// reversal, the emission skirt or the receiver's carrier uncertainty.
+struct SatelliteToneRange { double low_hz,high_hz; };
+SatelliteToneRange satellite_tone_range(const matrix::Profile&);
 // Advisory for the complete DATA tone allocation in spacecraft uplink Hz.
 // The estimate includes a tone-width skirt and configured hopping, but
 // excludes optional Helper/cover signals and the actual transmitter mask.

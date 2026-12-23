@@ -1406,7 +1406,28 @@ QO-100's center beacon guard. Exact entry bypasses snapping and follows
 the ordinary passband rules below, even at a named frequency. Click the
 mark itself to recall its operating mode.
 
-On Matrix, select **FT4** for an FT receive survey or a beacon for
+**Amber** shows the FT4/FT8 search. Its lighter center is the modeled
+300–2700 Hz USB passband. The darker edges extend to the decoder's
+0–3900 Hz audio range. The complete set of tones needs to fit the
+available bins. Radio filters can be narrower or wider than the model.
+The band follows the nominal survey dial as it moves, including the
+current passband tile in **Search bands**. Outside an FT
+survey, it previews the [FT preset](legacy-frequencies.md#satellite-search-presets).
+The marker stays at the automatic first tone so you can click to return
+after sweeping. Matrix **Listen only** can survey other windows until
+you pin a channel.
+
+**Green** shows Matrix's search. The brighter inner band is the carrier
+search for one tuning step. The outer band spans the possible DATA tone
+centers across that search. Hover over the band for the carrier radius
+and, on a wide plot, the outer downlink frequencies. These bounds exclude
+emission skirts. The dimmer **forecast** uses the fitted link estimate.
+**Track Matrix** uses the accepted receiver profile and current acquisition
+step when available. A step can move the green range while the nominal
+needle stays put. An unavailable estimate leaves just the preset.
+The display clips shading at each continuous passband edge.
+
+On Matrix, select **FT4/8** for an FT receive survey or a beacon for
 reference reception. FM positions are receive-only here. In **Listen
 only**, a passband click moves the receive survey. In **Track Matrix**,
 an interior passband click can also change the paired Matrix channel for

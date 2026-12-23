@@ -4,6 +4,9 @@
 #include <string>
 
 namespace datapump::legacy {
+// Audio extent of the FT search grid. A complete tone template must fit
+// the available bins. The radio filter may pass a much narrower interval.
+inline constexpr double ftx_search_high_hz=3900.;
 // Includes the ramps, excluding the silent part of the UTC period.
 std::uint64_t ftx_waveform_samples(Mode);
 // Standard 8 kHz complex baseband, with the lowest tone at zero Hz. The

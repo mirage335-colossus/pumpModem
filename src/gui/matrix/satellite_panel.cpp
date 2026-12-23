@@ -1,5 +1,6 @@
 #include "satellite_panel.hpp"
 #include "../satellite_power.hpp"
+#include "../satellite_ft.hpp"
 #include "satellite_globe.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/beacon_acquisition.hpp"
@@ -34,6 +35,18 @@ using Tone=ui::TextTone;
 constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
+using legacy::satellite_ft_audio_hz;
+MatrixScaleSearch search_bounds(double center,double radius,const matrix::Profile* profile,bool forecast) {
+    MatrixScaleSearch band{center,radius,center-radius,center+radius,forecast};
+    if(profile) {
+        // The receive side is USB even for inverting relays. The LSB
+        // uplink has already reversed the tone order at the transmitter.
+        const auto tones=satellite_tone_range(*profile);
+        band.low_hz+=tones.low_hz;
+        band.high_hz+=tones.high_hz;
+    }
+    return band;
+}
 bool direct_radio(const Mode& mode) {
     return satellite_dials(mode,0,{}).supported;
 }
@@ -1434,12 +1447,29 @@ double SatellitePanel::scale_hz() const {
     }
     return m.receive_only()?m.downlink_hz:m.downlink_hz+(m.inverting?-1.:1.)*offset(*i);
 }
+ScaleWindows SatellitePanel::scale_windows() const {
+    ScaleWindows view;
+    const auto& op=field(F::satellite_operation).selected;
+    if(!transfer_&&!beacon_tile_) {
+        if(op=="scan"&&needle_hz_&&scale_index()==active_)
+            view.ft_dial_hz=needle_hz_-satellite_ft_audio_hz;
+        if(op=="listen") {
+            const double hz=scale_hz();
+            if(hz>0)view.ft_dial_hz=hz-(survey_ft_?satellite_ft_audio_hz:audio_hz);
+        }
+    }
+    if(matrix_search_&&active_&&scale_index()==active_&&
+       (matrix_search_->forecast||(channel_&&channel_==accepted_channel_)))
+        view.matrix=matrix_search_;
+    return view;
+}
 void SatellitePanel::clear_scale() {
     auto& draft=field(F::satellite_offset).text;
     if(scale_offset_&&draft==compact(*scale_offset_))draft=offset_draft_;
     scale_offset_.reset();
     survey_hz_.reset();
     survey_ft_=false;
+    matrix_search_.reset();
     needle_hz_=rx_dial_=0;
 }
 bool SatellitePanel::tune_scale(const ScalePoint& point) {
@@ -1459,6 +1489,10 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
         if(!m.fm_only||(delta!=0&&delta!=alternate_fm_shift_hz(m)))return false;
     } else if(m.receive_only()||std::abs(delta)>m.bandwidth_hz/2||
               point.uplink_hz!=m.uplink_hz+delta||(matrix&&delta!=matrix_channel(m).offset_hz))return false;
+    if(point.mark==ScaleMark::ft) {
+        const auto* preset=satellite_ft_preset(m);
+        if(!preset||point.downlink_hz!=satellite_ft_marker_hz(m,*preset))return false;
+    }
 
     // Plain clicks sweep the receiver. Only a deliberate change during
     // Track Matrix edits the paired channel, and leave the outer ~1.1 kHz
@@ -2364,7 +2398,8 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
     return info.str();
 }
 bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
-                          std::optional<double> matrix_radius_hz,double receiving_word_seconds) {
+                          std::optional<double> matrix_radius_hz,double receiving_word_seconds,
+                          const matrix::Profile* applied_profile) {
     collect_fit();
     const auto& operation=field(F::satellite_operation).selected;
     const bool preview=operation=="preview";
@@ -2425,6 +2460,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         }
         if(!simulation_&&!transfer_)choose(utc,transmitting,field(F::satellite_rig).selected=="auto");
         channel_.reset();path_loss_.reset();cn0_.reset();watts_.reset();
+        matrix_search_.reset();
         needle_hz_=rx_dial_=0;
         link_summary_=predictions_.site?"No shared path now · awaiting a satellite":"Set a station on the map to plan a link";
         std::ostringstream s;s.imbue(std::locale::classic());
@@ -2654,9 +2690,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             // A transponder calibration says nothing about a separate CW
             // oscillator. A beacon-only row has no other RX to adjust.
             if(beacon&&!scan&&m.beacon_only&&configured.rx_hz)bias=*configured.rx_hz*q;
-            const double audio=listen&&survey_ft_?1500.:audio_hz;
+            const double audio=listen&&survey_ft_?satellite_ft_audio_hz:audio_hz;
             const double dial=simulation_&&simulated_.rx_hz>0?simulated_.rx_hz:
-                              scan?scan_rf-1500:held.value_or(down*rx_q)-audio+extra+bias.value_or(0);
+                              scan?scan_rf-satellite_ft_audio_hz:held.value_or(down*rx_q)-audio+extra+bias.value_or(0);
             const auto matrix_dials=satellite_dials(m,x,budget,p.range_rate_km_s);
             RigPlan plan{std::round(dial-rx_lo),matrix_dials.tx_hz,m.inverting,m.receive_only()||scan||beacon||listen};
             std::optional<double> matrix_dial;
@@ -2858,6 +2894,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                          <<" dB · check return level\n";
                     link_summary_=std::string(m.name)+(transfer_?" · planned ":" · forecast ");
                     if(quote.plan.fits) {
+                        matrix_search_=search_bounds(m.downlink_hz+(m.inverting?-x:x),
+                            quote.plan.search.carrier_radius_hz,&profile,true);
                         if(simulate&&budget.health.relay&&
                            std::abs(budget.health.frequency_hz+legs.pulling_hz)>quote.plan.search.carrier_radius_hz)
                             s<<"Sim relay shift exceeds carrier search · decode at risk\n";
@@ -2917,6 +2955,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             else if(listen&&!beacon&&window_guard>1000)s<<" · sweep "<<number(extra)<<" Hz";
             else if(listen&&!beacon&&extra!=0)s<<" · FT window "<<number(extra)<<" Hz";
             if(channel_&&operation=="track"&&accepted_channel_==channel_&&matrix_radius_hz) {
+                // Show just the current acquisition step, even when the
+                // controller will retune over a wider range later.
+                matrix_search_=search_bounds(m.downlink_hz+(m.inverting?-x:x)+window.offset_hz,
+                                             *matrix_radius_hz,applied_profile,false);
                 s<<"\nMatrix carrier search ±"<<number(*matrix_radius_hz,2)<<" Hz";
                 if(guard>*matrix_radius_hz)s<<" · site error alone may exceed search";
             }
@@ -3052,7 +3094,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         if(visible&&(dirty_||utc<last_map_||utc-last_map_>=1.))refresh_map(utc);
         dirty_=false;
     } catch(const std::exception& e) {
-        release();channel_.reset();dirty_=false;field(F::satellite_status).text=e.what();
+        release();channel_.reset();matrix_search_.reset();dirty_=false;field(F::satellite_status).text=e.what();
     }
     return true;
 }

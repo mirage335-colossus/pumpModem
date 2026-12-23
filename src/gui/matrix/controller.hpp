@@ -12,7 +12,7 @@
 #include <string_view>
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
-namespace datapump::gui { struct ResourceHistory; struct ScalePoint; }
+namespace datapump::gui { struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
 
 namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
@@ -46,6 +46,7 @@ public:
     bool station_armed() const;
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
+    ScaleWindows scale_windows() const;
     bool tune_scale(const ScalePoint&);
     std::string radio_dial() const;
     std::string radio_mode() const;

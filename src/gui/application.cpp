@@ -584,7 +584,7 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
         const auto& mode=catalog[*frame.index];
         const bool inside=x<width&&y<height;
-        const auto hint=inside?satellite_scale_hover(mode,x,width,width<680):std::string{};
+        const auto hint=inside?satellite_scale_hover(mode,x,width,width<680,frame.windows):std::string{};
         if(hint!=impl_->scale_hint) {
             impl_->scale_hint=hint;++impl_->presentation_revision;
             impl_->next_presentation={};
@@ -1152,7 +1152,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         const auto catalog=satellite::catalog();
         if(frame.index&&*frame.index<catalog.size()) {
             const auto& mode=catalog[*frame.index];
-            view.source=satellite_scale(mode,frame.frequency);
+            view.source=satellite_scale(mode,frame.frequency,frame.windows);
             view.caption=impl_->scale_hint;
         }
         return view;

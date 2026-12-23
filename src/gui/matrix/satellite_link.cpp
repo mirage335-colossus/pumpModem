@@ -182,6 +182,11 @@ bool satellite_channel_in_passband(const satellite::Mode& mode,double offset,con
     const double half=mode.bandwidth_hz*.5;
     return std::abs(offset)<half&&actual > -half&&actual < half+satellite::cold_uplink_shift_hz(mode.norad);
 }
+SatelliteToneRange satellite_tone_range(const matrix::Profile& profile) {
+    const double hop=profile.hopping?6*profile.bin_spacing_hz():0.;
+    const auto first=profile.position_begin();
+    return {profile.position_hz(first)-hop,profile.position_hz(first+profile.position_extent()-1)+hop};
+}
 SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset,
         const SatelliteSettings& settings,const matrix::Profile& profile) {
     if(mode.receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0)||
@@ -192,9 +197,8 @@ SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset
     // conservative half-slot or first-null skirt, and the full hopping
     // range. The true emission mask depends on the transmitter and envelope.
     const double skirt=std::max(profile.tone_spacing_hz()/2,profile.fsk_rate_hz());
-    const double hop=profile.hopping?6*profile.bin_spacing_hz():0.;
-    double low=profile.position_hz(profile.position_begin())-skirt-hop;
-    double high=profile.position_hz(profile.position_begin()+profile.position_extent()-1)+skirt+hop;
+    const auto tones=satellite_tone_range(profile);
+    double low=tones.low_hz-skirt,high=tones.high_hz+skirt;
     // LSB reverses the audio spectrum at RF. The radio dial compensates
     // satellite_audio_hz(), so an explicitly shifted audio center matters.
     const double audio_center=profile.transmit_audio_center_hz()-satellite_audio_hz(mode.uplink_hz+offset);

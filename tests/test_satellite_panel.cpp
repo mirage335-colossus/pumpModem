@@ -323,12 +323,23 @@ void model() {
           "nominal Matrix channel or frequency choice missing from idle display");
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
+    const auto forecast=panel.scale_windows().matrix;
+    check(forecast&&forecast->forecast&&forecast->center_hz==435624000.&&forecast->radius_hz>0&&
+          forecast->low_hz<forecast->center_hz-forecast->radius_hz&&
+          forecast->high_hz>forecast->center_hz+forecast->radius_hz,
+          "pending Matrix search did not preview the fitted profile");
     check(get(F::satellite_ptt).enabled&&get(F::satellite_ptt).selected=="auto"&&
           panel.automatic_ptt()&&!panel.automatic_ptt(true)&&
           panel.select(F::satellite_ptt,"civ")&&panel.automatic_ptt()&&panel.automatic_ptt(true)&&
           !panel.transmit_power().ready,"incorrect Auto or CI-V keying policy before radio verification");
     panel.commit_link(panel.channel());
-    panel.poll(utc+2,true,true,false,18.75);
+    matrix::Profile applied;
+    applied.waveform=matrix::Waveform::fast_62;
+    panel.poll(utc+2,true,true,false,18.75,0,&applied);
+    const auto search=panel.scale_windows().matrix;
+    check(search&&!search->forecast&&search->center_hz==435624000.&&search->radius_hz==18.75&&
+          search->low_hz==435624000.-1000.-18.75&&search->high_hz==435624000.+937.5+18.75,
+          "Matrix bounds lost the applied radius, included RX trim or reversed the USB tones");
     check(status.find("site error alone may exceed search")!=std::string::npos,
           "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
@@ -340,6 +351,7 @@ void model() {
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
     check(panel.select(F::satellite_power,"4"),"could not switch from Auto to a station limit");
+    check(!panel.scale_windows().matrix,"stale Matrix search after uncommitting the link");
     panel.poll(utc+3,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"changed budget used old approval");
     panel.commit_link({},"Rejected test budget");
@@ -347,6 +359,11 @@ void model() {
     check(status.find("Rejected test budget")!=std::string::npos&&panel.console_notice()=="Rejected test budget",
           "rejected plan not reported");
     panel.commit_link(panel.channel());
+    for(int seconds:{5,20,35,46})panel.poll(utc+seconds,true,true,false,300.,1.,&applied);
+    const auto stepped=panel.scale_windows().matrix;
+    check(stepped&&!stepped->forecast&&stepped->center_hz==435624700.&&stepped->radius_hz==300.&&
+          panel.scale_hz()==435624000.&&panel.channel()==145981000.,
+          "RS-44 acquisition step failed to move only the receiver search");
     panel.poll(utc+189,true,false,true);
     check(panel.channel()==145981000.,"changed during TX");
     check(!panel.select(F::satellite_target,"mode-2"),
@@ -399,22 +416,39 @@ void tuning_scale() {
     check(panel.channel()==145980500.&&panel.scale_hz()==435624500.&&
           std::abs(panel.radio_dial()-dial-500.)<=1.&&get(F::satellite_offset).text=="15500",
           "step lost Doppler or used the wrong side of an inverting transponder");
+    panel.commit_link(panel.channel());
+    panel.poll(utc,true,false,false,301.);
+    check(panel.scale_windows().matrix&&panel.scale_windows().matrix->center_hz==435624500.&&
+          panel.scale_windows().matrix->radius_hz==301.,"Matrix search did not follow the manual channel");
     check(panel.tune_scale(automatic)&&get(F::satellite_offset).text=="Auto","Matrix mark did not restore Auto");
+    check(!panel.scale_windows().matrix,"automatic channel inherited a manual search window");
     tick();
     check(panel.radio_dial()==dial&&panel.tune_scale({435605000.,0,ScaleMark::beacon}),"cannot follow RS-44 beacon");
     tick();
     check(!panel.channel()&&panel.scale_hz()==435605000.&&get(F::satellite_operation).selected=="beacon",
           "reference selected a transmit channel");
-    const auto ft=satellite_scale_step(catalog()[0],435613400.,1);
+    check(!panel.tune_scale({435613500.,145991500.,ScaleMark::ft}),"stale catalog FT marker accepted");
+    const auto ft=satellite_scale_step(catalog()[0],435614300.,1);
     check(ft&&ft->mark==ScaleMark::ft&&panel.tune_scale(*ft),"FT center not selectable");
     tick();
     const auto ft_dial=panel.radio_dial();
-    check(!panel.channel()&&panel.scale_hz()==435613500.&&get(F::satellite_operation).selected=="listen"&&
+    check(!panel.channel()&&panel.scale_hz()==435614400.&&panel.scale_windows().ft_dial_hz==435612900.&&
+          get(F::satellite_operation).selected=="listen"&&
           get(F::satellite_offset).text=="Auto","FT preset changed the shared Matrix channel");
-    check(panel.tune_scale({435614500.,145990500.,ScaleMark::tuning}),"listen-only sweep failed");
+    check(panel.tune_scale({435615400.,145989600.,ScaleMark::tuning}),"listen-only sweep failed");
     tick();
-    check(!panel.channel()&&std::abs(panel.radio_dial()-ft_dial-950.)<=1.,
+    check(!panel.channel()&&panel.scale_windows().ft_dial_hz==435613850.&&std::abs(panel.radio_dial()-ft_dial-950.)<=1.,
           "listen sweep lost the FT 1500 Hz or normal 1550 Hz audio reference");
+    panel.select(F::satellite_operation,"scan");
+    bool saw_tile=false;
+    for(int t=0;t<80&&!saw_tile;t+=8) {
+        panel.poll(utc+t,true,false,false);
+        if(get(F::satellite_status).text.find("passband search")==std::string::npos)continue;
+        check(panel.scale_windows().ft_dial_hz==panel.scale_hz()-1500.,
+              "Matrix Search bands did not shade the selected receiver tile");
+        saw_tile=true;
+    }
+    check(saw_tile,"no Matrix passband tile available for the search display");
     check(panel.tune_scale(automatic)&&panel.tune_scale(*shifted),"second channel selection failed");
     panel.select(F::satellite_target,"mode-3");
     check(panel.scale_index()==3&&get(F::satellite_offset).text=="Auto"&&!panel.tune_scale(*shifted),

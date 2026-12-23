@@ -104,8 +104,8 @@ the passband.
 In **Frequencies**, select the satellite's **FT4** or **FT8** row to set
 the modem and 1500 Hz first tone. This also selects the target
 for **Satellite**. Open that tab to use radio
-tracking. Check the station coordinates and pass display. The dial sent
-to the radio changes with Doppler, so it will usually differ from this table.
+tracking. Check the station coordinates and pass display. These are the
+catalog references before automatic search placement, calibration and Doppler.
 
 | Satellite | Nominal downlink USB dial (MHz) | Use |
 |---|---:|---|
@@ -146,6 +146,25 @@ would have been below the nominal dial. The JO-97 choice places the
 near 760 Hz and higher examples around 2.1–2.5 kHz. These are search
 windows. They can miss activity elsewhere in the passband.
 
+**Reading the FT marker.** The shared bar shows the nominal first tone
+at the preferred search placement. Select **FT4 search** or **FT8 search**
+in Legacy, or click the marker, to return to that placement. A click
+keeps FT8 when selected and otherwise chooses FT4. With 1500 Hz audio
+and the initial automatic RX reference the two adjusted presets are
+
+| Relay | Placement from catalog | Marker DL (MHz) | Offset from DL center | Paired UL (MHz) | Nominal USB dial (MHz) | Radio RX dial before Doppler (MHz) |
+|---|---:|---:|---:|---:|---:|---:|
+| RS-44 | +900 Hz | 435.614400 | −25600 Hz | 145.990600 | 435.612900 | 435.610300 |
+| JO-97 | −1200 Hz | 145.857300 | −7700 Hz | 435.117700 | 145.855800 | 145.855800 |
+
+The other FT presets use zero placement adjustment. On RS-44, subtract
+1500 Hz from the marker for the nominal USB dial. The initial −2600 Hz
+RX reference then gives the pre-Doppler radio dial. A new receiver
+calibration changes the radio dial and leaves the marker and paired UL
+alone. The [amber bands](matrix-satellite.md#satellite-tuning-bar) use
+the nominal dial. An exact offset entered in **Satellite Tuning** still
+uses the downlink center as its origin.
+
 On RS-44 the blank FT setting also uses **145.992100 MHz LSB-D** on
 transmit, 900 Hz below the nominal TX dial. This places the returned tone
 near the selected audio cursor on the [tested station](../_ref/satellite/Astra-6.3/rs44-morning-pass.md#operating-adjustment-in-legacy).
@@ -156,7 +175,8 @@ and passes. The adjustment applies only to Legacy Satellite.
 Enter **0** in **Offset (Hz)** with RX trim on Auto and TX trim at zero,
 then click **Apply** for the catalog pairing.
 A signed number
-overrides the automatic offset even if the target changes. For example,
+overrides the automatic offset even if the target changes. Explicitly
+recalling an FT search restores Auto. For example,
 −2000 places the first 1500 Hz tone near 435.611500 MHz on RS-44 before
 Doppler. Clearing the box and applying restores automatic selection.
 With a numeric offset the matching uplink moves in the opposite direction

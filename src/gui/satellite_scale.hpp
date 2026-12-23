@@ -12,12 +12,26 @@ struct ScalePoint {
     double downlink_hz = 0, uplink_hz = 0;
     ScaleMark mark = ScaleMark::tuning;
 };
+// All edges are nominal downlink Hz. The carrier can move by ±radius
+// within this one tuning. DATA positions extend to either side of it.
+struct MatrixScaleSearch {
+    double center_hz,radius_hz,low_hz,high_hz;
+    bool forecast;
+    bool operator==(const MatrixScaleSearch&) const=default;
+};
+struct ScaleWindows {
+    std::optional<double> ft_dial_hz{};
+    std::optional<MatrixScaleSearch> matrix{};
+    bool operator==(const ScaleWindows&) const=default;
+};
 std::optional<ScalePoint> satellite_scale_pick(const satellite::Mode&, unsigned x, unsigned width);
 // Look up an exact nominal downlink inside a tunable relay segment.
 std::optional<ScalePoint> satellite_scale_at(const satellite::Mode&, double downlink_hz);
 std::optional<ScalePoint> satellite_scale_step(const satellite::Mode&, double downlink_hz, int steps,
                                                unsigned width=512);
-std::string satellite_scale_hover(const satellite::Mode&, unsigned x, unsigned width, bool compact=false);
-// Zero denotes no current tuning. Picking and painting use the same width.
-BitmapSource satellite_scale(const satellite::Mode&, double downlink_hz);
+std::string satellite_scale_hover(const satellite::Mode&, unsigned x, unsigned width, bool compact=false,
+                                  ScaleWindows windows={});
+// Zero denotes no current tuning. The optional USB dial follows the active
+// FT search in nominal downlink coordinates. Otherwise preview the preset.
+BitmapSource satellite_scale(const satellite::Mode&, double downlink_hz, ScaleWindows windows={});
 }

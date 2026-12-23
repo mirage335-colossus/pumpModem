@@ -543,7 +543,7 @@ void test_tuning_scale() {
     const Orbit orbit(e.line1,e.line2);
     const double utc=orbit.epoch_utc();
     const legacy::Config ft{legacy::Mode::ft4,1500};
-    constexpr ScalePoint rs_ft{435613500,145991500,ScaleMark::ft};
+    constexpr ScalePoint rs_ft{435614400,145990600,ScaleMark::ft};
     panel.show(true,true);
     pin(44909);panel.poll(utc,ft,false);
     check(!discoveries&&!panel.tracking()&&!panel.can_send()&&!panel.scan_ready()&&
@@ -556,20 +556,45 @@ void test_tuning_scale() {
     check(!panel.tune_scale(rs_ft)&&operation=="voice","locked satellite controls accepted a scale click");
     panel.refresh(true);
     check(panel.tune_scale(rs_ft)&&operation=="ft4"&&panel.requested_profile()==legacy::Mode::ft4&&
-          panel.scale_hz()==rs_ft.downlink_hz&&offset=="0","RS-44 FT marker selected the wrong channel");
+          panel.scale_hz()==rs_ft.downlink_hz&&offset.empty()&&
+          panel.scale_ft_dial_hz()==435612900.,"RS-44 FT marker selected the wrong channel");
     panel.poll(utc+1,ft,false);
     const auto step=satellite_scale_step(mode(44909),panel.scale_hz(),1);
-    check(discoveries&&step&&panel.tune_scale(*step)&&operation=="ft4"&&offset=="100"&&
-          panel.scale_hz()==435613600,"scrolling changed FT operation or lost channel spacing");
+    check(discoveries&&step&&panel.tune_scale(*step)&&operation=="ft4"&&offset=="1000"&&
+          panel.scale_hz()==435614500&&panel.scale_ft_dial_hz()==435613000.,
+          "scrolling changed FT operation or lost channel spacing");
     panel.poll(utc+2,ft,false);
     Site site{30.503322,-97.801092};
     site.altitude_m=terrain_height_m(site.latitude_deg,site.longitude_deg)+geoid_undulation_m(site);
     const double q=1-orbit.at(utc+2,site)->range_rate_km_s/299792.458;
     const auto& row=field(F::legacy_sat_list).records.at(index_of(44909));
-    check(std::abs(std::stod(row.cells.at(2).text)*1.e6-((435613600.-2600.)*q-1500.))<.51,
+    check(std::abs(std::stod(row.cells.at(2).text)*1.e6-((435614500.-2600.)*q-1500.))<.51,
           "A dial step lost RS-44 RX calibration or applied Doppler twice");
     panel.poll(utc+3,{legacy::Mode::ft4,1650},false);
-    check(panel.scale_hz()==435613750,"scale needle ignored a waterfall carrier change");
+    check(panel.scale_hz()==435614650&&panel.scale_ft_dial_hz()==435613000.,
+          "scale needle ignored a waterfall carrier change");
+    // Recall must restore automatic placement even after a manual offset.
+    panel.select(F::legacy_sat_operation,"ft8");
+    panel.poll(utc+4,{legacy::Mode::ft8,1500},false);
+    panel.edit(F::legacy_sat_offset,"1234");panel.apply();
+    check(offset=="1234"&&panel.scale_hz()==435614734,"manual FT offset changed unexpectedly");
+    check(panel.tune_scale(rs_ft)&&operation=="ft8"&&offset.empty()&&
+          panel.scale_hz()==rs_ft.downlink_hz&&panel.scale_ft_dial_hz()==435612900.,
+          "FT marker did not recall automatic FT8 search");
+    panel.edit(F::legacy_sat_offset,"1234");panel.apply();
+    panel.select(F::legacy_sat_operation,"ft8");
+    check(offset.empty()&&panel.scale_hz()==rs_ft.downlink_hz,
+          "reselecting FT8 did not recall the same channel as its marker");
+    pin(43803);
+    constexpr ScalePoint jo_ft{145857300,435117700,ScaleMark::ft};
+    panel.select(F::legacy_sat_operation,"ft4");
+    panel.poll(utc+5,ft,false);
+    check(panel.scale_hz()==jo_ft.downlink_hz&&panel.scale_ft_dial_hz()==145855800.,
+          "JO-97 operation did not select its automatic search channel");
+    panel.edit(F::legacy_sat_offset,"1234");panel.apply();
+    check(panel.tune_scale(jo_ft)&&offset.empty()&&panel.scale_hz()==jo_ft.downlink_hz&&
+          panel.scale_ft_dial_hz()==145855800.,"JO-97 FT marker did not match search");
+    pin(44909);
     check(panel.tune_scale({435605000,0,ScaleMark::beacon})&&operation=="beacon"&&
           offset.empty()&&panel.scale_hz()==435605000,"Direct CW click disabled automatic beacon acquisition");
     pin(44881);
