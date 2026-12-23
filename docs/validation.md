@@ -58,6 +58,31 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Legacy Satellite wheel routing, 22 December 2026 Central
+
+On the default FLTK desktop, a wheel event over a satellite list with
+all rows visible reached the separate waterfall history scrollbar.
+FLTK offers unhandled wheel events to siblings outside the pointer.
+The [native regression](../tests/test_fltk_adapter.cpp) failed on that
+unintended seek with the original routing and passed with the fix.
+Both runs rendered the same synthetic 1.5 kHz audio history and sample
+decoded label. The test waits for the first paint before checking which
+scrollbars are visible. It checks that a fitting list yields to its page,
+a shorter list keeps its position across row refreshes, and the history
+scrollbar still accepts wheel events over itself. The broader native
+checks now account for the Satellite Modem shortcut and identify the two
+Satellite tabs by page ID. Nine focused checks passed. An earlier full
+adapter run printed its success message but the wrapper returned 143.
+On a fresh run both the full adapter test and Xvfb wrapper returned zero.
+
+The rebuilt application stayed open under Xvfb during wheel tests at
+880 × 600, 1040 × 760, 1244 × 840 and 1760 × 1000, including a separate
+125% scaling check at the two middle sizes. These checks used the native
+Legacy tab with audio disabled and no radio connected. The reported exit
+had no matching local crash dump and did not recur in the original build
+during isolated testing. The routing failure is confirmed. Its connection
+to the exit remains uncertain.
+
 ## Fixed-dial Matrix reception, 22 December 2026 UTC
 
 The [Cedar Park FT8 sweep](../_ref/satellite/Astra-6.3/hf-ft8-replay.md)

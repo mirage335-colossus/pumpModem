@@ -3,6 +3,7 @@
 #include "gui_extension_fixture.hpp"
 #include "overlay_fixture.hpp"
 #include "fixture_keyfile.hpp"
+#include "../src/gui/legacy/plots.hpp"
 #include "../src/gui/legacy/presentation.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
@@ -201,6 +202,74 @@ void NativeApp::verify_detached_monitor() {
 }
 void detached_monitor_lifecycle() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_detached_monitor();
+}
+void legacy_satellite_wheel() {
+    theme::apply_palette();
+    const auto control=[](ui::Field field)->const ui::Control& {
+        for(const auto& c:ui::console_screen())
+            if(c.page==ui::Page::legacy_satellite&&c.field==field)return c;
+        throw std::runtime_error("Missing Legacy Satellite control");
+    };
+    const auto& list=control(ui::Field::legacy_sat_list);
+    const auto& history=control(ui::Field::legacy_history_scroll);
+    legacy_ui::Waterfall waterfall;
+    waterfall.viewport(200);
+    std::vector<float> pcm(320*legacy_ui::Waterfall::row_samples);
+    for(std::size_t i=0;i<pcm.size();++i)pcm[i]=.25f*std::sin(2*std::numbers::pi*1500*i/8000);
+    waterfall.update(pcm,1,true,false,{},1,pcm.size());
+    waterfall.overlay(1500,{{{},"CQ TEST","",1}});
+    require(waterfall.maximum()>0&&!waterfall.retained_labels().empty(),"Missing annotated waterfall history");
+    Fl_Double_Window window(600,360);
+    auto* page=new Fl_Scroll(0,0,600,360);
+    page->type(Fl_Scroll::VERTICAL_ALWAYS);
+    auto* content=new Fl_Group(0,0,570,540);
+    auto* group=new NativeControlGroup(list);
+    group->resize(50,10,500,280);
+    auto* records=new NativeRecords(list);
+    records->resize(50,10,500,280);
+    group->end();
+    auto* plot=new NativeBitmap;
+    plot->resize(50,300,500,200);
+    plot->set(waterfall.source(),waterfall.revision());
+    auto* sibling=new NativeControlGroup(history);
+    sibling->resize(10,300,24,200);
+    auto* bar=new NativeScrollbar(true);
+    bar->resize(10,300,24,200);
+    bar->wheel_rows=history.wheel_step;
+    bar->apply({waterfall.position(),waterfall.maximum(),waterfall.page_size()});
+    bar->changed=[&](int position,bool dragging) {
+        if(waterfall.seek(position,dragging))plot->set(waterfall.source(),waterfall.revision());
+    };
+    sibling->end();content->end();page->end();window.end();
+    ui::FieldState state;
+    for(int i=0;i<11;++i)state.records.push_back({std::to_string(i),{{"Relay",5,0,101,24,12}},true,true});
+    window.show();window.wait_for_expose();Fl::check();
+    records->apply(state);Fl::check();
+    const int old_x=Fl::e_x,old_y=Fl::e_y,old_dx=Fl::e_dx,old_dy=Fl::e_dy;
+    auto wheel=[&](int x,int y,int dy) {
+        Fl::e_x=x;Fl::e_y=y;Fl::e_dx=0;Fl::e_dy=dy;
+        page->handle(FL_MOUSEWHEEL);Fl::check();
+    };
+    require(!records->scrollbar.visible(),"Satellite list should fit in the tall view");
+    wheel(125,75,1);
+    require(!waterfall.position(),"Wheel over a fitting satellite list reached waterfall history");
+    require(page->yposition()>0,"A fitting satellite list swallowed the page wheel event");
+    page->scroll_to(0,0);
+    group->resize(50,10,500,180);records->resize(50,10,500,180);Fl::check();
+    require(records->scrollbar.visible(),"Compact satellite list should scroll");
+    for(int dy:{1,1,1,1,-1,-1,-1,-1}) {
+        wheel(125,75,dy);
+        const int position=records->yposition();
+        state.records.front().cells.front().text=std::to_string(position);
+        records->apply(state);Fl::check();
+        require(position==records->yposition()&&!waterfall.position()&&!page->yposition(),
+                "Refreshing a scrolled satellite row moved another scroll region");
+    }
+    wheel(125,75,1);
+    require(records->yposition()>0,"Satellite wheel did not scroll the rows");
+    wheel(20,320,1);
+    require(waterfall.position()==history.wheel_step,"Waterfall history stopped accepting its own wheel events");
+    Fl::e_x=old_x;Fl::e_y=old_y;Fl::e_dx=old_dx;Fl::e_dy=old_dy;
 }
 void momentary_actions() {
     Fl_Window window(320,170);
@@ -1134,9 +1203,10 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==5&&
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==6&&
                 literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Matrix Modem"&&
-                literal_menu_text(choice->text(2))=="Legacy Modem"&&literal_menu_text(choice->text(3))=="Legacy Monitor")return choice;
+                literal_menu_text(choice->text(2))=="Satellite Modem"&&literal_menu_text(choice->text(3))=="Legacy Modem"&&
+                literal_menu_text(choice->text(4))=="Legacy Monitor")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -1752,7 +1822,8 @@ void fast_mode_visibility() {
             (page.id==ui::Page::console||page.id==ui::Page::fast_modem||page.id==ui::Page::fast_simulation),
             "Fast developer tabs did not appear when Developer mode was enabled");
         find_button(*window,"Sim / live")->do_callback();refresh();
-        auto* simulation=field_widget.template operator()<NativeChoice>("Mode");
+        // The hidden Legacy console also declares a Mode selector.
+        auto* simulation=field_widget.template operator()<NativeChoice>("Mode",true);
         auto* shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
         require(simulation&&shift&&simulation->visible_r()&&!shift->visible_r()&&
             app.application.field(ui::Field::fast_sim_shift_hz).enabled,
@@ -1814,7 +1885,7 @@ void fast_mode_visibility() {
         for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Matrix Modem");
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
-    selector->picked(selector->menu()+2);refresh();
+    selector->picked(selector->menu()+3);refresh();
     theme::apply_palette(true);
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
@@ -1888,17 +1959,17 @@ void fast_mode_visibility() {
     app.application.edit(ui::Field::legacy_device,"");
     app.application.edit(ui::Field::legacy_text,"CQ retained");
     app.application.select_page(ui::Page::legacy_map);refresh();
-    selector->picked(selector->menu()+3);
+    selector->picked(selector->menu()+4);
     require(app.application.detached_monitor().has_value()&&
         app.application.page()==ui::Page::legacy_map&&
         app.application.field(ui::Field::legacy_text).text=="CQ retained",
         "Legacy Monitor changed the modem page or draft");
     const auto confirmation_end=Clock::now()+std::chrono::milliseconds(1600);
     while(Clock::now()<confirmation_end)Fl::wait(.005);
-    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
+    require(selector->value()==3&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
         app.application.detached_monitor().has_value()&&app.application.page()==ui::Page::legacy_map,
         "Legacy Monitor did not restore the selector and retain the page");
-    selector->picked(selector->menu()+3);refresh();
+    selector->picked(selector->menu()+4);refresh();
     require(app.application.detached_monitor().has_value(),"Repeated monitor selection closed the monitor");
     app.application.close_detached_monitor();
     transcript->apply("Received text\nSent text");
@@ -1944,7 +2015,9 @@ void developer_mode_visibility() {
             for(const auto& tab:app.application.tab_layout(window->w(),window->h())) {
                 const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
                 require(definition!=definitions.end(),"Native tab has no shared definition");
-                auto* button=find_button(*window,definition->title);require(button&&static_cast<bool>(button->visible_r())==tab.visible,
+                // Legacy and Matrix have separate tabs with the same Satellite caption.
+                auto* button=app.tab_button(tab.page);
+                require(button&&std::string_view(button->label())==definition->title&&static_cast<bool>(button->visible_r())==tab.visible,
                     "Native tab visibility differs from the active modem's declaration");
                 if(tab.visible)require(frame(button)==tab.frame,"Modem/Developer transition retained stale native tab geometry");
                 else {require(!button->take_focus(),"Hidden tab retained keyboard focus");button->do_callback();
@@ -1953,8 +2026,14 @@ void developer_mode_visibility() {
         }
         set_mode(true);
         for(const auto& tab:app.application.tab_layout(window->w(),window->h()))if(tab.visible&&tab.page!=ui::Page::console) {
-            const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
-            auto* button=find_button(*window,definition->title);button->do_callback();refresh();
+            auto* button=app.tab_button(tab.page);button->do_callback();
+            if(tab.page==ui::Page::legacy_satellite) {
+                // Stop before the next poll so native layout tests never claim a radio.
+                const auto tracking=ui::Command::legacy_sat_listen;
+                if(app.application.command_label(tracking)=="Stop tracking")app.application.dispatch(tracking);
+                require(app.application.command_label(tracking)=="Start tracking","Could not disable hardware tracking");
+            }
+            refresh();
             require(app.application.page()==tab.page,"Enabled native tab could not be selected");
             if(tab.page==ui::Page::legacy_suites) {
                 require(find_label(*window,"TX power (W)",true)&&!find_label(*window,"Live RX input",true)&&
@@ -1977,12 +2056,12 @@ void developer_mode_visibility() {
                 app.application.select(ui::Field::legacy_suite_mode,"simulation");refresh();
             }
             set_mode(false);
-            // Web of trust, World map and Frequencies are ordinary Legacy tabs.
             const bool ordinary=tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
-                                tab.page==ui::Page::legacy_radio;
+                                tab.page==ui::Page::legacy_radio||tab.page==ui::Page::legacy_satellite||
+                                tab.page==ui::Page::matrix_satellite;
             if(ordinary) {
                 require(app.application.page()==tab.page&&button->visible_r()&&button->value(),
-                    "Disabling Developer mode hid a regular Legacy tab");
+                    "Disabling Developer mode hid a regular tab");
                 app.application.select_page(ui::Page::console);
             } else {
                 require(app.application.page()==ui::Page::console&&!button->visible_r()&&!button->value(),
@@ -2142,7 +2221,7 @@ void tab_clicks_for_modem(bool matrix) {
     const auto selected=[&](ui::Page page) {
         require(app.application.page()==page,"Native tab click did not select its page");
         for(const auto& definition:ui::pages()) {
-            auto* button=find_button(*window,definition.title);require(button,"Shared tab is missing");
+            auto* button=app.tab_button(definition.id);require(button,"Shared tab is missing");
             require((button->value()!=0)==(definition.id==page),"Native tab selection disagrees with the displayed page");
         }
     };
@@ -2151,7 +2230,7 @@ void tab_clicks_for_modem(bool matrix) {
         for(const auto& initial:ui::pages())for(const auto& target:ui::pages()) {
             if(!in_modem(initial)||!in_modem(target))continue;
             app.application.select_page(initial.id);refresh();selected(initial.id);
-            auto* button=find_button(*window,target.title);
+            auto* button=app.tab_button(target.id);
             CallbackProbe probe(*button);
             const int px=button->x()+button->w()/2,py=button->y()+button->h()/2;
             pointer(FL_PUSH,px,py);
@@ -2170,7 +2249,7 @@ void tab_clicks_for_modem(bool matrix) {
     }
     for(const auto& target:ui::pages()) {
         if(!in_modem(target))continue;
-        auto* button=find_button(*window,target.title);
+        auto* button=app.tab_button(target.id);
         const int px=button->x()+button->w()/2,py=button->y()+button->h()/2;
         for(bool return_inside:{false,true}) {
             CallbackProbe probe(*button);
@@ -4133,7 +4212,7 @@ int main(int argc,char** argv) {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--legacy-presentation") {
-            styled_transcript_and_pointer();legacy_signed_copy_visibility();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
+            legacy_satellite_wheel();styled_transcript_and_pointer();legacy_signed_copy_visibility();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--layout-lifecycle") {
             theme::apply_palette();layout_lifecycle();return 0;
@@ -4168,7 +4247,8 @@ int main(int argc,char** argv) {
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
-            Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"momentary_actions",momentary_actions},
+            Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"legacy_satellite_wheel",legacy_satellite_wheel},
+            Probe{"momentary_actions",momentary_actions},
             Probe{"practice_key_presentation",practice_key_presentation},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},

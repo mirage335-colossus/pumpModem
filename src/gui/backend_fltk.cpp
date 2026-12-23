@@ -259,6 +259,10 @@ public:
     explicit NativeControlGroup(const ui::Control& control):Fl_Group(0,0,1,1),control_(control) {}
     std::function<void(ui::Command)> dispatch;
     int handle(int event) override {
+        // FLTK makes a second wheel pass over siblings outside the pointer.
+        // A list that fits should yield to its page, never to an unrelated
+        // editor or the Legacy waterfall's history scrollbar.
+        if(event==FL_MOUSEWHEEL&&!Fl::event_inside(this))return 0;
         if(active_r()&&dispatch) {
             if(event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&Fl::event_inside(this)&&
                interactions_.right_pointer(control_).dispatch(dispatch))return 1;
@@ -268,7 +272,7 @@ public:
                (control_.click!=ui::Command::none||control_.double_click!=ui::Command::none)) {
                 if(interactions_.pointer(control_,static_cast<float>(Fl::event_x()),static_cast<float>(Fl::event_y())).dispatch(dispatch))return 1;
             }
-            if(event==FL_MOUSEWHEEL&&Fl::event_inside(this)&&
+            if(event==FL_MOUSEWHEEL&&
                ui::ControlInteractions::wheel(control_,-Fl::event_dy(),Fl::event_ctrl()).dispatch(dispatch))return 1;
         }
         return Fl_Group::handle(event);
@@ -1111,6 +1115,10 @@ public:
 #ifdef DATAPUMP_FLTK_ADAPTER_TEST
     void verify_disabled_editor_presentation();
     void verify_detached_monitor();
+    Fl_Button* tab_button(ui::Page page) const {
+        for(const auto& [id,button]:tabs)if(id==page)return button;
+        return nullptr;
+    }
 #endif
     int run() {
         while(!application.finished()) {

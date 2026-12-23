@@ -29,6 +29,9 @@ uses **IC-7100 USB** to follow RF Shift without changing RF power. Satellite
 takes exclusive tracking control with the paired USB codec and shows its
 own live map. Its full-window and tab views share the same projection,
 camera, station and satellite. Escape returns from the expanded map.
+The mouse wheel over the satellite list scrolls its rows. If all rows
+fit, the enclosing page can scroll. Neither action should seek the
+waterfall history or scroll another editor.
 Both views continuously search for FT4 and FT8. Place the shared
 **FT4/FT8 Intensive** checkbox immediately left of **GPU**. Keep
 Legacy Console, Legacy Satellite and Matrix Satellite synchronized
