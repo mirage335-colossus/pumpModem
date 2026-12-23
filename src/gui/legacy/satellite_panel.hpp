@@ -140,6 +140,7 @@ private:
     void update_references(double utc,bool observe);
     satellite::FrequencyTrim calibration(std::size_t index,double utc,double q) const;
     void show_trim(std::size_t);
+    void show_offset();
     struct ScanRestore {
         std::string operation,target,list,trim;
         std::optional<double> offset;

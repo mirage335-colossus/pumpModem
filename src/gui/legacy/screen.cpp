@@ -66,7 +66,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Blank selects the automatic search window. Enter 0 for the nominal channel. QO-100 offsets start at the chosen mode's channel. Set RX and TX trims separately in Setup.");
+        "Clear for Auto or enter 0 for the nominal channel. A signed offset moves the paired channel on a linear relay, or only RX for FM and beacons. QO-100 uses the chosen mode's channel. Click Apply. Doppler tracking stays automatic.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",

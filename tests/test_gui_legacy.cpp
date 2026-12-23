@@ -90,6 +90,28 @@ void satellite_geometry(const Application& app) {
               "Satellite FT search, waterfall or real-time text controls overlap");
     }
 }
+void satellite_offset() {
+    using F=ui::Field;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.select_page(ui::Page::legacy_satellite);
+    const auto& offset=control(F::legacy_sat_offset);
+    const auto& state=app.field(offset.field);
+    check(!app.field(F::developer_mode).checked&&app.control(offset).visible&&app.control(offset).enabled&&
+          state.text.empty()&&state.transient_text=="Auto"&&state.disabled_text=="Auto",
+          "Ordinary satellite tuning must present Auto without inserting it into the editor");
+    app.edit(offset.field,"+5000");
+    app.activate(ui::Command::legacy_sat_apply);
+    for(bool developer:{true,false}) {
+        app.toggle(F::developer_mode,developer);
+        check(app.control(offset).visible&&state.text=="+5000"&&state.transient_text.empty()&&state.disabled_text.empty(),
+              "Developer mode hid or replaced the channel offset");
+    }
+    app.edit(offset.field,"");
+    check(state.transient_text=="Auto · Apply","Clearing a manual channel prematurely indicated Auto");
+    app.activate(ui::Command::legacy_sat_apply);
+    check(state.text.empty()&&state.transient_text=="Auto","Applying a blank offset did not restore Auto");
+}
 void shared_ft_controls() {
     using F=ui::Field;using P=ui::Page;
     // No session start or audio polling. Exercise the real shared controls
@@ -1042,6 +1064,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();satellite_offset();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -303,6 +303,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     for(std::size_t i=0;i<catalog().size();++i)
         target.options.push_back({std::to_string(i),std::string(catalog()[i].name)});
     target.selected="auto";
+    show_offset();
     auto& el=f(F::legacy_sat_minimum);
     for(auto s:{"0","5","10","20","30","45"})el.options.push_back({s,std::string(s)+"°"});
     el.selected="5";
@@ -504,10 +505,18 @@ void SatellitePanel::toggle_tracking() {
     if(tracking_) {tracking_=false;release();}
     else {apply();tracking_=!dirty_;if(tracking_)release_result_.reset();}
 }
+void SatellitePanel::show_offset() {
+    // Keep the automatic readout out of the edit buffer so typing a signed
+    // channel doesn't append to "Auto". Zero is an explicit channel choice.
+    auto& field=f(F::legacy_sat_offset);
+    field.transient_text=field.text.empty()?(offset_?"Auto · Apply":"Auto"):"";
+    field.disabled_text=field.transient_text;
+}
 void SatellitePanel::apply() {
     const auto lat=parse(f(F::legacy_sat_latitude).text,90),lon=parse(f(F::legacy_sat_longitude).text,180);
-    const auto& trim=f(F::legacy_sat_offset).text;
-    const auto offset=parse(trim,geo_selected()?500000:100000);
+    auto& channel=f(F::legacy_sat_offset).text;
+    const bool automatic=channel.empty()||channel=="Auto"||channel=="auto";
+    const auto offset=automatic?std::nullopt:parse(channel,geo_selected()?500000:100000);
     const auto& tx_text=f(F::legacy_sat_tx_trim).text;
     const auto tx=tx_text.empty()?std::optional(0.):parse(tx_text,20000);
     const auto& rx_text=f(F::legacy_sat_rx_trim).text;
@@ -519,7 +528,7 @@ void SatellitePanel::apply() {
     if(!tx||(!auto_rx&&!rx)||trim_target>=catalog().size()) {
         dirty_=true;error_="Check RX trim (±100000 Hz) and TX trim (±20000 Hz).";return;
     }
-    if(!lat||!lon||(!trim.empty()&&!offset)||(!port.empty()&&!port.starts_with("/dev/ttyUSB"))) {
+    if(!lat||!lon||(!automatic&&!offset)||(!port.empty()&&!port.starts_with("/dev/ttyUSB"))) {
         dirty_=true;error_="Check latitude, longitude, offset and local USB port.";return;
     }
     if(geo_selected()) {
@@ -549,13 +558,15 @@ void SatellitePanel::apply() {
     }
     const auto& mode=catalog()[trim_target];
     trims_.set(mode,{rx,mode.receive_only()?0.:*tx});
-    offset_=offset;dirty_=false;error_.clear();reload();
+    if(automatic)channel.clear();
+    offset_=offset;show_offset();dirty_=false;error_.clear();reload();
 }
 bool SatellitePanel::edit(F field,std::string_view value) {
     if(!visible_||(field!=F::legacy_sat_tx_trim&&field!=F::legacy_sat_rx_trim&&
                    (field<F::legacy_sat_qo_rx_lo||field>F::legacy_sat_qo_gain)&&
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
     f(field).text=value;
+    if(field==F::legacy_sat_offset)show_offset();
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
 void SatellitePanel::profile(Profile mode) {
@@ -607,7 +618,7 @@ bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
        requested_profile()==entry.profile&&!offset_)return true;
     if(!scan_)scan_=ScanRestore{f(F::legacy_sat_operation).selected,f(F::legacy_sat_target).selected,
                                f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_};
-    offset_.reset();f(F::legacy_sat_offset).text.clear();
+    offset_.reset();f(F::legacy_sat_offset).text.clear();show_offset();
     preset(entry);
     return true;
 }
@@ -626,7 +637,7 @@ void SatellitePanel::scan_finish() {
     f(F::legacy_sat_target).selected=scan_->target;
     f(F::legacy_sat_list).selected=scan_->list;
     f(F::legacy_sat_offset).text=scan_->trim;
-    offset_=scan_->offset;scan_.reset();setup_visibility();invalidate();
+    offset_=scan_->offset;show_offset();scan_.reset();setup_visibility();invalidate();
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;

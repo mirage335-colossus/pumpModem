@@ -595,10 +595,13 @@ void test_search_windows() {
                   detail.find("20% target")!=detail.npos,"Auto did not describe the modeled tone demand");
             panel.edit(F::legacy_sat_offset,"0");panel.apply();
             panel.poll(utc+1,ft,false);
-            check(field(F::legacy_sat_detail).text.find("FT offset 0 Hz")!=status.npos,
+            check(field(F::legacy_sat_detail).text.find("FT offset 0 Hz")!=status.npos&&
+                  field(F::legacy_sat_offset).text=="0"&&field(F::legacy_sat_offset).transient_text.empty(),
                   "explicit zero must recover the preset");
-            panel.edit(F::legacy_sat_offset,"");panel.apply();panel.poll(utc+2,ft,false);
-            check(status.find(std::string("Auto ")+trim+" Hz")!=status.npos,"clearing offset did not restore Auto");
+            panel.edit(F::legacy_sat_offset,norad==44909?"Auto":"");panel.apply();panel.poll(utc+2,ft,false);
+            check(status.find(std::string("Auto ")+trim+" Hz")!=status.npos&&
+                  field(F::legacy_sat_offset).text.empty()&&field(F::legacy_sat_offset).transient_text=="Auto",
+                  "automatic offset did not restore the satellite search window");
             if(norad==43803) {
                 panel.show_tab(ui::Command::legacy_sat_setup);
                 panel.select(F::legacy_sat_gain,"6");
@@ -972,7 +975,8 @@ void test_globe_scan() {
     panel.apply();
     check(panel.scan_available(*rs,now)&&!panel.scan_available(*rs,now+orbit.period_seconds()/2),
           "scanner selected a satellite below the horizon or skipped an overhead pass");
-    check(panel.scan_prepare(*rs)&&!panel.scan_tuned(*rs)&&field(F::legacy_sat_offset).text.empty(),
+    check(panel.scan_prepare(*rs)&&!panel.scan_tuned(*rs)&&field(F::legacy_sat_offset).text.empty()&&
+          field(F::legacy_sat_offset).transient_text=="Auto",
           "failed to prepare automatic satellite scan dial");
     const auto index=std::to_string(index_of(44909));
     legacy::Config config{legacy::Mode::ft4,1500};
@@ -1035,7 +1039,8 @@ void test_globe_scan() {
           "display changes must leave the real pass untouched");
     panel.scan_finish();
     check(!panel.scan_tuned(*rs)&&field(F::legacy_sat_target).selected=="auto"&&
-          field(F::legacy_sat_operation).selected=="voice"&&field(F::legacy_sat_offset).text=="123",
+          field(F::legacy_sat_operation).selected=="voice"&&field(F::legacy_sat_offset).text=="123"&&
+          field(F::legacy_sat_offset).transient_text.empty(),
           "scan failed to restore the original operation and offset");
     panel.toggle_tracking();
     check(!panel.scan_ready()&&!panel.scan_prepare(*rs),"scan restarted explicitly stopped tracking");

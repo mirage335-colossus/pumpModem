@@ -104,10 +104,18 @@ tone only. Listen first. If needed, wait for tuning confirmation, use
 physical PTT for two seconds and release it, then select **FM voice** to
 restore 67 Hz for the ten-minute window. Data Pump never sends the burst. If
 the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
-Linear transponders
-use USB down and LSB up when inverting, USB up otherwise. **Offset (Hz)** moves the linear channel in the satellite frame. For FM it trims RX
-only. Detected microphone PTT holds tuning until you release it, so use short
-overs when Doppler is changing rapidly.
+Inverting linear transponders use USB down and LSB up. Noninverting ones
+use USB both ways. Detected microphone PTT holds tuning until you release
+it, so use short overs when Doppler is changing rapidly.
+
+**Offset (Hz)** is available with Developer mode off. Leave it on **Auto**
+for ordinary operation. Click the field to enter a signed channel offset
+and click **Apply**. On a linear relay this moves the receive channel and
+its paired uplink. On FM or a beacon it moves reception only. Doppler
+tracking continues in either case. Enter **0** for the nominal channel.
+To return to automatic tuning, clear the field or type **Auto**, then
+click **Apply**. A manual offset carries over when the satellite changes.
+See the [satellite tuning examples](legacy-frequencies.md#satellite-search-presets).
 
 **Satellite calibration.** In **Setup**, use **Trim for** to select a
 mode, edit **RX trim Hz** and **TX trim Hz**, then **Apply** before

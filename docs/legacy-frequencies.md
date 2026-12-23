@@ -132,7 +132,8 @@ A preset implies neither a dedicated channel nor
 permission to transmit. See the [search-window evidence](../_ref/satellite/Astra-6.3/legacy-extra-search-windows.md).
 
 Leave **Offset (Hz)** blank on Satellite to follow the automatic search
-window. For FT4 and FT8 this moves the RS-44 dial to 435.610300 MHz
+window. The unfocused field shows **Auto**. For FT4 and FT8 this moves
+the RS-44 dial to 435.610300 MHz
 (−1700 Hz) and JO-97 to 145.855800 MHz (−1200 Hz), before Doppler.
 RS-44's automatic relay RX reference starts at −2600 Hz for voice,
 Morse and other data. Its FT receive window is 900 Hz above that reference.
