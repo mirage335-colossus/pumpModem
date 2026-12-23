@@ -851,7 +851,8 @@ struct Session::Impl {
                 const auto p=std::find_if(ui::pages().begin(),ui::pages().end(),[&](const auto& page){return page.id==tab.page;});
                 if(p==ui::pages().end())continue;
                 const auto r=screen(tab.frame);const int n=static_cast<int>(pages.size());pages.push_back(tab.page);
-                fill(r,app.page()==tab.page,focus_tab==n,true,layers.enable_background);line_text(editor_content(r),p->name,Tone::normal,layers.enable_background,true);
+                fill(r,app.page()==tab.page,focus_tab==n,true,layers.enable_background);
+                line_text(editor_content(r),p->title,Tone::normal,layers.enable_background,true);
                 if(layers.enable_background)hit(Hit::Kind::tab,r,n);
             }
             declarations(ui::console_screen(),layers.enable_background,false);

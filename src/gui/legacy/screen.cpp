@@ -21,10 +21,16 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
     auto c=placed(Kind::action,Field::count,label,slot,page,help);
     c.command=command;return c;
 }
-void add_satellite_screen(std::vector<Control>& controls) {
+Control ft_slot(Page page,Slot slot=Slot::none) {
+    auto c=placed(Kind::choice,Field::legacy_ft_slot,"FT TX slot (UTC)",slot,page,
+        "Choose Next available, Even or Odd for FT4/FT8 on Console, Templates or Satellite. "
+        "Satellite can also tune to a recent decoded signal and select its opposite TX period. The draft stays unchanged.");
+    c.purpose=ControlPurpose::operating_parameter;
+    return c;
+}
+void add_operating_screen(std::vector<Control>& controls,Page page) {
     using F=Field;
     using C=Command;
-    constexpr auto page=Page::legacy_satellite;
     const auto source_count=controls.size();
     auto add=[&](Control c,Rect cell) {
         c.page=page;c.slot=Slot::none;c.page_cell=cell;c.row=cell.y;
@@ -55,6 +61,53 @@ void add_satellite_screen(std::vector<Control>& controls) {
         for(std::size_t i=0;i<source_count;++i)
             if(controls[i].page==Page::console&&controls[i].slot==slot)add(controls[i],cell);
     };
+    auto operating_controls=[&](int row) {
+        shared(Slot::legacy_profile,{0,row,244,28});
+        shared(Slot::legacy_carrier,{244,row,147,28});
+        shared(Slot::legacy_volume,{391,row,163,28});
+        shared(Slot::legacy_squelch,{554,row,147,28});
+        shared(Slot::legacy_live,{701,row,100,28});
+        shared(Slot::legacy_read_labels,{801,row,175,28});
+        shared(Slot::legacy_transmit,{976,row,204,28});
+        const int plot=row+58;
+        shared(Slot::legacy_waterfall,{0,plot,510,640-plot});
+        shared(Slot::legacy_history_scroll,{510,plot,30,640-plot});
+        if(page==Page::legacy_templates) {
+            // Keep the draft in sight alongside Transmit even at minimum height.
+            shared(Slot::legacy_text,{540,plot,640,76});
+            shared(Slot::legacy_transcript,{540,plot+102,640,640-plot-102});
+        } else {
+            shared(Slot::legacy_transcript,{540,plot,640,78});
+            shared(Slot::legacy_text,{540,578,640,62});
+        }
+        shared(Slot::legacy_console_status,{0,646,725,32});
+        shared(Slot::legacy_signature,{725,646,160,32});
+        shared(Slot::legacy_duration,{885,646,295,32});
+    };
+    if(page==Page::legacy_templates) {
+        setting(Kind::text,F::legacy_callsign,{0,22,235,28},"My callsign",
+            "Shared with Console and Web of trust. Enter your own callsign.");
+        setting(Kind::text,F::legacy_template_grid,{235,22,221,28},"Grid (auto if blank)",
+            "Four-character Maidenhead grid, e.g. EM10. Blank uses the applied satellite station when available.");
+        setting(Kind::text,F::legacy_template_other,{456,22,256,28},"Other callsign",
+            "Type the station you want to address. Received text is never copied here.");
+        auto preview=[&](F field,int y,const char* label) {
+            auto c=placed(Kind::text,field,label,Slot::none,page);
+            c.read_only=c.hide_label=true;c.font_size=16;c.byte_limit=96;
+            c.purpose=ControlPurpose::presentation;
+            add(c,{130,y,582,32});
+        };
+        button(C::legacy_use_cq,{0,61,130,32},"Use CQ","Replace the draft with this CQ. Review it before transmitting.");
+        preview(F::legacy_template_cq,61,"CQ preview");
+        button(C::legacy_use_73,{0,101,130,32},"Use 73","Replace the draft with this sign-off. Review it before transmitting.");
+        preview(F::legacy_template_73,101,"73 preview");
+        readout(F::legacy_template_context,{718,22,462,111},"Operating context",
+            "The radio follows the originating Console or Satellite view. Check tuning before transmitting.");
+        add(ft_slot(page),{0,160,210,28});
+        shared(Slot::legacy_ft_status,{210,160,970,28});
+        operating_controls(214);
+        return;
+    }
     setting(Kind::choice,F::legacy_sat_operation,{0,22,245,28},"Operation",
         "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface. Leave Beacon on Auto offset to refine predictions from repeated direct beacon passes.");
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
@@ -135,35 +188,21 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_projection,{655,339,167,28},"Map view",
         "Drag the 3D globe to rotate. Full map also offers altitude scale and rotation controls.");
     button(C::legacy_sat_full_map,{822,339,168,28},"Full map","Expand the satellite map. Press Escape to return.");
-    setting(Kind::choice,F::legacy_ft_slot,{990,339,190,28},"FT TX slot (UTC)",
-        "Next available, even or odd UTC periods. Tune / reply entries select a recent decoded signal and its opposite TX period. The draft is preserved. Check it before Transmit.");
+    add(ft_slot(page),{990,339,190,28});
     shared(Slot::legacy_ft_status,{655,369,525,22});
-
-    shared(Slot::legacy_profile,{0,417,244,28});
-    shared(Slot::legacy_carrier,{244,417,147,28});
-    shared(Slot::legacy_volume,{391,417,163,28});
-    shared(Slot::legacy_squelch,{554,417,147,28});
-    shared(Slot::legacy_live,{701,417,100,28});
-    shared(Slot::legacy_read_labels,{801,417,175,28});
-    shared(Slot::legacy_transmit,{976,417,204,28});
-    shared(Slot::legacy_waterfall,{0,475,510,165});
-    shared(Slot::legacy_history_scroll,{510,475,30,165});
-    shared(Slot::legacy_transcript,{540,475,640,78});
-    shared(Slot::legacy_text,{540,578,640,62});
-    shared(Slot::legacy_console_status,{0,646,725,32});
-    shared(Slot::legacy_signature,{725,646,160,32});
-    shared(Slot::legacy_duration,{885,646,295,32});
+    operating_controls(417);
 }
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
+        (field>=Field::legacy_template_grid&&field<=Field::legacy_template_context)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
         field==Field::legacy_sat_trim_target||field==Field::legacy_sat_rx_trim||field==Field::legacy_sat_tx_trim||
         (field>=Field::legacy_sat_qo_rx_lo&&field<=Field::legacy_sat_qo_monitor);
 }
 bool owns(Command command) {
-    return command==Command::legacy_transmit||
+    return command==Command::legacy_transmit||command==Command::legacy_use_cq||command==Command::legacy_use_73||
         (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
         (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup)||
         (command>=Command::legacy_scan_add&&command<=Command::legacy_scan_start);
@@ -257,6 +296,7 @@ const std::vector<Control>& screen() {
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
+        ft_slot(Page::console,Slot::legacy_ft_slot),
         placed(Kind::label,Field::legacy_rig_status,"",Slot::legacy_rig_status,Page::console,
             "Console leaves RF power under manual control. PO and ALC are raw meter peaks (0–255). "
             "A dash means no sample. Check actual output separately, even if PO reads zero."),
@@ -520,7 +560,8 @@ const std::vector<Control>& screen() {
     log.multiline=true;log.tab_navigation=true;log.scrollable=true;log.read_only=true;
     log.appends_text=true;log.byte_limit=legacy_suite_log_byte_limit;
     result.push_back(log);
-    add_satellite_screen(result);
+    add_operating_screen(result,Page::legacy_satellite);
+    add_operating_screen(result,Page::legacy_templates);
     return result;
     }();
     return controls;

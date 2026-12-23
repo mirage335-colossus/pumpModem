@@ -600,7 +600,8 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(legacy_ui::owns(command)) {
-        if(command==ui::Command::legacy_scan_start&&!enabled(command))return;
+        if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_use_cq||
+            command==ui::Command::legacy_use_73)&&!enabled(command))return;
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         return;
     }
@@ -914,7 +915,8 @@ bool Application::page_visible(ui::Page page) const {
     } else if(impl_->legacy_selected()) {
         if(page!=ui::Page::console&&page!=ui::Page::legacy_trust&&page!=ui::Page::legacy_map&&
            (page!=ui::Page::legacy_satellite||launch.simulation_only||launch.smoke)&&
-           page!=ui::Page::legacy_radio&&page!=ui::Page::legacy_practice&&page!=ui::Page::legacy_suites)return false;
+           page!=ui::Page::legacy_templates&&page!=ui::Page::legacy_radio&&
+           page!=ui::Page::legacy_practice&&page!=ui::Page::legacy_suites)return false;
     } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
@@ -1106,6 +1108,8 @@ bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::legacy_sat_full_map)
         return !closing()&&impl_->legacy_selected()&&page()==ui::Page::legacy_satellite&&!impl_->overlay;
     if(command==ui::Command::legacy_scan_start&&(launch.simulation_only||launch.smoke))return false;
+    if((command==ui::Command::legacy_use_cq||command==ui::Command::legacy_use_73)&&
+       page()!=ui::Page::legacy_templates)return false;
     if(command==ui::Command::satellite_full_map)
         return !closing()&&impl_->matrix_selected()&&page()==ui::Page::matrix_satellite&&!impl_->overlay;
     if(command==ui::Command::fast_toggle_qr_expanded)return !closing()&&impl_->fast_selected()&&page()==ui::Page::console;
@@ -1216,12 +1220,15 @@ std::uint64_t Application::revision() const { return impl_->controller.revision(
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
-        if(impl_->legacy_selected()&&(impl_->page==ui::Page::console||impl_->page==ui::Page::legacy_satellite)&&page!=impl_->page)
+        const auto legacy_live=[](ui::Page p) {
+            return p==ui::Page::console||p==ui::Page::legacy_satellite||p==ui::Page::legacy_templates;
+        };
+        if(impl_->legacy_selected()&&legacy_live(impl_->page)&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
                 impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio);
-                impl_->legacy_controller.console_page(page==ui::Page::console||page==ui::Page::legacy_satellite);
+                impl_->legacy_controller.console_page(legacy_live(page));
             }
             if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
             impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);

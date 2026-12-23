@@ -124,7 +124,7 @@ Receive calibration, converter shifts and Doppler stay off this scale.
 
 ### Legacy operation
 
-Legacy has **Console**, **Satellite**, **Web of trust**, **World map** and
+Legacy has **Console**, **Satellite**, **Templates**, **Web of trust**, **World map** and
 **Frequencies** tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
 [Legacy Satellite](legacy-modem.md#live-satellite-operation) shares the
 draft, waterfall, receiver and monitor with Console. Console optionally
@@ -156,10 +156,19 @@ when a modem is hidden. Legacy uses its GPU checkbox for live and
 historical FT candidate search. Matrix FT searches stay on CPU.
 Preserve the full distress warning if it needs the header space.
 Under **Auto**, entering Legacy Satellite starts passive tracking unless
-the operator explicitly stopped it. Leaving cancels the Legacy live send
-and releases the station. Never transfer an outstanding request
+the operator explicitly stopped it.
+[Templates](legacy-modem.md#quick-diagnostic-templates) shares the originating
+Console or Satellite operating context, including the draft, history and FT slot.
+**Use CQ** and **Use 73** replace only the draft, with no routing change,
+slot reservation, automatic reply or transmission. Leaving satellite
+operation cancels the Legacy live send and releases the station.
+Never transfer an outstanding request
 to another relay, a future pass, Console audio or practice playback.
-Legacy Satellite offers an explicit even or odd UTC period for FT4 and FT8.
+Legacy Console, Templates and Satellite share one **FT TX slot (UTC)**
+selector for FT4 and FT8. Honor the chosen parity in the preview and
+reservation on direct radio, manual audio and live loopback. A change
+of view cannot transfer a reservation between tuning owners. Only the
+active satellite context offers recent signal tuning suggestions.
 Date received periods from the original audio. Keep any suggested reply
 parity in the filtered RX transcript. Received data never selects TX timing.
 Freeze the chosen period on Transmit and retain the draft on a missed

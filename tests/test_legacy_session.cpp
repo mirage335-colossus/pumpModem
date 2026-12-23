@@ -127,6 +127,10 @@ void direct_ft_slots() {
         const auto cutoff=start-FtSlot::radio_lead-FtSlot::capture_release;
         const auto target=FtSlot::next(mode,cutoff,tick);
         check(target.utc==start&&target.start==tick+(start-cutoff),"Wrong direct FT waveform start");
+        const auto manual_cutoff=start-FtSlot::audio_lead-FtSlot::capture_release;
+        check(FtSlot::next(mode,manual_cutoff,tick,FtParity::odd,FtSlot::audio_lead).utc==start&&
+              FtSlot::next(mode,manual_cutoff+1ms,tick,FtParity::odd,FtSlot::audio_lead).utc==start+2*period,
+              "Manual audio did not honor the requested parity at the handoff cutoff");
         check(FtSlot::next(mode,cutoff+1ms,tick).utc==start+period,"Too little time for capture release");
         check(target.clock_valid(cutoff+2s,tick+2s)&&!target.clock_valid(cutoff+3s,tick+2s)&&
               !target.clock_valid(cutoff+1s,tick+2s),"FT slot ignored a UTC step");
@@ -150,21 +154,23 @@ void direct_ft_slots() {
               "Negative UTC slot floor incorrect");
         check(FtSlot::audio_start(mode,system_clock::time_point{}-period+FtSlot::offset(mode))==
               system_clock::time_point{}-period+FtSlot::offset(mode),"Negative UTC exact offset skipped");
-        for(bool jumped:{false,true}) {
+        for(bool direct:{false,true})for(bool jumped:{false,true}) {
             const auto now=system_clock::now();
             const auto mono=steady_clock::now();
             Settings settings{{mode,1500},"fixture",true};
             settings.ft_slot=jumped?FtSlot::next(mode,now,mono-1s):FtSlot::next(mode,now-1min,mono-1min);
             unsigned ready=0,finished=0;
-            settings.playback_ready=[&](std::stop_token){++ready;return true;};
-            settings.playback_heartbeat=[]{return true;};
-            settings.playback_finish=[&]{++finished;};
+            if(direct) {
+                settings.playback_ready=[&](std::stop_token){++ready;return true;};
+                settings.playback_heartbeat=[]{return true;};
+                settings.playback_finish=[&]{++finished;};
+            }
             Session session;
             session.configure(settings);
             session.transmit_text("CQ AB3PI EM10");
             wait([&]{return !session.active();});
             const auto result=session.poll();
-            check(!ready&&finished==1&&!result.sent_bytes&&!result.generated_samples&&
+            check(!ready&&finished==(direct?1u:0u)&&!result.sent_bytes&&!result.generated_samples&&
                   result.error.find(jumped?"clock moved":"handoff missed")!=std::string::npos,
                   "Missed FT slot rolled over, keyed or committed a draft");
         }

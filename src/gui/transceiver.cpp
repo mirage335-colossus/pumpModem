@@ -46,6 +46,10 @@ bool Transceiver::direct() const {
     return legacy.scanning()||legacy.field(F::legacy_rig).selected=="usb";
 }
 void Transceiver::view(const std::string& selected,P visible,bool live) {
+    // Templates edits the current Legacy draft. Keep the originating
+    // station context, including a stopped satellite tracker.
+    if(selected=="legacy"&&visible==P::legacy_templates)
+        visible=modem=="legacy"&&page==P::legacy_satellite?P::legacy_satellite:P::console;
     if(modem!=selected||page!=visible)offset_edit.reset();
     modem=selected;page=visible;running=live&&modem!="screensaver";
     if(modem=="screensaver")force="auto";

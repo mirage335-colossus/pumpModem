@@ -501,6 +501,34 @@ ui::Rect mfd_key(const framebuffer::Session& session,unsigned number) {
 bool scene_text(const framebuffer::Session& session,std::string_view value) {
     return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text.find(value)!=std::string::npos;});
 }
+void legacy_template_buttons() {
+    using F=ui::Field;
+    Application app({});
+    select_legacy_without_audio(app);
+    app.select(F::legacy_profile,"ft4");
+    framebuffer::Session session(app,false);
+    session.resize({ui::legacy_min_width,ui::legacy_min_height,{8,18}});session.tick();
+    const auto press=[&](std::string_view label) {
+        const auto& items=session.scene().primitives;
+        const auto item=std::ranges::find_if(items,[&](const auto& p) {
+            return p.kind==surface::Primitive::Kind::text&&p.text==label&&p.enabled;
+        });
+        if(item==items.end())throw std::runtime_error("Missing Legacy tab or button "+std::string(label));
+        click(session,item->bounds.x+2,item->bounds.y+2);
+    };
+    press("Next available");press("Odd");
+    press("Templates");
+    require(app.field(F::legacy_ft_slot).selected=="odd","Console slot did not reach Templates");
+    press("Odd");press("Even");
+    require(app.field(F::legacy_ft_slot).selected=="even","Templates slot menu failed");
+    app.edit(F::legacy_callsign,"AB3PI");app.edit(F::legacy_template_grid,"EM10");
+    app.edit(F::legacy_template_other,"K4YYL");session.tick();
+    require(scene_text(session,"CQ AB3PI EM10")&&scene_text(session,"K4YYL AB3PI 73"),
+            "The two diagnostic previews must be visible together");
+    press("Use CQ");require(app.field(F::legacy_text).text=="CQ AB3PI EM10","CQ draft click failed");
+    press("Use 73");require(app.field(F::legacy_text).text=="K4YYL AB3PI 73","73 draft click failed");
+    app.close();
+}
 void screensaver_visibility() {
     Application app({});
     require(app.field(ui::Field::fast_mode).selected=="screensaver"&&app.page()==ui::Page::screensaver,
@@ -716,7 +744,7 @@ void mfd_operating_subset() {
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
         {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
-        {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"Clear RX","TX"}}
+        {"legacy",{"Legacy Mdm","Modulation","FT TX slot (UTC)","Squelch","TX vol"},{"Clear RX","TX"}}
     };
     for(bool developer:{false,true})for(const auto& inventory:inventories) {
         const auto* modem=inventory.modem;
@@ -770,6 +798,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

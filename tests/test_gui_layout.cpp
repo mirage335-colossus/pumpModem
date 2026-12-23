@@ -193,7 +193,7 @@ void legacy_compact_geometry() {
               "Legacy squelch must align with the signer and leave room for volume");
         if(size.w==1244&&size.h==800+transceiver_row_height)
             check(waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
-        for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,
+        for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_ft_slot,
                              Slot::legacy_rig_status,
                              Slot::legacy_ft_status,Slot::legacy_console_status,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
@@ -334,10 +334,11 @@ void legacy_compact_geometry() {
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
               "Legacy map source controls overlap");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
-            send=layout[Slot::legacy_send_key];
+            ft_slot=layout[Slot::legacy_ft_slot],send=layout[Slot::legacy_send_key];
         check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&
-              carrier.y==profile.y&&carrier.x+carrier.w<send.x&&send.x+send.w<layout[Slot::legacy_transmit].x,
-              "Legacy modulation, carrier and send controls overlap");
+              carrier.y==profile.y&&carrier.x+carrier.w<ft_slot.x&&ft_slot.y==carrier.y&&
+              ft_slot.w>=144&&ft_slot.x+ft_slot.w<send.x&&send.x+send.w<layout[Slot::legacy_transmit].x,
+              "Legacy modulation, carrier, FT slot and send controls overlap");
         const auto rig_status=layout[Slot::legacy_rig_status],audio_status=layout[Slot::legacy_console_status];
         check(audio_status.w>=330&&audio_status.x+audio_status.w<rig_status.x&&rig_status.w>=230&&
               rig_status.x+rig_status.w+12==volume.x&&rig_status.y==volume.y,

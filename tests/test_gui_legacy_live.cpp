@@ -45,6 +45,9 @@ std::size_t position=0;
 std::atomic<int> inputs=0,outputs=0,capture_starts=0,default_captures=0;
 std::atomic<unsigned> playback_starts=0;
 std::atomic<bool> playback_had_input=false;
+// Optional wall-clock observation of the first generated playback block.
+std::atomic<bool> timestamp_playback=false;
+std::atomic<std::int64_t> first_playback_us=0;
 std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
 std::atomic<datapump::audio::ChannelMode> input_channels=datapump::audio::ChannelMode::stereo;
@@ -131,6 +134,12 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
             fixture::sidetone_paused=false;
         }
         const auto n=source(block);if(!n)break;
+        if(fixture::timestamp_playback) {
+            std::int64_t empty=0;
+            const auto now=std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            fixture::first_playback_us.compare_exchange_strong(empty,now);
+        }
         if(loopback)rendered.insert(rendered.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
         if(fixture::fail_after_block.exchange(false)) {
@@ -591,6 +600,8 @@ void satellite_navigation() {
     app.edit(F::legacy_sat_qo_rx_lo,"10050");
     app.edit(F::legacy_sat_qo_tx_lo,"2256");
     app.edit(F::legacy_sat_qo_gain,"10");
+    app.edit(F::legacy_sat_latitude,"30.50");
+    app.edit(F::legacy_sat_longitude,"-97.80");
     app.select(sat(F::legacy_sat_qo_monitor),"duplex");
     app.dispatch(C::legacy_sat_apply);
     check(app.field(F::legacy_sat_qo_monitor).selected=="duplex"&&
@@ -622,6 +633,31 @@ void satellite_navigation() {
     check(std::ranges::find(satellites,jo97,&ui::Record::id)!=satellites.end(),"Satellite list omits JO-97");
     app.select(sat(F::legacy_sat_list),jo97);
     check(app.field(F::legacy_sat_target).selected==jo97,"Clicking a satellite did not select its target");
+    // Templates is a drafting aid. Visiting it from Satellite must leave the
+    // current receiver and tracking context alone, and must never key TX.
+    app.select(sat(F::legacy_ft_slot),"odd");
+    app.edit(F::legacy_text,"DRAFT");
+    const auto discoveries_before_templates=discoveries.load();
+    const auto captures_before_templates=fixture::capture_starts.load();
+    app.navigate(P::legacy_templates);
+    check(app.page()==P::legacy_templates&&app.page_visible(P::legacy_templates)&&
+          app.field(F::legacy_template_context).text.find("Satellite")!=std::string::npos&&
+          app.field(F::legacy_sat_target).selected==jo97&&app.field(F::legacy_sat_operation).selected=="ft8"&&
+          !app.enabled(C::legacy_transmit),"Templates lost the Legacy Satellite context or enabled TX");
+    check(app.field(F::legacy_text).text=="DRAFT","Opening Templates changed the draft");
+    app.edit(F::legacy_callsign,"AB3PI");
+    check(app.field(F::legacy_template_grid).text.empty()&&app.field(F::legacy_template_cq).text=="CQ AB3PI EM10",
+          "Blank template grid did not follow the applied station");
+    app.edit(F::legacy_template_other,"K1ABC");
+    app.dispatch(C::legacy_use_cq);
+    check(app.field(F::legacy_text).text=="CQ AB3PI EM10","CQ template did not replace the draft");
+    app.dispatch(C::legacy_use_73);
+    check(app.field(F::legacy_text).text=="K1ABC AB3PI 73","73 template did not replace the draft");
+    app.navigate(P::legacy_satellite);
+    check(app.page()==P::legacy_satellite&&app.field(F::legacy_sat_target).selected==jo97&&
+          app.field(F::legacy_sat_operation).selected=="ft8"&&app.field(F::legacy_ft_slot).selected=="odd"&&
+          discoveries==discoveries_before_templates&&fixture::capture_starts==captures_before_templates&&
+          fixture::playback_starts==playbacks,"Returning from Templates changed tracking or restarted audio");
     const auto tracking=app.command_label(C::legacy_sat_listen);
     app.dispatch(C::legacy_sat_listen);
     const auto stopped=app.command_label(C::legacy_sat_listen);
@@ -874,6 +910,18 @@ void satellite_audio() {
         std::lock_guard lock(fixture::mutex);
         return fixture::inputs==1&&fixture::capture_device==pcm&&ctrl.enabled(C::legacy_transmit);
     });
+    ctrl.select(F::legacy_profile,"ft8");
+    ctrl.edit(F::legacy_text,"K4YYL AB3PI 73");
+    until(ctrl,"preparing Console FT8",[&]{return ctrl.enabled(C::legacy_transmit)&&fixture::inputs==1;});
+    const auto before_console=fixture::playback_starts.load();
+    ctrl.select(F::legacy_ft_slot,"odd");
+    ctrl.transmit();
+    check(ctrl.field(F::legacy_duration).text.starts_with("Reserved ")&&
+          ctrl.field(F::legacy_duration).text.ends_with("Z odd")&&!ctrl.field(F::legacy_ft_slot).enabled,
+          "Direct Console FT8 failed to freeze the chosen period");
+    ctrl.activate(C::legacy_transmit);
+    check(ctrl.field(F::legacy_text).text=="K4YYL AB3PI 73"&&fixture::playback_starts==before_console,
+          "Cancelled Console FT8 reservation played or erased the draft");
     ctrl.edit(F::legacy_dial,"144100000");
     check(!ctrl.enabled(C::legacy_transmit),"RF Shift left a stale dial armed");
     until(ctrl,"following RF Shift in Console",[&]{return ctrl.enabled(C::legacy_transmit)&&
@@ -1504,6 +1552,79 @@ void morse_suite_live() {
 
 // The mock routes actual playback PCM into a separate capture stream.
 // With mode 2 it instead returns silence, so TX echo cannot stand in for RX.
+void console_ft_slots() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;
+    struct Reset {
+        ~Reset() {
+            fixture::timestamp_playback=false;fixture::first_playback_us=0;
+            fixture::suite_loopback=0;fixture::suite_fast=false;
+        }
+    } reset;
+    replace_input({});clear_output();
+    fixture::suite_loopback=2;
+    fixture::suite_fast=true;
+    legacy_ui::Controller controller([]{return true;});
+    controller.select(F::legacy_profile,"ft4");
+    controller.selected(true);
+    until(controller,"opening manual Console capture",[]{return fixture::inputs==1;});
+    controller.edit(F::legacy_text,"CQ AB3PI EM10");
+    const auto before=fixture::playback_starts.load();
+    const auto pick_later_slot=[&] {
+        const auto first=legacy::FtSlot::next(legacy::Mode::ft4,std::chrono::system_clock::now(),
+            std::chrono::steady_clock::now(),legacy::FtParity::any,legacy::FtSlot::audio_lead);
+        const auto parity=legacy::FtSlot::parity(legacy::Mode::ft4,first.boundary(legacy::Mode::ft4));
+        const std::string wanted=parity==legacy::FtParity::even?"odd":"even";
+        controller.select(F::legacy_ft_slot,wanted);
+        check(controller.field(F::legacy_ft_slot).enabled&&controller.field(F::legacy_ft_slot).selected==wanted,
+              "Console did not accept FT4 parity");
+        return wanted;
+    };
+    // Cancelling a reservation should leave the same draft ready to retry.
+    const auto wanted=pick_later_slot();
+    controller.transmit();
+    check(controller.field(F::legacy_duration).text.starts_with("Reserved ")&&
+          controller.field(F::legacy_duration).text.ends_with("Z "+wanted),
+          "Simplex Console ignored the selected FT4 period");
+    controller.activate(C::legacy_transmit);
+    check(controller.field(F::legacy_text).text=="CQ AB3PI EM10"&&fixture::playback_starts==before,
+          "Cancelling a Console FT reservation played audio or removed the draft");
+    const auto play_slot=[&](bool loopback) {
+        const auto parity=pick_later_slot();
+        fixture::first_playback_us=0;fixture::timestamp_playback=true;
+        const auto starts=fixture::playback_starts.load();
+        const auto captures=fixture::capture_starts.load();
+        controller.transmit();
+        const auto reserved=controller.field(F::legacy_duration).text;
+        check(reserved.starts_with("Reserved ")&&reserved.ends_with("Z "+parity),
+              "Console did not reserve the chosen FT4 period");
+        until(controller,"playing the selected manual FT4 slot and resuming RX",[&] {
+            return fixture::playback_starts>starts&&fixture::outputs==0&&fixture::inputs==1&&
+                   controller.field(F::legacy_text).text.empty();
+        },25s);
+        const auto stamp=fixture::first_playback_us.load();
+        check(stamp>0&&fixture::playback_starts==starts+1&&fixture::playback_had_input==loopback,
+              "Console FT4 did not play once with the expected capture ownership");
+        check(loopback||fixture::capture_starts>captures,
+              "Simplex FT4 did not reopen capture after playback");
+        const auto actual=std::chrono::system_clock::time_point{std::chrono::microseconds(stamp)};
+        const auto boundary=legacy::FtSlot::boundary_at(legacy::Mode::ft4,actual);
+        const auto actual_parity=legacy::FtSlot::parity(legacy::Mode::ft4,boundary);
+        check(actual_parity==(parity=="even"?legacy::FtParity::even:legacy::FtParity::odd)&&
+              std::chrono::abs(actual-boundary-legacy::FtSlot::offset(legacy::Mode::ft4))<750ms,
+              "Console FT4 audio missed the chosen UTC period");
+    };
+    play_slot(false);
+    controller.edit(F::legacy_text,"CQ AB3PI EM10");
+    controller.suite_page(true);
+    controller.select(F::legacy_suite_mode,"live");
+    controller.suite_page(false);
+    until(controller,"opening live loopback capture",[]{return fixture::inputs==1;});
+    play_slot(true);
+    controller.close();
+    until(controller,"closing FT slot controller",[&]{return controller.ready_to_close();});
+}
+
 void console_loopback() {
     using namespace datapump::gui;
     using F=ui::Field;using C=ui::Command;
@@ -2720,6 +2841,11 @@ int main(int argc,char** argv) {
             std::cout<<"Legacy Console live loopback checks passed\n";
             return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--console-ft-slot") {
+            console_ft_slots();
+            std::cout<<"Legacy Console FT slot checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--practice") {
             sidetone_device();
             std::cout<<"Legacy Morse practice display and sidetone checks passed\n";
@@ -2841,7 +2967,7 @@ int main(int argc,char** argv) {
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});
-        sidetone_device();signed_live();signed_mode_roundtrips();console_loopback();
+        sidetone_device();signed_live();signed_mode_roundtrips();console_loopback();console_ft_slots();
         std::cout<<"Legacy GUI RX/TX, signed traffic, trust, waterfall and detached monitor checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

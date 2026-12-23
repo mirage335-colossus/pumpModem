@@ -132,7 +132,7 @@ enum class Slot {
     legacy_scan_clear, legacy_scan_start,
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
-    transceiver_scale, transceiver_gain,
+    transceiver_scale, transceiver_gain, legacy_ft_slot,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -256,6 +256,7 @@ struct DesktopLayout {
                 {Slot::transceiver_fhss_upper,68,0}});
     }
 private:
+    static constexpr int legacy_gap=10;
     void layout_pages(int width,int height,bool matrix_developer_mode) {
         auto& out=*this;
         constexpr int page_top=fast_page_top-transceiver_row_height;
@@ -812,20 +813,26 @@ private:
         out[Slot::fast_suite_log]={suite_x,suite_log_y,suite_width,std::max(0,suite_bottom-suite_inset-suite_log_y)};
         // Legacy controls are below the tabs. The transcript and spectrum grow
         // together, while key management has its own page and scrollable list.
-        constexpr int legacy_gap=10,draft_label_gap=24;
+        constexpr int draft_label_gap=24;
         const int legacy_width=width-2*margin;
-        const auto legacy_row=[&](int y,std::initializer_list<std::pair<Slot,int>> items) {
+        const auto legacy_row=[&](int y,std::initializer_list<std::pair<Slot,int>> items,int gap=legacy_gap) {
             int x=margin;
-            for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+legacy_gap;}
+            for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+gap;}
         };
         // The shared transceiver row carries the radio, dial and mode.
         const int extra_width=std::max(0,width-legacy_min_width);
         const int unit=std::min(28,extra_width/8);
-        const int carrier_width=154+unit;
-        legacy_row(112,{{Slot::legacy_profile,legacy_width-212-unit-2*legacy_gap-carrier_width},
-                        {Slot::legacy_carrier,carrier_width}});
-        out[Slot::legacy_send_key]={width-margin-212-unit,111,100+unit,action_height};
-        out[Slot::legacy_transmit]={width-margin-102,111,102,action_height};
+        const bool compact=extra_width<80;
+        const int top_gap=compact?4:legacy_gap;
+        const int carrier_width=compact?150:154+unit;
+        const int slot_width=compact?146:155;
+        const int transmit_width=compact?86:102;
+        const int key_width=compact?100:100+unit;
+        const int profile_width=legacy_width-carrier_width-slot_width-key_width-transmit_width-4*top_gap;
+        legacy_row(112,{{Slot::legacy_profile,profile_width},{Slot::legacy_carrier,carrier_width},
+                        {Slot::legacy_ft_slot,slot_width}},top_gap);
+        out[Slot::legacy_send_key]={width-margin-transmit_width-top_gap-key_width,111,key_width,action_height};
+        out[Slot::legacy_transmit]={width-margin-transmit_width,111,transmit_width,action_height};
         // Keep key and SOS options together on the default console. Only
         // narrower windows need a second line for the full captions.
         if(legacy_width>=190+108+240+180+250+4*legacy_gap) {

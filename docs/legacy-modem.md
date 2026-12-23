@@ -11,6 +11,28 @@ FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 stations. Enable **Developer mode** to reveal **Morse practice** and
 **Sim / Live** for local keying and receiver checks. Changing tabs keeps the draft.
 
+## Quick diagnostic templates
+
+Open **Templates** from **Console** or **Satellite**. Enter **My callsign**
+(shared with Console and Web of trust) and verify the four-character grid.
+Leave **Grid** blank to use the applied satellite station when available.
+Type **Other callsign** yourself for a sign-off.
+
+| Button | Example draft |
+| --- | --- |
+| **Use CQ** | `CQ AB3PI EM10` |
+| **Use 73** | `K4YYL AB3PI 73` |
+
+Each button replaces the editable draft with one line. Check it and press
+**Transmit** separately. Changing the inputs leaves the existing draft
+alone. An incomplete template stays disabled. In FT4 and FT8 the line must
+also fit one packet. No call is taken from received text.
+
+Choose **FT4** or **FT8** under **Modulation** to enable **FT TX slot
+(UTC)**. Console, Templates and Satellite share **Next available**,
+**Even** and **Odd**. Opening Templates keeps the current tuning,
+tracking state and slot. A draft button never changes the period.
+
 ## Live satellite operation
 
 Choose **Legacy Modem → Satellite** for a live contact. Check
@@ -303,7 +325,7 @@ stale tracking or changed USB device cancels the attempt. There is no
 send queue for later passes and no automatic retransmission. The Console
 and Morse practice audio settings do not choose the satellite device.
 
-**Choosing a reply slot.** Select **FT4 search** or **FT8 search**.
+**Choosing a reply slot.** On Satellite select **FT4 search** or **FT8 search**.
 In the Satellite transcript, `RX 012852.5Z odd / reply even` means that the
 received waveform fits the 01:28:52.5 UTC period. If that station keeps
 alternating between transmit and receive, try **Even** under **FT TX slot
@@ -348,8 +370,11 @@ FT message before reserving time or interrupting reception. The displayed
 immediate period, your choice of
 parity still applies. For example, answering an even FT4 call at :06
 with **Odd** targets :22.5 instead of :15. **Cancel** withdraws the
-reservation. Leaving Satellite or switching to a non-FT operation resets
-the choice.
+reservation. The parity selection persists between FT views. Switching
+to a non-FT operation resets it to **Next available**. Leaving satellite
+operation cancels an outstanding transmission. You can visit
+[Templates](#quick-diagnostic-templates) and return without leaving
+satellite operation.
 
 Legacy continues listening until about **2.25 s before the first audio
 sample**, allowing 150 ms for the changeover and 2.1 s for playback
@@ -853,8 +878,18 @@ on the radio. Set a positive dial in whole Hz. Wait for the confirmed
 frequency after an edit. Direct control pairs the USB codec and selects
 simplex USB-D or LSB-D for text, with AM and FM available for reception.
 The radio keeps its own RF power setting. Check it before sending.
-A direct FT4 or FT8 send uses the next feasible slot of either parity.
-Console keeps listening until about 2.25 s before its first audio sample.
+For FT4 or FT8, **FT TX slot (UTC)** is beside **Carrier** in Console.
+**Next available** uses the first feasible period of either parity.
+**Even** or **Odd** waits for the next matching period. Check the UTC
+preview, then press **Transmit** to reserve that period. **Cancel**
+releases the reservation and keeps the draft. The recent **Tune / reply**
+entries are specific to satellite tracking.
+
+With direct radio control, Console keeps listening until about 2.25 s
+before the first audio sample. Manual simplex audio allows 150 ms to
+release capture and 250 ms to open output. In live loopback the capture
+continues. Manual audio never keys the radio. The selected period also
+applies to loopback. A missed reservation requires a new operator action.
 See [live transmit timing](#live-satellite-operation).
 A lost device cancels pending playback and retries reception. Switching
 to Satellite under **Auto** hands tuning to the tracker. Returning to Console

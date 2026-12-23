@@ -881,6 +881,113 @@ void received_character_boundary() {
     check(transcript.text==std::string(legacy_ui::TextPresentation::transcript_limit-1,'x'),
         "Shellcode toggle resurrected expired received text");
 }
+void legacy_templates() {
+    using F=ui::Field;using P=ui::Page;using C=ui::Command;
+    Application app({.simulation=true});
+    const auto& screen=ui::console_screen();
+    const auto template_field=[&](F field)->const ui::Control& {
+        const auto it=std::ranges::find_if(screen,[&](const auto& c){return c.page==P::legacy_templates&&c.field==field;});
+        if(it==screen.end())throw std::runtime_error("Missing Legacy template field");
+        return *it;
+    };
+    app.select(F::fast_mode,"legacy");
+    app.toggle(F::developer_mode,false);
+    check(app.page_visible(P::legacy_templates),"Templates must be available without Developer mode");
+    app.select_page(P::legacy_templates);
+    const auto& cq=template_field(F::legacy_template_cq);
+    const auto& reply=template_field(F::legacy_template_73);
+    const auto& draft=template_field(F::legacy_text);
+    check(app.field(F::legacy_template_context).text.starts_with("Console")&&
+          !app.enabled(C::legacy_use_cq)&&!app.enabled(C::legacy_use_73)&&
+          app.submit_gesture(draft,true,false)&&!app.submit_gesture(draft,false,false),
+          "Templates must preserve Console and wait for the operator's own callsign");
+    for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
+                         ui::Rect{0,0,ui::legacy_default_width,ui::legacy_default_height},
+                         ui::Rect{0,0,1920,1080}}) {
+        const auto frame=[&](const ui::Control& c){return app.control_layout(c,size.w,size.h).frame;};
+        const auto first=frame(cq),second=frame(reply),editor=frame(draft);
+        check(first.w>=300&&first.y+first.h<=second.y&&second.y+second.h<editor.y&&
+              editor.y+editor.h<=size.h&&editor.x+editor.w<=size.w,
+              "Both template rows and editable draft must fit without scrolling");
+    }
+    check(cq.read_only&&reply.read_only&&app.control(cq).visible&&app.control(reply).visible&&
+          !template_field(F::legacy_template_grid).read_only&&!template_field(F::legacy_template_other).read_only,
+          "Template previews must be visible and read-only, with editable inputs");
+    app.edit(template_field(F::legacy_callsign),"ab3pi");
+    app.edit(template_field(F::legacy_template_grid),"em10");
+    app.edit(template_field(F::legacy_template_other),"k4yyl");
+    app.edit(F::legacy_text,"original draft");
+    check(app.field(cq.field).text=="CQ AB3PI EM10"&&app.field(reply.field).text=="K4YYL AB3PI 73"&&
+          app.field(F::legacy_text).text=="original draft","Template previews must normalize inputs without changing the draft");
+    app.edit(cq,"forged preview");
+    check(app.field(cq.field).text=="CQ AB3PI EM10","Template preview accepted an edit");
+    for(const auto profile:{"ft4","ft8"}) {
+        app.select(F::legacy_profile,profile);
+        const auto& slot=template_field(F::legacy_ft_slot);
+        const auto& console_slot=control(F::legacy_ft_slot);
+        check(console_slot.page==P::console&&app.control(slot).enabled&&app.control(slot).visible,
+              "FT slot unavailable on Templates from Console");
+        app.select(slot,"odd");
+        app.navigate(P::console);
+        check(app.control(console_slot).enabled&&app.field(F::legacy_ft_slot).selected=="odd",
+              "Console lost the FT slot chosen on Templates");
+        app.select(console_slot,"even");
+        app.navigate(P::legacy_templates);
+        check(app.field(F::legacy_ft_slot).selected=="even","Templates lost Console FT slot");
+        for(const auto& [command,expected]:std::array<std::pair<C,const char*>,2>{{
+                {C::legacy_use_cq,"CQ AB3PI EM10"},{C::legacy_use_73,"K4YYL AB3PI 73"}}}) {
+            app.edit(F::legacy_text,"manually edited");
+            check(app.enabled(command),"Valid template cannot be used");
+            app.activate(command);
+            check(app.page()==P::legacy_templates&&app.field(F::legacy_text).text==expected&&
+                  app.field(F::legacy_profile).selected==profile&&app.command_label(C::legacy_transmit)=="Transmit",
+                  "Use must only replace the draft, preserving the page and modulation without transmitting");
+            check(app.field(F::legacy_duration).text.find("Z even")!=std::string::npos,
+                  "Template did not keep the requested period in its FT preview");
+        }
+        app.dispatch(C::legacy_transmit);
+        const auto reserved=app.field(F::legacy_duration).text;
+        app.navigate(P::console);
+        app.select(console_slot,"odd");
+        check(reserved.starts_with("Reserved ")&&reserved.ends_with("Z even")&&
+              !app.control(console_slot).enabled&&app.field(F::legacy_duration).text==reserved&&
+              app.field(F::legacy_ft_slot).selected=="even","Changing views or parity moved the reserved FT period");
+        app.dispatch(C::legacy_transmit);
+        check(app.control(console_slot).enabled&&app.field(F::legacy_text).text=="K4YYL AB3PI 73",
+              "Console cancel lost the sign-off or left FT controls locked");
+        app.navigate(P::legacy_templates);
+    }
+    app.edit(F::legacy_text,"editable after use");
+    check(app.field(F::legacy_text).text=="editable after use","Template draft is not freely editable");
+    app.edit(F::legacy_template_grid,"ZZ99");
+    check(!app.enabled(C::legacy_use_cq)&&app.enabled(C::legacy_use_73),"Invalid grid must disable only CQ");
+    app.activate(C::legacy_use_cq);
+    check(app.field(F::legacy_text).text=="editable after use","Invalid grid replaced the draft");
+    app.edit(F::legacy_template_grid,"EM10");
+    app.edit(F::legacy_template_other,"");
+    check(!app.enabled(C::legacy_use_73)&&app.enabled(C::legacy_use_cq)&&
+          app.field(reply.field).text.find("OTHER_CALLSIGN")!=std::string::npos,
+          "Missing other callsign must show a placeholder and disable reply");
+    app.activate(C::legacy_use_73);
+    check(app.field(F::legacy_text).text=="editable after use","Incomplete reply replaced the draft");
+    app.edit(F::legacy_template_other,"???");
+    check(!app.enabled(C::legacy_use_73),"Invalid other callsign enabled reply");
+    app.edit(F::legacy_template_other,"K1ABC/PORTABLE");
+    check(!app.enabled(C::legacy_use_73),"Template allowed a 73 that cannot be packed into one FT packet");
+    app.select(F::legacy_profile,"morse");
+    check(!app.field(F::legacy_ft_slot).enabled&&app.field(F::legacy_ft_slot).selected=="any",
+          "Leaving FT modulation retained an active slot");
+    check(app.enabled(C::legacy_use_73),"FT packet constraints leaked into Morse");
+    app.navigate(P::console);
+    app.dispatch(C::legacy_use_cq);
+    check(app.field(F::legacy_text).text=="editable after use"&&!app.enabled(C::legacy_use_cq),
+          "A hidden template button replaced a Console draft");
+    app.select(F::fast_mode,"fast");
+    check(!app.page_visible(P::legacy_templates),"Templates leaked into Fast Modem");
+    app.select(F::fast_mode,"matrix");
+    check(!app.page_visible(P::legacy_templates),"Templates leaked into Matrix Modem");
+    app.close();
+}
 void distress_confirmation() {
     using F=ui::Field;using C=ui::Command;
     // No application start or audio polling. Even an accepted draft stays queued.
@@ -1102,6 +1209,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();satellite_offset();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();satellite_offset();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();legacy_templates();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

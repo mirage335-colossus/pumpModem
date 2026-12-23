@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -108,7 +108,8 @@ enum class Field {
     satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan,
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels,
     transceiver_rf_shift, transceiver_baseband, transceiver_shift, transceiver_tuning,
-    transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain, count
+    transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain,
+    legacy_template_grid, legacy_template_other, legacy_template_cq, legacy_template_73, legacy_template_context, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -165,7 +166,8 @@ enum class Command {
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
     legacy_sat_apply, legacy_sat_save, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
-    satellite_show_calibration, satellite_reset_calibration, satellite_follow
+    satellite_show_calibration, satellite_reset_calibration, satellite_follow,
+    legacy_use_cq, legacy_use_73
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

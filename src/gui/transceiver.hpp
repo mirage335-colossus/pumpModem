@@ -38,7 +38,8 @@ private:
     legacy_ui::Controller& legacy;
     matrix_ui::Controller& matrix;
     static constexpr auto first=static_cast<unsigned>(F::transceiver_radio);
-    mutable std::array<ui::FieldState,static_cast<unsigned>(F::count)-first> states;
+    static constexpr auto last=static_cast<unsigned>(F::transceiver_gain);
+    mutable std::array<ui::FieldState,last-first+1> states;
     std::string modem,force="auto";
     P page=P::console;
     bool running=false,lab=false;
@@ -49,7 +50,7 @@ private:
     void set_dial(const std::string&);
 public:
     Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab);
-    static bool owns(F field) {return field>=F::transceiver_radio&&field<F::count;}
+    static bool owns(F field) {return field>=F::transceiver_radio&&field<=F::transceiver_gain;}
     void view(const std::string& selected,P visible,bool live);
     bool matrix_satellite() const {return force=="matrix";}
     bool observing() const {return modem=="legacy"&&matrix_satellite();}

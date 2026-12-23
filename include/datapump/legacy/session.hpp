@@ -17,12 +17,14 @@ struct SignedTransmission {
     std::vector<std::string> public_keys;
 };
 enum class FtParity { any, even, odd };
-// One direct-radio send. Pair the first audio sample's UTC with a monotonic
+// One operator-requested send. Pair the first audio sample's UTC with a monotonic
 // deadline at the operator's click, before stopping simplex reception.
 struct FtSlot {
     std::chrono::system_clock::time_point utc;
     std::chrono::steady_clock::time_point start;
     static constexpr auto radio_lead=std::chrono::milliseconds(2100);
+    // Manual audio needs time to open the output, without the CI-V checks.
+    static constexpr auto audio_lead=std::chrono::milliseconds(250);
     static constexpr auto capture_release=std::chrono::milliseconds(150);
     static constexpr auto tolerance=std::chrono::milliseconds(50);
     static std::chrono::milliseconds period(Mode mode) {
@@ -54,8 +56,8 @@ struct FtSlot {
         return due<earliest?due+period(mode):due;
     }
     static FtSlot next(Mode mode,std::chrono::system_clock::time_point utc,std::chrono::steady_clock::time_point tick,
-                       FtParity wanted=FtParity::any) {
-        auto start=audio_start(mode,utc+radio_lead+capture_release);
+                       FtParity wanted=FtParity::any,std::chrono::milliseconds lead=radio_lead) {
+        auto start=audio_start(mode,utc+lead+capture_release);
         if(wanted!=FtParity::any&&parity(mode,start-offset(mode))!=wanted)start+=period(mode);
         return {start,tick+std::chrono::duration_cast<std::chrono::steady_clock::duration>(start-utc)};
     }

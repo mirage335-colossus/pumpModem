@@ -12,6 +12,7 @@
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/sos.hpp"
 #include "datapump/legacy/fec.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include "datapump/received_text.hpp"
 #include "datapump/runtime.hpp"
 #include <charconv>
@@ -145,7 +146,7 @@ struct Controller::Impl {
     };
     std::optional<FtAttempt> ft_attempt;
     FtReplies ft_replies;
-    Waterfall::Clock::time_point radio_send_deadline{};
+    Waterfall::Clock::time_point send_deadline{};
     std::string radio_tx_error;
     bool radio_output=false;
     Waterfall::Clock::time_point capture_retry{};
@@ -155,6 +156,55 @@ struct Controller::Impl {
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
+    // A key selection can change the callsign and a station edit can move the
+    // grid. Resolve both at use time, without reading any received messages.
+    struct TemplateInputs {
+        std::string own,other,grid;
+        Mode mode;
+        bool operator==(const TemplateInputs&) const =default;
+    };
+    std::optional<TemplateInputs> last_templates;
+    bool cq_ready=false,signoff_ready=false;
+    std::string template_hint;
+    void update_templates() {
+        TemplateInputs input{f(F::legacy_callsign).text,f(F::legacy_template_other).text,
+                             f(F::legacy_template_grid).text,settings.config.mode};
+        if(const auto site=satellites.applied_site();input.grid.empty()&&site)
+            input.grid=satellite::maidenhead4(*site);
+        if(last_templates==input)return;
+        last_templates=input;
+        auto call=[](std::string_view text) -> std::string {
+            if(text.empty())return {};
+            try {return legacy::auth::normalize_callsign(text);}
+            catch(const std::runtime_error&) {return {};}
+        };
+        const auto own=call(input.own),other=call(input.other);
+        auto& grid=input.grid;
+        for(char& c:grid)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+        const bool valid_grid=grid.size()==4&&grid[0]>='A'&&grid[0]<='R'&&grid[1]>='A'&&grid[1]<='R'&&
+                              grid[2]>='0'&&grid[2]<='9'&&grid[3]>='0'&&grid[3]<='9';
+        const std::string me=own.empty()?"MY_CALLSIGN":own;
+        auto& cq=f(F::legacy_template_cq).text;
+        auto& signoff=f(F::legacy_template_73).text;
+        cq="CQ "+me+" "+(valid_grid?grid:"GRID");
+        signoff=(other.empty()?"OTHER_CALLSIGN":other)+" "+me+" 73";
+        auto fits=[&](const std::string& text) {
+            // The FT sample count goes through the transmitter's exact packet
+            // packing check without rendering audio or reserving a TX slot.
+            if(!legacy::is_ft(input.mode))return true;
+            try {(void)legacy::transmit_samples({.mode=input.mode},text);}
+            catch(const std::invalid_argument&) {return false;}
+            return true;
+        };
+        cq_ready=!own.empty()&&valid_grid&&fits(cq);
+        signoff_ready=!own.empty()&&!other.empty()&&fits(signoff);
+        if(own.empty())template_hint="Enter your callsign. Example CQ AB3PI EM10";
+        else if(!valid_grid)template_hint="CQ needs a four-character grid, e.g. EM10.";
+        else if(!cq_ready)template_hint="CQ cannot be packed as one FT message.";
+        else if(other.empty())template_hint="Enter the other callsign for 73.";
+        else if(!signoff_ready)template_hint="73 cannot be packed as one FT message.";
+        else template_hint="Review the draft before transmitting.";
+    }
     const std::string& practice_output() const {
         // Resolve only the operator's manual route. The USB controller pairs
         // its codec on a copy of settings for the live radio session.
@@ -308,6 +358,12 @@ struct Controller::Impl {
         return !borrowed()&&satellites.visible()&&legacy::is_ft(settings.config.mode)&&
                satellites.requested_profile()==settings.config.mode;
     }
+    bool ft_timing() const {
+        return satellites.visible()?satellite_ft():!borrowed()&&legacy::is_ft(settings.config.mode);
+    }
+    auto ft_lead() const {
+        return controlled()?legacy::FtSlot::radio_lead:legacy::FtSlot::audio_lead;
+    }
     void reply_options() {
         std::vector<ui::Option> options{{"any","Next available"},{"even","Even"},{"odd","Odd"}};
         for(const auto& entry:ft_replies.entries())options.push_back({entry.id,entry.label});
@@ -319,14 +375,14 @@ struct Controller::Impl {
     legacy::FtSlot next_ft() const {
         using legacy::FtParity;
         const auto& choice=f(F::legacy_ft_slot).selected;
-        const auto parity=!satellite_ft()?FtParity::any:choice=="even"?FtParity::even:
+        const auto parity=choice=="even"?FtParity::even:
                           choice=="odd"?FtParity::odd:FtParity::any;
         return legacy::FtSlot::next(settings.config.mode,std::chrono::system_clock::now(),
-                                    Waterfall::Clock::now(),parity);
+                                    Waterfall::Clock::now(),parity,ft_lead());
     }
     void tx_time() {
         auto& out=f(F::legacy_duration).text;
-        if(satellite_ft()&&!cancelling) {
+        if(ft_timing()&&!cancelling) {
             const auto mode=settings.config.mode;
             if(pending_tx&&pending_tx->slot) {
                 out="Reserved "+ft_slot_label(mode,pending_tx->slot->boundary(mode));
@@ -579,8 +635,8 @@ struct Controller::Impl {
         const bool edit=receive&&!scan;
         satellites.refresh(edit&&!observing());console_rig.refresh(edit&&!observing());
         f(F::legacy_ft_gpu).enabled=receive&&!observing();
-        f(F::legacy_ft_slot).enabled=edit&&satellite_ft();
-        if(!satellite_ft())f(F::legacy_ft_slot).selected="any";
+        f(F::legacy_ft_slot).enabled=edit&&ft_timing();
+        if(!ft_timing())f(F::legacy_ft_slot).selected="any";
         f(F::legacy_profile).enabled=edit&&!observing();f(F::legacy_carrier).enabled=edit&&!observing();f(F::legacy_squelch).enabled=edit;
         f(F::legacy_mono).enabled=f(F::legacy_device).enabled=
             edit&&!controlled()&&!observing()&&!practice.audio_active()&&!suite_running;
@@ -623,7 +679,12 @@ struct Controller::Impl {
     }
     bool offline_suite() const {return suite&&simulation.selected()&&!detached;}
     void suite_mode_changed() {
-        if(offline_suite()&&session.active()&&!pending_tx&&!snapshot.transmitting)session.cancel();
+        if(offline_suite()&&session.active()&&!pending_tx&&!snapshot.transmitting) {
+            // A rapid switch back to live can precede capture teardown.
+            // Only submit loopback to the replacement input stream.
+            reconfigure=true;
+            session.cancel();
+        }
         if(suite&&!suite_running)f(F::legacy_suite_status).text=simulation.selected()?
             "Ready · choose a speed or simulate all 15 speeds":"Ready · live loopback · all 15 speeds take about 6 minutes";
         refresh();++revision;
@@ -776,13 +837,19 @@ struct Controller::Impl {
         f(F::legacy_carrier).text=std::to_string(int(settings.config.carrier_hz));
         valid=true;
     }
+    void submitted() {
+        const auto transmission=session.poll().transmission;
+        traffic.presentation.submitted(pending_tx->text,transmission);
+        if(pending_tx->slot)ft_attempt=FtAttempt{*pending_tx->slot,settings.config.mode,transmission};
+        pending_tx.reset();
+    }
     void start_loopback() {
         auto output=settings;
         output.device=practice_output();
         output.signing=pending_tx->signing;
+        output.ft_slot=pending_tx->slot;
         session.test_loopback_text(output,output.signing.public_keys.empty()?pending_tx->text:"Public key");
-        traffic.presentation.submitted(pending_tx->text,session.poll().transmission);
-        pending_tx.reset();
+        submitted();
     }
     void observe() {
         auto next=session.take_snapshot();
@@ -1170,19 +1237,21 @@ void Controller::poll() {
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
     const auto utc=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     if(p.scan&&!p.prepare_scan(utc))return;
+    if(p.pending_tx&&(p.controlled()||p.pending_tx->slot)) {
+        const bool jumped=p.pending_tx->slot&&
+            !p.pending_tx->slot->clock_valid(std::chrono::system_clock::now(),Waterfall::Clock::now());
+        if(jumped||Waterfall::Clock::now()>=p.send_deadline) {
+            p.pending_tx.reset();p.refresh();
+            report_error(jumped?"Clock changed before FT transmission. Draft retained.":
+                                "Live audio handoff timed out. Draft retained.");
+        }
+    }
     if(p.controlled()&&!p.closing) {
         const bool tracking=p.satellites.visible();
         const auto status=tracking?F::legacy_sat_status:F::legacy_rig_status;
         const auto before=p.f(status).text;
         const auto map_revision=p.satellites.map_revision();
         if(tracking)p.satellites.map_reports(p.stations.points(),p.stations.revision());
-        const bool jumped=p.pending_tx&&p.pending_tx->slot&&
-            !p.pending_tx->slot->clock_valid(std::chrono::system_clock::now(),Waterfall::Clock::now());
-        if(p.pending_tx&&(jumped||Waterfall::Clock::now()>=p.radio_send_deadline)) {
-            p.pending_tx.reset();p.refresh();
-            report_error(jumped?"Clock changed before FT transmission. Draft retained.":
-                                "Live audio handoff timed out. Draft retained.");
-        }
         const bool sending=!p.borrowed()&&(p.pending_tx||p.snapshot.transmitting);
         if(tracking?p.satellites.poll(utc,p.settings.config,sending):p.console_rig.poll(utc,sending)) {
             const bool interrupted=p.pending_tx||p.snapshot.transmitting;
@@ -1191,18 +1260,18 @@ void Controller::poll() {
             if(interrupted)report_error("Live pass or radio changed. Transmission cancelled.");
         }
         if(before!=p.f(status).text||map_revision!=p.satellites.map_revision())++p.revision;
-        if(!p.scan&&p.satellite_ft()&&!p.snapshot.transmitting) {
-            const auto previous=p.f(F::legacy_duration).text;
-            p.tx_time();
-            if(previous!=p.f(F::legacy_duration).text)++p.revision;
-        }
+    }
+    if(!p.scan&&p.ft_timing()&&!p.snapshot.transmitting) {
+        const auto previous=p.f(F::legacy_duration).text;
+        p.tx_time();
+        if(previous!=p.f(F::legacy_duration).text)++p.revision;
     }
     if(p.scan&&(!p.controlled()||!p.advance_scan(utc)))return;
     if(p.closing||p.borrowed()||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
     // Keep the receiver and its continuous FT observation intact until the
     // last capture-release interval. The live pass remains pinned above.
-    const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&Waterfall::Clock::now()<
-        p.pending_tx->slot->start-legacy::FtSlot::radio_lead-legacy::FtSlot::capture_release;
+    const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&p.simplex()&&Waterfall::Clock::now()<
+        p.pending_tx->slot->start-p.ft_lead()-legacy::FtSlot::capture_release;
     if(p.session.active()) {
         // A USB stream can stay open through a handoff but never supply
         // another block. Silent PCM still advances audio_revision. Cancel
@@ -1217,7 +1286,7 @@ void Controller::poll() {
             ++p.revision;
             return;
         }
-        if(p.pending_tx&&p.pending_tx->slot&&!keep_rx)p.session.cancel();
+        if(p.pending_tx&&p.pending_tx->slot&&p.simplex()&&!keep_rx)p.session.cancel();
         if(p.pending_tx&&!p.simplex()&&p.snapshot.listening&&!p.reconfigure) {
             try {p.start_loopback();p.observe();}
             catch(const std::exception& e) {p.pending_tx.reset();report_error(e.what());p.refresh();}
@@ -1279,11 +1348,7 @@ void Controller::poll() {
             const bool announcement=!submitted.signing.public_keys.empty();
             p.session.transmit_text(announcement?"Public key":submitted.text);
             p.radio_output=p.controlled();
-            const auto transmission=p.session.poll().transmission;
-            p.traffic.presentation.submitted(submitted.text,transmission);
-            if(p.satellite_ft()&&submitted.slot)
-                p.ft_attempt=Impl::FtAttempt{*submitted.slot,settings.config.mode,transmission};
-            p.pending_tx.reset();
+            p.submitted();
         } else {
             p.listening=settings.config;p.traffic.reset_tuned();p.session.listen();
             if(p.satellites.visible())p.last_satellite_audio=Waterfall::Clock::now();
@@ -1308,6 +1373,10 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::edit(F field,std::string value) {
     auto& p=*impl_;if(p.closing||!p.f(field).enabled||p.f(field).text==value)return;
     dismiss_distress();
+    if(field==F::legacy_template_grid||field==F::legacy_template_other) {
+        if(auto error=ui::edit_error(value,false,32);!error.empty()) {report_error(std::move(error));return;}
+        p.f(field).text=std::move(value);++p.revision;return;
+    }
     if(p.satellites.edit(field,value)) {++p.revision;return;}
     if(field==F::legacy_practice_example) {
         if(const auto error=ui::edit_error(value,false,legacy::MorsePractice::example_limit);!error.empty()) {
@@ -1384,7 +1453,7 @@ void Controller::select(F field,std::string value) {
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}
     if(p.closing||p.suite_running||!p.f(field).enabled)return;
     if(field==F::legacy_ft_slot) {
-        if(p.satellite_ft()&&(value=="any"||value=="even"||value=="odd")) {
+        if(p.ft_timing()&&(value=="any"||value=="even"||value=="odd")) {
             p.f(field).selected=std::move(value);
             p.tx_time();++p.revision;
         } else if(p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&!p.snapshot.transmitting&&
@@ -1542,6 +1611,11 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command==C::legacy_use_cq||command==C::legacy_use_73) {
+            edit(F::legacy_text,p.f(command==C::legacy_use_cq?F::legacy_template_cq:F::legacy_template_73).text);
+            ++p.f(F::legacy_text).text_cursor_end_revision;
+            return;
+        }
         if(command==C::legacy_scan_start) {
             if(p.scan)p.stop_scan();
             else p.start_scan();
@@ -1743,17 +1817,14 @@ void Controller::queue_transmission() {
             message.signing={p.keys.ring(),p.keys.signer(),{}};
         } catch(const std::exception& e) {report_error(e.what());return;}
     }
-    if(p.controlled()) {
-        if(legacy::is_ft(p.settings.config.mode)) {
-            // Reject an unencodable message before reserving scarce pass time
-            // or interrupting reception. Use the actual transmitter's packer.
-            try { (void)legacy::transmit_samples(p.settings.config,message.text); }
-            catch(const std::invalid_argument& e) {report_error(e.what());return;}
-            message.slot=p.next_ft();
-            p.radio_send_deadline=message.slot->start-legacy::FtSlot::radio_lead+legacy::FtSlot::tolerance;
-        } else p.radio_send_deadline=Waterfall::Clock::now()+std::chrono::seconds(3);
-        p.radio_tx_error.clear();
-    }
+    if(legacy::is_ft(p.settings.config.mode)) {
+        // Validate before reserving a period or interrupting reception.
+        try { (void)legacy::transmit_samples(p.settings.config,message.text); }
+        catch(const std::invalid_argument& e) {report_error(e.what());return;}
+        message.slot=p.next_ft();
+        p.send_deadline=message.slot->start-p.ft_lead()+legacy::FtSlot::tolerance;
+    } else if(p.controlled())p.send_deadline=Waterfall::Clock::now()+std::chrono::seconds(3);
+    if(p.controlled())p.radio_tx_error.clear();
     p.pending_tx=std::move(message);p.failed=false;
     if(p.simplex()&&!p.pending_tx->slot)p.session.cancel();
     p.f(F::legacy_status).text=p.pending_tx->slot?"Listening until UTC transmit slot…":"Preparing transmission…";
@@ -1798,6 +1869,11 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_confirm_distress)return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
+    if(command==C::legacy_use_cq||command==C::legacy_use_73) {
+        if(transmitting()||p.practicing||p.suite_running||!p.f(F::legacy_text).enabled)return false;
+        impl_->update_templates();
+        return command==C::legacy_use_cq?p.cq_ready:p.signoff_ready;
+    }
     if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)
         return p.suite&&!p.suite_running&&!p.practice.audio_active()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
     if(command==C::legacy_suite_stop)return p.suite&&p.suite_running;
@@ -1917,7 +1993,19 @@ void Controller::text_hover(std::size_t offset,std::uint64_t revision,F field) {
         ++p.revision;return;
     }
 }
-const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}
+const ui::FieldState& Controller::field(F field) const {
+    auto& p=*impl_;
+    if(field>=F::legacy_template_cq&&field<=F::legacy_template_context) {
+        p.update_templates();
+        if(field==F::legacy_template_context) {
+            const bool sat=p.satellite_view;
+            p.f(field).text=std::string(p.observing()?"Matrix observer":sat?"Satellite":"Console")+
+                " · Use replaces the draft only.\n"+p.template_hint+"\n"+
+                p.f(sat?F::legacy_sat_status:F::legacy_rig_status).text;
+        }
+    }
+    return p.f(field);
+}
 void Controller::report_error(std::string error) {impl_->f(F::legacy_status).text=std::move(error);++impl_->revision;}
 std::uint64_t Controller::revision() const {return impl_->revision;}
 BitmapSource Controller::practice_bitmap(unsigned height) const {
