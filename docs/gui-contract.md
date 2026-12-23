@@ -57,10 +57,11 @@ left of **Clear received** or **Cancel Matrix TX**.
 | **FORCE: Legacy Modem** | Keep the Legacy satellite selection and tracking while using another page, including Matrix Console or Fast. Those modems can use the paired audio with operator keying. They do not acquire a Matrix pass reservation or automatically key the Legacy rig. |
 
 The menu's dimmed **Offset frequency** line shows the current signed
-offset from the nominal uplink center. A dash means there is no paired
-channel. On a linear transponder, click the text area, replace the value
-with a whole number of hertz and press **Enter**. The closed, unfocused
-field shows the tuning owner. Editing the frequency keeps that owner.
+offset from the nominal downlink center. A dash means the current
+position has no paired channel. On a linear transponder, click the text
+area, replace the value with a whole number of hertz and press **Enter**.
+The closed, unfocused field shows the tuning owner. Editing the
+frequency keeps that owner.
 Only Enter applies a draft. Automatic scanning can move the needle while
 you type. A deliberate retune, target change or transmit lock discards
 an unfinished edit. See the [tuning examples](matrix-satellite.md#satellite-tuning-bar).

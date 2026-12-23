@@ -1395,9 +1395,12 @@ Tuning alone never keys the radio.
 For finer positioning, open **Satellite Tuning** to read the dimmed
 **Offset frequency** line. Click in the text field, replace the value
 with a signed whole number of hertz and press **Enter**. For example,
-on RS-44, `+1237 Hz` selects 145.966237 MHz uplink and 435.638763 MHz
-downlink in the spacecraft frame. Positive offsets move the downlink
-needle left on an inverting relay and right on a non-inverting one.
+on RS-44, `+1237 Hz` selects 435.641237 MHz downlink and 145.963763 MHz
+uplink in the spacecraft frame. The offset is measured from the nominal
+downlink center. Positive offsets move the needle right on both inverting
+and non-inverting relays. The paired uplink decreases on an inverting relay
+and increases on a non-inverting relay. Matrix's **Uplink Δ Hz** field
+continues to use the uplink reference.
 Use `0` for the center if it is tunable. The field rejects gaps such as
 QO-100's center beacon guard. Exact entry bypasses snapping and follows
 the ordinary passband rules below, even at a named frequency. Click the

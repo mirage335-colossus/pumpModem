@@ -215,13 +215,13 @@ void sweep(Application& app) {
           "FT hover omitted the uplink, downlink or mode · "+hint);
     point(ScaleMark::beacon,true);
     check(app.field(F::satellite_operation).selected=="beacon"&&readout()=="Offset frequency —",
-          "A beacon must not report a paired uplink offset");
+          "A beacon must not report a transponder offset");
     app.edit(tuning,"+1237 Hz");
     check(app.submit(tuning,false,false)&&readout()=="Offset frequency 1237 Hz"&&
           app.field(F::satellite_operation).selected=="listen","Exact entry from a beacon must only move RX");
     point(ScaleMark::matrix,true);
-    check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto",
-          "Matrix marker did not restore the paired preset");
+    check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto"&&
+          readout()=="Offset frequency -16000 Hz","RS-44 Matrix preset must show its downlink offset");
     const auto start=view().revision;
     app.preset(tuning,"offset");
     app.preset(tuning,"auto");
@@ -235,16 +235,18 @@ void sweep(Application& app) {
     check(!app.submit(tuning,true,false)&&!app.submit(tuning,false,true)&&
           view().revision==start&&app.field(F::transceiver_tuning).text=="-1.237 kHz",
           "Typing or a modified Enter applied the draft");
-    check(app.submit(tuning,false,false)&&app.field(F::satellite_offset).text=="-1237"&&
-          readout()=="Offset frequency -1237 Hz","Typed exact offset was snapped or used the wrong sign");
+    check(app.submit(tuning,false,false)&&app.field(F::satellite_offset).text=="1237"&&
+          readout()=="Offset frequency -1237 Hz","RS-44 must invert only the paired uplink offset");
     app.edit(tuning,"0");
     app.submit(tuning,false,false);
     check(readout()=="Offset frequency 0 Hz","Zero did not tune the transponder center");
     app.bitmap_wheel(bar,1,view().revision,width);
-    check(readout()=="Offset frequency -100 Hz","Coarse wheel step did not pair the inverted uplink");
+    check(readout()=="Offset frequency 100 Hz"&&app.field(F::satellite_offset).text=="-100",
+          "Increasing the downlink must decrease the RS-44 uplink");
     constexpr unsigned large=3800;
     app.bitmap_wheel(bar,1,app.bitmap(bar,large,height).revision,large);
-    check(readout()=="Offset frequency -150 Hz","Wide scale did not use a 50 Hz wheel step");
+    check(readout()=="Offset frequency 150 Hz"&&app.field(F::satellite_offset).text=="-150",
+          "Wide scale did not advance the downlink by 50 Hz");
     app.edit(tuning,"4321");
     const auto history=app.field(F::transceiver_tuning).text_history_revision;
     const auto stale=view().revision;
@@ -255,6 +257,10 @@ void sweep(Application& app) {
           app.field(F::transceiver_tuning).text_history_revision!=history,"Draft crossed a relay change");
     app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,stale);
     check(app.field(F::satellite_operation).selected=="track","Old relay click retuned a newly selected relay");
+    app.select(F::satellite_target,"mode-3"); // AO-7 A is non-inverting.
+    app.edit(tuning,"+1237 Hz");
+    check(app.submit(tuning,false,false)&&readout()=="Offset frequency 1237 Hz"&&
+          app.field(F::satellite_offset).text=="1237","AO-7 A should move both legs in the same direction");
     app.select(F::satellite_target,"mode-0");
     point(ScaleMark::matrix,true);
 }
@@ -317,10 +323,13 @@ void reservation(Application& app) {
           "Legacy tuning was not restored after ending Matrix observation");
     const auto& tuning=row(F::transceiver_tuning);
     const auto operation=app.field(F::legacy_sat_operation).selected;
+    // RS-44's FT signal center is 435.613500 MHz, 26.5 kHz below the downlink center.
+    check(app.field(F::transceiver_tuning).text=="-26500","Legacy FT marker used the uplink sign");
     app.edit(tuning," +1777 Hz ");
     check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text=="1777"&&
+          app.field(F::legacy_sat_offset).text=="28277"&&
           app.field(F::legacy_sat_operation).selected==operation&&app.field(F::transceiver_tuning).selected=="auto",
-          "Legacy did not translate the exact uplink offset relative to the FT preset");
+          "Legacy did not translate the downlink offset relative to the FT preset");
     app.select(F::fast_mode,"satellite");
     app.navigate(P::console);
     check_header(app,false);

@@ -66,7 +66,7 @@ const std::vector<Control>& console_screen() {
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
                 "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
             transceiver(Kind::text,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
-                "Choose Auto or force a modem to control tuning. On a linear satellite, type a signed offset in Hz from the uplink center and press Enter. On inverting relays positive offsets move the needle left."),
+                "Choose Auto or force a modem to control tuning. On a linear satellite, enter an offset in Hz from the nominal downlink center and press Enter. Positive offsets move the needle right."),
             [] {auto c=shared(Kind::action,Field::count,Command::matrix_cancel,"Cancel Matrix TX",Slot::clear,
                 "Cancel the scheduled or active Matrix transmission while monitoring it from another modem.");
                 c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),

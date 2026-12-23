@@ -160,7 +160,7 @@ Frequency changes never trigger a transmission.
 For an exact channel on the displayed linear satellite, replace the
 number in **Satellite Tuning** and press **Enter**. The dimmed **Offset
 frequency** menu item tracks the signed displacement from the nominal
-uplink center. Legacy converts that displacement to its receive offset
+downlink center. Legacy converts that displacement to its receive offset
 relative to the selected mode or FT preset. The two numbers can differ
 in magnitude or sign. An edit here pins the displayed satellite.
 
