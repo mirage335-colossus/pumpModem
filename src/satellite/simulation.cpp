@@ -477,8 +477,9 @@ struct SurveyScene::Impl {
             const bool in_band=downlink_candidate(m,rf,q,scan,trim.rx_hz);
             const bool relay=!m.receive_only()&&in_band;
             const double reference_hz=nearest_beacon_hz(m,rf);
+            const bool raw_reference=beacon_candidate(m.norad,reference_hz,rf,q,scan);
             const bool reference=(d.kind==Detection::power||d.kind==Detection::cw)&&
-                beacon_candidate(m.norad,reference_hz,rf,q,scan);
+                (raw_reference||trimmed_beacon_activity(m,reference_hz,rf,q,scan,trim.rx_hz));
             const bool fm=m.fm_only&&d.kind==Detection::power&&in_band;
             if(!relay&&!reference&&!fm)continue;
             if(relay&&!scan&&!beacon)dwell.observe_ft(m,d);
@@ -488,7 +489,8 @@ struct SurveyScene::Impl {
                 if(left&&right)view.relay_tracks[i].observe(orbit,config.site,m,config.radius_miles,d,
                     -base*(right->range_rate_km_s-left->range_rate_km_s)/(2*h*light),rf);
             }
-            if(reference&&reference_hz==m.beacon_hz&&d.kind==Detection::power&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile))) {
+            if(raw_reference&&reference_hz==m.beacon_hz&&d.kind==Detection::power&&direct_carrier(m)&&
+               !(m.beacon_only&&trim.rx_hz&&!scan)&&(beacon||(scan&&choice.beacon_tile))) {
                 const auto motion=ref.center.observe(d.utc,rf,reference_hz*q,scan,{},d.snr_db);
                 if(motion==BeaconTrack::Motion::stationary)continue;
                 if(motion==BeaconTrack::Motion::moving) {

@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "../src/satellite/dial_history.hpp"
+#include "../src/satellite/matrix_tuning_history.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -47,6 +48,69 @@ public:
     }
     bool read(std::uint8_t& b,Deadline end) override {return radio_.read(b,end);}
 };
+void matrix_tuning_history() {
+    detail::MatrixTuningHistory h;
+    h.model(100.,100000000.,10.,100.);
+    h.acknowledged(100.,100000000.);
+    auto a=h.segment(100.5);
+    check(a&&std::abs(a->offset_hz-5.)<1e-6&&a->rate_hz_s==10.&&a->until_utc==101.5,
+          "initial Matrix tuning model");
+    h.model(100.8,100000008.,12.,100.8); // No physical dial write.
+    auto b=h.segment(100.9);
+    check(b&&std::abs(b->offset_hz-9.2)<1e-5&&b->rate_hz_s==12.&&
+          std::abs(b->until_utc-102.3)<1e-6&&b->generation==a->generation,
+          "unchanged dial must refresh the timestamped model");
+    h.changing(100.95,100000010.);
+    auto pending=h.segment(100.96);
+    check(pending&&std::abs(pending->offset_hz-9.92)<1e-5,
+          "ordinary pending step must retain the last acknowledged dial");
+    h.acknowledged(101.,100000010.);
+    auto c=h.segment(101.05);
+    check(c&&std::abs(c->offset_hz-1.)<1e-5&&c->generation==a->generation,
+          "ordinary physical step broke tracking");
+    // A different survey tile is a deliberate model discontinuity even if
+    // its physical write has not yet completed.
+    h.model(101.1,100000411.6,12.,101.1);
+    check(!h.segment(101.11),"old physical dial survived tile change");
+    h.acknowledged(101.2,100000413.);
+    auto d=h.segment(101.25);
+    check(d&&d->generation!=a->generation&&std::abs(d->offset_hz-.4)<1e-5,
+          "tile change did not start a new generation");
+    h.changing(101.3,100001000.);
+    check(!h.segment(101.31),"unexplained physical jump remained usable");
+    h.acknowledged(101.4,100001000.);
+    auto jump=h.segment(101.45);
+    check(jump&&jump->generation!=d->generation,"large physical jump did not break generation");
+    check(!h.segment(102.61),"stale prediction accepted");
+    h.model(100.9,100000010.,12.,101.3);
+    check(!h.segment(101.3),"regressing model accepted");
+    h.model(101.4,100000010.,0.,101.4);
+    h.acknowledged(101.4,100000010.);
+    check(h.segment(101.45).has_value(),"new model after regression missing");
+    check(!h.clock(101.2)&&!h.segment(101.45),"clock regression retained history");
+}
+void matrix_tuning_monitor() {
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    auto radio=std::make_shared<FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    auto tuning=Monitor::matrix_tuning(monitor);
+    check(!tuning(now()),"unowned Matrix dial");
+    const RigPlan plan{435600000,145850000,false,false,1.};
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),435600000.);
+    await([&]{return monitor->tuned(0);},"Matrix fixture did not tune");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    auto a=tuning(now());
+    check(a&&a->offset_hz==0.&&a->rate_hz_s==0.,"acknowledged Matrix dial missing");
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),435600000.);
+    check(tuning(now()).has_value(),"unchanged Matrix dial lost");
+    monitor->tune(0,plan,0,true,0,"fake-local");
+    check(!tuning(now()),"nontracking owner retained Matrix dial");
+    monitor->stop();
+    check(!tuning(now()),"stopped Matrix dial retained");
+    monitor.reset();
+    check(!tuning(now()),"expired Matrix owner retained");
+}
 void release_outcomes() {
     for(bool fail_restore:{false,true}) {
         auto radio=std::make_shared<FakeRadio>();
@@ -872,6 +936,7 @@ int main() {
         adjacent_capture_blocks();
         stepped_dial();
         ft_dial_history();
+        matrix_tuning_history();matrix_tuning_monitor();
         std::cout<<"Satellite monitor passed\n";
         return 0;
     } catch(const std::exception& e) {

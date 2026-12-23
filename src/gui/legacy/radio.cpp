@@ -47,8 +47,8 @@ bool in_range(std::uint64_t hz) {
     return (hz>=30000&&hz<200000000)||(hz>=400000000&&hz<=470000000);
 }
 bool scan_supported(const legacy::Frequency& entry) {
-    // The Legacy satellite owner tracks LEO only. Retain the converter
-    // reference in the browser without waiting for an impossible lock.
+    // QO-100 needs a configured converter chain and attended full-duplex
+    // monitoring. Keep it outside unattended frequency scans.
     if(entry.satellite_norad==43700)return false;
     // WSPR has a receive-only decoder. Time and LowFER reference rows
     // describe different receivers and cannot join this modem scan.
@@ -110,7 +110,8 @@ void RadioPanel::list() {
         const auto audio=entry.audio_hz>0?std::to_string(entry.audio_hz)+" Hz":"";
         row.cells.push_back({audio,426,0,74,28,13});
         const bool queued=std::ranges::find(scan_entries_,index-1)!=scan_entries_.end();
-        const auto state=scan_active_==index-1?"Listening":queued?"In scan":!scan_supported(entry)?"Reference":"";
+        const auto state=scan_active_==index-1?"Listening":queued?"In scan":
+                         entry.satellite_norad==43700?"Setup required":!scan_supported(entry)?"Reference":"";
         row.cells.push_back({state,504,0,-4,28,13,
                              queued?ui::TextTone::positive:ui::TextTone::normal});
         items.records.push_back(std::move(row));

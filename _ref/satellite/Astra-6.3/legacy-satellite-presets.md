@@ -132,6 +132,12 @@ receive path. Operators must monitor their own downlink throughout
 transmission, remain below beacon level and avoid ordinary unattended
 operation. The Legacy preset is reference only.
 
+**Implementation update, 22 December 2026.** That limitation describes
+the original preset. [Attended Legacy converter operation](../../../docs/legacy-modem.md#qo-100-with-converters)
+now uses the same reference explicitly, outside Auto and scans.
+The [per-spacecraft checks](operating-requirements.md#what-a-change-of-elements-can-and-cannot-fix)
+also describe manual selection of SO-50's separate timer tone.
+
 | FM voice relay | Nominal receive (MHz) | Nominal transmit (MHz) | Uplink CTCSS |
 |---|---:|---:|---:|
 | [ISS Columbus repeater](https://www.ariss.org/current-status-of-iss-stations.html) | 437.800 | 145.990 | 67.0 Hz |

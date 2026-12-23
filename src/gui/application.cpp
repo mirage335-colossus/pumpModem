@@ -409,6 +409,7 @@ void Application::toggle(ui::Field field,bool value) {
         if(impl_->developer_mode.checked==value)return;
         impl_->developer_mode.checked=value;
         impl_->fast_controller.set_developer_mode(value);
+        if(!value)impl_->matrix_controller.dismiss_satellite_tools();
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
         impl_->update_shellcode_availability();
@@ -478,7 +479,8 @@ void Application::activate(ui::Command command) {
     }
     if(matrix_ui::owns(command)) {
         if(!impl_->matrix_selected())return;
-        if((command==ui::Command::matrix_load_link_command||command==ui::Command::matrix_run_operation)&&
+        if((matrix_ui::satellite_developer_action(command)||command==ui::Command::matrix_load_link_command||
+            command==ui::Command::matrix_run_operation)&&
            !enabled(command))return;
         impl_->matrix_controller.activate(command);
         if(!page_visible(page()))select_page(ui::Page::console);
@@ -644,6 +646,12 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    if(!impl_->developer_mode.checked&&declaration.page==ui::Page::matrix_satellite&&
+       (declaration.command==ui::Command::satellite_show_pass||declaration.command==ui::Command::satellite_show_gpredict)) {
+        auto tab=declaration;
+        tab.page_cell=matrix_ui::satellite_tab_cell(tab.command,false);
+        return ui::control_layout(tab,control(declaration).state,width,height,declarations,false,false,page_bounds(width,height));
+    }
     if(declaration.field==ui::Field::matrix_header_status&&!impl_->legacy_controller.sos_alert()&&
        (impl_->legacy_selected()||(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite))) {
         const ui::DesktopLayout layout(width,height);
@@ -729,6 +737,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
     if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
         view.visible=field(ui::Field::satellite_import).visible;
+    if(declaration.command==ui::Command::satellite_reset_calibration)
+        view.visible=view.visible&&field(ui::Field::satellite_trim_target).visible;
     if(impl_->matrix_selected()&&impl_->matrix_controller.satellite_owns(declaration.field))view.enabled=false;
     if(declaration.command==ui::Command::matrix_previous_text_page||declaration.command==ui::Command::matrix_next_text_page)
         view.visible=view.visible&&(impl_->matrix_controller.enabled(ui::Command::matrix_previous_text_page)||
@@ -888,7 +898,8 @@ bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::toggle_qr_expanded&&impl_->matrix_selected())
         return !closing()&&page()==ui::Page::console&&!impl_->developer_mode.checked&&
             impl_->matrix_controller.qr_available();
-    if(command==ui::Command::matrix_load_link_command&&!impl_->developer_mode.checked)return false;
+    if((command==ui::Command::matrix_load_link_command||matrix_ui::satellite_developer_action(command))&&
+       !impl_->developer_mode.checked)return false;
     if(impl_->matrix_selected()&&(command==ui::Command::open_keyfile||command==ui::Command::generate_keyfile||
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))

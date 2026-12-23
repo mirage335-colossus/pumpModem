@@ -15,9 +15,13 @@ use the station is **Cedar Park TX** unless the latest valid local prediction
 snapshot already names a station. Confirm your own location before using
 the dials. Save predictions to remember a different station.
 
-The lower right corner opens on **Pass and radio**. Choose **Gpredict** there
-to manage predictions. Return to **Pass and radio** to hide the directory and
-editor. The send draft, received signals, selected text or file details,
+The lower right corner opens on **Pass and radio**. Under the pass details
+you can set **Shared C/N₀** and **Peer indoor loss** for LEO or the reference
+and station gains for QO-100. Choose **Gpredict** in the same row to manage
+predictions. **Developer mode** adds **Relay model** for simulation experiments
+and **Calibration** for manual LEO frequency corrections. Turning it off
+while either is open returns to **Pass and radio**. Applied settings stay
+in effect. The send draft, received signals, selected text or file details,
 controls and waterfall remain on the same page. Switching panels preserves
 unsent text and unimported elements. **Full screen map** uses the application
 window and keeps both map buttons active. Return with **Back** or Escape.
@@ -332,7 +336,8 @@ following before the pass.
 1. Select the same satellite and **Uplink Δ Hz** at both stations. Match
    the Matrix version, key, address epoch, FEC channel (including leading
    zeroes), quiet interval and clock settings. Check both UTC clocks.
-2. Under **Relay model**, choose the same **Shared C/N₀** and **Margin**.
+2. Choose the same **Shared C/N₀** under **Pass and radio** and the same
+   **Margin** in the top row.
    For example, try 40 dB-Hz with 13 dB margin if both planned paths
    support that level. The choices run from 20 to 55 dB-Hz. The number
    is a common reference for selecting a waveform, in dB-Hz, distinct
@@ -465,7 +470,7 @@ shows how different noise references affected the same signal.
 
 ### Compare relay assumptions
 
-Open **Relay model** beside **Pass and radio** in the lower right. In
+Enable **Developer mode** and open **Relay model** in the lower right. In
 **Simulation**, pick a linear relay and a destination. When both ends
 are above the horizon, the panel compares the same local drive under
 the reference and selected assumptions. It shows the estimated combined
@@ -521,7 +526,7 @@ setting is unknown. Restore both changes to 0 dB after the comparison.
 
 The **Relay model** subtab also has two simulation controls.
 
-* **FT caller uplink tuning** changes the frequency sent by other FT4
+* **FT caller uplink** changes the frequency sent by other FT4
   and FT8 stations. **Mixed compensation** uses three levels of tracking.
   Compare **Fully compensated**, **Fixed ground frequency** and **Retune
   every 30 s**. A steady ground transmitter can move rapidly across the
@@ -654,9 +659,10 @@ link settings. **Run simulation** never arms the live transmitter.
    commands 25/26 (for example 1.10). Disable RTS/DTR keying before connecting.
    Keep the radio in receive during setup and handoff. The tested repeater
    memory allowed temporary retuning without writing channel memory.
-   If both selected frequency and mode report a blank memory on first
-   connection, Data Pump checks for receive, selects VFO mode once, then
-   reads both dials and the split again. It restores those VFOs on release
+   On first satellite DATA connection, Data Pump validates the initial
+   readback (including a possible blank memory), verifies receive, selects
+   VFO mode once and reads the VFOs and split again. A populated memory
+   can have a valid frequency too. It restores those VFOs on release
    and leaves VFO mode selected. It never writes a memory channel.
 
    A confirmed disconnect during receive can make the previous settings
@@ -726,7 +732,7 @@ encodable dials on both sides, including in Simulation. A direct
 
 To try this without hardware, select **Simulation**, **GEO only**, **Incl. microwave**,
 **QO-100 NB** and **IC-7100 USB**. On the full map choose **London** for the station and
-**Amsterdam** for the destination. Under **Relay model**, leave **QO
+**Amsterdam** for the destination. Under **Pass and radio**, leave **QO
 reference** at **Model only**, **QO TX net dB** at 12 and **QO RX dBi** at
 35. Enter RX LO `10345000000` and TX LO `2256000000` in Hz, leave the
 uplink offset at **Auto** and click **Apply station**.
@@ -812,7 +818,7 @@ For a stress test, compare 0 and −18 dBi at the receiving end. The second
 value puts one observed shortfall into the downlink for comparison.
 It does not establish the antenna gain at that station.
 
-For an indoor destination, open **Relay model** and set **Peer indoor loss**
+For an indoor destination, open **Pass and radio** and set **Peer indoor loss**
 (default 0 dB, up to 70 dB). Compare 10, 20 and 40 dB, keeping the
 requested **Margin** as additional reserve. Avoid charging the same
 loss in **Peer RX gain**. This subtracts signal on the receive leg only.
@@ -872,7 +878,8 @@ operation resumes after the attempt or cancellation. If you started in
 **Track Matrix**, it stays selected.
 
 If you prefer time to prepare, select **Track Matrix** and use **Schedule
-TX** instead. This allows at least 30 seconds and looks for a window near
+TX** beside the destination and radius above the map. This allows at
+least 30 seconds and looks for a window near
 the peak of a fitting pass. Both actions search the cached seven-day forecast
 for the earliest finishing fit among enabled linear relays. For a selected
 [RX destination](#set-a-reception-area), the forecast uses your station
@@ -963,7 +970,7 @@ uses both slant ranges, actual nominal frequencies, a low-elevation allowance
 and a linear relay gain with a shared power limit. Gain is in dBi at each
 ground end. Passive listening simulation applies it to the local receiver
 only. Use net gain toward the spacecraft, including any feed loss.
-[QO-100](#qo-100-narrowband) uses its own two gain controls in **Relay model**.
+[QO-100](#qo-100-narrowband) uses its own two gain controls in **Pass and radio**.
 
 ### Choosing TX power
 
@@ -1194,6 +1201,10 @@ range can leave the mean well below target. Check **Full drive** and
 
 Check **TX courtesy** in **Pass and radio**. Auto includes disabled targets,
 the station radius, predicted horizon and Doppler at each input passband.
+For a known DATA profile the interval includes the full tone allocation,
+the estimated edge skirt, hopping, FHSS extremes, sideband and uplink
+trim. The minimum center guard remains ±1600 Hz. This can include gaps
+between hops and does not measure actual emissions.
 It assumes a tracked manual dial follows the displayed RF plan. Without a
 tracked channel, a manual transmitter could be on any frequency, so every
 sensitive relay in view counts. A **possible** match includes uncertain
@@ -1313,16 +1324,54 @@ digital-segment candidate for QO-100. An explicit offset is measured in Hz
 from the spacecraft's uplink center. Check the complete occupied bandwidth
 against the current allocation and band plan.
 
-Use **Trim for** to edit the LEO mode named in that control, even when
-the tracking target is **Auto**. Enter **RX Hz** and **TX Hz** under
-the coordinates and choose **Apply station** before changing rows.
-The settings stay with that mode in this panel for the session. AO-7 A
-and B have separate entries. GEO uses its converter and reference controls.
+### Automatic Matrix reception
+
+Ordinary operation needs no manual calibration. **Track Matrix**
+uses the active satellite mode, including when **Auto** changes targets.
+**Pass and radio** shows the receive correction, any additional radio
+window displacement and the planned carrier search radius. On automatic
+USB control, Data Pump tracks the continuous predicted downlink against
+the radio's acknowledged dial at the time each audio block was captured.
+It removes the difference before the Matrix receiver scores tones.
+The **Manual dials** option lacks this independent radio history.
+
+The first word still has to tolerate both ground oscillators and unknown
+relay error. A quoted ±291 Hz on RS-44 describes the initial guarded
+search, even when far less motion remains in the audio. The receiver
+retains that search. Eligible coded FSK profiles also get a narrower
+continuation attempt after two sufficiently strong, consistent DATA words.
+Quiet, conflicting estimates, tuning gaps or a new channel retire the
+old prediction. A short one-word message gets no assumed tracking gain.
+
+One SSB filter cannot capture every possible frequency at once. With
+automatic live LEO reception the receiver starts on the preferred center.
+If needed it visits alternate windows and returns to the preferred one.
+It allows for the word duration and holds on received DATA. RS-44 includes
+the earlier displaced and nominal frequencies. AO-73 includes higher
+possible returns from a fixed uplink within the cold passband. Other
+relays get additional windows when the modeled site and orbit uncertainty
+materially exceed the existing allowance. A window can miss a brief
+message elsewhere. A long word can occupy most of a pass. Good station
+coordinates, a small realistic site radius and recent elements still help.
+
+### Optional frequency calibration
+
+Enable **Developer mode** and open **Calibration** in the lower right
+for a measured override. The pane initially follows
+the selected or active LEO mode unless it has an unfinished edit. Choose
+the mode, enter **RX Hz** and **TX Hz**, then choose **Apply station**
+with the pane open. Applying station coordinates while the pane is hidden
+leaves a draft alone. **Reset to Auto** immediately restores automatic RX
+and zero TX correction for that mode. Entries last for the session.
+AO-7 A and B have separate entries. GEO uses its converter and reference
+controls in **Pass and radio**.
 
 * **RX Hz** moves the physical receive window before Doppler. **Auto** or
   blank starts at −2600 Hz for RS-44 and zero for other relays. With a
   matching USB receiver and a five-mile site, two compatible passes can
-  refine the RS-44 receive setting. An explicit value takes priority.
+  refine the RS-44 receive setting. An explicit value disables the
+  automatic Matrix window sweep and takes priority over a learned bias.
+  Time-dependent Doppler correction remains active.
   Enter **0** for nominal Matrix tuning. Listen only shifts its measured
   relay window by the change from the starting estimate. Direct CW searches
   use a separate reference. On a beacon-only row, RX Hz trims that beacon.
@@ -1378,7 +1427,8 @@ Pin **JO-97** and select **Follow beacon** to check its historical
 145.840 MHz BPSK channel. Auto spends its time on the relay instead.
 The receiver can show telemetry activity without decoding BPSK packets.
 **Search bands** covers SO-50's reported alternate 436.800 MHz channel
-as well as 436.795 MHz. Use **RX Hz** for that mode to follow a displaced signal.
+as well as 436.795 MHz. Use **Developer mode → Calibration → RX Hz**
+for that mode to follow a displaced signal.
 RF checks in live and simulated reception include the selected receive
 window and the measured low edge of RS-44. A hit in either window can
 still belong to another station or satellite.

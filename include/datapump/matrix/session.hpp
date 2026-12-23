@@ -8,6 +8,7 @@
 #include "datapump/matrix/ssb_filter.hpp"
 #include "datapump/types.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/receive_tuning.hpp"
 
 #include <array>
 #include <atomic>
@@ -309,6 +310,9 @@ struct SessionUpdate {
     double live_capture_queue_load = 0.;
     std::optional<FalseAdmissionReport> false_admission{};
     std::optional<SimulationFhssLossReport> fhss_loss{};
+    // Local capture provenance only. A late DATA decision must not hold
+    // the dial of a different receiver window.
+    std::optional<std::uint64_t> capture_tuning_generation{};
 };
 
 class CaptureOverflow : public Error {
@@ -370,7 +374,8 @@ Processing simulate(const Profile&, const Crypto&, const Search&, std::span<cons
 // capture. Keep it bounded. Observer exceptions leave reception running.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {},
-            const audio::CaptureMonitor& = {}, bool exclusive_audio = false);
+            const audio::CaptureMonitor& = {}, bool exclusive_audio = false,
+            const audio::ReceiveTuning& tuning = {});
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

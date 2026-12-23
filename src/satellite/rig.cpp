@@ -361,7 +361,7 @@ struct Rig::Impl {
     }
     // Firmware 1.10 supplement, commands 25/26. Never replay an arbitrary
     // payload as a command. VFO numbers are relative to the selected VFO.
-    bool read_state(State& state, Deadline end, std::string& error, bool initial_blank_vfo = false) {
+    bool read_state(State& state, Deadline end, std::string& error, bool initial_vfo = false) {
         for (std::uint8_t vfo : {0, 1}) {
             auto& f = state.frequency[vfo];
             if (!get({0x25, vfo}, f, end, error)) return false;
@@ -369,7 +369,7 @@ struct Rig::Impl {
             // frequency and mode. VFO mode is the non-destructive 07 command.
             // Only the first open may leave memory mode. Never interpret a
             // malformed frequency or a mid-session operator change as blank.
-            if (initial_blank_vfo && vfo == 0 && f == Bytes{0xff}) {
+            if (initial_vfo && vfo == 0 && f == Bytes{0xff}) {
                 Bytes mode;
                 if (!get({0x26, 0}, mode, end, error)) return false;
                 if (mode != Bytes{0xff}) {
@@ -402,6 +402,16 @@ struct Rig::Impl {
                 mode[2] < 1 || mode[2] > 3) {
                 error = "Invalid CI-V mode, DATA or filter readback"; return false;
             }
+        }
+        // A populated memory returns valid frequency and mode data too.
+        // Validate the readbacks first, then leave memory mode and snapshot
+        // the VFOs. No memory-write command is sent. This is initial-only,
+        // so a front-panel change during a lease is never silently undone.
+        if (initial_vfo) {
+            if (!receiving(end, error)) return false;
+            uncertain = true;
+            if (!set({0x07}, end, error) || !read_state(state, end, error)) return false;
+            uncertain = false;
         }
         return true;
     }

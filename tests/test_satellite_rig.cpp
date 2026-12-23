@@ -21,6 +21,8 @@ class FakeCiv final : public CivTransport {
 public:
     bool opened = false, reject_unselected = false, corrupt_readback = false, timeout = false;
     bool blank_frequency = false, blank_mode = false, keep_blank = false, reject_vfo = false;
+    bool memory_selected = false;
+    Bytes memory_frequency{0,0x20,0x13,0x47,0}, memory_mode{5,0,2};
     bool recall_band_mode = false, reject_power = false, ignore_power = false;
     std::array<Bytes,5> power{Bytes{0,0x70},Bytes{0,0x80},Bytes{0,0x90},Bytes{1,0x80},Bytes{1,0x60}};
     int band() const {
@@ -127,7 +129,7 @@ public:
         } else if (cmd == Bytes{0x07}) {
             if (reject_vfo) reply={0xfa};
             else {
-                if (!keep_blank) {blank_frequency=false;blank_mode=false;}
+                if (!keep_blank) {blank_frequency=false;blank_mode=false;memory_selected=false;}
                 ack();
             }
         } else if (cmd == Bytes{0x07,0xb0}) {
@@ -146,21 +148,29 @@ public:
         } else if (cmd == Bytes{0x1c, 0}) {
             reply = {0x1c, 0, keyed};
         } else if (cmd[0] == 0x26 && (cmd.size() == 3 || cmd.size() == 5) && cmd[1] <= 1) {
-            if (reject_unselected && cmd[1] == 1) reply = {0xfa};
+            if (memory_selected || (reject_unselected && cmd[1] == 1)) reply = {0xfa};
             else {
                 mode[cmd[1]] = cmd.size() == 3 ? Bytes{cmd[2],0,2} : Bytes(cmd.begin()+2,cmd.end());
                 ack();
             }
         } else if (cmd[0] == 0x26 && cmd.size() == 2 && cmd[1] <= 1) {
             reply = {0x26, cmd[1]};
-            const auto value = cmd[1] == 0 && blank_mode ? Bytes{0xff} : mode[cmd[1]];
+            const auto value = cmd[1] == 0 && blank_mode ? Bytes{0xff} :
+                cmd[1] == 0 && memory_selected ? memory_mode : mode[cmd[1]];
             reply.insert(reply.end(), value.begin(), value.end());
         } else if (cmd[0] == 0x25 && cmd.size() == 7 && cmd[1] <= 1) {
-            if (recall_band_mode && cmd.back() != freq[cmd[1]].back()) mode[cmd[1]] = {5,0,3};
-            freq[cmd[1]] = Bytes(cmd.begin()+2, cmd.end()); ack();
+            if (memory_selected) {
+                // Simulate a memory-mode dial write and detect any regression.
+                memory_frequency=Bytes(cmd.begin()+2,cmd.end());
+                reply={0xfa};
+            } else {
+                if (recall_band_mode && cmd.back() != freq[cmd[1]].back()) mode[cmd[1]] = {5,0,3};
+                freq[cmd[1]] = Bytes(cmd.begin()+2, cmd.end()); ack();
+            }
         } else if (cmd[0] == 0x25 && cmd.size() == 2 && cmd[1] <= 1) {
             reply = {0x25, cmd[1]};
             auto f = freq[cmd[1]];
+            if (cmd[1] == 0 && memory_selected) f = memory_frequency;
             if (blank_frequency && cmd[1] == 0) f = {0xff};
             if (corrupt_readback && cmd[1] == 0) f = {0,0,0,0,0};
             reply.insert(reply.end(), f.begin(), f.end());
@@ -276,6 +286,40 @@ void blank_memory_vfo() {
               "active session selected VFO after an operator change");
     }
 }
+
+void populated_memory_vfo() {
+    const RigPlan plans[]{RigPlan{145950000,0,false,true},
+                          RigPlan{435612123,145965123,true,false}};
+    for (const auto& plan : plans) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        const auto freq=f->freq, mode=f->mode;
+        const auto split=f->split;
+        const auto memory_freq=f->memory_frequency, memory_mode=f->memory_mode;
+        f->memory_selected=true;
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty()&&!f->memory_selected&&
+              std::count(f->commands.begin(),f->commands.end(),Bytes{0x07})==1,
+              "populated memory did not select VFO once");
+        auto moved=plan;moved.rx_dial_hz+=20;
+        check(rig.tune(moved).empty()&&
+              std::count(f->commands.begin(),f->commands.end(),Bytes{0x07})==1,
+              "Doppler retune reselected VFO");
+        check(rig.release().empty()&&f->freq==freq&&f->mode==mode&&f->split==split&&
+              f->memory_frequency==memory_freq&&f->memory_mode==memory_mode,
+              "populated memory or VFO snapshot was modified");
+    }
+    for (int failure=0;failure<3;++failure) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        f->memory_selected=true;
+        if (failure==0) f->keyed=1;
+        if (failure==1) f->memory_mode={0xff};
+        if (failure==2) f->memory_frequency={0,0,0,0,0};
+        Rig rig(std::move(t));
+        check(!rig.tune(plans[0]).empty()&&f->memory_selected&&f->reads_only(),
+              "invalid or keyed memory permitted VFO selection");
+    }
+}
+
 void data_profile() {
     const RigPlan survey{145965000,0,false,true}, split{145965000,435115000,true,false};
     {
@@ -730,8 +774,10 @@ void controlled_power() {
         auto t=std::make_unique<FakeCiv>();auto* f=t.get();
         Rig rig(std::move(t));
         check(rig.tune({145965000,0,false,true,2.}).empty(),"passive optional power failed");
-        check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c){return c[0]==0x14||c[0]==7;}),
-              "passive listener touched power");
+        check(std::count(f->commands.begin(),f->commands.end(),Bytes{0x07})==1&&
+              std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c){
+                  return c[0]==0x14||(c[0]==7&&c.size()!=1);
+              }),"passive listener touched power or exchanged VFOs");
     }
     {
         auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
@@ -942,7 +988,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();console_profiles();
-        blank_memory_vfo();data_profile();console_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();
@@ -969,6 +1015,7 @@ int main() {
         check(fake->opens == 0, "invalid input opened serial port");
         check(rig.tune({435612123,145965123,true,false}).empty(), "split setup failed");
         const std::vector<Bytes> initial{
+            {0x25,0}, {0x25,1}, {0x0f}, {0x26,0}, {0x26,1}, {0x1c,0}, {0x07},
             {0x25,0}, {0x25,1}, {0x0f}, {0x26,0}, {0x26,1}, {0x1c,0},
             {0x0f,0}, {0x25,0,0x23,0x21,0x61,0x35,0x04}, {0x26,0,1,1,1},
             {0x25,1,0x23,0x51,0x96,0x45,0x01}, {0x26,1,0,1,1}, {0x0f,1},

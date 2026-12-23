@@ -166,6 +166,9 @@ struct Search {
     // search. This is independent of the much larger RF tuning uncertainty.
     std::optional<float> mfsk_fhss_doppler_hz;
     bool mfsk_offset_windows = false;
+    // Allow a bounded, DATA-qualified residual-frequency retry for a fixed
+    // satellite dial. The ordinary broad search remains available.
+    bool satellite_carrier_tracking = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -312,6 +315,8 @@ struct Receipt {
     // Full aperture width of a DATA decision recovered with a prior FHSS
     // frequency fit. Zero means the ordinary search made the decision.
     unsigned fhss_tracking_bins = 0;
+    // Corresponding fixed-dial satellite retry aperture, in projection bins.
+    unsigned satellite_tracking_bins = 0;
     // Independent frequency fit for the remainder of this DATA word. The
     // split is a scored tone boundary, not a measured RF interruption time.
     unsigned carrier_restart_tone = 0;

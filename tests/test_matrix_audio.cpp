@@ -2264,6 +2264,145 @@ void require_live_pilot_tuning() {
     fixture_iq_rate = sample_rate;
 }
 
+// A dated, real-audio DATA fixture. The physical radio retunes in steps.
+// Between steps the remaining frequency follows a curved LEO trajectory.
+// The 120 Hz persistent offset represents a calibrated transponder offset.
+void require_live_satellite_tuning() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc};
+    const auto key = Crypto::amateur();
+    const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile);
+    constexpr std::uint16_t word = 0x02a5;
+    const auto schedule = expected_utc_schedule(profile, key, start, 0);
+    auto quadrature_schedule = schedule;
+    for (auto& tone : quadrature_schedule.tones) tone.phase_quarters = (tone.phase_quarters + 1) % 4;
+    const auto in_phase = modulate_audio(profile, schedule, word, .22f);
+    const auto quadrature = modulate_audio(profile, quadrature_schedule, word, .22f);
+    constexpr std::size_t lead = rate / 4;
+    const auto capture_start = start - milliseconds(250);
+    const double epoch = duration<double>(capture_start.time_since_epoch()).count();
+    const auto frequency = [](double t) { return 355. - 15. * t + .035 * t * t; };
+    constexpr double step_seconds = .5;
+    const auto dial = [&](std::size_t step) {
+        const double mid = (double(step) + .5) * step_seconds;
+        return 10. * std::round((frequency(mid) - 120.) / 10.);
+    };
+    captured.assign(lead + in_phase.size() + profile.audio_samples(profile.block_samples()) + rate, 0.f);
+    auto discontinuous_phase = captured;
+    // Integrate the residual frequency across physical dial steps.  Mixing
+    // real quadrature renderings avoids adding a second, image-band signal.
+    double cycles = 0.;
+    std::size_t previous_step = 0;
+    for (std::size_t n = 0; n < captured.size(); ++n) {
+        const double t = double(n) / rate;
+        const auto step = std::size_t(t / step_seconds);
+        const double u = t - double(step) * step_seconds;
+        if (step != previous_step) {
+            const double a = double(previous_step) * step_seconds;
+            const double b = double(step) * step_seconds;
+            const auto integral = [](double x) { return 355. * x - 7.5 * x * x + (.035 / 3.) * x * x * x; };
+            cycles += integral(b) - integral(a) - dial(previous_step) * (b - a);
+            previous_step = step;
+        }
+        const double a = double(step) * step_seconds;
+        const double local = (frequency(a) - dial(step)) * u + (-15. + .07 * a) * u * u / 2. +
+                             .035 * u * u * u / 3.;
+        if (n >= lead && n < lead + in_phase.size()) {
+            const double phase = 2. * std::numbers::pi * (cycles + local);
+            const auto i = n - lead;
+            captured[n] = float(in_phase[i] * std::cos(phase) + quadrature[i] * std::sin(phase));
+            const double disturbed = phase + 2.7 * std::sin(7.63 * step);
+            discontinuous_phase[n] = float(in_phase[i] * std::cos(disturbed) + quadrature[i] * std::sin(disturbed));
+        }
+    }
+    capture_segments = {{0, capture_start}};
+    fixture_iq_rate = profile.iq_rate();
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 2;
+    search.carrier_radius_hz = 18.75f;
+    search.spread = false;
+    search.keep_detector = false;
+    const auto receive = [&](const audio::ReceiveTuning& tuning) {
+        std::vector<std::uint16_t> data;
+        listen(profile, key, search, "fixture", [&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            for (const auto& receipt : update.receipts) {
+                if (receipt.decision != Decision::data || !receipt.payload) continue;
+                if (bool(tuning) != update.capture_tuning_generation.has_value())
+                    throw std::runtime_error("Matrix lost the DATA capture generation");
+                data.push_back(*receipt.payload);
+            }
+        }, {}, {}, {}, {}, false, tuning);
+        return data;
+    };
+    const audio::ReceiveTuning correction = [&](double utc) -> std::optional<audio::TuningSegment> {
+        const double t = std::max(0., utc - epoch);
+        const auto step = std::size_t(t / step_seconds);
+        return audio::TuningSegment{frequency(t) - dial(step), -15. + .07 * t,
+                                    epoch + (double(step) + 1.) * step_seconds, 1};
+    };
+    // A noiseless off-bin sidelobe can itself be decoded. Use identical
+    // finite receiver noise in the stationary, warped and disturbed cases.
+    // A .22 peak sinusoid at 40 dB-Hz in a 24 kHz real Nyquist band.
+    auto warped = captured;
+    std::mt19937 rng(3181);
+    std::normal_distribution<float> noise(0.f, .22f * std::sqrt(rate / 40000.f));
+    for (std::size_t i = 0; i < captured.size(); ++i) {
+        const auto sample = noise(rng);
+        warped[i] += sample;
+        discontinuous_phase[i] += sample;
+        captured[i] = sample + (i >= lead && i < lead + in_phase.size() ? in_phase[i-lead] : 0.f);
+    }
+    const auto stationary = receive({});
+    captured = warped;
+    const auto corrected = receive(correction);
+    // Start before control is acquired. The receiver must date IQ sample
+    // zero at the first assigned PCM sample, not at capture start.
+    const auto settling = receive([&](double utc) -> std::optional<audio::TuningSegment> {
+        if (utc < epoch + .13) return {};
+        return correction(utc);
+    });
+    const auto uncorrected = receive({});
+    // A change of channel generation must discard the old receiver history.
+    // The two halves alone cannot constitute a valid DATA word.
+    const double split = epoch + (double(lead) + in_phase.size() / 2.) / rate;
+    const audio::ReceiveTuning interrupted = [&](double utc) -> std::optional<audio::TuningSegment> {
+        auto segment = correction(utc);
+        if (utc < split) segment->until_utc = std::min(segment->until_utc, split);
+        else segment->generation = 2;
+        return segment;
+    };
+    const auto cross_channel = receive(interrupted);
+    // The physical step can precede acknowledgement. The radio need
+    // not preserve phase between retunes. Keep a small residual bias.
+    captured = std::move(discontinuous_phase);
+    const auto delayed = receive([&](double utc) -> std::optional<audio::TuningSegment> {
+        const double t = std::max(0., utc - epoch);
+        constexpr double delay = .015;
+        const auto step = std::size_t(std::max(0., t - delay) / step_seconds);
+        return audio::TuningSegment{frequency(t) - dial(step) + 3., -15. + .07 * t,
+                                    epoch + (double(step) + 1.) * step_seconds + delay, 1};
+    });
+    capture_segments.clear();
+    captured.clear();
+    fixture_iq_rate = sample_rate;
+    if (stationary != std::vector<std::uint16_t>{word})
+        throw std::runtime_error("Matrix stationary dated DATA reference did not decode");
+    if (corrected != stationary)
+        throw std::runtime_error("Matrix dated curved satellite tuning did not recover DATA with a narrow search");
+    if (settling != stationary)
+        throw std::runtime_error("Matrix lost the UTC origin when CI-V became available during capture");
+    if (delayed != stationary)
+        throw std::runtime_error("Matrix failed the bounded retune-phase and delayed acknowledgement example");
+    if (std::ranges::find(uncorrected, word) != uncorrected.end())
+        throw std::runtime_error("Matrix uncorrected satellite fixture unexpectedly recovered the target");
+    if (std::ranges::find(cross_channel, word) != cross_channel.end())
+        throw std::runtime_error("Matrix combined DATA history across a tuning generation change");
+}
+
 void require_wide_if_conversion() {
     using namespace std::chrono;
     using namespace datapump;
@@ -2710,6 +2849,11 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix Helper carrier PCM passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--live-satellite-tuning") {
+            require_live_satellite_tuning();
+            std::cout << "Matrix dated satellite tuning and generation isolation passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--live-pilot") {
             require_live_pilot_tuning();
             std::cout << "Matrix live pilot tuning passed.\n";
@@ -2851,6 +2995,7 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("receiver did not close both episodes after scored quiet blocks");
         require_utc_capture();
         require_live_pilot_tuning();
+        require_live_satellite_tuning();
 
         const std::array message_words{first_word, second_word};
         const auto before_message_tx = playback_calls.load();

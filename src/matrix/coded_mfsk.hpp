@@ -441,7 +441,7 @@ public:
         const int side = frequency_->side();
         for (std::size_t slot = 0; slot < code.tones.size(); ++slot) {
             const auto& tone = code.tones[slot];
-            const int center = frequency_->center(profile.fhss.shifts_hz[tone.fhss_channel]);
+            const int center = frequency_->center(fhss_ ? profile.fhss.shifts_hz[tone.fhss_channel] : 0.);
             std::array<double, capacity> power{};
             for (unsigned j = 0; j < looks_; ++j) {
                 const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
@@ -496,7 +496,8 @@ public:
                 const auto raw = transform(input.subspan(offset), stop, start + offset, {},
                                            window == 1 ? &centered : nullptr);
                 const auto& coefficients = centered ? *centered : raw;
-                if (frequency_) frequency_->observe(profile.fhss.shifts_hz[tone.fhss_channel], coefficients, k);
+                if (frequency_)
+                    frequency_->observe(fhss_ ? profile.fhss.shifts_hz[tone.fhss_channel] : 0., coefficients, k);
                 for (int d = -int(side_bins_); d <= int(side_bins_); ++d)
                     power[d + radius] += std::norm(coefficients[(k + d) & (bins - 1)]);
             }

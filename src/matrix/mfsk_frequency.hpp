@@ -14,7 +14,6 @@ namespace datapump::matrix::detail {
 // independent common offset from the IF, tuning and propagation.
 class MfskFrequency {
     static constexpr int radius = Profile::mfsk_max_side_bins;
-    static constexpr double bin = Profile::mfsk_bin_hz;
     struct Spectrum {
         std::array<double, 2 * radius + 1> power{};
         double count = 0., x = 0.;
@@ -25,12 +24,13 @@ class MfskFrequency {
     std::array<Spectrum, 2 * radius> spectra_{};
     std::array<Point, 2 * radius> previous_{};
     unsigned groups_;
-    double low_, span_, radius_hz_, slew_, width_hz_, duration_;
+    double low_, span_, radius_hz_, slew_, width_hz_, duration_, bin_;
     int side_;
+    bool fixed_;
     double intercept_{}, slope_{};
     int forecast_side_ = 0;
 
-    double coordinate(double dial) const { return (dial - low_) / span_; }
+    double coordinate(double dial) const { return fixed_ ? .5 : (dial - low_) / span_; }
 
     Point measure(const Spectrum& row) const {
         if (!row.count) return {};
@@ -47,31 +47,42 @@ class MfskFrequency {
             const auto curve = 2 * p[i] - p[i-1] - p[i+1];
             if (curve > 0.) index += .5 * (p[i+1] - p[i-1]) / curve;
         }
-        return {row.x / row.count, std::clamp(index * bin, -radius_hz_, radius_hz_), std::min(20., strength)};
+        return {row.x / row.count, std::clamp(index * bin_, -radius_hz_, radius_hz_), std::min(20., strength)};
     }
 
 public:
     static bool eligible(const Profile& p, const Search& s) {
-        if (p.mfsk_base_look_samples() != Profile::mfsk_look_samples) return false;
-        if (!p.fhss.enabled() || !s.mfsk_fhss_doppler_hz || !s.carrier_slew_hz_per_second ||
-            !s.spread || s.spread_bins <= 1 || s.wide_offset_guard_hz <= 0) return false;
+        const bool fixed = !p.fhss.enabled() && s.satellite_carrier_tracking;
+        if (!s.carrier_slew_hz_per_second || !s.spread || s.spread_bins <= 1 || s.wide_offset_guard_hz <= 0)
+            return false;
+        if (!fixed && (p.mfsk_base_look_samples() != Profile::mfsk_look_samples ||
+                       !p.fhss.enabled() || !s.mfsk_fhss_doppler_hz)) return false;
         // Do not reserve a retry bank if even a perfect measurement
         // would expire before the end of the following word.
         const double seconds = p.max_word_samples() / p.iq_rate_hz();
-        return *s.mfsk_fhss_doppler_hz + 2. * seconds * *s.carrier_slew_hz_per_second <
+        const double bin = p.mfsk_frequency_bin_hz();
+        return (fixed ? bin : *s.mfsk_fhss_doppler_hz) + 2. * seconds * *s.carrier_slew_hz_per_second <
             (s.spread_bins - 1) * bin;
     }
 
     MfskFrequency(const Profile& profile, const Search& search)
         : radius_hz_(search.carrier_radius_hz), slew_(*search.carrier_slew_hz_per_second),
-          width_hz_(*search.mfsk_fhss_doppler_hz),
-          duration_(profile.max_word_samples() / profile.iq_rate_hz()), side_(int(search.spread_bins)) {
+          width_hz_(profile.fhss.enabled() ? *search.mfsk_fhss_doppler_hz : profile.mfsk_frequency_bin_hz()),
+          duration_(profile.max_word_samples() / profile.iq_rate_hz()), bin_(profile.mfsk_frequency_bin_hz()),
+          side_(int(search.spread_bins)),
+          fixed_(!profile.fhss.enabled()) {
+        if (fixed_) {
+            low_ = 0.;
+            span_ = 1.;
+            groups_ = 1;
+            return;
+        }
         const auto [lo, hi] = std::ranges::minmax(profile.fhss.shifts_hz);
         low_ = lo;
         span_ = hi - lo;
         // Pool nearby dials when the expected change is below a half-bin.
         // A narrow set can identify a local offset but not its ppm slope.
-        groups_ = std::clamp(unsigned(std::ceil(2 * (span_ / hi) * radius_hz_ / bin)), 1u, 2u * radius);
+        groups_ = std::clamp(unsigned(std::ceil(2 * (span_ / hi) * radius_hz_ / bin_)), 1u, 2u * radius);
     }
 
     void reset() {
@@ -105,12 +116,26 @@ public:
             const auto& p = fresh[i] = measure(spectra_[i]);
             if (!p.weight) continue;
             seen = true;
-            if (previous_[i].weight && std::abs(previous_[i].hz - p.hz) > bin + 2 * slew_ * duration_)
+            if (previous_[i].weight && std::abs(previous_[i].hz - p.hz) > bin_ + 2 * slew_ * duration_)
                 changed = true;
         }
         if (!seen) return reset();
         spectra_ = {};
         auto support = std::exchange(previous_, fresh);
+        if (fixed_) {
+            // Require agreement between two consecutive admitted words before
+            // using a narrow retry. A disagreement starts a fresh estimate.
+            if (!support[0].weight ||
+                std::abs(support[0].hz - fresh[0].hz) > bin_ + 2. * slew_ * duration_) return;
+            intercept_ = (support[0].hz * support[0].weight + fresh[0].hz * fresh[0].weight) /
+                         (support[0].weight + fresh[0].weight);
+            slope_ = 0.;
+            const auto scatter = std::abs(support[0].hz - fresh[0].hz);
+            const auto guard = width_hz_ + scatter + 2. * duration_ * slew_;
+            if (std::abs(intercept_) <= radius_hz_ && guard < (side_ - 1) * bin_)
+                forecast_side_ = std::max(1, int(std::ceil(guard / bin_)));
+            return;
+        }
         bool older = false;
         double w = 0., x = 0., y = 0.;
         for (unsigned i = 0; i < groups_; ++i) {
@@ -136,18 +161,18 @@ public:
         double residual = 0.;
         for (const auto& p : support)
             if (p.weight) residual = std::max(residual, std::abs(p.hz - intercept_ - slope_ * p.x));
-        if (std::max(std::abs(intercept_), std::abs(intercept_ + slope_)) > radius_hz_ + bin) return;
+        if (std::max(std::abs(intercept_), std::abs(intercept_ + slope_)) > radius_hz_ + bin_) return;
         // Widen through the end of the next word. If motion, scatter or
         // Doppler consumes the aperture saving, keep the full search alone.
         const double guard = width_hz_ + residual + (older ? 3. : 2.) * duration_ * slew_;
-        if (guard < (side_ - 1) * bin)
-            forecast_side_ = std::max(1, int(std::ceil(guard / bin)));
+        if (guard < (side_ - 1) * bin_)
+            forecast_side_ = std::max(1, int(std::ceil(guard / bin_)));
     }
 
     int side() const { return forecast_side_; }
     int center(double dial) const {
         const int limit = side_ - forecast_side_;
-        return std::clamp(int(std::round((intercept_ + slope_ * coordinate(dial)) / bin)), -limit, limit);
+        return std::clamp(int(std::round((intercept_ + slope_ * coordinate(dial)) / bin_)), -limit, limit);
     }
 };
 

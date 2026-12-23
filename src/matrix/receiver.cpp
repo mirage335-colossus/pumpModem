@@ -283,7 +283,7 @@ struct Peak {
     Sub9Evidence sub9_evidence = Sub9Evidence::ordinary;
     bool keyed_placement = false;
     bool opening_rejected = false;
-    unsigned fhss_tracking_bins = 0;
+    unsigned mfsk_tracking_bins = 0;
     unsigned mfsk_window = 0;
 };
 
@@ -4689,7 +4689,7 @@ struct Receiver::Impl {
                 peak.word = best.word;
                 peak.score = best.score;
                 peak.cutoff = retry_cutoff;
-                peak.fhss_tracking_bins = bins;
+                peak.mfsk_tracking_bins = bins;
                 result.energy = peak;
             }
         };
@@ -4697,7 +4697,7 @@ struct Receiver::Impl {
         for (const auto& peak : candidates) {
             if (peak.start != next || peak.affine.clock_ppm != tracked_clock_ppm) continue;
             retry(peak);
-            if (result.energy.fhss_tracking_bins) return result;
+            if (result.energy.mfsk_tracking_bins) return result;
         }
         if (result.energy.start != next || result.energy.affine.clock_ppm != tracked_clock_ppm)
             retry(result.energy);
@@ -5206,7 +5206,7 @@ struct Receiver::Impl {
         }
         if (mfsk) {
             receipt.detector = mfsk->detector(profile, mfsk_codes[winner.schedule], winner.word,
-                                               winner.start, winner.affine.clock_ppm, winner.fhss_tracking_bins != 0,
+                                               winner.start, winner.affine.clock_ppm, winner.mfsk_tracking_bins != 0,
                                                winner.mfsk_window);
             return;
         }
@@ -5277,7 +5277,8 @@ struct Receiver::Impl {
             start + word_support(schedule.ordinal) + std::uint64_t(count - 1) * aperture_step +
                 (fixed_timing ? 0 : fit_radius + clock_support) : support_end;
         receipt.carrier_hz = physical_frequency(winner.frequency);
-        receipt.fhss_tracking_bins = winner.fhss_tracking_bins;
+        if (profile.fhss.enabled()) receipt.fhss_tracking_bins = winner.mfsk_tracking_bins;
+        else receipt.satellite_tracking_bins = winner.mfsk_tracking_bins;
         if (mfsk && !admitted) mfsk->forget_frequency();
         if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,

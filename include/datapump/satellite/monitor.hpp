@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/rig.hpp"
+#include "datapump/receive_tuning.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -41,7 +42,11 @@ public:
 
     void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
               double dial_slope_hz_s=0, const std::string& device={},
-              double beacon_hz=0, double beacon_utc=0);
+              double beacon_hz=0, double beacon_utc=0,
+              std::optional<double> matrix_dial_hz={});
+    // Samples are associated with the controlled Matrix receive dial only.
+    // A missing segment means the physical dial or model is not trustworthy.
+    static audio::ReceiveTuning matrix_tuning(std::weak_ptr<Monitor> radio);
     // The radio acknowledged the current window. Small follow-up Doppler
     // corrections may still be in flight. This is not TX authorization.
     bool tuned(std::size_t mode_index) const;

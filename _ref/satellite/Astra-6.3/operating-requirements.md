@@ -58,9 +58,32 @@ separately. An FT search preset is a listening starting point.
 | [ISS / ARISS](https://www.ariss.org/contact-the-iss.html) · 25544 | 145.990 → 437.800 FM | 67 Hz voice access. Check [crew activities, radio state and other modes](https://www.ariss.org/current-status-of-iss-stations.html). Scheduled school contacts, packet and images use different arrangements. No SO-50 timer or alternate channel is implied. |
 
 Matrix treats the last three as receive-only. Legacy provides the two
-FM voice splits for operator PTT and supports beacon monitoring. Its
-QO-100 preset is a converter reference only. Matrix has the attended
-GEO converter path. Neither tab turns FM or a beacon into a linear relay.
+FM voice splits for operator PTT and supports beacon monitoring. The
+earlier Legacy QO-100 preset was a converter reference only. Both tabs
+now have explicit attended GEO paths. Neither tab turns FM or a beacon
+into a linear relay.
+
+## What a change of elements can and cannot fix
+
+An element update changes the geometric prediction. It supplies no
+mode, load, station calibration, operating permission or evidence that
+a transmitter is on. Use a current local file, check the service and
+confirm the received channel independently. The checks below cover the
+11 compiled plans on 10 spacecraft. They summarize what the software
+can do even after the dated service observations below have expired.
+
+| Target | Implemented behavior to check | Still needs independent evidence |
+|---|---|---|
+| RS-44 | Catch the offset return as well as nominal. Keep RX estimates and reciprocal TX correction separate. | Current reference and drift, fading, actual uplink drive. |
+| JO-97 | Track an inverted FT split through the whole burst, even without telemetry. Treat historical BPSK as an explicit listening option. | Independent return for TX trim. A caller can be compensating their own uplink. |
+| AO-7 A and B | Separate polarity, bands and trims. Matrix checks illumination over the train. Legacy Auto probes the alternate usable mode after 120 s without interrupting a send or observed microphone PTT. Pin a mode to hold it. | Mode after reset or timer action, partial illumination, instability and available power. The dwell is a receiver choice. |
+| AO-73 | Center telemetry in USB-D. Model an upward-moving input window, warn when the signal needs a cold shift, preserve the drive limit. | Actual temperature, passband and transponder schedule. |
+| FO-29 | Legacy allows microphone SSB and Morse. Receive-only FT presets. Matrix starts unselected. Include it in overlap checks regardless of that choice. | Operator guidance and whether an activation survives undervoltage. |
+| TO-108 | Alternate CW and telemetry or hold a specific reference. Center the [4k8 GMSK channel](https://www.amsat.org/two-way-satellites/to-108/) at 1550 Hz in Legacy. | A USB-D slice cannot recover all of that waveform. Check for an uninterrupted relay window. |
+| QO-100 NB | Use a deliberate selection and low-side converters. See the operating example below. No direct orbital fit from the ground-fed beacon. | Both references, hardware coverage, amplifier behavior and an independently monitored return. |
+| LASARsat | The Matrix manual trim moves the activity window. A manually centered hit by itself cannot train the beacon tracker. | Confirm OK0LSR and recover an independent automatic arc. Local frequency bias does not establish orbital error. |
+| SO-50 | Legacy can set either 67 Hz voice access or the distinct 74.4 Hz manual timer tone. Only the latter pins SO-50 specifically for arming. No automatic PTT. | Listen first. If needed, key manually for two seconds, release, then select FM voice. Verify any 5 kHz RX change. |
+| ISS | Use the cross-band FM pair and 67 Hz. The SO-50 timer setting cannot follow it. | ARISS service, crew events, region and any other selected payload. |
 
 ## Which corrections transfer
 
@@ -147,6 +170,16 @@ increase or percentage of shared output follows from those observations.
 Use the [two-leg budget](transponder-budget.md), [thermal model](thermal-model.md)
 and [power and overlap analysis](courtesy-operators.md).
 
+Matrix overlap checks follow the occupied RF interval at the other
+spacecraft, including the estimated DATA skirt, sideband, hopping,
+frequency-hop extremes and trim. The ±1600 Hz guard remains a minimum.
+The continuous interval can include gaps that were never transmitted.
+Legacy applies a drive limit to sensitive overlaps in both automatic
+policies. The 1 W ceiling and a 30 s look-ahead for live voice and
+open-ended data are engineering choices. A long over can outlast that
+interval. Neither policy measures the spacecraft supply. A manual Legacy
+override is distinct from Matrix's time-varying waveform courtesy.
+
 For QO-100 the [AMSAT-DL plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
 gives these candidate digital allocations. Keep the complete emission
 inside one suitable segment. The nominal midpoint is a beacon.
@@ -166,6 +199,30 @@ Use full duplex and keep the return below the beacon. Reduce immediately
 on a LEILA warning. This is an attended use case. Special authorization
 for unattended emergency operation cannot be inferred from a menu
 selection. No FM operation on the narrowband relay.
+
+**Converter example.** Legacy starts Morse at 10489.520 MHz in the
+10489.505–.540 CW region and voice at 10489.700 MHz in the first
+10489.650–.745 SSB region. The second SSB region is 10489.755–.850.
+Both SSB regions allow 2700 Hz. The middle beacon lies between them.
+The chosen FT USB dial at 10489.540 MHz plus a 1500 Hz first tone
+targets 10489.541500 MHz. The corresponding tone at the satellite
+input is 2400.041500 MHz. At zero radial velocity a 10050 MHz RX LO
+and 2256 MHz TX LO give 439.540 and 144.040 MHz USB dials. These
+are illustrative frequencies, not defaults or a measured station.
+
+For low-side conversion the receive dial is
+`downlink × q − RX LO − audio` and the transmit dial in USB is
+`uplink / q − TX LO − audio`. During a fixed-dial FT burst,
+`(TX LO + IF dial + tone zero) × q` must stay at the requested RF.
+Using only IF to predict motion loses the LO contribution. The
+[Legacy fixture](../../../tests/test_satellite_legacy.cpp) exercises
+approach and recession, a London path, per-knot reconstruction, monitor
+configuration and radio release. A split transceiver alone cannot
+monitor a simultaneous return. Legacy starts in RX only and accepts
+an operator declaration of independent monitoring. See
+[Legacy setup](../../../docs/legacy-modem.md#qo-100-with-converters)
+and [Matrix setup](../../../docs/matrix-satellite.md#qo-100-narrowband).
+Legacy labels LO inputs in MHz. Matrix uses Hz. Both are local settings.
 
 ## Dated evidence, kept out of live availability decisions
 

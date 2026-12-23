@@ -103,7 +103,8 @@ enum class Field {
     legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_slot, legacy_ft_status,
     satellite_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
-    satellite_trim_target, satellite_tx_trim, count
+    legacy_sat_qo_rx_lo, legacy_sat_qo_tx_lo, legacy_sat_qo_gain, legacy_sat_qo_monitor,
+    satellite_trim_target, satellite_tx_trim, satellite_calibration_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -159,7 +160,8 @@ enum class Command {
     satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
     legacy_sat_apply, legacy_sat_listen, legacy_sat_setup, legacy_sat_full_map,
-    legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start
+    legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
+    satellite_show_calibration, satellite_reset_calibration
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

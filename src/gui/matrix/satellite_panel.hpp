@@ -1,9 +1,11 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "ic7100_hardware.hpp"
+#include "satellite_acquisition.hpp"
 #include "satellite_map.hpp"
 #include "satellite_transfer.hpp"
 #include "datapump/capture_observer.hpp"
+#include "datapump/receive_tuning.hpp"
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -16,7 +18,8 @@
 #endif
 
 namespace datapump::gui::matrix_ui {
-// One owner on the application thread. Capture sees only the passive tap.
+// One owner on the application thread. Capture sees the passive tap and
+// the monitor's independently synchronized receive-dial history.
 // Defer filesystem access, propagation and worker creation until first use.
 class SatellitePanel {
 public:
@@ -36,7 +39,9 @@ public:
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     // Returns true on a new presentation snapshot or tuning decision.
     bool poll(double utc,bool visible,bool live,bool transmitting,
-              std::optional<double> matrix_radius_hz={});
+              std::optional<double> matrix_radius_hz={},double receiving_word_seconds=0);
+    audio::ReceiveTuning matrix_tuning();
+    void matrix_data(double utc,std::uint64_t generation);
     void stop();
     // A single owner chooses the serial and PCM endpoints as a pair.
     // A changed pair requires a new input stream and a new CI-V session.
@@ -57,7 +62,7 @@ public:
     std::optional<double> effective_watts() const {return watts_;}
     std::optional<std::string> calibration_context(bool require_verified=true) const;
     bool transmit_configured(double applied_watts) const;
-    bool begin_transmit(double applied_watts);
+    bool begin_transmit(double applied_watts,const matrix::Profile& profile={});
     bool radio_transmission() const {return transmitting_watts_.has_value();}
     bool automatic_ptt(bool noise=false) const;
     matrix::TransmitPower transmit_power(bool noise=false) const;
@@ -169,10 +174,12 @@ private:
     bool automatic_courtesy() const;
     matrix::AveragePower manual_courtesy() const;
     std::optional<satellite::CourtesyOverlap> exposure(std::optional<std::size_t> target,
-        double offset_hz,satellite::Site site,unsigned radius,double utc) const;
+        double offset_hz,satellite::Site site,unsigned radius,double utc,
+        satellite::CourtesySpectrum spectrum={}) const;
     struct LiveCourtesy {
         std::optional<std::size_t> target;
         double offset;
+        satellite::CourtesySpectrum spectrum;
         satellite::Site site;
         unsigned radius;
         std::shared_ptr<std::atomic<matrix::AveragePower>> level;
@@ -262,6 +269,7 @@ private:
     double rx_lo_=0,tx_lo_=0,tx_dial_=0;
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
+    SatelliteAcquisition acquisition_;
     bool dirty_=true,initialized_=false,monitoring_=false;
     bool height_edited_=false;
     std::shared_ptr<satellite::Monitor> monitor_;

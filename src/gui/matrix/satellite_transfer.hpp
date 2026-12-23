@@ -4,6 +4,11 @@
 #include "datapump/satellite/courtesy.hpp"
 
 namespace datapump::gui::matrix_ui {
+// Full physical uplink allocation, expressed relative to the selected
+// spacecraft-frame carrier. Converter IFs never enter this comparison.
+satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode&,double offset,
+    const SatelliteSettings&,const matrix::Profile&);
+
 struct SatelliteOpportunity {
     std::size_t index;
     satellite::Pass window;

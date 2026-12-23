@@ -13,6 +13,13 @@
 #include <utility>
 
 namespace datapump::gui::matrix_ui {
+satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode& mode,double offset,
+        const SatelliteSettings& settings,const matrix::Profile& profile) {
+    const auto placement=satellite_placement(mode,offset,settings,profile);
+    if(placement.kind==SatellitePlacementKind::invalid)return {};
+    const double carrier=mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings);
+    return {placement.low_hz-carrier,placement.high_hz-carrier};
+}
 namespace {
 using namespace satellite;
 double seconds(matrix::UtcTime t) {return std::chrono::duration<double>(t.time_since_epoch()).count();}
@@ -65,6 +72,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     const auto duration=transfer.end_utc-transfer.start_utc;
     const bool fades=mode.norad==44909&&settings.scenario!=SpacecraftScenario::reference;
     const bool crossing=transfer.affected&&!power_sensitive(mode);
+    const auto spectrum=matrix_courtesy_spectrum(mode,op.offset,settings,transfer.link.plan.profile);
     const int n=static_cast<int>(std::clamp(std::ceil(duration/((fades||crossing)?.5:5.)),1.,64.));
     // Apply relative signal levels as amplitude changes in the
     // existing native channel. A missing line of sight is a hard dropout.
@@ -74,7 +82,8 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         // the train. Restore full drive in each clear physical interval.
         if(crossing&&op.courtesy_orbits) {
             const bool exposed=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*op.courtesy_orbits,station,
-                    op.radius_miles,transfer.start_utc+a,transfer.start_utc+b,op.correction,op.courtesy_adjustments).has_value();
+                    op.radius_miles,transfer.start_utc+a,transfer.start_utc+b,op.correction,op.courtesy_adjustments,
+                    spectrum).has_value();
             if(!exposed) {
                 auto& clear=transfer.full_drive_intervals;
                 if(settings.courtesy!=matrix::AveragePower::full)clear.push_back({a,b-a});
@@ -274,7 +283,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
                           target!=UplinkTarget::normal?op.headroom_orbits:nullptr;
         if(check&&!affected) {
             affected=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*check,station,
-                                      op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments);
+                                      op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments,
+                                      matrix_courtesy_spectrum(mode,op.offset,settings,profile));
             if(affected) {
                 if(target!=UplinkTarget::normal)return {};
                 settings.courtesy=budget.courtesy=matrix::AveragePower::voice;

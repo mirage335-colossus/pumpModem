@@ -1,4 +1,6 @@
 #include "../src/gui/matrix/satellite_link.hpp"
+#include "../src/gui/matrix/satellite_acquisition.hpp"
+#include "../src/gui/matrix/satellite_transfer.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
@@ -25,6 +27,67 @@ const satellite::Mode& mode(int id) {
 }
 satellite::Position path(double range,double elevation) {
     return {0,0,0,0,elevation,range,0};
+}
+void acquisition() {
+    const auto modes=satellite::catalog();
+    SatelliteAcquisition state;
+    for(std::size_t i=0;i<modes.size();++i) {
+        const auto& m=modes[i];
+        const double base=matrix_rx_trim_hz(m,{});
+        const auto at=[&](double t,double excess=900.) {
+            return state.window(i,m.uplink_hz,base,false,291.,4.,excess,10000.+t);
+        };
+        const auto initial=at(0);
+        if(m.receive_only()||m.geostationary()) {
+            check(!initial.count,"Matrix searched an RX-only row or unqualified converter");
+            continue;
+        }
+        check(initial.offset_hz==0&&initial.count>1&&!initial.holding,
+              "active LEO did not start on its own calibrated center");
+        std::vector<double> windows;
+        for(int t=0;t<=int(initial.count)*60;t+=10) {
+            const auto w=at(t);
+            if(std::ranges::find(windows,w.offset_hz)==windows.end())windows.push_back(w.offset_hz);
+            if(t==40) {
+                state.data(10040.);
+                check(at(50).holding&&at(50).offset_hz==w.offset_hz,
+                      "new DATA lost its physical receive window");
+            }
+        }
+        std::ranges::sort(windows);
+        check(windows.size()==initial.count&&windows.front()<=-900&&windows.back()>=900,
+              "wide site uncertainty lost a receive hypothesis");
+        if(m.norad==44909) {
+            for(double hypothesis:{-2600.,-1900.,0.})
+                check(std::ranges::find(windows,hypothesis-base)!=windows.end(),
+                      "RS-44 lost a field or nominal hypothesis");
+        } else if(m.norad==39444) {
+            check(std::ranges::find(windows,8000.)!=windows.end()&&windows.back()<=10000.&&
+                  windows.front()>-2000.,"cold AO-73 search ignored inversion or input admission");
+            check(state.window(i,m.uplink_hz-10000,0,false,291.,4.,0.,10000).count==1,
+                  "searched a cold return for an input already at the lower edge");
+        } else {
+            check(std::abs(windows.front()+windows.back())<1.,
+                  "RS-44 or a one-sided uplink correction leaked to a different downlink");
+            check(at(0,0).count==1,"ordinary fresh predictions caused unnecessary radio sweeps");
+        }
+        check(!at(0).holding&&at(0).offset_hz==0,"clock regression retained a stale lock");
+        const auto cmd=satellite_dials(m,0,{},-4.2);
+        check(std::abs(cmd.continuous_rx_hz-((m.downlink_hz+base)*(1.+4.2/299792.458)-
+                   satellite_audio_hz(m.uplink_hz)))<1e-5&&std::round(cmd.continuous_rx_hz)==cmd.rx_hz,
+              "PCM trajectory and physical RX dial disagree");
+    }
+    const auto tile=[&](double t,bool learned=false,double length=4.) {
+        return state.window(0,modes[0].uplink_hz,learned?-2640.:-2600.,learned,291.,length,0.,t);
+    };
+    state.reset();
+    for(int i=0;i<=40;++i)tile(i);
+    check(tile(58).offset_hz==700.,"RS-44 did not examine the earlier cluster");
+    state.data(58.);
+    check(tile(61).holding&&tile(61).offset_hz==700.,"DATA failed to postpone a retune");
+    check(!tile(78).holding&&tile(78).offset_hz==0.,"lost DATA did not release the window");
+    for(int i=79;i<=155;++i)check(tile(i,true).offset_hz==0.,"validated RS-44 bias was abandoned too early");
+    for(int i=156;i<=300;++i)check(tile(i,false,30.).offset_hz==0.,"short survey interrupted a long word");
 }
 void budget() {
     const auto& rs=mode(44909);
@@ -239,6 +302,44 @@ void placement() {
           "absolute FHSS dial allocation");
     check(satellite_placement(mode(27607),0,s,wide).kind==K::invalid,
           "FM repeater treated as linear");
+}
+void occupied_courtesy() {
+    using namespace satellite;
+    const auto& rs=mode(44909);
+    SatelliteSettings settings;
+    settings.trims.set(rs,{{},700.});
+    matrix::Profile profile;
+    const double offset=100.;
+    const auto nominal=matrix_courtesy_spectrum(rs,offset,settings,profile);
+    profile.hopping=true;
+    const auto hopping=matrix_courtesy_spectrum(rs,offset,settings,profile);
+    check(std::abs(nominal.low_hz-hopping.low_hz-6*profile.bin_spacing_hz())<1e-5&&
+          std::abs(hopping.high_hz-nominal.high_hz-6*profile.bin_spacing_hz())<1e-5,
+          "courtesy omitted hopping allocation");
+    profile.hopping=false;
+    const double dial=rs.uplink_hz+offset+satellite_audio_hz(rs.uplink_hz+offset);
+    profile.fhss={matrix::FhssMode::list,400,{dial-20000,dial+30000}};
+    const auto spread=matrix_courtesy_spectrum(rs,offset,settings,profile);
+    check(std::abs(spread.low_hz-nominal.low_hz+20000)<1e-5&&
+          std::abs(spread.high_hz-nominal.high_hz-30000)<1e-5,
+          "courtesy omitted FHSS or spacecraft-frame trim");
+    // RS-44's nominal carrier misses AO-7 A at this time, while
+    // an FHSS allocation can illuminate it. The comparison is in RF.
+    std::map<int,Orbit> orbits;
+    for(const auto& [id,e]:builtin_elements())orbits.emplace(id,Orbit(e.line1,e.line2));
+    const Site site{30.5129,-97.8187,0};
+    const double t=orbits.at(44909).epoch_utc()+50.;
+    check(!courtesy_overlap(0,0,orbits,site,5,t,t+10)&&
+          courtesy_overlap(0,0,orbits,site,5,t,t+10,{},nullptr,spread),
+          "full occupied uplink did not reach the sensitive relay");
+    const auto& qo=mode(43700);
+    settings.qo100=Qo100Station{};
+    const auto direct=matrix_courtesy_spectrum(qo,-150000,settings,profile);
+    settings.qo100->tx_lo_hz=2256000000.;
+    settings.qo100->rx_lo_hz=9750000000.;
+    const auto converted=matrix_courtesy_spectrum(qo,-150000,settings,profile);
+    check(direct.low_hz==converted.low_hz&&direct.high_hz==converted.high_hz,
+          "converter IF entered physical courtesy comparison");
 }
 void receiver_settings() {
     using namespace satellite;
@@ -989,9 +1090,11 @@ void coverage() {
 }
 int main() {
     try {
+        acquisition();
         budget();
         microwave_chain();
         placement();
+        occupied_courtesy();
         receiver_settings();
         indoor_receiver();
         relay_rf_reference();

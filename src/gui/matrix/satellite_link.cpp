@@ -1,6 +1,7 @@
 #include "satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
@@ -185,12 +186,9 @@ SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset
     if(!(std::isfinite(low)&&std::isfinite(high)&&low<=high))return {};
     using K=SatellitePlacementKind;
     if(mode.norad==43700) {
-        const auto fits=[&](double a,double b,double width) {
-            return low>=a&&high<=b&&high-low<=width;
-        };
-        if(fits(2400040000.,2400080000.,500.))return {K::qo100_narrow,low,high};
-        if(fits(2400080000.,2400150000.,2700.)||fits(2400365000.,2400490000.,2700.))
-            return {K::qo100_wide,low,high};
+        const auto band=satellite::qo100_window(low,high,satellite::Qo100Emission::digital);
+        if(band==satellite::Qo100Window::narrow)return {K::qo100_narrow,low,high};
+        if(band==satellite::Qo100Window::wide)return {K::qo100_wide,low,high};
         return {K::qo100_outside,low,high};
     }
     const double bottom=mode.uplink_hz-mode.bandwidth_hz/2;
@@ -215,7 +213,7 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
     const double rx_dial=std::round(rx-center);
     const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*center);
     return {rx_dial,tx_dial,q>0&&std::isfinite(q)&&satellite::civ_dial_hz(rx_dial)&&
-            (mode.receive_only()||satellite::civ_dial_hz(tx_dial))};
+            (mode.receive_only()||satellite::civ_dial_hz(tx_dial)),rx-center};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
                              const SatelliteSettings& settings,double offset,satellite::UplinkTarget target) {
@@ -281,7 +279,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     if(mode.norad==43700&&settings.qo100) {
         const auto limits=qo100_limits(settings.qo100->reference);
         if(!limits) {
-            result.plan.limit="QO-100 needs a verified whole-link frequency bound. See Relay model.";
+            result.plan.limit="QO-100 needs a verified whole-link frequency bound. See Pass and radio.";
             return result;
         }
         in.receive_tuned_rf_error_hz=limits->residual_hz;

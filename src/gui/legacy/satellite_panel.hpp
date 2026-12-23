@@ -11,13 +11,22 @@
 
 namespace datapump::gui::legacy_ui {
 
+// Explicit low-side frequency converters, never inherited from another
+// page or supplied by a received message. RX can operate independently.
+struct GeoConverters {
+    double rx_lo_hz=0,tx_lo_hz=0;
+    std::optional<double> tx_gain_db;
+    bool monitor=false;
+};
+
 // Produce physical IC-7100 dials, including the selected audio frequency.
 // A blank offset chooses the measured search window and any separate
 // translation correction. A numeric offset preserves manual dial pairing.
 // The catalog's two FM rows remain receive-only in Matrix.
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
-    double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={});
+    double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={},
+    GeoConverters geo={});
 
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
@@ -26,7 +35,8 @@ struct FtUplink {
     std::vector<double> tone_hz;
 };
 std::optional<FtUplink> ft_uplink(const satellite::Orbit&, satellite::Site,
-    satellite::Adjustment, const satellite::RigPlan& nominal, const legacy::Config&, double audio_utc);
+    satellite::Adjustment, const satellite::RigPlan& nominal, const legacy::Config&, double audio_utc,
+    double tx_lo_hz=0);
 
 class SatellitePanel {
 public:
@@ -87,8 +97,11 @@ private:
     std::map<int,satellite::Orbit> orbits_;
     SatelliteMap map_;
     bool setup_=false;
+    GeoConverters geo_;
+    bool geo_selected() const;
     void setup_visibility();
     std::optional<std::size_t> target_;
+    double target_since_=0;
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
     std::optional<double> offset_;

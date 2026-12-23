@@ -606,6 +606,16 @@ void direct_beacon() {
     revisit.step();
     check(revisit.state().beacon_center_hz==bias&&revisit.state().adjustments.empty(),
           "beacon centering unavailable on revisit or promoted to orbital fit");
+    // A manually moved receive window is useful for activity monitoring,
+    // but is not a calibrated dial and must never teach the tracker.
+    s.references.clear();
+    s.trims.set(*it,{{850.},0.});
+    SurveyScene manual(s,start);
+    for(int i=0;i<240;++i)manual.step();
+    const auto& observed=manual.state();
+    check(observed.receiver_visible&&observed.power&&
+          !observed.references[index].center.bias(observed.utc)&&observed.adjustments.empty(),
+          "manual beacon trim lost activity or contaminated passive fitting");
 }
 void displaced_beacon() {
     auto s=setup();

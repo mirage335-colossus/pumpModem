@@ -381,6 +381,32 @@ void acquisition_windows() {
           !beacon_candidate(44909,0,f,1,true),"invalid RF gate input");
 }
 
+void manual_beacon_activity() {
+    using namespace datapump::satellite;
+    const auto modes=catalog();
+    const auto laser=std::ranges::find(modes,62391,&Mode::norad);
+    const auto relay=std::ranges::find(modes,44909,&Mode::norad);
+    check(laser!=modes.end()&&relay!=modes.end(),"missing beacon fixture");
+    constexpr double f=436925000.,trim=1800.;
+    for(double q:{1.-7./299792.458,1.,1.+7./299792.458}) {
+        const double received=(f+trim)*q;
+        check(!beacon_candidate(laser->norad,f,received,q,false),"raw gate accepted manual offset");
+        check(trimmed_beacon_activity(*laser,f,received,q,false,trim),"manual beacon activity missing");
+        check(trimmed_beacon_activity(*laser,f,received+499,q,false,trim)&&
+              !trimmed_beacon_activity(*laser,f,received+501,q,false,trim),"manual window boundary");
+        check(!trimmed_beacon_activity(*laser,f,received,q,true,trim)&&
+              !trimmed_beacon_activity(*laser,f+1,received,q,false,trim)&&
+              !trimmed_beacon_activity(*relay,f,received,q,false,trim)&&
+              !trimmed_beacon_activity(*laser,f,received,q,false,{})&&
+              trimmed_beacon_activity(*laser,f,(f-20000.)*q,q,false,-20000.)&&
+              trimmed_beacon_activity(*laser,f,(f+20000.)*q,q,false,20000.)&&
+              !trimmed_beacon_activity(*laser,f,(f+20001.)*q,q,false,20001.),"manual window escaped scope");
+    }
+    const double nan=std::numeric_limits<double>::quiet_NaN();
+    check(!trimmed_beacon_activity(*laser,f,f,nan,false,trim)&&
+          !trimmed_beacon_activity(*laser,f,f,1,false,nan),"invalid manual window");
+}
+
 void acquisition_hypotheses() {
     using namespace datapump::satellite;
     constexpr double f=435605000.;
@@ -448,6 +474,7 @@ int main() try {
     rs44_reference();
     independent_passes();
     acquisition_windows();
+    manual_beacon_activity();
     acquisition_hypotheses();
     restart();
     std::cout<<"Satellite beacon motion checks passed\n";

@@ -2,7 +2,7 @@
 
 In **Manual**, selecting a row in **Frequencies** leaves the radio untouched.
 With **IC-7100 USB** selected on Console, RF Shift and sideband changes
-also retune the connected radio. A LEO
+also retune the connected radio. A
 satellite row also prepares the [Satellite tab](#satellite-search-presets).
 For a dial change alone, choose a named **Shift oscillator** preset or
 type the dial in whole Hz into **RF Shift (Hz)** on **Console** or
@@ -102,8 +102,8 @@ the passband.
 ### Satellite search presets
 
 In **Frequencies**, select the satellite's **FT4** or **FT8** row to set
-the modem and 1500 Hz first tone. For a low Earth orbit (LEO) satellite
-this also selects the target for **Satellite**. Open that tab to use radio
+the modem and 1500 Hz first tone. This also selects the target
+for **Satellite**. Open that tab to use radio
 tracking. Check the station coordinates and pass display. The dial sent
 to the radio changes with Doppler, so it will usually differ from this table.
 
@@ -113,7 +113,7 @@ to the radio changes with Doppler, so it will usually differ from this table.
 | JO-97 | 145.857000 | FT4 search |
 | AO-73 | 145.952000 | Check transponder schedule and drift |
 | TO-108 | 145.917000 | Intermittent relay, a complete frame may be impossible |
-| QO-100 NB | 10489.540000 | Microwave reference only, requires suitable converters |
+| QO-100 NB | 10489.540000 | [Configure converters](legacy-modem.md#qo-100-with-converters) and independent return monitoring for attended use |
 | AO-7 A | 29.448000 | Receive-only suggested passband search |
 | AO-7 B | 145.948000 | Receive-only suggested passband search |
 | FO-29 | 435.848000 | Receive-only suggested passband search |

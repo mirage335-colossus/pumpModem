@@ -542,7 +542,26 @@ void satellite_navigation() {
               "Fixture USB is disconnected")!=std::string::npos&&sat(F::legacy_sat_detail).read_only&&
           !app.field(F::legacy_sat_detail).text.empty()&&!app.enabled(C::legacy_transmit)&&fixture::capture_starts==captures,
           "Satellite needs a pass and radio readout with transmission disabled while disconnected");
+    app.select(sat(F::legacy_sat_target),target(43700));
+    check(app.field(F::legacy_sat_qo_monitor).visible&&app.field(F::legacy_sat_qo_monitor).selected=="rx"&&
+          app.field(F::legacy_sat_qo_rx_lo).visible&&!app.field(F::legacy_sat_gain).visible,
+          "QO-100 Setup did not expose the separate converter chain");
+    app.edit(F::legacy_sat_qo_rx_lo,"10050");
+    app.edit(F::legacy_sat_qo_tx_lo,"2256");
+    app.edit(F::legacy_sat_qo_gain,"10");
+    app.select(sat(F::legacy_sat_qo_monitor),"duplex");
+    app.dispatch(C::legacy_sat_apply);
+    check(app.field(F::legacy_sat_qo_monitor).selected=="duplex"&&
+          app.field(F::legacy_sat_qo_rx_lo).text=="10050"&&app.field(F::legacy_sat_qo_tx_lo).text=="2256"&&
+          app.field(F::legacy_sat_qo_gain).text=="10"&&!app.enabled(C::legacy_transmit),
+          "failed to route GEO converter settings or allowed disconnected TX");
+    app.select(sat(F::legacy_sat_operation),"so50-tone");
+    check(app.field(F::legacy_sat_target).selected==target(27607)&&
+          app.field(F::legacy_sat_operation).selected=="so50-tone"&&!app.enabled(C::legacy_transmit)&&
+          !app.field(F::legacy_sat_qo_monitor).visible&&app.field(F::legacy_sat_qo_monitor).selected=="rx",
+          "manual SO-50 tone did not pin the target and release GEO ownership");
     app.select(sat(F::legacy_sat_target),"auto");
+    check(app.field(F::legacy_sat_operation).selected=="fm","SO-50 timer tone leaked into automatic FM");
     check(app.field(F::legacy_sat_target).selected=="auto","Could not switch from a preset to automatic passes");
     app.select(sat(F::legacy_sat_minimum),"20");
     app.select(sat(F::legacy_sat_power),"0.5");

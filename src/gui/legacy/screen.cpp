@@ -66,11 +66,11 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Blank selects the automatic search window. Enter 0 for the catalog pair. Per-satellite RX and TX trims apply separately in Setup.");
+        "Blank selects the automatic search window. Enter 0 for the nominal channel. QO-100 offsets start at the chosen mode's channel. Set RX and TX trims separately in Setup.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
-        "FT Auto allows full radio power for FT4/FT8 on ordinary linear relays, with a 1 W limit otherwise. Auto extends this to all linear operations. Both aim for 20% modeled demand. Check TX gain and tone estimates in Setup.");
+        "FT Auto uses automatic drive for FT4/FT8 on ordinary LEO relays, 1 W max otherwise. Auto includes other linear operations. Both limit possible sensitive overlaps to 1 W. Auto · no overlap cap skips that reduction. Check station gain and actual RF.");
     button(C::legacy_sat_listen,{856,22,180,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
     button(C::legacy_sat_setup,{1036,22,144,28},"Setup",
@@ -105,7 +105,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Auto uses the starting estimate. Enter a signed receive correction in Hz in the spacecraft frame. It leaves the uplink unchanged. Beacons use their own reference.");
     setting(Kind::text,F::legacy_sat_tx_trim,{1000,166,180,28},"TX trim Hz",
         "Signed uplink correction in Hz before Doppler for all linear modes. Use an independently measured local return. Zero leaves the automatic pairing unchanged.");
-    readout(F::legacy_sat_detail,{644,203,536,112},"Station and operating notes",
+    setting(Kind::text,F::legacy_sat_qo_rx_lo,{644,203,126,28},"RX LO MHz",
+        "QO-100 low-side downconverter oscillator in MHz. Leave blank until the receiver chain is configured.");
+    setting(Kind::text,F::legacy_sat_qo_tx_lo,{770,203,126,28},"TX LO MHz",
+        "QO-100 low-side upconverter oscillator in MHz. Leave blank for receive only.");
+    setting(Kind::text,F::legacy_sat_qo_gain,{896,203,132,28},"TX net dB",
+        "Total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna. Enter a measured value.");
+    setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,203,152,28},"QO monitoring",
+        "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
+    readout(F::legacy_sat_detail,{644,239,536,76},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");
@@ -136,7 +144,8 @@ bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
-        field==Field::legacy_sat_trim_target||field==Field::legacy_sat_rx_trim||field==Field::legacy_sat_tx_trim;
+        field==Field::legacy_sat_trim_target||field==Field::legacy_sat_rx_trim||field==Field::legacy_sat_tx_trim||
+        (field>=Field::legacy_sat_qo_rx_lo&&field<=Field::legacy_sat_qo_monitor);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||

@@ -8729,6 +8729,117 @@ void matrix_fhss_obstructed_mfsk() {
     }
 }
 
+void matrix_satellite_carrier_tracking() {
+    using namespace datapump::matrix;
+    for (const auto waveform : {Waveform::mid_15_62, Waveform::mid_15_31}) {
+        const Profile profile{.copies = 1, .waveform = waveform, .coded_mfsk = true, .mfsk_looks = 10};
+        profile.validate();
+        Search search;
+        search.spread_bins = 16;
+        search.carrier_radius_hz = 180.f;
+        search.wide_offset_guard_hz = 100.f;
+        search.carrier_slew_hz_per_second = 0.f;
+        require(!detail::MfskFrequency::eligible(profile, search), "Default enabled satellite tracking");
+        search.satellite_carrier_tracking = true;
+        require(detail::MfskFrequency::eligible(profile, search), "Satellite tracking omitted a supported look");
+        detail::MfskFrequency tracking(profile, search);
+        std::vector<Sample> spectrum(2 * profile.mfsk_base_look_samples(), Sample{1.f, 0.f});
+        const auto observe = [&](int shift) {
+            std::ranges::fill(spectrum, Sample{1.f, 0.f});
+            spectrum[(spectrum.size() + shift) % spectrum.size()] = Sample{10.f, 0.f};
+            for (unsigned i = 0; i < 32; ++i) tracking.observe(0., spectrum, 0);
+            tracking.finish();
+        };
+        observe(3);
+        require(!tracking.side(), "A single carrier estimate enabled a narrow retry");
+        observe(3);
+        require(tracking.side() > 0 && tracking.side() < int(search.spread_bins) && tracking.center(0.) == 3,
+                "Consistent fixed-dial estimates did not enable a narrow retry");
+        observe(-4);
+        require(!tracking.side(), "A contradictory carrier estimate retained the old retry");
+        observe(-4);
+        require(tracking.side() && tracking.center(0.) == -4, "A changed carrier did not reacquire");
+        tracking.reset();
+        require(!tracking.side(), "A quiet interval did not retire the retry");
+        observe(3);
+        require(!tracking.side(), "A stale estimate crossed a quiet interval");
+    }
+
+    // Exercise the actual guarded receiver on identical IQ. Two strong DATA
+    // words establish the prior; only the third word is attenuated. The
+    // unassisted receiver keeps every ordinary broad timing and RF window.
+    LinkInputs link{.transmit_dbm = 36., .path_loss_db = 190., .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = 145965000.-1650., .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    link.carrier_hz = 145965000.;
+    link.nominal_rf_shift_hz = link.shift_hz;
+    link.rf_reference_hz = .5 * (145965000. + 435640000.);
+    Profile profile{.copies = 4, .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 4};
+    link.apply_channel(profile);
+    auto aided = plan_search_for_profile(link, profile);
+    aided.configured_start = true;
+    aided.clock_trial_ppm = 0;
+    aided.workers = 1;
+    aided.ordinal_count = 1;
+    aided.quiet_slots = 1;
+    aided.compute = Compute::cpu;
+    aided.keep_detector = false;
+    aided.keep_tone_scope = false;
+    aided.satellite_carrier_tracking = true;
+    require(aided.carrier_radius_hz > 290. && detail::MfskFrequency::eligible(profile, aided),
+            "Guarded satellite fixture cannot track");
+    auto ordinary = aided;
+    ordinary.satellite_carrier_tracking = false;
+    const auto key = datapump::Crypto::amateur();
+    unsigned rescued = 0;
+    for (const unsigned seed : {1u, 2u}) for (const int cn0 : {18, 21, 24}) {
+        Receiver tracked(profile, key, aided), baseline(profile, key, ordinary);
+        std::mt19937_64 random(seed);
+        std::normal_distribution<double> noise;
+        double phase = 0.;
+        for (unsigned word = 0; word < 4; ++word) {
+            const auto address = word * profile.address_step();
+            auto iq = modulate(profile, make_schedule(profile, key, address), word == 2 ? 173 : 341);
+            const auto scale = std::sqrt(profile.iq_rate_hz() * .5 /
+                std::pow(10., (word == 2 ? cn0 : 38) / 10.));
+            const double carrier = (seed == 1 ? 3.2 : -3.2) * profile.mfsk_frequency_bin_hz();
+            for (auto& sample : iq) {
+                const auto signal = word == 3 ? Sample{} : sample * std::polar(1.f, float(phase));
+                phase = std::remainder(phase + 2 * std::numbers::pi * carrier / profile.iq_rate_hz(),
+                    2 * std::numbers::pi);
+                sample = signal + Sample{float(noise(random) * scale), float(noise(random) * scale)};
+            }
+            const auto a = tracked.push(iq);
+            const auto b = baseline.push(iq);
+            require(a.size() == 1 && b.size() == 1, "Satellite retry lost the configured word calendar");
+            const auto& x = a.front();
+            const auto& y = b.front();
+            require(!x.fhss_tracking_bins && !y.fhss_tracking_bins && !y.satellite_tracking_bins,
+                    "Satellite retry was labeled as FHSS or enabled on the baseline");
+            if (word < 2) {
+                require(x.decision == Decision::data && x.payload == 341 && y.decision == Decision::data &&
+                        y.payload == 341 && !x.satellite_tracking_bins && x.score == y.score,
+                        "Satellite retry changed an ordinary opening");
+            } else if (word == 2) {
+                if (y.decision == Decision::data)
+                    require(x.payload == y.payload && x.score == y.score && !x.satellite_tracking_bins,
+                            "Satellite retry displaced a broad DATA decision");
+                if (x.satellite_tracking_bins) {
+                    require(x.decision == Decision::data && x.payload == 173 &&
+                            x.satellite_tracking_bins < 2 * aided.spread_bins + 1,
+                            "Satellite retry labeled an incorrect or non-narrow DATA decision");
+                    if (y.decision != Decision::data) ++rescued;
+                }
+                require(x.decision != Decision::data || x.payload == 173, "Satellite retry admitted wrong DATA");
+            } else {
+                require(x.decision != Decision::data && !x.satellite_tracking_bins,
+                        "Satellite retry admitted noise after DATA");
+            }
+        }
+    }
+    require(rescued > 0, "Satellite frequency history did not rescue a paired weak DATA decision");
+    std::cout << "Satellite carrier tracking recovered " << rescued << " additional words in 6 paired trials.\n";
+}
+
 void matrix_fhss_tracking() {
     using namespace datapump::matrix;
     constexpr double rf = 450e6;
@@ -9304,6 +9415,10 @@ int main(int argc, const char* const* argv) {
             std::cout << "Matrix FHSS reception validation passed\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--satellite-carrier") {
+            matrix_satellite_carrier_tracking();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--channel-identity") {
             matrix_private_train_bounds();
             matrix_private_simulation_admission();
@@ -9466,6 +9581,7 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_delayed_retune();
         matrix_fhss_carrier_phase();
         matrix_fhss_tracking();
+        matrix_satellite_carrier_tracking();
         matrix_fhss_obstructed_mfsk();
         matrix_fhss_packed_utc_stride();
         fast_coded_mfsk_reception();

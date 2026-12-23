@@ -2,6 +2,10 @@
 
 22 December 2026 · Evidence and implementation limits
 
+The [Matrix receive procedure](#matrix-receive-procedure) below distinguishes
+the continuous prediction, discrete radio commands, in-filter search and
+evidence needed to attempt a narrower continuation.
+
 **Use a broad initial search, then keep the calibration local to a receiver
 and a satellite mode.** The measurements support a displaced receive window
 on RS-44. They give much weaker evidence for the exact uplink correction.
@@ -185,3 +189,116 @@ measure a field success rate. A useful next observation would pair raw,
 time-stamped beacon residuals with isolated reports of the same station's
 transmitted tone, including the remote reference and geometry, across
 several illumination conditions. Test predictions on later unseen passes.
+
+## Matrix receive procedure
+
+### Which errors can be removed before acquisition?
+
+For a stationary ground site and the selected orbit, predict range rate
+and hence the desired physical receive dial at sample time. A real
+transceiver follows with quantization and a delay. For a USB downlink,
+let `f(t)` be the continuous desired dial including the selected RX window
+and any converter, and `a(t)` the last acknowledged dial. Mix the real
+audio down at the agreed audio center plus `f(t) − a(t)`. A high received
+pitch therefore causes a higher mixing frequency. The Matrix radio
+already uses the opposite TX sideband on an inverting relay. Negating
+the receive correction again would double the error.
+
+This use of a predicted trajectory has precedent. [Khalife, Neinavaie
+and Kassas, IEEE VTC Spring 2021](https://ece.osu.edu/sites/default/files/2022-09/Blind_Doppler_tracking_from_OFDM_signals_transmitted_by_broadband_LEO_satellites.pdf#page=3)
+remove predicted motion before estimating a slow residual. Their observable
+uses OFDM structure. It cannot establish a residual bound for a translated
+amateur signal. The [2025 LEO terminal synchronization study](https://www.mdpi.com/2673-4001/6/4/81)
+also distinguishes initial detection, frequency estimation and uplink
+precompensation. Its system assumptions do not give a passive listener an
+independent measurement of the other operator's uplink. See the
+[measured counterexample on JO-97](jo97-live-reception.md).
+
+The [radio history](../../../src/satellite/matrix_tuning_history.hpp)
+retains up to 180 s and 4096 entries per series. The live model uses a
+local linear approximation for at most 1.5 s after each update. The
+[converter](../../../src/matrix/audio.cpp) dates the first sample of
+each chunk, integrates frequency and slope through the chunk, and splits
+at known changes. A step in the physical dial does not imply a phase
+measurement. CI-V confirms a command after the radio has acted. Small
+steps use the last confirmed dial through the acknowledgement interval.
+If a step of 10 Hz precedes the acknowledgement by 15 ms, the residual
+phase can accumulate 0.15 cycle, even with perfect geometry. At 100 Hz
+and a 100 ms interval, the same calculation gives ten cycles. A radio
+may also mute or reset phase. Fitting an arbitrary radio event as orbital
+motion could corrupt every later prediction.
+
+Large unexplained changes above 100 Hz and deliberate window jumps start
+a new capture generation. Unassigned audio, stale models, control loss
+and transitions through TX are gaps. Only confirmed DATA from the current
+generation can extend a window. A host ingress estimate includes device
+buffering uncertainty. A stable sample clock is still needed. This method
+does not recover filtered-out tones, estimate passband gain or train the
+orbit on Matrix payloads.
+
+### What should the radio visit?
+
+The [window selection code](../../../src/gui/matrix/satellite_acquisition.hpp)
+uses the active mode, the receive radius R accepted by the modem and the
+duration T of a maximum word. A ±0.5 ppm engineering allowance for each of
+two independent ground radios gives approximately 291 Hz total on
+145.965 and 435.640 MHz. This allowance remains even with exact ephemerides.
+The planner keeps a larger existing allowance when necessary. For additional
+windows, add the local site range-rate allowance and the existing
+[along-track sensitivity case](../../../include/datapump/satellite/orbit_error.hpp)
+to the two-radio estimate, then subtract R. The age case is approximately
+1 km plus 1 km per day from epoch. This is a sensitivity calculation,
+with no TLE covariance or statistical confidence implied. A correction
+already used in the trajectory is never added as an independent error.
+
+| Mode | Primary and additional receive hypotheses |
+|---|---|
+| RS-44 | Start at −2600 Hz or a compatible multi-pass local estimate. Include the earlier −1900 Hz, the field interval and nominal translation. Nominal remains a separate hypothesis. |
+| AO-73 | Start at nominal. For a fixed input on an inverting relay, a rising input passband can move the return higher. Try the [historical 8 kHz case](https://funcube.org.uk/working-documents/latest-two-line-elements/) within the possible range and sample intermediate returns. |
+| JO-97, AO-7 A and B, FO-29, TO-108 | Start at each mode's own nominal frequency. Bracket material additional site and age uncertainty. A separate beacon, signal strength, or a short operator report does not establish a translator bias. |
+| QO-100 | Use the configured converter and reference. There is no blind LEO window scan on GEO. |
+| LASARsat, ISS and SO-50 | No Matrix relay search. Their independent monitoring paths remain separate. |
+
+For AO-73 the [operator's cold limit](https://funcube.org.uk/overview/)
+and [receiver drift account](https://amsat-uk.org/2023/12/13/ao-73-back-in-transponder-mode/)
+constrain an input hypothesis. A fixed uplink at offset x from the center
+of a 20 kHz band can remain inside a passband shifted higher by at most
+`min(15 kHz, 10 kHz + x)` for the carrier alone. Occupied bandwidth reduces
+usable room further. A peer already correcting its own uplink may instead
+be heard at the nominal downlink. Nothing here automatically commands the
+cold correction on TX.
+
+The additional sweep is bounded. Generic excess below about 15% of R alone
+does not trigger retuning. A step is approximately 1.5 R with duplicate
+suppression, and generic extra reach is capped at 12 steps per side.
+Each alternative is visited for at least `max(20 s, 3T + 3 s)` when
+continuously tracking that mode. The preferred center gets twice that
+time between alternatives, or four times with a validated bias. DATA
+holds the current window for a further dwell from the last admission.
+These are engineering choices. They trade a chance to find a displaced
+signal against losing a short message at the original center. Large site
+errors, short or interrupted passes, late arrivals and very long words
+can prevent a scan from completing. This is not simultaneous coverage.
+
+### Narrowing without changing the peer
+
+The original broad energy decision and its available overlapping windows
+take precedence. The additional fixed-dial [continuation estimator](../../../src/matrix/mfsk_frequency.hpp)
+uses spectra aligned to already admitted tone positions. Normalize each
+look by its total energy. Require a peak excess of at least five times
+the square root of the number of contributing looks, with bounded weight.
+This is a quality gate, with no Gaussian false-alarm interpretation.
+Require consecutive qualified estimates to agree within one bin plus
+two word durations of declared slew. Combine them by weight. Allow for
+one bin, observed disagreement and two word durations of slew through
+the next decision. If this cannot narrow the aperture, skip the retry.
+Bins are 31.25 or 15.625 Hz according to the coded FSK geometry.
+
+The [native receiver](../../../src/matrix/receiver.cpp) only tries the
+prediction on an open, aligned train after a broad miss. It charges the
+timing and clock selections to the retry threshold and retains a separate
+receipt field for an assisted decision. Quiet, an inconsistent estimate
+or a discontinuity removes support for the previous prediction. No
+unearned gain is included in the link planner. No Helper, pilot, automatic
+reply or payload-dependent transmitter setting is required. See the
+[bounded validation](../../../docs/validation.md#automatic-matrix-satellite-reception-22-december-2026).

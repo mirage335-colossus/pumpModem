@@ -43,7 +43,10 @@ radio and stays in effect until you choose **Start tracking**. The
    Press **Escape** or **Back to Satellite** to return without retuning.
    **Setup** replaces the list with station controls and operating notes.
    Check the schedule and listen before calling. Auto can follow FO-29
-   and AO-7 A for CW or SSB. AO-7 needs sunlight. A listed transponder
+   and both AO-7 modes for CW or SSB. AO-7 needs sunlight. When both
+   modes fit, Auto tries the other after 120 seconds on the current one.
+   A software send, held microphone PTT or pinned target prevents that
+   switch. Pin a mode to stay with a conversation. A listed transponder
    may be silent, in another mode or unavailable for data.
 4. Wait for tuning confirmation. With no eligible pass, tracking requests
    **440.000 MHz FM**, simplex VFO, with **254.1 Hz TSQL**. A matching tone
@@ -59,8 +62,10 @@ radio and stays in effect until you choose **Start tracking**. The
 **Voice.** Use **Voice · FM / SSB**, **FM voice** or **SSB voice** with the radio's
 speaker, microphone and physical PTT. FM sets the 67 Hz uplink access tone
 for SO-50 and the ISS cross-band repeater. SO-50 may need separate timer
-activation. Data Pump does not send an access burst. The published timer
-procedure uses 74.4 Hz for two seconds to arm a ten-minute window. If
+activation. **SO-50 · arm tone 74.4 Hz** pins SO-50 and sets the uplink
+tone only. Listen first. If needed, wait for tuning confirmation, use
+physical PTT for two seconds and release it, then select **FM voice** to
+restore 67 Hz for the ten-minute window. Data Pump never sends the burst. If
 the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
 Linear transponders
 use USB down and LSB up when inverting, USB up otherwise. **Offset (Hz)** moves the linear channel in the satellite frame. For FM it trims RX
@@ -90,8 +95,9 @@ carriers every 30 seconds. Enter zero to hold the primary or −20000 to
 hold the second. A tone on either frequency cannot establish sustained
 relay service. On JO-97, select the satellite explicitly for the historical
 145.840 MHz BPSK check. Auto does not depend on that telemetry returning.
-Both JO-97 and AO-73 telemetry are centered at 1550 Hz audio for inspection.
-This does not decode their telemetry packets. See the
+JO-97, AO-73 and the 145.890 MHz TO-108 telemetry channel use the wide
+USB-D filter at 1550 Hz audio for inspection. The filter can show only a
+slice of the TO-108 4k8 signal. This does not decode telemetry packets. See the
 [operating checklist](../_ref/satellite/Astra-6.3/operating-requirements.md)
 for published limits and the distinction between orbital and service data.
 
@@ -102,7 +108,7 @@ uses the middle of the audio filter, then tracks the measured line at
 can refine Auto RX for the relay. Numeric Offset or an explicit RX trim
 overrides that automatic relay adjustment. Legacy keeps new observations
 in memory. No RX measurement changes the uplink or keys the radio.
-**FT8 search** and **FT4 search** start at 1500 Hz. Selecting a LEO row in
+**FT8 search** and **FT4 search** start at 1500 Hz. Selecting a satellite row in
 **Frequencies** prepares the same target. See the
 [search dials and offset examples](legacy-frequencies.md#satellite-search-presets).
 The radio receives separate Doppler-corrected RX and TX dial settings.
@@ -243,15 +249,20 @@ the current range to estimate demand, which can be lower on approach.
 The radio holds a single setting during the send. This prediction depends
 on local orbital data and unmeasured spacecraft shifts.
 
-**Auto** extends automatic power to all supported linear operations
-without the FT Auto overlap reduction.
+**Auto** extends automatic power and the 1 W overlap ceiling to the
+other linear operations. The selected relay itself counts if sensitive.
+Before keying voice or open-ended data, Legacy checks the next 30 seconds.
+Longer transmissions can outlast this forecast. The cap changes requested
+RF drive, leaving the Legacy waveform alone. **Auto · no overlap cap**
+selects the previous explicit Auto behavior. It skips that reduction but
+retains the individual relay's drive model and peak limits.
 Choose **1% max** to limit RF to the lowest step, or a maximum of 0.5, 1, 2
 or 4 W. Check **Setup → Net TX gain** before transmitting. Enter antenna
 gain toward the spacecraft less feedline and other station losses in dB.
 The default is 0 dBi. Higher gain reduces the radio power needed to reach
 the same target. The pass display shows the gain and requested watts.
 
-Legacy estimates the drive for a continuous tone to demand **20% of
+On LEO linear relays Legacy estimates the drive for a continuous tone to demand **20% of
 nominal sustained satellite output** before shared compression. Legacy
 has no scheduled two-station budget and does not raise that target after
 a missed reply. There is no blanket 10 W LEO EIRP limit. AO-73 retains a
@@ -303,8 +314,40 @@ the temporary level produced a nonzero Po indication at a fixed RF
 setting on one station. The meter does not establish watts, linearity,
 noise, access to a relay or remote reception.
 Monitor the radio and be prepared to stop transmission independently.
-Use only SSB or CW on FO-29. QO-100 is a microwave frequency reference and
-requires a separate station arrangement.
+Use only SSB or CW on FO-29.
+
+### QO-100 with converters
+
+Select **QO-100 NB** explicitly and open **Setup**. Auto and unattended
+scans skip this GEO target. Choose a site inside the footprint. Enter
+the low-side **RX LO MHz** and press **Apply** to listen. The converter
+must deliver a frequency your receiver can tune. For example, with a
+10050 MHz LO the 10489.540 MHz FT dial becomes approximately 439.540 MHz.
+This example assumes a non-inverting converter and a suitable reference.
+
+To prepare a split, supply **TX LO MHz** and **TX net dB**. The latter
+is the measured gain from exciter output to uplink EIRP, including the
+converter, amplifier, antenna and losses. A 2256 MHz LO would put the
+2400.040 MHz USB dial near 144.040 MHz. Confirm tuning, linearity and the
+lowest usable drive independently. The station estimate cannot predict
+your return relative to the beacon.
+
+Choose **Full duplex** only while independently monitoring your own
+return, then press **Apply**. The IC-7100 split alone cannot do this.
+Leaving Satellite or choosing a different spacecraft returns this
+control to **RX only**. Stay below beacon strength, reduce power
+immediately on LEILA and keep the station attended. See the
+[operator's band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
+No software check can verify the external monitor or actual output.
+
+At the default cursor, blank or zero **Offset** starts SSB near
+10489.700 MHz, Morse at 10489.520 MHz and general data at 10489.600 MHz.
+FT starts at the 10489.540 MHz USB dial. Numeric offsets are relative
+to these channels. **Beacon** follows the lower beacon. Choose
+**Trim for → QO-100 NB** to calibrate the two paths separately. Check
+the full occupied signal against the operating segment before using PTT,
+especially after moving the cursor or changing an offset. Segment
+warnings use a nominal voice width or modem bandwidth estimate.
 
 ## Tune and send
 
@@ -605,8 +648,8 @@ the tracker lacks a usable pass, applies downlink Doppler while tracking,
 and retries when all windows are unavailable. **Stop tracking** or
 unapplied station edits on Satellite can make those rows ineligible.
 WSPR uses its independent monitor decoder. The dwell covers WSPR-2.
-Use a single continuous channel for WSPR-15. QO-100 remains a converter
-reference outside this direct-radio scan. Scanning covers one window
+Use a single continuous channel for WSPR-15. [QO-100](#qo-100-with-converters)
+requires deliberate selection outside this direct-radio scan. Scanning covers one window
 at a time, so long lists can miss passes or split messages. With one
 available entry in a one-row list, capture continues across countdowns.
 **Stop scan** or leave **Frequencies** to release the scan and resume

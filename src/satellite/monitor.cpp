@@ -2,6 +2,7 @@
 #include "datapump/satellite/uplink.hpp"
 #include "analytic.hpp"
 #include "dial_history.hpp"
+#include "matrix_tuning_history.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -118,9 +119,10 @@ struct Monitor::Impl {
     std::array<Block,block_count> queue{};
     std::size_t head=0, count=0;
     std::deque<Dial> dials;
+    detail::MatrixTuningHistory matrix;
     std::vector<Reception> results;
     std::shared_ptr<const SpectrumSnapshot> spectrum_snapshot;
-    double listen_after=0, ft_after=0;
+    double listen_after=0, ft_after=0, physical_ack_utc=0;
     std::string device;
     std::string state="Satellite listening is off", tx_error;
     std::optional<unsigned> usb_mod, rf_power;
@@ -158,10 +160,11 @@ struct Monitor::Impl {
         ++window;
         clear_audio(keep_display);
         dials.clear();
+        matrix.reset();physical_ack_utc=0;
         ready=false;
         listen_after=ft_after=0;
     }
-    void accept(RigPlan p,bool controlled,double rate) {
+    void accept(RigPlan p,bool controlled,double rate,bool physical_ack=false) {
         const double now=utc_now();
         double virtual_hz=p.rx_dial_hz;
         if(!dials.empty()) {
@@ -176,6 +179,10 @@ struct Monitor::Impl {
         if(!ready)listen_after=now+(controlled?0.35:0.);
         applied=p;
         ready=true;
+        if(controlled&&physical_ack) {
+            physical_ack_utc=now;
+            matrix.acknowledged(now,std::round(p.rx_dial_hz));
+        }
         if(dials.empty()||dials.back().hz!=p.rx_dial_hz||dials.back().virtual_rate!=rate) {
             dials.push_back({now,p.rx_dial_hz,virtual_hz,rate});
             while(dials.size()>4096||(!dials.empty()&&dials.front().utc<now-180.))
@@ -315,7 +322,7 @@ struct Monitor::Impl {
                             state="Waiting for IC-7100 RX verification · "+error;
                             if(auto_reconnect)tx_fault=true;
                         } else {
-                            if(!external_ptt)clear_audio();
+                            if(!external_ptt){clear_audio();matrix.reset();}
                             external_ptt=true;
                             state="Microphone PTT active · holding dials";
                         }
@@ -343,6 +350,8 @@ struct Monitor::Impl {
                     const auto this_window=window;
                     const auto logical_tx=transmitting;
                     radio_owned=true;radio_busy=true;release_result=RadioRelease::unknown;
+                    if(!ready||std::round(plan.rx_dial_hz)!=std::round(applied.rx_dial_hz))
+                        matrix.changing(utc_now(),std::round(plan.rx_dial_hz));
                     lock.unlock();
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
@@ -357,8 +366,10 @@ struct Monitor::Impl {
                         if(!error.empty())tx_error=error;
                         else if(!rig->usb_mod_level().value_or(0))tx_error="IC-7100 USB MOD level is muted";
                         else if((plan.profile==RigProfile::data||console_data(plan.profile))&&requested&&automatic&&
-                           !detector_failed&&!radio_failed&&!closing&&window==this_window)
+                           !detector_failed&&!radio_failed&&!closing&&window==this_window) {
+                            matrix.reset();
                             transmitting=true;
+                        }
                     }
                     wake.notify_all();
                     if(!requested||!automatic||closing||window!=this_window)continue;
@@ -366,9 +377,10 @@ struct Monitor::Impl {
                         usb_mod=rig->usb_mod_level();
                         rf_power=rig->rf_power_level();
                         next_check=Steady::now()+std::chrono::seconds(5);
-                        if(!ready||!same(plan,applied))accept(plan,true,rate);
+                        if(!ready||!same(plan,applied))accept(plan,true,rate,true);
                     } else {
                         if(ready){snapshot_lost|=auto_reconnect;clear_audio();dials.clear();}
+                        matrix.reset();physical_ack_utc=0;
                         clear_meters();
                         ready=false;
                         state="Radio control failed: "+error;
@@ -626,7 +638,7 @@ void Monitor::set_auto_reconnect(bool enabled) {
     s.wake.notify_all();
 }
 void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device,
-                   double beacon_hz,double beacon_utc) {
+                   double beacon_hz,double beacon_utc,std::optional<double> matrix_dial_hz) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::lock_guard lock(s.mutex);
@@ -655,6 +667,16 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     s.restore_on_stop=true;
     s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
     s.beacon_hz=beacon_hz;s.beacon_utc=beacon_utc;
+    // A Matrix model is supplied only by the current controlled tracking
+    // owner. Keep its own timestamp even when the rounded CI-V dial is unchanged.
+    const double now=utc_now();
+    if(matrix_dial_hz&&automatic&&p.profile==RigProfile::data&&!s.transmitting&&
+       !s.external_ptt&&!s.key_actions&&!s.tx_fault&&!s.detector_failed&&!s.radio_failed) {
+        s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now);
+        if(s.ready&&s.radio_owned&&!s.radio_busy&&!s.matrix.has_dial()&&
+           s.physical_ack_utc>0&&std::round(p.rx_dial_hz)==std::round(s.applied.rx_dial_hz))
+            s.matrix.acknowledged(s.physical_ack_utc,std::round(s.applied.rx_dial_hz));
+    } else s.matrix.reset();
     if(changed)++s.request;
     if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
         s.accept(p,false,dial_slope);
@@ -671,6 +693,23 @@ bool Monitor::tuned(std::size_t mode) const {
 }
 std::uint64_t Monitor::connection_epoch() const noexcept {
     return impl_->connection_epoch.load();
+}
+audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor> radio) {
+    return [radio=std::move(radio)](double utc)->std::optional<audio::TuningSegment> {
+        const auto owner=radio.lock();
+        if(!owner)return {};
+        auto& s=*owner->impl_;
+        std::lock_guard lock(s.mutex);
+        const double now=utc_now();
+        // A delayed capture may use retained history, but future samples,
+        // unowned radios, microphone PTT and unverified windows are invalid.
+        if(!s.matrix.clock(now)||!std::isfinite(utc)||utc<now-180.||utc>now+.25||
+           !s.requested||!s.automatic||!s.ready||!s.radio_owned||s.closing||
+           s.tx_fault||s.radio_failed||s.detector_failed||s.transmitting||
+           s.external_ptt||s.key_actions||s.verify_request!=s.verify_done||
+           s.applied.profile!=RigProfile::data||utc<std::max(s.listen_after,s.ft_after))return {};
+        return s.matrix.segment(utc);
+    };
 }
 Monitor::FtCorrector Monitor::ft_corrector(std::weak_ptr<Monitor> radio,std::size_t mode) {
     const auto initial=radio.lock();
@@ -854,6 +893,7 @@ void Monitor::transmitting(bool active) {
     std::unique_lock lock(s.mutex);
     if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||
        (s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
+    if(active&&!s.transmitting)s.matrix.reset();
     s.transmitting=active;
     std::uint64_t finish=0;
     if(!active&&s.key_actions) {
@@ -948,7 +988,10 @@ struct Monitor::Impl {};
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()>):Monitor() {}
 Monitor::~Monitor()=default;
-void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double) {}
+void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double,std::optional<double>) {}
+audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor>) {
+    return [](double)->std::optional<audio::TuningSegment>{return {};};
+}
 void Monitor::set_auto_reconnect(bool) {}
 void Monitor::set_ft_intensive(bool) {}
 std::uint64_t Monitor::connection_epoch() const noexcept {return 0;}

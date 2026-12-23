@@ -4091,6 +4091,14 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned width,unsigned h
     impl_->satellites.click(x,y,width,height,rev,right,expanded);
     update_satellite(true);
 }
+void Controller::dismiss_satellite_tools() {
+    // Developer mode can change while another modem owns the window.
+    if(impl_->fields[index(Field::satellite_relay_status)].visible||
+       impl_->fields[index(Field::satellite_calibration_status)].visible) {
+        impl_->satellites.activate(Command::satellite_show_pass);
+        ++impl_->revision;
+    }
+}
 void Controller::satellite_history(int position,bool dragging) {
     if(!impl_->selected||impl_->closing||!impl_->on_satellite)return;
     if(impl_->satellites.seek(position,dragging))++impl_->revision;
@@ -4114,7 +4122,9 @@ void Controller::update_satellite(bool visible) {
     }
     const auto radius=p.satellite_carrier&&p.applied_link?
         std::optional<double>{p.applied_link->search.carrier_radius_hz}:std::nullopt;
-    if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),radius)) {
+    const auto word_seconds=radius&&p.live_listener&&p.running&&!p.survey_listener?
+        p.applied_link->profile.max_word_samples()/p.applied_link->profile.iq_rate_hz():0.;
+    if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),radius,word_seconds)) {
         ++p.revision;
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
@@ -4531,6 +4541,9 @@ void Controller::poll(bool satellite_visible) {
             ++impl_->bitmap_revision;
         }
         for(auto& receipt:update.receipts) {
+            if(impl_->on_satellite&&impl_->live_listener&&!impl_->survey_listener&&update.capture_tuning_generation&&
+               receipt.decision==datapump::matrix::Decision::data)
+                impl_->satellites.matrix_data(impl_->satellite_clock(),*update.capture_tuning_generation);
             auto immutable=std::make_shared<const datapump::matrix::Receipt>(std::move(receipt));
             if(impl_->simulation_run) {
                 if(impl_->computed_receipts.size()==plot_receipt_limit)impl_->retire_plot();
@@ -5239,7 +5252,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
     }
-    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model) {
+    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+       command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration) {
         if(enabled(command)) {impl_->satellites.activate(command);++impl_->revision;}
         return;
     }
@@ -5608,6 +5622,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     // Both live policies use the same native profile, clock and radio rules.
     const auto source=impl_->duplex_selected()?std::string("live"):impl_->fields[index(Field::matrix_source)].selected;
     const bool long_tone=profile.long_tone_energy();
+    search.satellite_carrier_tracking=impl_->on_satellite&&!profile.fhss.enabled();
     search.compute=impl_->configured_compute();
     search.quiet_slots=pass?pass->quiet:impl_->quiet_slots();
     const bool preview=command==Command::matrix_preview;
@@ -5971,7 +5986,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         }
     }
     if(transmit&&impl_->on_satellite&&source=="live"&&
-       !impl_->satellites.begin_transmit(impl_->applied_fsk_watts.value_or(0))) {
+       !impl_->satellites.begin_transmit(impl_->applied_fsk_watts.value_or(0),profile)) {
         const std::string message="IC-7100 TX power or USB drive could not be verified. Check the radio and playback level.";
         impl_->satellites.error(message);report_error(message);
         return;
@@ -6094,6 +6109,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     }
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
         exclusive_audio,stream=impl_->capture_stream(),
+        tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},
         courtesy=std::move(courtesy),
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
@@ -6189,7 +6205,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },stream,exclusive_audio);
+                },stream,exclusive_audio,tuning);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};
@@ -6254,6 +6270,10 @@ bool Controller::enabled(Command command) const {
         return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->suite_active();
     if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model)
         return impl_->selected&&!impl_->closing;
+    if(command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration)
+        return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->satellites.pending()&&
+            impl_->fields[index(Field::satellite_orbit)].selected!="geo"&&
+            (command!=Command::satellite_reset_calibration||impl_->fields[index(Field::satellite_trim_target)].visible);
     if(command>=Command::satellite_open&&command<=Command::satellite_save&&
        !impl_->fields[index(Field::satellite_import)].visible)return false;
     if(command>=Command::satellite_set_site&&command<=Command::satellite_save) {
@@ -6316,9 +6336,10 @@ std::string Controller::command_label(Command command) const {
     if(command==Command::satellite_pick_rx&&impl_->satellites.picking_rx())return "Cancel RX pick";
     if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration())return "Apply + PEP";
     if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
-    if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[ Pass and radio ]";
-    if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[ Gpredict ]";
-    if(command==Command::satellite_show_model&&impl_->fields[index(Field::satellite_relay_status)].visible)return "[ Relay model ]";
+    if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[Pass and radio]";
+    if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[Gpredict]";
+    if(command==Command::satellite_show_model&&impl_->fields[index(Field::satellite_relay_status)].visible)return "[Relay model]";
+    if(command==Command::satellite_show_calibration&&impl_->fields[index(Field::satellite_calibration_status)].visible)return "[Calibration]";
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";
     if(command==Command::matrix_use_text_draft&&impl_->editor_mode()=="text")return "Use text  +";
     if(command==Command::matrix_use_bits_draft&&impl_->editor_mode()=="bits")return "Use bits  +";
@@ -6331,6 +6352,7 @@ std::string Controller::command_label(Command command) const {
         return impl_->console_operation()==Command::matrix_transmit?"Transmit":"Run simulation";
     if(command==Command::matrix_cancel) {
         if(const auto delay=impl_->quiet_cancel_delay(Impl::ReplayClock::now())) {
+            if(impl_->on_satellite)return delay->count()==0?"Cancel":"Wait "+std::to_string(delay->count())+"s";
             if(delay->count()==0)return "Cancel quiet wait";
             return "Cancel ("+std::to_string(delay->count())+")";
         }

@@ -309,6 +309,75 @@ were corrected and rerun. Native USB and Vulkan results apply only to
 the native paths. The earlier receive-only trial below predates these
 new field checks.
 
+## Automatic Matrix satellite reception, 22 December 2026
+
+The [receive procedure and limits](../_ref/satellite/Astra-6.3/frequency-acquisition.md#matrix-receive-procedure)
+separate the radio aperture, timestamped Doppler removal and DATA
+continuation. All tests here are offline. No RF was transmitted.
+
+* [Native PCM capture](../tests/test_matrix_audio.cpp) with
+  `--live-satellite-tuning` recovered the same single UTC-addressed
+  word through stationary and corrected, moving audio using ±18.75 Hz.
+  The fixture uses a quadratic frequency trajectory, half-second dial
+  updates rounded to 10 Hz, a 120 Hz displacement and common seeded
+  noise at nominal 40 dB-Hz. The uncorrected moving input missed the
+  word. A separate run with 15 ms acknowledgement delay, changing
+  phase and 3 Hz residual bias decoded it. An initially unassigned
+  interval preserved UTC on resumption. A generation change within the
+  word prevented joining its halves. An earlier noiseless control could
+  decode through spectral leakage. A carrier outside the configured
+  radius does not imply zero response.
+* [Coded FSK](../tests/test_matrix_simulation.cpp) with
+  `--satellite-carrier` recovered two additional third words in six
+  paired CPU examples. Two strong words preceded the weak word. The
+  controls used the same IQ, ±100 Hz offsets, two seeds, 18/21/24
+  dB-Hz and a 145.965/435.640 MHz radio allowance. Configured start
+  isolates the continuation decision. Ordinary admissions were unchanged
+  and the following noise slot did not produce DATA. Both look lengths
+  have separate estimator checks including conflicting measurements.
+  This does not estimate first-word sensitivity, false-alarm probability,
+  real-time capacity or a field link margin.
+* [Monitor](../tests/test_satellite_monitor.cpp), [link](../tests/test_satellite_link.cpp)
+  and [panel](../tests/test_satellite_panel.cpp) fixtures check dated dial
+  steps and gaps, alternate windows and long words, LEO/GEO separation,
+  automatic defaults and explicit calibration. The first panel run
+  exposed a lost GEO control pane. Switching from LEO calibration now
+  shows the GEO reference controls. A later application check assumed
+  the default pane after explicitly opening calibration. It now verifies
+  the initial view, the optional controls, their disappearance on return
+  to the pass view and visibility after an orbit change. The three
+  satellite panel tests, GUI layout and GUI contract passed together.
+
+The native development GUI built. The 46-case selection covered all 29
+satellite cases, native offline isolation, Matrix audio and GUI, and
+selected Legacy and shared GUI cases. 45 passed together and the remaining
+application case passed in the focused rerun above. The Matrix simulation
+executable's `--clock-sync` and `--fhss` checks passed, as did all 28 checks in
+`./build.sh test contract`. These tests used local fixtures and do not
+measure the timing or filter response of a particular physical radio.
+
+## Satellite operating requirements, 22 December 2026
+
+The native development build and 42 focused checks passed, including
+all 29 satellite cases, the Legacy session, FT, PSK and frequency checks,
+the Legacy GUI and station fixtures, layout, GUI contract and native
+offline checks. See the [per-spacecraft audit](../_ref/satellite/Astra-6.3/operating-requirements.md#what-a-change-of-elements-can-and-cannot-fix).
+The [Legacy fixture](../tests/test_satellite_legacy.cpp) checks QO-100
+converter settings, a London pass, FT4 and FT8 tone trajectories, invalidation
+before keying, SO-50 tone isolation, AO-7 Auto dwell, passband warnings
+and overlap drive. [Matrix link tests](../tests/test_satellite_link.cpp)
+exercise a hop that changes the overlap decision. The [simulation](../tests/test_satellite_simulation.cpp)
+and [beacon tests](../tests/test_satellite_beacon_track.cpp) distinguish
+manually centered activity from usable calibration.
+
+Initial runs exposed two old expectations. The station browser now
+labels QO-100 as requiring setup while still excluding it from scans.
+The [CI-V fixture](../tests/test_satellite_rig.cpp) now requires one
+initial VFO selection and fresh readback even from a populated channel.
+Passive setup still excludes power commands and VFO exchanges. These
+checks used synthetic radio transports. They establish neither actual
+RF output nor converter performance, on-air service or full duplex.
+
 ## Legacy live satellite tracking, 21 December 2026 UTC
 
 The [dial and station tests](../tests/test_satellite_legacy.cpp) exercise

@@ -55,14 +55,14 @@ int main() {
                     }
                 require(f.profile&&first&&satellite_frequency(f.satellite_norad,*f.profile)==first,
                         "Satellite lookup must return the first matching profile");
-                require(f.receive_only==(f.satellite_norad==7530||f.satellite_norad==24278||f.satellite_norad==43700),
+                require(f.receive_only==(f.satellite_norad==7530||f.satellite_norad==24278),
                         "Satellite receive-only flag changed");
                 if(f.satellite_norad==7530||f.satellite_norad==24278)
                     require(f.note.find("RX-only")!=f.note.npos,
                             "Unconfirmed satellite search must be marked receive only");
             } else require(!f.receive_only,"Unexpected receive-only satellite flag");
             if(f.satellite_norad==43700)
-                require(f.dial_hz==10489540000ULL&&f.note.find("reference only")!=f.note.npos,
+                require(f.dial_hz==10489540000ULL&&f.note.find("independent full-duplex")!=f.note.npos,
                         "QO-100 must retain its full microwave reference");
             else require(f.dial_hz>0&&f.dial_hz<=1300000000,"Outside reference range");
             if(f.group=="Time"&&f.radio_mode=="USB") {

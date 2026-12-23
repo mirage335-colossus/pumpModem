@@ -449,7 +449,8 @@ struct IngressReview {
 
 class CaptureDating {
 public:
-    std::optional<CaptureDate> observe(std::size_t frames, const std::optional<audio::TimePrediction>& timing) {
+    std::optional<CaptureDate> observe(std::size_t frames, const std::optional<audio::TimePrediction>& timing,
+                                       bool refresh_tuning = false) {
         constexpr double nominal_step = 1. / audio_sample_rate;
         constexpr auto wall_step = std::chrono::milliseconds(250);
         constexpr auto provider_hold_frames = 2 * audio_sample_rate;
@@ -506,6 +507,11 @@ public:
                     date = CaptureDate{seconds, nominal_step, CaptureUtcSource::ingress_estimate};
                 } else if (const auto adjusted = ingress_review_->observe(phase, frame_, clock.steady)) {
                     date = CaptureDate{*adjusted + nominal_seconds, nominal_step, CaptureUtcSource::ingress_estimate};
+                } else if (refresh_tuning && ingress_review_->first_frame == frame_) {
+                    // A completed review with negligible drift also extends
+                    // the tuning clock. No change in latency is required.
+                    date = CaptureDate{ingress_review_->phase + nominal_seconds, nominal_step,
+                                       CaptureUtcSource::ingress_estimate};
                 }
             }
             ingress_clock_ = clock;
@@ -665,6 +671,7 @@ public:
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
         std::optional<double> uncertainty_seconds{};
         std::optional<HelperTuningReport> helper_tuning{};
+        std::optional<std::uint64_t> tuning_generation{};
     };
     explicit IqQueue(double iq_rate) : sample_limit_(std::ceil(iq_rate * iq_queue_seconds)) {}
     bool put(Item item, bool may_block, std::stop_token stop) {
@@ -858,15 +865,20 @@ public:
 
     template<class Consume>
     void process(std::span<const float> input, std::uint64_t& input_frame, double center_hz,
-                 const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false) {
+                 const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false,
+                 double rate_hz_s = 0) {
         std::vector<float> real(input.size()), imag(input.size());
         double phase = continuous_phase && mix_phase_ ? *mix_phase_ :
             detail::audio_carrier_phase(center_hz, input_frame);
         const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
+        const double step_change = 2 * std::numbers::pi * rate_hz_s /
+            (double(audio_sample_rate) * audio_sample_rate);
+        double step = phase_step + .5 * step_change;
         for (std::size_t i = 0; i < input.size(); ++i) {
             real[i] = 2 * input[i] * static_cast<float>(std::cos(phase));
             imag[i] = -2 * input[i] * static_cast<float>(std::sin(phase));
-            phase += phase_step;
+            phase += step;
+            step += step_change;
             if (phase > std::numbers::pi) phase -= 2 * std::numbers::pi;
             if (continuous_phase && phase < -std::numbers::pi) phase += 2 * std::numbers::pi;
         }
@@ -1043,7 +1055,7 @@ private:
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
-            bool exclusive_audio) {
+            bool exclusive_audio, const audio::ReceiveTuning& tuning) {
     profile.validate();
     auto search = requested;
     search.validate(profile.iq_rate());
@@ -1069,6 +1081,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
     CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
+    std::optional<std::uint64_t> capture_generation;
     std::optional<HelperTuningReport> helper_tuning;
     const auto processing = [&] {
         auto state = receiver.processing();
@@ -1078,7 +1091,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     };
     const auto publish = [&](std::vector<Receipt> receipts = {}) {
         if(update) update({.receipts = std::move(receipts), .processing = processing(),
-                           .live_capture_queue_load = std::max(queue.load(), iq_queue.load())});
+                           .live_capture_queue_load = std::max(queue.load(), iq_queue.load()),
+                           .capture_tuning_generation = capture_generation});
     };
 
     // Only the converter writes this anchor. Each observation keeps the
@@ -1111,6 +1125,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (stop.stop_requested()) break;
                 if (item->discontinuity) {
                     receiver.discontinuity();
+                    capture_generation.reset();
                     capture_utc_source = CaptureUtcSource::unavailable;
                     helper_tuning.reset();
                     samples_since_update = 0;
@@ -1118,9 +1133,11 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     continue;
                 }
                 if (item->utc) {
-                    receiver.set_capture_utc(*item->utc, item->uncertainty_seconds);
+                    if (profile.address_mode == AddressMode::utc)
+                        receiver.set_capture_utc(*item->utc, item->uncertainty_seconds);
                     capture_utc_source = item->utc_source;
                 }
+                capture_generation = item->tuning_generation;
                 if (item->helper_tuning) helper_tuning = item->helper_tuning;
                 auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
                 samples_since_update += item->iq.size();
@@ -1142,8 +1159,33 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::uint64_t next_iq = 0;
             std::uint64_t dated_pcm = 0;
             std::optional<CaptureDate> date;
+            // Keep the capture clock independently of the one-shot IQ timestamp.
+            // Frames skipped during an unassigned tuning interval still advance it.
+            std::optional<CaptureDate> tuning_clock;
+            std::uint64_t tuning_clock_frame = 0;
+            std::uint64_t stream_origin = 0;
+            std::optional<std::uint64_t> tuning_generation;
+            bool tuning_gap = false;
+            const auto reset_stream = [&] {
+                observation_utc_zero.reset();
+                if (capture_assembler) capture_assembler->gap();
+                IqQueue::Item gap;
+                gap.discontinuity = true;
+                if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
+                    throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
+                converter = CaptureConverter(profile);
+                if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
+                next_iq = 0;
+                date.reset();
+            };
+            const auto break_tuning = [&] {
+                if (!tuning_gap) reset_stream();
+                tuning_gap = true;
+                tuning_generation.reset();
+            };
             const auto deliver_iq = [&](std::vector<Sample> iq) {
                 IqQueue::Item packet;
+                packet.tuning_generation = tuning_generation;
                 if (pilot_tuner) {
                     pilot_tuner->observe(iq, stop);
                     packet.helper_tuning = pilot_tuner->report();
@@ -1175,17 +1217,76 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 auto item = queue.take();
                 if (!item) break;
                 if (item->discontinuity) {
-                    observation_utc_zero.reset();
-                    if (capture_assembler) capture_assembler->gap();
-                    IqQueue::Item gap;
-                    gap.discontinuity = true;
-                    if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
-                        throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
-                    converter = CaptureConverter(profile);
-                    if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
+                    if (tuning) {
+                        break_tuning();
+                        tuning_clock.reset();
+                    } else reset_stream();
                     input_frame = 0;
-                    next_iq = 0;
-                    date.reset();
+                    continue;
+                }
+                if (tuning) {
+                    if (item->date) {
+                        if (tuning_clock) {
+                            const auto expected = tuning_clock->utc_seconds +
+                                static_cast<long double>(input_frame - tuning_clock_frame) * tuning_clock->seconds_per_frame;
+                            const double uncertainty = item->date->uncertainty_seconds.value_or(0) +
+                                tuning_clock->uncertainty_seconds.value_or(0);
+                            if (std::abs(item->date->utc_seconds - expected) > .05L + uncertainty)
+                                break_tuning();
+                        }
+                        tuning_clock = item->date;
+                        tuning_clock_frame = input_frame;
+                    }
+                    // The callback describes the frequency of the first sample
+                    // and the next boundary. Limit chunk size to bound latency;
+                    // never pass samples across a boundary under the old dial.
+                    constexpr std::size_t tuning_chunk = audio_sample_rate / 10;
+                    for (std::size_t first = 0; first < item->samples.size() && !stop.stop_requested();) {
+                        auto count = std::min(tuning_chunk, item->samples.size() - first);
+                        std::optional<audio::TuningSegment> segment;
+                        long double utc = 0;
+                        double step = 0;
+                        if (tuning_clock && input_frame - tuning_clock_frame < 2 * capture_refresh_frames) {
+                            step = tuning_clock->seconds_per_frame;
+                            utc = tuning_clock->utc_seconds +
+                                static_cast<long double>(input_frame - tuning_clock_frame) * step;
+                            if (capture_utc_time(utc)) segment = tuning(static_cast<double>(utc));
+                        }
+                        bool valid = segment && std::isfinite(segment->offset_hz) &&
+                            std::isfinite(segment->rate_hz_s) && std::isfinite(segment->until_utc) &&
+                            segment->until_utc > static_cast<double>(utc);
+                        if (valid) {
+                            const auto frames = std::ceil((static_cast<long double>(segment->until_utc) - utc) / step);
+                            count = static_cast<std::size_t>(std::min<long double>(count, std::max(1.L, frames)));
+                            const double center = center_frequency + segment->offset_hz;
+                            const double last_center = center + segment->rate_hz_s * (count - 1) * step;
+                            valid = std::isfinite(center) && std::isfinite(last_center) &&
+                                center > 0 && center < audio_sample_rate / 2. &&
+                                last_center > 0 && last_center < audio_sample_rate / 2.;
+                        }
+                        if (!valid) {
+                            break_tuning();
+                            input_frame += count;
+                        } else {
+                            if (tuning_generation && *tuning_generation != segment->generation) break_tuning();
+                            const bool new_stream = tuning_gap || !tuning_generation;
+                            if (new_stream) stream_origin = input_frame;
+                            if (new_stream || (first == 0 && item->date)) {
+                                // After a skipped interval IQ sample zero is
+                                // the first *assigned* PCM frame. Keep absolute
+                                // frame indices for the dial clock only.
+                                date = CaptureDate{utc, step, tuning_clock->source, tuning_clock->uncertainty_seconds};
+                                dated_pcm = input_frame - stream_origin;
+                            }
+                            tuning_generation = segment->generation;
+                            tuning_gap = false;
+                            const double pilot_offset = pilot_tuner ? pilot_tuner->offset_hz() : 0.;
+                            converter.process(std::span(item->samples).subspan(first, count), input_frame,
+                                center_frequency + segment->offset_hz + pilot_offset, deliver_iq, stop,
+                                false, true, segment->rate_hz_s);
+                        }
+                        first += count;
+                    }
                     continue;
                 }
                 if (item->date) {
@@ -1227,7 +1328,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         const bool use_utc = profile.address_mode == AddressMode::utc;
         std::optional<audio::TimePrediction> next_timing;
         CaptureDating dating;
-        if (use_utc) {
+        if (use_utc || tuning) {
             capture_options.request_capture_timing = true;
             capture_options.request_host_capture_timing = true;
             // The shared provider publishes timing directly before the
@@ -1243,8 +1344,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
         audio::capture(audio_sample_rate, std::string(device),
             [&](std::span<const float> samples) {
                 if (stop.stop_requested()) return false;
-                const auto date = use_utc ?
-                    dating.observe(samples.size(), std::exchange(next_timing, std::nullopt)) : std::nullopt;
+                const auto date = (use_utc || tuning) ?
+                    dating.observe(samples.size(), std::exchange(next_timing, std::nullopt), bool(tuning)) : std::nullopt;
                 return queue.put(samples, date, capture_may_block.load(), stop);
             }, stop,
             [&](const audio::StreamFormat& format) {

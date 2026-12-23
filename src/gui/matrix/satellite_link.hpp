@@ -91,6 +91,7 @@ satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::
 struct SatelliteDials {
     double rx_hz,tx_hz;
     bool supported; // The requested dials fit CI-V. Hardware readback is still required.
+    double continuous_rx_hz; // Same USB dial before CI-V rounding.
 };
 SatelliteDials satellite_dials(const satellite::Mode&,double offset,const SatelliteSettings&,
                                double range_rate_km_s=0);

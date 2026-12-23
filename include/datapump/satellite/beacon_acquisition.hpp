@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/beacon_track.hpp"
+#include "datapump/satellite/catalog.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -17,6 +18,17 @@ inline bool beacon_candidate(int norad,double reference,double rf,double q,bool 
     // The two RS-44 windows overlap after dilation by ±13 kHz. Testing
     // only the nearest geometric offset would leave a false 900 Hz hole.
     return delta>=beacon_search_low_hz(norad,reference)-reach&&delta<=reach+beacon_search_radius_hz;
+}
+
+// A manually tuned receive-only beacon can be outside the raw acquisition
+// window. This is activity evidence at the operator's requested dial only.
+// Never pass this result to a frequency tracker or orbital fit. Scans use
+// absolute RF, and a transponder's receive trim does not move its beacon.
+inline bool trimmed_beacon_activity(const Mode& m,double reference,double rf,double q,
+                                    bool scan,std::optional<double> trim) {
+    return !scan&&m.beacon_only&&reference>0&&reference==m.beacon_hz&&trim&&
+        std::isfinite(*trim)&&std::abs(*trim)<=20000&&std::isfinite(rf)&&
+        q>0&&std::isfinite(q)&&std::abs(rf-(reference+*trim)*q)<=beacon_search_radius_hz;
 }
 
 // Keep listening outside the previous lock when the line has disappeared.

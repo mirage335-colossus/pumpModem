@@ -331,8 +331,8 @@ void scan_selection() {
     const auto dial=field(F::legacy_dial).text;
     check(radio.scan_action(C::legacy_scan_add)&&radio.scan_entries().size()==1,
           "Could not add selected satellite to scan");
-    const auto scannable=std::ranges::count_if(choices,[](const auto& r){return r.cells.back().text!="Reference";});
-    check(scannable+1==static_cast<int>(choices.size()),"Expected QO-100 as a reference in the satellite group");
+    const auto scannable=std::ranges::count_if(choices,[](const auto& r){return r.cells.back().text!="Setup required";});
+    check(scannable+1==static_cast<int>(choices.size()),"Expected QO-100 to require explicit setup");
     check(radio.scan_action(C::legacy_scan_group)&&radio.scan_entries().size()==std::size_t(scannable),
           "Satellite group duplicated a selected entry");
     check(!radio.scan_action(C::legacy_scan_group),"Repeated group addition changed the scan");

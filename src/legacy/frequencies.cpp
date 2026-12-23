@@ -7,13 +7,13 @@ constexpr auto ft_activity="General activity. The audio cursor is the starting t
 constexpr auto expedition="DXpedition listening reference. Some expedition message formats are unsupported.";
 constexpr auto provisional="Provisional WSJT-X dial. Check local activity and band plan.";
 constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint64_t dial,int norad,bool rx_only=false) {
-    const auto note=norad==43700?"Microwave reference only. Requires converters and full-duplex monitoring.":
+    const auto note=norad==43700?"Microwave reference. Configure converters and independent full-duplex monitoring in Satellite Setup.":
                     rx_only&&norad==7530?"RX-only search suggestion, not a confirmed FT channel. AO-7 is power-sensitive; check current guidance and use courtesy.":
                     rx_only?"RX-only search suggestion, not a confirmed FT channel. AMSAT reports SSB/CW only on FO-29.":
                     mode==Mode::ft8?"FT8 search using the FT4 dial. Open Satellite for Doppler tracking.":
                                      "FT4 search dial. Open Satellite for Doppler tracking.";
     return {mode==Mode::ft8?"FT8":"FT4",label,dial,"USB",1500,mode,note,TimePreset::automatic,norad,
-            rx_only||norad==43700};
+            rx_only};
 }
 constexpr Frequency entries[] = {
     // WSJT-X 3.0.2 working frequencies. USB dial values, not RF tone centers.

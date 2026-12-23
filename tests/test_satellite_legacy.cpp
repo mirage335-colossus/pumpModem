@@ -3,6 +3,7 @@
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -260,11 +261,14 @@ void test_dials() {
         const auto& to=mode(44881);
         const auto primary=radio_plan(to,p,"beacon",cw,{},0,0,{},3000.);
         const auto auxiliary=radio_plan(to,p,"beacon",cw,{},0,0,{},3030.);
+        const auto telemetry=radio_plan(to,p,"beacon",cw,-20000,0,0,{},3000.);
         const auto fixed=radio_plan(to,p,"beacon",cw,123,0,0,{},3030.);
         check(primary&&auxiliary&&fixed&&primary->receive_only&&auxiliary->receive_only&&
               primary->tx_dial_hz==0&&auxiliary->tx_dial_hz==0&&
               std::abs((primary->rx_dial_hz+700)/q-to.beacon_hz)<.001&&
-              std::abs((auxiliary->rx_dial_hz+700)/q-to.auxiliary_beacon_hz)<.001&&
+              std::abs((auxiliary->rx_dial_hz+1550)/q-to.auxiliary_beacon_hz)<.001&&
+              !primary->wide_rx&&auxiliary->wide_rx&&telemetry&&telemetry->wide_rx&&
+              telemetry->rx_dial_hz==auxiliary->rx_dial_hz&&
               std::abs((fixed->rx_dial_hz+700)/q-to.beacon_hz-123)<.001&&
               !direct_carrier(to),"TO-108 alternating telemetry or manual primary search");
         check(!radio_plan(rs,p,"ft4",{legacy::Mode::ft4,58000},std::nullopt,1),
@@ -295,6 +299,12 @@ void test_dials() {
               std::abs((a->tx_dial_hz+1500)*q-145899700)<.001,"non-inverting AO-7 A");
         for(int id:{27607,25544}) {
             const auto fm=radio_plan(mode(id),p,"voice",cw,0,1);
+            const auto arm=radio_plan(mode(id),p,"so50-tone",cw,0,1);
+            if(id==27607)
+                check(arm&&fm&&arm->tone_tenths_hz==744&&arm->profile==RigProfile::fm_voice&&
+                      arm->tx_dial_hz==fm->tx_dial_hz&&arm->rx_dial_hz==fm->rx_dial_hz,
+                      "SO-50 manual timer tone or dial");
+            else check(!arm,"SO-50 timer inherited by ISS");
             check(fm&&fm->profile==RigProfile::fm_voice&&fm->tone_tenths_hz==670&&
                 std::abs(fm->rx_dial_hz/q-mode(id).downlink_hz)<.001&&
                 std::abs(fm->tx_dial_hz*q-(id==27607?145850000:145990000))<.001,"FM voice Doppler");
@@ -372,6 +382,108 @@ void test_frequency_trims() {
     check(!radio_plan(mode(43803),p,"ssb",psk,{},40,0,{{},std::numeric_limits<double>::quiet_NaN()}),
           "nonfinite trim accepted");
 }
+void test_converted_station() {
+    using legacy_ui::radio_plan;
+    using M=legacy::Mode;
+    const auto& m=mode(43700);
+    const auto elements=builtin_elements().at(m.norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site site{51.50,-.12};
+    const double start=orbit.epoch_utc();
+    const auto at=orbit.at(start,site);
+    check(at&&at->elevation_deg>10&&!direct_carrier(m),"QO-100 visible London fixture or ground-fed beacon");
+    const legacy_ui::GeoConverters chain{10050e6,2256e6,10.,true};
+    const legacy::Config ft{M::ft4,1500};
+    for(const double rate:{-.5,0.,.25}) {
+        Position p=*at;p.range_rate_km_s=rate;
+        const auto q=1-rate/299792.458;
+        for(auto config:{ft,legacy::Config{M::ft8,1500},legacy::Config{M::morse,700},
+                         legacy::Config{M::bpsk31,1500},legacy::Config{M::morse,1500}}) {
+            const bool voice=config.mode==M::morse&&config.carrier_hz==1500;
+            const auto op=voice?"ssb":config.mode==M::ft4?"ft4":config.mode==M::ft8?"ft8":"data";
+            const double down=voice?10489700000.:legacy::is_ft(config.mode)?10489541500.:
+                config.mode==M::morse?10489520000.:10489600000.;
+            const auto split=radio_plan(m,p,op,config,0,1,42,{{75.},-125.},start,chain);
+            check(split&&split->tx_power_watts&&*split->tx_power_watts==1&&!split->receive_only&&
+                  !split->tx_lsb&&(split->profile==RigProfile::ssb_voice)==voice&&
+                  std::abs((split->rx_dial_hz+chain.rx_lo_hz+config.carrier_hz)/q-down-75.)<.001&&
+                  std::abs((split->tx_dial_hz+chain.tx_lo_hz+config.carrier_hz)*q-
+                           (down-m.downlink_hz+m.uplink_hz-125.))<.001,
+                  "QO-100 mode-specific RF, independent trims, IF power or Doppler");
+            if(rate==0&&legacy::is_ft(config.mode)) {
+                const auto path=legacy_ui::ft_uplink(orbit,site,{},*split,config,start,chain.tx_lo_hz);
+                check(path&&!legacy_ui::ft_uplink(orbit,site,{},*split,config,start),"missing QO-100 LO on FT sweep");
+                for(std::size_t k=0;k<path->tone_hz.size();++k) {
+                    const auto point=orbit.at(start+.04*k,site);
+                    const auto rf=path->dial_hz+chain.tx_lo_hz+path->tone_hz[k];
+                    check(point&&std::abs(rf*(1-point->range_rate_km_s/299792.458)-2400041375.)<.001,
+                          "FT sweep applied Doppler to IF instead of microwave RF");
+                }
+            }
+        }
+        for(const auto& incomplete:{legacy_ui::GeoConverters{chain.rx_lo_hz,0.,{},true},
+                                   legacy_ui::GeoConverters{chain.rx_lo_hz,chain.tx_lo_hz,{},true},
+                                   legacy_ui::GeoConverters{chain.rx_lo_hz,chain.tx_lo_hz,10.,false}}) {
+            const auto rx=radio_plan(m,p,"ft4",ft,{},1,0,{},start,incomplete);
+            check(rx&&rx->receive_only&&!rx->tx_dial_hz&&!rx->tx_power_watts,"incomplete GEO chain armed");
+        }
+        const auto beacon=radio_plan(m,p,"beacon",ft,{},1,0,{},start,chain);
+        check(beacon&&beacon->receive_only&&
+              std::abs((beacon->rx_dial_hz+700+chain.rx_lo_hz)/q-m.beacon_hz)<.001,"converted beacon");
+    }
+    check(qo100_window(2400249900.,2400250100.,Qo100Emission::voice)==Qo100Window::outside&&
+          qo100_window(2400149900.,2400150100.,Qo100Emission::digital)==Qo100Window::outside&&
+          qo100_window(2400041000.,2400041100.,Qo100Emission::digital)==Qo100Window::narrow&&
+          qo100_window(2400019800.,2400020200.,Qo100Emission::cw)==Qo100Window::cw,
+          "QO-100 reserved and adjacent segments");
+
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    const auto saved=radio->frequency;
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [](auto const&){return matrix_ui::Ic7100Playback{"fixture",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);panel.toggle_setup();
+    const auto* preset=legacy::satellite_frequency(m.norad,ft.mode);
+    check(preset&&!panel.scan_available(*preset,start)&&!panel.scan_prepare(*preset)&&
+          !field(F::legacy_sat_qo_rx_lo).visible,"GEO leaked into local scan");
+    panel.preset(*preset);
+    check(field(F::legacy_sat_qo_rx_lo).visible&&!field(F::legacy_sat_gain).visible&&
+          field(F::legacy_sat_qo_monitor).selected=="rx","missing explicit QO-100 setup");
+    panel.edit(F::legacy_sat_latitude,"51.50");panel.edit(F::legacy_sat_longitude,"-0.12");
+    panel.edit(F::legacy_sat_qo_rx_lo,"10050");panel.apply();
+    double t=start;
+    auto wait=[&](auto predicate) {
+        for(int k=0;k<150;++k) {
+            panel.poll(t,ft,false);t+=.26;
+            if(predicate())return;
+            std::this_thread::sleep_for(5ms);
+        }
+        throw std::runtime_error("GEO fixture timeout: "+field(F::legacy_sat_status).text);
+    };
+    wait([&]{return monitor->tuned(index_of(43700));});
+    check(!panel.can_send()&&!radio->key_entered,"RX LO alone permitted TX");
+    panel.edit(F::legacy_sat_qo_tx_lo,"2256");panel.edit(F::legacy_sat_qo_gain,"10");
+    panel.select(F::legacy_sat_qo_monitor,"duplex");panel.apply();
+    wait([&]{return panel.can_send();});
+    check(field(F::legacy_sat_status).text.find("Full duplex")!=std::string::npos&&!radio->key_entered,
+          "GEO monitor reminder or unwanted PTT");
+    legacy::Settings prepared;prepared.config=ft;
+    const auto slot=std::chrono::system_clock::time_point{std::chrono::seconds(static_cast<long long>(t)+3)};
+    prepared.ft_slot=legacy::FtSlot{slot,std::chrono::steady_clock::now()+2s};
+    check(panel.configure(prepared,true)&&prepared.ft_tone_hz.size()==127&&!radio->key_entered,
+          "GEO FT4 playback failed to prepare converted sweep");
+    panel.edit(F::legacy_sat_qo_tx_lo,"invalid");panel.apply();
+    check(!panel.can_send()&&!prepared.playback_ready({})&&!radio->key_entered,
+          "stale GEO send after converter edit");
+    prepared.playback_finish();
+    panel.show(false);
+    check(radio->frequency==saved&&!radio->key_entered&&field(F::legacy_sat_qo_monitor).selected=="rx",
+          "GEO release retained split or TX permission");
+}
 void test_search_windows() {
     const auto elements=builtin_elements();
     const auto make_orbit=[&](int id) {
@@ -423,7 +535,12 @@ void test_search_windows() {
                   "FT Auto did not keep the 1 W ceiling on power-sensitive AO-73");
             panel.select(F::legacy_sat_power,"auto");
             panel.poll(utc+1,ft,false);
-            check(detail.find("20% target")!=detail.npos,"explicit Auto lost on AO-73");
+            check(detail.find("1 W max")!=detail.npos&&status.find("0.70 W target")!=status.npos,
+                  "sensitive relay was not protected by Auto");
+            panel.select(F::legacy_sat_operation,"ssb");
+            panel.edit(F::legacy_sat_offset,"9500");panel.apply();
+            panel.poll(utc+2,ft,false);
+            check(status.find("Check TX edge")!=status.npos,"AO-73 voice edge ignored the occupied signal");
         } else {
             const auto trim=norad==44909?"-1700":"-1200";
             check(field(F::legacy_sat_offset).text.empty()&&
@@ -489,11 +606,67 @@ void test_search_windows() {
                       detail.find("1 W max")!=detail.npos,"FT Auto raised RF into a simultaneous FO-29 pass");
                 panel.select(F::legacy_sat_power,"auto");
                 panel.poll(overlap+1,ft,false);
+                check(status.find("1.00 W target")!=status.npos,"Auto ignored FT overlap");
+                for(const auto op:{"ssb","data"}) {
+                    panel.select(F::legacy_sat_operation,op);
+                    panel.poll(overlap+(op==std::string_view("ssb")?2:3),{legacy::Mode::bpsk31,1500},false);
+                    check(status.find("1.00 W target")!=status.npos&&detail.find("1 W max")!=detail.npos,
+                          "Auto ignored voice or PSK overlap");
+                }
+                panel.select(F::legacy_sat_operation,"ft4");
+                panel.select(F::legacy_sat_power,"override");
+                panel.poll(overlap+4,ft,false);
                 check(status.find("50.00 W target")!=status.npos&&detail.find("20% target")!=detail.npos,
                       "explicit power control unavailable in overlapping pass");
             }
         }
     }
+}
+void test_ao7_auto_modes() {
+    const auto elements=builtin_elements().at(7530);
+    const Orbit orbit(elements.line1,elements.line2);
+    double utc=orbit.epoch_utc();
+    Site site{};
+    bool found=false;
+    for(int i=0;i<1440&&!found;++i,utc+=60) {
+        const auto sub=orbit.at(utc,{});
+        if(!sub||sunlight_fraction(*sub,utc)<.99)continue;
+        site={sub->latitude_deg,sub->longitude_deg};
+        found=true;
+        for(double dt:{120.,245.,400.}) {
+            const auto p=orbit.at(utc+dt,site);
+            if(!p||p->elevation_deg<10||sunlight_fraction(*p,utc+dt)<.99)found=false;
+        }
+    }
+    utc-=60;
+    check(found,"AO-7 illuminated multi-minute fixture");
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{{},{},{},{},"Fixture USB is disconnected"};};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);panel.toggle_setup();
+    panel.edit(F::legacy_sat_latitude,std::to_string(site.latitude_deg));
+    panel.edit(F::legacy_sat_longitude,std::to_string(site.longitude_deg));
+    panel.apply();panel.toggle_setup();panel.select(F::legacy_sat_operation,"data");
+    const legacy::Config cw{legacy::Mode::morse,700};
+    const auto& status=field(F::legacy_sat_status).text;
+    panel.poll(utc,cw,false);
+    check(status.starts_with("AO-7 A"),"initial AO-7 mode");
+    panel.poll(utc+119,cw,false);
+    check(status.starts_with("AO-7 A"),"AO-7 dwell was skipped");
+    panel.poll(utc+121,cw,true);
+    check(status.starts_with("AO-7 A"),"AO-7 switched during a send");
+    panel.poll(utc+122,cw,false);
+    check(status.starts_with("AO-7 B"),"AO-7 Auto never probes B");
+    panel.poll(utc+241,cw,false);
+    check(status.starts_with("AO-7 B"),"AO-7 switched before the next dwell");
+    panel.poll(utc+243,cw,false);
+    check(status.starts_with("AO-7 A"),"AO-7 Auto did not return to A");
+    panel.select(F::legacy_sat_target,std::to_string(index_of(7530)));
+    panel.poll(utc+400,cw,false);
+    check(status.starts_with("AO-7 A"),"pinned AO-7 mode changed");
+    panel.show(false);
 }
 void test_sky() {
     using legacy_ui::visibility_radius;
@@ -1003,7 +1176,8 @@ int main(int argc,char** argv) {
 #else
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
-        test_dials();test_frequency_trims();test_ft_uplink_trajectory();test_search_windows();test_sky();test_globe_scan();
+        test_dials();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
+        test_search_windows();test_ao7_auto_modes();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
         std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";

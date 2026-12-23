@@ -375,10 +375,13 @@ void receiver_controls() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
-    check(get(F::satellite_rx_trim).visible&&get(F::satellite_peer_gain).visible&&
+    check(!get(F::satellite_rx_trim).visible&&!get(F::satellite_trim_target).visible&&get(F::satellite_peer_gain).visible&&
           !get(F::satellite_rx_lo).visible&&!get(F::satellite_tx_lo).visible&&
           get(F::satellite_rx_trim).text=="Auto"&&get(F::satellite_peer_gain).selected=="same",
           "LEO receive controls missing or obscured by microwave fields");
+    check(panel.activate(C::satellite_show_calibration)&&get(F::satellite_rx_trim).visible&&
+          get(F::satellite_trim_target).visible&&get(F::satellite_calibration_status).visible,
+          "manual calibration did not open");
     check(get(F::satellite_shared_cn0).selected=="auto"&&get(F::satellite_shared_cn0).options.size()==37&&
           get(F::satellite_shared_cn0).options[1].id=="20"&&get(F::satellite_shared_cn0).options.back().id=="55",
           "shared waveform choice has incorrect defaults or range");
@@ -396,18 +399,25 @@ void receiver_controls() {
         return status().substr(start,status().find('\n',start)-start);
     };
     const auto expected_tx=tx_line();
-    check(status().find("RS-44 RX starting estimate -2600 Hz")!=status().npos,"missing independent receive estimate");
+    check(status().find("RS-44 V/u RX Auto · -2600 Hz")!=status().npos,"missing independent receive estimate");
     const auto power=panel.effective_watts();
     const auto loss=panel.path_loss();
     const auto coverage=mode_row(get(F::satellite_list).records,0).cells[2].text;
+    check(panel.activate(C::satellite_show_calibration),"could not reopen calibration");
     get(F::satellite_rx_trim).text="0";
     check(panel.activate(C::satellite_set_site),"explicit nominal receive trim rejected");
     panel.poll(utc,true,false,false);
-    check(status().find("RS-44 RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
+    check(status().find("RS-44 V/u RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
           panel.channel()==145965000.&&panel.path_loss()==loss,
           "receive trim altered the uplink channel, power model or public Matrix carrier");
     const auto initial_target=get(F::satellite_trim_target).selected;
     get(F::satellite_tx_trim).text="125";
+    check(panel.activate(C::satellite_show_pass)&&panel.activate(C::satellite_set_site),
+          "could not apply station with an independent calibration draft");
+    panel.poll(utc,true,false,false);
+    check(tx_line()==expected_tx&&panel.activate(C::satellite_show_calibration)&&
+          get(F::satellite_tx_trim).text=="125"&&get(F::satellite_trim_target).selected==initial_target,
+          "hidden calibration was applied or discarded");
     check(!panel.select(F::satellite_trim_target,"mode-1"),
           "switching trim targets discarded an unapplied correction");
     check(panel.activate(C::satellite_set_site),"independent transmit trim rejected");
@@ -427,11 +437,14 @@ void receiver_controls() {
     get(F::satellite_tx_trim).text="0";
     check(panel.activate(C::satellite_set_site),"could not restore automatic receive and nominal transmit");
     panel.poll(utc,true,false,false);
-    check(status().find("RS-44 RX starting estimate -2600 Hz")!=status().npos&&tx_line()==expected_tx,
+    check(status().find("RS-44 V/u RX Auto · -2600 Hz")!=status().npos&&tx_line()==expected_tx,
           "automatic receive and explicit nominal receive were conflated");
     check(panel.select(F::satellite_trim_target,"mode-1")&&get(F::satellite_rx_trim).text=="-1200"&&
           get(F::satellite_tx_trim).text=="-75"&&panel.select(F::satellite_trim_target,initial_target),
           "switching targets overwrote the other satellite's corrections");
+    check(panel.select(F::satellite_trim_target,"mode-1")&&panel.activate(C::satellite_reset_calibration)&&
+          get(F::satellite_rx_trim).text=="Auto"&&get(F::satellite_tx_trim).text=="0"&&
+          panel.select(F::satellite_trim_target,initial_target),"per-satellite reset failed");
     check(panel.select(F::satellite_peer_gain,"12"),"destination gain not selectable");
     panel.poll(utc,true,false,false);
     check(panel.effective_watts()==power&&panel.path_loss()&&loss&&*panel.path_loss()<*loss&&
@@ -464,7 +477,8 @@ void receiver_controls() {
     check(!panel.select(F::satellite_trim_target,"mode-1")&&
           !get(F::satellite_rx_trim).enabled&&!get(F::satellite_tx_trim).enabled&&
           !panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
-          !panel.select(F::satellite_indoor_loss,"10")&&!panel.activate(C::satellite_set_site),
+          !panel.select(F::satellite_indoor_loss,"10")&&!panel.activate(C::satellite_set_site)&&
+          !panel.activate(C::satellite_reset_calibration),
           "queued message allowed destination gain or receive calibration changes");
     panel.finish_transfer();
     check(panel.select(F::satellite_orbit,"geo")&&!get(F::satellite_rx_trim).visible&&
@@ -1544,6 +1558,69 @@ void private_file() {
     app.select_page(P::matrix_satellite);
     app.close();
 }
+void satellite_subtabs() {
+    Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
+    app.start();app.tick();
+    const auto& fec=control(F::matrix_fec_channel);
+    const auto caption=app.control_layout(fec,1194,800).label;
+    const auto run=app.control_layout(action(C::matrix_run_operation),1194,800).frame;
+    check(app.control(fec).label=="FEC channels"&&caption.w>=12*7&&
+          caption.x+caption.w<=run.x&&run.w>=14*7+10,
+          "Satellite FEC channels caption or Run simulation button does not fit");
+    const auto tabs=std::array{C::satellite_show_pass,C::satellite_show_gpredict,
+                              C::satellite_show_model,C::satellite_show_calibration};
+    const auto geometry=[&](std::size_t count) {
+        for(std::size_t i=0;i<count;++i) {
+            const auto& tab=action(tabs[i]);
+            app.activate(tab);
+            const auto view=app.control(tab);
+            check(view.visible&&view.label.starts_with("["),"active satellite subtab not indicated");
+            for(const auto width:{1194,1244,1920}) {
+                const auto frame=app.control_layout(tab,width,840).frame;
+                const auto previous=app.control_layout(action(i?tabs[i-1]:C::matrix_cancel),width,840).frame;
+                check(frame.y==previous.y&&frame.x>=previous.x+previous.w&&frame.h>0&&frame.x+frame.w<=width,
+                      "satellite subtabs do not share a non-overlapping row");
+                // Native 12 px monospace uses 7 px per ASCII character. Include
+                // both brackets and space for the focus border on each side.
+                check(frame.w>=7*int(view.label.size())+10,"selected satellite tab label does not fit");
+            }
+        }
+        app.activate(action(C::satellite_show_pass));
+    };
+    for(auto cmd:{C::satellite_show_model,C::satellite_show_calibration,C::satellite_reset_calibration}) {
+        check(!app.control(action(cmd)).visible&&!app.enabled(cmd),"developer satellite action exposed");
+        app.activate(cmd);
+        check(app.field(F::satellite_status).visible,"direct command opened a hidden developer pane");
+    }
+    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss})
+        check(app.control(control(f)).visible,"ordinary LEO link setting hidden");
+    geometry(2);
+    app.toggle(F::developer_mode,true);
+    geometry(4);
+    for(auto cmd:{C::satellite_show_model,C::satellite_show_calibration}) {
+        app.activate(action(cmd));
+        if(cmd==C::satellite_show_calibration)app.edit(control(F::satellite_rx_trim),"321");
+        app.toggle(F::developer_mode,false);
+        check(app.control(control(F::satellite_status)).visible&&
+              !app.control(control(F::satellite_relay_status)).visible&&
+              !app.control(control(F::satellite_rx_trim)).visible,"advanced subtab remained open");
+        app.toggle(F::developer_mode,true);
+    }
+    app.activate(action(C::satellite_show_calibration));
+    check(app.field(F::satellite_rx_trim).text=="321","closing developer tools discarded a calibration draft");
+    app.activate(action(C::satellite_show_gpredict));
+    app.toggle(F::developer_mode,false);
+    check(app.control(control(F::satellite_import)).visible,"Developer mode changed the Gpredict subtab");
+    app.activate(action(C::satellite_show_pass));
+    app.select(control(F::satellite_orbit),"geo");
+    for(auto f:{F::satellite_qo_reference,F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
+        check(app.control(control(f)).visible,"ordinary QO-100 setting hidden");
+    app.toggle(F::developer_mode,true);
+    app.activate(action(C::satellite_show_model));
+    for(auto f:{F::satellite_qo_reference,F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
+        check(app.control(control(f)).visible,"QO-100 setting hidden in relay model");
+    app.close();
+}
 void application() {
     Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
     app.start();app.tick();
@@ -1551,6 +1628,15 @@ void application() {
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
+    const auto& reset=action(C::satellite_reset_calibration);
+    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
+          !app.control(control(F::satellite_directory)).visible&&
+          !app.control(control(F::satellite_relay_status)).visible,"wrong default subtab");
+    check(!app.control(control(F::satellite_rx_trim)).visible&&!app.control(reset).visible,
+          "manual calibration overlapped the default pass view");
+    app.toggle(F::developer_mode,true);
+    app.activate(action(C::satellite_show_calibration));
+    check(app.control(reset).visible&&app.control(reset).enabled,"calibration reset is unavailable");
     app.edit(control(F::satellite_rx_trim),"0");
     app.select(control(F::satellite_peer_gain),"6");
     check(app.field(F::satellite_rx_trim).text=="0"&&app.field(F::satellite_peer_gain).selected=="6"&&
@@ -1558,6 +1644,9 @@ void application() {
           !app.control(control(F::satellite_rx_lo)).visible,
           "application did not route independent LEO receiver controls");
     app.edit(control(F::satellite_rx_trim),"Auto");
+    app.activate(action(C::satellite_show_pass));
+    check(app.control(control(F::satellite_status)).visible&&!app.control(reset).visible,
+          "calibration actions overlapped the restored pass view");
     app.select(control(F::satellite_peer_gain),"same");
     app.edit(F::satellite_latitude,"40");app.edit(F::satellite_longitude,"-105");
     check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,
@@ -1849,7 +1938,7 @@ void application() {
     check(!app.enabled(C::matrix_attach_file),"file attachment bypassed private mode");
     check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
           !app.control(control(F::satellite_directory)).visible&&
-          !app.control(control(F::satellite_relay_status)).visible,"wrong default subtab");
+          !app.control(control(F::satellite_relay_status)).visible,"changing orbit or listening replaced the pass view");
     app.edit(control(F::satellite_import),"hidden edit");
     check(app.field(F::satellite_import).text.empty(),"hidden import accepted edit");
     app.activate(action(C::satellite_show_gpredict));
@@ -1870,7 +1959,7 @@ void application() {
     check(app.control(control(F::satellite_relay_status)).visible&&
           !app.control(control(F::satellite_import)).visible&&
           !app.control(control(F::satellite_status)).visible&&
-          app.control(action(C::satellite_show_model)).label=="[ Relay model ]",
+          app.control(action(C::satellite_show_model)).label=="[Relay model]",
           "relay subtab did not isolate its controls");
     for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load,
                       F::satellite_ft_uplink,F::satellite_orbit_scenario,F::satellite_shared_cn0})
@@ -1898,7 +1987,8 @@ void application() {
     app.activate(action(C::satellite_show_pass));
     check(!app.control(control(F::satellite_relay_status)).visible&&
           !app.control(control(F::satellite_relay_gain)).visible&&
-          !app.control(control(F::satellite_shared_cn0)).visible,"relay controls leaked into Pass");
+          app.control(control(F::satellite_shared_cn0)).visible&&
+          app.control(control(F::satellite_indoor_loss)).visible,"wrong controls in Pass");
     check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
         return c.page==P::matrix_satellite&&(c.field==F::matrix_message_bits||c.command==C::matrix_use_bits_draft);
     }),"binary editor exposed");
@@ -2040,7 +2130,7 @@ int main(int argc,char** argv) {
         }
         if(all||group=="--application") {
             simulated_reception();relay_hypotheses();listening_forecast();
-            application();private_file();saved_height();
+            satellite_subtabs();application();private_file();saved_height();
         }
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -525,6 +525,10 @@ PC clock does not select a GPSDO or change the audio or RF oscillator model.
 **Matrix Processing**, **Matrix Transmission** and **Test Suites**.
 Simulation-only builds keep **Matrix Transmission** hidden. Leaving a
 developer tab by turning Developer mode off returns to Console.
+On [Satellite](matrix-satellite.md#work-on-the-satellite-tab), Developer
+mode adds **Relay model** and **Calibration** alongside **Pass and radio**
+and **Gpredict**. Turning it off from either advanced pane keeps Satellite
+open and restores **Pass and radio**.
 **Matrix Modem** holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its

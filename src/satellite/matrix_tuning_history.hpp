@@ -1,0 +1,121 @@
+#pragma once
+
+#include "datapump/receive_tuning.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <optional>
+
+namespace datapump::satellite::detail {
+// All access is under the monitor lock. Model epochs and physical CI-V
+// acknowledgements are separate clocks. A radio step is never interpolated.
+class MatrixTuningHistory {
+    struct Model { double utc, hz, rate; };
+    struct Dial { double utc; std::optional<double> hz; };
+    std::deque<Model> models_;
+    std::deque<Dial> dials_;
+    std::optional<Model> last_ack_model_;
+    std::optional<double> last_ack_hz_;
+    double since_=0, clock_=0;
+    std::uint64_t generation_=1;
+    static constexpr double freshness=1.5, retention=180.;
+    template<class T> static void trim(std::deque<T>& q,double now) {
+        while(q.size()>4096||(!q.empty()&&q.front().utc<now-retention))q.pop_front();
+    }
+    static double predict(const Model& m,double utc) {return m.hz+(utc-m.utc)*m.rate;}
+    std::optional<Model> model_at(double utc) const {
+        auto it=std::upper_bound(models_.begin(),models_.end(),utc,
+            [](double t,const Model& m){return t<m.utc;});
+        if(it==models_.begin())return {};
+        return *std::prev(it);
+    }
+public:
+    void reset() {
+        models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();
+        since_=0;++generation_;
+    }
+    // Check the wall clock under the same lock as history updates.
+    bool clock(double now) {
+        if(!std::isfinite(now)) {reset();clock_=0;return false;}
+        const bool ok=!clock_||now>=clock_;
+        if(!ok)reset();
+        clock_=now;
+        return ok;
+    }
+    void model(double utc,double hz,double rate,double now) {
+        if(!clock(now)||!std::isfinite(utc)||!std::isfinite(hz)||!std::isfinite(rate)||
+           hz<=0||hz>1e11||std::abs(rate)>2000||utc<=0||utc>now+.25||utc<now-freshness) {
+            reset();return;
+        }
+        if(!models_.empty()) {
+            const auto& old=models_.back();
+            if(utc<old.utc) {reset();return;}
+            // A changed channel, trim or deliberate model jump starts a new
+            // capture generation even if the physical dial has yet to move.
+            if(std::abs(hz-predict(old,utc))>100.) {
+                models_.clear();dials_.clear();last_ack_model_.reset();last_ack_hz_.reset();
+                since_=utc;++generation_;
+            } else if(utc==old.utc) {
+                models_.back()={utc,hz,rate};return;
+            }
+        }
+        models_.push_back({utc,hz,rate});trim(models_,now);
+    }
+    // Small Doppler writes retain the last acknowledged dial until the
+    // next ACK. CI-V cannot timestamp the physical step more precisely.
+    // Large unexplained writes have an unusable interval instead.
+    void changing(double utc,double target) {
+        if(!std::isfinite(utc)||!std::isfinite(target)||models_.empty())return;
+        if(!dials_.empty()&&utc<dials_.back().utc) {reset();return;}
+        const auto m=model_at(utc);
+        const double motion=m&&last_ack_model_?predict(*m,utc)-last_ack_model_->hz:0.;
+        if(!last_ack_hz_||std::abs(target-*last_ack_hz_-motion)>100.) {
+            if(dials_.empty()||dials_.back().hz) {
+                dials_.push_back({utc,{}});trim(dials_,utc);
+            }
+        }
+    }
+    void acknowledged(double utc,double hz) {
+        if(models_.empty()||!std::isfinite(utc)||!std::isfinite(hz)||hz<=0)return;
+        if(!dials_.empty()&&utc<dials_.back().utc) {reset();return;}
+        const auto m=model_at(utc);
+        // Ordinary Doppler steps remain in the same generation. A large
+        // unexplained step (including an acquisition tile change) cannot be
+        // joined phase-continuously to the earlier capture.
+        if(last_ack_hz_&&last_ack_model_&&m) {
+            const double expected=predict(*m,utc)-predict(*last_ack_model_,last_ack_model_->utc);
+            // last_ack_model_ is stored at the actual acknowledgement epoch.
+            if(std::abs((hz-*last_ack_hz_)-expected)>100.) {
+                const auto latest=models_.back();
+                models_.clear();models_.push_back(latest);
+                dials_.clear();since_=utc;++generation_;
+            }
+        }
+        if(!dials_.empty()&&dials_.back().utc==utc)dials_.back().hz=hz;
+        else if(dials_.empty()||!dials_.back().hz||*dials_.back().hz!=hz)
+            dials_.push_back({utc,hz});
+        last_ack_hz_=hz;
+        last_ack_model_=m?std::optional<Model>{{utc,predict(*m,utc),m->rate}}:std::nullopt;
+        trim(dials_,utc);
+    }
+    bool has_dial() const {return !dials_.empty()&&dials_.back().hz.has_value();}
+    std::optional<audio::TuningSegment> segment(double utc) const {
+        if(!std::isfinite(utc)||utc<since_||models_.empty()||dials_.empty())return {};
+        auto m=std::upper_bound(models_.begin(),models_.end(),utc,
+            [](double t,const Model& v){return t<v.utc;});
+        auto d=std::upper_bound(dials_.begin(),dials_.end(),utc,
+            [](double t,const Dial& v){return t<v.utc;});
+        if(m==models_.begin()||d==dials_.begin())return {};
+        const auto& model=*std::prev(m);
+        const auto& dial=*std::prev(d);
+        const double until=std::min({model.utc+freshness,
+            m==models_.end()?model.utc+freshness:m->utc,
+            d==dials_.end()?model.utc+freshness:d->utc});
+        if(!dial.hz||utc>=until)return {};
+        const double offset=predict(model,utc)-*dial.hz;
+        if(!std::isfinite(offset))return {};
+        return audio::TuningSegment{offset,model.rate,until,generation_};
+    }
+};
+}

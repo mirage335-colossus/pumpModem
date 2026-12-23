@@ -20,6 +20,12 @@ struct CourtesyOverlap {
     bool uncertain;
 };
 
+// Occupied RF offsets relative to the selected spacecraft-frame carrier.
+// The existing 1600 Hz guard remains a minimum for uncharacterized signals.
+struct CourtesySpectrum {
+    double low_hz=0,high_hz=0;
+};
+
 // Evidence of solar-only operation or depleted battery / undervoltage.
 // See _ref/satellite/Astra-6.3/courtesy-operators.md for the distinctions.
 inline bool power_sensitive(const Mode& mode) {
@@ -32,7 +38,8 @@ inline bool power_sensitive(const Mode& mode) {
 inline std::optional<CourtesyOverlap> courtesy_overlap(
     std::size_t target, double offset_hz, const std::map<int,Orbit>& orbits,
     Site site, unsigned radius_miles, double first_utc, double last_utc,
-    Adjustment correction={},const std::map<int,Adjustment>* adjustments=nullptr) {
+    Adjustment correction={},const std::map<int,Adjustment>* adjustments=nullptr,
+    CourtesySpectrum spectrum={}) {
     constexpr double c=299792.458, vmax=12.1, accel=.04, step=10.;
     constexpr double rad=std::numbers::pi/180.;
     constexpr double day=86400.;
@@ -43,6 +50,12 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
     if(selected.receive_only())return {};
     const double rf=selected.uplink_hz+offset_hz;
     if(!std::isfinite(rf)||rf<=0) return {};
+    if(!std::isfinite(spectrum.low_hz)||!std::isfinite(spectrum.high_hz)||
+       spectrum.low_hz>spectrum.high_hz)return {};
+    const double low=std::min(-1600.,spectrum.low_hz);
+    const double high=std::max(1600.,spectrum.high_hz);
+    if(rf+low<=0)return {};
+    const double max_rf=rf+high;
     const auto current=[&](const Orbit& orbit) {
         const double epoch=orbit.epoch_utc();
         return first_utc>=epoch-day&&last_utc<=epoch+7*day;
@@ -57,9 +70,10 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
         // Exclude distant bands even when elements or time are unavailable.
         const double half_shift=.5*cold_uplink_shift_hz(candidate.norad);
         const double center=candidate.uplink_hz+half_shift;
-        const double half=candidate.bandwidth_hz*.5+1600.+half_shift;
-        const double max_doppler=rf*(2*vmax/c)/(1-vmax/c);
-        if(std::abs(rf-center)>half+max_doppler+500.) continue;
+        const double half=candidate.bandwidth_hz*.5+half_shift;
+        const double max_doppler=max_rf*(2*vmax/c)/(1-vmax/c);
+        if(rf+high<center-half-max_doppler-500.||
+           rf+low>center+half+max_doppler+500.) continue;
         const auto other=orbits.find(candidate.norad);
         if(tx==orbits.end()||other==orbits.end()||tx->second.norad()!=selected.norad||
            other->second.norad()!=candidate.norad)
@@ -104,12 +118,13 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
             const double br=std::max(1.,bp.range_km-displacement);
             const double da=ab.rate_error_km_s+half_dt*(accel+vmax*vmax/ar);
             const double db=bb.rate_error_km_s+half_dt*(accel+vmax*vmax/br);
-            const double ground=rf/(1-a->range_rate_km_s/c);
-            const double incoming=ground*(1-b->range_rate_km_s/c);
-            const double uncertainty=500.+rf*(da+db)/c/(1-vmax/c);
-            if(std::abs(incoming-center)<=half+uncertainty) {
+            const double ratio=(1-b->range_rate_km_s/c)/(1-a->range_rate_km_s/c);
+            const double incoming_low=(rf+low)*ratio,incoming_high=(rf+high)*ratio;
+            const double uncertainty=500.+max_rf*(da+db)/c/(1-vmax/c);
+            if(incoming_high>=center-half-uncertainty&&incoming_low<=center+half+uncertainty) {
                 const bool only_guard=stale||b->elevation_deg<0||
-                    std::abs(incoming-candidate.uplink_hz)>candidate.bandwidth_hz*.5+1600.;
+                    incoming_high<candidate.uplink_hz-candidate.bandwidth_hz*.5||
+                    incoming_low>candidate.uplink_hz+candidate.bandwidth_hz*.5;
                 return CourtesyOverlap{i,only_guard};
             }
         }
