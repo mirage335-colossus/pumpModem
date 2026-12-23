@@ -106,7 +106,7 @@ inline MMRESULT waveOutOpen(HWAVEOUT* h,UINT device,const WAVEFORMATEX* format,D
     winmm_test::state.selected_device=device;winmm_test::state.recording=false;return 0;
 }
 inline MMRESULT waveInOpen(HWAVEIN* h,UINT device,const WAVEFORMATEX* f,DWORD_PTR c,DWORD_PTR d,DWORD flags) {
-    if(f->nChannels!=1)throw std::runtime_error("capture channel contract changed");
+    // waveOutOpen checks PCM layout and the allowed channel set for either direction.
     auto result=waveOutOpen(h,device,f,c,d,flags);winmm_test::state.recording=true;return result;
 }
 inline MMRESULT waveOutPrepareHeader(HWAVEOUT,WAVEHDR* h,UINT){return winmm_test::prepare(h);}

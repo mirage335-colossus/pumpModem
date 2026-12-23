@@ -6,6 +6,7 @@
 #include "../launch_command.hpp"
 #include "../plot_render.hpp"
 #include "../service_queue.hpp"
+#include "../satellite_scale.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
 #include "pending_updates.hpp"
@@ -195,8 +196,10 @@ std::string fhss_description(const datapump::matrix::Profile& p) {
         std::to_string(count)+(count==1?" dwell":" dwells")+" per DATA word";
     auto description=std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
         launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+cadence;
-    if(p.fhss.mode==datapump::matrix::FhssMode::list&&!p.fhss.shifts_hz.empty()) {
+    if(!p.fhss.shifts_hz.empty()) {
         const auto [lo,hi]=std::minmax_element(p.fhss.shifts_hz.begin(),p.fhss.shifts_hz.end());
+        description+=p.fhss.range.relative?"\nRelative to RF shift":"\nOriginal dial placement";
+        description+=" · "+launch_command::format_number(*lo)+"–"+launch_command::format_number(*hi)+" Hz";
         const auto begin=p.position_begin();
         const auto first=p.transmit_audio_center_hz()+p.position_hz(begin);
         const auto last=p.transmit_audio_center_hz()+p.position_hz(begin+p.position_extent()-1);
@@ -246,8 +249,14 @@ std::string environment_interval(double seconds) {
         return launch_command::format_number(seconds/60.)+" min";
     return launch_command::format_number(seconds)+" s";
 }
+bool hop_bound(Field f) {
+    return f==Field::transceiver_fhss_lower||f==Field::transceiver_fhss_upper;
+}
+bool hop_control(Field f) {
+    return hop_bound(f)||f==Field::matrix_fhss||f==Field::matrix_fhss_dwell||f==Field::matrix_fhss_list;
+}
 bool link_declaration(Field field) {
-    return field==Field::matrix_profile||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell||
+    return hop_bound(field)||field==Field::matrix_profile||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell||
         (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error)||
         (field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
         field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
@@ -261,7 +270,7 @@ bool manual_link_geometry(Field field) {
         field==Field::matrix_position_pool||field==Field::matrix_shift;
 }
 bool satellite_link_field(Field f) {
-    if(manual_link_geometry(f))return true;
+    if(manual_link_geometry(f)||hop_bound(f))return true;
     switch(f) {
     case Field::matrix_radio_fsk:case Field::matrix_radio_fsk_unit:
     case Field::matrix_link_loss:case Field::matrix_link_reserve:
@@ -505,6 +514,8 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_workspace)],"auto",{{"auto","Auto · 75% available"},
             {"ram-25","25% available"},{"ram-50","50% available"},{"ram-75","75% available"}});
         choice(fields[index(Field::matrix_device)],"",{{"","System default"}});
+        fields[index(Field::transceiver_fhss_lower)].text="0";
+        fields[index(Field::transceiver_fhss_upper)].text="Auto";
         auto& volume=fields[index(Field::matrix_volume)];
         volume.options=audio_controls::volume_options();
         volume.selected="100";
@@ -796,6 +807,16 @@ struct Controller::Impl {
     std::optional<SatelliteLink> satellite_attempt;
     std::optional<double> satellite_carrier;
     SatelliteCalibrationBinding satellite_calibration;
+    std::optional<std::string> station_device;
+    audio::ChannelMode station_channels=audio::ChannelMode::left_mono;
+    bool external_satellite=false,station_can_play=true;
+    static constexpr auto station_rx_only="USB TX unavailable · microphone or receive-only mode";
+    bool borrowed_usb() const {
+        return !on_satellite&&live_selected()&&station_device.has_value();
+    }
+    bool satellite_no_hops() const {
+        return (on_satellite||external_satellite)&&!fhss::satellite_available();
+    }
     bool direct_usb() const {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
@@ -806,6 +827,7 @@ struct Controller::Impl {
     }
     std::string audio_device() const {
         if(direct_usb())return satellites.usb()?satellites.usb()->pcm:std::string{};
+        if(borrowed_usb())return *station_device;
         return fields[index(Field::matrix_device)].selected;
     }
     bool automatic_satellite_calibration() const {
@@ -855,6 +877,9 @@ struct Controller::Impl {
     std::optional<double> applied_fsk_watts;
     std::optional<double> observer_time_ratio;
     std::string applied_fhss_list;
+    // An unedited historical list contains absolute dials. Explicit 0/Auto
+    // anchors that same list at RF Shift, retaining its relative intervals.
+    bool explicit_hop_range=false;
     struct ConsoleLink {
         datapump::matrix::Profile profile;
         std::optional<double> margin_db;
@@ -1570,6 +1595,13 @@ struct Controller::Impl {
         return result;
     }
     datapump::matrix::Profile profile() const {
+        auto result=console_profile();
+        // The Console's stored profile may contain a terrestrial list even
+        // when Legacy supplies satellite tuning. Keep that list off the air.
+        if(satellite_no_hops())result.fhss={};
+        return result;
+    }
+    datapump::matrix::Profile console_profile() const {
         auto configured=configured_profile();
         if(applied_link&&satellite_attempt&&
            applied_link->profile.absolute_carrier_hz==satellite_attempt->carrier) {
@@ -1685,6 +1717,12 @@ struct Controller::Impl {
         if(mode!="off")settings.fhss=mode;
         if(dwell!="auto")settings.fhss_dwell=dwell;
         if(mode=="fake-list")settings.fhss_list=applied_fhss_list;
+        if(explicit_hop_range) {
+            const auto range=fhss::parse_range(fields[index(Field::transceiver_fhss_lower)].text,
+                                               fields[index(Field::transceiver_fhss_upper)].text);
+            settings.fhss_lower=launch_command::format_number(range.lower_hz);
+            settings.fhss_upper=range.upper_hz?launch_command::format_number(*range.upper_hz):"Auto";
+        }
         if(fixed_doppler_available(settings)) {
             const auto doppler=tuning::parse_doppler(fields[index(Field::matrix_link_doppler)].text);
             if(doppler.velocity_c!=0.)settings.doppler=doppler.canonical;
@@ -1743,6 +1781,8 @@ struct Controller::Impl {
         inputs.fec_channel=datapump::matrix::FecChannel::parse(settings.fec_channel.value_or("0"));
         inputs.fhss=hop_settings(settings.fhss.value_or("off"),settings.fhss_dwell.value_or("auto"),
                                  settings.fhss_list.value_or(""));
+        if(settings.fhss_lower||settings.fhss_upper)
+            inputs.fhss.range=fhss::parse_range(settings.fhss_lower.value_or("0"),settings.fhss_upper.value_or("Auto"));
         if(inputs.fhss.mode==datapump::matrix::FhssMode::list&&inputs.fhss.shifts_hz.empty())
             throw std::invalid_argument("Enter RF Shift frequencies on the FHSS tab and choose Apply list.");
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
@@ -1904,8 +1944,12 @@ struct Controller::Impl {
             std::stod(power)>declared_fsk_watts().value_or(0.);
     }
     datapump::matrix::Search link_search(const datapump::matrix::Profile& waveform) const {
-        auto search=applied_link?applied_link->search:
-            datapump::matrix::plan_search_for_profile(link_inputs(accepted_link_settings),waveform);
+        const bool suspended=satellite_no_hops()&&accepted_link_settings.fhss.has_value();
+        auto search=applied_link&&!suspended?applied_link->search:[&] {
+            auto inputs=link_inputs(accepted_link_settings);
+            if(suspended)inputs.fhss={};
+            return datapump::matrix::plan_search_for_profile(inputs,waveform);
+        }();
         search.clock_sync=arrival_guidance(accepted_link_settings);
         search.track_helper=track_console_pilots();
         return search;
@@ -1935,7 +1979,7 @@ struct Controller::Impl {
                       <<" s active per "<<seconds<<" dwell (stream average)";
             }
             if(p.fhss.mode==datapump::matrix::FhssMode::list&&
-               fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(p.fhss.shifts_hz,'\n'))
+               fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(fhss::parse_matrix_list(applied_fhss_list),'\n'))
                 detail<<"\nUsing the last applied list. Editor changes are still a draft.";
             detail<<"\nFixed audio IF "<<launch_command::format_number(p.transmit_audio_center_hz())
                 <<" Hz. Illustrated RF tuning only.\n"
@@ -2222,6 +2266,14 @@ struct Controller::Impl {
         applied_fsk_watts=declared_fsk_watts();
         observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
+        if(!explicit_hop_range) {
+            // Older saved commands omit the range. Preserve the peer's
+            // original dials, while displaying their actual lower offset.
+            const auto& hops=plan.profile.fhss;
+            const double lower=hops.enabled()&&!hops.shifts_hz.empty()?
+                std::ranges::min(hops.shifts_hz)-plan.profile.rf_shift_hz:0.;
+            fields[index(Field::transceiver_fhss_lower)].text=launch_command::format_number(lower);
+        }
         if(!satellite_carrier&&!on_satellite)satellite_attempt.reset();
         if(report_pending_link_result&&(transmit_block!=TransmitBlock::list||resolve_list_on_apply))
             transmit_block=TransmitBlock::none;
@@ -2337,13 +2389,15 @@ struct Controller::Impl {
         } else {
             console<<"FSK "<<waveform_description(link.profile);
         }
-        if(link.profile.fhss.enabled())console<<separator<<link.profile.fhss.shifts_hz.size()<<" RF channels";
+        const bool suspended=satellite_no_hops()&&accepted_link_settings.fhss.has_value();
+        if(suspended)console<<separator<<"FHSS off for satellite";
+        else if(link.profile.fhss.enabled())console<<separator<<link.profile.fhss.shifts_hz.size()<<" RF channels";
         if(!status.empty())console<<separator<<status;
         if(simulation&&replay_result) {
             const auto gpu_work=processing_job_counts(processing)[1];
             if(gpu_work)console<<separator<<gpu_work<<" GPU jobs";
         }
-        if(link.margin_db) {
+        if(link.margin_db&&!suspended) {
             console<<separator;
             if(simulation)console<<"Link ";
             console<<std::fixed<<std::showpos<<std::setprecision(1)<<*link.margin_db
@@ -2353,6 +2407,8 @@ struct Controller::Impl {
         const auto satellite_notice=satellites.console_notice();
         fields[index(Field::matrix_console_status)].text=
             satellite_notice.empty()?console.str():satellite_notice+" · "+console.str();
+        if(borrowed_usb()&&!station_can_play&&!station_device->empty())
+            fields[index(Field::matrix_console_status)].text=std::string(station_rx_only)+" · "+console.str();
     }
 
     void refresh_transmit_fhss() {
@@ -3903,6 +3959,8 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
         settings.fhss.reset();
         settings.fhss_dwell.reset();
         settings.fhss_list.reset();
+        settings.fhss_lower.reset();
+        settings.fhss_upper.reset();
         settings.receive_tuned_rf_error_hz.reset();
         settings.if_frequency_hz.reset();
         settings.if_oscillator.reset();
@@ -3932,6 +3990,8 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     merge(&Patch::fhss);
     merge(&Patch::fhss_dwell);
     merge(&Patch::fhss_list);
+    merge(&Patch::fhss_lower);
+    merge(&Patch::fhss_upper);
     if(settings.fhss=="fake-list"&&!settings.fhss_list&&!impl_->applied_fhss_list.empty())
         settings.fhss_list=impl_->applied_fhss_list;
     merge(&Patch::receive_tuned_rf_error_hz);
@@ -3976,6 +4036,9 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     if(complete||patch.fhss||!impl_->needs_fhss_list())
         impl_->fields[index(Field::matrix_fhss)].selected=settings.fhss.value_or("off");
     impl_->fields[index(Field::matrix_fhss_dwell)].selected=settings.fhss_dwell.value_or("auto");
+    impl_->explicit_hop_range=settings.fhss_lower||settings.fhss_upper;
+    impl_->fields[index(Field::transceiver_fhss_lower)].text=settings.fhss_lower.value_or("0");
+    impl_->fields[index(Field::transceiver_fhss_upper)].text=settings.fhss_upper.value_or("Auto");
     if(settings.fhss_list) {
         impl_->applied_fhss_list=fhss::list_text(shifts);
         impl_->fields[index(Field::matrix_fhss_list)].text=fhss::list_text(shifts,'\n');
@@ -4017,6 +4080,70 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
 }
 bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
+bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
+std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
+double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+bool Controller::tune_scale(const ScalePoint& point) {
+    auto& p=*impl_;
+    if(!p.selected||!p.on_satellite||p.closing||station_armed()||
+       p.suite_active()||(p.running&&!p.live_listener))return false;
+    const bool survey=p.survey_selected();
+    if(!p.satellites.tune_scale(point))return false;
+    update_satellite(true);
+    if(survey!=p.survey_selected()&&p.live_selected())restart_live();
+    ++p.bitmap_revision;
+    ++p.revision;
+    return true;
+}
+std::string Controller::radio_dial() const {
+    const auto hz=impl_->satellites.radio_dial();
+    return impl_->on_satellite&&hz>0?std::to_string(std::llround(hz)):std::string{};
+}
+std::string Controller::radio_mode() const {
+    if(!impl_->on_satellite)return {};
+    return impl_->fields[index(Field::satellite_rig)].selected=="auto"?"usb-d":"usb";
+}
+void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play) {
+    auto& p=*impl_;
+    const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite;
+    if(!device)can_play=true;
+    if(!route_changed&&p.station_can_play==can_play)return;
+    p.station_can_play=can_play;
+    p.station_device=std::move(device);
+    p.external_satellite=external_satellite;
+    ++p.revision;
+    if(p.on_satellite||!p.selected||!p.live_selected())return;
+    if(!route_changed) {
+        // A change to the output source does not invalidate this input.
+        // A cancelled half-duplex handoff must still resume its listener.
+        if(!can_play) {
+            if(p.queued_transmit) {
+                p.queued_transmit.reset();
+                p.queued_words.clear();
+                p.live_start_pending=true;
+                p.retry_live_at=Impl::ReplayClock::now();
+            }
+            if(p.transmit_worker)p.stop_playback();
+        }
+        return;
+    }
+    // Never carry playback queued on an old endpoint onto its replacement.
+    ++p.audio_generation;
+    p.queued_transmit.reset();
+    p.queued_words.clear();
+    if(p.transmit_worker)p.stop_playback();
+    restart_live();
+}
+void Controller::set_station_channels(std::string id) {
+    auto& p=*impl_;
+    if(station_armed()||(id!="left"&&id!="right"&&id!="stereo"))return;
+    const auto channels=id=="left"?audio::ChannelMode::left_mono:
+        id=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
+    if(channels==p.station_channels)return;
+    p.station_channels=channels;
+    ++p.revision;
+    if(!p.direct_usb()&&!p.borrowed_usb())restart_live();
+}
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     impl_->devices=devices;
     auto& state=impl_->fields[index(Field::matrix_device)];
@@ -4025,7 +4152,7 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
     state.options.push_back({"","System default"});
     for(const auto& device:devices)state.options.push_back({device.id,device.description});
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==selected;});
-    state.selected=found==state.options.end()?std::string{}:selected;
+    if(found==state.options.end())state.options.push_back({selected,selected+" (unavailable)"});
 }
 void Controller::set_capture_observer(audio::CaptureMonitor observer) {
     impl_->capture_observer.set(std::move(observer));
@@ -4036,6 +4163,7 @@ void Controller::set_ft_intensive(bool enabled) {
     ++impl_->revision;
 }
 bool Controller::satellite_owns(Field f) const {
+    if(impl_->satellite_no_hops()&&hop_control(f))return true;
     if(f==Field::satellite_ft_intensive||SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
         if(satellite_field(f))
@@ -4224,6 +4352,7 @@ void Controller::update_satellite(bool visible) {
         next.spread="hf-best";next.shift_oscillator="ic-7100";
         next.waveform="auto";next.carrier_motion=launch_command::MatrixCarrierMotion{};
         next.doppler.reset();next.fhss.reset();next.fhss_list.reset();next.fhss_dwell.reset();
+        next.fhss_lower.reset();next.fhss_upper.reset();
         next.receive_tuned_rf_error_hz.reset();next.if_frequency_hz.reset();next.if_oscillator.reset();
         if(request->converter) {
             if(const auto bounds=qo100_limits(request->converter->reference)) {
@@ -4241,6 +4370,7 @@ void Controller::update_satellite(bool visible) {
         next.shift_hz=saved.shift_hz;next.carrier=saved.carrier;next.spread=saved.spread;
         next.shift_oscillator=saved.shift_oscillator;next.waveform=saved.waveform;next.doppler=saved.doppler;
         next.carrier_motion=saved.carrier_motion;next.fhss=saved.fhss;next.fhss_list=saved.fhss_list;
+        next.fhss_lower=saved.fhss_lower;next.fhss_upper=saved.fhss_upper;
         next.fhss_dwell=saved.fhss_dwell;next.receive_tuned_rf_error_hz=saved.receive_tuned_rf_error_hz;
         next.if_frequency_hz=saved.if_frequency_hz;next.if_oscillator=saved.if_oscillator;
         next.wide_eme_capture=saved.wide_eme_capture;next.wide_eme_coarse=saved.wide_eme_coarse;
@@ -4276,6 +4406,7 @@ void Controller::update_satellite(bool visible) {
         if(!desired&&p.before_satellite&&p.before_satellite->manual) {
             const auto& manual=*p.before_satellite->manual;
             p.accepted_link_settings=next;
+            p.explicit_hop_range=next.fhss_lower||next.fhss_upper;
             p.effective_waveform=manual.waveform;
             for(const auto& control:manual.controls) {
                 auto& field=p.fields[index(control.field)];
@@ -4788,14 +4919,14 @@ void Controller::close() {
 bool Controller::ready_to_close() const { return !impl_->running&&!impl_->transmit_worker; }
 bool Controller::active() const { return impl_->satellites.pending()||impl_->running||transmitting()||impl_->requested_suite.has_value(); }
 std::optional<std::string> Controller::radio_audio() const {
-    if(impl_->closing||!impl_->selected||!impl_->direct_usb())return {};
+    if(impl_->closing||!impl_->selected||(!impl_->direct_usb()&&!impl_->borrowed_usb()))return {};
     return impl_->audio_device();
 }
 bool Controller::using_device() const {
     const auto& p=*impl_;
     // A failed open, hotplug or retry gap must not turn the detached
     // monitor into a second capture owner on the system microphone.
-    return (!p.closing&&p.selected&&p.direct_usb())||
+    return (!p.closing&&p.selected&&(p.direct_usb()||p.borrowed_usb()))||
         p.transmit_worker||p.queued_transmit.has_value()||
         (p.live_listener&&(p.running||p.worker.joinable()))||
         (!p.closing&&p.selected&&p.live_selected()&&p.live_start_pending&&!p.suite_active());
@@ -4839,6 +4970,16 @@ void Controller::edit(Field field,std::string value) {
             else impl_->fields[index(field)].text=std::move(value);
             ++impl_->revision;
         }
+        return;
+    }
+    if(hop_bound(field)) {
+        if(value.size()>48||impl_->closing||transmitting()||impl_->suite_active())return;
+        auto& bound=impl_->fields[index(field)];
+        if(impl_->explicit_hop_range&&bound.text==value)return;
+        impl_->explicit_hop_range=true;
+        bound.text=std::move(value);
+        impl_->refresh_link_draft(field,true);
+        ++impl_->revision;
         return;
     }
     if(!owns(field)||field==Field::matrix_suite_status||field==Field::matrix_suite_results)return;
@@ -5022,6 +5163,12 @@ void Controller::select(Field field,std::string value) {
         return;
     }
     if(field==Field::matrix_fhss) {
+        // Choosing a new plan in the GUI always uses the displayed offsets.
+        // Only imported commands with no declared bounds use absolute dials.
+        if(value!="off"&&value!=state.selected&&!impl_->explicit_hop_range) {
+            impl_->fields[index(Field::transceiver_fhss_lower)].text="0";
+            impl_->explicit_hop_range=true;
+        }
         if(state.selected==value&&impl_->link_draft_changed&&impl_->draft_link&&impl_->draft_link->fits) {
             // A rejected list/command can leave an earlier valid edit pending.
             // Explicitly choosing the current mode authorizes that valid draft.
@@ -5489,6 +5636,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
             auto settings=impl_->link_settings();
             settings.fhss="fake-list";
             settings.fhss_list=fhss::list_text(fhss::parse_matrix_list(impl_->fields[index(Field::matrix_fhss_list)].text));
+            if(!impl_->explicit_hop_range&&settings.fhss_list!=impl_->accepted_link_settings.fhss_list) {
+                settings.fhss_lower="0";
+                settings.fhss_upper="Auto";
+            }
             load_link_settings(settings);
         } catch(const std::exception& error) {
             impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");
@@ -5528,9 +5679,19 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->satellites.error(message);report_error(message);
         return;
     }
-    const bool exclusive_audio=impl_->direct_usb();
+    const bool exclusive_audio=impl_->direct_usb()||impl_->borrowed_usb();
+    const auto channels=exclusive_audio?(transmit?audio::ChannelMode::stereo:audio::ChannelMode::left_mono):
+        impl_->station_channels;
     const auto device=impl_->audio_device();
-    if(exclusive_audio&&(transmit||command==Command::matrix_start)) {
+    if(transmit&&impl_->borrowed_usb()&&!impl_->station_can_play) {
+        report_error(Impl::station_rx_only);
+        return;
+    }
+    if(impl_->borrowed_usb()&&device.empty()&&(transmit||command==Command::matrix_start)) {
+        report_error("Waiting for the shared radio's USB audio.");
+        return;
+    }
+    if(impl_->direct_usb()&&(transmit||command==Command::matrix_start)) {
         const auto& usb=impl_->satellites.usb();
         if(!usb||!*usb) {
             // The next hotplug discovery will schedule a fresh live start.
@@ -5583,14 +5744,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->terminal_status.clear();
         impl_->running=true;
         try {
-            impl_->worker=datapump::execution::Task([state=impl_.get(),device,exclusive_audio,
+            impl_->worker=datapump::execution::Task([state=impl_.get(),device,exclusive_audio,channels,
                                                      stream=impl_->capture_stream()](std::stop_token stop) {
                 std::string result;
                 try {
                     capture_satellite(device,stream,[state]{
                         std::lock_guard lock(state->mutex);
                         if(!state->discard_receive_output)state->live_ready_event=true;
-                    },stop,exclusive_audio);
+                    },stop,exclusive_audio,channels);
                 } catch(const std::exception& e) {result=e.what();}
                 std::lock_guard lock(state->mutex);
                 state->terminal_status=stop.stop_requested()?"Cancelled":result.empty()?"Satellite input ended":result;
@@ -6109,7 +6270,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet};
     }
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
-        exclusive_audio,stream=impl_->capture_stream(),
+        exclusive_audio,channels,stream=impl_->capture_stream(),
         tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},
         courtesy=std::move(courtesy),
         workspace_percent=selected_workspace_percent,
@@ -6168,14 +6329,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
                 if(noise) {
                     datapump::matrix::transmit_noise(profile,device,.7f,radio_power,radio_report,stop,
                         observe_transmit,observe_tones,observe_playback,playback_gain,observe_fhss,
-                        simulation.carrier,courtesy);
+                        simulation.carrier,courtesy,channels);
                 } else if(radio_power) {
                     datapump::matrix::transmit(profile,*key,0,words,device,*radio_power,
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,
-                        inter_message_quiet_slots,observe_fhss,courtesy);
+                        inter_message_quiet_slots,observe_fhss,courtesy,channels);
                 } else {
                     datapump::matrix::transmit(profile,*key,0,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier,courtesy);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier,courtesy,channels);
                 }
                 if(radio_power) {
                     std::lock_guard lock(state->mutex);
@@ -6206,7 +6367,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },stream,exclusive_audio,tuning);
+                },stream,exclusive_audio,tuning,channels);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};
@@ -6300,7 +6461,7 @@ bool Controller::enabled(Command command) const {
     if(selected_suite(command))return impl_->preset_available();
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
         (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);
-    if(command==Command::matrix_fhss_apply)return impl_->preset_available();
+    if(command==Command::matrix_fhss_apply)return impl_->preset_available()&&!impl_->satellite_no_hops();
     if(command==Command::matrix_load_link_command)
         return !transmitting()&&!impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
@@ -6320,6 +6481,8 @@ bool Controller::enabled(Command command) const {
     const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active()&&!transmitting();
     if(command==Command::matrix_start)return idle&&(impl_->live_selected()||impl_->channel_ready());
     if(command==Command::matrix_transmit_noise&&impl_->noise_active())return enabled(Command::matrix_cancel);
+    if((command==Command::matrix_transmit||command==Command::matrix_transmit_noise)&&
+       impl_->borrowed_usb()&&(impl_->station_device->empty()||!impl_->station_can_play))return false;
     if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise)
         return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!transmitting()&&
             (!impl_->duplex_selected()||listening())&&
@@ -6364,6 +6527,7 @@ std::string Controller::command_label(Command command) const {
 std::optional<double> Controller::observer_time_ratio() const {
     // Keep reporting the accepted link during ordinary edits, but never
     // put its number beside a different, unaccepted hopping selection.
+    if(impl_->satellite_no_hops()&&impl_->accepted_link_settings.fhss)return {};
     if(impl_->link_draft_changed&&
        (impl_->fields[index(Field::matrix_fhss)].selected!=impl_->accepted_link_settings.fhss.value_or("off")||
         impl_->fields[index(Field::matrix_fhss_dwell)].selected!=impl_->accepted_link_settings.fhss_dwell.value_or("auto")))
@@ -6372,7 +6536,13 @@ std::optional<double> Controller::observer_time_ratio() const {
 }
 const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
-    if(!owns(field))return empty;
+    if(!owns(field)&&!hop_bound(field))return empty;
+    if(impl_->satellite_no_hops()&&field==Field::matrix_fhss) {
+        static const FieldState off{.selected="off",.enabled=false,.options={{"off","Off · satellite tuning"}}};
+        return off;
+    }
+    if(hop_bound(field)||field==Field::matrix_fhss_list)
+        impl_->fields[index(field)].enabled=!impl_->satellite_no_hops()&&!transmitting()&&!impl_->suite_active();
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
     if(field==Field::matrix_link_status&&!impl_->channel_ready()) {
         static const FieldState invalid{.text="1–5 letters (a–z)\nor 1–5 digits",.text_tone=TextTone::alert};
@@ -6388,7 +6558,7 @@ const FieldState& Controller::field(Field field) const {
         impl_->fields[index(field)].enabled=!impl_->suite_active();
     if(field==Field::matrix_link_preset||field==Field::matrix_fec_channel||
        field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)
-        impl_->fields[index(field)].enabled=impl_->preset_available();
+        impl_->fields[index(field)].enabled=impl_->preset_available()&&!(hop_control(field)&&impl_->satellite_no_hops());
     return impl_->fields[index(field)];
 }
 void Controller::report_error(std::string error) {

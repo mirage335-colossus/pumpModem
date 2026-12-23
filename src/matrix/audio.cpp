@@ -1055,7 +1055,7 @@ private:
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
-            bool exclusive_audio, const audio::ReceiveTuning& tuning) {
+            bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels) {
     profile.validate();
     auto search = requested;
     search.validate(profile.iq_rate());
@@ -1322,6 +1322,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     };
     try {
         audio::Options capture_options;
+        capture_options.capture_channels = channels;
         capture_options.exclusive=exclusive_audio;
         capture_options.capture_monitor=observe_capture;
         if (profile.wide_eme_capture) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
@@ -1430,6 +1431,7 @@ namespace {
 // delegate to direct playback. Release immediately after drain or abort,
 // before a scope observer or lookahead worker can delay shutdown.
 class PlaybackGate {
+    const audio::ChannelMode channels_;
     bool armed_ = false, finished_ = false;
     std::optional<UtcTime> wall_anchor_;
     std::chrono::steady_clock::time_point steady_anchor_{}, last_block_{};
@@ -1456,7 +1458,7 @@ class PlaybackGate {
     }
 public:
     const TransmitPower& power;
-    explicit PlaybackGate(const TransmitPower& setting) : power(setting) {}
+    PlaybackGate(const TransmitPower& setting, audio::ChannelMode channels) : channels_(channels), power(setting) {}
     PlaybackGate(const PlaybackGate&) = delete;
     ~PlaybackGate() { cleanup(); }
 
@@ -1523,7 +1525,7 @@ public:
                     throw Error("Matrix transmitter lost readiness during playback.");
                 if (count) check_clock(true);
                 return count;
-            }, stop, std::forward<Format>(format), gain, audio::ChannelMode::left_mono);
+            }, stop, std::forward<Format>(format), gain, channels_);
         } catch (...) {
             cleanup();
             throw;
@@ -1713,8 +1715,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
               const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots,
               const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
-              TransmitPower courtesy) {
-    PlaybackGate gate(courtesy);
+              TransmitPower courtesy, audio::ChannelMode channels) {
+    PlaybackGate gate(courtesy, channels);
     transmit_direct(profile, key, ordinal, payloads, device, amplitude, stop, observe,
                     observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
                     carrier, false, gate);
@@ -2358,8 +2360,8 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
               const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
               double playback_gain, unsigned inter_message_quiet_slots, const ObservePlaybackFhss& observe_fhss,
-              TransmitPower courtesy) {
-    PlaybackGate gate(courtesy);
+              TransmitPower courtesy, audio::ChannelMode channels) {
+    PlaybackGate gate(courtesy, channels);
     transmit_calibrated(profile, key, ordinal, payloads, device, power, report, stop, observe,
                         observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
                         gate);
@@ -2370,8 +2372,8 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
                     const Observe& observe, const ObserveTone& observe_tone,
                     const PlaybackProgress& observe_progress, double playback_gain,
                     const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
-                    TransmitPower courtesy) {
-    PlaybackGate gate(courtesy);
+                    TransmitPower courtesy, audio::ChannelMode channels) {
+    PlaybackGate gate(courtesy, channels);
     if (!stop.stop_possible()) throw Error("Matrix noise transmission needs a stop control");
     if (stop.stop_requested()) return;
     profile.validate();

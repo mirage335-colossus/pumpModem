@@ -203,11 +203,35 @@ void minimum_hardware_rate() {
         require(!fake::state.open_calls,"invalid minimum rate opened Windows hardware");
     }
 }
+void capture_channel_routing() {
+    for(const auto mode:{audio::ChannelMode::left_mono,audio::ChannelMode::right_mono,audio::ChannelMode::stereo}) {
+        for(const auto channels:{1u,2u}) {
+            fake::reset();fake::state.supported_channels={channels};
+            audio::Options options;options.capture_channels=mode;
+            const auto selected=channels==2 && mode==audio::ChannelMode::right_mono?1u:0u;
+            std::size_t delivered=0;
+            audio::capture(16000,"default",[&](std::span<const float> block) {
+                require(block.size()==800,"WinMM capture must count frames rather than interleaved samples");
+                for(const float value:block)
+                    require(value==static_cast<float>(delivered++*channels+selected)/32768,
+                        "WinMM capture extracted the wrong input channel");
+                return delivered<2400;
+            },{},[&](const auto& format) {
+                require(format.hardware_channels==channels && format.logical_channels==1 &&
+                        format.selected_capture_channel==selected,"WinMM reported the wrong capture channel");
+            },options);
+            require(delivered==2400 && !fake::state.gap,"WinMM channel selection changed capture length");
+            require(fake::state.attempted_channels.front()==(mode==audio::ChannelMode::right_mono?2u:1u),
+                    "WinMM changed its preferred input layout");
+            clean();
+        }
+    }
+}
 int main() {
     try {
         minimum_hardware_rate();
         passive_capture_is_explicitly_unavailable();
-        channel_routing();audio_options();full_rate_background_noise();
+        channel_routing();capture_channel_routing();audio_options();full_rate_background_noise();
         std::vector<float> samples(30000);
         for(std::size_t i=0;i<samples.size();++i)samples[i]=static_cast<float>(i%1000)/1000;
         fake::reset();audio::play(samples,48000,"default");direct_format();

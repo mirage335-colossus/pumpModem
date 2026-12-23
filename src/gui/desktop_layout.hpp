@@ -6,16 +6,20 @@
 #include <utility>
 
 namespace datapump::gui::ui {
-inline constexpr int default_width = 1244, default_height = 976;
-inline constexpr int min_width = 1194, min_height = 920;
-inline constexpr int fast_default_height = 800, fast_min_height = 720;
-inline constexpr int matrix_default_height = 840, matrix_min_height = 800;
+// The transceiver row uses the former gap above the tabs plus this extra height.
+// Keep each modem's working area the same size at its default and minimum.
+inline constexpr int transceiver_row_height = 36;
+inline constexpr int fast_content_min_height = 720, matrix_content_min_height = 800;
+inline constexpr int default_width = 1244, default_height = 976 + transceiver_row_height;
+inline constexpr int min_width = 1194, min_height = 920 + transceiver_row_height;
+inline constexpr int fast_default_height = 800 + transceiver_row_height, fast_min_height = fast_content_min_height + transceiver_row_height;
+inline constexpr int matrix_default_height = 840 + transceiver_row_height, matrix_min_height = matrix_content_min_height + transceiver_row_height;
 inline constexpr int page_scrollbar_width = 20;
-inline constexpr int legacy_default_width = 1040, legacy_default_height = 760;
-inline constexpr int legacy_min_width = 880, legacy_min_height = 600;
+inline constexpr int legacy_default_width = 1040, legacy_default_height = 760 + transceiver_row_height;
+inline constexpr int legacy_min_width = 880, legacy_min_height = 600 + transceiver_row_height;
 inline constexpr int margin = 16, field_height = 27, label_height = 16;
 inline constexpr int action_height = 29, compact_action_height = 20;
-inline constexpr int fast_page_top = 86, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
+inline constexpr int fast_page_top = 86 + transceiver_row_height, unslotted_top = 24, unslotted_row_spacing = 56, unslotted_height = 28;
 inline constexpr int fast_signal_row_height = 72;
 
 enum class Slot {
@@ -126,11 +130,15 @@ enum class Slot {
     legacy_rig, legacy_console_sideband, legacy_rig_status, reserved_legacy_gpu, legacy_ft_status, legacy_console_status,
     ft_intensive, legacy_scan_list, legacy_scan_status, legacy_scan_add, legacy_scan_group, legacy_scan_remove,
     legacy_scan_clear, legacy_scan_start,
+    transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
+    transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
+    transceiver_scale,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
 // common chrome and Matrix header controls are persistent in this helper.
 inline constexpr bool persistent_slot(Slot slot) {
+    if(slot>=Slot::transceiver_radio&&slot<=Slot::transceiver_scale)return true;
     switch (slot) {
     case Slot::header: case Slot::fast_mode: case Slot::gpu: case Slot::ft_intensive:
     case Slot::developer_mode: case Slot::shellcode_mode: case Slot::clear:
@@ -157,32 +165,92 @@ struct DesktopLayout {
     static constexpr int min_width = ui::min_width, min_height = ui::min_height;
     explicit DesktopLayout(int width = default_width, int height = default_height,
                            bool = true, bool = false,
-                           bool matrix_developer_mode = false) {
+                           bool matrix_developer_mode = false,bool satellite_scale = false,
+                           bool developer_controls = true) {
         auto& out = *this;
-        constexpr int tabs_y = 227, page_y = 259;
-        const int page_bottom = height - 158;
+        // Lay out the modem pages in their own coordinate space. Translate
+        // populated slots once, including the Matrix controls in the tab strip.
+        layout_pages(width,height-transceiver_row_height,matrix_developer_mode);
+        for(auto& rect:slots)if(rect!=Rect{})rect.y+=transceiver_row_height;
         out[Slot::header] = {margin, 10, 145, 32};
         out[Slot::fast_mode] = {169, 12, 175, 28};
         out[Slot::gpu] = {width - 527, 12, 64, 28};
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
-        out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
         if(width<1131) {
             // Reserve space for distress status even at the compact Legacy minimum.
             out[Slot::header]={};
             out[Slot::fast_mode]={margin,12,130,28};
             out[Slot::gpu]={width-487,12,56,28};
-            out[Slot::developer_mode]={width-431,12,138,28};
-            out[Slot::shellcode_mode]={width-293,12,138,28};
+            out[Slot::developer_mode]={width-431,12,130,28};
         }
+        // Keep the developer-only exception next to its enabling control.
+        // The space to the left remains available for FT search and alerts.
+        auto& developer=out[Slot::developer_mode];
+        if(developer_controls) {
+            developer.y=1;developer.h=21;
+            out[Slot::shellcode_mode]={developer.x,22,developer.w,21};
+        }
+        const int tuning_x=developer.x+developer.w+2;
+        out[Slot::transceiver_tuning]={tuning_x,16,out[Slot::clear].x-4-tuning_x,26};
         const int matrix_header_status_x=out[Slot::fast_mode].x+out[Slot::fast_mode].w+(width<1131?5:12);
+        out[Slot::fast_airtime]={352,13,std::max(0,width-889),28};
         out[Slot::ft_intensive]={out[Slot::gpu].x-167,12,164,28};
         out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
             std::max(0,out[Slot::gpu].x-(width<1131?5:12)-matrix_header_status_x),out[Slot::fast_mode].h};
+
+        // The scale replaces only the hopping bounds. Manual receivers need
+        // both oscillator models even while following a satellite.
+        struct Column {Slot slot;int minimum,weight;};
+        const auto row=[&](int gap,std::initializer_list<Column> columns) {
+            int extra=width-2*margin+gap;
+            for(const auto& column:columns)extra-=column.minimum+gap;
+            // Keep the selectors compact. Once their common values fit,
+            // give all remaining resolution to the interactive passband.
+            extra=std::min(extra,380);
+            int x=margin,weight=0,dial_extra=0;
+            for(const auto& [slot,minimum,growth]:columns) {
+                int w=minimum+extra*(weight+growth)/100-extra*weight/100;
+                weight+=growth;
+                if(!developer_controls) {
+                    if(slot==Slot::transceiver_fhss_lower||slot==Slot::transceiver_fhss_upper)continue;
+                    // Keep the Console oscillators stationary. On satellites
+                    // the scale can instead use the reclaimed channel width.
+                    constexpr int device_extra=12;
+                    if(slot==Slot::transceiver_device)w+=device_extra;
+                    if(slot==Slot::transceiver_channels) {
+                        if(!satellite_scale)dial_extra=w+gap-device_extra;
+                        continue;
+                    }
+                    if(slot==Slot::transceiver_rf_shift)w+=dial_extra;
+                }
+                if(slot==Slot::transceiver_scale)w=width-margin-x;
+                out[slot]=slot==Slot::transceiver_scale?Rect{x,44,w,48}:Rect{x,62,w,field_height};
+                x+=w+gap;
+            }
+        };
+        if(satellite_scale)
+            row(2,{{Slot::transceiver_radio,92,4},{Slot::transceiver_mode,61,2},
+                {Slot::transceiver_device,73,7},{Slot::transceiver_channels,62,2},
+                {Slot::transceiver_rf_shift,85,7},{Slot::transceiver_baseband,79,7},
+                {Slot::transceiver_shift,62,5},{Slot::transceiver_scale,320,66}});
+        else
+            row(4,{{Slot::transceiver_radio,96,6},{Slot::transceiver_mode,64,2},
+                {Slot::transceiver_device,104,5},{Slot::transceiver_channels,70,4},
+                {Slot::transceiver_rf_shift,110,28},{Slot::transceiver_baseband,112,30},
+                {Slot::transceiver_shift,91,25},{Slot::transceiver_fhss_lower,68,0},
+                {Slot::transceiver_fhss_upper,68,0}});
+    }
+private:
+    void layout_pages(int width,int height,bool matrix_developer_mode) {
+        auto& out=*this;
+        constexpr int page_top=fast_page_top-transceiver_row_height;
+        constexpr int tabs_y = 227, page_y = 259;
+        const int page_bottom = height - 158;
         // Family settings and actions sit above the global Test Suites row.
         constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=2,matrix_suite_gap=6;
         constexpr int matrix_suite_button_height=22;
-        constexpr int matrix_suite_y=fast_page_top+6;
+        constexpr int matrix_suite_y=page_top+6;
         constexpr int matrix_suite_x=margin+matrix_suite_pad_x;
         constexpr int matrix_suite_settings_offset=matrix_suite_pad_y+matrix_suite_button_height+1;
         constexpr int matrix_suite_actions_offset=matrix_suite_settings_offset+label_height+1;
@@ -352,8 +420,12 @@ struct DesktopLayout {
         const auto matrix_height=[&](int compact,int full) {
             return compact+(full-compact)*matrix_growth/(matrix_full_height-matrix_compact_height);
         };
-        const int matrix_link_first_y=fast_page_top+unslotted_top+matrix_height(-8,-4);
-        const int matrix_link_control_height=matrix_height(24,28);
+        const int matrix_link_first_y=page_top+unslotted_top+matrix_height(-8,-4);
+        // A constrained host can be shorter than the desktop minimum. Share
+        // that shortfall across the six editor rows instead of collapsing
+        // the decision, phase and result panes at 900 × 720.
+        const int matrix_link_control_height=matrix_height(24,28)-
+            std::clamp((matrix_compact_height-height+5)/6,0,5);
         const int matrix_link_row_spacing=matrix_link_control_height+label_height+1;
         const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
         const int matrix_clock_y=matrix_link_second_y+matrix_link_row_spacing;
@@ -363,7 +435,7 @@ struct DesktopLayout {
         const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+2;
         const int matrix_message_y=matrix_draft_action_y+compact_action_height;
         const int matrix_message_height=matrix_height(24,46);
-        const bool matrix_tiny=height<matrix_min_height;
+        const bool matrix_tiny=height<matrix_content_min_height;
         const int matrix_browser_header_y=matrix_message_y+matrix_message_height+4;
         const int matrix_signals_y=matrix_browser_header_y+21;
         const int matrix_signals_height=matrix_height(16,61);
@@ -390,7 +462,7 @@ struct DesktopLayout {
         const int matrix_phase_y=matrix_decision_y+matrix_decision_height+matrix_phase_gap;
         const int matrix_results_y=matrix_phase_y+matrix_phase_height+matrix_results_gap;
         constexpr int matrix_link_gap=6;
-        constexpr int matrix_tabs_y=fast_page_top-28;
+        constexpr int matrix_tabs_y=page_top-28;
         constexpr int matrix_preset_width=128,matrix_qr_choice_width=92;
         const int matrix_preset_x=width-matrix_inset-matrix_preset_width;
         out[Slot::matrix_link_preset]={matrix_preset_x,matrix_tabs_y,matrix_preset_width,28};
@@ -398,7 +470,7 @@ struct DesktopLayout {
             out[Slot::matrix_qr_brightness]={matrix_preset_x-matrix_control_gap-matrix_qr_choice_width,
                 matrix_tabs_y,matrix_qr_choice_width,28};
         }
-        constexpr int matrix_qr_y=fast_page_top+4;
+        constexpr int matrix_qr_y=page_top+4;
         const int matrix_qr_size=std::min(matrix_helper_y-label_height-4-matrix_qr_y,
                                           std::max(116,matrix_width-1004));
         const int matrix_command_width=std::min(matrix_width,matrix_developer_mode?
@@ -429,27 +501,11 @@ struct DesktopLayout {
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96},
             {Slot::matrix_link_carrier,172},{Slot::matrix_fhss,88},{Slot::matrix_fhss_dwell,98}},
             matrix_link_status_width+matrix_gap);
-        if(matrix_developer_mode) {
-            constexpr int baseband_width=172,shift_width=190,environment_width=120,environment_min_width=80;
-            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,baseband_width+environment_width+matrix_link_gap},
-                {Slot::matrix_link_shift_oscillator,shift_width+environment_width+matrix_link_gap},
-                {Slot::matrix_link_spread,182},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,136}});
-            // Keep each environment legible as its pair compresses on narrow windows.
-            const auto place_environment=[&](Slot oscillator_slot,Slot environment_slot,int oscillator_width) {
-                auto& oscillator=out[oscillator_slot];
-                const int gap=std::min(matrix_link_gap,oscillator.w);
-                const int available=oscillator.w-gap;
-                const int environment=std::clamp(available*environment_width/(oscillator_width+environment_width),
-                    std::min(available,environment_min_width),available);
-                oscillator.w=available-environment;
-                out[environment_slot]={oscillator.x+oscillator.w+gap,oscillator.y,environment,oscillator.h};
-            };
-            place_environment(Slot::matrix_link_baseband,Slot::matrix_link_environment,baseband_width);
-            place_environment(Slot::matrix_link_shift_oscillator,Slot::matrix_link_rf_environment,shift_width);
-        } else {
-            place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
-                {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,120}});
-        }
+        if(matrix_developer_mode)
+            place_row(matrix_link_second_y,{{Slot::matrix_link_environment,192},
+                {Slot::matrix_link_rf_environment,192},{Slot::matrix_link_spread,270},{Slot::matrix_link_doppler,182}});
+        else
+            place_row(matrix_link_second_y,{{Slot::matrix_link_spread,350},{Slot::matrix_link_doppler,250}});
         place_row(matrix_clock_y,{{Slot::matrix_clock_accuracy,150},{Slot::matrix_clock_region,150},
             {Slot::matrix_clock_offset,150},{Slot::matrix_audio_error,150}});
         const auto& fhss_dwell=out[Slot::matrix_fhss_dwell];
@@ -459,7 +515,7 @@ struct DesktopLayout {
         // The list and its independently scrollable schedule share the page.
         // Leave room above each editor for the native control label.
         const int fhss_left_width=(matrix_width-matrix_gap)*3/5;
-        const int fhss_y=fast_page_top+32;
+        const int fhss_y=page_top+32;
         const int fhss_editor_height=std::max(0,height-margin-fhss_y-action_height-16);
         out[Slot::matrix_fhss_list]={matrix_inset,fhss_y,fhss_left_width,fhss_editor_height};
         out[Slot::matrix_fhss_status]={matrix_inset+fhss_left_width+matrix_gap,fhss_y,
@@ -610,7 +666,7 @@ struct DesktopLayout {
         out[Slot::matrix_gpu_activity]={matrix_activity_x+matrix_activity_width+matrix_activity_gap,matrix_playback_y,
             matrix_activity_width,matrix_control_height};
         out[Slot::matrix_volume]={matrix_volume_x,matrix_playback_y,matrix_volume_width,matrix_control_height};
-        constexpr int matrix_tx_preview_y=fast_page_top+unslotted_top+9*unslotted_row_spacing;
+        constexpr int matrix_tx_preview_y=page_top+unslotted_top+9*unslotted_row_spacing;
         out[Slot::matrix_tx_preview]={matrix_inset,matrix_tx_preview_y,matrix_width,
             std::max(0,height-margin-matrix_tx_preview_y)};
         // Fast owns an independent console and developer modem page. These
@@ -620,16 +676,15 @@ struct DesktopLayout {
         constexpr int volume_width=132,exclusive_width=116,audio_gap=12;
         const int volume_x=width-margin-exclusive_width-audio_gap-volume_width;
         const int exclusive_x=width-margin-exclusive_width;
-        out[Slot::fast_airtime]={352,13,std::max(0,width-889),28};
         constexpr int fast_compact_reference_height=920;
         const bool compact_fast_console=height<fast_compact_reference_height;
-        const int compact_source_y=compact_fast_console?186+(height-fast_min_height)*72/(fast_compact_reference_height-fast_min_height):258;
-        const int compact_key_y=compact_fast_console?236+(height-fast_min_height)*78/(fast_compact_reference_height-fast_min_height):314;
+        const int compact_source_y=compact_fast_console?186+(height-fast_content_min_height)*72/(fast_compact_reference_height-fast_content_min_height):258;
+        const int compact_key_y=compact_fast_console?236+(height-fast_content_min_height)*78/(fast_compact_reference_height-fast_content_min_height):314;
         const int compact_history_y=compact_fast_console?compact_key_y+53:376;
-        out[Slot::fast_text]={margin,114,fast_width-190,compact_fast_console?64+(height-fast_min_height)*64/(fast_compact_reference_height-fast_min_height):128};
+        out[Slot::fast_text]={margin,114,fast_width-190,compact_fast_console?64+(height-fast_content_min_height)*64/(fast_compact_reference_height-fast_content_min_height):128};
         out[Slot::fast_file]={margin,114,fast_width-190,field_height};
         out[Slot::fast_qr_brightness]={width-margin-170,92,170,22};
-        const int fast_qr_size=compact_fast_console?100+(height-fast_min_height)*70/(fast_compact_reference_height-fast_min_height):170;
+        const int fast_qr_size=compact_fast_console?100+(height-fast_content_min_height)*70/(fast_compact_reference_height-fast_content_min_height):170;
         out[Slot::fast_qr]={width-margin-fast_qr_size,123,fast_qr_size,fast_qr_size};
         out[Slot::fast_source_action]={margin,compact_source_y,124,action_height};
         out[Slot::fast_transmit]={margin+134,compact_source_y,144,action_height};
@@ -649,7 +704,7 @@ struct DesktopLayout {
         // Keep one full wrapped signal row at the minimum height and give
         // the browser more space before growing the plots at desktop sizes.
         constexpr int fast_result_gap=60;
-        const int fast_min_history=fast_signal_row_height+2+std::clamp((height-fast_min_height)/2,0,48);
+        const int fast_min_history=fast_signal_row_height+2+std::clamp((height-fast_content_min_height)/2,0,48);
         const int fast_plot_y=std::max(compact_history_y+fast_min_history+fast_result_gap,height-400);
         const int fast_plot_height=std::clamp(height-197-fast_plot_y,0,195);
         const int fast_history_height=fast_plot_y-compact_history_y-fast_result_gap;
@@ -669,13 +724,10 @@ struct DesktopLayout {
         out[Slot::fast_status]={margin,height-172,fast_width,22};
         // Receiver assumptions belong to Console, independently of whether a
         // simulation or a duplex loopback test injects their selected effects.
-        constexpr std::array fast_assumptions{Slot::fast_baseband_oscillator,Slot::fast_shift_oscillator,
-            Slot::fast_spread,Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz};
-        // Allow the oscillator and spread choices to display their units.
-        // Hidden controls leave their allocated column untouched.
-        constexpr std::array fast_assumption_percent{20,20,21,11,13,15};
+        constexpr std::array fast_assumptions{Slot::fast_spread,Slot::fast_selective,Slot::fast_margin};
+        constexpr std::array fast_assumption_percent{45,30,25};
         constexpr int fast_assumption_gap=8;
-        const int fast_assumptions_width=fast_width-5*fast_assumption_gap;
+        const int fast_assumptions_width=fast_width-2*fast_assumption_gap;
         int fast_assumption_x=margin;
         for(std::size_t i=0;i<fast_assumptions.size();++i) {
             const int column_width=i+1==fast_assumptions.size()?width-margin-fast_assumption_x:
@@ -683,16 +735,11 @@ struct DesktopLayout {
             out[fast_assumptions[i]]={fast_assumption_x,height-130,column_width,field_height};
             fast_assumption_x+=column_width+fast_assumption_gap;
         }
-        out[Slot::fast_device]={margin,height-80,fast_wide_column,field_height};
-        // Leave room for the longest Expected SNR label beside the menu arrow.
-        constexpr int expected_label_allowance=8;
-        const int fast_profile_x=margin+fast_wide_column+fast_gap;
-        const int fast_profile_width=fast_wide_column-expected_label_allowance;
-        const int fast_expected_x=fast_profile_x+fast_profile_width+fast_gap;
-        out[Slot::fast_profile]={fast_profile_x,height-80,fast_profile_width,field_height};
+        const int fast_profile_width=(fast_width-fast_gap)/2;
+        const int fast_expected_x=margin+fast_profile_width+fast_gap;
+        out[Slot::fast_profile]={margin,height-80,fast_profile_width,field_height};
         out[Slot::fast_expected_snr]={fast_expected_x,height-80,width-margin-fast_expected_x,field_height};
-        out[Slot::fast_mono]={margin,height-32,156,field_height};
-        out[Slot::fast_diagnostics]={margin+174,height-31,volume_x-audio_gap-margin-174,26};
+        out[Slot::fast_diagnostics]={margin,height-31,volume_x-audio_gap-margin,26};
         out[Slot::fast_volume]={volume_x,height-31,volume_width,field_height};
         out[Slot::fast_exclusive]={exclusive_x,height-31,exclusive_width,field_height};
         // Developer Modem details page.
@@ -727,11 +774,11 @@ struct DesktopLayout {
             }
             fast_detail_y=metric_y;
         }
-        const int fast_page_bottom=out[Slot::fast_device].label_above().y-4;
+        const int fast_page_bottom=out[Slot::fast_profile].label_above().y-4;
         out[Slot::fast_detail]={margin,fast_detail_y,fast_width,std::clamp(fast_page_bottom-fast_detail_y,0,160)};
         // The suite follows the regular operation controls in row three.
         constexpr int suite_inset=12, suite_gap=8;
-        constexpr int suite_y=fast_page_top+unslotted_top+3*unslotted_row_spacing+unslotted_height+suite_inset;
+        constexpr int suite_y=page_top+unslotted_top+3*unslotted_row_spacing+unslotted_height+suite_inset;
         const int suite_x=margin+suite_inset, suite_width=std::max(0,fast_width-2*suite_inset);
         const int suite_bottom=fast_page_bottom-8;
         out[Slot::fast_suite_frame]={margin,suite_y,fast_width,std::max(0,suite_bottom-suite_y)};
@@ -757,13 +804,12 @@ struct DesktopLayout {
             int x=margin;
             for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+legacy_gap;}
         };
-        // Keep the radio mode and source next to the dial. Fit these and
-        // the FT search controls without sacrificing waterfall history.
+        // The shared transceiver row carries the radio, dial and mode.
         const int extra_width=std::max(0,width-legacy_min_width);
         const int unit=std::min(28,extra_width/8);
-        legacy_row(112,{{Slot::legacy_profile,185+2*unit},{Slot::legacy_carrier,90+unit},
-                        {Slot::legacy_console_dial,125+unit},{Slot::legacy_rig,114+2*unit},
-                        {Slot::legacy_console_sideband,72+unit}});
+        const int carrier_width=154+unit;
+        legacy_row(112,{{Slot::legacy_profile,legacy_width-212-unit-2*legacy_gap-carrier_width},
+                        {Slot::legacy_carrier,carrier_width}});
         out[Slot::legacy_send_key]={width-margin-212-unit,111,100+unit,action_height};
         out[Slot::legacy_transmit]={width-margin-102,111,102,action_height};
         // Keep key and SOS options together on the default console. Only
@@ -791,13 +837,10 @@ struct DesktopLayout {
         const int legacy_plot_width=width-margin-legacy_plot_x;
         const int legacy_draft_height=std::clamp((legacy_body_bottom-legacy_body_y)/4,70,150);
         const int legacy_draft_y=legacy_body_bottom-legacy_draft_height;
-        // On wider consoles the audio selectors fit under the draft.
-        // Put the signer beside them to give the spectrum another full
-        // row without shrinking the lettering or changing its time scale.
-        const bool share_audio_row=legacy_text_width>=590;
-        const int signer_bottom=share_audio_row?height-80+field_height:legacy_body_bottom;
-        legacy_row(height-80,{{Slot::legacy_device,(share_audio_row?legacy_text_width:legacy_width)-350},
-                   {Slot::legacy_mono,140},{Slot::legacy_squelch,190}});
+        // The shared device selectors leave room to align squelch and
+        // signer controls at every supported width, extending the waterfall.
+        const int signer_bottom=height-80+field_height;
+        out[Slot::legacy_squelch]={margin,height-80,legacy_text_width,field_height};
         const int verification_y=legacy_draft_y-draft_label_gap-field_height;
         out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,verification_y-3-legacy_body_y};
         out[Slot::legacy_verification]={margin,verification_y,legacy_text_width,field_height};
@@ -865,8 +908,9 @@ struct DesktopLayout {
         out[Slot::legacy_map_list]={margin,report_y,list_w,report_h};
         out[Slot::legacy_map_detail]={margin+list_w+legacy_gap,report_y,
             legacy_width-list_w-legacy_gap,report_h};
-        legacy_row(112,{{Slot::legacy_frequency_group,155},{Slot::legacy_shift_oscillator,legacy_width-475},
-                        {Slot::legacy_dial,180},{Slot::legacy_sideband,110}});
+        constexpr int group_width=190;
+        legacy_row(112,{{Slot::legacy_frequency_group,group_width},
+                        {Slot::legacy_shift_oscillator,legacy_width-group_width-legacy_gap}});
         // Keep the preset's audio and queue columns visible at the minimum
         // size. The two-line scan rows can fit in the narrower pane.
         constexpr int scan_gap=8;
@@ -927,8 +971,7 @@ struct DesktopLayout {
         for(std::size_t i=0;i<budget_slots.size();++i)
             out[budget_slots[i]]={cw_x+int(i)*(budget_w+legacy_gap),219,
                 i==3?budget_space-3*budget_w:budget_w,field_height};
-        out[Slot::legacy_suite_input]={cw_x,219,3*budget_w+2*legacy_gap,field_height};
-        out[Slot::legacy_suite_squelch]=out[Slot::legacy_suite_spread];
+        out[Slot::legacy_suite_squelch]={cw_x,219,suite_w,field_height};
         constexpr std::array<Slot,15> suite_rates{
             Slot::legacy_suite_5,Slot::legacy_suite_8,Slot::legacy_suite_10,Slot::legacy_suite_12,Slot::legacy_suite_15,
             Slot::legacy_suite_18,Slot::legacy_suite_20,Slot::legacy_suite_22,Slot::legacy_suite_25,Slot::legacy_suite_30,
@@ -954,8 +997,8 @@ struct DesktopLayout {
 };
 inline Rect fast_page_rect(int width,int height) {
     // Keep Console controls inside the actual native page, including the
-    // receiver-assumption row, without covering the persistent audio labels.
-    const int bottom=DesktopLayout(width,height)[Slot::fast_device].label_above().y-4;
+    // receiver-assumption row, without covering the persistent profile labels.
+    const int bottom=DesktopLayout(width,height)[Slot::fast_profile].label_above().y-4;
     return {margin,fast_page_top,width-2*margin,std::max(0,bottom-fast_page_top)};
 }
 inline Rect matrix_page_rect(int width,int height) {

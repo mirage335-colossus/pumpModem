@@ -788,10 +788,10 @@ bool MorsePractice::audio_active() const {return impl_->playing.load(std::memory
 std::string MorsePractice::error() const {
     std::lock_guard lock(impl_->error_mutex);return impl_->failure;
 }
-void MorsePractice::start_audio(std::string device) {
-    start_playback(std::move(device),false);
+void MorsePractice::start_audio(std::string device,audio::ChannelMode channels) {
+    start_playback(std::move(device),false,channels);
 }
-void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
+void MorsePractice::start_alphabet(std::string device,unsigned wpm,audio::ChannelMode channels) {
     auto& p=*impl_;
     if(p.playing.load(std::memory_order_acquire))return;
     if(p.playback.joinable())p.playback.join();
@@ -803,7 +803,7 @@ void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
     p.alphabet_letter.store(0,std::memory_order_relaxed);
     p.alphabet_elapsed.store(0,std::memory_order_relaxed);
     p.alphabet_total.store(p.alphabet.samples,std::memory_order_relaxed);
-    start_playback(std::move(device),true);
+    start_playback(std::move(device),true,channels);
 }
 MorseAlphabet render_morse_alphabet(unsigned wpm,double tone_hz,std::stop_token stop) {
     if(!std::isfinite(tone_hz)||tone_hz<300||tone_hz>1200)
@@ -852,7 +852,7 @@ std::string MorsePractice::alphabet_status() const {
         " WPM · "+std::to_string(letter+1)+"/26 · "+char('A'+letter)+
         " · "+std::to_string(elapsed/rate)+"/"+std::to_string(total/rate)+" s";
 }
-void MorsePractice::start_playback(std::string device,bool alphabet) {
+void MorsePractice::start_playback(std::string device,bool alphabet,audio::ChannelMode channels) {
     auto& p=*impl_;
     using State=Impl::AlphabetState;
     if(p.playing.load(std::memory_order_acquire))return;
@@ -870,7 +870,7 @@ void MorsePractice::start_playback(std::string device,bool alphabet) {
     p.read.store(p.write.load(std::memory_order_acquire),std::memory_order_release);
     p.playing.store(true,std::memory_order_release);
     try {
-        p.playback=execution::Task([&p,device=std::move(device),alphabet](std::stop_token stop) {
+        p.playback=execution::Task([&p,device=std::move(device),alphabet,channels](std::stop_token stop) {
             using State=Impl::AlphabetState;
             bool finished=false,failed=false;
             try {
@@ -916,7 +916,7 @@ void MorsePractice::start_playback(std::string device,bool alphabet) {
                     if(observer&&generation==p.generation.load(std::memory_order_acquire))
                         observer(out,rate,sample_time(renderer.cursor));
                     return out.size();
-                },stop,{},audio::ChannelMode::left_mono,options);
+                },stop,{},channels,options);
                 if(!stop.stop_requested()&&(!alphabet||!finished)) {
                     failed=true;p.set_error("Practice audio output stopped");
                 }

@@ -13,6 +13,17 @@ Control shared(Kind kind,Field field,Command command,const char* label,Slot slot
     if(slot==Slot::shellcode_mode)control.developer_only=true;
     return control;
 }
+Control transceiver(Kind kind,Field field,Slot slot,const char* label,const char* help) {
+    auto control=shared(kind,field,Command::none,label,slot,help);
+    if(field==Field::transceiver_mode||field==Field::transceiver_rf_shift||
+       field==Field::transceiver_baseband||field==Field::transceiver_shift)
+        control.purpose=ControlPurpose::operating_parameter;
+    control.font_size=10;
+    if(field==Field::transceiver_channels||field==Field::transceiver_fhss_lower||
+       field==Field::transceiver_fhss_upper)control.developer_only=true;
+    if(kind==Kind::text)control.byte_limit=32;
+    return control;
+}
 }
 const char* window_title() {return "Data Pump";}
 const std::vector<PageDefinition>& pages() {
@@ -53,7 +64,36 @@ const std::vector<Control>& console_screen() {
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,
                 "Show advanced controls and inspection tabs. Hiding them keeps their current settings, including command-line overrides."),
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
-                "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception.")
+                "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
+            transceiver(Kind::choice,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
+                "Auto follows the active view. Force Matrix to follow its satellite schedule or Legacy to follow its selected satellite."),
+            [] {auto c=shared(Kind::action,Field::count,Command::matrix_cancel,"Cancel Matrix TX",Slot::clear,
+                "Cancel the scheduled or active Matrix transmission while monitoring it from another modem.");
+                c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),
+            transceiver(Kind::choice,Field::transceiver_radio,Slot::transceiver_radio,"Radio control",
+                "Choose how Data Pump controls the transceiver. This setting is shared across modems."),
+            transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
+                "Choose the radio mode for manual tuning. Satellite tracking can supply its own mode."),
+            transceiver(Kind::choice,Field::transceiver_device,Slot::transceiver_device,"Audio device",
+                "Select the audio device for modem input, output and monitoring."),
+            transceiver(Kind::choice,Field::transceiver_channels,Slot::transceiver_channels,"Channels",
+                "Select the audio channels for the shared device. The paired IC-7100 uses left-channel RX and stereo TX."),
+            transceiver(Kind::text,Field::transceiver_rf_shift,Slot::transceiver_rf_shift,"RF shift (Hz)",
+                "Set the radio frequency shift in hertz for manual operation."),
+            transceiver(Kind::choice,Field::transceiver_baseband,Slot::transceiver_baseband,"Baseband osc.",
+                "Choose the baseband oscillator accuracy used to estimate timing and frequency uncertainty."),
+            transceiver(Kind::choice,Field::transceiver_shift,Slot::transceiver_shift,"Shift osc.",
+                "Choose the shift oscillator accuracy used to estimate RF frequency uncertainty."),
+            transceiver(Kind::text,Field::transceiver_fhss_lower,Slot::transceiver_fhss_lower,"FHSS Lower",
+                "Lower hopping offset in Hz from RF shift. Satellite hopping is disabled."),
+            transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",
+                "Upper offset in Hz from RF shift. Auto adds the configured hop span. Use 0 for a negative lower offset. Satellite hopping is disabled."),
+            [] {auto scale=shared(Kind::bitmap,Field::count,Command::none,"Satellite tuning",Slot::transceiver_scale,
+                "Hover for downlink and uplink frequencies. Click a channel or scroll to listen across the passband. Beacons are receive only.");
+                scale.bitmap=Bitmap::satellite_tuning_bar;
+                scale.bitmap_caption=BitmapCaption::compact;
+                scale.pointer_coordinates=scale.bitmap_wheel=scale.hide_label=scale.wide_bitmap=true;
+                scale.purpose=ControlPurpose::operating_parameter;return scale;}()
         };
         const auto& fast=fast_ui::screen();result.insert(result.end(),fast.begin(),fast.end());
         const auto& legacy=legacy_ui::screen();result.insert(result.end(),legacy.begin(),legacy.end());

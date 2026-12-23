@@ -23,7 +23,13 @@ class DataPumpAudio extends AudioWorkletProcessor {
     message(event) {
         if(!event||String(event.generation)!==this.generation)return;
         if(event.kind==='capture_ack') {if(!Number.isInteger(event.frames)||event.frames<0||event.frames>this.outstanding){this.fail('Invalid capture credit');return;}this.outstanding-=event.frames;return;}
-        if(event.kind==='capture_start'){if(!this.failed){this.capture=true;this.captureStream=String(event.stream);this.captureCount=0;this.captureNext=null;this.captureWait=currentFrame;}return;}
+        if(event.kind==='capture_start'){
+            if(!this.failed){
+                this.capture=true;this.captureStream=String(event.stream);this.captureCount=0;
+                this.captureNext=null;this.captureWait=currentFrame;this.captureRight=event.channels===1;
+            }
+            return;
+        }
         if(event.kind==='capture_stop'){if(String(event.stream)===this.captureStream){this.flushCapture();this.capture=false;}return;}
         if(event.kind==='playback_abort'){if(this.play&&String(event.stream)!==this.play.stream)return;this.retiredPlayback=String(event.stream);this.play=null;return;}
         if(event.kind==='playback_cancel') {if(this.play&&String(event.stream)!==this.play.stream)return;this.retiredPlayback=String(event.stream);this.play=null;this.notify('playback_cancelled',{stream:String(event.stream)});return;}
@@ -57,7 +63,8 @@ class DataPumpAudio extends AudioWorkletProcessor {
         for(const channel of output)channel.fill(0);
         const frames=output[0]?.length||inputs[0]?.[0]?.length||0;
         if(this.capture&&!this.failed) {
-            const input=inputs[0]?.[0];
+            const channels=inputs[0];
+            const input=channels?.[this.captureRight&&channels.length>1?1:0];
             if(!input?.length) {
                 // A connected MediaStream may not have produced its first
                 // quantum yet. Never replace missing device time with silence.

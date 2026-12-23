@@ -293,6 +293,10 @@ struct Options {
     // Local key feedback requests small playback quanta. Actual device and
     // mixer latency depend on the selected route. No effect on capture.
     bool interactive_playback=false;
+    // Capture remains one logical PCM stream. Right selects input 1 on
+    // stereo devices, preferring stereo negotiation. Left and stereo keep
+    // the original first/sole input. CaptureMonitor sees the same selection.
+    ChannelMode capture_channels=ChannelMode::left_mono;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();

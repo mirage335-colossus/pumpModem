@@ -303,7 +303,7 @@ private:
             event.type=Event::Type::wheel;event.wheel=static_cast<SHORT>(HIWORD(native.dwButtonState))>0?1:-1;
         } else if(right_pressed&&!right_pressed_&&!(native.dwEventFlags&MOUSE_MOVED)) {event.type=Event::Type::pointer;event.right=true;}
         else if((native.dwEventFlags&DOUBLE_CLICK)&&pressed) {event.type=Event::Type::pointer;event.double_click=true;}
-        else if(native.dwEventFlags&MOUSE_MOVED) {event.type=Event::Type::pointer_move;}
+        else if(native.dwEventFlags&MOUSE_MOVED) {event.type=Event::Type::pointer_move;event.left_held=pressed;}
         else if(pressed&&!pressed_)event.type=Event::Type::pointer;
         else if(!pressed&&pressed_)event.type=Event::Type::pointer_up;
         else {pressed_=pressed;right_pressed_=right_pressed;return;}

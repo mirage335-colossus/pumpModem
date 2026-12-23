@@ -32,6 +32,11 @@ void satellite_geometry(const Application& app) {
         return satellite([&](const auto& c){return c.command==id;});
     };
     const auto& map=satellite([](const auto& c){return c.bitmap==B::legacy_sat_map;});
+    const auto tuning=std::ranges::find(screen,B::satellite_tuning_bar,&ui::Control::bitmap);
+    check(tuning!=screen.end()&&std::ranges::count(screen,B::satellite_tuning_bar,&ui::Control::bitmap)==1&&
+          tuning->persistent&&tuning->scope==ui::ScreenScope::shared&&tuning->slot==ui::Slot::transceiver_scale&&
+          tuning->pointer_coordinates&&tuning->bitmap_wheel&&tuning->hide_label&&tuning->wide_bitmap&&app.control(*tuning).visible,
+          "Legacy needs the shared, clickable and scrollable transceiver scale");
     const auto& waterfall=satellite([](const auto& c){return c.bitmap==B::legacy_waterfall;});
     const auto& full=satellite([](const auto& c){return c.command==ui::Command::legacy_sat_full_map;});
     const auto& timeline=field(F::legacy_sat_history);
@@ -62,6 +67,11 @@ void satellite_geometry(const Application& app) {
         const auto slot=frame(field(F::legacy_ft_slot));
         const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
         const auto slider=frame(timeline);
+        const auto scale=app.control_layout(*tuning,size.w,size.h);
+        check(scale.widget.h>=28&&scale.widget.w>=320&&header.y+header.h<=scale.frame.y&&
+              scale.frame.x>=0&&scale.frame.x+scale.frame.w<=size.w&&
+              scale.frame.y+scale.frame.h<=ui::fast_page_top-28,
+              "The satellite tuning scale must fit between the modem selector and page tabs");
         check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==satellites_tab.y&&
               satellites_tab.x==list.x&&satellites_tab.x+satellites_tab.w<=passes_tab.x&&
               passes_tab.x+passes_tab.w<=setup_tab.x&&setup_tab.x+setup_tab.w<=list.x+list.w+1&&
@@ -95,6 +105,7 @@ void satellite_offset() {
     Application app({.simulation=true});
     app.select(F::fast_mode,"legacy");
     app.select_page(ui::Page::legacy_satellite);
+    satellite_geometry(app);
     const auto& offset=control(F::legacy_sat_offset);
     const auto& state=app.field(offset.field);
     check(!app.field(F::developer_mode).checked&&app.control(offset).visible&&app.control(offset).enabled&&
@@ -206,7 +217,6 @@ void presentation_and_isolation() {
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
           "Legacy selection must apply its compact native window size");
-    satellite_geometry(app);
     std::size_t actions=0,editors=0,plots=0;
     for(const auto& c:ui::console_screen()) {
         const auto view=app.control(c);
@@ -267,12 +277,20 @@ void presentation_and_isolation() {
     check(app.field(F::legacy_profile).selected=="qpsk31","No QPSK31 profile");
     check(!app.enabled(C::legacy_transmit),"Empty Legacy draft enabled TX");
     check(app.field(F::legacy_squelch).selected=="normal","Legacy squelch default changed");
-    check(control(F::legacy_mono).kind==ui::Kind::choice&&app.field(F::legacy_mono).selected=="left"&&
-          app.field(F::legacy_mono).options.size()==3,"Legacy channel dropdown lost its left default or alternatives");
+    const auto& channels=control(F::transceiver_channels);
+    const bool developer=app.field(F::developer_mode).checked;
+    app.toggle(F::developer_mode,false);
+    check(!app.control(channels).visible,"Channels must be hidden in the ordinary Legacy view");
+    app.toggle(F::developer_mode,true);
+    check(channels.kind==ui::Kind::choice&&app.control(channels).visible&&
+          app.field(F::legacy_mono).selected=="left"&&app.control(channels).state.selected=="left"&&
+          app.field(F::legacy_mono).options.size()==3,"Legacy and shared channel dropdowns disagree");
     for(const auto mode:{"right","stereo","left"}) {
-        app.select(F::legacy_mono,mode);
-        check(app.field(F::legacy_mono).selected==mode,"Legacy channel selection was routed to another modem");
+        app.select(channels,mode);
+        check(app.field(F::legacy_mono).selected==mode&&app.control(channels).state.selected==mode,
+              "Shared channel selection did not reach Legacy");
     }
+    app.toggle(F::developer_mode,developer);
     app.select(F::legacy_squelch,"high");
     check(app.field(F::legacy_squelch).selected=="high","Legacy squelch selection ignored");
     app.select(F::legacy_squelch,"normal");
@@ -589,8 +607,8 @@ void radio_and_keying() {
     check(slow.starts_with("Est. TX")&&slow!=app.field(F::legacy_duration).text&&
           app.field(F::legacy_duration).text.ends_with("s"),"Draft airtime did not follow modulation");
     app.edit(F::legacy_carrier,"1000");
-    const auto& console_dial=control(F::legacy_dial);
-    check(console_dial.page==P::console&&!console_dial.read_only&&app.control(console_dial).enabled,
+    const auto& console_dial=control(F::transceiver_rf_shift);
+    check(console_dial.persistent&&app.control(console_dial).visible&&!console_dial.read_only&&app.control(console_dial).enabled,
           "Console is missing its editable RF Shift");
     app.edit(console_dial,"14070001");
     check(app.field(F::legacy_shift_oscillator).selected=="custom"&&
@@ -608,11 +626,11 @@ void radio_and_keying() {
         check(it!=declarations.end()&&it->page==P::legacy_radio&&it->kind==ui::Kind::action&&
               app.control(*it).visible,"Missing Legacy scan list action");
     }
-    const auto radio_dial=std::ranges::find_if(declarations,[](const auto& c) {
-        return c.field==F::legacy_dial&&c.page==P::legacy_radio;
-    });
-    check(radio_dial!=declarations.end()&&app.control(*radio_dial).enabled&&app.control(*radio_dial).visible&&
-          app.control(*radio_dial).state.text=="14070001","Radio tab did not share the Console RF Shift");
+    check(std::ranges::count(declarations,F::transceiver_rf_shift,&ui::Control::field)==1&&
+          std::ranges::none_of(declarations,[](const auto& c){return c.field==F::legacy_dial;})&&
+          app.control(console_dial).enabled&&app.control(console_dial).visible&&
+          app.control(console_dial).state.text=="14070001"&&app.field(F::legacy_dial).text=="14070001",
+          "Radio tab did not share the Console RF Shift");
     const auto& shifts=app.field(F::legacy_shift_oscillator).options;
     const auto shift=[&](std::string_view id)->const ui::Option& {
         const auto found=std::ranges::find(shifts,id,&ui::Option::id);
@@ -630,12 +648,13 @@ void radio_and_keying() {
     check(std::ranges::count(shifts,std::string("5000000"),&ui::Option::id)==1,
           "Shared shift oscillator frequency has duplicate IDs");
     app.select(F::legacy_shift_oscillator,"30000000");
-    check(app.field(F::legacy_dial).text=="30000000"&&app.field(F::legacy_rf_detail).text.find("30.001000 MHz")!=std::string::npos,
+    check(app.control(console_dial).state.text=="30000000"&&app.field(F::legacy_dial).text=="30000000"&&
+          app.field(F::legacy_rf_detail).text.find("30.001000 MHz")!=std::string::npos,
           "USB did not add the carrier to the shift oscillator");
-    app.select(F::legacy_sideband,"LSB");
-    check(app.field(F::legacy_rf_detail).text.find("29.999000 MHz")!=std::string::npos,
+    app.select(F::transceiver_mode,"LSB");
+    check(app.field(F::legacy_sideband).selected=="LSB"&&app.field(F::legacy_rf_detail).text.find("29.999000 MHz")!=std::string::npos,
           "LSB did not subtract the carrier from the shift oscillator");
-    app.edit(*radio_dial,"14074001");
+    app.edit(console_dial,"14074001");
     check(app.field(F::legacy_shift_oscillator).selected=="custom"&&
           app.field(F::legacy_rf_detail).text.find("14.073001 MHz")!=std::string::npos,"Custom shift was ignored");
     app.select_page(P::console);
@@ -649,9 +668,10 @@ void radio_and_keying() {
     const auto id=rows.front().id;
     app.select(F::legacy_frequencies,id);
     check(app.field(F::legacy_frequencies).selected==id&&app.field(F::legacy_sideband).selected=="AM"&&
+          app.control(control(F::transceiver_mode)).state.selected=="AM"&&
           app.field(F::legacy_profile).selected=="bpsk125"&&app.field(F::legacy_carrier).text=="1000",
           "Time reference changed the chat mode or failed to load radio settings");
-    app.edit(F::legacy_dial,"24999000");
+    app.edit(console_dial,"24999000");
     check(app.field(F::legacy_rf_detail).text.find("MIKES")!=std::string::npos,
           "Manual 25 MHz tuning hid the UTC/civil-time ambiguity");
     app.select(F::legacy_frequency_group,"Olivia");
@@ -714,14 +734,15 @@ void radio_and_keying() {
           app.control(suite_control(F::legacy_suite_mode)).visible&&
           app.control(suite_control(F::legacy_suite_preset)).visible&&
           !app.control(suite_control(F::legacy_practice_device)).visible&&
-          !app.control(suite_control(F::legacy_device)).visible&&
+          app.control(control(F::transceiver_device)).visible&&
           app.control(suite_control(F::legacy_suite_spread)).visible&&
           app.control(suite_control(F::legacy_suite_received)).visible&&
           suite_control(F::legacy_suite_received).read_only,
           "Morse simulation controls or received text are missing");
     app.select(F::legacy_suite_mode,"live");
     check(app.control(suite_control(F::legacy_practice_device)).visible&&
-          app.control(suite_control(F::legacy_device)).visible&&
+          app.control(control(F::transceiver_device)).visible&&
+          app.control(control(F::transceiver_device)).state.selected==app.field(F::legacy_device).selected&&
           app.control(suite_control(F::legacy_squelch)).visible&&
           !app.control(suite_control(F::legacy_suite_spread)).visible&&
           !app.control(suite_control(F::legacy_suite_preset)).visible&&
@@ -970,7 +991,8 @@ void deferred_ownership() {
 void audio_settings() {
     using F=ui::Field;
     legacy_ui::Controller controller([] {return false;});
-    check(control(F::legacy_device).kind==ui::Kind::choice&&controller.field(F::legacy_device).selected=="default",
+    check(control(F::transceiver_device).kind==ui::Kind::choice&&controller.field(F::legacy_device).selected=="default"&&
+          controller.field(F::legacy_mono).selected=="left",
           "Legacy audio device is not a dropdown with the system default");
     controller.set_devices({{"first","First interface"},{"second","Second interface"}});
     controller.select(F::legacy_device,"second");

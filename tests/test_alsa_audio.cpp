@@ -2847,7 +2847,8 @@ void capture_channel_routing() {
         std::vector<std::pair<std::string,unsigned>> configured_rates;
         std::size_t workspace_bytes=0;
     };
-    const auto run=[&](std::vector<unsigned> supported,std::size_t read_limit) {
+    const auto run=[&](std::vector<unsigned> supported,std::size_t read_limit,
+                       a::ChannelMode mode=a::ChannelMode::left_mono) {
         f::reset();auto& state=f::state;
         state.available={"stereo-card"};state.supported_rates={hardware_rate};
         state.supported_channels=std::move(supported);state.read_limit=read_limit;
@@ -2858,11 +2859,13 @@ void capture_channel_routing() {
         };
         Result result; a::StreamFormat format;bool format_seen=false;std::size_t monitor_frames=0;
         a::Options options;options.minimum_hardware_rate=hardware_rate;
+        options.capture_channels=mode;
+        const auto selected=[&]{return mode==a::ChannelMode::right_mono && state.channels==2?1u:0u;};
         options.capture_monitor=[&](std::span<const float> samples,unsigned rate) {
             check(format_seen && rate==hardware_rate,"capture monitor ran before format or at the modem rate");
             for(const auto sample:samples) {
-                check(sample==left_sample(monitor_frames++,rate)/32768.0f,
-                      "stereo capture monitor did not contain the selected left channel in frame order");
+                check(sample==left_sample(monitor_frames++,rate)*(selected()?-1:1)/32768.0f,
+                      "stereo capture monitor did not contain the selected channel in frame order");
                 result.monitored.push_back(sample);
             }
         };
@@ -2875,7 +2878,8 @@ void capture_channel_routing() {
         },options);
         check(format_seen && format.logical_rate==logical_rate && format.hardware_rate==hardware_rate &&
               format.logical_channels==1 && format.hardware_channels==state.channels &&
-              format.selected_capture_channel==std::optional<std::uint32_t>{0},
+              format.selected_capture_channel==std::optional<std::uint32_t>{selected()} &&
+              format.capture_transport.raw_rate==hardware_rate && format.capture_transport.logical_rate==logical_rate,
               "capture format did not distinguish mono logical PCM from hardware channel layout");
         result.workspace_bytes=format.workspace_bytes;
         check(result.logical.size()>=1800 && monitor_frames==state.captured &&
@@ -2905,6 +2909,15 @@ void capture_channel_routing() {
     check(mono.logical==dual.logical && mono.logical==stereo.logical &&
           mono.monitored==dual.monitored && mono.monitored==stereo.monitored,
           "stereo extraction or partial frame reads changed mono/resampled PCM");
+    const auto right=run({1,2},73,a::ChannelMode::right_mono);
+    check(right.configured==std::vector<unsigned>{2} &&
+          std::equal(right.logical.begin(),right.logical.end(),mono.logical.begin(),mono.logical.end(),
+                      [](float a,float b){return a==-b;}),
+          "explicit right capture did not use the second channel before resampling");
+    check(run({1},73,a::ChannelMode::right_mono).logical==mono.logical,
+          "right capture failed to use a mono-only device");
+    check(run({2},73,a::ChannelMode::stereo).logical==mono.logical,
+          "stereo playback selection changed first-channel receive behavior");
 }
 void raw_capture_startup() {
     for(const auto channels:{1u,2u}) {

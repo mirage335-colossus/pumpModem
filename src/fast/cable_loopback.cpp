@@ -188,6 +188,7 @@ CableResult run_cable_loopback(const CableOptions& options,const CableCallbacks&
         try {
             audio::Options audio_options;
             audio_options.transmit_gain=options.gain;
+            audio_options.capture_channels=options.channels;
             audio_options.exclusive=options.exclusive;
             audio_options.request_capture_gain=options.exclusive&&bool(callbacks.capture_monitor);
             audio_options.capture_monitor=callbacks.capture_monitor;

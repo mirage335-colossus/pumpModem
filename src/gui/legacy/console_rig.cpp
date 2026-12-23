@@ -119,10 +119,14 @@ bool ConsoleRig::scan_tuned() const {return scanning_&&current();}
 bool ConsoleRig::scan_ptt() const {
     return scanning_&&hardware_.monitor&&hardware_.monitor->physical_ptt();
 }
-bool ConsoleRig::current() const {
-    return direct()&&ready_&&requested_&&usb_&&dial_==(scanning_?scan_dial_:f(F::legacy_dial).text)&&
+bool ConsoleRig::current(bool operator_ptt) const {
+    // An external Console may need this exact PCM for operator-keyed
+    // playback. Keep the verified route across physical PTT only. Editing
+    // the VFO, losing the USB identity or changing epoch still revokes it.
+    return direct()&&!edited_&&!settle_until_&&requested_&&usb_&&dial_==(scanning_?scan_dial_:f(F::legacy_dial).text)&&
         sideband_==(scanning_?scan_sideband_:f(F::legacy_sideband).selected)&&hardware_.monitor->tuned(console_index())&&
-        !hardware_.monitor->physical_ptt()&&hardware_.monitor->connection_epoch()==epoch_;
+        (hardware_.monitor->physical_ptt()?operator_ptt&&!scanning_:ready_)&&
+        hardware_.monitor->connection_epoch()==epoch_;
 }
 bool ConsoleRig::poll(double utc,bool sending) {
     if(!direct())return false;
@@ -224,6 +228,10 @@ bool ConsoleRig::poll(double utc,bool sending) {
 
 bool ConsoleRig::can_send() const {
     return !scanning_&&current()&&(sideband_=="USB"||sideband_=="LSB");
+}
+bool ConsoleRig::operator_audio_tx() const {
+    return !scanning_&&current(true)&&(sideband_=="USB"||sideband_=="LSB")&&
+        hardware_.monitor->usb_mod_level().value_or(0)>0;
 }
 bool ConsoleRig::configure(legacy::Settings& settings,bool sending) {
     if(sending?!can_send():!current())return false;

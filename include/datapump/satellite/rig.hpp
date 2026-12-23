@@ -41,6 +41,9 @@ struct RigPlan {
     // Matrix tracking needs the full USB-D receive aperture for guarded
     // carrier searches. Other DATA profiles retain their normal width.
     bool wide_rx = false;
+    // An externally operated split may feed another modem's audio. Hold
+    // the dials across physical PTT and never arm software keying for it.
+    bool operator_ptt = false;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc;

@@ -39,6 +39,11 @@ static_assert(std::is_copy_constructible_v<BitmapSource>);
 // reserved without claiming an active persistent control.
 static_assert(ui::persistent_slot(ui::Slot::header));
 static_assert(ui::persistent_slot(ui::Slot::fast_mode));
+static_assert([] {
+    for(int i=int(ui::Slot::transceiver_radio);i<=int(ui::Slot::transceiver_fhss_upper);++i)
+        if(!ui::persistent_slot(static_cast<ui::Slot>(i)))return false;
+    return true;
+}());
 static_assert(ui::persistent_slot(ui::Slot::developer_mode));
 static_assert(ui::persistent_slot(ui::Slot::gpu));
 static_assert(ui::persistent_slot(ui::Slot::matrix_header_status));

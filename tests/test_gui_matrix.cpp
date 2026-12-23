@@ -2336,7 +2336,8 @@ void matrix_fhss_controls_and_link_round_trip() {
     const auto named=command();
     const auto named_ratio=app.field(F::matrix_observer_ratio).text;
     app.select(F::matrix_fhss,"fake-list");
-    check(named.fhss=="fake-eu"&&app.field(F::matrix_fhss).selected=="fake-list"&&tab_visible(app,page)&&command()==named&&
+    check(named.fhss=="fake-eu"&&named.fhss_lower=="0"&&named.fhss_upper=="Auto"&&
+          app.field(F::matrix_fhss).selected=="fake-list"&&tab_visible(app,page)&&command()==named&&
           named_ratio.starts_with("Observer/RX ≈")&&app.field(F::matrix_observer_ratio).text==named_ratio&&
           app.field(F::matrix_link_status).text=="Apply a list"&&
           app.field(F::matrix_console_status).text.find("200 RF channels")!=std::string::npos,
@@ -2402,7 +2403,8 @@ void matrix_fhss_controls_and_link_round_trip() {
     const auto& detail=app.field(F::matrix_fhss_status).text;
     check(applied.fhss=="fake-list"&&applied.shift_hz==175000.&&
           detail.find("448 RF channels")!=std::string::npos&&
-          detail.find("Nominal RF tone centers 160062.5–189937.5 Hz")!=std::string::npos&&
+          applied.fhss_lower=="0"&&applied.fhss_upper=="Auto"&&
+          detail.find("Nominal RF tone centers 175550–205425 Hz")!=std::string::npos&&
           detail.find("1937.5 Hz span per hop")!=std::string::npos,
           "Matrix did not account for the fixed audio IF and occupied tone positions in a supplied list");
     app.select_page(ui::Page::console);
@@ -2414,6 +2416,14 @@ void matrix_fhss_controls_and_link_round_trip() {
     grid.pop_back();
     check(command()==applied&&app.field(F::matrix_fhss_list).text==grid,
           "Matrix changed or truncated a dense RF shift list on reload");
+    auto imported=applied;
+    imported.fhss_lower.reset();imported.fhss_upper.reset();
+    app.edit(F::matrix_link_command,launch_command::format_matrix_link(imported));
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    check(command()==imported&&app.field(F::transceiver_fhss_lower).text=="-15487.5"&&
+          detail.find("Original dial placement")!=std::string::npos&&
+          detail.find("Nominal RF tone centers 160062.5–189937.5 Hz")!=std::string::npos,
+          "An older peer's absolute list was re-anchored or displayed as 0 / Auto");
     app.close();
 }
 
@@ -4407,8 +4417,8 @@ void matrix_console_applies_only_supported_plans() {
         const auto& options = app.field(field).options;
         return std::ranges::any_of(options, [&](const auto& option) { return option.id == id; });
     };
-    check(has_option(F::matrix_link_shift_oscillator, "ic-7100") &&
-          has_option(F::matrix_link_baseband, "gpsdo-ocxo") &&
+    check(has_option(F::transceiver_shift, "ic-7100") &&
+          has_option(F::transceiver_baseband, "gpsdo-ocxo") &&
           has_option(F::matrix_link_spread, "ft8-disturbed"),
           "Matrix link setup does not expose the shared Fast oscillator and spread presets");
     for(const auto& spread:datapump::tuning::spread_presets())
@@ -4555,7 +4565,7 @@ void matrix_console_applies_only_supported_plans() {
     settle();
 
     const auto dropdown_edit=std::chrono::steady_clock::now();
-    app.select(F::matrix_link_baseband,"off");
+    app.select(F::transceiver_baseband,"off");
     check(app.field(F::matrix_link_status).text=="Applying…"&&
           std::stod(app.field(F::matrix_clock_trial).text)==0.,
           "Matrix did not acknowledge an already-applied dropdown change");
@@ -4587,14 +4597,14 @@ void matrix_console_applies_only_supported_plans() {
     const auto accepted_radius=app.field(F::matrix_carrier_radius).text;
     const auto accepted_command=app.field(F::matrix_link_command).text;
     // One ppm at 4 GHz is outside even the wide IF's carrier range.
-    app.edit(F::matrix_link_rf_shift,"4e9");
+    app.edit(F::transceiver_rf_shift,"4e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_link_plan).text.find("wide receive IF")!=std::string::npos&&
           app.field(F::matrix_carrier_radius).text==accepted_radius&&
           app.field(F::matrix_link_command).text==accepted_command,
           "An out-of-range link edit replaced the last accepted receiver settings");
-    app.edit(F::matrix_link_rf_shift,"0");
+    app.edit(F::transceiver_rf_shift,"0");
     settle();
     app.edit(F::matrix_link_loss,"153");
     app.edit(command,"--tx-power 2mW --shift 4e9");
@@ -4635,12 +4645,12 @@ void matrix_console_applies_only_supported_plans() {
     check(app.field(F::matrix_link_status).text=="Manual waveform"&&
           manual_status.starts_with(held_waveform)&&manual_status.find("dB est")==std::string::npos,
           "Matrix did not show the manual held rate after resetting the link estimate");
-    app.edit(F::matrix_link_rf_shift,"4e9");
+    app.edit(F::transceiver_rf_shift,"4e9");
     settle();
     check(app.field(F::matrix_link_status).text=="Rejected"&&
           app.field(F::matrix_console_status).text.starts_with(held_waveform),
           "A rejected link draft obscured the active manual held rate");
-    app.edit(F::matrix_link_rf_shift,"0");
+    app.edit(F::transceiver_rf_shift,"0");
     settle();
     app.select(F::matrix_profile,"auto");
     settle();
@@ -5188,7 +5198,10 @@ void matrix_console_applies_rf_and_doppler_presets() {
     const auto& power=matrix_console_field(F::matrix_radio_fsk);
     const auto& loss=matrix_console_field(F::matrix_link_loss);
     const auto& noise=matrix_console_field(F::matrix_link_noise);
-    const auto& shift=matrix_console_field(F::matrix_link_rf_shift);
+    const auto& controls=ui::console_screen();
+    const auto shared_shift=std::ranges::find(controls,F::transceiver_rf_shift,&ui::Control::field);
+    check(shared_shift!=controls.end()&&shared_shift->persistent,"No shared RF shift on Matrix Console");
+    const auto& shift=*shared_shift;
     const auto& doppler=matrix_console_field(F::matrix_link_doppler);
     const auto& command=matrix_console_field(F::matrix_link_command);
     const auto& load=matrix_console_command(C::matrix_load_link_command);
@@ -5257,7 +5270,8 @@ void matrix_console_applies_rf_and_doppler_presets() {
     const auto settings=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
     app.preset(shift,"13553500");
     settle();
-    check(app.field(F::matrix_link_rf_shift).text=="13,553.5 kHz"&&settings().shift_hz==13'553'500.,
+    check(app.field(F::matrix_link_rf_shift).text=="13,553.5 kHz"&&
+          app.control(shift).state.text=="13,553.5 kHz"&&settings().shift_hz==13'553'500.,
           "Matrix rounded the HiFER preset's fractional kHz value");
     constexpr std::string_view direct_audio="--tx-power 1W --path-loss-db 60 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator off --rf-oscillator off --spread-preset none --waveform auto --shift 0 --carrier auto";
@@ -5267,10 +5281,10 @@ void matrix_console_applies_rf_and_doppler_presets() {
     check(app.field(F::matrix_radio_fsk).text=="30"&&app.field(F::matrix_radio_fsk_unit).selected=="uw"&&
           settings().transmit_power==launch_command::MatrixPower{30,"uw"},
           "Matrix did not apply the microwatt value and unit together");
-    app.edit(F::matrix_link_rf_shift,"12345000");
+    app.edit(F::transceiver_rf_shift,"12345000");
     settle();
     check(settings().shift_hz==12345000.,"Matrix did not retain a custom RF shift");
-    app.edit(F::matrix_link_rf_shift,"0");
+    app.edit(F::transceiver_rf_shift,"0");
     settle();
     app.preset(loss,"90");
     settle();
@@ -5707,7 +5721,7 @@ void matrix_console_applies_link_presets() {
     settle(true);
     auto uhf_settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
     uhf_settings.shift_hz=450e6;
-    app.edit(F::matrix_link_rf_shift,"4.5e8");
+    app.edit(F::transceiver_rf_shift,"4.5e8");
     settle();
     const auto& uhf_estimate=app.field(F::matrix_link_plan).text;
     check(launch_command::parse_matrix_link(app.field(F::matrix_link_command).text)==uhf_settings&&
@@ -8477,6 +8491,10 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--station-fhss") {
+            matrix_fhss_controls_and_link_round_trip();
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--waterfall") {
             receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
             waterfall_interruptions_are_visible();

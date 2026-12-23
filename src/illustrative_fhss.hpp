@@ -4,9 +4,24 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace datapump::illustrative_fhss {
+
+// Map the extremes without sorting the list. Intermediate entries retain
+// their fractional position, even for an irregular or descending list.
+inline void fit(std::span<double> dials, double first, double last) {
+    if (dials.size() < 2 || !std::isfinite(first) || !std::isfinite(last) || !(last > first))
+        throw std::invalid_argument("FHSS needs at least two dials and a positive frequency span.");
+    const auto [low, high] = std::minmax_element(dials.begin(), dials.end());
+    const auto minimum = *low, width = *high - minimum;
+    if (!(width > 0.) || !std::isfinite(width))
+        throw std::invalid_argument("FHSS needs distinct finite frequencies.");
+    if (minimum == first && *high == last) return;
+    for (auto& dial : dials) dial = std::lerp(first, last, (dial - minimum) / width);
+}
 
 // Return RF channel offsets in Hz relative to the fixed audio IF. The
 // caller supplies the nominal RF (audio IF plus configured RF shift) and

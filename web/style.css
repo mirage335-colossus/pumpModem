@@ -52,6 +52,7 @@ body.dp-page { margin:0; height:100dvh; display:flex; flex-direction:column; ove
 .dp-scroll-track[aria-disabled=true] .dp-scroll-thumb { cursor:default; }
 .dp-scroll-end { padding:0; border-radius:0; font-size:10px; line-height:1; }
 .dp-caption-overlay { pointer-events:none; }
+.dp-caption-overlay:not(:empty) { background:Canvas; color:CanvasText; }
 .dp-document { overflow:auto; scrollbar-gutter:stable; }
 .dp-document-text>span,.dp-document-action>span,.dp-document-measure { display:block; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.25; }
 /* The native palette is drawn on a dark canvas. Deepen the same ink on light pages. */

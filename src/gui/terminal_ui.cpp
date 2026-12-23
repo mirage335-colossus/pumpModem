@@ -113,7 +113,7 @@ struct Session::Impl {
     bool monitor_hidden=false;
     int monitor_focus=0;
     std::optional<int> monitor_grab;
-    std::optional<Identity> horizontal_grab;
+    std::optional<Identity> horizontal_grab,bitmap_grab;
     int horizontal_grab_offset=0;
     std::uint64_t expanded_revision=0;
     ui::Rect monitor_plot{},monitor_scroll{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
@@ -263,7 +263,10 @@ struct Session::Impl {
             rect.x=std::max(0,rect.x-ui::margin);
             if(rect.w<=0||rect.h<=0)continue;
             const int label_width=glyphs(group.menu_items.empty()?state.label:c.menu_label);
-            const int minimum_width=c.kind==ui::Kind::scrollbar?1:std::max(8,std::min(24,label_width+4));
+            // Leave room for a tuning strip's two frequency readouts. The
+            // cell projection wraps it and clamps it to narrower terminals.
+            const int minimum_width=c.kind==ui::Kind::scrollbar?1:
+                c.bitmap_wheel?48:std::max(8,std::min(24,label_width+4));
             const int minimum_height=(has_label?1:0)+(c.kind==ui::Kind::bitmap||c.kind==ui::Kind::list?3:1);
             const auto label=c.kind==ui::Kind::scrollbar||c.hide_label?std::string{}:
                 group.menu_items.empty()?state.label:std::string(c.menu_label);
@@ -362,16 +365,25 @@ struct Session::Impl {
         const int at=wrapped[row].begin+glyph_offset(wrapped[row].text,std::max(0,x-r.x));
         app.text_hover(item.control,static_cast<std::size_t>(at),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,int x,int y,bool click,bool right=false) {
+    void pointer_bitmap(const Item& item,int x,int y,bool click,bool right=false,int wheel=0) {
         const auto r=content_rect(item);
-        if(!item.control.pointer_coordinates||!contains({r.x,r.y,r.w,std::max(1,r.h-1)},x,y))return;
-        const unsigned cw=static_cast<unsigned>(std::max(1,viewport.metrics.cell_width));
-        const unsigned lh=static_cast<unsigned>(std::max(1,viewport.metrics.line_height));
-        const auto shown=presented_pointers.find(ui::document_control_identity(item.control));
+        if(!item.enabled||!item.control.pointer_coordinates||!contains({r.x,r.y,r.w,std::max(1,r.h-1)},x,y))return;
+        // Continuous bitmap controls with a wheel use the two-by-two sample
+        // grid painted by bitmap_cells, independently of host cell metrics.
+        const unsigned cw=item.control.bitmap_wheel?2U:static_cast<unsigned>(std::max(1,viewport.metrics.cell_width));
+        const unsigned lh=item.control.bitmap_wheel?2U:static_cast<unsigned>(std::max(1,viewport.metrics.line_height));
+        const auto id=ui::document_control_identity(item.control);
+        const auto shown=presented_pointers.find(id);
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
+        if(wheel) {
+            if(item.control.bitmap_wheel)app.bitmap_wheel(item.control,ui::ControlInteractions::wheel_steps(wheel),shown->second.revision);
+            return;
+        }
+        const bool dragging=!click&&bitmap_grab&&*bitmap_grab==id;
+        if(click&&!right&&item.control.bitmap_wheel)bitmap_grab=id;
         app.bitmap_pointer(item.control,static_cast<unsigned>(x-r.x)*cw+cw/2,
             static_cast<unsigned>(y-r.y)*lh+lh/2,static_cast<unsigned>(r.w)*cw,
-            static_cast<unsigned>(std::max(1,r.h-1))*lh,click,shown->second.revision,false,false,right);
+            static_cast<unsigned>(std::max(1,r.h-1))*lh,click||dragging,shown->second.revision,false,dragging,right);
     }
     void render_item(int index) {
         auto& item=items[index];const auto& c=item.control;const auto view=app.control(c);const auto& state=view.state;
@@ -386,7 +398,7 @@ struct Session::Impl {
         hits.push_back({Hit::Kind::item,hit,index});
         if(r.y+r.h<=header_height||r.y>=rows()-1)return;
         std::optional<BitmapPresentation> bitmap;
-        if(c.kind==ui::Kind::bitmap)bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*viewport.metrics.cell_width)));
+        if(c.kind==ui::Kind::bitmap)bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*(c.bitmap_wheel?2:viewport.metrics.cell_width))));
         const auto& label_text=bitmap?bitmap->title:item.label;
         const bool label=!c.hide_label&&c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&c.kind!=ui::Kind::action&&!label_text.empty();
         if(label){const int height=std::min(std::max(0,r.h-1),static_cast<int>(lines(label_text,r.w).size()));
@@ -590,7 +602,7 @@ struct Session::Impl {
                 if(restore_overlay_focus)restore_editor=saved_editor;
                 saved_focus.reset();saved_focus_tab=-1;saved_editor.reset();
             }
-            overlay_generation=generation;popup=-1;popup_identity.reset();expanded.reset();
+            overlay_generation=generation;popup=-1;popup_identity.reset();expanded.reset();bitmap_grab.reset();
         }
         const auto layers=app.overlay_layers(!dialogs.empty());
         int x=1;header_height=1;
@@ -827,6 +839,8 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
+        if(event.type==Event::Type::pointer||(event.type==Event::Type::pointer_move&&!event.left_held))
+            bitmap_grab.reset();
         // Secondary clicks only apply to explicitly opted-in bitmaps.
         if(event.type==Event::Type::pointer&&event.right) {
             if(!dialogs.empty()||host_wait||help||popup>=0||expanded||app.detached_monitor())return;
@@ -847,6 +861,7 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
+            bitmap_grab.reset();
             if(horizontal_grab) {
                 const auto id=*horizontal_grab;
                 horizontal_grab.reset();
@@ -1055,6 +1070,9 @@ struct Session::Impl {
                 }
                 if(index>=0&&items[index].control.kind==ui::Kind::bitmap) {
                     const auto& c=items[index].control;
+                    if(c.bitmap_wheel&&items[index].enabled&&event.wheel) {
+                        pointer_bitmap(items[index],x,y,false,false,event.wheel);dirty=true;return;
+                    }
                     const auto commands=ui::ControlInteractions::wheel(c,event.wheel,event.ctrl);
                     if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}
                 }

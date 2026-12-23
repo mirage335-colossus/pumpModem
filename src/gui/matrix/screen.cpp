@@ -278,13 +278,11 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto action=[&](C cmd,int x,int y,int width) {shared(F::count,cmd,{x,y,width,28});};
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
-    setting(Kind::choice,F::satellite_operation,{0,22,120,28},"Operation",
+    setting(Kind::choice,F::satellite_operation,{0,22,146,28},"Operation",
         "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
-    setting(Kind::choice,F::satellite_target,{120,22,127,28},"Target",
+    setting(Kind::choice,F::satellite_target,{146,22,177,28},"Target",
         "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
-    setting(Kind::choice,F::satellite_rig,{247,22,126,28},"Radio control",
-        "IC-7100 USB serial, CI-V address 88h, 19200 baud. Linux pairs the radio with its USB audio. Manual displays dials only.");
-    setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
+    setting(Kind::text,F::satellite_serial,{323,22,171,28},"USB port",
         "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Local antenna gain in dBi. The destination follows this gain unless Peer RX gain is set separately. QO-100 uses TX and RX settings in Pass and radio.");
@@ -499,24 +497,15 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss_dwell,Command::none,Page::console,0,"FHSS dwell",
                     "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it prefers a dwell that splits DATA and reaches Observer/RX above 1×. Otherwise it minimizes average word duration. DATA words can share a dwell or span several dwells.");
             c.slot=Slot::matrix_fhss_dwell;c.open_upward=true;return c;}(),
-        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
-                    "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
-            c.slot=Slot::matrix_link_baseband;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_environment,Command::none,Page::console,1,"Baseband env.",
                     "Selects the baseband clock's operating conditions. Auto models ordinary indoor operation. An independent RF reference uses the same conditions unless an RF environment is selected separately.");
             c.slot=Slot::matrix_link_environment;c.developer_only=true;return c;}(),
-        [] {auto c=matrix_page(Kind::choice,Field::matrix_link_shift_oscillator,Command::none,Page::console,1,"Shift osc.",
-                    "Sets RF oscillator uncertainty. Same Baseband reference uses the baseband clock's ppm at the RF shift frequency. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
-            c.slot=Slot::matrix_link_shift_oscillator;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_rf_environment,Command::none,Page::console,1,"RF env.",
                     "Selects separate operating conditions for an independent RF reference. A shared RF reference follows the baseband clock and its environment.");
             c.slot=Slot::matrix_link_rf_environment;c.developer_only=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_spread,Command::none,Page::console,1,"Doppler / delay",
                     "Uses the Fast Modem spread declarations. Auto chooses an FSK rate and spacing that fit the declared Doppler and delay.");
             c.slot=Slot::matrix_link_spread;return c;}(),
-        [] {auto c=matrix_page(Kind::text,Field::matrix_link_rf_shift,Command::none,Page::console,1,"RF shift",
-                    "Physical RF shift used to calculate oscillator error. Values display in kHz. Enter a frequency with units or a bare number in Hz.");
-            c.slot=Slot::matrix_link_rf_shift;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_doppler,Command::none,Page::console,1,"Fixed Doppler",
                     "Calculates a fixed adjustment for the external RF shift oscillator. Positive velocity means receding and lowers the frequency magnitude. "
                     "Inactive at zero RF shift and for Sub9. The link estimate shows the adjusted oscillator setting.");
@@ -711,8 +700,6 @@ const std::vector<Control>& screen() {
                     "Frequency position pool", "Standard uses the selected waveform's tone grid. HF guarded reserves 128 positions from 1475 through 2268.75 Hz before nominal shift and requires the 6.25 Hz rate / 6.25 Hz spacing waveform."),
         matrix_page(Kind::choice, Field::matrix_compute, Command::none, Page::matrix_setup, 4,
                     "Compute", "Default (fastest) compares CPU and GPU routes. GPU only sends eligible projection and scoring to the GPU. The CPU still checks results against its reference. A running simulation keeps the mode it started with."),
-        matrix_page(Kind::choice, Field::matrix_device, Command::none, Page::matrix_setup, 4,
-                    "Audio device", "Live operation uses the selected native audio route."),
         matrix_page(Kind::text, Field::matrix_link_if_frequency, Command::none, Page::matrix_setup, 5,
                     "Radio IF (Hz)", "Off for a single RF reference. For a separate IF radio, enter its tuned frequency. The converter uses the Shift osc. declaration at RF shift minus radio IF."),
         matrix_page(Kind::choice, Field::matrix_link_if_oscillator, Command::none, Page::matrix_setup, 5,

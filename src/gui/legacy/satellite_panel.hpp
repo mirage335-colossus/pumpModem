@@ -1,6 +1,7 @@
 #pragma once
 #include "satellite_map.hpp"
 #include "satellite_beacon_recovery.hpp"
+#include "../satellite_scale.hpp"
 #include "../satellite_timeline.hpp"
 #include "../ui_contract.hpp"
 #include "../matrix/ic7100_hardware.hpp"
@@ -29,7 +30,7 @@ struct GeoConverters {
 std::optional<satellite::RigPlan> radio_plan(const satellite::Mode&, const satellite::Position&,
     std::string_view operation, const legacy::Config&, std::optional<double> offset_hz, double limit_watts,
     double tx_gain_dbi=0,satellite::FrequencyTrim trim={},std::optional<double> utc={},
-    GeoConverters geo={});
+    GeoConverters geo={},bool operator_audio=false);
 
 // One explicit FT slot. The nominal split is evaluated at zero radial
 // velocity. The returned integer TX dial and tone trajectory are a pair.
@@ -44,9 +45,22 @@ std::optional<FtUplink> ft_uplink(const satellite::Orbit&, satellite::Site,
 class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState>, matrix_ui::SatelliteHardware = {});
-    void show(bool);
+    // In observer mode the live orbit display remains available, but
+    // another panel owns both radio control and the USB sound card.
+    void show(bool value,bool observe=false);
     bool visible() const { return visible_; }
-    bool tracking() const { return tracking_; }
+    bool tracking() const { return tracking_&&!observing_; }
+    void external_operator(bool external) {
+        if(external_operator_==external)return;
+        external_operator_=external;invalidate();
+    }
+    std::string radio_dial() const;
+    std::string radio_mode() const;
+    std::string radio_audio(bool external=false) const;
+    bool operator_audio_tx() const;
+    std::optional<std::size_t> scale_index() const;
+    double scale_hz() const;
+    bool tune_scale(const ScalePoint&);
     ui::Command tab() const {return tab_;}
     void show_tab(ui::Command);
     BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded);}
@@ -69,7 +83,7 @@ public:
     void preset(const legacy::Frequency&);
     // Looking ahead only loads local predictions. A chosen scan window
     // borrows the panel's settings until the scan relinquishes this owner.
-    bool scan_ready() const {return tracking_&&!dirty_;}
+    bool scan_ready() const {return tracking()&&!dirty_;}
     bool scan_available(const legacy::Frequency&,double utc);
     bool scan_prepare(const legacy::Frequency&);
     bool scan_tuned(const legacy::Frequency&) const;
@@ -138,6 +152,12 @@ private:
     std::uint64_t radio_epoch_=0;
     satellite::RigPlan plan_;
     std::optional<double> offset_;
+    legacy::Config scale_config_;
+    // A picked channel is local to its relay and operation. Typed offsets
+    // are deliberately portable across targets.
+    bool scale_offset_=false;
+    void clear_scale_offset();
+    bool radio_confirmed(bool external=false) const;
     satellite::FrequencyTrims trims_;
     struct Reference {
         satellite::BeaconTrack track;
@@ -152,11 +172,13 @@ private:
     struct ScanRestore {
         std::string operation,target,list,trim;
         std::optional<double> offset;
+        bool scale_offset;
     };
     std::optional<ScanRestore> scan_;
     bool scan_warning_=false;
     double next_update_=0,next_usb_=0;
-    bool visible_=false,tracking_=true,initialized_=false,dirty_=false,ready_=false;
+    bool visible_=false,observing_=false,external_operator_=false,tracking_=true;
+    bool initialized_=false,dirty_=false,ready_=false;
     struct LivePass;
     std::shared_ptr<LivePass> lease_;
     struct TxHistory;

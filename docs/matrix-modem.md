@@ -38,8 +38,9 @@ active plane's scale. Thin amber brackets sit outside the detected tone's
 frequency bin so its intensity remains visible.
 
 The compact link declarations at the top of Console apply automatically.
-Normally leave **Carrier frequency** on **Auto** and set **RF shift**. The
-Console displays shifts in kHz. Bare inputs and saved `--shift` values
+Normally leave **Carrier frequency** on **Auto** and set **RF shift (Hz)**
+in the [shared transceiver row](gui-contract.md#shared-transceiver-controls).
+Matrix can display shifts in kHz. Bare inputs and saved `--shift` values
 are in Hz. You can also enter a frequency with units, such as `450,000 kHz`.
 An entered carrier is the absolute frequency including RF shift. The local
 audio center is the entered carrier minus the shift. The same carrier field
@@ -59,10 +60,21 @@ any attached file. Use the dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
 for scanning. [Optical QR transfers](qr.md)
 
+For fixed-dial direct control, choose **Radio control → IC-7100 USB**.
+For an attended contact using Legacy tracking, first choose the satellite
+and operation on Legacy Satellite, then set **Satellite Tuning → FORCE:
+Legacy Modem** and switch to Matrix Console. The satellite tuning bar
+stays in the shared row. Check that the relay supports a linear data
+split and verify the pass and paired USB audio. These Console paths
+require operator keying. The moving
+radio dial does not redefine the agreed Matrix channel on each Doppler
+update. For automatic pass scheduling use [Matrix Satellite](matrix-satellite.md)
+instead.
+
 Turn on **Developer mode** to see the **Matrix Modem**, **Matrix Simulation**,
 **Matrix Processing**, **Matrix Transmission** and **Test Suites** tabs.
 Simulation-only sessions omit **Matrix Transmission**. The **Matrix FHSS**
-tab appears whenever the Console FHSS selection is **Fake: List**.
+tab appears for **Fake: List** outside satellite tuning.
 
 Developer mode also shows **Link command** and **Load** in the QR
 area. Copy the accepted declarations for diagnostics, or paste a Matrix
@@ -433,7 +445,7 @@ authentication or secrecy.
 **Off** preserves the existing fixed-frequency waveform. The three **Fake**
 modes illustrate external RF tuning at a fixed audio IF. The keyed tone
 placement and dwell envelope affect the emitted audio, simulation and
-receiver timing. The program sends no radio tuning commands. The model
+receiver timing. Hops send no radio retuning commands. The model
 assumes synchronized RF changes and a common path and noise floor across
 hops. These examples do not establish regulatory compliance.
 
@@ -442,9 +454,10 @@ hops. These examples do not establish regulatory compliance.
   by 1.25 times the nominal modulation bandwidth. At and above 800 MHz the
   named modes use their band-specific sets or explain that no set applies.
   The cutoff uses the nominal absolute carrier, including RF shift.
-- **Fake: List** uses the ordered RF **Shift** settings entered on the
-  **Matrix FHSS** tab. Add the fixed transmit audio center to a Shift to
-  obtain its RF center. Enter 2–512 distinct values from 0 to 300 GHz
+- **Fake: List** takes the order and relative spacing from the **Matrix
+  FHSS** tab. The shared hop limits place the list on the RF dial. Add
+  the fixed transmit audio center to each resolved dial to obtain its
+  RF center. Enter 2–512 distinct values from 0 to 300 GHz
   in up to 16 KiB of text.
   Bare values are Hz. Units, newlines, commas, semicolons and end-of-line
   `#` comments are accepted. **Apply list** validates the draft and selects
@@ -468,6 +481,42 @@ hops. These examples do not establish regulatory compliance.
   Both stations must resolve the same dwell, ordered list,
   mode and waveform. The tab reports the dwell count and shows up to
   12 RF shifts from the start of a simulation's opening word.
+
+**Setting the span.** Turn on **Developer mode** outside satellite
+operation. The editable **FHSS Lower** and **FHSS Upper** dropdowns
+accept signed offsets in Hz from **RF shift**. Lower offers `0`.
+Upper offers `Auto` (default) and `0`. Choose `0` as the upper limit
+when the lower offset is negative and the highest hop should fall
+at RF shift. An explicit upper offset must exceed the lower one.
+Hiding the controls retains the values. **Auto** adds the native FCC
+or EU span, or the difference between
+the highest and lowest list values, to the lower endpoint. This setting
+is independent of **FHSS dwell → Auto**.
+
+For example, with RF shift 14 MHz, Lower `-2000` and Upper `6000`,
+the dial span is 13.998–14.006 MHz. Add the transmit audio center to
+obtain the signal centers. The smallest original dial maps to the lower
+endpoint and the largest to the upper endpoint. A dial a quarter of the
+way through the original span maps to 14 MHz. This preserves relative
+spacing and list order, including for a descending or irregular list.
+
+New GUI plans apply `0` and `Auto` even with Developer mode off. An
+imported command without either bound keeps the original named placement
+or absolute list dials for compatibility with its peer. Check **Original
+dial placement** and the resolved endpoints. The lower field shows the
+offset to the lowest dial. Editing a bound selects relative placement.
+A command can request the GUI defaults with `--fhss-lower 0 --fhss-upper Auto`.
+Use the same placement at both ends.
+
+**Satellite tuning suspends hopping** even when Matrix Console is using
+a Legacy satellite selection. The terrestrial settings are retained.
+The offline [geometry helper](../src/gui/fhss_profile.hpp) can fit relative
+positions inside a guarded linear passband and use generic spacing when a
+named set is too wide. It excludes FM and reference-only targets. The
+GUI does not offer satellite hopping. The specified threshold would require
+at least 20,000 distinct transparent linear LEO spacecraft with bandwidth
+greater than 20 kHz each. Neither packet relays nor extra modes on the same
+spacecraft count.
 
 **Oscillator and retune model.** For List, Fake FCC and Fake EU, the
 receiver search covers the nominal dial and the largest absolute converter

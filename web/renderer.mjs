@@ -544,6 +544,7 @@ export class Renderer {
                         }
                         return;
                     }
+                    if(view.enabled&&view.data.bitmapWheel)view.sweepPointer=event.pointerId??0;
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }
             });
@@ -553,9 +554,18 @@ export class Renderer {
                     this.panMove(view,event);
                     return;
                 }
-                if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1));
+                const dragging=Boolean(event.buttons&1);
+                if(view.data.bitmapWheel&&dragging&&view.sweepPointer!==(event.pointerId??0))return;
+                if(view.data.pointerCoordinates)this.bitmapPointer(view,event,dragging,dragging);
+            });
+            canvas.addEventListener('pointerleave',()=>{
+                const d=view.data;
+                if(!view.enabled||!d.bitmapWheel||!d.pointerCoordinates||!decimal(d.pointerRevision))return;
+                view.lastPointer=null;
+                this.controlEvent(view,'pointer',d.id,{amount:3,value:d.pointerRevision,checked:false});
             });
             canvas.addEventListener('pointerup',event=>{
+                if(view.sweepPointer===(event.pointerId??0))view.sweepPointer=null;
                 const gesture=view.panGesture;
                 if(!gesture||gesture.id!==event.pointerId||('button' in event&&event.button!==0))return;
                 this.panMove(view,event);
@@ -568,6 +578,7 @@ export class Renderer {
             });
             for(const type of ['pointercancel','lostpointercapture'])
                 canvas.addEventListener(type,event=>{
+                    if(view.sweepPointer===(event.pointerId??0))view.sweepPointer=null;
                     if(view.panGesture?.id===event.pointerId)view.panGesture=null;
                 });
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
@@ -575,7 +586,12 @@ export class Renderer {
                 const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
                 const available=ctrl&&d.ctrlWheel?(up?d.ctrlWheel.up:d.ctrlWheel.down):d.wheel;
                 if(!event.deltaY||!available)return;
-                if(this.controlEvent(view,'wheel',d.id,{amount:up?1:-1,ctrl})!=='0')event.preventDefault();
+                const step={amount:up?1:-1,ctrl};
+                if(d.bitmapWheel) {
+                    if(!d.pointerCoordinates||!decimal(d.pointerRevision))return;
+                    step.value=d.pointerRevision;
+                }
+                if(this.controlEvent(view,'wheel',d.id,step)!=='0')event.preventDefault();
             },{passive:false});
         } else throw new TypeError('Unknown presentation primitive');
         return view;

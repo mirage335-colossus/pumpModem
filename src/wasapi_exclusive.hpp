@@ -217,9 +217,10 @@ class WasapiExclusiveStream {
         }
     }
 
-    void negotiate(bool recording,std::uint32_t logical,std::uint32_t minimum,std::uint32_t maximum,std::stop_token stop) {
+    void negotiate(bool recording,std::uint32_t logical,std::uint32_t minimum,std::uint32_t maximum,std::stop_token stop,
+        bool right_input) {
         const auto rates=rate_candidates(logical,minimum,maximum);
-        const std::array<unsigned,2> input_channels{1,2},output_channels{2,1};
+        const auto channel_order=recording&&!right_input?std::array{1u,2u}:std::array{2u,1u};
         struct Layout {WORD bits,valid;bool floating,extended;};
         constexpr std::array<Layout,7> layouts{{
             {16,16,false,false},{16,16,false,true},{24,24,false,true},{32,24,false,true},
@@ -231,7 +232,7 @@ class WasapiExclusiveStream {
         const std::array periods{std::max(minimum_period,preferred_period),std::max(minimum_period,default_period),minimum_period};
         const auto handoff_deadline=Clock::now()+std::chrono::seconds(4);
         std::optional<HRESULT> rejected_period;
-        for(const auto rate:rates)for(const auto count:(recording?input_channels:output_channels))for(const auto layout:layouts) {
+        for(const auto rate:rates)for(const auto count:channel_order)for(const auto layout:layouts) {
             wasapi::check_cancel(stop);
             const auto format=wasapi::pcm_format(rate,count,layout.bits,layout.valid,layout.floating,layout.extended);
             const auto support=client_->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,&format.value.Format,nullptr);
@@ -290,10 +291,11 @@ class WasapiExclusiveStream {
 public:
     std::uint32_t hardware_rate=0;
     unsigned channels=0;
+    unsigned capture_channel=0;
     std::size_t frames=0;
 
     WasapiExclusiveStream(bool recording,std::uint32_t logical_rate,std::uint32_t minimum_rate,
-        std::uint32_t maximum_rate,std::stop_token stop) {
+        std::uint32_t maximum_rate,std::stop_token stop,bool right_input=false) {
         wasapi::check_cancel(stop);
         void* object=nullptr;
         wasapi::check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,
@@ -305,7 +307,8 @@ public:
         endpoint_.reset(endpoint);
         wasapi::check_cancel(stop);
         activate();
-        negotiate(recording,logical_rate,minimum_rate,maximum_rate,stop);
+        negotiate(recording,logical_rate,minimum_rate,maximum_rate,stop,right_input);
+        capture_channel=recording&&right_input&&channels>1?1u:0u;
 
         event_.reset(CreateEventW(nullptr,FALSE,FALSE,nullptr));
         if(!event_)throw Error("cannot create the Windows exclusive audio event");
@@ -407,7 +410,8 @@ public:
             if(flags&AUDCLNT_BUFFERFLAGS_SILENT)std::fill_n(mono.begin(),count,0.F);
             else {
                 const auto stride=format_.value.Format.nBlockAlign;
-                for(std::size_t i=0;i<count;++i)mono[i]=wasapi::unpack(data+i*stride,format_);
+                const auto offset=capture_channel*(stride/channels);
+                for(std::size_t i=0;i<count;++i)mono[i]=wasapi::unpack(data+i*stride+offset,format_);
             }
             wasapi::check(capture_->ReleaseBuffer(count),"cannot release a Windows exclusive capture packet");
             if(format_.floating&&!std::all_of(mono.begin(),mono.begin()+count,[](float value){return std::isfinite(value);}))

@@ -667,8 +667,8 @@ struct Stream {
         check_cancelled(stop);
         const auto rates=rate_candidates(rate,options?options->minimum_hardware_rate:0,
             options?options->maximum_hardware_rate:0);
-        const std::array<unsigned,2> playback_channel_order{2,1},capture_channel_order{1,2};
-        const auto& channel_order=direction!=0?capture_channel_order:playback_channel_order;
+        const bool stereo_first=direction==0 || (options&&options->capture_channels==ChannelMode::right_mono);
+        const auto channel_order=stereo_first?std::array{2u,1u}:std::array{1u,2u};
         const auto requested=device.empty()?std::string("default"):device;
         std::string attempted;
         int last_error=0,open_error=0;
@@ -678,9 +678,7 @@ struct Stream {
             using Clock=std::chrono::steady_clock;
             const auto handoff_deadline=Clock::now()+std::chrono::seconds(6);
             for(const auto candidate:rates) {
-                // Preserve mono capture when available, then support endpoints
-                // that accept only interleaved stereo. Playback keeps its
-                // existing stereo-first routing for explicit channel modes.
+                // Negotiate both channel layouts before trying another rate.
                 for(const auto candidate_channels:channel_order) {
                     check_cancelled(stop);
                     if(!attempted.empty())attempted+=", ";
@@ -1692,6 +1690,7 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     const auto chunk_limit=std::min<std::size_t>(maximum_capture_frames,stream.hardware_rate/20);
     std::vector<std::int16_t> block(chunk_limit*stream.channels);
     std::vector<float> converted(chunk_limit);
+    const unsigned input=stream.channels>1&&options&&options->capture_channels==ChannelMode::right_mono?1u:0u;
     std::optional<double> gain_buffer;
     if(!capture_gain.expired()&&api.get_params) {
         unsigned long buffer=0,period=0;
@@ -1700,7 +1699,7 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     }
     report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),sink.workspace_bytes()+block.capacity()*sizeof(std::int16_t)+converted.capacity()*sizeof(float)+
         ((timed || continuous)?sizeof(AlsaTimeline):0),on_format,continuous || (timed && !options->frame_timestamp),
-        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,capture_gain,gain_buffer);
+        (timed || continuous)?timing->allowance():0,TimingQuality::unavailable,sink.capture_transport(),stream.channels,input,capture_gain,gain_buffer);
     check_cancelled(stop);
     unsigned failures=0;
     const auto lose_observation=[&](const Error& error) {
@@ -1756,7 +1755,7 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
         else {
             if(static_cast<std::size_t>(n)>chunk_limit) throw Error("audio capture returned invalid sample count");
             for(std::size_t i=0;i<static_cast<std::size_t>(n);++i)
-                converted[i]=block[i*stream.channels]/32768.0f;
+                converted[i]=block[i*stream.channels+input]/32768.0f;
             failures=0;
             check_cancelled(stop);
             if(monitor)monitor(std::span<const float>(converted.data(),static_cast<std::size_t>(n)),stream.hardware_rate);
@@ -1945,7 +1944,8 @@ void wasapi_playback(std::uint32_t rate,const PlaybackCallback& next,std::stop_t
 void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_token stop,
     const StreamFormatCallback& on_format,const CaptureMonitor& monitor,const CaptureDiscontinuity& discontinuity,
     const Options& options) {
-    detail::WasapiExclusiveStream stream(true,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop);
+    detail::WasapiExclusiveStream stream(true,rate,options.minimum_hardware_rate,options.maximum_hardware_rate,stop,
+        options.capture_channels==ChannelMode::right_mono);
     const auto operating_rate=options.capture_rate_mode==CaptureRateMode::native?stream.hardware_rate:rate;
     CaptureSink sink(operating_rate,stream.hardware_rate,next,stop,options.resampling_band,&options);
     std::optional<UtcTimeline> timeline;
@@ -1964,7 +1964,7 @@ void wasapi_capture(std::uint32_t rate,const CaptureCallback& next,std::stop_tok
     const auto gain_buffer=lease.gain?sink.gain_buffer_seconds(detail::wasapi::capture_gain_buffer_frames(stream.frames)):0.;
     report_format(operating_rate,stream.hardware_rate,sink.passband_hz(),
         sink.workspace_bytes()+sizeof(stream)+mono.capacity()*sizeof(float),on_format,false,0,
-        TimingQuality::unavailable,sink.capture_transport(),stream.channels,0u,lease.gain,gain_buffer);
+        TimingQuality::unavailable,sink.capture_transport(),stream.channels,stream.capture_channel,lease.gain,gain_buffer);
     check_cancelled(stop);
     stream.start();
     const auto lose_timing=[&](const std::string& reason) {
@@ -2050,14 +2050,14 @@ struct WaveSession {
     std::array<WAVEHDR,2> headers{};
     std::array<bool,2> prepared{};
     WaveSession(bool recording,std::uint32_t rate,const std::string& device,std::uint32_t minimum_rate=0,
-        std::uint32_t maximum_rate=0) {
+        std::uint32_t maximum_rate=0,bool right_input=false) {
         const auto rates=rate_candidates(rate,minimum_rate,maximum_rate);
         const auto id=device_id(device);
         event=CreateEventA(nullptr,FALSE,FALSE,nullptr);
         if(!event) throw Error("cannot create audio completion event");
         const auto callback=reinterpret_cast<DWORD_PTR>(event);
         for(const auto candidate:rates) {
-            for(unsigned candidate_channels=recording?1:2;candidate_channels>0;--candidate_channels) {
+            for(const auto candidate_channels:recording&&!right_input?std::array{1u,2u}:std::array{2u,1u}) {
                 const auto f=format(candidate,candidate_channels);
                 // Keep rate conversion at our bounded PCM boundary. Otherwise ACM
                 // may accept an unsupported candidate by converting it silently.
@@ -2240,8 +2240,11 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
         return;
     }
 #endif
+    const bool right=options&&options->capture_channels==ChannelMode::right_mono;
     WaveSession session(true,rate,device,options?options->minimum_hardware_rate:0,
-        options?options->maximum_hardware_rate:0);
+        options?options->maximum_hardware_rate:0,right);
+    const unsigned input=session.channels>1&&right?1u:0u;
+    const auto frame_bytes=session.channels*sizeof(std::int16_t);
     const auto operating_rate=options && options->capture_rate_mode==CaptureRateMode::native?session.hardware_rate:rate;
     CaptureSink sink(operating_rate,session.hardware_rate,on_chunk,stop,
         options?options->resampling_band:ResamplingBand::standard);
@@ -2250,10 +2253,10 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
     std::vector<float> converted(chunk_samples);
     report_format(operating_rate,session.hardware_rate,sink.passband_hz(),
         sink.workspace_bytes()+sizeof(session)+converted.capacity()*sizeof(float),on_format,
-        false,0,TimingQuality::unavailable,sink.capture_transport(),session.channels,0u);
+        false,0,TimingQuality::unavailable,sink.capture_transport(),session.channels,input);
     check_cancelled(stop);
     for(auto& header:session.headers) {
-        header.dwBufferLength=static_cast<DWORD>(chunk_samples*sizeof(std::int16_t));
+        header.dwBufferLength=static_cast<DWORD>(chunk_samples*frame_bytes);
         mm_check(waveInAddBuffer(session.input,&header,sizeof(WAVEHDR)),"waveIn queue failed");
     }
     mm_check(waveInStart(session.input),"waveIn start failed");
@@ -2262,11 +2265,11 @@ static void capture_device(std::uint32_t rate,const std::string& device,const Ca
         check_cancelled(stop);
         auto& header=session.headers[slot];
         session.wait(header,stop);
-        if(header.dwBytesRecorded>header.dwBufferLength || header.dwBytesRecorded%sizeof(std::int16_t)!=0)
+        if(header.dwBytesRecorded>header.dwBufferLength || header.dwBytesRecorded%frame_bytes!=0)
             throw Error("waveIn returned invalid audio size");
-        const auto count=static_cast<std::size_t>(header.dwBytesRecorded/sizeof(std::int16_t));
+        const auto count=static_cast<std::size_t>(header.dwBytesRecorded/frame_bytes);
         if(!count) throw Error("waveIn capture stalled");
-        for(std::size_t i=0;i<count;++i) converted[i]=session.pcm[slot][i]/32768.0f;
+        for(std::size_t i=0;i<count;++i) converted[i]=session.pcm[slot][i*session.channels+input]/32768.0f;
         if(session.headers[1-slot].dwFlags&WHDR_DONE) throw Error("audio capture overrun");
         mm_check(waveInAddBuffer(session.input,&header,sizeof(WAVEHDR)),"waveIn requeue failed");
         check_cancelled(stop);

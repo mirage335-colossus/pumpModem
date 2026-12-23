@@ -15,6 +15,7 @@ namespace datapump::legacy {
 namespace {
 audio::Options options_for(const Settings& s) {
     audio::Options options;options.transmit_gain=s.transmit_gain;options.exclusive=s.exclusive;
+    options.capture_channels=s.channel_mode;
     options.minimum_hardware_rate=s.minimum_hardware_rate;
     return options;
 }

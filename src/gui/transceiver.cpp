@@ -1,0 +1,247 @@
+#include "transceiver.hpp"
+#include "fast/controller.hpp"
+#include "legacy/controller.hpp"
+#include "matrix/controller.hpp"
+#include "launch_command.hpp"
+#include "satellite_scale.hpp"
+#include "fhss_profile.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <stdexcept>
+
+namespace datapump::gui {
+namespace {
+std::optional<std::string> plain_hz(const std::string& value) {
+    try {
+        const auto number=launch_command::parse_matrix_rf_shift(value);
+        char text[64];
+        const auto result=std::to_chars(text,text+sizeof(text),number,std::chars_format::fixed);
+        if(result.ec==std::errc{})return std::string(text,result.ptr);
+    } catch(const std::invalid_argument&) {
+        // A partial editor value must not continue to authorize the old VFO.
+    }
+    return {};
+}
+}
+Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_ui::Controller& m,bool simulation_only)
+    :fast(f),legacy(l),matrix(m),lab(simulation_only) {}
+bool Transceiver::legacy_satellite() const {
+    return force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite);
+}
+bool Transceiver::observing_tx() const {return observing()&&matrix.station_armed();}
+bool Transceiver::locked() const {
+    return matrix.station_armed()||legacy.transmitting()||legacy.scanning()||fast.transmitting();
+}
+bool Transceiver::direct() const {
+    if(matrix_satellite())return matrix.field(F::satellite_rig).selected=="auto";
+    if(legacy_satellite())return legacy.satellite_tracking();
+    return legacy.scanning()||legacy.field(F::legacy_rig).selected=="usb";
+}
+void Transceiver::view(const std::string& selected,P visible,bool live) {
+    modem=selected;page=visible;running=live;
+    if(modem=="matrix"&&page==P::matrix_satellite)force="matrix";
+    else if(modem!="legacy"&&force=="matrix")force="auto";
+    reconcile();
+}
+void Transceiver::reconcile() {
+    const bool external=running&&!lab&&modem!="legacy"&&!matrix_satellite();
+    // Relinquish the previous owner before asking the next owner to tune.
+    // Idempotent selected/page calls are essential to preserve the armed pass.
+    if(!matrix_satellite())matrix.satellite_page(false);
+    if(modem!="matrix"&&!observing())matrix.selected(false);
+    legacy.station_role(observing(),external&&!legacy_satellite()&&direct(),external&&legacy_satellite());
+    if(modem=="legacy") {
+        legacy.selected(true);
+        legacy.satellite_page(page==P::legacy_satellite||legacy_satellite());
+    }
+    route_audio();
+    if(running&&(modem=="matrix"||observing())) {
+        matrix.selected(true);
+        matrix.satellite_page(matrix_satellite());
+    }
+}
+std::optional<std::string> Transceiver::radio_audio() const {
+    if(matrix_satellite())return matrix.radio_audio();
+    return legacy.radio_audio();
+}
+void Transceiver::route_audio() {
+    std::optional<std::string> paired;
+    if(running&&!lab&&!matrix_satellite()&&modem!="legacy"&&direct()) {
+        paired=legacy.radio_audio().value_or("");
+        if(!legacy_satellite()&&!paired->empty()) {
+            const auto dial=plain_hz(modem=="fast"?fast.field(F::fast_sim_shift_hz).text:
+                                                  matrix.field(F::matrix_link_rf_shift).text);
+            if(!dial||*dial!=legacy.field(F::legacy_dial).text)paired->clear();
+        }
+    }
+    const bool playback=!paired||legacy.operator_audio_tx();
+    fast.set_radio_audio(modem=="fast"?paired:std::nullopt,modem!="fast"||playback);
+    matrix.set_radio_audio(modem=="matrix"?paired:std::nullopt,modem=="matrix"&&legacy_satellite(),
+                           modem!="matrix"||playback);
+}
+const ui::FieldState& Transceiver::field(F id) const {
+    auto& state=states[static_cast<unsigned>(id)-first];
+    state={};
+    const bool editable=!locked();
+    const bool automatic=satellite()||legacy.scanning();
+    const bool in_fast=modem=="fast";
+    const bool in_legacy=modem=="legacy"&&!observing();
+    const auto paired=radio_audio();
+    switch(id) {
+    case F::transceiver_tuning:
+        state.options={{"auto","Auto"},{"matrix","FORCE: Matrix Modem",modem!="fast"&&(modem!="matrix"||page==P::matrix_satellite)},
+                       {"legacy","FORCE: Legacy Modem",!lab}};
+        state.selected=force;
+        state.enabled=editable&&!(modem=="matrix"&&page==P::matrix_satellite);
+        break;
+    case F::transceiver_radio:
+        state.options={{"manual","Manual"},{"usb","IC-7100 USB",!lab||matrix_satellite()}};
+        state.selected=direct()?"usb":"manual";
+        state.enabled=editable&&!observing()&&(!lab||matrix_satellite());
+        break;
+    case F::transceiver_mode:
+        state=legacy.field(F::legacy_sideband);
+        if(automatic) {
+            auto mode=matrix_satellite()?matrix.radio_mode():legacy.radio_mode();
+            if(mode=="usb")mode="USB";
+            if(mode=="usb-d")mode="USB-D";
+            if(mode.empty())mode="Auto";
+            state.options={{mode,mode}};state.selected=mode;
+        }
+        state.enabled=editable&&!automatic;
+        break;
+    case F::transceiver_device:
+        if(paired) {
+            state.selected=*paired;
+            state.options={{*paired,paired->empty()?"Waiting for USB":*paired}};
+            state.enabled=false;
+        } else {
+            state=in_fast?fast.field(F::fast_device):legacy.field(F::legacy_device);
+            state.enabled=editable&&!observing()&&state.enabled;
+            if(state.selected=="default")state.display_text="Default";
+        }
+        break;
+    case F::transceiver_channels:
+        state.options={{"left","Left"},{"right","Right"},{"stereo","Stereo"}};
+        state.selected=paired?"stereo":in_fast?fast.field(F::fast_mono).selected:legacy.field(F::legacy_mono).selected;
+        if(paired)state.options={{"stereo","L / ST"}};
+        state.enabled=editable&&!paired&&!observing()&&(in_fast?fast.field(F::fast_mono):legacy.field(F::legacy_mono)).enabled;
+        break;
+    case F::transceiver_rf_shift:
+        state=in_fast?fast.field(F::fast_sim_shift_hz):in_legacy?legacy.field(F::legacy_dial):matrix.field(F::matrix_link_rf_shift);
+        if(in_legacy) {
+            state.options=legacy.field(F::legacy_shift_oscillator).options;
+            std::erase_if(state.options,[](const auto& option){return option.id=="custom";});
+        }
+        if(automatic) {
+            auto dial=matrix_satellite()?matrix.radio_dial():legacy.radio_dial();
+            state.text=dial.empty()?"—":dial;
+            state.disabled_text=state.transient_text={};
+            state.options.clear();
+        }
+        state.enabled=editable&&!automatic&&state.enabled;
+        break;
+    case F::transceiver_baseband:
+    case F::transceiver_shift: {
+        const bool base=id==F::transceiver_baseband;
+        state=in_fast?fast.field(base?F::fast_sim_baseband_oscillator:F::fast_sim_shift_oscillator):
+            matrix.field(base?F::matrix_link_baseband:F::matrix_link_shift_oscillator);
+        if(state.selected=="crystal")state.display_text="Free-run";
+        else if(state.selected=="ic-7100")state.display_text="IC-7100";
+        else if(state.selected=="off")state.display_text="Off";
+        state.enabled=editable&&state.enabled&&!legacy.scanning()&&
+            (!matrix_satellite()||!matrix.satellite_owns(base?F::matrix_link_baseband:F::matrix_link_shift_oscillator));
+        break;
+    }
+    case F::transceiver_fhss_lower:case F::transceiver_fhss_upper:
+        state=matrix.field(id);
+        if(id==F::transceiver_fhss_upper)state.options={{"Auto","Auto"},{"0","0"}};
+        else state.options={{"0","0"}};
+        state.enabled=state.enabled&&editable&&(!satellite()||fhss::satellite_available());
+        break;
+    default:break;
+    }
+    state.visible=!satellite()||(id!=F::transceiver_fhss_lower&&id!=F::transceiver_fhss_upper);
+    return state;
+}
+void Transceiver::set_dial(const std::string& value) {
+    // Fast accepts plain Hz. The VFO needs a whole dial, whereas a Matrix
+    // simulation may include negative or fractional frequency translation.
+    const auto hz=plain_hz(value).value_or(value);
+    const auto dial=hz.size()<=20?hz:std::string{};
+    if(legacy.field(F::legacy_dial).text!=dial)legacy.edit(F::legacy_dial,dial);
+    fast.set_station_field(F::fast_sim_shift_hz,hz);
+    if(matrix.field(F::matrix_link_rf_shift).text!=value)matrix.edit(F::matrix_link_rf_shift,value);
+    route_audio();
+}
+void Transceiver::legacy_preset() {
+    if(modem=="legacy"&&!satellite()&&!locked())set_dial(legacy.field(F::legacy_dial).text);
+}
+void Transceiver::matrix_preset() {
+    if(matrix_satellite()||locked())return;
+    set_dial(matrix.field(F::matrix_link_rf_shift).text);
+    fast.set_station_field(F::fast_sim_baseband_oscillator,matrix.field(F::matrix_link_baseband).selected);
+    fast.set_station_field(F::fast_sim_shift_oscillator,matrix.field(F::matrix_link_shift_oscillator).selected);
+}
+void Transceiver::edit(F id,const std::string& value) {
+    if(value.size()>32||!field(id).enabled)return;
+    if(id==F::transceiver_rf_shift)set_dial(value);
+    else if(id==F::transceiver_fhss_lower||id==F::transceiver_fhss_upper)matrix.edit(id,value);
+}
+void Transceiver::select(F id,const std::string& value) {
+    const auto& current=field(id);
+    if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
+    switch(id) {
+    case F::transceiver_tuning:force=value;reconcile();break;
+    case F::transceiver_radio:
+        // Selecting the USB radio is an explicit station preset. Apply its
+        // clock assumptions once, so later manual refinements survive polls,
+        // reconnects and modem changes. Matrix plans supply their own models.
+        if(value=="usb"&&!direct()&&!matrix_satellite()) {
+            fast.set_station_field(F::fast_sim_baseband_oscillator,"crystal");
+            fast.set_station_field(F::fast_sim_shift_oscillator,"ic-7100");
+            matrix.select(F::matrix_link_baseband,"crystal");
+            matrix.select(F::matrix_link_shift_oscillator,"ic-7100");
+        }
+        if(matrix_satellite())matrix.select(F::satellite_rig,value=="usb"?"auto":"manual");
+        else if(legacy_satellite())legacy.set_satellite_tracking(value=="usb");
+        else {
+            if(value=="usb")set_dial(field(F::transceiver_rf_shift).text);
+            legacy.select(F::legacy_rig,value);
+        }
+        reconcile();break;
+    case F::transceiver_mode:legacy.select(F::legacy_sideband,value);break;
+    case F::transceiver_device:
+        fast.set_station_field(F::fast_device,value);
+        if(value!="default-shared-tx") {
+            legacy.edit(F::legacy_device,value);
+            matrix.select(F::matrix_device,value=="default"?"":value);
+        }
+        break;
+    case F::transceiver_channels:
+        fast.set_station_field(F::fast_mono,value);
+        matrix.set_station_channels(value);legacy.select(F::legacy_mono,value);break;
+    case F::transceiver_baseband:case F::transceiver_shift: {
+        const bool base=id==F::transceiver_baseband;
+        fast.set_station_field(base?F::fast_sim_baseband_oscillator:F::fast_sim_shift_oscillator,value);
+        matrix.select(base?F::matrix_link_baseband:F::matrix_link_shift_oscillator,value);break;
+    }
+    default:break;
+    }
+    route_audio();
+}
+std::optional<std::size_t> Transceiver::scale_index() const {
+    if(matrix_satellite())return matrix.scale_index();
+    if(legacy_satellite())return legacy.scale_index();
+    return {};
+}
+double Transceiver::scale_hz() const {return matrix_satellite()?matrix.scale_hz():legacy.scale_hz();}
+bool Transceiver::tune(const ScalePoint& point) {
+    if(locked()||!satellite())return false;
+    if(matrix_satellite())return matrix.tune_scale(point);
+    if(!legacy.tune_scale(point))return false;
+    route_audio();
+    return true;
+}
+}

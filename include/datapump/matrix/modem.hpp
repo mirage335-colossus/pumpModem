@@ -216,10 +216,21 @@ enum class FhssMode : std::uint8_t { off, fcc, eu, list };
 inline constexpr std::size_t max_fhss_list_size = 512;
 inline constexpr std::array fhss_dwells_ms{400u, 1000u, 2000u, 4000u, 10000u, 20000u, 40000u};
 inline constexpr double fhss_boundary_hz = 800e6;
+// Offsets from the nominal RF shift, before any tuning correction. The
+// default retains the original named placement or absolute dial list.
+struct FhssRange {
+    double lower_hz = 0.;
+    std::optional<double> upper_hz{}; // Auto preserves the generated or supplied span.
+    // An explicit 0/Auto requests placement from RF Shift too. Omitting
+    // both controls preserves existing absolute lists and peer schedules.
+    bool relative = false;
+    bool operator==(const FhssRange&) const = default;
+};
 struct Fhss {
     FhssMode mode = FhssMode::off;
     unsigned dwell_ms = 0; // Zero requests Auto in LinkInputs. Profiles carry resolved values.
     std::vector<double> shifts_hz{}; // Ordered RF dial frequencies, excluding the fixed audio IF.
+    FhssRange range{};
     constexpr bool enabled() const { return mode != FhssMode::off; }
     bool operator==(const Fhss&) const = default;
 };

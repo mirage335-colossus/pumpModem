@@ -1,0 +1,341 @@
+#include "application.hpp"
+#include "matrix/ic7100_hardware.hpp"
+#include "satellite_scale.hpp"
+#include "fixture_satellite_radio.hpp"
+#include "datapump/audio.hpp"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+std::atomic<unsigned> captures{},playbacks{};
+}
+// Even an erroneous ownership change cannot open the host sound card.
+namespace datapump::audio {
+std::vector<Device> devices() {return {{"fixture","Fixture audio"}};}
+void capture(std::uint32_t,const std::string&,const CaptureCallback&,std::stop_token,StreamFormatCallback,Options) {
+    ++captures;
+    throw std::runtime_error("Unexpected capture without a paired radio");
+}
+void capture(std::uint32_t rate,const std::string& id,const CaptureCallback& cb,std::stop_token stop,StreamFormatCallback format) {
+    capture(rate,id,cb,stop,std::move(format),{});
+}
+void playback(std::uint32_t,const std::string&,const PlaybackCallback&,std::stop_token,StreamFormatCallback,ChannelMode,Options) {
+    ++playbacks;
+    throw std::runtime_error("Unexpected playback from a simulated transmission");
+}
+void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,
+              StreamFormatCallback format,ChannelMode channels) {
+    playback(rate,id,cb,stop,std::move(format),channels,{});
+}
+void playback(std::uint32_t rate,const std::string& id,const PlaybackCallback& cb,std::stop_token stop,
+              StreamFormatCallback format,double,ChannelMode channels) {
+    playback(rate,id,cb,stop,std::move(format),channels,{});
+}
+}
+
+namespace {
+using namespace datapump;
+using namespace datapump::gui;
+using namespace std::chrono_literals;
+using F=ui::Field;
+using P=ui::Page;
+using C=ui::Command;
+void check(bool ok,const std::string& why) {if(!ok)throw std::runtime_error(why);}
+const ui::Control& declaration(auto predicate) {
+    const auto& screen=ui::console_screen();
+    const auto found=std::ranges::find_if(screen,predicate);
+    check(found!=screen.end(),"Missing transceiver control");
+    return *found;
+}
+const ui::Control& row(F field) {
+    return declaration([&](const auto& c){return c.field==field&&c.persistent;});
+}
+const ui::Control& scale() {
+    return declaration([](const auto& c){return c.bitmap==ui::Bitmap::satellite_tuning_bar;});
+}
+void check_header(const Application& app,bool satellite) {
+    const auto& bar=scale();
+    const auto& tuning=row(F::transceiver_tuning);
+    check(bar.persistent&&bar.scope==ui::ScreenScope::shared&&bar.slot!=ui::Slot::none&&
+          std::ranges::count(ui::console_screen(),ui::Bitmap::satellite_tuning_bar,&ui::Control::bitmap)==1,
+          "Both satellite modems must share a single header scale");
+    check(app.control(bar).visible==satellite&&app.control(tuning).visible,
+          "Scale visibility did not follow satellite tuning");
+    for(auto f:{F::transceiver_fhss_lower,F::transceiver_fhss_upper})
+        check(app.control(row(f)).visible==(!satellite&&app.field(F::developer_mode).checked),
+              "FHSS visibility disagrees with the tuning owner or Developer mode");
+    for(auto f:{F::transceiver_baseband,F::transceiver_shift})
+        check(app.control(row(f)).visible,"Station lost its oscillator controls");
+    if(!satellite)return;
+    const auto window=app.window_sizing();
+    const auto left=app.control_layout(tuning,window.min_width,window.min_height).frame;
+    const auto strip=app.control_layout(bar,window.min_width,window.min_height).frame;
+    check(strip.w>0&&strip.h>0&&strip.x>=0&&strip.x+strip.w<=window.min_width&&
+          left.w>=140&&left.h>0&&left.y+left.h<=strip.y,
+          "Satellite Tuning should be on the selector row above the scale");
+}
+void poll_until(Application& app,auto done,const char* message) {
+    const auto deadline=std::chrono::steady_clock::now()+5s;
+    do {
+        app.tick();
+        if(done())return;
+        std::this_thread::sleep_for(5ms);
+    } while(std::chrono::steady_clock::now()<deadline);
+    throw std::runtime_error(std::string(message)+" · "+app.field(F::matrix_status).text+
+        " / "+app.field(F::legacy_status).text);
+}
+void preset(const matrix_ui::SatelliteHardware& hardware) {
+    // Use an independent Console so the preset's link assumptions cannot
+    // influence the fixed pass geometry checks below.
+    Application app({.simulation=true},hardware);
+    app.start();
+    app.select(row(F::transceiver_baseband),"off");
+    app.select(row(F::transceiver_shift),"off");
+    app.select(row(F::matrix_link_preset),"vhf");
+    check(launch_command::parse_matrix_rf_shift(app.field(F::transceiver_rf_shift).text)==144000000.&&
+          app.field(F::legacy_dial).text=="144000000"&&app.field(F::fast_sim_shift_hz).text=="144000000"&&
+          app.field(F::transceiver_baseband).selected=="crystal"&&app.field(F::transceiver_shift).selected=="ic-7100"&&
+          app.field(F::fast_sim_baseband_oscillator).selected=="crystal"&&
+          app.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
+          "VHF preset did not immediately synchronize the dial and oscillator declarations");
+    app.close();
+    poll_until(app,[&]{return app.finished();},"Preset application did not close");
+}
+void settings(Application& app) {
+    check_header(app,false);
+    check(!app.control(row(F::transceiver_channels)).visible,"Channels exposed outside Developer mode");
+    app.toggle(F::developer_mode,true);
+    for(auto f:{F::transceiver_radio,F::transceiver_mode,F::transceiver_device,F::transceiver_channels,
+            F::transceiver_rf_shift,F::transceiver_baseband,F::transceiver_shift,F::transceiver_tuning,
+            F::transceiver_fhss_lower,F::transceiver_fhss_upper})
+        check(app.control(row(f)).visible,"A shared field was hidden on the Console");
+    check(app.field(F::transceiver_tuning).selected=="auto"&&app.field(F::transceiver_fhss_lower).text=="0"&&
+          app.field(F::transceiver_fhss_upper).text=="Auto","Wrong transceiver defaults");
+    poll_until(app,[&] {
+        const auto& options=app.field(F::transceiver_device).options;
+        return std::ranges::find(options,"fixture",&ui::Option::id)!=options.end();
+    },"Shared row did not enumerate the fixture audio device");
+    app.select(row(F::transceiver_device),"fixture");
+    app.select(row(F::transceiver_channels),"right");
+    app.toggle(F::developer_mode,false);
+    check(!app.control(row(F::transceiver_channels)).visible&&app.field(F::transceiver_channels).selected=="right",
+          "Hiding Channels changed the selected channel");
+    app.select(row(F::transceiver_mode),"LSB");
+    app.select(row(F::transceiver_baseband),"off");
+    app.select(row(F::transceiver_shift),"off");
+    app.edit(row(F::transceiver_rf_shift),"14.074M");
+    for(auto f:{F::fast_device,F::legacy_device,F::matrix_device})
+        check(app.field(f).selected=="fixture","Device choice did not reach every modem");
+    check(app.field(F::legacy_mono).selected=="right"&&app.field(F::fast_mono).selected=="right"&&
+          app.field(F::legacy_sideband).selected=="LSB","Shared channel or sideband not applied");
+    check(app.field(F::legacy_dial).text=="14074000"&&
+          launch_command::parse_matrix_rf_shift(app.field(F::matrix_link_rf_shift).text)==14074000.&&
+          launch_command::parse_matrix_rf_shift(app.field(F::fast_sim_shift_hz).text)==14074000.,
+          "RF shift units differed across modems");
+    for(auto f:{F::matrix_link_baseband,F::matrix_link_shift_oscillator,
+            F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator})
+        check(app.field(f).selected=="off","Shared oscillator choice was not applied");
+    app.toggle(F::developer_mode,true);
+    const auto& lower=row(F::transceiver_fhss_lower);
+    const auto& upper=row(F::transceiver_fhss_upper);
+    check(lower.kind==ui::Kind::text&&upper.kind==ui::Kind::text&&
+          app.field(lower.field).options.size()==1&&app.field(lower.field).options.front().id=="0"&&
+          app.field(upper.field).options.size()==2&&app.field(upper.field).options.front().id=="Auto"&&
+          app.field(upper.field).options.back().id=="0","Wrong editable FHSS preset choices");
+    app.edit(lower,"-100");app.preset(upper,"0");
+    check(app.field(upper.field).text=="0"&&app.field(lower.field).text=="-100",
+          "Could not end the hop range at RF shift");
+    app.preset(upper,"Auto");app.preset(lower,"0");
+    check(app.field(upper.field).text=="Auto"&&app.field(lower.field).text=="0",
+          "Dropdown presets did not restore default FHSS offsets");
+    app.edit(lower,"100");
+    app.edit(upper,"20100");
+    app.toggle(F::developer_mode,false);
+    app.select(F::fast_mode,"fast");
+    check_header(app,false);
+    check(app.field(F::transceiver_device).selected=="fixture"&&app.field(F::transceiver_channels).selected=="right",
+          "Modem switch lost the station settings");
+    app.select(row(F::transceiver_tuning),"matrix");
+    check(app.field(F::transceiver_tuning).selected=="auto","Fast accepted Matrix satellite scheduling");
+    app.select(row(F::transceiver_tuning),"legacy");
+    check_header(app,true);
+    check(app.field(F::transceiver_tuning).selected=="legacy"&&!app.control(row(F::transceiver_fhss_upper)).enabled,
+          "Fast could not borrow Legacy tuning or allowed hopping during tracking");
+    app.select(F::fast_mode,"matrix");
+    check_header(app,true);
+    check(app.field(F::transceiver_tuning).selected=="legacy"&&!app.control(row(F::transceiver_fhss_lower)).enabled,
+          "Matrix Console discarded explicit Legacy tuning");
+    app.select(F::matrix_fhss,"fake-fcc");
+    check(app.field(F::matrix_fhss).selected=="off","Forced satellite tuning allowed frequency hopping");
+    app.select(row(F::transceiver_tuning),"auto");
+    check_header(app,false);
+    app.select(row(F::transceiver_tuning),"matrix");
+    check(app.field(F::transceiver_tuning).selected=="auto","Console accepted its own satellite scheduler");
+    check(app.field(F::transceiver_fhss_lower).text=="100"&&app.field(F::transceiver_fhss_upper).text=="20100",
+          "Returning to terrestrial operation lost custom FHSS bounds");
+}
+constexpr unsigned width=842,height=40;
+unsigned marker(ScaleMark kind) {
+    const auto& rs=satellite::catalog().front();
+    check(rs.norad==44909,"RS-44 target changed");
+    for(unsigned x=0;x<width;++x)
+        if(const auto pick=satellite_scale_pick(rs,x,width);pick&&pick->mark==kind)return x;
+    throw std::runtime_error("RS-44 tuning marker absent");
+}
+void sweep(Application& app) {
+    app.select(F::fast_mode,"satellite");
+    check_header(app,true);
+    check(app.page()==P::matrix_satellite&&app.field(F::transceiver_tuning).selected=="matrix",
+          "Satellite shortcut did not assign the scheduler");
+    app.select(row(F::transceiver_tuning),"legacy");
+    check(app.field(F::transceiver_tuning).selected=="matrix"&&!app.control(row(F::transceiver_fhss_lower)).enabled,
+          "Satellite page permitted a second radio owner or FHSS");
+    app.select(F::satellite_target,"mode-0");
+    const auto& bar=scale();
+    check(bar.pointer_coordinates&&bar.bitmap_wheel&&app.control(bar).visible,"Missing Matrix tuning gestures");
+    const auto view=[&]{return app.bitmap(bar,width,height);};
+    const auto point=[&](ScaleMark mark,bool click) {
+        app.bitmap_pointer(bar,marker(mark),10,width,height,click,view().revision);
+    };
+    point(ScaleMark::ft,false);
+    const auto hint=view().caption;
+    check(hint.find("435.")!=hint.npos&&hint.find("145.")!=hint.npos&&hint.find("FT4")!=hint.npos,
+          "FT hover omitted the uplink, downlink or mode · "+hint);
+    point(ScaleMark::beacon,true);
+    check(app.field(F::satellite_operation).selected=="beacon","Beacon click did not retune RX");
+    point(ScaleMark::matrix,true);
+    check(app.field(F::satellite_operation).selected=="track"&&app.field(F::satellite_offset).text=="Auto",
+          "Matrix marker did not restore the paired preset");
+    app.bitmap_wheel(bar,1,view().revision);
+    check(app.field(F::satellite_offset).text!="Auto","Wheel did not adjust the paired tuning");
+    const auto stale=view().revision;
+    app.select(F::satellite_target,"mode-1");
+    app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,stale);
+    check(app.field(F::satellite_operation).selected=="track","Old relay click retuned a newly selected relay");
+    app.select(F::satellite_target,"mode-0");
+    point(ScaleMark::matrix,true);
+}
+void reservation(Application& app) {
+    const auto& cancel=declaration([](const auto& c){return c.command==C::matrix_cancel&&c.persistent;});
+    app.select(F::satellite_place,"Cedar Park TX");
+    app.select(F::satellite_gain,"0");
+    app.select(F::satellite_margin,"13");
+    app.select(F::satellite_speed,"1");
+    app.select(F::satellite_operation,"listen");
+    app.edit(F::matrix_message_text,"Hi");
+    app.dispatch(C::matrix_run_operation);
+    const auto plan=app.field(F::satellite_tx_plan).text;
+    check(plan.starts_with("Sim TX scheduled")&&app.enabled(C::matrix_cancel)&&!app.control(cancel).visible,
+          "Did not arm a simulation at the fixture epoch · "+plan+" / "+app.field(F::matrix_status).text);
+    const auto observe=[&] {
+        app.select(F::fast_mode,"legacy");
+        check_header(app,true);
+        const auto before=app.poll_count();
+        poll_until(app,[&]{return app.poll_count()>=before+3;},"Legacy observation timed out");
+        check(app.field(F::transceiver_tuning).selected=="matrix"&&app.control(cancel).visible&&app.control(cancel).enabled&&
+              app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled")&&!app.enabled(C::legacy_transmit),
+              "Legacy dropped the scheduled pass, hid Cancel or permitted another sender");
+        app.navigate(P::legacy_satellite);
+        check_header(app,true);
+        check(!app.field(F::legacy_sat_target).enabled&&!app.field(F::legacy_sat_operation).enabled&&
+              !app.enabled(C::legacy_sat_listen),"Legacy activated a second satellite tuner during observation");
+        const auto& bar=scale();
+        const auto image=app.bitmap(bar,width,height);
+        app.bitmap_wheel(bar,1,image.revision);
+        app.bitmap_pointer(bar,marker(ScaleMark::beacon),10,width,height,true,image.revision);
+        check(app.field(F::satellite_operation).selected=="track"&&app.control(cancel).enabled,
+              "Legacy gestures displaced the reserved Matrix pass");
+    };
+    observe();
+    app.select(F::fast_mode,"satellite");
+    check(app.page()==P::matrix_satellite&&app.enabled(C::matrix_cancel)&&!app.control(cancel).visible&&
+          app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled"),
+          "Returning to Matrix Satellite via the shortcut cancelled the pending message");
+    observe();
+    app.activate(cancel);
+    check(!app.control(cancel).visible&&app.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
+          "Observer's header action failed to cancel the Matrix message");
+    app.select(row(F::transceiver_tuning),"auto");
+    check_header(app,true);
+    app.select(F::legacy_sat_target,"0");
+    const auto before=app.poll_count();
+    poll_until(app,[&]{return app.poll_count()>before;},"Legacy did not resume its satellite view");
+    const auto& bar=scale();
+    const auto image=app.bitmap(bar,width,height);
+    app.bitmap_pointer(bar,marker(ScaleMark::ft),10,width,height,true,image.revision);
+    check(app.field(F::legacy_sat_operation).selected.starts_with("ft"),
+          "Legacy tuning was not restored after ending Matrix observation");
+    app.select(F::fast_mode,"satellite");
+    app.navigate(P::console);
+    check_header(app,false);
+    check(app.field(F::transceiver_tuning).selected=="auto","Matrix Console retained Matrix satellite ownership");
+}
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+void live_reservation(Application& app,double& wall) {
+    // Exercise the distinct live scheduler with an unpaired, entirely
+    // in-memory station. Its short discovery deadline is a convenient
+    // witness that the scheduler is still progressing behind Legacy.
+    app.navigate(P::matrix_satellite);
+    app.select(F::matrix_source,"live");
+    app.select(row(F::transceiver_radio),"usb");
+    app.select(F::satellite_target,"mode-0");
+    app.select(F::satellite_margin,"8");
+    app.edit(F::matrix_message_text,"Hi");
+    app.dispatch(C::matrix_run_operation);
+    const auto& cancel=declaration([](const auto& c){return c.command==C::matrix_cancel&&c.persistent;});
+    const auto& plan=app.field(F::satellite_tx_plan).text;
+    check(plan.starts_with("Live TX scheduled"),"Failed to reserve a future pass · "+plan+
+          " / "+app.field(F::matrix_status).text+" / "+app.field(F::satellite_status).text);
+    app.select(F::fast_mode,"legacy");
+    wall+=2;
+    const auto before=app.poll_count();
+    poll_until(app,[&]{return app.poll_count()>before;},"Live scheduler did not poll");
+    // With this geometry the opening has arrived by the second tick. The
+    // reservation stays armed, but without USB the modem cannot start TX.
+    check(app.control(cancel).visible&&app.control(cancel).enabled&&plan.starts_with("Live TX plan")&&
+          !app.control(row(F::transceiver_device)).enabled&&!app.control(row(F::transceiver_tuning)).enabled,
+          "Legacy observation lost the live reservation or allowed changing its endpoint · "+plan+
+          " · "+app.field(F::matrix_status).text+" · "+app.field(F::satellite_status).text+
+          " · cancel "+std::to_string(app.control(cancel).visible)+"/"+std::to_string(app.control(cancel).enabled)+
+          " · device "+std::to_string(app.control(row(F::transceiver_device)).enabled)+
+          " · tuning "+std::to_string(app.control(row(F::transceiver_tuning)).enabled));
+    wall+=10;
+    poll_until(app,[&]{return !app.control(cancel).visible&&plan.starts_with("No TX scheduled");},
+               "USB pairing timeout did not disarm a live reservation while observing");
+}
+#endif
+}
+int main() {
+    try {
+        const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+        matrix_ui::SatelliteHardware hardware;
+        hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+            return std::make_unique<satellite::fixture::LocalRadio>(radio);
+        });
+        hardware.discover=[](auto,auto) {return matrix_ui::Ic7100Usb{.error="Fixture radio disconnected"};};
+        hardware.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture",false};};
+        double wall=1797778800.;
+        hardware.satellite_clock=[&] {return wall;};
+        preset(hardware);
+        Application app({.simulation=true},std::move(hardware));
+        app.start();
+        settings(app);
+        sweep(app);
+        reservation(app);
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        live_reservation(app,wall);
+#endif
+        app.close();
+        poll_until(app,[&]{return app.finished();},"Transceiver did not close");
+        check(!captures&&!playbacks&&!radio->key_entered,
+            "Unpaired tracking or simulation opened audio or keyed the radio");
+        return 0;
+    } catch(const std::exception& error) {
+        std::cerr<<error.what()<<'\n';
+        return 1;
+    }
+}

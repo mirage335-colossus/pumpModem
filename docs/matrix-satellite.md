@@ -15,6 +15,17 @@ use the station is **Cedar Park TX** unless the latest valid local prediction
 snapshot already names a station. Confirm your own location before using
 the dials. Save predictions to remember a different station.
 
+The top row shows **Satellite Tuning → FORCE: Matrix Modem**. The
+[shared transceiver row](gui-contract.md#shared-transceiver-controls)
+below it shows the radio settings and the tuning bar.
+**Radio control** selects **IC-7100 USB** or **Manual**. The first
+tracks the radio and uses its own USB sound card during live operation.
+The second leaves the dials, audio route, power and keying with you.
+**PTT → Manual** is a separate choice that keeps direct tuning but puts
+keying in your hands. Simulation uses the selected model without
+controlling a radio. Satellite tuning disables Matrix FHSS, including
+when a Console borrows the Legacy tracker.
+
 The lower right corner opens on **Pass and radio**. Under the pass details
 you can set **Shared C/N₀** and **Peer indoor loss** for LEO or the reference
 and station gains for QO-100. Choose **Gpredict** in the same row to manage
@@ -49,7 +60,7 @@ text draft. Use a nonradiating setup to check levels and routing. Tracking,
 searching, and opening either subtab never start this action.
 
 **Listen only** starts automatically when you enter Satellite. If Console is
-transmitting, listening waits until it finishes. Leaving the page or selecting
+transmitting, listening waits until it finishes. Releasing Matrix tuning or selecting
 **Map only** cancels the deferred start. Choose a station
 and leave **Auto** selected, or pin one target. **Stop listening** returns to
 **Map only** and stays off until you select another operation or re-enter the
@@ -74,11 +85,20 @@ keep the original reception time. An additional decode can confirm a
 signal but cannot by itself prove which relay carried it. See the
 [recorded and synthetic checks](../_ref/satellite/Astra-6.3/intensive-ft-search.md).
 
-Leaving Satellite cancels any scheduled message, releases the satellite
-receiver and restores the preceding Matrix link controls. During controlled
-IC-7100 transmission it stops playback and requests RX. With **Manual dials**,
-leaving stops scheduled playback. An immediate manual transmission retains
-its configuration until it ends.
+**Switching to Legacy keeps a scheduled Matrix transmission armed.**
+Legacy observes the Matrix capture and cannot start a competing send.
+Use **Cancel Matrix TX** in the header to disarm it, or return using
+**Satellite Modem** to see the full plan without interrupting tracking.
+Keep supervising the station even while a different waterfall is visible.
+If you need the Legacy tracker itself, cancel first, then choose **Auto**
+on Legacy Satellite or **FORCE: Legacy Modem**.
+
+Opening a Matrix page that uses the Console settings or selecting Fast
+releases Matrix tracking, cancels a scheduled message and restores the
+preceding Matrix link controls. During controlled IC-7100 transmission
+this stops playback and requests RX. With manual radio control, releasing
+tracking stops scheduled playback. An immediate manual transmission
+retains its configuration until it ends.
 The radio handoff is best effort. Check the actual radio dials and split.
 
 ## Choose an orbit
@@ -111,7 +131,7 @@ in Matrix Console, Fast or Legacy.
 |---|---|
 | **Amateur HF/VHF/UHF** | Uses the standard US amateur transceiver bands. This covers the built-in VHF/UHF and 10 m linear modes. |
 | **HF/VHF/UHF** | Includes general coverage below 1 GHz, including gaps between published radio bands. |
-| **Incl. microwave** | Includes microwave RF pairs. For USB control, configure compatible converter frequencies. For a separately controlled station, use **Manual dials**. |
+| **Incl. microwave** | Includes microwave RF pairs. For USB control, configure compatible converter frequencies. For a separately controlled station, use **Radio control → Manual**. |
 
 **Outside range** keeps the satellite in the list without a coverage
 ring or send time. The filter uses the two catalog center frequencies.
@@ -121,7 +141,7 @@ keeps tracking and lets the radio confirm the requested dials. A failed
 command or unexpected readback stops automatic operation.
 
 **Needs converter** means a required dial cannot be encoded for USB
-control. Check the LO settings or use **Manual dials** with independent
+control. Check the LO settings or use **Radio control → Manual** with independent
 equipment. A displayed footprint or a successful dial readback cannot
 establish actual RF coverage, output power or permission to transmit.
 See [frequency and power assumptions](../_ref/satellite/Astra-6.3/qo100-matrix.md#station-frequency-ranges).
@@ -255,7 +275,7 @@ several decodes arrived in one screen refresh. A dot lasts 24 hours from
 each report. Repeats extend its visibility without erasing earlier
 appearances. A future preview can show still-recent reports but never
 invents a future decode.
-Leaving Satellite, moving the station, switching audio source or replacing
+Releasing Matrix tuning, moving the station, switching audio source or replacing
 predictions clears this history. The scrollbar does not replay audio.
 
 - **El** is the current local elevation. For GEO, **In view** means at
@@ -624,7 +644,7 @@ the complete draft. It tries enabled modes or just the pinned one. An
 excellent local pass is not required. One tested setup uses Cedar Park,
 **Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation, 0 dBi and 13 dB
 reserve. It runs without opening a serial port. The separate high-gain
-simulation uses **Manual dials**, **40 W**, **18 dB** gain and **8 dB**
+simulation uses **Radio control → Manual**, **40 W**, **18 dB** gain and **8 dB**
 reserve. Neither example prescribes an on-air power setting.
 
 The clock advances to the chosen UTC opening and through the whole train.
@@ -650,7 +670,7 @@ link settings. **Run simulation** never arms the live transmitter.
    at Cedar Park, a 250 m difference changed RX by up to 0.78 Hz and TX by
    2.33 Hz. The radius uses the center height throughout. Check local relief
    separately, especially in mountains.
-2. Choose **IC-7100 USB** for automatic control. Under Linux, leave the
+2. Set **Radio control → IC-7100 USB** in the shared row. Under Linux, leave the
    port blank for one connected radio or select its A interface explicitly,
    for example `/dev/ttyUSB0`. Live direct control pairs that radio with
    the input and output of the PCM2901 USB codec on the same internal hub.
@@ -666,7 +686,7 @@ link settings. **Run simulation** never arms the live transmitter.
    takeover. Shared key generation also uses the paired input when directly
    controlled. Console retains its own audio selection after handoff.
    On other native systems select the radio's audio device and CI-V port
-   explicitly. **Manual dials** leaves tuning and audio selection with you.
+   explicitly. **Radio control → Manual** leaves tuning and audio selection with you.
    Keep CI-V at address `88h`, 19,200 baud, 8N1, with firmware supporting
    commands 25/26 (for example 1.10). Disable RTS/DTR keying before connecting.
    Keep the radio in receive during setup and handoff. The tested repeater
@@ -740,7 +760,7 @@ For the RF path, select **Incl. microwave**. A working downconverter alone
 permits listening. USB-controlled Matrix tracking and coverage require
 encodable dials on both sides, including in Simulation. A direct
 10.4896 GHz downlink exceeds the ten digits in this CI-V command.
-**Manual dials** leaves tuning and power to an independently equipped station.
+**Radio control → Manual** leaves tuning and power to an independently equipped station.
 
 To try this without hardware, select **Simulation**, **GEO only**, **Incl. microwave**,
 **QO-100 NB** and **IC-7100 USB**. On the full map choose **London** for the station and
@@ -867,7 +887,8 @@ see [QO-100 narrowband](#qo-100-narrowband).
    another click.** Check the plan above **Transmit** and the latest
    finish in **Pass and radio**. **Cancel** disarms the request. If no pass
    fits, the message stays in the editor and nothing is armed.
-3. Stay on Satellite with the application running and the station supervised.
+3. Keep the application running and the station supervised. You can
+   [observe from Legacy](#work-on-the-satellite-tab) without disarming.
    Matrix keeps listening on the selected path and tracks the relay. It
    holds the planned radio power and continues updating Auto courtesy.
    With radio calibration enabled, check the PEP confirmation for that
@@ -875,7 +896,7 @@ see [QO-100 narrowband](#qo-100-narrowband).
    measured reference at the verified setting. Cancel first to edit it.
 4. At the opening, half-duplex operation releases capture for playback.
    With Manual PTT under direct control, press only at the radio prompt.
-   With **Manual dials**, the application only schedules playback on the
+   With **Radio control → Manual**, the application only schedules playback on the
    selected audio output. You supply tuning, split, power and keying.
    Check the playback result and return to RX. A completed playback cannot
    establish delivery.
@@ -892,9 +913,10 @@ you preview another time on the map. **No TX scheduled** means there is no
 message reservation.
 
 The queue holds **one message in memory**. It freezes the composed words,
-key, relay, waveform, repetitions and quiet interval. **Cancel**, leaving
-Satellite, changing modems, replacing the key or closing Data Pump disarms
-it. There is no background service, restart recovery or automatic retry.
+key, relay, waveform, repetitions and quiet interval. **Cancel**,
+**Cancel Matrix TX**, releasing Matrix tuning, replacing the key or
+closing Data Pump disarms it. There is no background service, restart
+recovery or automatic retry.
 After an interruption, check for possible partial transmission before
 scheduling again. If Data Pump selected tracking for you, the previous
 operation resumes after the attempt or cancellation. If you started in
@@ -938,7 +960,7 @@ manual PTT prompt in **Pass and radio**, press within 45 seconds, hold through
 playback and release promptly when asked. **CI-V** also permits automatic
 keying for noise. Leaving controlled tracking resets explicit **CI-V** to
 **Auto**. An explicit **Manual** choice persists across operation changes.
-**Manual dials** leaves PTT and the entire radio with the operator. Listening
+**Radio control → Manual** leaves PTT and the entire radio with the operator. Listening
 and simulation never key the radio.
 
 The playback worker opens the selected output first. Direct control checks
@@ -946,7 +968,7 @@ the radio in RX, verifies the split and power, and waits for TX readback
 before delivering audio. UTC waveform scheduling follows that check. A
 missed opening can delay or abort the transmission. The worker checks
 control on each audio block. Return to RX is requested on drain, cancellation,
-loss of control or a three-second playback stall. Leaving Satellite stops a
+loss of control or a three-second playback stall. Releasing Matrix tuning stops a
 directly controlled transmission. These are software safeguards. An in-flight
 serial transaction and cleanup can take additional time. A disconnected
 radio or a held physical PTT can prevent release. **Monitor the radio and
@@ -1073,12 +1095,12 @@ because the receiver was silent. The receiving station need not transmit.
 A readable remote FT report and the local RF meter cannot establish
 transponder output. See the [field evidence and preflight procedure](../_ref/satellite/Astra-6.3/one-way-link-margin.md).
 
-**Manual dials** uses the selected watts directly for planning. Set
+**Radio control → Manual** uses the selected watts directly for planning. Set
 and measure the radio output yourself. When switching from **Auto** to
-**Manual dials**, the last manual wattage returns (initially **40 W**).
+**Radio control → Manual**, the last manual wattage returns (initially **40 W**).
 Values through **4 W** carry over in either direction. A higher manual
 setting becomes **Auto** under USB control. Matrix Console keeps its
-own fixed power and unit when you leave Satellite.
+own fixed power and unit when you release Matrix tuning.
 
 **For power below the radio’s first step**, choose the output you expect
 from your station at **1% RF POWER**. For example, selecting **2 mW** on
@@ -1343,6 +1365,44 @@ rejected, check the warning and verify the radio before use. Direct IC-7100 cont
 and USB-D receive on inverting relays to preserve tone order. Noninverting
 plans use USB-D for both.
 
+### Satellite tuning bar
+
+Select a relay or wait for **Auto** to acquire one. The tuning strip
+lights up to the right of the oscillator selectors in the shared
+transceiver row above the tabs. Until a target is available this area
+stays blank. Both modems share one full-height strip. When Legacy observes
+Matrix, its own satellite tuner is inactive. The needle marks a nominal
+downlink channel. Hover to see the absolute downlink and, for a paired
+channel, its corresponding uplink. The readout covers the bottom edge
+only while hovering. On an inverting relay the uplink
+decreases as you move right. The displayed radio dials can differ from
+these signal centers because of the audio frequency, sideband, Doppler,
+local calibration and any converters. A needle alone does not confirm
+that a radio has tuned or that a relay is active.
+
+Click a preset or sweep by dragging along a passband. Wheel steps move
+by 100 Hz inside a continuous band. Separate beacon and FM positions
+represent individual frequencies. Gaps omit unavailable spectrum, so
+equal pixel distances across gaps need not correspond to equal RF steps.
+Choosing a position pins the displayed target. With an armed Matrix
+reservation, the bar still shows frequencies but cannot retune the send.
+Tuning alone never keys the radio.
+
+On Matrix, select **FT4** for an FT receive survey or a beacon for
+reference reception. FM positions are receive-only here. In **Listen
+only**, a passband click moves the receive survey. In **Track Matrix**,
+an interior passband click can also change the paired Matrix channel for
+that target. An edge position without room for the signal returns to
+listening. Click **Matrix** to restore the standard channel and **Track
+Matrix**. Coordinate a deliberate channel change with the other station.
+[Legacy has its own preset behavior](legacy-modem.md#live-satellite-operation).
+
+The LEO CW and SSB shading illustrates common usage. It cannot identify
+clear spectrum, guarantee activity, or grant permission to transmit.
+QO-100 has specific narrowband segments and separate beacon positions.
+Check the applicable operating plan and listen across the full intended
+width. A Matrix reference on FO-29 does not change its SSB/CW guidance.
+
 ### Choosing a Matrix frequency
 
 Select a **Target** to preview its nominal uplink (UL) and downlink (DL)
@@ -1378,7 +1438,7 @@ window displacement and the planned carrier search radius. On automatic
 USB control, Data Pump tracks the continuous predicted downlink against
 the radio's acknowledged dial at the time each audio block was captured.
 It removes the difference before the Matrix receiver scores tones.
-The **Manual dials** option lacks this independent radio history.
+The **Radio control → Manual** option lacks this independent radio history.
 
 The first word still has to tolerate both ground oscillators and unknown
 relay error. A quoted ±291 Hz on RS-44 describes the initial guarded

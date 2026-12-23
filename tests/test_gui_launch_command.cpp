@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "launch_command.hpp"
+#include "fhss_profile.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -145,9 +146,42 @@ void matrix_link_commands() {
                                          "--fhss-list '30.0015MHz,30.0075MHz' --fec-channel 2");
     check(hopping.fhss=="fake-list"&&hopping.fhss_dwell=="0.4"&&
           hopping.fhss_list=="30001500,30007500"&&hopping.fec_channel=="2"&&
+          !hopping.fhss_lower&&!hopping.fhss_upper&&
           parse_matrix_link(format_matrix_link(hopping))==hopping,
           "Matrix FHSS settings failed to round trip with other link settings");
+    const auto offsets=parse_matrix_link("--fhss-lower '-1.5 kHz' --fhss-upper 2k");
+    check(offsets.fhss_lower=="-1500"&&offsets.fhss_upper=="2000"&&
+          parse_matrix_link(format_matrix_link(offsets))==offsets,
+          "Matrix FHSS offsets lost their sign or scale");
+    const auto reset_upper=parse_matrix_link("--fhss-upper auto");
+    check(!reset_upper.fhss_lower&&reset_upper.fhss_upper=="Auto"&&
+          parse_matrix_link(format_matrix_link(reset_upper))==reset_upper&&
+          fhss::parse_range("0","Auto").relative,
+          "Explicit FHSS Auto was confused with an omitted field");
+    {
+        using namespace datapump;
+        static_assert(!fhss::satellite_available());
+        satellite::Mode mode{12345,"Example",2405e6,145e6,20000.,true,0.,""};
+        const double low=mode.uplink_hz-1500.-10000.;
+        matrix::Fhss hops{.mode=matrix::FhssMode::list,.shifts_hz={20.,10.,50.,30.}};
+        const auto dials=fhss::satellite_dials(mode,hops,low,1500.,2000.);
+        check(dials==std::vector<double>{low+5625.,low+1250.,low+18750.,low+10000.},
+              "Satellite FHSS lost irregular list spacing, order or passband guards");
+        hops.mode=matrix::FhssMode::fcc;
+        const auto generic=fhss::satellite_dials(mode,hops,low,1500.,2000.);
+        check(generic.size()==8&&generic.front()==low+1250.&&generic.back()==low+18750.,
+              "Narrow microwave transponder failed to use the generic guarded spacing");
+        hops.range=fhss::parse_range("5000","10000");
+        const auto restricted=fhss::satellite_dials(mode,hops,low,1500.,2000.);
+        check(restricted==std::vector<double>{low+5000.,low+7500.,low+10000.},
+              "Satellite FHSS ignored an explicit range relative to the RF shift");
+        mode.fm_only=true;
+        check(fhss::satellite_dials(mode,hops,low,1500.,2000.).empty(),
+              "FM receive target offered satellite hopping");
+    }
     for(const auto* bad:{"--fhss unknown","--fhss-dwell 0.5","--fhss-dwell 0.40",
+                         "--fhss-lower auto","--fhss-upper nan","--fhss-lower 1k --fhss-upper 1k",
+                         "--fhss-lower 1k --fhss-lower 2k","--fhss-upper auto --fhss-upper 5k",
                          "--fhss fake-eu --fhss fake-fcc","--fhss-dwell 4 --fhss-dwell 2",
                          "--fhss-list '1MHz'","--fhss-list '1MHz,1MHz'",
                          "--fhss-list '1MHz,2MHz' --fhss-list '3MHz,4MHz'","--fhss-list-file x"})
@@ -320,9 +354,10 @@ void matrix_carrier_control_layout() {
     const auto carrier=std::ranges::find(controls,ui::Field::matrix_link_carrier,&ui::Control::field);
     check(carrier!=controls.end()&&carrier->kind==ui::Kind::text&&carrier->slot==ui::Slot::matrix_link_carrier,
           "Matrix Console did not expose an editable absolute carrier control");
-    const auto rf_shift=std::ranges::find(controls,ui::Field::matrix_link_rf_shift,&ui::Control::field);
+    const auto rf_shift=std::ranges::find(controls,ui::Field::transceiver_rf_shift,&ui::Control::field);
     const auto doppler=std::ranges::find(controls,ui::Field::matrix_link_doppler,&ui::Control::field);
-    check(rf_shift!=controls.end()&&rf_shift->kind==ui::Kind::text&&rf_shift->slot==ui::Slot::matrix_link_rf_shift&&
+    check(rf_shift!=controls.end()&&rf_shift->kind==ui::Kind::text&&rf_shift->slot==ui::Slot::transceiver_rf_shift&&
+          rf_shift->persistent&&std::ranges::none_of(controls,[](const auto& c){return c.field==ui::Field::matrix_link_rf_shift;})&&
           doppler!=controls.end()&&doppler->kind==ui::Kind::text&&doppler->slot==ui::Slot::matrix_link_doppler&&
           !doppler->developer_only,"Matrix Console failed to expose RF shift and fixed Doppler separately");
     for(const auto width:{900,ui::min_width,ui::default_width}) {
@@ -335,7 +370,7 @@ void matrix_carrier_control_layout() {
                   "Matrix Carrier compressed the link status or collided with the adjacent Console panel");
             const auto& shift=layout[rf_shift->slot];
             const auto& fixed=layout[doppler->slot];
-            check(shift.w>0&&fixed.w>0&&shift.y==fixed.y&&shift.x+shift.w<=fixed.x&&fixed.x+fixed.w<=side.x,
+            check(shift.w>0&&fixed.w>0&&shift.y+shift.h<=fixed.y&&shift.x+shift.w<=width&&fixed.x+fixed.w<=side.x,
                   "Matrix RF shift and fixed Doppler overlapped or extended into the adjacent Console panel");
         }
     }

@@ -225,6 +225,19 @@ void test_dials() {
             }
         }
         const auto& rs=mode(44909);
+        for(const auto operation:{"voice","ssb","ft8"}) {
+            const auto standard=radio_plan(rs,p,operation,ft,500.,1);
+            const auto borrowed=radio_plan(rs,p,operation,ft,500.,1,0,{},{},{},true);
+            check(standard&&borrowed&&borrowed->profile==RigProfile::data&&!borrowed->receive_only&&
+                  borrowed->tx_dial_hz==standard->tx_dial_hz&&borrowed->rx_dial_hz==standard->rx_dial_hz&&
+                  borrowed->tx_power_watts==standard->tx_power_watts,
+                  "Borrowing a Legacy voice/FT split changed its frequency or missed DATA mode");
+        }
+        const auto borrowed_fo=radio_plan(mode(24278),p,"voice",cw,{},1,0,{},{},{},true);
+        const auto borrowed_fm=radio_plan(mode(27607),p,"so50-tone",cw,{},1,0,{},{},{},true);
+        check(borrowed_fo&&borrowed_fo->receive_only&&borrowed_fm&&
+              borrowed_fm->profile==RigProfile::fm_voice&&borrowed_fm->tone_tenths_hz==670,
+              "Borrowed audio inherited a Morse exemption or converted an FM repeater to data");
         for(auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
             const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
             // The measured 145.991310 MHz uplink should now arrive close to
@@ -515,6 +528,75 @@ void test_shared_power() {
             }
         }
     }
+}
+void test_tuning_scale() {
+    unsigned discoveries=0;
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[&](auto,auto){++discoveries;return matrix_ui::Ic7100Usb{{},{},{},{},"Offline fixture"};};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    const auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    const auto pin=[&](int id){panel.select(F::legacy_sat_target,std::to_string(index_of(id)));};
+    const auto& operation=field(F::legacy_sat_operation).selected;
+    const auto& offset=field(F::legacy_sat_offset).text;
+    const auto e=builtin_elements().at(44909);
+    const Orbit orbit(e.line1,e.line2);
+    const double utc=orbit.epoch_utc();
+    const legacy::Config ft{legacy::Mode::ft4,1500};
+    constexpr ScalePoint rs_ft{435613500,145991500,ScaleMark::ft};
+    panel.show(true,true);
+    pin(44909);panel.poll(utc,ft,false);
+    check(!discoveries&&!panel.tracking()&&!panel.can_send()&&!panel.scan_ready()&&
+          !panel.tune_scale(rs_ft)&&panel.radio_audio(true).empty()&&panel.radio_dial().empty()&&panel.map_revision(),
+          "Matrix observer must show geometry without acquiring, tuning or sharing a Legacy device");
+    panel.show(true);
+    check(panel.tracking()&&panel.scale_index()==index_of(44909)&&panel.scale_hz()==435640000,
+          "Legacy handoff lost the pinned target or tracking preference");
+    panel.refresh(false);
+    check(!panel.tune_scale(rs_ft)&&operation=="voice","locked satellite controls accepted a scale click");
+    panel.refresh(true);
+    check(panel.tune_scale(rs_ft)&&operation=="ft4"&&panel.requested_profile()==legacy::Mode::ft4&&
+          panel.scale_hz()==rs_ft.downlink_hz&&offset=="0","RS-44 FT marker selected the wrong channel");
+    panel.poll(utc+1,ft,false);
+    const auto step=satellite_scale_step(mode(44909),panel.scale_hz(),1);
+    check(discoveries&&step&&panel.tune_scale(*step)&&operation=="ft4"&&offset=="100"&&
+          panel.scale_hz()==435613600,"scrolling changed FT operation or lost channel spacing");
+    panel.poll(utc+2,ft,false);
+    Site site{30.503322,-97.801092};
+    site.altitude_m=terrain_height_m(site.latitude_deg,site.longitude_deg)+geoid_undulation_m(site);
+    const double q=1-orbit.at(utc+2,site)->range_rate_km_s/299792.458;
+    const auto& row=field(F::legacy_sat_list).records.at(index_of(44909));
+    check(std::abs(std::stod(row.cells.at(2).text)*1.e6-((435613600.-2600.)*q-1500.))<.51,
+          "A dial step lost RS-44 RX calibration or applied Doppler twice");
+    panel.poll(utc+3,{legacy::Mode::ft4,1650},false);
+    check(panel.scale_hz()==435613750,"scale needle ignored a waterfall carrier change");
+    check(panel.tune_scale({435605000,0,ScaleMark::beacon})&&operation=="beacon"&&
+          offset.empty()&&panel.scale_hz()==435605000,"Direct CW click disabled automatic beacon acquisition");
+    pin(44881);
+    check(panel.tune_scale({145890000,0,ScaleMark::auxiliary})&&offset=="-20000"&&panel.scale_hz()==145890000,
+          "TO-108 alternate telemetry was not held");
+    check(panel.tune_scale({145910000,0,ScaleMark::beacon})&&offset=="0"&&panel.scale_hz()==145910000,
+          "TO-108 primary reverted to alternating telemetry");
+    pin(27607);
+    panel.select(F::legacy_sat_operation,"so50-tone");
+    check(offset.empty()&&panel.tune_scale({436800000,145850000,ScaleMark::fm})&&operation=="fm"&&
+          offset=="5000"&&panel.scale_hz()==436800000,"SO-50 step reused the timer tone or changed the target");
+    pin(25544);
+    check(offset.empty()&&panel.scale_hz()==437800000&&!panel.tune_scale({436800000,145850000,ScaleMark::fm}),
+          "SO-50 step leaked onto ISS");
+    pin(43700);
+    check(panel.tune_scale({10490000000.,0,ScaleMark::beacon})&&operation=="beacon"&&
+          panel.scale_hz()==10490000000.&&offset=="500000","QO-100 upper beacon selected a paired channel");
+    pin(62391);
+    check(offset.empty()&&!panel.tune_scale(rs_ft)&&operation=="beacon","A linear tuning action reached a CW-only target");
+    pin(44909);
+    panel.edit(F::legacy_sat_offset,"-125");
+    check(!panel.tune_scale(rs_ft)&&offset=="-125","scale click discarded a pending manual edit");
+    panel.apply();pin(43803);
+    check(offset=="-125","typed offsets must remain portable across satellites");
+    panel.toggle_tracking();panel.show(true,true);panel.show(true);
+    check(!panel.tracking(),"Matrix handoff re-enabled stopped Legacy tracking");
+    panel.show(false);
 }
 void test_search_windows() {
     const auto elements=builtin_elements();
@@ -1366,12 +1448,22 @@ void test_station() {
     };
     panel.select(F::legacy_sat_target,std::to_string(id));
     seek([](double el){return el< -10;});
-    advance([&]{return monitor->tuned(catalog().size());});
+    advance([&]{return monitor->tuned(catalog().size())&&panel.radio_mode()=="FM";});
+    check(panel.radio_dial()=="440000000"&&panel.radio_audio().empty(),"Parked station exposed audio or lost quiet FM");
     legacy::Settings rx;rx.config=cw;
     check(!panel.configure(rx,false)&&!panel.can_send()&&!radio->key_entered,"parked without playing or capturing");
     seek([](double el){return el>10&&el<25;});
     advance([&]{return monitor->tuned(id)&&panel.configure(rx,false);});
-    check(!panel.can_send()&&rx.device==usb.pcm&&rx.exclusive&&!rx.playback_ready,"mic voice with matched capture");
+    check(!panel.can_send()&&rx.device==usb.pcm&&rx.exclusive&&!rx.playback_ready&&
+          panel.radio_mode()=="USB"&&panel.radio_audio()==usb.pcm,"mic voice with matched capture");
+    panel.external_operator(true);
+    advance([&]{return panel.operator_audio_tx();});
+    check(panel.radio_audio(true)==usb.pcm&&panel.radio_mode()=="USB-D"&&!panel.can_send()&&
+          field(F::legacy_sat_operation).selected=="voice"&&!radio->key_entered,
+          "Borrowed voice split lost paired DATA, keyed, or changed the user's selection");
+    panel.external_operator(false);
+    advance([&]{return panel.radio_mode()=="USB";});
+    check(!panel.operator_audio_tx()&&!radio->key_entered,"Legacy voice handoff left a software playback path");
     panel.select(F::legacy_sat_operation,"data");
     advance([&]{return panel.can_send();});
     const auto& detail=field(F::legacy_sat_detail).text;
@@ -1399,6 +1491,7 @@ void test_station() {
     panel.show_tab(ui::Command::legacy_sat_satellites);
     legacy::Settings tx;tx.config=cw;
     check(panel.configure(tx,true)&&tx.exclusive&&tx.device==usb.pcm,"data station owns playback");
+    check(!panel.tune_scale({435605000,0,ScaleMark::beacon}),"scale retuned a reserved TX split");
     muted=true;
     bool rejected=false;
     try {tx.playback_ready({});}catch(const std::runtime_error&){rejected=true;}
@@ -1522,7 +1615,7 @@ int main(int argc,char** argv) {
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
         test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
-        test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
+        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);

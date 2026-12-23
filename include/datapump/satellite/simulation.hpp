@@ -108,6 +108,10 @@ struct SurveySetup {
     std::optional<double> qo100_rx_gain_db{};
     bool ft_intensive=false;
     FrequencyTrims trims{};
+    // A pinned listener may stay on one spacecraft-frame RF center. The
+    // synthesized traffic still uses its normal carriers and propagation.
+    std::optional<double> monitor_hz{};
+    bool monitor_ft=false; // FT presets use a 1500 Hz audio reference.
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;

@@ -34,6 +34,18 @@ for(const rate of [44100,48000,192000]) {
     for(const message of w.messages){assert.equal(message.kind,'capture');assert.equal(message.position,received);received+=message.samples.length;packets++;}
     assert.equal(received,count*128);assert(packets<=102,'capture did not batch render quanta');assert.equal(w.processor.failed,false);
 }
+for(const channels of [0,1,2])for(const stereo of [false,true]) {
+    const w=worklet();
+    w.send({kind:'capture_start',stream:'1',channels});
+    const inputs=[new Float32Array(128).fill(.25)];
+    if(stereo)inputs.push(new Float32Array(128).fill(-.25));
+    w.processor.process([inputs],[[new Float32Array(128)]]);
+    w.send({kind:'capture_stop',stream:'1'});
+    assert.equal(w.messages.length,1);
+    const pcm=w.messages[0].samples;
+    assert.equal(pcm.length,128);
+    assert(pcm.every(v=>v===(channels===1&&stereo?-.25:.25)));
+}
 // Startup may have no active input. An established input cannot lose a quantum.
 const startup=worklet();startup.send({kind:'capture_start',stream:'1'});
 for(let i=0;i<4;++i)startup.render(null);

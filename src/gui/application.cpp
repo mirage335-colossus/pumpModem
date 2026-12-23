@@ -1,4 +1,6 @@
 #include "application.hpp"
+#include "transceiver.hpp"
+#include "satellite_scale.hpp"
 #include "local_access.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
@@ -58,11 +60,15 @@ struct Application::Impl {
         },fast_ui::system_clock_control().set,hardware),matrix_controller([this] {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
-           {},std::make_shared<const matrix_ui::SatelliteHardware>(std::move(hardware))) {
+           hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
+        station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke) {
         fast_controller.set_capture_observer(legacy_controller.observer());
         matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
-        if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
+        if(launch.matrix_link) {
+            matrix_controller.load_link_settings(*launch.matrix_link);
+            station.matrix_preset();
+        }
         if(controller.matrix_key_ready())matrix_key_selection={controller.field(ui::Field::key).selected,
             controller.field(ui::Field::key_path).text};
         matrix_key_revision=controller.matrix_key_revision();
@@ -75,7 +81,28 @@ struct Application::Impl {
     legacy_ui::Controller legacy_controller;
     ResourceMonitor resources;
     matrix_ui::Controller matrix_controller;
-    std::size_t device_count=0;
+    Transceiver station;
+    std::vector<audio::Device> previous_devices;
+    // Bind gestures to the displayed relay and controller. A different view
+    // of the same satellite must also reject delayed input.
+    struct ScaleFrame {
+        std::optional<std::size_t> index;
+        double frequency=0;
+        bool matrix=false;
+        ui::Page page{};
+        bool operator==(const ScaleFrame&) const=default;
+    };
+    mutable ScaleFrame shown_scale;
+    mutable std::uint64_t scale_revision=0;
+    mutable std::string scale_hint;
+    const ScaleFrame& scale() const {
+        const ScaleFrame next{station.scale_index(),station.scale_hz(),station.matrix_satellite(),page};
+        if(next!=shown_scale||!scale_revision) {
+            shown_scale=next;
+            ++scale_revision;scale_hint.clear();
+        }
+        return shown_scale;
+    }
     Clock::time_point next=Clock::now(),next_presentation=next,started=next,completed=next;
     bool started_session=false,passed=false;
     std::string traced_error;
@@ -185,7 +212,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
         if(!supports_mode)label+=" · live audio only";
         impl_->fast_mode.options.push_back({modem.id,std::move(label),supports_mode});
         if(std::string_view(modem.id)=="matrix")
-            impl_->fast_mode.options.push_back({"satellite","Satellite Modem",supports_mode});
+            impl_->fast_mode.options.push_back({"satellite","Satellite Modem",supports_mode,ui::TextTone::normal,false});
     }
     impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":"fast";
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
@@ -194,6 +221,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     impl_->monitor_choice=impl_->fast_mode;
     impl_->monitor_choice.selected="legacy-monitor";
     impl_->update_shellcode_availability();
+    impl_->station.view(impl_->fast_mode.selected,impl_->page,false);
     select_page(launch.page);
 }
 Application::~Application()=default;
@@ -226,11 +254,8 @@ void Application::start() {
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
     impl_->controller.start();
     if(impl_->matrix_selected())impl_->resources.start();
+    impl_->station.view(impl_->fast_mode.selected,page(),!launch.smoke);
     if(impl_->fast_selected()&&!launch.simulation&&!launch.smoke)impl_->fast_controller.set_selected(true);
-    if(impl_->matrix_selected()&&!launch.smoke) {
-        impl_->matrix_controller.selected(true);
-        impl_->matrix_controller.satellite_page(page()==ui::Page::matrix_satellite);
-    }
 }
 bool Application::tick() {
     const auto now=Clock::now();
@@ -245,20 +270,24 @@ bool Application::tick() {
         // A detached monitor consumes the radio's existing capture. Yield
         // any older background input even when USB discovery has failed and
         // no Matrix worker can get as far as acquiring audio.
-        const auto radio=impl_->matrix_controller.radio_audio();
+        const auto radio=impl_->station.radio_audio();
         if((radio||!impl_->controller.can_start_audio())&&!impl_->legacy_selected())
             impl_->legacy_controller.release_audio();
         impl_->controller.poll(!impl_->auxiliary_active(),radio);
         const auto& devices=impl_->controller.audio_devices();
-        if(impl_->device_count!=devices.size()) {
+        if(!std::ranges::equal(impl_->previous_devices,devices,[](const auto& a,const auto& b){
+                return a.id==b.id&&a.description==b.description;
+            })) {
             impl_->fast_controller.set_devices(devices);impl_->legacy_controller.set_devices(devices);
             impl_->matrix_controller.set_devices(devices);
-            impl_->device_count=devices.size();
+            impl_->previous_devices=devices;
         }
         impl_->sync_matrix_key();
         const bool was_replaying=impl_->legacy_controller.replaying();
-        impl_->fast_controller.poll();impl_->legacy_controller.poll();
-        const bool satellite=impl_->matrix_selected()&&page()==ui::Page::matrix_satellite;
+        impl_->legacy_controller.poll();
+        impl_->station.route_audio();
+        impl_->fast_controller.poll();
+        const bool satellite=impl_->station.matrix_satellite();
         const auto map=ui::Bitmap::matrix_satellite_map;
         const auto before=satellite?impl_->matrix_controller.bitmap_revision(map):0;
         impl_->matrix_controller.poll(satellite);
@@ -294,6 +323,9 @@ void Application::close() {
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(Transceiver::owns(field)) {
+        impl_->station.edit(field,text);++impl_->presentation_revision;return;
+    }
     if(legacy_ui::owns(field)) {
         if(impl_->legacy_selected()) {impl_->legacy_controller.edit(field,std::move(text));sync_legacy_overlay();}
     }
@@ -319,7 +351,8 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
         impl_->matrix_controller.preset_transmit_power(found->id);
         return;
     }
-    if(declaration.field==ui::Field::matrix_link_rf_shift) {
+    if(declaration.field==ui::Field::matrix_link_rf_shift||
+       (declaration.field==ui::Field::transceiver_rf_shift&&impl_->matrix_selected())) {
         edit(declaration,launch_command::format_matrix_rf_shift(launch_command::parse_matrix_rf_shift(found->id)));
         return;
     }
@@ -327,17 +360,17 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
 }
 void Application::select(ui::Field field,std::string id) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(Transceiver::owns(field)) {
+        impl_->station.select(field,id);
+        if(!page_visible(page()))select_page(ui::Page::console);
+        ++impl_->presentation_revision;return;
+    }
     if(field==ui::Field::fast_mode) {
         const auto& mode=impl_->fast_mode;
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
         if(!mode.enabled||option==mode.options.end()||!option->enabled)return;
-        if(id=="satellite") {
-            // This is a shortcut into the same Matrix controller. Keep its
-            // canonical modem selection and existing draft/audio ownership.
-            select(field,"matrix");
-            if(impl_->matrix_selected())select_page(ui::Page::matrix_satellite);
-            return;
-        }
+        const bool shortcut=id=="satellite";
+        if(shortcut)id="matrix";
         if(id=="legacy-monitor") {
             impl_->legacy_controller.open_monitor();
             ++impl_->monitor_request;
@@ -348,22 +381,23 @@ void Application::select(ui::Field field,std::string id) {
         if(impl_->monitor_confirmation!=Clock::time_point{}) {
             impl_->monitor_confirmation={};++impl_->presentation_revision;
         }
-        if(mode.selected==id)return;
+        if(mode.selected==id) {
+            if(shortcut)select_page(ui::Page::matrix_satellite);
+            return;
+        }
+        const bool resume=id=="matrix"&&(shortcut||impl_->station.observing_tx());
         dismiss_overlay();++impl_->mode_generation;
         impl_->revoke_clipboard();
         // A received-content exception must be explicitly enabled in Matrix.
         if(impl_->matrix_selected()||id=="matrix")impl_->set_shellcode(false);
         if(impl_->legacy_selected())impl_->legacy_controller.selected(false);
         if(impl_->fast_selected())impl_->fast_controller.set_selected(false);
-        if(impl_->matrix_selected())impl_->matrix_controller.selected(false);
-        impl_->page=ui::Page::console;
+        impl_->page=resume?ui::Page::matrix_satellite:ui::Page::console;
         impl_->fast_mode.selected=std::move(id);
         impl_->sync_matrix_key();
-        if(impl_->legacy_selected())impl_->legacy_controller.selected(true);
+        impl_->station.view(impl_->fast_mode.selected,page(),impl_->started_session&&!launch.smoke);
         if(impl_->fast_selected()&&impl_->started_session&&(launch.simulation_only||(!launch.simulation&&!launch.smoke)))
             impl_->fast_controller.set_selected(true);
-        if(impl_->matrix_selected()&&impl_->started_session&&!launch.smoke)
-            impl_->matrix_controller.selected(true);
         ++impl_->presentation_revision;
     } else if(field==ui::Field::matrix_key) {
         if(impl_->matrix_key_controls_available()) {
@@ -374,12 +408,18 @@ void Application::select(ui::Field field,std::string id) {
         if(id=="amateur")activate(ui::Command::load_amateur);
         else if(id=="private")activate(ui::Command::open_keyfile);
     } else if(legacy_ui::owns(field)) {
-        if(impl_->legacy_selected()) {impl_->legacy_controller.select(field,std::move(id));sync_legacy_overlay();}
+        if(impl_->legacy_selected()) {
+            impl_->legacy_controller.select(field,std::move(id));
+            if(field==ui::Field::legacy_frequencies||field==ui::Field::legacy_shift_oscillator)
+                impl_->station.legacy_preset();
+            sync_legacy_overlay();
+        }
     }
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
     else if(matrix_ui::owns(field)) {
         if(!impl_->matrix_selected())return;
         impl_->matrix_controller.select(field,std::move(id));
+        if(field==ui::Field::matrix_link_preset)impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
     }
 
@@ -440,6 +480,9 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing())return;
+    if(command==ui::Command::matrix_cancel&&impl_->station.observing_tx()) {
+        impl_->matrix_controller.activate(command);return;
+    }
     if(command==ui::Command::legacy_practice_guide) {
         if(!accepts_surface(0)||page()!=ui::Page::legacy_practice||!enabled(command)||impl_->overlay||
            impl_->legacy_controller.reviewing_distress())return;
@@ -488,6 +531,7 @@ void Application::activate(ui::Command command) {
             command==ui::Command::matrix_run_operation)&&
            !enabled(command))return;
         impl_->matrix_controller.activate(command);
+        if(command==ui::Command::matrix_load_link_command)impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
         return;
     }
@@ -535,6 +579,24 @@ void Application::set_local_key_files_available(bool available) {
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
+    if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {
+        if(detached||right||!accepts_input(control)||!width||!height||width>16384||height>16384)return;
+        const auto& frame=impl_->scale();
+        const auto catalog=satellite::catalog();
+        if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
+        const auto& mode=catalog[*frame.index];
+        const bool inside=x<width&&y<height;
+        const auto hint=inside?satellite_scale_hover(mode,x,width,width<680):std::string{};
+        if(hint!=impl_->scale_hint) {
+            impl_->scale_hint=hint;++impl_->presentation_revision;
+            impl_->next_presentation={};
+        }
+        if(inside&&(click||dragging)) {
+            if(auto point=satellite_scale_pick(mode,x,width);point&&impl_->station.tune(*point))
+                impl_->next_presentation={};
+        }
+        return;
+    }
     if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
         if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
@@ -570,6 +632,14 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     if(control.bitmap!=ui::Bitmap::legacy_waterfall)return;
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
     impl_->legacy_controller.pointer(x,y,width,height,click,revision,dragging);
+}
+void Application::bitmap_wheel(const ui::Control& control,int steps,std::uint64_t revision) {
+    if(!steps||!control.bitmap_wheel||control.bitmap!=ui::Bitmap::satellite_tuning_bar||!accepts_input(control))return;
+    const auto& frame=impl_->scale();
+    const auto catalog=satellite::catalog();
+    if(!frame.index||*frame.index>=catalog.size()||revision!=impl_->scale_revision)return;
+    if(auto point=satellite_scale_step(catalog[*frame.index],frame.frequency,std::clamp(steps,-64,64));
+       point&&impl_->station.tune(*point))impl_->next_presentation={};
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
     if((control.field==ui::Field::legacy_transcript||control.field==ui::Field::legacy_labels)&&accepts_input(control))
@@ -666,7 +736,8 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
     }
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               false,false,
-                              page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked);
+                              page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked,
+                              impl_->station.satellite(),impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
@@ -720,7 +791,7 @@ bool Application::page_visible(ui::Page page) const {
     } else if(impl_->matrix_selected()) {
         if(page!=ui::Page::console&&!matrix_page)return false;
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
-        if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
+        if(page==ui::Page::matrix_fhss)return !impl_->station.satellite()&&field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
         if(page!=ui::Page::console&&page!=ui::Page::legacy_trust&&page!=ui::Page::legacy_map&&
            (page!=ui::Page::legacy_satellite||launch.simulation_only||launch.smoke)&&
@@ -739,6 +810,13 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(declaration.bitmap==ui::Bitmap::satellite_tuning_bar)
+        view.visible=view.enabled=impl_->station.satellite();
+    const bool station_cancel=declaration.scope==ui::ScreenScope::shared&&declaration.command==ui::Command::matrix_cancel;
+    if(declaration.slot==ui::Slot::clear&&station_cancel!=impl_->station.observing_tx())
+        view.visible=view.enabled=false;
+    if(impl_->station.satellite()&&(declaration.field==ui::Field::matrix_fhss||
+       declaration.field==ui::Field::matrix_fhss_dwell))view.enabled=false;
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
     if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
         view.visible=field(ui::Field::satellite_import).visible;
@@ -808,7 +886,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
             fast_ui::owns(declaration.command)?
                 impl_->fast_controller.command_label(declaration.command,view.visible&&declaration.page==page()):
                 command_label(declaration.command);
-        if(!current.empty())view.label=current;
+        if(!current.empty()&&!station_cancel)view.label=current;
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;
         if(declaration.command==ui::Command::acknowledge_key_failure||declaration.command==ui::Command::matrix_toggle_signal_text)
@@ -845,6 +923,7 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
     for(std::size_t i=0;i<items.size();++i)if(id==std::to_string(i)) {activate(*items[i]);return;}
 }
 const ui::FieldState& Application::field(ui::Field field) const {
+    if(Transceiver::owns(field))return impl_->station.field(field);
     if(field==ui::Field::fast_mode)
         return impl_->monitor_confirmation==Clock::time_point{}?impl_->fast_mode:impl_->monitor_choice;
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
@@ -852,6 +931,7 @@ const ui::FieldState& Application::field(ui::Field field) const {
         static const ui::FieldState distress{.text="Legacy SOS Distress Received",
             .text_tone=ui::TextTone::alert,.text_bold=true};
         if(impl_->legacy_controller.sos_alert())return distress;
+        if(impl_->station.observing_tx())return impl_->matrix_controller.field(ui::Field::satellite_tx_plan);
         if(impl_->matrix_selected())return impl_->matrix_controller.field(field);
         return impl_->empty_header_status;
     }
@@ -891,6 +971,8 @@ const ui::FieldState& Application::field(ui::Field field) const {
     return unbound;
 }
 bool Application::enabled(ui::Command command) const {
+    if(command==ui::Command::matrix_cancel&&impl_->station.observing_tx())
+        return !closing()&&impl_->matrix_controller.enabled(command);
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
     if(command==ui::Command::matrix_run_operation&&page()==ui::Page::matrix_satellite&&
        field(ui::Field::matrix_editor_mode).selected=="bits")return false;
@@ -1013,7 +1095,6 @@ void Application::select_page(ui::Page page) {
             if(impl_->legacy_selected()) {
                 impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio);
                 impl_->legacy_controller.console_page(page==ui::Page::console||page==ui::Page::legacy_satellite);
-                impl_->legacy_controller.satellite_page(page==ui::Page::legacy_satellite);
             }
             if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
             impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
@@ -1021,11 +1102,10 @@ void Application::select_page(ui::Page page) {
         }
         if(impl_->matrix_selected()&&page!=impl_->page) {
             impl_->matrix_controller.end_history_drag();
-            if(impl_->started_session&&!launch.smoke)
-                impl_->matrix_controller.satellite_page(page==ui::Page::matrix_satellite);
         }
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
+        impl_->station.view(impl_->fast_mode.selected,page,impl_->started_session&&!launch.smoke);
     }
 }
 ui::Page Application::page() const { return impl_->page; }
@@ -1059,6 +1139,17 @@ void Application::activate_record(const ui::Control& control,const std::string& 
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
 }
 BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width,unsigned height,bool detached) const {
+    if(control.bitmap==ui::Bitmap::satellite_tuning_bar) {
+        const auto& frame=impl_->scale();
+        BitmapPresentation view;view.title=control.label;view.revision=impl_->scale_revision;
+        const auto catalog=satellite::catalog();
+        if(frame.index&&*frame.index<catalog.size()) {
+            const auto& mode=catalog[*frame.index];
+            view.source=satellite_scale(mode,frame.frequency);
+            view.caption=impl_->scale_hint;
+        }
+        return view;
+    }
     const bool suite_activity=control.bitmap==ui::Bitmap::matrix_suite_cpu_activity ||
         control.bitmap==ui::Bitmap::matrix_suite_gpu_activity;
     if(suite_activity || control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
@@ -1193,6 +1284,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --fhss off|fake-fcc|fake-eu|fake-list selects the Matrix hopping profile.\n"
                     <<"  --fhss-dwell auto|0.4|1|2|4|10|20|40 sets dwell in seconds.\n"
                     <<"  --fhss-list 'FREQUENCY,FREQUENCY,...' supplies 2 to 512 Shift frequencies (16 KiB maximum).\n"
+                    <<"  --fhss-lower OFFSET --fhss-upper OFFSET|Auto set offsets in Hz from RF Shift (K/M/G allowed).\n"
                     <<"  --clock-sync default|GPS_10ms-10ms_region-0ms_offset guides Matrix UTC arrival search.\n"
                     <<"  --audio-error default|DURATION sets the per-station audio lag allowance (default 70ms).\n"
                     <<"  --doppler VELOCITY gives a fixed external RF shift adjustment, e.g. \"100 knots\".\n"

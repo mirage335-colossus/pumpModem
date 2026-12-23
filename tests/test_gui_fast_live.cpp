@@ -408,8 +408,10 @@ void communications_waveform() {
             std::lock_guard lock(fixture::mutex);
             return fixture::transmitted.size()>=extent;
         },"Fast spread waveform fixture did not reach device playback");
+        check(controller.transmitting(),"Station controls were not reserved during Fast playback");
         controller.close();
         wait([&] {return controller.ready_to_close();},"Fast spread waveform fixture did not release audio");
+        check(!controller.transmitting(),"Completed Fast playback retained the station controls");
         std::lock_guard lock(fixture::mutex);
         // The first symbol includes the intentional burst-on ramp.
         return std::vector<float>(fixture::transmitted.begin()+static_cast<std::ptrdiff_t>(samples_per_symbol),
@@ -571,6 +573,90 @@ void audio_reconfiguration() {
     if(std::chrono::steady_clock::now()-before_stop<1s)
         check(resumed.size()==1,"A rapid Fast modem switch left a thick interruption bar");
     switched.close();wait([&] {return switched.ready_to_close();},"Fast interruption fixture did not close");
+}
+
+void station_audio_handoff() {
+    using F=ui::Field;using C=ui::Command;
+    bool acquire=true;
+    fast_ui::Controller controller([&] {return acquire;});
+    const auto wait=[&](auto predicate,const char* reason) {
+        const auto deadline=std::chrono::steady_clock::now()+8s;
+        do {
+            controller.poll();
+            if(predicate())return;
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(reason)+". "+controller.field(F::fast_status).text);
+            std::this_thread::sleep_for(5ms);
+        }while(true);
+    };
+    const auto listening=[&](std::string_view id,audio::ChannelMode channels) {
+        std::lock_guard lock(fixture::mutex);
+        return fixture::capture_registered==1&&fixture::last_device==id&&
+            fixture::last_options.capture_channels==channels;
+    };
+    controller.set_devices({{"fixture","Ordinary device"}});
+    controller.set_station_field(F::fast_device,"fixture");
+    controller.set_station_field(F::fast_mono,"right");
+    controller.set_station_field(F::fast_sim_shift_hz,"145910000");
+    controller.set_station_field(F::fast_sim_baseband_oscillator,"off");
+    controller.set_station_field(F::fast_sim_shift_oscillator,"off");
+    controller.select(F::fast_profile,"ssb");
+    controller.select(F::fast_profile,"wire");
+    check(controller.field(F::fast_mono).selected=="right"&&controller.field(F::fast_device).selected=="fixture"&&
+          controller.field(F::fast_sim_shift_hz).text=="145910000"&&
+          controller.field(F::fast_sim_baseband_oscillator).selected=="off"&&
+          controller.field(F::fast_sim_shift_oscillator).selected=="off",
+          "Switching Fast profiles replaced a station setting");
+    controller.edit(F::fast_text,"station handoff");
+    controller.set_selected(true);
+    wait([&]{return listening("fixture",audio::ChannelMode::right_mono);},"Station-selected input was not used");
+    controller.set_radio_audio("");
+    wait([&]{return !controller.using_device()&&!fixture::capture_active;},"Fast failed to release ordinary audio");
+    const auto opens=fixture::capture_opens.load(),sends=fixture::playback_opens.load();
+    controller.activate(C::fast_transmit);controller.poll();
+    check(!controller.enabled(C::fast_listen)&&!controller.enabled(C::fast_transmit)&&
+          !controller.enabled(C::fast_transmit_noise)&&fixture::capture_opens==opens&&fixture::playback_opens==sends,
+          "Fast opened host audio while the radio was waiting for its USB device");
+    controller.set_radio_audio("usb-1",false);
+    wait([&]{return listening("usb-1",audio::ChannelMode::stereo);},"Fast did not follow the paired capture route");
+    const auto paired_opens=fixture::capture_opens.load();
+    controller.activate(C::fast_transmit);
+    check(!controller.transmitting()&&!controller.enabled(C::fast_transmit)&&!controller.enabled(C::fast_transmit_noise)&&
+          !controller.enabled(C::fast_suite_channels)&&controller.field(F::fast_status).text.find("receive only")!=std::string::npos,
+          "A microphone or RX-only radio route allowed Fast output or omitted the reason");
+    controller.set_radio_audio("usb-1",true);
+    controller.set_radio_audio("usb-1",true);
+    controller.poll();
+    check(controller.enabled(C::fast_transmit)&&fixture::capture_opens==paired_opens&&
+          listening("usb-1",audio::ChannelMode::stereo)&&fixture::playback_opens==sends,
+          "Radio PTT or USB TX permissions disturbed passive Fast reception");
+    acquire=false;
+    controller.activate(C::fast_transmit);
+    check(controller.transmitting(),"Queued Fast playback was not reserved");
+    controller.set_radio_audio("");
+    acquire=true;
+    controller.set_radio_audio("usb-2");
+    wait([&]{return listening("usb-2",audio::ChannelMode::stereo);},"Fast did not resume after radio re-enumeration");
+    check(fixture::playback_opens==sends&&!controller.transmitting(),"Fast replayed a queued transmission after USB loss");
+    controller.activate(C::fast_transmit);
+    wait([&] {
+        std::lock_guard lock(fixture::mutex);
+        return fixture::playback_opens==sends+1&&fixture::last_playback_device=="usb-2"&&
+            fixture::last_channels==audio::ChannelMode::stereo;
+    },"Fast did not route playback to both paired outputs");
+    controller.set_radio_audio("usb-2",false);
+    wait([&]{return !controller.transmitting()&&listening("usb-2",audio::ChannelMode::stereo);},
+         "Revoking radio output failed to stop TX and resume passive capture");
+    controller.select(F::fast_simulation,"simulation");
+    check(controller.enabled(C::fast_transmit),"An RX-only route blocked a local Fast simulation");
+    controller.select(F::fast_simulation,"live");
+    controller.set_radio_audio("");
+    wait([&]{return !controller.using_device();},"Removing radio audio failed to release capture");
+    controller.set_radio_audio(std::nullopt);
+    wait([&]{return listening("fixture",audio::ChannelMode::right_mono);},"Fast did not restore station capture");
+    check(!fixture::capture_overlap&&fixture::playback_opens==sends+1,"Fast overlapped capture or retried a cancelled send");
+    controller.close();
+    wait([&]{return controller.ready_to_close();},"Fast station test did not close");
 }
 
 void exclusive_output_recovery() {
@@ -2462,7 +2548,7 @@ int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string_view(argv[1])=="--device-ownership") {device_ownership();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--audio-reconfiguration") {
-            audio_reconfiguration();exclusive_output_recovery();return 0;
+            audio_reconfiguration();station_audio_handoff();exclusive_output_recovery();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
@@ -2500,7 +2586,7 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
-        device_ownership();audio_reconfiguration();exclusive_output_recovery();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
+        device_ownership();audio_reconfiguration();station_audio_handoff();exclusive_output_recovery();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
         incomplete_history_reason();communications_waveform();
         independent_public_live_noise();independent_live_noise();receiver_shellcode_live_noise();
         // Exercise the ordinary controller/session path for cable and both

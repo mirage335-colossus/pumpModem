@@ -35,7 +35,8 @@ bool valid(RigPlan p,bool automatic) {
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
-    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
+    return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&
+        a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
         a.receive_only==b.receive_only&&(a.receive_only||
         (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
@@ -44,7 +45,8 @@ bool same(RigPlan a,RigPlan b) {
 // accumulated FT frame. A change of window starts a new observation.
 bool same_window(RigPlan a,RigPlan b) {
     if(console_profile(a.profile))return same(a,b);
-    return a.profile==b.profile&&a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
+    return a.profile==b.profile&&a.operator_ptt==b.operator_ptt&&
+        a.tone_tenths_hz==b.tone_tenths_hz&&a.wide_rx==b.wide_rx&&
         a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
 }
 constexpr std::size_t block_samples=4096, block_count=64, max_results=128;
@@ -356,7 +358,7 @@ struct Monitor::Impl {
                     if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
                     auto error=rig->tune(plan,arming,logical_tx);
                     acknowledged|=error.empty();
-                    watch_ptt=error.empty()&&(plan.profile!=RigProfile::data||plan.receive_only);
+                    watch_ptt=error.empty()&&(plan.operator_ptt||plan.profile!=RigProfile::data||plan.receive_only);
                     if(watch_ptt)next_ptt=Steady::now()+std::chrono::milliseconds(200);
                     const bool lost_snapshot=rig->previous_state_lost();
                     lock.lock();radio_busy=false;
@@ -657,7 +659,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
-            (p.profile!=RigProfile::data||p.receive_only||p.wide_rx!=s.desired.wide_rx))) {
+            (p.profile!=RigProfile::data||p.receive_only||p.operator_ptt||p.wide_rx!=s.desired.wide_rx))) {
         s.transmitting=false;
         s.tx_error="Playback stopped for a radio profile or dial change";
     }
@@ -796,7 +798,7 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts) {
     if(s.transmitting)return false;
     s.tx_error.clear();
     const auto eligible=[watts](const RigPlan& p) {
-        if(p.receive_only)return false;
+        if(p.receive_only||p.operator_ptt)return false;
         if(!watts)return console_data(p.profile)&&!p.tx_power_watts&&
             std::round(p.rx_dial_hz)==std::round(p.tx_dial_hz)&&
             p.tx_lsb==(p.profile==RigProfile::console_lsb);
@@ -823,7 +825,7 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
     auto& s=*impl_;
     std::unique_lock lock(s.mutex);
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
-       s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+       s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
        !s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
        (s.applied.profile!=RigProfile::data&&
         (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
@@ -891,7 +893,7 @@ void Monitor::transmitting(bool active) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
-    if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||
+    if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
        (s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
     if(active&&!s.transmitting)s.matrix.reset();
     s.transmitting=active;
@@ -908,7 +910,7 @@ bool Monitor::power_ready(std::size_t mode,double watts) const {
     std::lock_guard lock(s.mutex);
     return std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
         !s.radio_busy&&!s.radio_failed&&!s.detector_failed&&s.mode==mode&&
-        s.applied.profile==RigProfile::data&&!s.applied.receive_only&&s.usb_mod.value_or(0)&&
+        s.applied.profile==RigProfile::data&&!s.applied.receive_only&&!s.applied.operator_ptt&&s.usb_mod.value_or(0)&&
         s.applied.tx_power_watts&&same(s.desired,s.applied)&&
         *s.applied.tx_power_watts<=watts;
 }

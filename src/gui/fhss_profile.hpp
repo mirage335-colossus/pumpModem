@@ -1,6 +1,8 @@
 #pragma once
 #include <cctype>
 #include "datapump/matrix/modem.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "../illustrative_fhss.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -17,6 +19,66 @@ namespace datapump::gui::fhss {
 inline constexpr std::size_t matrix_list_limit=datapump::matrix::max_fhss_list_size;
 inline constexpr std::size_t matrix_list_byte_limit=16384;
 inline constexpr std::size_t matrix_command_byte_limit=24576;
+inline std::optional<double> parse_offset(std::string_view text,bool upper) {
+    while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.front())))text.remove_prefix(1);
+    while(!text.empty()&&std::isspace(static_cast<unsigned char>(text.back())))text.remove_suffix(1);
+    if(upper&&(text=="Auto"||text=="auto"))return {};
+    const auto hz=frequency_input::parse(text);
+    if(!hz)throw std::invalid_argument(upper?"FHSS Upper requires Auto or a finite offset from RF Shift.":
+                                          "FHSS Lower requires a finite offset from RF Shift.");
+    return hz;
+}
+inline matrix::FhssRange parse_range(std::string_view lower,std::string_view upper) {
+    const matrix::FhssRange range{*parse_offset(lower,false),parse_offset(upper,true),true};
+    if(range.upper_hz&&*range.upper_hz<=range.lower_hz)
+        throw std::invalid_argument("FHSS Upper must exceed FHSS Lower.");
+    return range;
+}
+
+// Keep satellite hopping disabled until at least 20,000 distinct LEO
+// spacecraft with transparent linear passbands wider than 20 kHz have
+// been verified. Multiple modes and packet repeaters cannot count.
+inline constexpr bool satellite_available() {return false;}
+
+// Geometry only. This never enables a scheduler or sends a radio command.
+// Use the signed audio IF for the uplink sideband. The first and last
+// feasible dial positions leave half a guarded waveform at each edge.
+inline std::vector<double> satellite_dials(const satellite::Mode& mode,const matrix::Fhss& hops,
+                                           double shift_hz,double audio_hz,double bandwidth_hz) {
+    if(!hops.enabled()||mode.receive_only()||!(mode.uplink_hz>0.))return {};
+    const double guard=1.25*bandwidth_hz;
+    const double radius=(mode.bandwidth_hz-guard)/2.;
+    if(!(guard>0.)||!std::isfinite(guard)||!(radius>0.)||!std::isfinite(radius)||
+       !std::isfinite(shift_hz)||!std::isfinite(audio_hz))return {};
+    const double center=mode.uplink_hz-audio_hz;
+    const double first=std::max(shift_hz+hops.range.lower_hz,center-radius);
+    const double last=hops.range.upper_hz?std::min(shift_hz+*hops.range.upper_hz,center+radius):center+radius;
+    const double span=last-first;
+    if(!(span>0.)||first<0.||last>matrix::max_rf_shift_hz)return {};
+    std::vector<double> dials;
+    if(hops.mode==matrix::FhssMode::list) {
+        dials=hops.shifts_hz;
+    } else {
+        if(mode.uplink_hz>=matrix::fhss_boundary_hz) {
+            try {
+                dials=illustrative_fhss::shifts(hops.mode==matrix::FhssMode::fcc,
+                                                mode.uplink_hz,audio_hz,bandwidth_hz);
+            } catch(const Error&) {
+                // No matching microwave profile. Use the generic spacing.
+            }
+        }
+        if(dials.empty()||dials.back()-dials.front()>span) {
+            // Use the same guard and channel ceiling as the sub-800 MHz
+            // profile. Widen the intervals uniformly to fill the span.
+            if(span<guard)return {};
+            const auto count=static_cast<unsigned>(std::min(200.,1.+std::floor(span/guard)));
+            dials.resize(count);
+            for(unsigned i=0;i<count;++i)dials[i]=i;
+        }
+    }
+    illustrative_fhss::fit(dials,first,last);
+    return dials;
+}
 // Pure argument/editor parsing. File access is confined to the controller.
 inline std::vector<double> parse_matrix_list(std::string_view text) {
     constexpr auto count_limit=matrix_list_limit,byte_limit=matrix_list_byte_limit;

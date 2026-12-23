@@ -375,6 +375,90 @@ void model() {
           status.find("Check converter LOs")==std::string::npos,"unselected GEO target used automatically");
     panel.stop();
 }
+void tuning_scale() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    panel.select(F::satellite_rig,"manual");
+    const auto elements=builtin_elements().at(44909);
+    const double utc=Orbit(elements.line1,elements.line2).epoch_utc();
+    const auto tick=[&] {panel.poll(utc,true,false,false);}; // No audio or radio.
+    tick();
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_radius,"0");
+    const ScalePoint automatic{435624000.,145981000.,ScaleMark::matrix};
+    check(panel.scale_index()==0&&panel.tune_scale(automatic),"cannot select pinned Matrix channel");
+    tick();
+    const double dial=panel.radio_dial();
+    check(panel.scale_hz()==automatic.downlink_hz&&panel.channel()==automatic.uplink_hz&&
+          dial>435590000.&&dial<435650000.&&!panel.radio_transmission(),"bad Matrix RF or radio dial");
+    const auto shifted=satellite_scale_step(catalog()[0],panel.scale_hz(),5);
+    check(shifted&&panel.tune_scale(*shifted),"inverting relay step failed");
+    tick();
+    check(panel.channel()==145980500.&&panel.scale_hz()==435624500.&&
+          std::abs(panel.radio_dial()-dial-500.)<=1.&&get(F::satellite_offset).text=="15500",
+          "step lost Doppler or used the wrong side of an inverting transponder");
+    check(panel.tune_scale(automatic)&&get(F::satellite_offset).text=="Auto","Matrix mark did not restore Auto");
+    tick();
+    check(panel.radio_dial()==dial&&panel.tune_scale({435605000.,0,ScaleMark::beacon}),"cannot follow RS-44 beacon");
+    tick();
+    check(!panel.channel()&&panel.scale_hz()==435605000.&&get(F::satellite_operation).selected=="beacon",
+          "reference selected a transmit channel");
+    const auto ft=satellite_scale_step(catalog()[0],435613400.,1);
+    check(ft&&ft->mark==ScaleMark::ft&&panel.tune_scale(*ft),"FT center not selectable");
+    tick();
+    const auto ft_dial=panel.radio_dial();
+    check(!panel.channel()&&panel.scale_hz()==435613500.&&get(F::satellite_operation).selected=="listen"&&
+          get(F::satellite_offset).text=="Auto","FT preset changed the shared Matrix channel");
+    check(panel.tune_scale({435614500.,145990500.,ScaleMark::tuning}),"listen-only sweep failed");
+    tick();
+    check(!panel.channel()&&std::abs(panel.radio_dial()-ft_dial-950.)<=1.,
+          "listen sweep lost the FT 1500 Hz or normal 1550 Hz audio reference");
+    check(panel.tune_scale(automatic)&&panel.tune_scale(*shifted),"second channel selection failed");
+    panel.select(F::satellite_target,"mode-3");
+    check(panel.scale_index()==3&&get(F::satellite_offset).text=="Auto"&&!panel.tune_scale(*shifted),
+          "satellite switch reused a stale inverting relay channel");
+    check(panel.tune_scale({29455000.,145905000.,ScaleMark::tuning}),"non-inverting tuning failed");
+    tick();
+    check(panel.channel()==145905000.&&panel.scale_hz()==29455000.,"non-inverting channel reversed");
+    panel.select(F::satellite_target,"mode-7");
+    check(panel.tune_scale({145890000.,0,ScaleMark::auxiliary}),"TO-108 auxiliary reference missing");
+    tick();
+    check(panel.scale_hz()==145890000.&&!panel.channel(),"auxiliary reference left an uplink active");
+    panel.select(F::satellite_target,"mode-9");
+    check(panel.tune_scale({436800000.,145850000.,ScaleMark::fm}),"SO-50 stepped receiver missing");
+    tick();
+    check(panel.scale_hz()==436800000.&&!panel.channel(),"FM voice link became a Matrix link");
+    panel.select(F::satellite_orbit,"geo");
+    panel.select(F::satellite_target,"mode-2");
+    for(double hz:{10489500000.,10489750000.,10490000000.}) {
+        check(panel.tune_scale({hz,0,ScaleMark::beacon}),"QO-100 beacon missing");
+        tick();
+        check(panel.scale_hz()==hz&&!panel.channel(),"QO-100 beacon created a transmit channel");
+    }
+    panel.stop();
+    check(!panel.radio_dial(),"satellite dial still active after stop");
+
+    SurveySetup survey;
+    survey.enabled.resize(catalog().size());
+    survey.enabled[0]=true;
+    survey.target=0;
+    survey.operation="listen";
+    survey.site={30.5,-97.8,0};
+    survey.orbits.try_emplace(44909,elements.line1,elements.line2);
+    survey.monitor_hz=ft->downlink_hz;
+    survey.monitor_ft=true;
+    survey.trims.set(catalog()[0],{-1200.,0.});
+    SurveyScene scene(survey,utc);
+    const auto t=scene.state().utc;
+    const auto position=survey.orbits.at(44909).at(t,survey.site).value();
+    scene.step();
+    const auto expected=(ft->downlink_hz-1200.)*(1-position.range_rate_km_s/299792.458)-1500.;
+    check(scene.state().selection.index==0&&!scene.state().selection.beacon_tile&&
+          std::abs(scene.state().rx_hz-expected)<.01,
+          "simulated FT preset lost its receive trim, Doppler or audio center");
+}
 void receiver_controls() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -768,6 +852,8 @@ void row_diagnostics() {
     check(panel.queue_transfer(1,2)&&panel.pending()->index==6&&
           panel.pending()->link.courtesy==matrix::AveragePower::voice,
           "Auto simulation did not schedule selected FO-29 with courtesy");
+    check(panel.scale_index()==6&&!panel.tune_scale({435795000.,0,ScaleMark::beacon})&&
+          panel.pending()->index==6,"a tuning gesture changed the scheduled relay");
     panel.finish_transfer();
     panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
     check(get(F::satellite_utc).text.find(" GMT")!=std::string::npos,"station time did not follow location");
@@ -1632,6 +1718,23 @@ void private_file() {
 void satellite_subtabs() {
     Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
     app.start();app.tick();
+    const auto& controls=ui::console_screen();
+    const auto bar=ui::Bitmap::satellite_tuning_bar;
+    const auto scale=std::ranges::find(controls,bar,&ui::Control::bitmap);
+    check(std::ranges::count(controls,bar,&ui::Control::bitmap)==1&&scale->persistent&&
+          scale->scope==ui::ScreenScope::shared&&scale->slot==ui::Slot::transceiver_scale&&
+          scale->pointer_coordinates&&scale->bitmap_wheel&&scale->wide_bitmap&&scale->hide_label&&
+          app.control(*scale).visible,"missing shared transceiver tuning bar or pointer handling");
+    for(const int width:{1194,ui::default_width,1920}) {
+        const int height=ui::matrix_default_height;
+        const auto layout=app.control_layout(*scale,width,height);
+        const auto header=app.control_layout(control(F::fast_mode,P::console),width,height).frame;
+        const auto tabs=app.tabs_bounds(width,height);
+        check(layout.widget.w>=320&&layout.widget.h>=28&&
+              layout.frame.y>=header.y+header.h&&layout.frame.y+layout.frame.h<=tabs.y&&
+              layout.frame.x>=0&&layout.frame.x+layout.frame.w<=width,
+              "tuning bar clipped or outside the transceiver row");
+    }
     const auto& fec=control(F::matrix_fec_channel);
     const auto caption=app.control_layout(fec,1194,800).label;
     const auto run=app.control_layout(action(C::matrix_run_operation),1194,800).frame;
@@ -2127,7 +2230,7 @@ void application() {
     app.edit(F::matrix_fec_channel,"01");
     app.select(control(F::satellite_target),"mode-0");
     const auto elements=builtin_elements().at(44909);
-    app.select(control(F::satellite_rig),"manual");
+    app.select(control(F::transceiver_radio,P::console),"manual");
     // The simulator may have progressed well beyond wall UTC by now.
     const auto& times=app.field(F::satellite_utc).text;
     int year,month,day,hour,minute,second;
@@ -2170,7 +2273,7 @@ void application() {
     check(app.field(F::satellite_power).selected=="4","unknown TX power accepted");
     check(app.field(F::matrix_fec_channel).text=="01","FEC channel spelling changed");
     app.select_page(P::console);
-    check(app.control(control(F::matrix_link_rf_shift,P::console)).enabled,"shift remained locked");
+    check(app.control(control(F::transceiver_rf_shift,P::console)).enabled,"shift remained locked");
     for(auto f:{F::matrix_link_loss,F::matrix_radio_fsk,F::matrix_radio_fsk_unit,F::matrix_link_reserve})
         check(app.control(control(f,P::console)).enabled,"satellite budget remained locked");
     check(app.field(F::matrix_link_rf_shift).text==old,"operator shift not restored");
@@ -2199,7 +2302,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            plan_rollover();power_menu();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
+            plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
             places();station_height();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);scheduled_contact(false);scheduled_contact(true);
         }

@@ -375,7 +375,8 @@ Processing simulate(const Profile&, const Crypto&, const Search&, std::span<cons
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {},
             const audio::CaptureMonitor& = {}, bool exclusive_audio = false,
-            const audio::ReceiveTuning& tuning = {});
+            const audio::ReceiveTuning& tuning = {},
+            audio::ChannelMode channels = audio::ChannelMode::left_mono);
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress
@@ -392,7 +393,7 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               const PlaybackProgress& = {}, double playback_gain = 1.0,
               unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {},
               const std::optional<CarrierSettings>& carrier = {},
-              TransmitPower courtesy = {});
+              TransmitPower courtesy = {}, audio::ChannelMode channels = audio::ChannelMode::left_mono);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
@@ -403,7 +404,7 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0,
               unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {},
-              TransmitPower courtesy = {});
+              TransmitPower courtesy = {}, audio::ChannelMode channels = audio::ChannelMode::left_mono);
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
@@ -418,6 +419,6 @@ void transmit_noise(const Profile&, std::string_view device, float amplitude,
                     const Observe& = {}, const ObserveTone& = {}, const PlaybackProgress& = {},
                     double playback_gain = 1.0, const ObservePlaybackFhss& = {},
                     const std::optional<CarrierSettings>& carrier = {},
-                    TransmitPower courtesy = {});
+                    TransmitPower courtesy = {}, audio::ChannelMode channels = audio::ChannelMode::left_mono);
 
 } // namespace datapump::matrix

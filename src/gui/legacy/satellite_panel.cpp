@@ -4,6 +4,7 @@
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/beacon_history.hpp"
+#include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
@@ -62,6 +63,25 @@ const legacy::Frequency* ft_preset(const Mode& m,Profile profile) {
         if(e.satellite_norad==m.norad&&e.profile==profile&&
            std::abs(double(e.dial_hz)+e.audio_hz-m.downlink_hz)<=m.bandwidth_hz/2)return &e;
     return nullptr;
+}
+// Keep the scale and the physical dials in the same spacecraft frame.
+// Tuning an audio carrier in the waterfall moves the indicated signal
+// and the reciprocal uplink, while the nominal receive dial stays put.
+struct LinearChannel {
+    double down,audio;
+    const legacy::Frequency* preset;
+};
+LinearChannel linear_channel(const Mode& m,std::string_view op,const legacy::Config& config) {
+    const bool mic=voice(op);
+    const auto* preset=op=="ft8"||op=="ft4"?ft_preset(m,config.mode):nullptr;
+    const double audio=mic?1500.:config.carrier_hz;
+    const double reference=!mic&&config.mode==Profile::morse?700.:1500.;
+    // The QO-100 envelope midpoint is the BPSK beacon. Use a separate
+    // starting channel for each operation, even at explicit offset zero.
+    const double center=m.geostationary()?
+        (mic?10489700000.:config.mode==Profile::morse?10489520000.:10489600000.):m.downlink_hz;
+    const double dial=preset?double(preset->dial_hz):center-reference;
+    return {dial+audio,audio,preset};
 }
 std::optional<std::size_t> preset_target(const legacy::Frequency& entry) {
     if(!entry.profile||!entry.satellite_norad)return {};
@@ -141,7 +161,7 @@ RigPlan park() {return {440000000,0,false,true,{},RigProfile::quiet,2541};}
 
 std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_view op,
         const legacy::Config& config,std::optional<double> manual,double limit,double tx_gain_dbi,
-        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo) {
+        FrequencyTrim trim,std::optional<double> utc,GeoConverters geo,bool operator_audio) {
     if(!m.geostationary())geo={};
     else if(m.norad!=43700||!(geo.rx_lo_hz>0))return {};
     const auto placement=dial_offsets(m,op,manual);
@@ -172,23 +192,16 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
         // FM repeaters have no linear transponder demand model.
         const double watts=limit>satellite_power_limit_threshold_watts?1.:limit;
         return RigPlan{(m.downlink_hz+offset)*q,up/q,false,false,watts,RigProfile::fm_voice,
-                       op=="so50-tone"?744u:670u};
+                       op=="so50-tone"&&!operator_audio?744u:670u};
     }
-    const bool mic=voice(op);
-    const double audio=mic?1500:config.carrier_hz;
-    const auto* preset=op=="ft8"||op=="ft4"?ft_preset(m,config.mode):nullptr;
+    // A borrowed split keeps the operator's paired frequencies (including
+    // the 1500 Hz voice reference) but takes audio from USB, never the mic.
+    // Its caller cannot claim an exemption based on Legacy's Morse profile.
+    const bool mic=voice(op)&&!operator_audio;
     if((op=="ft8"&&config.mode!=Profile::ft8)||(op=="ft4"&&config.mode!=Profile::ft4))return {};
-    // Preserve the FT dial as the operator moves through the waterfall.
-    // CW and other data modes also keep the same passband. A waterfall
-    // click moves the audio decoder and reciprocal uplink, not the signal.
-    const double reference=!mic&&config.mode==Profile::morse?700:1500;
-    // The QO-100 envelope midpoint is the BPSK beacon. Offset is relative
-    // to a usable channel for the operation, including when explicitly 0.
-    const double center=m.geostationary()?
-        (mic?10489700000.:config.mode==Profile::morse?10489520000.:10489600000.):m.downlink_hz;
-    const double dial=preset?double(preset->dial_hz):center-reference;
-    const double down=dial+audio+offset;
-    const double pair_delta=dial+audio+placement.rx-m.downlink_hz;
+    const auto [nominal,audio,preset]=linear_channel(m,op,config);
+    const double down=nominal+offset;
+    const double pair_delta=nominal+placement.rx-m.downlink_hz;
     if(!std::isfinite(pair_delta)||std::abs(pair_delta)>m.bandwidth_hz/2)return {};
     const double rx=down*q-audio-geo.rx_lo_hz;
     if(!civ_dial_hz(rx))return {};
@@ -215,7 +228,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     // retain their native envelopes and have no scheduled peer link budget.
     const double watts=uplink_watts(m,p,limit,tx_gain_dbi,result.tx_dial_hz);
     if(mic&&watts<=0&&!m.geostationary())return {}; // Never invite microphone PTT on a simplex downlink.
-    if(watts>0&&(m.norad!=24278||mic||config.mode==Profile::morse))result.tx_power_watts=watts;
+    if(watts>0&&(m.norad!=24278||mic||(!operator_audio&&config.mode==Profile::morse)))result.tx_power_watts=watts;
     else {result.receive_only=true;result.tx_dial_hz=0;}
     return result;
 }
@@ -459,18 +472,51 @@ void SatellitePanel::release(bool restore) {
     }
     usb_={};mixer_={};next_usb_=0;target_.reset();
 }
-void SatellitePanel::show(bool value) {
-    if(value==visible_)return;
-    visible_=value;
-    if(value) {
-        map_time_.follow();map_now_=0;map_positions_.clear();
-        reload();invalidate();
-        f(F::legacy_sat_status).text="Checking local USB and pass geometry…";
-    } else {
+void SatellitePanel::show(bool value,bool observe) {
+    observe=value&&observe;
+    if(value==visible_&&observing_==observe)return;
+    const bool entering=value&&!visible_;
+    if(visible_&&(!value||observe)) {
         release();scan_finish();
+        // Never resume the timer tone or duplex authorization after a handoff.
         if(f(F::legacy_sat_operation).selected=="so50-tone")f(F::legacy_sat_operation).selected="fm";
+        f(F::legacy_sat_qo_monitor).selected="rx";geo_.monitor=false;
+    }
+    visible_=value;
+    observing_=observe;
+    if(entering) {
+        map_time_.follow();map_now_=0;map_positions_.clear();
+        reload();
+    }
+    if(value) {
+        invalidate();
+        f(F::legacy_sat_status).text=observe?"Map only · Matrix controls tuning":"Checking local USB and pass geometry…";
     }
     setup_visibility();
+}
+bool SatellitePanel::radio_confirmed(bool external) const {
+    if(!visible_||!tracking()||!usb_||!hardware_.monitor||
+       hardware_.monitor->connection_epoch()!=radio_epoch_||
+       !hardware_.monitor->tuned(target_.value_or(catalog().size())))return false;
+    // A manual transmission borrowing the Legacy split can hold PTT.
+    // Legacy receive and playback preflight still require PTT released.
+    return hardware_.monitor->physical_ptt()?external&&!dirty_:ready_;
+}
+std::string SatellitePanel::radio_dial() const {
+    return radio_confirmed(external_operator_)?std::to_string(std::llround(plan_.rx_dial_hz)):"";
+}
+std::string SatellitePanel::radio_mode() const {
+    if(!radio_confirmed(external_operator_))return {};
+    if(plan_.profile==RigProfile::fm_voice||plan_.profile==RigProfile::quiet)return "FM";
+    return plan_.profile==RigProfile::data?"USB-D":"USB";
+}
+std::string SatellitePanel::radio_audio(bool external) const {
+    return target_&&radio_confirmed(external&&external_operator_)?usb_.pcm:"";
+}
+bool SatellitePanel::operator_audio_tx() const {
+    return external_operator_&&!scan_&&!dirty_&&target_&&plan_.operator_ptt&&
+        plan_.profile==RigProfile::data&&!plan_.receive_only&&plan_.tx_power_watts&&
+        radio_confirmed(true)&&hardware_.monitor->usb_mod_level().value_or(0)>0;
 }
 void SatellitePanel::render_map() {
     const auto preview=map_time_.selection();
@@ -505,7 +551,7 @@ std::string SatellitePanel::map_caption() const {
     return selection?"Preview "+stamp+" · left edge for live":"Live "+stamp+" · "+map_.caption();
 }
 void SatellitePanel::toggle_tracking() {
-    if(!visible_)return;
+    if(!visible_||observing_)return;
     if(tracking_) {tracking_=false;release();}
     else {apply();tracking_=!dirty_;if(tracking_)release_result_.reset();}
 }
@@ -515,6 +561,78 @@ void SatellitePanel::show_offset() {
     auto& field=f(F::legacy_sat_offset);
     field.transient_text=field.text.empty()?(offset_?"Auto · Apply":"Auto"):"";
     field.disabled_text=field.transient_text;
+}
+void SatellitePanel::clear_scale_offset() {
+    if(!scale_offset_)return;
+    offset_.reset();scale_offset_=false;
+    f(F::legacy_sat_offset).text.clear();show_offset();
+}
+std::optional<std::size_t> SatellitePanel::scale_index() const {
+    const auto& selected=f(F::legacy_sat_target).selected;
+    if(selected=="auto")return target_;
+    std::size_t index=0;
+    const auto [end,error]=std::from_chars(selected.data(),selected.data()+selected.size(),index);
+    if(error!=std::errc{}||end!=selected.data()+selected.size()||index>=catalog().size())return {};
+    return index;
+}
+double SatellitePanel::scale_hz() const {
+    const auto index=scale_index();
+    if(!index)return 0;
+    const auto& m=catalog()[*index];
+    const auto& op=f(F::legacy_sat_operation).selected;
+    if(!compatible(m,op))return 0;
+    if(op=="beacon")return offset_?m.selected_beacon_hz()+*offset_:follow_beacon_hz(m,last_utc_);
+    if(m.fm_only)return m.downlink_hz+offset_.value_or(0.);
+    // Show the channel coupled to TX. Receiver-only corrections, including
+    // RS-44's oscillator bias, do not move the nominal scale or its needle.
+    const auto shifts=dial_offsets(m,op,offset_);
+    return linear_channel(m,op,scale_config_).down+shifts.rx-(m.inverting?shifts.sum:0.);
+}
+bool SatellitePanel::tune_scale(const ScalePoint& point) {
+    const auto index=scale_index();
+    if(!visible_||observing_||dirty_||scan_||!index||!f(F::legacy_sat_target).enabled||
+       !f(F::legacy_sat_operation).enabled||!std::isfinite(point.downlink_hz)||
+       (hardware_.monitor&&(hardware_.monitor->physical_ptt()||(lease_&&lease_->current(*hardware_.monitor)))))
+        return false;
+    const auto& m=catalog()[*index];
+    const auto hz=point.downlink_hz;
+    auto op=f(F::legacy_sat_operation).selected;
+    auto config=scale_config_;
+    std::optional<double> offset;
+    if(point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary) {
+        if(hz<=0||(hz!=m.beacon_hz&&hz!=m.auxiliary_beacon_hz&&
+           !(m.norad==43700&&(hz==10489750000.||hz==10490000000.))))return false;
+        op="beacon";
+        config={Profile::morse,700.};
+        // Keep direct CW references in automatic acquisition. Hold a
+        // chosen TO-108 carrier instead of alternating away after 30 s.
+        if(hz!=m.selected_beacon_hz()||(m.beacon_hz&&m.auxiliary_beacon_hz))
+            offset=hz-m.selected_beacon_hz();
+    } else if(point.mark==ScaleMark::fm) {
+        if(!m.fm_only||(hz!=m.downlink_hz&&hz!=m.downlink_hz+alternate_fm_shift_hz(m)))return false;
+        op="fm"; // A scale click never arms the SO-50 timer tone.
+        if(hz!=m.downlink_hz)offset=hz-m.downlink_hz;
+    } else {
+        if(m.receive_only()||std::abs(hz-m.downlink_hz)>m.bandwidth_hz/2)return false;
+        if(point.mark==ScaleMark::ft) {
+            if(op!="ft8")op="ft4";
+            config={op=="ft8"?Profile::ft8:Profile::ft4,1500.};
+            const auto* preset=ft_preset(m,config.mode);
+            if(!preset||hz!=double(preset->dial_hz)+preset->audio_hz)return false;
+        } else if(op=="beacon")op="data";
+        if(!compatible(m,op))return false;
+        // Derive the paired uplink again in radio_plan. A scale position
+        // never supplies a raw hardware dial, power, or transmit command.
+        offset=hz-linear_channel(m,op,config).down;
+    }
+    // Pin a live Auto selection before changing mode. A scanner or a
+    // subsequent pass must not inherit a click meant for another relay.
+    f(F::legacy_sat_target).selected=f(F::legacy_sat_list).selected=std::to_string(*index);
+    f(F::legacy_sat_operation).selected=op;
+    scale_config_=config;offset_=offset;scale_offset_=offset.has_value();
+    f(F::legacy_sat_offset).text=offset?fixed(*offset,*offset==std::round(*offset)?0:1):"";
+    show_offset();setup_visibility();invalidate();
+    return true;
 }
 void SatellitePanel::apply() {
     const auto lat=parse(f(F::legacy_sat_latitude).text,90),lon=parse(f(F::legacy_sat_longitude).text,180);
@@ -570,12 +688,13 @@ bool SatellitePanel::edit(F field,std::string_view value) {
                    (field<F::legacy_sat_qo_rx_lo||field>F::legacy_sat_qo_gain)&&
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
     f(field).text=value;
-    if(field==F::legacy_sat_offset)show_offset();
+    if(field==F::legacy_sat_offset) {scale_offset_=false;show_offset();}
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
 void SatellitePanel::profile(Profile mode) {
     auto& op=f(F::legacy_sat_operation).selected;
     if(op=="beacon"&&mode==Profile::morse)return;
+    clear_scale_offset();
     op=mode==Profile::ft8?"ft8":mode==Profile::ft4?"ft4":"data";
     auto& target=f(F::legacy_sat_target).selected;
     if(target!="auto"&&!compatible(catalog()[std::stoul(target)],op)) {
@@ -621,8 +740,8 @@ bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(scan_&&f(F::legacy_sat_target).selected==std::to_string(*index)&&
        requested_profile()==entry.profile&&!offset_)return true;
     if(!scan_)scan_=ScanRestore{f(F::legacy_sat_operation).selected,f(F::legacy_sat_target).selected,
-                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_};
-    offset_.reset();f(F::legacy_sat_offset).text.clear();show_offset();
+                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,scale_offset_};
+    offset_.reset();scale_offset_=false;f(F::legacy_sat_offset).text.clear();show_offset();
     preset(entry);
     return true;
 }
@@ -641,7 +760,7 @@ void SatellitePanel::scan_finish() {
     f(F::legacy_sat_target).selected=scan_->target;
     f(F::legacy_sat_list).selected=scan_->list;
     f(F::legacy_sat_offset).text=scan_->trim;
-    offset_=scan_->offset;show_offset();scan_.reset();setup_visibility();invalidate();
+    offset_=scan_->offset;scale_offset_=scan_->scale_offset;show_offset();scan_.reset();setup_visibility();invalidate();
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;
@@ -682,6 +801,8 @@ bool SatellitePanel::select(F field,std::string_view value) {
         field!=F::legacy_sat_gain&&field!=F::legacy_sat_minimum)return false;
     auto& state=f(field);
     if(!state.enabled||!std::ranges::any_of(state.options,[&](const auto& choice){return choice.id==value;}))return true;
+    if((field==F::legacy_sat_target||field==F::legacy_sat_operation)&&value!=state.selected)
+        clear_scale_offset();
     state.selected=value;
     auto& target=f(F::legacy_sat_target).selected;
     auto& op=f(F::legacy_sat_operation).selected;
@@ -724,6 +845,7 @@ void SatellitePanel::refresh(bool edit) {
 }
 
 bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) {
+    scale_config_=config;
     if(!visible_||(utc<next_update_&&utc>next_update_-1))return false;
     const bool time_jump=sending&&(utc<last_utc_||utc-last_utc_>3);
     last_utc_=utc;
@@ -732,7 +854,7 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
     const auto generation=usb_;
     const auto was_ready=ready_;
     const auto old_plan=plan_;
-    if(tracking_&&(utc>=next_usb_||utc<next_usb_-2)) {
+    if(tracking()&&(utc>=next_usb_||utc<next_usb_-2)) {
         auto device=hardware_.discover(port_,serial_);
         // Pin the first physical station across USB re-enumeration. A
         // different rig must never inherit the selected pass or a send.
@@ -749,7 +871,7 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
     update(utc,config,sending);
     // A short CI-V outage can fit entirely between consecutive GUI polls.
     // Renew the capture and its time/offset history even at the same port.
-    const auto epoch=hardware_.monitor?hardware_.monitor->connection_epoch():0;
+    const auto epoch=!observing_&&hardware_.monitor?hardware_.monitor->connection_epoch():0;
     const bool change=radio_epoch_!=epoch||old!=target_||generation!=usb_||old_plan.profile!=plan_.profile||
         old_plan.receive_only!=plan_.receive_only;
     radio_epoch_=epoch;
@@ -830,14 +952,17 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
     const auto& m=catalog()[index];
     auto trim=trims_.get(m);
     const auto it=references_.find(index);
-    if(!offset_&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
+    if((!offset_||scale_offset_)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
         if(const auto b=relay_receive_bias(it->second.track,m.norad,m.beacon_hz,utc))
             trim.rx_hz=*b/q;
+    // A selected channel fixes the nominal pair but retains the measured
+    // receiver correction. A typed numeric offset keeps its manual meaning.
+    if(scale_offset_&&m.norad==44909&&!trim.rx_hz)trim.rx_hz=rs44_reference_rx_trim_hz;
     return trim;
 }
 void SatellitePanel::update(double utc,const legacy::Config& config,bool sending) {
     const auto& op=f(F::legacy_sat_operation).selected;
-    update_references(utc,op=="beacon"&&!sending&&tracking_&&!dirty_,sending);
+    if(!observing_)update_references(utc,op=="beacon"&&!sending&&tracking_&&!dirty_,sending);
     const auto& wanted=f(F::legacy_sat_target).selected;
     const auto minimum=std::stod(f(F::legacy_sat_minimum).selected);
     const double power=parse(f(F::legacy_sat_power).selected,100).value_or(0.);
@@ -869,10 +994,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         if(p&&!geo_idle)positions.push_back({i,*p,compatible(m,op)});
         const bool dark=p&&m.norad==7530&&sunlight_fraction(*p,utc)==0;
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
-        auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,offset_,power,leo_gain,
-            calibration(i,utc,q),utc,geo):std::nullopt;
+        const auto channel=scale_offset_&&id!=wanted?std::nullopt:offset_;
+        auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,leo_gain,
+            calibration(i,utc,q),utc,geo,external_operator_):std::nullopt;
         double carrier=candidate&&op=="beacon"&&direct_carrier(m)?candidate->rx_dial_hz+700.:0.;
-        if(candidate&&op=="beacon"&&!offset_&&references_.contains(i)&&
+        if(candidate&&op=="beacon"&&!channel&&references_.contains(i)&&
            !(m.beacon_only&&trims_.get(m).rx_hz)) {
             const auto& ref=references_.at(i);
             const double bias=beacon_tuning_bias(ref.track,m.norad,m.beacon_hz,utc);
@@ -888,9 +1014,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
                 candidate->rx_dial_hz=held.value_or(m.beacon_hz*q)+bias-1550.;
             }
         }
+        const bool borrowed_voice=external_operator_&&automatic&&(op=="voice"||op=="ssb");
         const std::string reason=!p?"No TLE":geo_idle?"Manual":m.geostationary()&&!candidate?"Check Setup":
             !compatible(m,op)?(m.fm_only?"FM":m.beacon_only?"Beacon":"Other"):
             automatic&&op=="beacon"&&!m.beacon_hz?"Manual":
+            borrowed_voice&&candidate&&(candidate->receive_only||m.fm_only)?"RX only":
             !candidate?"No split":dark?"Eclipse":p->elevation_deg<minimum?"Low":"";
         if(reason.empty()&&(automatic||wanted==id)&&(!sending||target_==i)) {
             // Keep a usable pass through culmination and overlapping passes.
@@ -900,7 +1028,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             const bool probe=automatic&&!scan_&&!sending&&target_&&*target_!=i&&
                 catalog()[*target_].norad==7530&&m.norad==7530&&
                 utc>=target_since_+120&&
-                (!hardware_.monitor||!hardware_.monitor->physical_ptt());
+                (observing_||!hardware_.monitor||!hardware_.monitor->physical_ptt());
             const double score=p->elevation_deg+(target_==i?180:probe?181:0);
             if(score>best_score) {
                 best_score=score;best=i;plan=*candidate;position=*p;beacon_rf=carrier;
@@ -953,10 +1081,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         }
     }
     if(target_!=best||utc<target_since_)target_since_=utc;
+    plan.operator_ptt=external_operator_&&plan.profile==RigProfile::data;
     target_=best;plan_=plan;
     ready_=false;
     const auto index=best.value_or(catalog().size());
-    if(tracking_&&usb_) {
+    if(tracking()&&usb_) {
         auto& monitor=hardware_.monitor;
         if(!monitor)monitor=std::make_shared<Monitor>();
         monitor->set_auto_reconnect(true);
@@ -1010,7 +1139,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         if(!plan.receive_only) {
             status+="   TX "+mhz(plan.tx_dial_hz)+(fm?(plan.tone_tenths_hz==744?" FM · 74.4 Hz":" FM · 67 Hz"):
                                                   plan.tx_lsb?" LSB":" USB");
-            if(!voice(op))status+="-D";
+            if(plan.profile==RigProfile::data)status+="-D";
             status+=" · "+power_target(*plan.tx_power_watts,plan.tx_dial_hz);
             if(!fm&&power>satellite_power_limit_threshold_watts) {
                 // Use the held, quantized RF setting. A voice waveform or
@@ -1037,7 +1166,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             const double low=requested_rf-(plan.tx_lsb?hi:lo),high=requested_rf+(plan.tx_lsb?lo:hi);
             if(m.geostationary()) {
                 status+=" · Full duplex · below beacon";
-                const auto emission=voice(op)?Qo100Emission::voice:
+                const auto emission=external_operator_?Qo100Emission::digital:voice(op)?Qo100Emission::voice:
                     config.mode==Profile::morse?Qo100Emission::cw:Qo100Emission::digital;
                 if(qo100_window(low,high,emission)==Qo100Window::outside) {
                     status+=" · Check segment";
@@ -1077,7 +1206,10 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
                     " for validation. "+detail;
         }
         if(!scan_&&op!="beacon"&&(calibration.rx_hz||calibration.tx_hz!=0)) {
-            const auto note=std::string(calibration.rx_hz&&!trims_.get(m).rx_hz?"Multi-pass RX ":"RX trim ")+
+            const bool reference=m.norad==44909&&scale_offset_&&!trims_.get(m).rx_hz&&
+                calibration.rx_hz==rs44_reference_rx_trim_hz;
+            const auto note=std::string(reference?"Reference RX ":
+                calibration.rx_hz&&!trims_.get(m).rx_hz?"Multi-pass RX ":"RX trim ")+
                 (calibration.rx_hz?fixed(*calibration.rx_hz,1):"Auto")+
                 " · TX trim "+fixed(calibration.tx_hz,1)+" Hz"+
                 (plan.receive_only&&calibration.tx_hz!=0?" · check uplink range":"");
@@ -1097,7 +1229,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         readings=history_->detail;
         zero_po=best&&history_->zero_po_target==best&&history_->serial==usb_.serial;
     }
-    if(!tracking_)status+="\nTracking stopped"+(release_result_?" · "+release_note(*release_result_):std::string{});
+    if(observing_)status+="\nMap only · Matrix controls tuning";
+    else if(!tracking_)status+="\nTracking stopped"+(release_result_?" · "+release_note(*release_result_):std::string{});
     else if(!usb_)status+="\n"+usb_.error;
     else {
         const auto& monitor=*hardware_.monitor;
@@ -1106,9 +1239,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         else if(!ready_)status+="\nWait before PTT · "+monitor.status();
         else if(!best)status+="\nParked · 440.000 MHz FM · TSQL";
         else if(plan.receive_only)status+="\nRX only · keep PTT released";
-        else if(op=="so50-tone")status+="\nManual PTT 2 s if needed · then select FM voice";
-        else if(voice(op))status+="\nIC-7100 tuned · radio mic and PTT";
+        else if(op=="so50-tone"&&!external_operator_)status+="\nManual PTT 2 s if needed · then select FM voice";
+        else if(plan.profile==RigProfile::ssb_voice||plan.profile==RigProfile::fm_voice)
+            status+="\nIC-7100 tuned · radio mic and PTT";
         else if(!plan.receive_only&&monitor.usb_mod_level()==0)status+="\nUSB MOD muted · RX only";
+        else if(plan.operator_ptt)status+="\nUSB audio · manual PTT";
         else if(!sending&&zero_po&&!plan.receive_only)status+="\nRX · last TX PO 0/255 · verify RF separately";
         else status+="\n"+monitor.status();
         detail+="\n"+usb_.port+" · "+usb_.pcm;
@@ -1117,7 +1252,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             if(sending&&monitor.transmit_ready()) {
                 if(const auto meters=monitor.meter_status();!meters.empty())live+=meters+"\n";
             }
-            if(best&&!voice(op)&&!plan.receive_only)live+="USB MOD "+raw(monitor.usb_mod_level())+" · ";
+            if(best&&plan.profile==RigProfile::data&&!plan.receive_only)live+="USB MOD "+raw(monitor.usb_mod_level())+" · ";
             readings=live+playback_level(mixer_)+"\n"+readings;
         }
     }
@@ -1130,11 +1265,12 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
 }
 
 bool SatellitePanel::can_send() const {
-    return !scan_&&visible_&&tracking_&&!dirty_&&ready_&&target_&&usb_&&plan_.profile==RigProfile::data&&
+    return !external_operator_&&!scan_&&visible_&&tracking()&&!dirty_&&ready_&&target_&&usb_&&plan_.profile==RigProfile::data&&
         !plan_.receive_only&&plan_.tx_power_watts&&hardware_.monitor->tuned(*target_)&&
         hardware_.monitor->usb_mod_level().value_or(0)>0;
 }
 std::string SatellitePanel::receive_wait_reason() const {
+    if(observing_)return "Map only · Matrix controls tuning";
     if(!tracking_)return "Tracking stopped · Start tracking to resume RX";
     if(!usb_)return usb_.error.empty()?"Looking for the IC-7100 USB audio device…":usb_.error;
     if(hardware_.monitor&&hardware_.monitor->physical_ptt())return "Microphone PTT held · RX paused";
@@ -1147,7 +1283,7 @@ Monitor::FtCorrector SatellitePanel::ft_corrector() const {
     return Monitor::ft_corrector(hardware_.monitor,*target_);
 }
 bool SatellitePanel::configure(legacy::Settings& settings,bool sending) {
-    if(!tracking_||!usb_||!target_||!ready_||!hardware_.monitor||
+    if(!tracking()||!usb_||!target_||!ready_||!hardware_.monitor||
        hardware_.monitor->connection_epoch()!=radio_epoch_||(sending&&!can_send()))return false;
     settings.device=usb_.pcm;settings.exclusive=true;settings.minimum_hardware_rate=48000;
     settings.ft_tone_hz.clear();
@@ -1180,11 +1316,12 @@ bool SatellitePanel::configure(legacy::Settings& settings,bool sending) {
         if(!pos)return false;
         // Undo only Doppler. Preserve the selected cursor, translator trim
         // and sideband. The RF step already covers the complete reservation.
+        const auto trim=calibration(*target_,last_utc_,1-pos->range_rate_km_s/299792.458);
         pos->range_rate_km_s=0;
         const double tx_lo=m.geostationary()?geo_.tx_lo_hz:0.;
         const auto nominal=radio_plan(m,*pos,op,settings.config,offset_,
             parse(f(F::legacy_sat_power).selected,100).value_or(0.),std::stod(f(F::legacy_sat_gain).selected),
-            trims_.get(m),{},geo_);
+            trim,{},geo_);
         if(!nominal||nominal->receive_only||nominal->tx_lsb!=plan_.tx_lsb)return false;
         if(auto path=ft_uplink(orbit,site_,fit,*nominal,settings.config,start,tx_lo)) {
             settings.ft_tone_hz=std::move(path->tone_hz);

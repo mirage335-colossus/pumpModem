@@ -8,14 +8,14 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     c.byte_limit=32768;
     switch(slot) {
     case Slot::fast_profile:case Slot::fast_expected_snr:case Slot::fast_volume:
-    case Slot::fast_baseband_oscillator:case Slot::fast_shift_oscillator:case Slot::fast_spread:
-    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_shift_hz:case Slot::fast_epoch:case Slot::fast_mark_tape:
+    case Slot::fast_spread:
+    case Slot::fast_selective:case Slot::fast_margin:case Slot::fast_epoch:case Slot::fast_mark_tape:
         c.purpose=ControlPurpose::operating_parameter;break;
     case Slot::clear:case Slot::fast_transmit:case Slot::fast_cancel:case Slot::fast_transmit_noise:
         c.purpose=ControlPurpose::operation;break;
     case Slot::fast_receive_time:
         c.purpose=ControlPurpose::setup;break;
-    case Slot::fast_device:case Slot::fast_mono:case Slot::fast_exclusive:
+    case Slot::fast_exclusive:
     case Slot::fast_encryption:case Slot::fast_key:case Slot::fast_open_key:case Slot::fast_generate_key:
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
     case Slot::fast_timing_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
@@ -34,15 +34,13 @@ Control placed(Kind kind,Field field,Command command,const char* label,Slot slot
     case Slot::fast_pure_ciphertext:case Slot::fast_line_code:case Slot::fast_differential:
     case Slot::fast_timing_marker:case Slot::fast_terminator_marker:case Slot::fast_preamble_marker:
         c.page=Page::fast_modem;c.developer_only=true;break;
-    case Slot::clear:case Slot::fast_airtime:case Slot::fast_device:case Slot::fast_profile:
-    case Slot::fast_expected_snr:case Slot::fast_mono:case Slot::fast_volume:case Slot::fast_exclusive:case Slot::fast_diagnostics:
+    case Slot::clear:case Slot::fast_airtime:case Slot::fast_profile:
+    case Slot::fast_expected_snr:case Slot::fast_volume:case Slot::fast_exclusive:case Slot::fast_diagnostics:
         c.persistent=true;break;
     default:break;
     }
-    c.open_upward=slot==Slot::fast_device||slot==Slot::fast_profile||slot==Slot::fast_expected_snr||
-        slot==Slot::fast_mono||slot==Slot::fast_volume||slot==Slot::fast_baseband_oscillator||
-        slot==Slot::fast_shift_oscillator||slot==Slot::fast_spread||slot==Slot::fast_selective||
-        slot==Slot::fast_margin||slot==Slot::fast_shift_hz;
+    c.open_upward=slot==Slot::fast_profile||slot==Slot::fast_expected_snr||
+        slot==Slot::fast_volume||slot==Slot::fast_spread||slot==Slot::fast_selective||slot==Slot::fast_margin;
     return c;
 }
 Control plot(Bitmap bitmap,const char* label,Slot slot,const char* help) {
@@ -77,9 +75,6 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::fast_fec,Command::none,"Interleaved Reed–Solomon",Slot::fast_fec),
         placed(Kind::choice,Field::fast_ofdm,Command::none,"OFDM",Slot::fast_ofdm,
             "Auto permits a supported multicarrier QAM or parallel FSK waveform. Force Disable selects a supported single-carrier waveform. Match the waveform at both ends."),
-        placed(Kind::choice,Field::fast_device,Command::none,"Audio device",Slot::fast_device,
-            "Exclusive uses the system default or a selected ALSA hardware device. Shared TX · Exclusive RX uses the system defaults and keeps exclusive input gain control. Other playback can mix with the signal."),
-        placed(Kind::choice,Field::fast_mono,Command::none,"",Slot::fast_mono,"Choose Left mono, Right mono, or Stereo. Fast profiles start in Left mono. Mono devices use their sole channel."),
         placed(Kind::choice,Field::fast_volume,Command::none,"TX volume",Slot::fast_volume,transmit_volume_help),
         placed(Kind::toggle,Field::fast_exclusive,Command::none,"Exclusive",Slot::fast_exclusive,
             "Use exclusive hardware access. Choose shared TX in Audio device to keep exclusive receive gain control while allowing other applications to share playback. Turning Exclusive off restores your shared audio device."),
@@ -147,18 +142,12 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::choice,Field::fast_sim_noise_spectrum,Command::none,"Noise spectrum",Slot::none);
             c.page=Page::fast_simulation;c.row=1;c.stretch=1;c.purpose=ControlPurpose::planning;
             c.help="Simulation only. Shapes the modeled receiver noise. Add Expected SNR noise is a separate test control.";return c;}(),
-        placed(Kind::choice,Field::fast_sim_baseband_oscillator,Command::none,"Baseband oscillator",Slot::fast_baseband_oscillator,
-            "Declared relative oscillator bound for receiver search and automatic transmission settings. Values describe both ends, not measured device performance or hardware control. Simulation and explicit loopback tests also inject the selected model; ordinary Live transmission stays clean."),
-        placed(Kind::choice,Field::fast_sim_shift_oscillator,Command::none,"Shift oscillator",Slot::fast_shift_oscillator,
-            "Declares the RF oscillator bound. SSB and FM default to the IC-7100 model, ±0.5 ppm per radio."),
         placed(Kind::choice,Field::fast_sim_spread,Command::none,"Doppler / delay",Slot::fast_spread,
             "Sets the expected Doppler width and differential delay. IC-7100 FM offers None for line of sight and HF best for short-range multipath. Auto assumes diffuse fading for nonzero spread. Simulation and explicit loopback apply the selected spread."),
         placed(Kind::choice,Field::fast_sim_selective,Command::none,"Selective AM",Slot::fast_selective,
             "Applies frequency-selective amplitude variation in Simulation and explicit loopback. Slow uses 0.1 Hz, Fast uses 1 Hz, and Each applies both. Pre-data settling follows the selected waveform. Select None for Live audio."),
         placed(Kind::text,Field::fast_sim_margin,Command::none,"Search margin (x)",Slot::fast_margin,
             "The default is 1×. On IC-7100 profiles this scales the RF tuning allowance. For other profiles it scales the audio receiver bounds."),
-        placed(Kind::text,Field::fast_sim_shift_hz,Command::none,"Shift frequency (Hz)",Slot::fast_shift_hz,
-            "Converts the declared shift oscillator error to a frequency allowance. SSB defaults to 54 MHz and FM defaults to 450 MHz. Tune the radio to bring the signal into its passband."),
         [] {auto c=placed(Kind::label,Field::fast_sim_status,Command::none,"",Slot::none);
             c.page=Page::fast_simulation;c.row=2;c.stretch=3;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=placed(Kind::action,Field::count,Command::fast_transmit,"Transmit",Slot::none);

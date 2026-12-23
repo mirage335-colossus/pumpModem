@@ -68,11 +68,12 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        require(selector->params.options.size()==4&&selector->params.options[0].name=="Fast Modem"&&
+        require(selector->params.options.size()==5&&selector->params.options[0].name=="Fast Modem"&&
             selector->params.options[1].name=="Matrix Modem"&&selector->params.options[1].value=="matrix"&&
-            selector->params.options[0].value=="fast"&&selector->params.options[2].name=="Legacy Modem"&&
-            selector->params.options[2].value=="legacy"&&selector->params.options[3].name=="Legacy Monitor"&&
-            selector->params.options[3].value=="legacy-monitor"&&selector->params.value=="matrix"&&
+            selector->params.options[0].value=="fast"&&selector->params.options[2].name=="Satellite Modem"&&
+            selector->params.options[2].value=="satellite"&&selector->params.options[3].name=="Legacy Modem"&&
+            selector->params.options[3].value=="legacy"&&selector->params.options[4].name=="Legacy Monitor"&&
+            selector->params.options[4].value=="legacy-monitor"&&selector->params.value=="matrix"&&
             application.field(ui::Field::fast_mode).selected=="matrix","Rev modem selector did not default to the declared Matrix Modem choice");
         application.toggle(ui::Field::fast_mode,true);
         application.select(ui::Field::fast_mode,"invalid-mode");
@@ -163,10 +164,10 @@
             exclusive->checkbox->click(change);settle();
             require(!application.field(exclusive_field).checked,"Rev Exclusive callback did not restore shared audio");
             if(device_field!=ui::Field::count) {
-                auto* device=by_field(device_field).choice;
+                auto* device=by_field(ui::Field::transceiver_device).choice;
                 require(device&&allows_input(device)&&!device->params.options.empty(),
                     "Rev modem audio-device control is not a populated dropdown");
-                const auto last=application.field(device_field).options.back().id;
+                const auto last=application.field(ui::Field::transceiver_device).options.back().id;
                 device->params.value=last;device->onChange(change);settle();
                 require(application.field(device_field).selected==last,"Rev device dropdown selected the wrong device identity");
                 device->params.value="default";device->onChange(change);settle();
@@ -174,19 +175,21 @@
                     "Rev device dropdown did not restore the system default");
                 if(device_field==ui::Field::legacy_device) {
                     auto* squelch=by_field(ui::Field::legacy_squelch).choice;
-                    auto* channels=by_field(ui::Field::legacy_mono).choice;
+                    auto* channels=by_field(ui::Field::transceiver_channels).choice;
                     const ui::DesktopLayout layout(details.size.width,details.size.height);
                     const auto waterfall=layout[ui::Slot::legacy_waterfall];
                     const auto last=layout[ui::Slot::legacy_squelch];
-                    require(squelch&&allows_input(squelch)&&device->rect.x==ui::margin&&device->rect.y==squelch->rect.y&&
-                        channels&&allows_input(channels)&&channels->rect.y==device->rect.y&&
-                        device->rect.x+device->rect.w<channels->rect.x&&channels->rect.x+channels->rect.w<squelch->rect.x&&
-                        squelch->rect.x+squelch->rect.w==last.x+last.w&&
-                        (waterfall.x>last.x+last.w||waterfall.y+waterfall.h<device->rect.y-ui::label_height)&&
+                    const auto tabs_bounds=application.tabs_bounds(details.size.width,details.size.height);
+                    require(application.field(ui::Field::developer_mode).checked&&squelch&&allows_input(squelch)&&
+                        channels&&allows_input(channels)&&
+                        channels->rect.y==device->rect.y&&device->rect.x+device->rect.w<channels->rect.x&&
+                        selector->rect.y+selector->rect.h<=device->rect.y-ui::label_height&&
+                        device->rect.y+device->rect.h<=tabs_bounds.y&&
+                        squelch->rect.x+squelch->rect.w==last.x+last.w&&last.x+last.w<waterfall.x&&
                         squelch->rect.y+squelch->rect.h<volume->rect.y-ui::label_height,
-                        "Rev Legacy device, channels and squelch must fit beside or below the waterfall and above volume");
+                        "Rev device and channels must stay between modem and tabs with Legacy Squelch below the draft");
                     const auto& declarations=ui::console_screen();
-                    const auto device_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_device;});
+                    const auto device_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::transceiver_device;});
                     const auto squelch_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_squelch;});
                     require(device_declaration<squelch_declaration,"Rev Legacy keyboard traversal must reach Audio device before Squelch");
                 }
@@ -261,7 +264,9 @@
                                 "Rev Modem details did not display the editable OFDM policy");
                         };
                         verify_ofdm();
-                        for(const auto field:{ui::Field::fast_profile,ui::Field::fast_expected_snr,ui::Field::fast_symbol_rate,ui::Field::fast_mono}) {
+                        require(application.field(ui::Field::developer_mode).checked,
+                            "Rev Fast audio channels require Developer mode");
+                        for(const auto field:{ui::Field::fast_profile,ui::Field::fast_expected_snr,ui::Field::fast_symbol_rate,ui::Field::transceiver_channels}) {
                             auto* choice=by_field(field).choice;
                             const bool editable=field!=ui::Field::fast_symbol_rate;
                             require(choice&&!choice->resolved.hidden&&choice->dropdownText&&
@@ -416,7 +421,18 @@
         for(const auto size:{std::pair{legacy_size.width,legacy_size.height},
                              std::pair{legacy_size.min_width,legacy_size.min_height}}) {
             resize(size.first,size.second);
+            const auto& channel=by_field(ui::Field::transceiver_channels);
+            const auto* device=by_field(ui::Field::transceiver_device).choice;
+            require(device&&channel.element->resolved.hidden&&!allows_input(channel.choice),
+                "Rev Legacy exposed Channels outside Developer mode");
+            const auto expanded=device->rect.w;
+            application.toggle(ui::Field::developer_mode,true);settle();
+            require(!channel.element->resolved.hidden&&device->rect.w<expanded,
+                "Rev Legacy audio device did not yield space to Channels in Developer mode");
             verify_audio(ui::Field::legacy_volume,ui::Field::legacy_exclusive,ui::Field::legacy_device);
+            application.toggle(ui::Field::developer_mode,false);settle();
+            require(channel.element->resolved.hidden&&device->rect.w==expanded,
+                "Rev Legacy did not restore the ordinary station row");
         }
         resize(legacy_size.min_width,legacy_size.min_height-24);
         for(int frame=0;frame<3;++frame) {
@@ -460,7 +476,6 @@
         require(!toggle->value&&allows_input(toggle)&&!shellcode->value&&!allows_input(shellcode)&&
                 by_field(ui::Field::shellcode_mode).element->resolved.hidden,
             "Rev Developer and Shellcode did not start unchecked with Shellcode hidden");
-        const auto geometry=[](re::Element* element){return std::array<float,4>{element->rect.x,element->rect.y,element->rect.w,element->rect.h};};
         const auto placed_at=[](re::Element* element,ui::Rect expected) {
             return element->style->position.left.val==expected.x&&element->style->position.top.val==expected.y&&
                 element->style->size.width.val==expected.w&&element->style->size.height.val==expected.h;
@@ -469,23 +484,38 @@
         for(const auto* mode:{"fast","matrix","legacy"}) {
             re::Event change;selector->params.value=mode;selector->onChange(change);set_mode(false);
             require(application.field(ui::Field::fast_mode).selected==mode,"Rev developer fixture could not switch modems");
-            const auto header=geometry(by_field(ui::Field::developer_mode).element);
             for(bool checked:{false,true,false,true,false}) {
                 set_mode(checked);
                 require(application.field(ui::Field::developer_mode).checked==checked&&allows_input(toggle),
                     "Rev developer callback failed or hid itself");
+                auto& channels=by_field(ui::Field::transceiver_channels);
+                require(channels.element->resolved.hidden==!checked&&channels.choice&&
+                    allows_input(channels.choice)==(checked&&application.field(ui::Field::transceiver_channels).enabled),
+                    "Rev Channels did not follow Developer mode");
+                for(const auto field:{ui::Field::transceiver_fhss_lower,ui::Field::transceiver_fhss_upper}) {
+                    const auto& bound=by_field(field);
+                    require(bound.element->resolved.hidden==!checked&&bound.editor&&bound.suggestions&&
+                        bound.suggestions->resolved.hidden==!checked,
+                        "Rev FHSS offset fields and presets did not follow Developer mode");
+                }
+                auto* tuning=by_field(ui::Field::transceiver_tuning).choice;
+                require(tuning&&!tuning->resolved.hidden&&tuning->rect.y<selector->rect.y+selector->rect.h&&
+                    tuning->rect.y+tuning->rect.h>selector->rect.y&&
+                    tuning->rect.x>=toggle->rect.x+toggle->rect.w,
+                    "Rev Satellite Tuning did not occupy the modem selector row");
                 require(by_field(ui::Field::shellcode_mode).element->resolved.hidden==!checked&&
                     (checked||(!shellcode->value&&!application.field(ui::Field::shellcode_mode).checked)),
                     "Rev Developer mode did not show Shellcode or reset and hide its exception");
                 if(checked) {
-                    require(toggle->rect.x+toggle->rect.w<=shellcode->rect.x&&toggle->rect.y==shellcode->rect.y,
-                        "Rev Developer and Shellcode toggles overlap or use different rows");
+                    require(toggle->rect.x==shellcode->rect.x&&toggle->rect.y+toggle->rect.h<=shellcode->rect.y,
+                        "Rev Developer and Shellcode toggles did not stack without overlap");
                     if(std::string_view(mode)!="legacy") {
                         const auto clear=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
                             return b.control.slot==ui::Slot::clear&&!b.element->resolved.hidden;
                         });
-                        require(clear!=bindings.end()&&shellcode->rect.x+shellcode->rect.w<clear->element->rect.x&&
-                            shellcode->rect.y==clear->element->rect.y,"Rev Shellcode toggle overlaps Clear received");
+                        require(clear!=bindings.end()&&shellcode->rect.x+shellcode->rect.w<=tuning->rect.x&&
+                            tuning->rect.x+tuning->rect.w<clear->element->rect.x,
+                            "Rev Satellite Tuning overlaps Shellcode or Clear received");
                     }
                     re::Event click;shellcode->checkbox->click(click);settle();
                     const bool allowed=std::string_view(mode)!="matrix";
@@ -493,7 +523,11 @@
                         application.field(ui::Field::shellcode_mode).checked==allowed,
                         "Rev Shellcode callback did not obey the active modem's key policy");
                 }
-                require(geometry(by_field(ui::Field::developer_mode).element)==header,"Rev Developer changed persistent header placement");
+                for(const auto field:{ui::Field::developer_mode,ui::Field::transceiver_tuning,ui::Field::transceiver_device}) {
+                    const auto& item=by_field(field);
+                    const auto expected=application.control_layout(item.control,details.size.width,details.size.height);
+                    require(placed_at(item.element,expected.frame),"Rev Developer did not reflow the station header");
+                }
                 const auto expected_bounds=application.tabs_bounds(details.size.width,details.size.height);
                 const auto viewport=application.page_bounds(details.size.width,details.size.height);
                 for(const auto& [id,page]:pages)require(placed_at(page,viewport),"Rev modem switch retained a stale page viewport");
@@ -514,11 +548,30 @@
             }
             set_mode(true);
             for(const auto& tab:application.tab_layout(details.size.width,details.size.height))if(tab.visible&&tab.page!=ui::Page::console) {
-                re::Event click;tabs.at(tab.page)->click(click);settle();
+                re::Event click;tabs.at(tab.page)->click(click);
+                if(tab.page==ui::Page::legacy_satellite) {
+                    const auto tracking=ui::Command::legacy_sat_listen;
+                    if(application.command_label(tracking)=="Stop tracking")application.dispatch(tracking);
+                    require(application.command_label(tracking)=="Start tracking","Rev layout probe could not stop hardware tracking");
+                }
+                settle();
                 require(application.page()==tab.page&&displayed_page==tab.page,"Rev enabled tab could not be selected");
+                if(tab.page==ui::Page::legacy_satellite||tab.page==ui::Page::matrix_satellite) {
+                    const auto bar=std::find_if(bindings.begin(),bindings.end(),[](const auto& b){
+                        return b.control.bitmap==ui::Bitmap::satellite_tuning_bar;
+                    });
+                    require(bar!=bindings.end()&&bar->bitmap&&bar->caption&&!bar->element->resolved.hidden&&
+                        bar->bitmap->rect.h==bar->element->rect.h&&bar->caption->style->zIndex==1&&
+                        !bar->caption->interceptHits&&bar->caption->resolved.hidden,
+                        "Rev tuning bar lost plot height or intercepted gestures with its idle caption");
+                    require(by_field(ui::Field::transceiver_fhss_lower).element->resolved.hidden&&
+                            by_field(ui::Field::transceiver_fhss_upper).element->resolved.hidden,
+                        "Rev tracking retained the terrestrial FHSS bounds");
+                }
                 focus_control(tabs.at(tab.page));set_mode(false);
                 if(tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
-                   tab.page==ui::Page::legacy_radio||tab.page==ui::Page::matrix_fhss) {
+                   tab.page==ui::Page::legacy_radio||tab.page==ui::Page::legacy_satellite||
+                   tab.page==ui::Page::matrix_satellite||tab.page==ui::Page::matrix_fhss) {
                     require(application.page()==tab.page&&displayed_page==tab.page&&
                         !pages.at(tab.page)->resolved.hidden&&!tabs.at(tab.page)->resolved.hidden,
                         "Rev hid an ordinary tab when Developer mode was disabled");
@@ -1831,7 +1884,10 @@
                 " actual logical="+std::to_string(details.size.width)+","+std::to_string(details.size.height)+" native="+std::to_string(window->size.w)+","+std::to_string(window->size.h)+
                 " scale="+std::to_string(details.scale)+" nativeScale="+std::to_string(window->scale));
             apply();scroll_page(1);native_frame();verify_layout();
-            for(const auto& binding:bindings)if((binding.control.field==ui::Field::fast_mono||binding.control.field==ui::Field::legacy_mono)&&!binding.element->resolved.hidden) {
+            for(const auto& binding:bindings)if(binding.control.field==ui::Field::transceiver_channels) {
+                if(binding.element->resolved.hidden!=!application.field(ui::Field::developer_mode).checked)
+                    throw std::runtime_error("Rev resize changed Developer-only Channels visibility");
+                if(binding.element->resolved.hidden)continue;
                 if(!binding.choice||!binding.choice->dropdownText)throw std::runtime_error("Rev audio channels did not materialize as a native choice");
                 auto* text=binding.choice->dropdownText;text->layoutText();
                 if(text->width>text->rect.w||text->height>text->rect.h)

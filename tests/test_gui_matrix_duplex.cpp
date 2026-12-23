@@ -1,4 +1,5 @@
 #include "../src/gui/matrix/controller.hpp"
+#include "../src/gui/launch_command.hpp"
 #include "../src/gui/matrix/satellite_calibration.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/crypto.hpp"
@@ -31,6 +32,9 @@ using F = ui::Field;
 using C = ui::Command;
 
 std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
+using Channels = datapump::audio::ChannelMode;
+std::atomic<Channels> input_channels{}, observed_output_channels{};
+std::atomic<bool> paired_input{}, paired_output{};
 std::atomic<double> initial_energy{};
 std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{}, hold_capture_end{};
 bool finish_output{}, feed_peer{}, fail_capture{};
@@ -101,11 +105,43 @@ void device_ownership() {
     require(pending.ready_to_close()&&!pending.using_device()&&capture_opens==before,
         "Matrix simulation ownership fixture opened or retained physical audio");
 }
+void station_hops() {
+    using namespace datapump::gui;
+    matrix_ui::Controller session([]{return false;},{},true);
+    session.selected(true);
+    const auto command=[&] {return launch_command::parse_matrix_link(session.field(F::matrix_link_command).text);};
+    require(session.field(F::transceiver_fhss_lower).text=="0"&&
+            session.field(F::transceiver_fhss_upper).text=="Auto"&&!command().fhss_lower,
+            "Unedited hop limits must preserve old declarations");
+    session.edit(F::transceiver_fhss_lower,"250");
+    session.select(F::matrix_fhss,"fake-eu");
+    const auto saved=command();
+    require(saved.fhss=="fake-eu"&&saved.fhss_lower=="250"&&saved.fhss_upper=="Auto",
+            "Explicit offsets not saved with the Matrix hop plan");
+    session.set_radio_audio({},true);
+    session.select(F::matrix_fhss,"fake-fcc");
+    session.edit(F::transceiver_fhss_upper,"520000");
+    require(!session.field(F::transceiver_fhss_lower).enabled&&!session.field(F::matrix_fhss).enabled&&
+            session.field(F::matrix_fhss).selected=="off"&&!session.enabled(C::matrix_fhss_apply)&&command()==saved,
+            "Legacy satellite control did not suspend Matrix FHSS");
+    session.set_radio_audio({},false);
+    require(session.field(F::matrix_fhss).selected=="fake-eu"&&session.field(F::transceiver_fhss_lower).enabled&&
+            session.field(F::transceiver_fhss_upper).text=="Auto","Terrestrial hop settings not restored");
+    session.satellite_page(true);
+    require(!session.field(F::matrix_fhss).enabled&&!session.field(F::transceiver_fhss_upper).enabled&&
+            !session.enabled(C::matrix_fhss_apply),"Matrix Satellite did not suspend FHSS");
+    session.satellite_page(false);
+    require(command()==saved&&session.field(F::matrix_fhss).selected=="fake-eu",
+            "Matrix Satellite lost terrestrial hop settings");
+    session.close();
+}
 }
 
 namespace datapump::audio {
-void playback(std::uint32_t rate, const std::string&, const PlaybackCallback& next,
-              std::stop_token stop, StreamFormatCallback on_format, double, ChannelMode) {
+void playback(std::uint32_t rate, const std::string& device, const PlaybackCallback& next,
+              std::stop_token stop, StreamFormatCallback on_format, double, ChannelMode channels) {
+    observed_output_channels=channels;
+    paired_output=device=="paired-pcm";
     ++output_attempts;
     if (fail_output.load()) throw std::runtime_error("fixture output unavailable");
     StreamFormat format;
@@ -135,8 +171,10 @@ void playback(std::uint32_t rate, const std::string& device, const PlaybackCallb
               std::stop_token stop, StreamFormatCallback format, ChannelMode channels, Options) {
     playback(rate, device, source, stop, std::move(format), 1.0, channels);
 }
-void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chunk,
+void capture(std::uint32_t rate, const std::string& device, const CaptureCallback& chunk,
              std::stop_token stop, StreamFormatCallback on_format, Options options) {
+    input_channels=options.capture_channels;
+    paired_input=device=="paired-pcm"&&options.exclusive;
     ++capture_opens;
     if (capture_active.fetch_add(1)) capture_overlap = true;
     struct CloseCapture { ~CloseCapture() { --capture_active; } } close_capture;
@@ -193,6 +231,59 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
 }
 
 namespace {
+void borrowed_audio() {
+    const auto key=datapump::Crypto::amateur();
+    const auto before=capture_opens.load();
+    datapump::gui::matrix_ui::Controller session([]{return true;},[key]{return key;});
+    session.selected(true);
+    session.toggle(F::matrix_gpu,false);
+    session.select(F::matrix_link_preset,"acoustic");
+    session.set_station_channels("right");
+    session.set_devices({{"console-pcm","Console audio"}});
+    session.select(F::matrix_device,"console-pcm");
+    session.set_devices({});
+    require(session.field(F::matrix_device).selected=="console-pcm",
+            "Missing manual device fell back to the system input");
+    session.set_radio_audio("",true);
+    session.poll();
+    require(session.using_device()&&session.radio_audio()==""&&capture_opens==before&&
+            !session.enabled(C::matrix_transmit_noise),"Unpaired external controller fell back to host audio");
+    session.set_radio_audio("paired-pcm",true,false);
+    wait_for(session,[&]{return session.listening();},"Paired Console input did not start");
+    require(paired_input&&input_channels==Channels::left_mono,"Console did not use exclusive paired radio input");
+    session.edit(F::matrix_message_text,"e");
+    const auto attempts=output_attempts.load();
+    session.activate(C::matrix_transmit);
+    session.activate(C::matrix_transmit_noise);
+    require(!session.enabled(C::matrix_transmit)&&!session.enabled(C::matrix_transmit_noise)&&
+            !session.transmitting()&&output_attempts==attempts&&session.listening()&&
+            session.field(F::matrix_console_status).text.find("USB TX unavailable")!=std::string::npos,
+            "Microphone or RX-only mode allowed Matrix audio out or lost its listener");
+    session.select(F::matrix_source,"duplex");
+    session.set_radio_audio("paired-pcm",true,true);
+    session.activate(C::matrix_transmit_noise);
+    wait_for(session,[&]{return output_open.load();},"Paired Console output did not start");
+    require(paired_output&&observed_output_channels==Channels::stereo,"Console did not route both paired outputs");
+    session.set_radio_audio("paired-pcm",true,true);
+    session.poll();
+    require(output_open&&session.listening()&&capture_opens==before+1,"Unchanged route disturbed duplex audio");
+    session.set_radio_audio("paired-pcm",true,false);
+    wait_for(session,[&]{return !session.transmitting()&&!output_open;},"RX-only transition retained output");
+    require(session.listening()&&capture_opens==before+1,"Revoking playback interrupted duplex input");
+    session.set_radio_audio("paired-pcm",true,true);
+    wait_for(session,[&]{return session.enabled(C::matrix_transmit_noise);},"Paired output did not become available");
+    session.activate(C::matrix_transmit_noise);
+    wait_for(session,[&]{return output_open.load();},"Paired output did not restart");
+    session.set_radio_audio("",true);
+    wait_for(session,[&]{return !session.transmitting()&&!output_open&&!capture_active;},
+             "Disconnection did not release the old endpoint");
+    require(capture_opens==before+1,"Missing radio silently reopened the host microphone");
+    session.set_devices({{"console-pcm","Console audio"}});
+    session.set_radio_audio({},false);
+    wait_for(session,[&]{return session.listening();},"Manual audio did not resume");
+    require(!paired_input&&input_channels==Channels::right_mono,"Manual channel selection was not restored");
+    session.close();
+}
 void scheduled_playback() {
     // Use a moving test site under RS-44. The injected pass clock runs
     // 36 s behind UTC while arming. DATA uses the real UTC reservation
@@ -239,7 +330,7 @@ void scheduled_playback() {
         session.activate(C::satellite_schedule);
         session.select(F::satellite_orbit,"geo");
         check(session.field(F::satellite_orbit).selected=="leo","queued message changed orbit");
-        check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
+        check(session.station_armed()&&session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
               !session.enabled(C::matrix_transmit)&&!session.enabled(C::matrix_transmit_noise)&&
               report().find("Live TX scheduled")!=std::string::npos&&
               session.field(F::satellite_tx_plan).text.starts_with("Live TX scheduled")&&
@@ -253,7 +344,7 @@ void scheduled_playback() {
     check(!session.transmitting()&&session.field(F::matrix_message_text).text=="e"&&
           session.field(F::matrix_source).selected=="live","Armed payload or mode changed");
     session.activate(C::matrix_cancel);
-    check(!session.enabled(C::matrix_cancel)&&session.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
+    check(!session.station_armed()&&!session.enabled(C::matrix_cancel)&&session.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
           "Pass cancellation left the schedule armed");
     arm();
     session.satellite_page(false);
@@ -348,6 +439,7 @@ int main(int argc,char** argv) {
     try {
         calibration_binding();
         device_ownership();
+        station_hops();
         if(argc==2&&std::string_view(argv[1])=="--device-ownership") {
             std::cout<<"Matrix physical device ownership distinguishes live and simulation work\n";
             return 0;
@@ -389,6 +481,7 @@ int main(int argc,char** argv) {
         });
         require(controller.field(F::matrix_source).selected == "live", "default source changed");
         controller.toggle(F::matrix_gpu, false);
+        controller.set_station_channels("right");
         controller.selected(true);
         controller.select(F::matrix_link_preset, "acoustic");
         controller.select(F::matrix_source, "duplex");
@@ -396,6 +489,7 @@ int main(int argc,char** argv) {
         wait_for(controller, [&] { return controller.listening(); }, "duplex capture did not start");
         require(controller.using_device(),"Matrix duplex capture was omitted from physical device ownership");
         require(capture_opens == 1, "capture opened more than once before TX");
+        require(input_channels==Channels::right_mono,"Manual Matrix channel did not reach capture");
 
         fail_output = true;
         require(controller.enabled(C::matrix_transmit), "duplex TX unavailable");
@@ -411,6 +505,7 @@ int main(int argc,char** argv) {
                  "output failure prevented noise transmission");
         controller.activate(C::matrix_transmit_noise);
         wait_for(controller, [&] { return output_open.load(); }, "noise output did not open");
+        require(observed_output_channels==Channels::right_mono,"Manual Matrix channel did not reach playback");
         require(controller.listening() && capture_opens == 1, "noise transmission stopped capture");
         controller.activate(C::matrix_cancel);
         wait_for(controller, [&] { return !controller.transmitting() && !output_open.load(); },
@@ -644,6 +739,7 @@ int main(int argc,char** argv) {
         handoff.select(F::matrix_radio_mode,"off");
         handoff.close();
         wait_for(handoff,[&]{return handoff.ready_to_close()&&!capture_active;},"satellite handoff remained active");
+        borrowed_audio();
         scheduled_playback();
         require(!capture_overlap,"capture overlap during satellite handoff");
         std::cout << "Matrix duplex capture, peer decode, output failure and cancellation passed\n";

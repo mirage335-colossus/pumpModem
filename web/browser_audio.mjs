@@ -35,7 +35,7 @@ export class BrowserAudio {
             // Retain only a small history for already flushed late messages.
             this.pruneSessions();
             const resumed=Promise.resolve(context.resume());resumed.catch(()=>{});
-            const acquired=microphone?this.env.navigator.mediaDevices?.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false}):Promise.resolve(null);
+            const acquired=microphone?this.env.navigator.mediaDevices?.getUserMedia({audio:{channelCount:{ideal:2},echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false}):Promise.resolve(null);
             if(!acquired)throw new Error('Microphone access requires a secure browser context');
             const permission=Promise.resolve(acquired).then(value=>{
                 stream=value;

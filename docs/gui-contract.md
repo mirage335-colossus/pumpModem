@@ -17,16 +17,72 @@ raises the monitor immediately. Show the choice for one second while the
 active modem and page continue unchanged. An explicit modem selection
 supersedes the confirmation.
 Ordinary launches default to Fast. Each modem retains its own controller and
-settings. Mode changes and pending key loads preserve active intent without
+drafts. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
+
+### Shared transceiver controls
+
+The row between the modem selector and the tabs controls the station.
+Changing the visible modem and changing the station owner are separate
+actions. Use **Radio control** and **Radio mode** to select manual or
+direct tuning and a sideband or mode. **RF shift (Hz)** accepts bare
+hertz or a frequency with units. **Baseband osc.** and **Shift osc.**
+describe oscillator uncertainty for the modem models. These are distinct
+from Legacy's named **Dial presets**. Selecting **IC-7100 USB** loads
+the free-running crystal baseband and IC-7100 RF model. A Matrix satellite
+plan supplies its own models. Keep both selectors visible during manual
+tuning. An active tracker supplies its own dial and mode. Check the radio's
+readback before using PTT.
+
+**Audio device** sets the ordinary modem input, monitor source and playback
+path. **Developer mode** reveals **Channels**. The selection survives hiding
+the control. **Left** and **Right** select the corresponding
+input and output where available. A single input supplies the mono
+receiver either way. **Stereo** plays on both outputs and receives on the
+first input. Direct IC-7100 control uses the paired USB codec, with first
+input and stereo output. If pairing fails, wait for that device and never
+open the system microphone as a substitute. Preserve the manual choices
+for release. Practice and live loopback follow the manually selected
+audio device by default. A separate output override allows local speakers
+or a physical loopback cable without changing the receiver input.
+
+**Satellite Tuning** is on the modem selector row, immediately to the
+left of **Clear received** or **Cancel Matrix TX**.
+
+| Satellite Tuning | Station behavior |
+|---|---|
+| **Auto** | Legacy Satellite follows its own target. Ordinary Console operation uses the fixed dial. Entering Matrix Satellite selects the Matrix owner. |
+| **FORCE: Matrix Modem** | Matrix Satellite runs its pass selection and any armed send. Switching to Legacy keeps that owner, with Legacy observing the same capture. Fast and the Matrix Console pages cannot select this owner. |
+| **FORCE: Legacy Modem** | Keep the Legacy satellite selection and tracking while using another page, including Matrix Console or Fast. Those modems can use the paired audio with operator keying. They do not acquire a Matrix pass reservation or automatically key the Legacy rig. |
+
+While Legacy observes Matrix, a scheduled transmission **remains armed**.
+Show **Cancel Matrix TX**, inhibit competing Legacy sends and lock tuning
+during the reservation. Returning via **Satellite Modem** preserves it.
+Use **Cancel Matrix TX** before changing the owner from Legacy.
+Switching to Fast or to a Matrix page using Console settings releases the
+Matrix scheduler. Opening the detached **Legacy Monitor** alone never
+changes ownership. No received message can arm a send.
+
+Outside satellite operation, Developer mode exposes the editable
+**FHSS Lower** and **FHSS Upper** [Matrix hop offsets](matrix-modem.md#matrix-rf-hopping).
+When either satellite owner supplies tuning, suspend hopping and give
+the remaining width beside the oscillator selectors to the
+[satellite tuning bar](matrix-satellite.md#satellite-tuning-bar).
+There is one bar and one tuning owner, including when another modem
+observes. Use the full row height for the plot. A temporary hover readout
+overlays its lower edge. Resolve clicks, drag coordinates and wheel
+steps against the displayed satellite and owner. Reject stale input
+after a selection change.
+
+### Legacy operation
 
 Legacy has **Console**, **Satellite**, **Web of trust**, **World map** and
 **Frequencies** tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
 [Legacy Satellite](legacy-modem.md#live-satellite-operation) shares the
 draft, waterfall, receiver and monitor with Console. Console optionally
-uses **IC-7100 USB** to follow RF Shift without changing RF power. Satellite
-takes exclusive tracking control with the paired USB codec and shows its
+uses **IC-7100 USB** to follow RF Shift without changing RF power. With
+**Auto**, Satellite takes exclusive tracking control with the paired USB codec and shows its
 own live map. Its full-window and tab views share the same projection,
 camera, station and satellite. Escape returns from the expanded map.
 Both modems keep a horizontal time scrollbar below each satellite map and
@@ -48,9 +104,9 @@ Legacy Console, Legacy Satellite and Matrix Satellite synchronized
 when a modem is hidden. Legacy uses its GPU checkbox for live and
 historical FT candidate search. Matrix FT searches stay on CPU.
 Preserve the full distress warning if it needs the header space.
-Entering Satellite starts passive
-tracking unless the operator explicitly stopped it. Leaving cancels the
-live send and releases the station. Never transfer an outstanding request
+Under **Auto**, entering Legacy Satellite starts passive tracking unless
+the operator explicitly stopped it. Leaving cancels the Legacy live send
+and releases the station. Never transfer an outstanding request
 to another relay, a future pass, Console audio or practice playback.
 Legacy Satellite offers an explicit even or odd UTC period for FT4 and FT8.
 Date received periods from the original audio. Keep any suggested reply
@@ -105,9 +161,9 @@ cancels simulation or playback and stops collection.
 The selectable **Test log** remains available for explicit **Save log**
 to a new file. The save request freezes a snapshot of the displayed text.
 **Modulation** starts with separate BPSK and QPSK groups, each ordered
-31, 63, 125. Group headings cannot be selected. **RF Shift (Hz)** on
-**Console** and **Frequencies** edits one shared external dial. Each named
-shift oscillator preset identifies one dial even when several stations
+31, 63, 125. Group headings cannot be selected. **RF shift (Hz)** in
+the shared row edits the external dial. Each entry under **Dial presets**
+identifies one dial even when several stations
 share it. Frequency, callsign, signing identity, draft, receive policy and
 trust handling belong to the shared controller. The
 [Legacy guide](legacy-modem.md) describes the visible behavior.
@@ -324,6 +380,8 @@ filter state and selection across adapters. A marker click refers to the
 painted map revision. The report list also reaches overlapping markers.
 No adapter needs a map tile service or access to the user's location.
 
+### Matrix operation
+
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Matrix expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
@@ -336,8 +394,10 @@ Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
 **Listen only** starts on entry. It uses input capture for live surveys and
 a local synthetic audio worker for simulated surveys. Switching sources
-clears evidence and starts a new passive session. Leaving the page cancels
-a queued simulated pass and releases its tuning and Matrix declarations.
+clears evidence and starts a new passive session. Releasing Matrix tuning
+cancels a queued simulated pass and restores the Console declarations.
+The [Legacy observer handoff](#shared-transceiver-controls) keeps a
+simulated reservation just as it keeps a live one.
 Clicks, tracks, footprints and decoded grid dots use the displayed
 projection. The expanded flat map allows up to 50% stretch. The optional
 orthographic globe stays round. Both sizes share camera direction and altitude
@@ -355,7 +415,7 @@ A simulated send waits for shared
 visibility and its actual train duration before scoring the capture. Passive simulation and direct serial
 control require a supported native build. See the
 [Satellite operating guide](matrix-satellite.md) for the supported workflows
-and their limits. Selecting Matrix opens Console, which presents the
+and their limits. Selecting Matrix normally opens Console, which presents the
 native Live receiver, which starts automatically when its audio device is
 available and resumes after transmission. Console shows captured I/Q and a
 noise-relative receive waterfall beside its decision and phase plot, a
@@ -503,7 +563,7 @@ at the per-channel IQ resolution limit.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
 
 **FHSS** and **FHSS dwell** follow Carrier frequency on the first Console
-row. Selecting **Fake: List** reveals **Matrix FHSS** in either view.
+row. Outside satellite tuning, selecting **Fake: List** reveals **Matrix FHSS**.
 The tab holds the multiline RF Shift list and **Apply list**. Until the first
 successful Apply, reception keeps the previous schedule and transmission
 is blocked. An empty or invalid draft preserves the last
@@ -528,7 +588,7 @@ list or explicitly choose an available FHSS mode. A retained link cannot be
 sent while the warning is active.
 [Channel sets, keyed order and Auto dwell](matrix-modem.md#matrix-rf-hopping)
 
-The next row after the oscillator settings contains **Clock sync**, **Region**,
+The Console timing row contains **Clock sync**, **Region**,
 **Offset** and **Audio error**. All are editable duration dropdowns, also in
 normal mode. Choosing **Default** in any one clears the group. A synchronized
 PC clock does not select a GPSDO or change the audio or RF oscillator model.
@@ -608,6 +668,8 @@ available for use. A failed key operation retains the previous key where
 available and offers an explicit resume action. Matrix and Fast retain their
 separate message and security contracts.
 
+### Fast operation
+
 Fast Modem opens to **Console**. **Sim / live** and **Modem details** are
 available in Developer mode. Turning Developer mode off returns an active
 Developer page to Console. Security and keyfile controls stay on Console.
@@ -628,8 +690,8 @@ Linux hardware device stays selected when available. Changing only output
 sharing leaves the active capture running. Turning **Exclusive** off
 restores the previous shared audio device.
 
-**Search margin** appears in Developer mode. **Shift frequency** also
-appears with either IC-7100 channel. Audio cable hides **Doppler / delay**.
+**Search margin** appears in Developer mode. **RF shift (Hz)** remains
+in the shared row. Audio cable hides **Doppler / delay**.
 
 Sim / live offers
 **Live audio** (the default), **Simulation**, and **Live loopback test**.
@@ -734,8 +796,8 @@ transmission.
 [Differential DATA decisions and lock checks](fast-capacity-codec.md#current-source-protection-and-marker-rules).
 
 Ordinary Live uses the selected audio device and clean application
-PCM. The compact Console row declares Baseband and Shift oscillator bounds,
-Doppler/delay spread, receiver search margin, and RF Shift coordinate.
+PCM. The shared row declares Baseband and Shift oscillator bounds and
+RF Shift. The compact Console row holds Doppler/delay spread and receiver search margin.
 Developer mode reveals the selective AM dropdown in that row. Audio cable
 and both microphone profiles start with Free-running crystal at Baseband
 and Shift, a 1× search margin, and zero Shift frequency.
@@ -745,9 +807,9 @@ IC-7100 SSB and FM start with Free-running crystal at Baseband, the IC-7100
 54 MHz for a ±54 Hz relative tuning allowance. FM starts at 450 MHz for
 ±450 Hz. Console shows the RF tuning allowance alongside the audio bandwidth.
 The SSB servo follows carrier offset in captured audio and shows the measured
-correction separately from the operator's Shift setting. Each channel retains
-its oscillator, spread, margin, and Shift edits across reception and profile
-changes.
+correction separately from the operator's Shift setting. Channel-specific
+spread and margin edits survive profile changes. Explicit station choices
+for oscillators, RF shift and audio supersede the profile defaults.
 
 Sim / live configures
 assumed transmit power (W), path loss (dB), and receiver noise density (dBm/Hz
@@ -809,8 +871,9 @@ reference SNR for admission while **Tested** is selected. Choosing **Manual**
 clears the numeric assumption and keeps the current waveform. Generous choices
 disable manual waveform overrides and appear disabled if the calculation finds
 no admitted waveform. Switching channels or reselecting **Tested** restores the
-channel's automatic reference. Each Fast profile starts with Left mono output and
-100% TX volume and remembers later audio selections for that profile.
+channel's automatic reference. Each Fast profile initially uses the left
+channel and 100% TX volume. Volume remains profile-specific. Later changes
+to shared channel routing apply across profiles.
 The transmit-side sound card mixer sets hardware headroom separately.
 [Fast Expected profiles](fast-snr-presets.md).
 
@@ -947,8 +1010,8 @@ Retained-workspace charging is distinct from total process or transient RSS.
 
 ## Audio and lifecycle
 
-Audio-device selection, channel routing, playback volume, and format labels are
-shared application settings. Platform audio adapters report failures through
+Audio-device selection and channel routing use the shared station controls.
+Playback volume and format labels remain with the modem. Platform audio adapters report failures through
 the owning service response, preserve the selected mode, and do not silently
 replace user settings. Starting or stopping one modem must not dispatch stale
 work to another. Cancellation and close operations stop only the work owned by
@@ -968,21 +1031,22 @@ platform dialogs. Shared colors and application chrome preferences come from
 the shared theme/layout declarations. Full-window plots and bitmap content are
 produced by shared code; native adapters do not compute modem or receive state.
 
-Fast uses an 800-logical-pixel default height and a 720-logical-pixel minimum.
-Its compact layout places the six receiver-declaration fields together in the
-Console row. Fields retain their positions and widths when Developer mode hides
+The transceiver row adds 36 logical pixels to the working window heights.
+Fast uses an 836-logical-pixel default height and a 756-logical-pixel minimum.
+The shared row and Console together hold the receiver declarations.
+Fields retain their positions and widths when Developer mode hides
 or reveals a setting. The Signals browser has room for a wrapped preview at
 the minimum height and grows at the ordinary height. The layout covers Console,
 Simulation and Modem details, with profile, audio and action controls accessible
 across tabs. Both adapters apply the same
 content-size limits through their native window sizing APIs.
 
-Matrix opens at 1244×840 logical pixels with an 800-pixel minimum height.
+Matrix opens at 1244×876 logical pixels with an 836-pixel minimum height.
 The Console plots grow with the window, with the active FSK rate and tone
 spacing in the bottom diagnostic row. Switching to Matrix fits an oversized
 restored window vertically to keep the footer on the display.
 
-Legacy uses a 1040×760 logical target and an 880×600 minimum.
+Legacy uses a 1040×796 logical target and an 880×636 minimum.
 
 Features using existing controls should change shared declarations and
 application mapping only. Preserve selection and draft state when changing tabs

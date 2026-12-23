@@ -138,9 +138,16 @@ void shared_layout_changes() {
     const auto project=[&]{std::vector<ui::CellLayoutItem> items;for(const auto& c:controls)items.push_back({ui::control_layout(c,{},1200,1000,controls).frame,1,1,{}});return ui::cell_layout(items,120,1200);};
     const auto equal=project();controls[1].stretch=3;const auto weighted=project();
     check(weighted[1].w>equal[1].w&&weighted[0].w<equal[0].w,"shared stretch changes did not reach cell widths");
-    controls[0].slot=ui::Slot::fast_device;controls[1].slot=ui::Slot::fast_text;const auto slots=project();
+    controls[0].slot=ui::Slot::fast_text;controls[1].slot=ui::Slot::transceiver_device;const auto slots=project();
     check(slots[1].y<slots[0].y,"cell reading order ignored shared slot geometry");
     std::swap(controls[0].slot,controls[1].slot);const auto moved=project();check(moved[0].y<moved[1].y,"shared slot edit required a terminal layout edit");
+    // Ten desktop tuning fields at their measured terminal minima fit five
+    // per line. The second line must not reinsert the first five fields' gap.
+    std::vector<ui::CellLayoutItem> row;
+    for(int i=0;i<10;++i)row.push_back({{i*100,0,90,36},14,2,{}});
+    const auto wrapped=ui::cell_layout(row,78,1000);
+    check(wrapped[4].y==wrapped[0].y&&wrapped[5].y>wrapped[4].y&&wrapped[9].y==wrapped[5].y,
+        "wrapped terminal tuning row retained the desktop leading gap");
     for(int width=1;width<100;++width) {
         std::vector<ui::CellLayoutItem> items{{{0,0,400,45},8,2,{}},{{410,0,500,45},12,2,{}},{{0,100,900,72},4,3,{}}};
         auto boxes=ui::cell_layout(items,width,1000);
@@ -314,7 +321,20 @@ void detached_waterfall() {
           "Scrollbar input retuned or closed the terminal monitor");
     session.input(key(terminal::Key::tab));session.input(key(terminal::Key::enter));
     check(app.detached_monitor().has_value(),"Tab after the history track skipped Return to modem");
+    find(session,"[ Show monitor ]");
+    // Shared station controls wrap at 80 columns. The first page-specific
+    // control may be below the fold after returning from the monitor.
+    const auto visible=[&](std::string_view value) {
+        return std::ranges::any_of(session.scene().primitives,[&](const auto& p){
+            return p.kind==terminal::Primitive::Kind::text&&p.text==value;
+        });
+    };
+    find(session,"Radio control");
+    int down=0;
+    for(;down<20&&!visible("Modulation");++down)session.input(key(terminal::Key::page_down));
     find(session,"Modulation");
+    for(;down>0;--down)session.input(key(terminal::Key::page_up));
+    find(session,"Radio control");
     app.close();
 }
 void draft_submit_shortcuts() {
@@ -360,7 +380,20 @@ void plot_expansion() {
     check(area()>compact_area,"Space did not expand the focused opaque bitmap");
     check(app.overlay()&&app.overlay()->generation==generation,"adapter expansion dispatched an application action");
     session.input(key(terminal::Key::escape));
-    check(area()==compact_area,"Escape did not restore compact plot");app.close();
+    check(area()==compact_area,"Escape did not restore compact plot");
+    plot.bitmap_wheel=true;
+    plot.placement={0,0,0,0,300,90};
+    ui::OverlayDefinition strip;strip.controls={plot};show_overlay(app,std::move(strip));
+    for(const int width:{80,38}) {
+        session.resize({width,24,{1,1}});
+        const auto& primitives=session.scene().primitives;
+        const auto bitmap=std::find_if(primitives.begin(),primitives.end(),[](const auto& p){
+            return p.kind==terminal::Primitive::Kind::bitmap;
+        });
+        check(bitmap!=primitives.end()&&bitmap->bounds.w==std::min(48,width-2)&&
+            bitmap->bounds.x+bitmap->bounds.w<=width,"tuning strip clipped or escaped the terminal viewport");
+    }
+    app.close();
 }
 void overlay_focus_policy() {
     for(bool restore:{true,false}) {

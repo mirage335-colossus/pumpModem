@@ -12,16 +12,10 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
     c.purpose=(slot==Slot::legacy_transmit||slot==Slot::clear)?ControlPurpose::operation:
         kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
     if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
-       slot==Slot::legacy_console_dial||slot==Slot::legacy_dial||slot==Slot::legacy_rig||
-       slot==Slot::legacy_console_sideband||slot==Slot::gpu||slot==Slot::ft_intensive)
+       slot==Slot::gpu||slot==Slot::ft_intensive)
         c.purpose=ControlPurpose::operating_parameter;
-    c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
+    c.open_upward=slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
     return c;
-}
-Control dial(Slot slot,Page page) {
-    auto c=placed(Kind::text,Field::legacy_dial,"RF Shift (Hz)",slot,page,
-        "Radio dial in whole Hz. On Console the IC-7100 option applies this dial over USB. USB adds the audio carrier and LSB subtracts it. Zero shows audio only.");
-    c.byte_limit=20;return c;
 }
 Control action(Command command,const char* label,Slot slot,Page page=Page::console,const char* help="") {
     auto c=placed(Kind::action,Field::count,label,slot,page,help);
@@ -66,7 +60,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
-        "Clear for Auto or enter 0 for the nominal channel. A signed offset moves the paired channel on a linear relay, or only RX for FM and beacons. QO-100 uses the chosen mode's channel. Click Apply. Doppler tracking stays automatic.");
+        "Clear for Auto or enter 0 for the nominal channel, then Apply. A signed offset moves the paired channel on a linear relay, "
+        "or only RX for FM and beacons. QO-100 uses the chosen mode's channel. Scale clicks retain RX calibration and apply to one "
+        "satellite and operation. Typed offsets carry across targets. Doppler tracking stays automatic.");
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
@@ -257,11 +253,6 @@ const std::vector<Control>& screen() {
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
-        dial(Slot::legacy_console_dial,Page::console),
-        placed(Kind::choice,Field::legacy_rig,"Radio control",Slot::legacy_rig,Page::console,
-            "Use manual tuning with the selected sound card or let Console control the IC-7100 and its USB audio using RF Shift."),
-        placed(Kind::choice,Field::legacy_sideband,"Mode",Slot::legacy_console_sideband,Page::console,
-            "Radio mode for RF Shift. The carrier remains an audio frequency."),
         placed(Kind::label,Field::legacy_rig_status,"",Slot::legacy_rig_status,Page::console,
             "Console leaves RF power under manual control. PO and ALC are raw meter peaks (0–255). "
             "A dash means no sample. Check actual output separately, even if PO reads zero."),
@@ -271,8 +262,6 @@ const std::vector<Control>& screen() {
             "Use a compatible GPU for Legacy FT4/FT8 searches, including history. Receiver status reports CPU fallback."),
         placed(Kind::label,Field::legacy_ft_status,"",Slot::legacy_ft_status,Page::console,
             "FT4 and FT8 receiver status, including acceleration availability."),
-        placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
-            "Choose the output channel. Mono devices use their sole channel."),
         action(Command::legacy_send_key,"Send my key",Slot::legacy_send_key,Page::console,
             "Transmit your signed public key."),
         action(Command::legacy_transmit,"Transmit",Slot::legacy_transmit),
@@ -334,7 +323,6 @@ const std::vector<Control>& screen() {
             c.read_only=true;c.byte_limit=256;return c;}(),
         action(Command::legacy_quarantine_key,"Quarantine Public Key",Slot::legacy_quarantine_key,Page::console,
             "Move the displayed public key and keys trusted exclusively through it into .quarantine. Keys with private counterparts are protected."),
-        placed(Kind::choice,Field::legacy_device,"Audio device",Slot::legacy_device),
         placed(Kind::choice,Field::legacy_squelch,"Squelch",Slot::legacy_squelch),
         placed(Kind::choice,Field::legacy_volume,"TX volume",Slot::legacy_volume,Page::console,
             "100% preserves normal modem audio. Lower settings reduce drive and higher settings can clip. Use RF power to set output. Direct IC-7100 playback can temporarily raise a weak paired mixer level."),
@@ -395,10 +383,8 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_map_detail,"Selected report",Slot::legacy_map_detail,Page::legacy_map);
             c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),
         placed(Kind::choice,Field::legacy_frequency_group,"Show stations",Slot::legacy_frequency_group,Page::legacy_radio),
-        placed(Kind::choice,Field::legacy_shift_oscillator,"Shift oscillator · IC-7100 dial",Slot::legacy_shift_oscillator,Page::legacy_radio,
-            "Select a radio dial frequency or enter a custom value in Hz. Select IC-7100 control on Console to apply the dial there."),
-        dial(Slot::legacy_dial,Page::legacy_radio),
-        placed(Kind::choice,Field::legacy_sideband,"Radio mode",Slot::legacy_sideband,Page::legacy_radio),
+        placed(Kind::choice,Field::legacy_shift_oscillator,"Dial presets",Slot::legacy_shift_oscillator,Page::legacy_radio,
+            "Choose a named frequency for RF shift. For a custom dial, edit RF shift directly in the transceiver row."),
         placed(Kind::list,Field::legacy_frequencies,"Calling and reference frequencies · select a row to load its settings",Slot::legacy_frequencies,
             Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),
         [] {auto c=placed(Kind::list,Field::legacy_scan_list,"Scan list · receive only",Slot::legacy_scan_list,Page::legacy_radio,
@@ -418,7 +404,8 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice,
             "Auto learns straight-key timing. Dot and Dash buttons use 15 WPM until a speed is learned."),
         placed(Kind::choice,Field::legacy_practice_pitch,"Pitch (Hz)",Slot::legacy_practice_pitch,Page::legacy_practice),
-        placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
+        placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice,
+            "Follow the manual Audio device or choose a separate local output. Verify the speakers before enabling sound."),
         placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
             "Check the output before enabling sound. Audio sent to a radio or picked up by its microphone could trigger VOX."),
         placed(Kind::choice,Field::legacy_practice_keyer,"Keyer",Slot::legacy_practice_keyer,Page::legacy_practice,
@@ -491,9 +478,7 @@ const std::vector<Control>& screen() {
     result.push_back(suite(Kind::choice,Field::legacy_suite_mode,Command::none,"Mode",Slot::legacy_suite_mode));
     result.push_back(suite(Kind::choice,Field::legacy_practice_pitch,Command::none,"Pitch (Hz)",Slot::legacy_suite_pitch));
     result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Loopback output",Slot::legacy_suite_device,
-        "Live loopback only. Select speakers, headphones, or the cable output."));
-    result.push_back(suite(Kind::choice,Field::legacy_device,Command::none,"Live RX input",Slot::legacy_suite_input,
-        "Select a microphone or cable input. This also sets the audio device on Console."));
+        "Follow the manual Audio device or choose a separate speaker or cable output. Keep radio VOX off."));
     result.push_back(suite(Kind::choice,Field::legacy_squelch,Command::none,"Squelch",Slot::legacy_suite_squelch,
         "Sensitivity of the Live RX receiver shared with Console."));
     result.push_back(suite(Kind::choice,Field::legacy_suite_preset,Command::none,"Link budget",Slot::legacy_suite_preset,

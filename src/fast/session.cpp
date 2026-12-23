@@ -551,6 +551,7 @@ struct Session::Impl {
             try {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
+                options.capture_channels=audio::output_channels(s.mono,s.channel_mode);
                 options.exclusive=s.exclusive;
                 options.maximum_hardware_rate=s.maximum_hardware_rate;
                 if(s.receive_time) {

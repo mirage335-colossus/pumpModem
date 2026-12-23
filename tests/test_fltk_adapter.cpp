@@ -73,6 +73,85 @@ void NativeApp::verify_disabled_editor_presentation() {
 void disabled_editor_presentation() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_disabled_editor_presentation();
 }
+void NativeApp::verify_transceiver_bar() {
+    using F=ui::Field;
+    const auto bar=std::ranges::find_if(bindings,[](const auto& b){
+        return b->control->bitmap==ui::Bitmap::satellite_tuning_bar;
+    });
+    require(bar!=bindings.end()&&(*bar)->bitmap,"Missing native tuning bar");
+    auto* plot=(*bar)->bitmap;
+    require(!plot->visible_r(),"Satellite scale covered ordinary station controls");
+    for(const bool developer:{false,true,false}) {
+        application.toggle(F::developer_mode,developer);apply();
+        for(const auto field:{F::transceiver_fhss_lower,F::transceiver_fhss_upper}) {
+            const auto entry=std::ranges::find_if(bindings,[&](const auto& b){return b->control->field==field;});
+            require(entry!=bindings.end()&&(*entry)->input&&(*entry)->suggestions&&
+                    bool((*entry)->input->visible_r())==developer&&
+                    bool((*entry)->suggestions->visible_r())==developer,
+                    "FHSS editable menus should follow Developer mode");
+            if(developer)require((*entry)->suggestions->size()==(field==F::transceiver_fhss_lower?2:3)&&
+                    (*entry)->input->w()>=40,"FHSS preset count or editable width is wrong");
+        }
+    }
+    application.select_page(ui::Page::matrix_satellite);
+    application.select(F::satellite_target,"mode-0");
+    const auto verify=[&] {
+        apply();window->wait_for_expose();window->redraw();Fl::flush();
+        const auto tabs=application.tabs_bounds(window->w(),window->h());
+        const auto tuning=std::ranges::find_if(bindings,[](const auto& b){
+            return b->control->field==F::transceiver_tuning;
+        });
+        const auto clear=ui::DesktopLayout(window->w(),window->h())[ui::Slot::clear];
+        require(tuning!=bindings.end()&&(*tuning)->choice&&(*tuning)->choice->visible_r()&&
+                (*tuning)->choice->x()+(*tuning)->choice->w()<clear.x&&
+                (*tuning)->choice->y()<clear.y+clear.h&&(*tuning)->label->visible_r()&&
+                (*tuning)->label->y()>=0,"Tuning owner must appear on the top row before Clear");
+        const auto geometry=application.control_layout(*(*bar)->control,window->w(),window->h());
+        if(!plot->visible_r()||!plot->active_r()||plot->w()<320||plot->h()<48||
+           plot->y()+plot->h()>tabs.y||(*bar)->caption->visible_r())
+            throw std::runtime_error("Tuning plot "+std::to_string(plot->w())+"x"+std::to_string(plot->h())+
+                " at y="+std::to_string(plot->y())+", tabs="+std::to_string(tabs.y)+
+                ", expected height="+std::to_string(geometry.widget.h)+", visible/active/caption "+
+                std::to_string(plot->visible_r())+"/"+std::to_string(plot->active_r())+"/"+
+                std::to_string((*bar)->caption->visible_r())+" · "+application.bitmap(*(*bar)->control).caption);
+        const int x=Fl::e_x,y=Fl::e_y,dy=Fl::e_dy;
+        Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()-3;
+        require(plot->handle(FL_MOVE),"Native tuning bar ignored pointer motion after painting");
+        apply();
+        const std::string hint=(*bar)->caption->label()?(*bar)->caption->label():"";
+        require((*bar)->caption->visible_r()&&(*bar)->caption->y()>=plot->y()&&
+                (*bar)->caption->y()+(*bar)->caption->h()==plot->y()+plot->h(),
+                "The hover readout must share the full-height plot without a footer");
+        if(hint.find("435.")==hint.npos||hint.find("145.")==hint.npos)
+            throw std::runtime_error("Native hover did not show both RS-44 legs · "+hint);
+        plot->handle(FL_LEAVE);apply();
+        require(!(*bar)->caption->visible_r()&&application.bitmap(*(*bar)->control).caption.empty(),
+                "Stale tuning preview after pointer exit");
+        Fl::flush();
+        const auto revision=application.bitmap(*(*bar)->control).revision;
+        Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()-3;
+        Fl::e_dy=-1;
+        require(plot->handle(FL_MOUSEWHEEL),"Native tuning plot did not accept a wheel step");
+        apply();Fl::flush();
+        if(application.bitmap(*(*bar)->control).revision==revision)
+            throw std::runtime_error("Wheel did not tune the shared native scale on "+
+                application.field(F::fast_mode).selected+" / "+application.field(F::transceiver_tuning).selected+
+                " at "+std::to_string(revision)+" / "+application.field(F::satellite_operation).selected);
+        Fl::e_x=x;Fl::e_y=y;Fl::e_dy=dy;
+    };
+    verify();
+    application.select(F::fast_mode,"legacy");
+    apply();
+    const auto size=application.window_sizing();
+    window->size(size.min_width,size.min_height);
+    verify();
+    application.select(F::fast_mode,"matrix");apply();
+    require(!plot->visible_r(),"An idle observer retained the satellite strip on Matrix Console");
+}
+void transceiver_bar() {
+    Launch launch;launch.simulation=true;
+    NativeApp app(launch);Fl::check();app.verify_transceiver_bar();
+}
 void NativeApp::verify_detached_monitor() {
     application.select(ui::Field::fast_mode,"legacy");
     application.edit(ui::Field::legacy_device,""); // No host capture during a presentation check.
@@ -666,8 +745,20 @@ void styled_transcript_and_pointer() {
     bitmap.secondary_pointer=true;expected_right=true;
     Fl::e_keysym=FL_Button+FL_RIGHT_MOUSE;bitmap.handle(FL_PUSH);
     require(calls==8,"Enabled map right click did not use displayed backing grid");
-    bitmap.deactivate();bitmap.handle(FL_PUSH);
-    require(calls==8,"Disabled bitmap dispatched pointer input");
+    const auto saved_dy=Fl::e_dy;
+    std::vector<std::pair<int,std::uint64_t>> wheel;
+    bitmap.revision_wheel=[&](int steps,std::uint64_t revision){wheel.emplace_back(steps,revision);};
+    Fl::e_dy=-1;bitmap.handle(FL_MOUSEWHEEL);
+    Fl::e_dy=2;bitmap.handle(FL_MOUSEWHEEL);
+    bitmap.set({},46);bitmap.handle(FL_MOUSEWHEEL);
+    require(wheel==std::vector<std::pair<int,std::uint64_t>>{{1,45},{-2,45}},
+        "Wheel did not follow the displayed bitmap revision and upward direction");
+    paint_widget(bitmap);bitmap.handle(FL_MOUSEWHEEL);
+    require(wheel.size()==3&&wheel.back()==std::pair<int,std::uint64_t>{-2,46},
+        "Replacement bitmap did not publish its wheel target");
+    bitmap.deactivate();bitmap.handle(FL_PUSH);bitmap.handle(FL_MOUSEWHEEL);
+    require(calls==8&&wheel.size()==3,"Disabled bitmap dispatched pointer or wheel input");
+    Fl::e_dy=saved_dy;
     Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
     editor->apply("RX",13);editor->apply_styles(true,{{0,2,"",false}});
     require(editor->style_buffer()&&editor->style_buffer()->length()==2,
@@ -1257,7 +1348,7 @@ void fast_mode_visibility() {
     auto* tape_time=field_widget.template operator()<NativeInput>("Tape time (UTC)");
     auto* mark_tape=find_button(*window,"Mark tape");
     auto* fast_margin=field_widget.template operator()<NativeInput>("Search margin (x)");
-    auto* fast_shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
+    auto* fast_shift=field_widget.template operator()<NativeInput>("RF shift (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
     require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
@@ -1311,8 +1402,8 @@ void fast_mode_visibility() {
         exclusive->value(1);exclusive->do_callback();refresh();
         require(app.application.field(exclusive_field).checked==supported,"Native Exclusive callback bypassed or missed its capability check");
         if(supported&&device_field==ui::Field::fast_device) {
-            auto* device=native_field.template operator()<NativeChoice>(device_field);
-            const auto& choices=app.application.field(device_field).options;
+            auto* device=native_field.template operator()<NativeChoice>(ui::Field::transceiver_device);
+            const auto& choices=app.application.field(ui::Field::transceiver_device).options;
             const auto split=std::find_if(choices.begin(),choices.end(),[](const auto& option){
                 return option.id=="default-shared-tx";
             });
@@ -1324,11 +1415,11 @@ void fast_mode_visibility() {
         exclusive->value(0);exclusive->do_callback();refresh();
         require(!app.application.field(exclusive_field).checked,"Native Exclusive callback did not restore shared audio");
         if(device_field!=ui::Field::count) {
-            auto* device=native_field.template operator()<NativeChoice>(device_field);
-            require(device&&device->active_r()&&!app.application.field(device_field).options.empty(),
+            auto* device=native_field.template operator()<NativeChoice>(ui::Field::transceiver_device);
+            require(device&&device->active_r()&&!app.application.field(ui::Field::transceiver_device).options.empty(),
                 "Native modem audio-device control is not a populated dropdown");
-            const auto last=app.application.field(device_field).options.back().id;
-            const auto last_index=app.application.field(device_field).options.size()-1;
+            const auto last=app.application.field(ui::Field::transceiver_device).options.back().id;
+            const auto last_index=app.application.field(ui::Field::transceiver_device).options.size()-1;
             device->picked(device->menu()+last_index);refresh();
             require(app.application.field(device_field).selected==last,"Native device dropdown selected the wrong device identity");
             device->picked(device->menu());refresh();
@@ -1358,17 +1449,19 @@ void fast_mode_visibility() {
                     app.application.field(ui::Field::legacy_profile).selected=="contestia64-2000",
                     "Native modulation menu split or changed the slash-delimited label");
                 auto* squelch=native_field.template operator()<NativeChoice>(ui::Field::legacy_squelch);
-                auto* channels=native_field.template operator()<NativeChoice>(ui::Field::legacy_mono);
+                auto* channels=native_field.template operator()<NativeChoice>(ui::Field::transceiver_channels);
                 const auto waterfall=ui::DesktopLayout(window->w(),window->h())[ui::Slot::legacy_waterfall];
-                require(squelch&&squelch->active_r()&&device->x()==ui::margin&&device->y()==squelch->y()&&
-                    channels&&channels->active_r()&&channels->y()==device->y()&&
-                    device->x()+device->w()<channels->x()&&channels->x()+channels->w()<squelch->x()&&
-                    squelch->x()+squelch->w()==window->w()-ui::margin&&
-                    waterfall.y+waterfall.h<device->y()-ui::label_height&&
+                const auto tabs=app.application.tabs_bounds(window->w(),window->h());
+                const bool developer=app.application.field(ui::Field::developer_mode).checked;
+                require(squelch&&squelch->active_r()&&bool(channels)==developer&&
+                    (!channels||(channels->active_r()&&channels->y()==device->y()&&device->x()+device->w()<channels->x()))&&
+                    selector->y()+selector->h()<=device->y()-ui::label_height&&
+                    device->y()+device->h()<=tabs.y&&squelch->x()==ui::margin&&
+                    squelch->x()+squelch->w()<waterfall.x&&
                     squelch->y()+squelch->h()<volume->y()-ui::label_height,
-                    "Native Legacy device and Squelch must sit left-to-right below the waterfall and above volume");
+                    "Native device and channels must stay between modem and tabs with Legacy Squelch below the draft");
                 const auto& declarations=ui::console_screen();
-                const auto device_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_device;});
+                const auto device_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::transceiver_device;});
                 const auto squelch_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_squelch;});
                 require(device_declaration<squelch_declaration,"Legacy keyboard traversal must reach Audio device before Squelch");
             }
@@ -1396,8 +1489,8 @@ void fast_mode_visibility() {
             "FLTK could not resize a large Fast window down to the supported compact height");
         require(tape_time->visible_r()&&tape_time->active_r(),"Fast compact Console hid its tape-time editor");
         require(mark_tape->visible_r()&&!mark_tape->active_r()&&!mark_tape->value()&&
-            !fast_margin->visible_r()&&!fast_shift->visible_r(),
-            "Fast ordinary Console exposed an advanced setting");
+            !fast_margin->visible_r()&&fast_shift->visible_r()&&fast_shift->active_r(),
+            "Fast ordinary Console exposed an advanced setting or hid the shared RF shift");
         tape_time->value("2024-02-29 86399");tape_time->do_callback();refresh();
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
@@ -1446,7 +1539,7 @@ void fast_mode_visibility() {
         };
         verify_fast_page(ui::Page::console);
         auto* signals_browser=field_widget.template operator()<NativeRecords>("Signals",true);
-        auto* fast_baseband=field_widget.template operator()<NativeChoice>("Baseband oscillator",true);
+        auto* fast_baseband=field_widget.template operator()<NativeChoice>("Baseband osc.",true);
         auto* fast_spread=field_widget.template operator()<NativeChoice>("Doppler / delay",true);
         require(signals_browser&&fast_baseband&&fast_spread,"Native Fast Console omitted Signals or receiver declarations");
         const auto widget_rect=[](const Fl_Widget& widget) {
@@ -1783,8 +1876,8 @@ void fast_mode_visibility() {
         app.application.select(ui::Field::fast_profile,"wire");
         app.application.toggle(ui::Field::developer_mode,false);refresh();
         require(app.application.page()==ui::Page::console&&!symbol_rate->visible_r()&&text->visible_r(),"Hiding developer mode did not restore Fast Console");
-        require(!find_label(*window,"Doppler / delay",true)&&!fast_shift->visible_r()&&!fast_margin->visible_r(),
-            "Ordinary cable Console showed advanced receiver declarations");
+        require(!find_label(*window,"Doppler / delay",true)&&fast_shift->visible_r()&&!fast_margin->visible_r(),
+            "Ordinary cable Console lost RF shift or showed advanced receiver declarations");
         app.application.toggle(ui::Field::fast_mode,false);
         require(app.application.field(ui::Field::fast_mode).selected=="fast","Obsolete toggle changed the selected Fast Modem");
         std::vector<NativeBitmap*> plots;
@@ -1829,24 +1922,26 @@ void fast_mode_visibility() {
         find_button(*window,"Sim / live")->do_callback();refresh();
         // The hidden Legacy console also declares a Mode selector.
         auto* simulation=field_widget.template operator()<NativeChoice>("Mode",true);
-        auto* shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
-        require(simulation&&shift&&simulation->visible_r()&&!shift->visible_r()&&
-            app.application.field(ui::Field::fast_sim_shift_hz).enabled,
-            "Fast testing page did not keep the enabled receiver declaration on Console");
+        auto* shift=field_widget.template operator()<NativeInput>("RF shift (Hz)");
+        require(simulation&&shift==fast_shift&&simulation->visible_r()&&shift->visible_r()&&
+            shift->active_r()&&app.application.field(ui::Field::transceiver_rf_shift).enabled,
+            "Fast testing page lost the shared RF shift");
         simulation->picked(simulation->menu()+1);refresh();
-        require(!shift->visible_r()&&app.application.field(ui::Field::fast_simulation).selected=="simulation",
-            "Native simulation selector moved the receiver declaration off Console");
+        require(shift->visible_r()&&app.application.field(ui::Field::fast_simulation).selected=="simulation",
+            "Native simulation selector hid the shared RF shift");
         // Isolate the oscillator declaration from the simulated link budget.
         app.application.select(ui::Field::fast_sim_noise,"off");refresh();
         find_button(*window,"Console")->do_callback();refresh();
         require(shift->visible_r()&&shift->active_r(),"Console receiver declaration is not editable in Simulation");
         require(!find_label(*window,"Doppler / delay",true),"Developer cable Console showed a Doppler control");
         app.application.select(ui::Field::fast_expected_snr,"70");refresh();
-        auto* shift_oscillator=field_widget.template operator()<NativeChoice>("Shift oscillator");
-        const auto& oscillator_options=app.application.field(ui::Field::fast_sim_shift_oscillator).options;
+        auto* shift_oscillator=field_widget.template operator()<NativeChoice>("Shift osc.");
+        const auto oscillator_options=app.application.field(ui::Field::transceiver_shift).options;
         const auto gpsdo=std::find_if(oscillator_options.begin(),oscillator_options.end(),[](const auto& option){return option.id=="gpsdo-ocxo";});
         require(shift_oscillator&&gpsdo!=oscillator_options.end(),"Native testing page omitted its GPSDO oscillator preset");
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),gpsdo));refresh();
+        require(app.application.field(ui::Field::fast_sim_shift_oscillator).selected=="gpsdo-ocxo",
+            "Native shared oscillator choice did not reach the Fast receiver");
         const auto crystal=std::ranges::find(oscillator_options,std::string_view("crystal"),&ui::Option::id);
         require(crystal!=oscillator_options.end(),"Native testing page omitted its crystal oscillator preset");
         shift_oscillator->picked(shift_oscillator->menu()+std::distance(oscillator_options.begin(),crystal));refresh();
@@ -1999,9 +2094,9 @@ void developer_mode_visibility() {
     for(const auto size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::matrix_min_height}})
     for(const auto* modem:{"fast","matrix","legacy"}) {
         app.application.select(ui::Field::fast_mode,modem);window->size(size.first,size.second);set_mode(false);
-        require(toggle->x()+toggle->w()<=shellcode->x()&&shellcode->x()+shellcode->w()<clear->x()&&
-            toggle->y()==shellcode->y()&&shellcode->y()==clear->y(),"Developer and Shellcode modes are not adjacent before Clear received");
-        const auto header=std::array{frame(toggle),frame(shellcode),frame(clear)};
+        const auto header=frame(clear);
+        const auto& owner=*std::ranges::find(ui::console_screen(),ui::Field::transceiver_tuning,&ui::Control::field);
+        const auto initial_tuning=app.application.control_layout(owner,window->w(),window->h()).widget;
         for(bool checked:{false,true,false,true,false}) {
             set_mode(checked);
             require(app.application.field(ui::Field::developer_mode).checked==checked&&toggle->visible_r(),
@@ -2016,7 +2111,12 @@ void developer_mode_visibility() {
                     static_cast<bool>(shellcode->value())==allowed&&app.application.field(ui::Field::shellcode_mode).checked==allowed,
                     "Native Shellcode callback did not obey the active modem's key policy");
             }
-            require(std::array{frame(toggle),frame(shellcode),frame(clear)}==header,"Developer mode moved persistent header controls");
+            require(frame(clear)==header&&toggle->x()+toggle->w()<initial_tuning.x&&
+                    app.application.control_layout(owner,window->w(),window->h()).widget==initial_tuning&&
+                    initial_tuning.x+initial_tuning.w<clear->x()&&initial_tuning.y<clear->y()+clear->h()&&
+                    (!checked||(toggle->x()==shellcode->x()&&toggle->y()+toggle->h()<=shellcode->y()&&
+                               shellcode->y()+shellcode->h()<=44)),
+                    "Developer controls displaced Satellite Tuning or Clear received");
             for(const auto& tab:app.application.tab_layout(window->w(),window->h())) {
                 const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
                 require(definition!=definitions.end(),"Native tab has no shared definition");
@@ -2041,7 +2141,8 @@ void developer_mode_visibility() {
             refresh();
             require(app.application.page()==tab.page,"Enabled native tab could not be selected");
             if(tab.page==ui::Page::legacy_suites) {
-                require(find_label(*window,"TX power (W)",true)&&!find_label(*window,"Live RX input",true)&&
+                require(find_label(*window,"TX power (W)",true)&&find_label(*window,"Audio device",true)&&
+                        !find_label(*window,"Loopback output",true)&&
                         find_label(*window,"Decoded reception",true),"Morse simulation controls did not appear");
                 const auto* heading=find_label(*window,"Doppler / delay",true);
                 NativeChoice* spread=nullptr;
@@ -2056,7 +2157,7 @@ void developer_mode_visibility() {
                             fl_width(options[i].label.c_str())<=spread->w()-32,
                         "Morse spread label is incorrect or clipped");
                 app.application.select(ui::Field::legacy_suite_mode,"live");refresh();
-                require(!find_label(*window,"TX power (W)",true)&&find_label(*window,"Live RX input",true)&&
+                require(!find_label(*window,"TX power (W)",true)&&find_label(*window,"Audio device",true)&&
                         find_label(*window,"Loopback output",true),"Morse live loopback did not replace simulation controls");
                 app.application.select(ui::Field::legacy_suite_mode,"simulation");refresh();
             }
@@ -4198,6 +4299,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--fast-live-acoustic-peer") {
             theme::apply_palette();fast_live_acoustic_peer();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--transceiver") {
+            theme::apply_palette();transceiver_bar();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--fast-mode") {
             theme::apply_palette();fast_mode_visibility();return 0;
         }
@@ -4251,6 +4355,7 @@ int main(int argc,char** argv) {
             Probe{"menus",menus},Probe{"generic_gestures_and_bitmaps",generic_gestures_and_bitmaps},
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
+            Probe{"transceiver_bar",transceiver_bar},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
             Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"legacy_satellite_wheel",legacy_satellite_wheel},
             Probe{"momentary_actions",momentary_actions},

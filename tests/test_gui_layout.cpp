@@ -27,11 +27,11 @@ bool contains_desktop_slot(Rect window,Slot slot,Rect rect) {
 }
 void established_default() {
     const DesktopLayout layout;
-    check(DesktopLayout::default_width == 1244 && DesktopLayout::default_height == 976 &&
-          DesktopLayout::min_width == 1194 && DesktopLayout::min_height == 920,
+    check(DesktopLayout::default_width == 1244 && DesktopLayout::default_height == 976+transceiver_row_height &&
+          DesktopLayout::min_width == 1194 && DesktopLayout::min_height == 920+transceiver_row_height,
           "desktop default or minimum size changed");
-    check(layout[Slot::tabs] == Rect{16,227,1212,591} &&
-          layout[Slot::page] == Rect{16,259,1212,559},
+    check(layout[Slot::tabs] == Rect{16,227+transceiver_row_height,1212,591} &&
+          layout[Slot::page] == Rect{16,259+transceiver_row_height,1212,559},
           "Generic document and extension viewport geometry changed");
     check(layout[Slot::header]==Rect{16,10,145,32} &&
           layout[Slot::fast_mode]==Rect{169,12,175,28},
@@ -39,6 +39,77 @@ void established_default() {
     for(const auto slot:{Slot::message,Slot::binary,Slot::short_bits,Slot::signals,
                          Slot::wrong_key_admission,Slot::transmit_scope,Slot::mode})
         check(layout[slot]==Rect{},"A retired Robust-only slot retained active geometry");
+}
+
+void transceiver_geometry() {
+    constexpr std::array fields{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_device,
+        Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
+        Slot::transceiver_shift,Slot::transceiver_fhss_lower,Slot::transceiver_fhss_upper};
+    // Compact 10 px Courier captions and selector values, including the
+    // native arrows and a nine-digit dial beside the Legacy preset button.
+    constexpr std::array required_width{92,61,73,62,85,79,61,61,61};
+    Control scale{Kind::bitmap,Field::count,Command::none,Bitmap::satellite_tuning_bar};
+    scale.slot=Slot::transceiver_scale;
+    scale.bitmap_caption=BitmapCaption::compact;
+    scale.hide_label=true;
+    for(const int width:{legacy_min_width,legacy_default_width,1130,1131,min_width,default_width,1920}) {
+        const DesktopLayout layout(width,legacy_min_height);
+        const auto selector=layout[Slot::fast_mode];
+        const auto tabs_y=fast_page_top-28;
+        int right=0;
+        for(std::size_t i=0;i<fields.size();++i) {
+            const auto slot=fields[i];
+            const auto rect=layout[slot];
+            check(persistent_slot(slot)&&rect.x>right&&rect.w>=required_width[i]&&rect.h==field_height&&
+                  rect.label_above().y>selector.y+selector.h&&rect.y+rect.h<tabs_y&&
+                  rect.y==layout[fields.front()].y,
+                  "Transceiver labels and controls must fit between the modem selector and the tabs");
+            right=rect.x+rect.w;
+        }
+        check(layout[fields.front()].x==margin&&right<=width-margin&&
+              layout[Slot::transceiver_device].w<=130&&layout[Slot::transceiver_fhss_upper].w<=70,
+              "Device and hop controls must stay compact at all widths");
+        const auto owner=layout[Slot::transceiver_tuning],clear=layout[Slot::clear];
+        check(owner.x>=layout[Slot::developer_mode].x+layout[Slot::developer_mode].w&&
+              owner.x+owner.w<clear.x&&owner.w>=140&&owner.label_above().y>=0&&
+              owner.y<clear.y+clear.h&&owner.y+owner.h<layout[fields.front()].label_above().y,
+              "Satellite Tuning must fit on the top row immediately before Clear received");
+        const auto airtime=layout[Slot::fast_airtime];
+        check(airtime.y+airtime.h<layout[fields.front()].label_above().y,
+              "Fast airtime must stay above the shared transceiver captions");
+        check(layout[Slot::transceiver_scale]==Rect{}&&persistent_slot(scale.slot),
+              "The satellite scale must reserve no space in the ordinary transceiver row");
+
+        const DesktopLayout satellite(width,legacy_min_height,true,false,false,true);
+        const auto bar=control_layout(scale,{},width,legacy_min_height,{&scale,1},true,false,{},false,true);
+        check(bar.frame==satellite[Slot::transceiver_scale]&&bar.widget.w>=320&&bar.widget.h>=48&&
+              bar.widget==bar.frame&&bar.caption_overlay&&bar.widget.y>airtime.y+airtime.h&&
+              bar.widget.y+bar.widget.h==bar.caption.y+bar.caption.h&&
+              bar.has_caption&&!bar.has_label&&bar.caption.w==bar.widget.w&&bar.caption.h>=14&&
+              bar.caption.y+bar.caption.h<tabs_y&&contains(bar.frame,bar.caption)&&contains(bar.frame,bar.widget),
+              "The clickable tuning scale and frequency caption must fit the existing shared row");
+        for(const auto hidden:{Slot::transceiver_fhss_lower,Slot::transceiver_fhss_upper})
+            check(satellite[hidden]==Rect{},"The tuning scale must replace the disabled hop controls");
+        right=0;
+        for(const auto slot:{Slot::transceiver_radio,Slot::transceiver_mode,Slot::transceiver_device,
+                             Slot::transceiver_channels,Slot::transceiver_rf_shift,Slot::transceiver_baseband,
+                             Slot::transceiver_shift,Slot::transceiver_scale}) {
+            const auto field=satellite[slot];
+            check(field.x>right&&field.w>=61&&field.y>=bar.frame.y&&field.y+field.h<=bar.frame.y+bar.frame.h,
+                  "Satellite tuning controls must stay in one non-overlapping row");
+            right=field.x+field.w;
+        }
+        check(right==width-margin&&satellite[Slot::transceiver_tuning]==owner&&
+              satellite[Slot::matrix_link_preset]==layout[Slot::matrix_link_preset],
+              "The scale must reach the right margin without moving Satellite Tuning or the tabs");
+        const DesktopLayout ordinary(width,legacy_min_height,true,false,false,true,false);
+        check(ordinary[Slot::transceiver_channels]==Rect{}&&ordinary[Slot::shellcode_mode]==Rect{}&&
+              ordinary[Slot::transceiver_device].w>satellite[Slot::transceiver_device].w&&
+              ordinary[Slot::transceiver_scale].w>satellite[Slot::transceiver_scale].w&&
+              ordinary[Slot::transceiver_device].w<=115&&
+              ordinary[Slot::transceiver_scale].x+ordinary[Slot::transceiver_scale].w==width-margin,
+              "Hiding developer controls must return most of the space to the tuning scale");
+    }
 }
 
 void maximized_geometry() {
@@ -56,14 +127,14 @@ void maximized_geometry() {
 }
 
 void legacy_compact_geometry() {
-    check(legacy_default_width==1040&&legacy_default_height==760&&
-          legacy_min_width==880&&legacy_min_height==600,
+    check(legacy_default_width==1040&&legacy_default_height==760+transceiver_row_height&&
+          legacy_min_width==880&&legacy_min_height==600+transceiver_row_height,
           "Legacy window defaults or minimum size changed");
     for(const auto size:{Rect{0,0,legacy_min_width,legacy_min_height},
                          Rect{0,0,legacy_default_width-1,legacy_default_height},
                          Rect{0,0,legacy_default_width,legacy_default_height},
                          Rect{0,0,1109,760},Rect{0,0,1110,760},Rect{0,0,1130,760},Rect{0,0,1131,760},
-                         Rect{0,0,1244,800},
+                         Rect{0,0,1244,800+transceiver_row_height},
                          Rect{0,0,1920,1080}}) {
         const DesktopLayout layout(size.w,size.h);
         const auto status=layout[Slot::matrix_header_status],mode=layout[Slot::fast_mode];
@@ -79,12 +150,11 @@ void legacy_compact_geometry() {
         const auto transcript=layout[Slot::legacy_transcript];
         const auto draft=layout[Slot::legacy_text];
         const auto waterfall=layout[Slot::legacy_waterfall];
-        const auto device=layout[Slot::legacy_device];
         const auto squelch=layout[Slot::legacy_squelch];
         const auto volume=layout[Slot::legacy_volume];
         const auto verification=layout[Slot::legacy_verification];
         check(transcript.x==margin&&draft.x==margin&&transcript.w==draft.w&&
-              transcript.y==258&&verification.x==margin&&verification.w==draft.w&&
+              transcript.y==258+transceiver_row_height&&verification.x==margin&&verification.w==draft.w&&
               verification.y>transcript.y+transcript.h&&draft.y==verification.y+verification.h+24&&
               draft.h>=70&&draft.h<=150&&draft.y+draft.h==size.h-104,
               "Legacy text panes must share a compact left column with a clear title gap");
@@ -107,22 +177,18 @@ void legacy_compact_geometry() {
               hovered.y+hovered.h==quarantine.y+quarantine.h&&hovered.x+hovered.w<quarantine.x&&
               quarantine.x+quarantine.w==size.w-margin,
               "Legacy waterfall must use the right column and grow with the window");
-        const auto mono=layout[Slot::legacy_mono];
-        const bool shared=hovered.y==device.y;
-        check(device.x==margin&&device.y==size.h-80&&device.x+device.w<mono.x&&mono.x+mono.w<squelch.x&&
-              mono.y==device.y&&mono.y==squelch.y&&mono.w>=125&&
-              (shared?(squelch.x+squelch.w==draft.x+draft.w&&device.w>=240&&squelch.x+squelch.w<hovered.x):
-                      (squelch.x+squelch.w==size.w-margin&&hovered.y+hovered.h==size.h-104))&&
-              waterfall.y+waterfall.h<device.y-label_height&&
-              device.y+device.h<volume.y-label_height,
-              "Legacy audio device and squelch must stay reachable below the waterfall");
-        if(size.w==1244&&size.h==800)
-            check(shared&&waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
-        for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_mono,
-                             Slot::legacy_rig,Slot::legacy_console_sideband,Slot::legacy_rig_status,
+        check(squelch.x==margin&&squelch.y==size.h-80&&squelch.y==hovered.y&&
+              squelch.x+squelch.w==draft.x+draft.w&&squelch.x+squelch.w<hovered.x&&
+              waterfall.y+waterfall.h<squelch.y-label_height&&
+              squelch.y+squelch.h<volume.y-label_height,
+              "Legacy squelch must align with the signer and leave room for volume");
+        if(size.w==1244&&size.h==800+transceiver_row_height)
+            check(waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
+        for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,
+                             Slot::legacy_rig_status,
                              Slot::legacy_ft_status,Slot::legacy_console_status,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
-                             Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
+                             Slot::legacy_waterfall,Slot::legacy_squelch,
                              Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive,
                              Slot::legacy_callsign,Slot::legacy_signature,Slot::legacy_receive_keys,
                              Slot::legacy_sos_search,Slot::legacy_sos_notifications,Slot::legacy_send_key,Slot::legacy_send_selected,
@@ -140,7 +206,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
                              Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
-                             Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
+                             Slot::legacy_rf_detail,Slot::legacy_practice_help,
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
                              Slot::legacy_practice_keyer,Slot::legacy_practice_reverse,Slot::legacy_practice_guide,
                              Slot::legacy_sending_help,Slot::legacy_sending_status,
@@ -217,10 +283,11 @@ void legacy_compact_geometry() {
         check(suite_mode.x+suite_mode.w<pitch.x&&pitch.x+pitch.w<suite_device.x&&suite_device==preset&&
               suite_device.y+suite_device.h<layout[Slot::legacy_suite_power].label_above().y,
               "Morse suite mode, pitch or mutually exclusive link controls overlap");
-        const auto suite_input=layout[Slot::legacy_suite_input],suite_squelch=layout[Slot::legacy_suite_squelch];
-        check(inside(suite_frame,suite_input)&&inside(suite_frame,suite_squelch)&&suite_input.x+suite_input.w<suite_squelch.x&&
-              suite_squelch==layout[Slot::legacy_suite_spread]&&suite_squelch.w>=250,
-              "Live RX dropdowns overlap or the Acoustic worst value is clipped");
+        const auto suite_squelch=layout[Slot::legacy_suite_squelch];
+        check(inside(suite_frame,suite_squelch)&&suite_squelch.x==suite_mode.x&&
+              suite_squelch.y==layout[Slot::legacy_suite_spread].y&&suite_squelch.w>=250&&
+              suite_squelch.x+suite_squelch.w==suite_device.x+suite_device.w,
+              "Live RX squelch must have the whole second row when the simulation budget is hidden");
         constexpr std::array budget{Slot::legacy_suite_power,Slot::legacy_suite_loss,
                                     Slot::legacy_suite_noise,Slot::legacy_suite_spread};
         for(std::size_t i=0;i<budget.size();++i) {
@@ -258,13 +325,10 @@ void legacy_compact_geometry() {
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
               "Legacy map source controls overlap");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
-            shift=layout[Slot::legacy_console_dial],send=layout[Slot::legacy_send_key];
-        const auto rig=layout[Slot::legacy_rig],mode_choice=layout[Slot::legacy_console_sideband];
-        check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<shift.x&&
-              shift.y==carrier.y&&shift.w>=125&&shift.x+shift.w<rig.x&&rig.y==shift.y&&
-              rig.w>=114&&rig.x+rig.w<mode_choice.x&&mode_choice.y==rig.y&&mode_choice.w>=72&&
-              mode_choice.x+mode_choice.w<send.x&&send.x+send.w<layout[Slot::legacy_transmit].x,
-              "Legacy modulation, RF shift, radio mode and send controls overlap");
+            send=layout[Slot::legacy_send_key];
+        check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&
+              carrier.y==profile.y&&carrier.x+carrier.w<send.x&&send.x+send.w<layout[Slot::legacy_transmit].x,
+              "Legacy modulation, carrier and send controls overlap");
         const auto rig_status=layout[Slot::legacy_rig_status],audio_status=layout[Slot::legacy_console_status];
         check(audio_status.w>=330&&audio_status.x+audio_status.w<rig_status.x&&rig_status.w>=230&&
               rig_status.x+rig_status.w+12==volume.x&&rig_status.y==volume.y,
@@ -295,7 +359,10 @@ void legacy_compact_geometry() {
         const auto remove=layout[Slot::legacy_scan_remove],scan_clear=layout[Slot::legacy_scan_clear];
         const auto start=layout[Slot::legacy_scan_start],scan_status=layout[Slot::legacy_scan_status];
         const auto rf_detail=layout[Slot::legacy_rf_detail];
-        check(layout[Slot::legacy_dial].y+field_height<frequencies.label_above(23).y&&
+        const auto show=layout[Slot::legacy_frequency_group],presets=layout[Slot::legacy_shift_oscillator];
+        check(show.x==margin&&show.w>=155&&show.x+show.w<presets.x&&show.y==presets.y&&
+              presets.w>=600&&presets.x+presets.w==size.w-margin&&
+              presets.y+presets.h<frequencies.label_above(23).y&&
               frequencies.w>=590&&frequencies.h>=210&&frequencies.x+frequencies.w<scan.x&&
               frequencies.h==scan.h&&frequencies.y==scan.y&&scan.w>=250&&scan.x+scan.w==size.w-margin,
               "Legacy frequency and scan lists must have separate readable columns");
@@ -308,7 +375,7 @@ void legacy_compact_geometry() {
     }
 }
 void fast_responsive_geometry() {
-    check(fast_default_height==800&&fast_min_height==720,
+    check(fast_default_height==800+transceiver_row_height&&fast_min_height==720+transceiver_row_height,
         "Fast sizing defaults must remain compact without changing shared window dimensions");
     Control mode{Kind::choice};mode.page=Page::fast_simulation;mode.row=0;mode.stretch=3;
     const std::array controls{mode};
@@ -316,10 +383,11 @@ void fast_responsive_geometry() {
     const auto actual=control_layout(controls.front(),{},default_width,fast_min_height,controls,
         true,false,fast_viewport).frame;
     const auto fallback=control_layout(controls.front(),{},default_width,fast_min_height,controls).frame;
-    check(actual.y==110&&fallback.y==283,
+    check(actual.y==110+transceiver_row_height&&fallback.y==283+transceiver_row_height,
         "Fast row controls must use the actual page viewport while generic callers retain their configured fallback geometry");
     for(const int width:{min_width,default_width,1600})
-    for(const int height:{fast_min_height,760,fast_default_height,839,840,878,879,919,920,default_height}) {
+    for(const int content_height:{720,760,800,839,840,878,879,919,920,976}) {
+        const int height=content_height+transceiver_row_height;
         const DesktopLayout layout(width,height);
         const auto history=layout[Slot::fast_history];
         const auto plot=layout[Slot::fast_waveform];
@@ -351,7 +419,7 @@ void fast_responsive_geometry() {
               layout[Slot::fast_qr].y+layout[Slot::fast_qr].h+7<=generate.y&&
               generate.y+generate.h+3<=history_label.y,
             "Fast security and key actions must fit above Signals and Files without clipping");
-        if(height<920) {
+        if(content_height<920) {
             const auto text=layout[Slot::fast_text],choose=layout[Slot::fast_source_action];
             const auto copy=layout[Slot::fast_copy_signal],plot_label=plot.label_above();
             check(text.h>=64&&choose.y>=text.y+text.h+8&&
@@ -386,30 +454,30 @@ void fast_responsive_geometry() {
             "Fast developer details must remain inside the actual page viewport at compact heights");
         check(layout[Slot::fast_waterfall].h>=100&&layout[Slot::fast_constellation_plot].h>=100,
             "Compact Fast plots must retain a visible minimum height");
-        const auto status=layout[Slot::fast_status],device=layout[Slot::fast_device];
+        const auto status=layout[Slot::fast_status],profile=layout[Slot::fast_profile];
         Rect previous{};
-        for(const auto slot:{Slot::fast_baseband_oscillator,Slot::fast_shift_oscillator,Slot::fast_spread,
-                            Slot::fast_selective,Slot::fast_margin,Slot::fast_shift_hz}) {
+        for(const auto slot:{Slot::fast_spread,Slot::fast_selective,Slot::fast_margin}) {
             const auto assumption=layout[slot];
             check(assumption.w>=120&&assumption.h==field_height&&!persistent_slot(slot)&&
                   assumption.y-label_height>=status.y+status.h+4&&
-                  assumption.y+assumption.h+7<=device.y-label_height&&
+                  assumption.y+assumption.h+7<=profile.y-label_height&&
                   contains(viewport,assumption)&&contains(viewport,assumption.label_above()),
-                "Fast receiver assumptions must fit on Console between full-width status and persistent device controls");
+                "Fast receiver assumptions must fit on Console between full-width status and persistent profile controls");
             if(previous.w)check(assumption.x==previous.x+previous.w+8&&assumption.y==previous.y,
-                "Fast receiver assumptions must share one ordered six-column row");
+                "Fast receiver assumptions must share one ordered three-column row");
             else check(assumption.x==margin,"Fast receiver assumptions must start at the shared margin");
             previous=assumption;
         }
         check(previous.x+previous.w==width-margin,
             "Fast receiver assumptions must use the available Console width");
-        check(layout[Slot::fast_spread].w>=230&&layout[Slot::fast_baseband_oscillator].w>=220&&
-              layout[Slot::fast_shift_oscillator].w>=220,
-            "Fast oscillator and spread columns must have room for the default labels and units");
-        check(page_bottom+4==device.y-label_height,
-            "Fast page clipping must leave a clear gap above persistent audio labels");
+        const auto expected=layout[Slot::fast_expected_snr];
+        check(layout[Slot::fast_spread].w>=400&&profile.x==margin&&profile.w>=500&&
+              profile.x+profile.w<expected.x&&profile.y==expected.y&&expected.x+expected.w==width-margin,
+            "Fast profile and expected SNR should span the available width");
+        check(page_bottom+4==profile.y-label_height,
+            "Fast page clipping must leave a clear gap above persistent profile labels");
     }
-    check(DesktopLayout(default_width,default_height)[Slot::fast_detail]==Rect{16,580,1212,160},
+    check(DesktopLayout(default_width,default_height)[Slot::fast_detail]==Rect{16,580+transceiver_row_height,1212,160},
         "Fast developer geometry at the established regular height changed");
 }
 void document_widths() {
@@ -452,7 +520,16 @@ void supported_sizes() {
               layout[Slot::fast_expected_snr].y+field_height<layout[Slot::fast_volume].y-label_height,
               "Audio volume labels overlap the preceding modem controls or waterfall");
         const auto active_slot=[](Slot slot) {
-            if(slot==Slot::reserved_legacy_history||slot==Slot::reserved_legacy_gpu)return false;
+            switch(slot) {
+            case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:case Slot::transceiver_scale:
+            case Slot::legacy_console_dial:case Slot::legacy_rig:case Slot::legacy_console_sideband:
+            case Slot::legacy_mono:case Slot::legacy_device:case Slot::legacy_suite_input:
+            case Slot::legacy_dial:case Slot::legacy_sideband:
+            case Slot::fast_device:case Slot::fast_mono:case Slot::fast_baseband_oscillator:
+            case Slot::fast_shift_oscillator:case Slot::fast_shift_hz:case Slot::matrix_link_baseband:
+            case Slot::matrix_link_shift_oscillator:case Slot::matrix_link_rf_shift:return false;
+            default:break;
+            }
             if(slot>=Slot::fast_profile&&slot<=Slot::legacy_mono)return true;
             if(slot>=Slot::matrix_scope)return true;
             switch(slot) {
@@ -478,8 +555,8 @@ void supported_sizes() {
         const auto developer=layout[Slot::developer_mode],shellcode=layout[Slot::shellcode_mode];
         const auto clear=layout[Slot::clear],header=layout[Slot::header];
         check(header.x+header.w<mode.x&&mode.x+mode.w<gpu.x&&
-              gpu.x+gpu.w==developer.x&&developer.x+developer.w==shellcode.x&&
-              shellcode.x+shellcode.w<clear.x&&clear.x+clear.w==size.w-margin,
+              gpu.x+gpu.w==developer.x&&developer.x==shellcode.x&&developer.y+developer.h<=shellcode.y&&
+              shellcode.x+shellcode.w<layout[Slot::transceiver_tuning].x&&clear.x+clear.w==size.w-margin,
               "The shared heading, modem selector and mode controls must remain ordered and separate");
     }
 }
@@ -615,9 +692,9 @@ void matrix_console_geometry() {
     check(fit_window_height({10,24,1244,840},work,matrix_min_height)==Rect{10,24,1244,840}&&
           fit_window_height({10,80,1244,840},work,matrix_min_height)==Rect{10,60,1244,840}&&
           fit_window_height({10,24,1244,976},work,matrix_min_height)==Rect{10,24,1244,876}&&
-          fit_window_height({10,24,1244,976},{0,24,1280,720},matrix_min_height)==Rect{10,24,1244,800},
+          fit_window_height({10,24,1244,976},{0,24,1280,720},matrix_min_height)==Rect{10,24,1244,800+transceiver_row_height},
           "Fitting a restored Matrix window must honor its minimum and preserve heights that fit");
-    for(const auto size:{Rect{0,0,900,720},Rect{0,0,min_width,matrix_min_height},
+    for(const auto size:{Rect{0,0,900,720+transceiver_row_height},Rect{0,0,min_width,matrix_min_height},
                          Rect{0,0,default_width,matrix_default_height},
                          Rect{0,0,min_width,min_height},Rect{0,0,default_width,default_height},
                          Rect{0,0,1920,1080}}) {
@@ -667,15 +744,14 @@ void matrix_console_geometry() {
         }
         check(suite_toolbar.y>previous_bottom&&suite_results.y>suite_toolbar.y+suite_toolbar.h&&
               suite_results.h>=160&&suite_results.x+suite_results.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width&&
-              (size.h>=920||suite_results.y+suite_results.h>suite_viewport.y+suite_viewport.h),
+              (size.h>=920+transceiver_row_height||suite_results.y+suite_results.h>suite_viewport.y+suite_viewport.h),
               "Matrix suite results and toolbar must remain reachable by scrolling");
         const auto power=layout[Slot::matrix_link_power],unit=layout[Slot::matrix_link_power_unit];
         const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
         const auto margin_control=layout[Slot::matrix_link_margin];
-        const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
         const auto clock=layout[Slot::matrix_clock_accuracy],region=layout[Slot::matrix_clock_region];
         const auto offset=layout[Slot::matrix_clock_offset],audio=layout[Slot::matrix_audio_error];
-        const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
+        const auto spread=layout[Slot::matrix_link_spread],doppler=layout[Slot::matrix_link_doppler];
         const auto link_status=layout[Slot::matrix_link_status],qr=layout[Slot::matrix_qr];
         const auto carrier=layout[Slot::matrix_link_carrier],fhss=layout[Slot::matrix_fhss];
         const auto dwell=layout[Slot::matrix_fhss_dwell];
@@ -747,12 +823,10 @@ void matrix_console_geometry() {
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
               link_status.y>=power.y-label_height&&link_status.x+link_status.w<qr.x,
               "Matrix link assumptions must share the first compact Console row");
-        check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
-              power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
-              baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
-              spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<qr.x,
-              "Matrix oscillator and spread controls must share the second row above the key controls");
-        check(rf_shift.y+rf_shift.h<=clock.y-label_height&&clock.y==region.y&&region.y==offset.y&&
+        check(spread.y==doppler.y&&power.y+power.h<=spread.y-label_height&&
+              spread.x==power.x&&spread.w>=300&&spread.x+spread.w<doppler.x&&doppler.x+doppler.w<qr.x,
+              "Matrix spread and Doppler controls belong in the second row, clear of the QR");
+        check(doppler.y+doppler.h<=clock.y-label_height&&clock.y==region.y&&region.y==offset.y&&
               offset.y==audio.y&&clock.x+clock.w<region.x&&region.x+region.w<offset.x&&
               offset.x+offset.w<audio.x&&audio.x+audio.w<qr.x&&
               audio.y+audio.h<=security.y-label_height&&clock.w>=100&&audio.w>=100,
@@ -769,16 +843,13 @@ void matrix_console_geometry() {
                   status.y+status.h==last.y+last.h&&last.x+last.w<status.x&&status.x+status.w<side.x,
                   "Matrix FEC channel warning must fit two lines between FHSS dwell and the side panel");
         }
-        const auto dev_baseband=developer[Slot::matrix_link_baseband],dev_shift=developer[Slot::matrix_link_shift_oscillator];
         const auto baseband_env=developer[Slot::matrix_link_environment],rf_env=developer[Slot::matrix_link_rf_environment];
-        const auto dev_spread=developer[Slot::matrix_link_spread],dev_rf_shift=developer[Slot::matrix_link_rf_shift];
-        check(dev_baseband.y==baseband.y&&baseband_env.y==baseband.y&&dev_shift.y==baseband.y&&
-              rf_env.y==baseband.y&&dev_spread.y==baseband.y&&dev_rf_shift.y==baseband.y&&
-              dev_baseband.x+dev_baseband.w<baseband_env.x&&baseband_env.x+baseband_env.w<dev_shift.x&&
-              dev_shift.x+dev_shift.w<rf_env.x&&rf_env.x+rf_env.w<dev_spread.x&&
-              dev_spread.x+dev_spread.w<dev_rf_shift.x&&dev_rf_shift.x+dev_rf_shift.w<command.x&&
-              baseband_env.w>=80&&rf_env.w>=80&&baseband.w>=dev_baseband.w&&shift.w>=dev_shift.w,
-              "Matrix Developer oscillator environments must fit beside their corresponding references");
+        const auto dev_spread=developer[Slot::matrix_link_spread],dev_doppler=developer[Slot::matrix_link_doppler];
+        check(baseband_env.y==spread.y&&rf_env.y==spread.y&&dev_spread.y==spread.y&&dev_doppler.y==spread.y&&
+              baseband_env.x+baseband_env.w<rf_env.x&&rf_env.x+rf_env.w<dev_spread.x&&
+              dev_spread.x+dev_spread.w<dev_doppler.x&&dev_doppler.x+dev_doppler.w<command.x&&
+              baseband_env.w>=100&&rf_env.w>=100&&dev_spread.w>=160&&dev_doppler.w>=100,
+              "Matrix Developer environments, spread and Doppler must fit clear of the command panel");
         check(developer[Slot::matrix_security]==security&&developer[Slot::matrix_waterfall]==waterfall,
               "Matrix Developer oscillator environments must fit without moving the key controls or plots");
         check(command.y==power.y&&command.y+command.h==audio.y+audio.h&&command.w>=150&&
@@ -843,7 +914,7 @@ void matrix_console_geometry() {
 }
 int main() {
     try {
-        established_default();maximized_geometry();legacy_compact_geometry();fast_responsive_geometry();
+        established_default();transceiver_geometry();maximized_geometry();legacy_compact_geometry();fast_responsive_geometry();
         document_widths();
         supported_sizes();
         compact_link_header();

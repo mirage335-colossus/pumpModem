@@ -37,6 +37,7 @@
 #include <mutex>
 #include <optional>
 #include <numbers>
+#include <set>
 #include <span>
 #include <sstream>
 #include <thread>
@@ -257,6 +258,9 @@ struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
     fast::Session session;
     fast::Settings settings;
+    std::optional<std::string> radio_audio;
+    bool radio_can_play=true;
+    std::set<F> station_fields;
     std::string shared_audio_device;
     std::vector<audio::Device> audio_devices;
     fast::SimulationSettings declared_effects,simulation_settings;
@@ -533,7 +537,8 @@ struct Controller::Impl {
     // Reuse the real dropdown handlers against an isolated draft. The idle
     // session owns no audio, and the log, history and plots are not copied.
     explicit Impl(const Impl& draft)
-        :settings(draft.settings),declared_effects(draft.declared_effects),simulation_settings(draft.simulation_settings),
+        :settings(draft.settings),station_fields(draft.station_fields),
+         declared_effects(draft.declared_effects),simulation_settings(draft.simulation_settings),
          manual_simulation_budget(draft.manual_simulation_budget),
          rf_tuning_allowance_hz(draft.rf_tuning_allowance_hz),declaration_error(draft.declaration_error),preset_error(draft.preset_error),
          simulation_validation_error(draft.simulation_validation_error),declarations(draft.declarations),
@@ -883,11 +888,13 @@ struct Controller::Impl {
             std::string(default_spread),"off"},{"1",ssb?"54000000":fm?"450000000":"0"}};
         const auto& draft=declarations.try_emplace(channel,initial).first->second;
         for(std::size_t i=0;i<declaration_choices.size();++i)
-            f(declaration_choices[i]).selected=draft.choices[i];
+            if(!station_fields.contains(declaration_choices[i]))
+                f(declaration_choices[i]).selected=draft.choices[i];
         if(std::ranges::find(spread.options,spread.selected,&ui::Option::id)==spread.options.end())
             spread.selected=default_spread;
         for(std::size_t i=0;i<declaration_numbers.size();++i)
-            f(declaration_numbers[i]).text=draft.numbers[i];
+            if(!station_fields.contains(declaration_numbers[i]))
+                f(declaration_numbers[i]).text=draft.numbers[i];
         selected_channel=channel;
         const auto snr=fast::default_expected_snr(channel);
         settings.expected_snr_db=snr;
@@ -912,7 +919,7 @@ struct Controller::Impl {
         const auto saved=profile_audio.find(channel);
         const AudioDraft initial_audio{audio::ChannelMode::left_mono,"100"};
         const auto& audio_draft=saved==profile_audio.end()?initial_audio:saved->second;
-        settings.channel_mode=audio_draft.mode;
+        if(!station_fields.contains(F::fast_mono))settings.channel_mode=audio_draft.mode;
         f(F::fast_volume).selected=audio_draft.volume;
         settings.transmit_gain=audio_controls::volume_gain(audio_draft.volume);
         settings.mono=settings.channel_mode!=audio::ChannelMode::stereo;
@@ -930,6 +937,7 @@ struct Controller::Impl {
     bool active_noise() const {return snapshot.active&&snapshot.transmitting&&snapshot.noise;}
     bool noise_requested() const {return pending_start==C::fast_transmit_noise||active_noise();}
     bool live_audio_mode() const {return f(F::fast_simulation).selected!="simulation";}
+    bool radio_waiting() const {return radio_audio&&radio_audio->empty();}
     bool receiver_ready() const {return declaration_error.empty()&&settings.receiver_assumptions.has_value();}
     bool key_ready() const {
         if(f(F::fast_encryption).selected=="private")return settings.key.has_value();
@@ -951,7 +959,7 @@ struct Controller::Impl {
         if(f(F::fast_simulation).selected=="loopback"&&
            f(F::fast_device).selected==exclusive_input_shared_output)return false;
 #endif
-        return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&
+        return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&!radio_waiting()&&
             receiver_ready()&&(authenticated_receiver_ready()||unauthenticated_receive_time_ready())&&
             tape_time_valid&&!settings.receive_epoch;
     }
@@ -993,6 +1001,11 @@ struct Controller::Impl {
     }
     bool enabled(C command) const {
         if(closing)return false;
+        if(radio_waiting()&&(command==C::fast_listen||
+           (command==C::fast_generate_key&&f(F::fast_encryption).selected=="private")))return false;
+        if(live_audio_mode()&&!radio_can_play&&(command==C::fast_transmit||
+           (command==C::fast_transmit_noise&&!noise_requested())||command==C::fast_suite_spreads||
+           command==C::fast_suite_expected||command==C::fast_suite_channels))return false;
         const bool edit=editable();
         switch(command) {
         case C::fast_cancel: {
@@ -1149,7 +1162,7 @@ struct Controller::Impl {
         const auto& message=next.error.empty()||next.cancelled?next.status:next.error;
         if(next.status!=snapshot.status||next.error!=snapshot.error||next.active!=snapshot.active) {
             status_message=message;
-            if(!next.error.empty()&&!next.cancelled&&current_transmitting&&settings.exclusive&&
+            if(!next.error.empty()&&!next.cancelled&&current_transmitting&&settings.exclusive&&!radio_audio&&
                f(F::fast_device).selected=="default"&&
                (message.find("cannot open Exclusive System default output")!=std::string::npos||
                 (!next.loopback_test&&message.find("cannot open the Windows default device in exclusive mode")!=std::string::npos)))
@@ -1200,6 +1213,7 @@ struct Controller::Impl {
         return expected_budget?expected_budget->declared_snr_db:fast::default_expected_snr(settings.profile.channel);
     }
     std::string effective_audio_device() const {
+        if(radio_audio)return *radio_audio;
         const auto& device=f(F::fast_device);
         if(settings.exclusive&&device.selected==exclusive_input_shared_output)return "default";
         return device.selected;
@@ -1246,12 +1260,18 @@ struct Controller::Impl {
         return true;
     }
     fast::Settings effective_settings(bool include_simulation) const {
+        if(!include_simulation&&radio_waiting())throw Error("Waiting for radio audio");
         if(!receiver_ready())throw Error(declaration_error.empty()?"Select receiver channel assumptions":declaration_error);
         const auto assumptions=settings.receiver_assumptions.value_or(fast::ChannelAssumptions{});
         validate_expected(settings.profile,settings.expected_snr_db,assumptions);
         fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=effective_audio_device();effective.shellcode_mode=shellcode_mode;
-        effective.shared_playback=settings.exclusive&&
+        if(radio_audio&&!include_simulation) {
+            // Feed both IC-7100 USB outputs. Stereo capture uses the first input.
+            effective.mono=false;
+            effective.channel_mode=audio::ChannelMode::stereo;
+        }
+        effective.shared_playback=settings.exclusive&&!radio_audio&&
             f(F::fast_device).selected==exclusive_input_shared_output;
         effective.receive_time=clock_armed;
         effective.mark_tape=developer_mode&&settings.mark_tape;
@@ -1548,7 +1568,7 @@ struct Controller::Impl {
         if(suite_preview)return;
         if((clock_armed||clock_probe_running||clock_set_running)&&!receive_time_eligible())revoke_clock_sync();
         invalidate_estimates();retry_after={};
-        const bool monitor=selected&&!suite&&live_audio_mode()&&key_ready()&&receiver_ready()&&tape_time_valid;
+        const bool monitor=selected&&!suite&&live_audio_mode()&&!radio_waiting()&&key_ready()&&receiver_ready()&&tape_time_valid;
         if(pending_start==C::fast_listen) {
             if(monitor)pending_monitor_settings=effective_settings(false);
             else {pending_start=C::none;pending_monitor_settings.reset();}
@@ -1895,7 +1915,8 @@ struct Controller::Impl {
             entry<<"Suite flat noise: off for Manual (no named Expected SNR)\n";
         entry<<"Source: "<<option_label(F::fast_source)<<" · Security: "<<option_label(F::fast_encryption)
             <<" · Mark tape: "<<(settings.mark_tape?"on":"off");
-        if(live_audio_mode())entry<<" · Device: "<<option_label(F::fast_device)<<" · Routing: "<<option_label(F::fast_mono)
+        if(live_audio_mode())entry<<" · Device: "<<(radio_audio?*radio_audio:option_label(F::fast_device))
+            <<" · Routing: "<<(radio_audio?"Stereo":option_label(F::fast_mono))
             <<" · Volume: "<<option_label(F::fast_volume)<<" · Exclusive: "<<(settings.exclusive?"yes":"no");
         else {
             entry<<"\nLink budget: "<<option_label(F::fast_sim_link_preset)
@@ -2004,6 +2025,8 @@ struct Controller::Impl {
             status+="Last loopback: "+last_loopback_status;
         }
         if(!clock_status_message.empty())status=clock_status_message;
+        if(radio_waiting()&&live_audio_mode())status="Waiting for radio audio";
+        else if(!radio_can_play&&live_audio_mode())status="Radio receive only · TX needs a USB data uplink";
         auto& test=f(F::fast_sim_status).text;
         if(loopback_preflighting)test="LOOPBACK TEST · "+status;
         else if(loopback_start())test="LOOPBACK TEST · "+status;
@@ -2141,7 +2164,7 @@ struct Controller::Impl {
         if(expected_budget)for(const auto field:waveform_fields)f(field).enabled=false;
         if(fast::uses_cable_apsk(settings.profile))
             for(const auto field:{F::fast_symbol_rate,F::fast_coding,F::fast_fec,F::fast_depth})f(field).enabled=false;
-        f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
+        f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported()&&!radio_audio;
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
         f(F::fast_simulation).enabled=edit&&!simulation_only;
@@ -2374,6 +2397,7 @@ struct Controller::Impl {
     void load(std::filesystem::path path,bool generate,std::uint64_t completion_id=0) {
         discard_pending_key();
         const bool amateur=f(F::fast_encryption).selected=="amateur_auth";
+        if(generate&&!amateur&&radio_waiting())throw Error("Waiting for radio audio");
         key_loading=true;status_message=generate?(amateur?"Generating AMATEUR signing and verification keyfiles…":
             "Generating Fast private keyfile and its .pub verification file…"):"Loading fast keyfile…";
         auto input_device=effective_audio_device();
@@ -2901,6 +2925,11 @@ bool Controller::active() const {
     return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting||
         impl_->clock_worker.joinable();
 }
+bool Controller::transmitting() const {
+    const auto& p=*impl_;
+    return p.live_audio_mode()&&((p.current_transmitting&&p.session.active())||transmit_command(p.pending_start)||
+        p.loopback_preflighting||(p.suite&&!p.suite->cancelled));
+}
 bool Controller::using_device() const {
     const auto& p=*impl_;
     if(p.session.using_device()||p.entropy_device_reserved.load(std::memory_order_acquire))return true;
@@ -2913,6 +2942,67 @@ ui::SimulationStartup Controller::simulation_startup() const {
 }
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;p.audio_devices=devices;p.refresh_audio_device_options();++p.revision;
+}
+void Controller::set_radio_audio(std::optional<std::string> device,bool can_play) {
+    auto& p=*impl_;
+    can_play=!device||(!device->empty()&&can_play);
+    const bool route_changed=p.radio_audio!=device;
+    if(p.closing||(!route_changed&&p.radio_can_play==can_play))return;
+    p.radio_audio=std::move(device);
+    p.radio_can_play=can_play;
+    // A queued TX belongs to its original route. Reconnection may restart
+    // reception, but must never replay a TX or pick up a queued loopback.
+    if(route_changed&&p.entropy_device_reserved.load(std::memory_order_acquire))p.worker.request_stop();
+    if(p.live_audio_mode()&&(route_changed||(!can_play&&transmitting()))) {
+        p.revoke_clock_sync();
+        if(p.suite)p.suite->cancelled=true;
+        p.cancel_pending_start();
+        if(p.session.active()&&(route_changed||p.session.poll().transmitting)) {
+            p.session.cancel();
+            p.session.force_stop_noise();
+            p.plots.interrupt();
+        }
+        p.retry_after={};
+    }
+    ++p.revision;p.refresh();
+}
+void Controller::set_station_field(F field,std::string value) {
+    auto& p=*impl_;
+    if(!owns(field)||!p.f(field).enabled)return;
+    if(field==F::fast_device) {
+        // A station route chosen in another modem can require shared access.
+        // An explicit selection must not be replaced by the host default.
+        if(value==exclusive_input_shared_output&&!p.settings.exclusive)return;
+        if(p.settings.exclusive&&value!="default"&&value!=exclusive_input_shared_output&&
+           !exclusive_hardware_device(value)) {
+            p.set_exclusive(false);
+            edit(field,std::move(value));
+        } else if(value!=p.f(field).selected) {
+            if(p.settings.exclusive&&std::ranges::none_of(p.f(field).options,[&](const auto& option) {
+                return option.enabled&&option.id==value;
+            })) {
+                // Preserve a missing named hardware route rather than using
+                // whatever happened to be selected on this page previously.
+                p.set_audio_device(std::move(value));
+                p.refresh_audio_device_options();
+                p.settings_changed();++p.revision;p.refresh();
+            } else if(p.settings.exclusive)select(field,std::move(value));
+            else edit(field,std::move(value));
+        }
+        p.station_fields.insert(field);
+        return;
+    }
+    if(field==F::fast_sim_shift_hz) {
+        p.station_fields.insert(field);
+        if(p.f(field).text==value)return;
+        // The shared radio row remains editable for a non-radio Fast profile.
+        p.f(field).text=std::move(value);p.declaration_changed();
+        ++p.revision;p.refresh();
+        return;
+    }
+    if(field!=F::fast_sim_baseband_oscillator&&field!=F::fast_sim_shift_oscillator&&field!=F::fast_mono)return;
+    if(p.f(field).selected!=value)select(field,value);
+    if(p.f(field).selected==value)p.station_fields.insert(field);
 }
 void Controller::set_capture_observer(audio::CaptureMonitor observer) {
     impl_->session.set_capture_observer(std::move(observer));
@@ -3042,7 +3132,9 @@ void Controller::select(F field,std::string id) {
             if(id==p.f(field).selected)return;
             const auto channel=fast::parse_channel(id);
             p.set_profile(channel);
-            if(!p.selecting_suite_case&&channel==fast::Channel::wire&&audio::exclusive_supported())
+            if(!p.selecting_suite_case&&channel==fast::Channel::wire&&audio::exclusive_supported()&&
+               !p.radio_audio&&(!p.station_fields.contains(F::fast_device)||p.f(F::fast_device).selected=="default"||
+                              exclusive_hardware_device(p.f(F::fast_device).selected)))
                 audio_route_changed=p.set_exclusive(true);
         }
         else if(field==F::fast_expected_snr) {
@@ -3164,6 +3256,7 @@ void Controller::select(F field,std::string id) {
             p.make_manual();p.sync_rate_options();
         }
         else if(field==F::fast_mono) {
+            if(id==p.f(field).selected)return;
             p.settings.channel_mode=id=="left"?audio::ChannelMode::left_mono:id=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::stereo;
             p.settings.mono=id!="stereo";p.f(field).checked=p.settings.mono;
         }
@@ -3199,7 +3292,7 @@ void Controller::select(F field,std::string id) {
         // Keep the prior admitted monitor until that draft is corrected, just
         // as for an invalid oscillator or spread edit. Device/key changes
         // continue to invalidate the previous capture ownership normally.
-        if(field!=F::fast_source&&field!=F::fast_mono&&field!=F::fast_qr_brightness&&
+        if(field!=F::fast_source&&field!=F::fast_qr_brightness&&
            (audio_route_changed||!waveform_edit||p.receiver_ready()))p.settings_changed();
         ++p.revision;p.refresh();
     }catch(const std::exception& e) {

@@ -1,12 +1,12 @@
 # Legacy frequency reference
 
-In **Manual**, selecting a row in **Frequencies** leaves the radio untouched.
-With **IC-7100 USB** selected on Console, RF Shift and sideband changes
-also retune the connected radio. A
+With **Radio control → Manual**, selecting a row in **Frequencies** leaves
+the radio untouched. With **IC-7100 USB** and fixed-dial operation, RF shift
+and sideband changes also retune the connected radio. A
 satellite row also prepares the [Satellite tab](#satellite-search-presets).
-For a dial change alone, choose a named **Shift oscillator** preset or
-type the dial in whole Hz into **RF Shift (Hz)** on **Console** or
-**Frequencies**. Both tabs show the same value. Enter `0` for audio only.
+For a dial change alone, use **Dial presets** or type the dial in whole
+Hz into **RF shift (Hz)** in the [shared row](gui-contract.md#shared-transceiver-controls)
+above the tabs. Enter `0` for audio only.
 Shared dial frequencies have one dropdown entry. Use the station list
 to load a specific station's radio mode and related settings.
 

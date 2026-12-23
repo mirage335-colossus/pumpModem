@@ -337,7 +337,7 @@ struct Bridge::Impl {
         out<<']';
         if(c.kind==ui::Kind::bitmap) {
             const auto [w,h]=detail::bounded_bitmap_extent(layout.widget.w,layout.widget.h,c.wide_bitmap);
-            const auto picture=app.bitmap(c,static_cast<unsigned>(std::clamp(layout.caption.w,1,640)),static_cast<unsigned>(h));
+            const auto picture=app.bitmap(c,static_cast<unsigned>(c.bitmap_wheel?w:std::clamp(layout.caption.w,1,640)),static_cast<unsigned>(h));
             if(c.wide_bitmap)out<<",\"wideBitmap\":true";
             out<<",\"caption\":"<<json_string(picture.caption)<<",\"bitmap\":";
             this->picture(out,"control:"+std::to_string(id),picture.source,picture.revision,
@@ -347,12 +347,13 @@ struct Bridge::Impl {
                 target.pointer_width=static_cast<unsigned>(w);target.pointer_height=static_cast<unsigned>(h);
                 out<<",\"pointerCoordinates\":true,\"pointerRevision\":"<<identifier(picture.revision);
                 if(c.secondary_pointer)out<<",\"secondaryPointer\":true";
+                if(c.bitmap_wheel)out<<",\"bitmapWheel\":true";
                 if(picture.pannable)
                     out<<",\"pannable\":true";
             }
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")
-               <<",\"wheel\":"<<((c.wheel_up!=ui::Command::none||c.wheel_down!=ui::Command::none)?"true":"false");
+               <<",\"wheel\":"<<((c.bitmap_wheel||c.wheel_up!=ui::Command::none||c.wheel_down!=ui::Command::none)?"true":"false");
             if(c.ctrl_wheel_up!=ui::Command::none||c.ctrl_wheel_down!=ui::Command::none)
                 out<<",\"ctrlWheel\":{\"up\":"<<(c.ctrl_wheel_up!=ui::Command::none&&app.enabled(c.ctrl_wheel_up)?"true":"false")
                    <<",\"down\":"<<(c.ctrl_wheel_down!=ui::Command::none&&app.enabled(c.ctrl_wheel_down)?"true":"false")<<'}';
@@ -753,6 +754,14 @@ Result Bridge::accept(const Event& e) {
         s.app.press(c,true);s.pressed.emplace(e.target,c);
         s.pointer_activity=std::chrono::steady_clock::now();break;
     case EventKind::pointer: {
+        // A sweep control can clear its preview on exit. This carries only
+        // the displayed revision and can never select a frequency.
+        if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates&&c.bitmap_wheel&&e.amount==3&&!e.checked&&
+           e.value==std::to_string(target.pointer_revision)) {
+            s.app.bitmap_pointer(c,target.pointer_width,target.pointer_height,target.pointer_width,
+                                 target.pointer_height,false,target.pointer_revision);
+            break;
+        }
         const auto position=pointer(e.value);
         if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
            position->revision!=target.pointer_revision||position->width!=target.pointer_width||
@@ -817,6 +826,12 @@ Result Bridge::accept(const Event& e) {
             return reject("Control does not accept this gesture");
         if(e.kind==EventKind::wheel) {
             if(e.amount==0||e.amount < -4||e.amount>4)return reject("Invalid wheel amount");
+            if(c.bitmap_wheel) {
+                if(!c.pointer_coordinates||e.value!=std::to_string(target.pointer_revision))
+                    return reject("Stale or invalid bitmap wheel target");
+                s.app.bitmap_wheel(c,e.amount,target.pointer_revision);
+                break;
+            }
             const auto commands=ui::ControlInteractions::wheel(c,e.amount,e.ctrl);
             if(!commands)return reject("Gesture is unavailable");
             commands.dispatch([&](auto command){s.app.gesture(c,command);});

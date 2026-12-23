@@ -304,6 +304,7 @@ std::vector<float> dated_capture_resampling(bool requested) {
     constexpr double epoch=1'700'000'000,stepped_epoch=epoch-3;
     AudioEndpoint endpoint;endpoint.configure(1,native_rate);
     audio::Options options;options.request_host_capture_timing=requested;
+    options.capture_channels=audio::ChannelMode::right_mono;
     std::optional<audio::TimePrediction> timing;
     std::vector<float> delivered;
     bool saw_old_date=false,saw_new_date=false;
@@ -335,6 +336,7 @@ std::vector<float> dated_capture_resampling(bool requested) {
     until(endpoint,[&](const auto& e){
         if(e.kind!=AudioEndpoint::Kind::capture_start)return false;
         require(e.request_capture_utc==requested,"host advertised the wrong capture UTC capability");
+        require(e.channels==audio::ChannelMode::right_mono,"host lost explicit capture channel");
         stream=e.stream;return true;
     });
     std::vector<float> pcm(native_rate/50,.25f);

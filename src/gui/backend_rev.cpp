@@ -474,19 +474,26 @@ struct BitmapView : theme::RevBox {
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
     bool pannable=false;
     bool secondary_pointer=false;
+    bool sweep=false;
+    bool sweeping=false;
     BitmapGesture pan;
     std::array<float,4> pan_bounds{};
     BitmapView(re::Element* parent,bool colored,std::function<float()> dpi)
         :theme::RevBox(parent),video(new Rev::Primitives::Video(shared->canvas)),color(colored),scale(std::move(dpi)) {}
     ~BitmapView() override {delete video;}
     void set(BitmapSource value,std::uint64_t generation=0) {snapshot=std::move(value);revision=generation;needs_upload=true;}
-    bool send_pointer(re::Event& event,bool click,bool dragging,bool right=false) {
-        if(!pointer||targetFlags.disabled||needs_upload)return false;
+    std::optional<std::pair<unsigned,unsigned>> pointer_position(const re::Event& event) const {
+        if(!pointer||targetFlags.disabled||needs_upload)return {};
         const auto area=pixel_rect();const float dpi=scale();
         const double x=event.mouse.pos.x*dpi-area.x,y=event.mouse.pos.y*dpi-area.y;
-        if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=area.w||y>=area.h||area.w<=0||area.h<=0)return false;
-        if(area.w!=static_cast<float>(width)||area.h!=static_cast<float>(height))return false;
-        pointer(static_cast<unsigned>(x),static_cast<unsigned>(y),static_cast<unsigned>(area.w),static_cast<unsigned>(area.h),click,revision,dragging,right);
+        if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=area.w||y>=area.h||
+           area.w!=static_cast<float>(width)||area.h!=static_cast<float>(height))return {};
+        return std::pair{static_cast<unsigned>(x),static_cast<unsigned>(y)};
+    }
+    bool send_pointer(re::Event& event,bool click,bool dragging,bool right=false) {
+        const auto p=pointer_position(event);
+        if(!p)return false;
+        pointer(p->first,p->second,width,height,click,revision,dragging,right);
         return true;
     }
     std::optional<std::pair<unsigned,unsigned>> pan_point(re::Event& event,bool start=false) {
@@ -508,7 +515,8 @@ struct BitmapView : theme::RevBox {
                 pan.press(p->first,p->second,width,height,revision,pointer);event.propagate=false;return;
             }
         }
-        if(event.mouse.lb&&send_pointer(event,true,false)) {event.propagate=false;return;}
+        sweeping=false;
+        if(event.mouse.lb&&send_pointer(event,true,false)) {sweeping=sweep;event.propagate=false;return;}
         if(event.mouse.rb&&secondary_pointer&&send_pointer(event,true,false,true)) {event.propagate=false;return;}
         theme::RevBox::mouseDown(event);
     }
@@ -524,9 +532,18 @@ struct BitmapView : theme::RevBox {
             return;
         }
         pan.cancel();
+        if(!event.mouse.lb)sweeping=false;
+        if(sweep&&event.mouse.lb&&!sweeping)return;
         if(send_pointer(event,event.mouse.lb,event.mouse.lb))event.propagate=false;
     }
+    void mouseLeave(re::Event& event) override {
+        theme::RevBox::mouseLeave(event);
+        sweeping=false;
+        if(sweep&&pointer&&!targetFlags.disabled&&!needs_upload)
+            pointer(width,height,width,height,false,revision,false,false);
+    }
     void mouseUp(re::Event& event) override {
+        sweeping=false;
         if(pannable) {
             if(const auto p=pan_point(event))
                 pan.release(p->first,p->second,width,height,revision,pointer);
@@ -1622,10 +1639,24 @@ public:
                             focus_control(nullptr);
                     });
                     b.bitmap->secondary_pointer=c.secondary_pointer;
+                    b.bitmap->sweep=c.bitmap_wheel;
+                    if(c.bitmap_wheel)b.bitmap->onMouseWheel(callback(lifetime,alive,[this,control=&c,container,plot=b.bitmap](re::Event& event) {
+                        const int steps=ui::ControlInteractions::wheel_steps(event.mouse.wheel.y/120.0);
+                        if(!steps||!allows_input(container))return;
+                        if(plot->pointer_position(event))application.bitmap_wheel(*control,steps,plot->revision);
+                        event.propagate=false;
+                    }));
                     if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
                         if(allows_input(container))application.bitmap_pointer(*control,x,y,width,height,click,revision,false,dragging,right);
                     });
-                    if(geometry.has_caption)b.caption=new theme::RevText(container,"",{&smallText});break;
+                    if(geometry.has_caption) {
+                        b.caption=new theme::RevText(container,"",{&smallText});
+                        if(c.bitmap_caption==ui::BitmapCaption::compact) {
+                            b.caption->interceptHits=false;
+                            b.caption->style->background.color=theme::rev_color(theme::WidgetRole::surface_fill);
+                        }
+                    }
+                    break;
                 case ui::Kind::scrollbar:
                     b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none);
                     b.scrollbar->wheel_rows=c.wheel_step;

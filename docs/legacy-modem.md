@@ -1,7 +1,8 @@
 # Legacy Modem
 
-Choose **Legacy Modem** in the Modem dropdown. **Console** starts simplex
-reception on the selected audio device. **Web of trust** manages independent
+Choose **Legacy Modem** in the Modem dropdown. **Console** normally starts
+simplex reception on the selected audio device. After a switch from Matrix
+Satellite it observes Matrix instead. **Web of trust** manages independent
 Legacy signing keys. **[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
@@ -10,10 +11,26 @@ stations. Enable **Developer mode** to reveal **Morse practice** and
 
 ## Live satellite operation
 
-Choose **Legacy Modem → Satellite** for a live contact. Opening the tab
-starts receive tracking on native Linux. **Stop tracking** releases the
+Choose **Legacy Modem → Satellite** for a live contact. Check
+[**Satellite Tuning**](gui-contract.md#shared-transceiver-controls)
+on the top row. With **Auto**, opening the tab starts receive
+tracking on native Linux. **Stop tracking** releases the
 radio and stays in effect until you choose **Start tracking**. The
 **Satellite Modem** shortcut in the main dropdown opens Matrix instead.
+
+* **FORCE: Matrix Modem** leaves Matrix in control while you watch the
+  waterfall. **A scheduled Matrix send stays armed.** Legacy has no
+  independent transmitter in this view. Use **Cancel Matrix TX** to
+  disarm it or choose **Satellite Modem** to inspect it. After cancellation,
+  switch to **Auto** to operate Legacy from this page.
+* **FORCE: Legacy Modem** keeps the Legacy tracker selected across pages.
+  You can follow one satellite with the Matrix Console or Fast modem on
+  its paired audio. Use a linear data split for software audio and operate
+  PTT yourself. Check the active split, sidebands and pass first. Voice
+  microphone and receive-only routes are for listening from the borrowing
+  modem. Borrowing supplies no pass scheduling or automatic keying.
+  **Radio control → Manual** stops Legacy tracking. Return to **Auto**
+  under **Satellite Tuning** for fixed-dial operation outside Satellite.
 
 The three buttons above the list switch between **Satellites** for live
 selection, **Passes** for the next 24 hours and **Setup** for station
@@ -61,14 +78,14 @@ stopped.
    **440.000 MHz FM**, simplex VFO, with **254.1 Hz TSQL**. A matching tone
    can still open the squelch. Keep physical PTT released while parking,
    receiving a beacon or changing modes. The software cannot lock out the
-   microphone. Leaving the tab cancels live playback and attempts to restore
+   microphone. Under **Auto**, leaving the tab cancels Legacy playback and attempts to restore
    the borrowed radio settings if still unchanged. **Stop tracking** reports
    the result of that attempt. A restored dial can be the split you started
    with. Parking is a separate operation. If USB disappeared, settings
    were skipped or the state is unknown, check PTT, both VFOs, split,
    modes, power and audio at the station before using the radio again.
 
-**Resuming satellite audio.** When you return from Matrix, Legacy waits
+**Resuming satellite audio.** When Legacy takes over from Matrix, it waits
 for the previous input to close and the IC-7100 to confirm tuning. The
 waterfall keeps its history while the radio is parked between passes.
 The status below it distinguishes this idle period from stopped tracking,
@@ -125,6 +142,19 @@ the SO-50 downlink steps up, try +5000 Hz on RX. Leave the uplink alone.
 Inverting linear transponders use USB down and LSB up. Noninverting ones
 use USB both ways. Detected microphone PTT holds tuning until you release
 it, so use short overs when Doppler is changing rapidly.
+
+**Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
+in the shared transceiver row shows the nominal downlink and the paired
+uplink on hover. Click or drag
+to tune, or use the wheel for 100 Hz steps within the passband. A click
+pins the displayed satellite. **FT4** selects the FT search at the preset
+dial with 1500 Hz audio, keeping FT8 if already selected. The preset
+can differ slightly from the automatic survey placement. Selecting a
+beacon switches to receive-only monitoring. An FM marker selects voice
+without activating a repeater timer. An ordinary sweep keeps a compatible
+voice or data mode. The **Matrix** mark is a frequency reference here.
+When following Matrix, the strip uses the Matrix tracker's tuning rules.
+Frequency changes never trigger a transmission.
 
 **Offset (Hz)** is available with Developer mode off. Leave it on **Auto**
 for ordinary operation. Click the field to enter a signed channel offset
@@ -415,7 +445,7 @@ your return relative to the beacon.
 
 Choose **Full duplex** only while independently monitoring your own
 return, then press **Apply**. The IC-7100 split alone cannot do this.
-Leaving Satellite or choosing a different spacecraft returns this
+Releasing Legacy satellite control or choosing a different spacecraft returns this
 control to **RX only**. Stay below beacon strength, reduce power
 immediately on LEILA and keep the station attended. See the
 [operator's band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
@@ -529,7 +559,9 @@ drains. Sending keys leaves the draft alone. Playback success does not
 confirm remote reception.
 
 To test the Console through real audio, open **Developer mode → Sim / Live**,
-select **Live loopback** and choose **Loopback output** and **Live RX input**.
+select **Live loopback** and choose **Audio device** in the shared row.
+Leave **Loopback output** on **Follow Audio device** for the same endpoint
+or select a separate output.
 Use a cable or speakers and a microphone, with radio VOX off. Return to
 **Console** and press **Run loopback** or **Ctrl+Enter**. The output plays
 the chosen modulation at the Console volume while the receiver stays open.
@@ -738,17 +770,18 @@ the previous settings. Check the physical rig after a disconnection.
 
 ### Manual dial and radio control
 
-**Shift oscillator** lists the external radio dial frequencies by station,
-mode or band. Choose a preset on **Frequencies** or edit **RF Shift (Hz)**
-on either **Console** or **Frequencies**. Both fields show the same dial
-in whole Hz. Enter `0` for audio only. A 30,000,000 Hz dial and a
+**Dial presets** lists external radio frequencies by station, mode or
+band. Choose a preset on **Frequencies** or edit **RF shift (Hz)** above
+the tabs. Both use the same dial in whole Hz. **Shift osc.** selects an
+oscillator accuracy model. Enter `0` for audio only in the RF shift field.
+A 30,000,000 Hz dial and a
 1000 Hz tone place the signal at 30.001000 MHz on USB and 29.999000 MHz
 on LSB. AM and FM show the dial as the RF carrier. The app displays RF
 and audio tuning separately. Changing the dial or radio mode starts
 fresh decoder state so a calendar frame cannot span two stations.
 
-**Manual** leaves tuning and audio device selection with you. Select
-**IC-7100 USB** on Console to follow RF Shift and the selected sideband
+**Radio control → Manual** leaves tuning and audio device selection with you.
+Select **IC-7100 USB** in the shared row to follow RF Shift and the selected sideband
 on the radio. Set a positive dial in whole Hz. Wait for the confirmed
 frequency after an edit. Direct control pairs the USB codec and selects
 simplex USB-D or LSB-D for text, with AM and FM available for reception.
@@ -757,8 +790,8 @@ A direct FT4 or FT8 send uses the next feasible slot of either parity.
 Console keeps listening until about 2.25 s before its first audio sample.
 See [live transmit timing](#live-satellite-operation).
 A lost device cancels pending playback and retries reception. Switching
-to Satellite hands tuning to the tracker. Returning to Console reacquires
-the fixed dial if direct control is still selected.
+to Satellite under **Auto** hands tuning to the tracker. Returning to Console
+reacquires the fixed dial if direct control is still selected.
 
 For time reception, use the preset and a path that passes the required
 audio. The LF decoders listen for a 1000 Hz beat, independently of the
@@ -898,7 +931,10 @@ audio and return to the top to follow the key. **Clear practice** resets
 the speed estimate, keying and receive readouts, labels and history.
 It keeps the example and leaves the Console draft alone.
 
-**Local sidetone** also plays the manual key. Keep the output away from
+**Local sidetone** also plays the manual key. **Follow Audio device**
+uses the saved manual endpoint and channel selection. An automatically
+paired radio does not redirect practice audio. Choose an explicit local
+speaker or headphones if the manual device is a radio. Keep the output away from
 the radio input and disable VOX. A computer's default playback device can
 be a radio. Practice never submits the draft, keys PTT or sends a chat
 message. Leaving this page stops the sidetone and releases the key.
@@ -962,7 +998,7 @@ The web worker's separate `--simulation-only` option disables Legacy Modem.
   needs no audio device. An open separate Legacy monitor can keep
   listening independently.
 * **Live loopback** plays through **Loopback output** and listens on
-  **Live RX input**. Use the ends of a physical loopback cable or
+  the shared **Audio device**. Use the ends of a physical loopback cable or
   speakers near the microphone. Keep radio VOX off. The pitch and
   output are shared with **Morse practice**, and the input and squelch
   with **Console**. The test plays even if you usually practise silently.

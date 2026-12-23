@@ -556,6 +556,7 @@ public:
     bool pannable=false;
     bool secondary_pointer=false;
     std::function<void(int)> wheel;
+    std::function<void(int,std::uint64_t)> revision_wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
     }
@@ -585,15 +586,25 @@ public:
             Fl::focus(this);
             if(!pointer)return 1;
         }
+        // Finish a queued paint before targeting its coordinates or applying
+        // a wheel step. Only the revision actually displayed may be used.
+        const bool stepping=event==FL_MOUSEWHEEL&&revision_wheel&&Fl::event_dy();
+        const bool pressing=event==FL_PUSH&&((secondary_pointer&&Fl::event_button()==FL_RIGHT_MOUSE)||
+            (revision_wheel&&Fl::event_button()==FL_LEFT_MOUSE));
+        if((stepping||pressing)&&active_r()&&Fl::event_inside(this)&&!display_ready_)Fl::flush();
+        if(stepping&&active_r()&&Fl::event_inside(this)) {
+            if(display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()})
+                revision_wheel(-Fl::event_dy(),displayed_revision_);
+            return 1;
+        }
         if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
             wheel(Fl::event_dy());return 1;
         }
-        // At high playback rates a replacement map can already be queued
-        // when a station click arrives. Finish that paint before using its
-        // coordinate grid. Keep the usual bounds and revision checks below.
-        if(event==FL_PUSH&&secondary_pointer&&Fl::event_button()==FL_RIGHT_MOUSE&&
-           active_r()&&Fl::event_inside(this)&&!display_ready_)Fl::flush();
         if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
+            if(event==FL_LEAVE&&revision_wheel) {
+                pointer(w(),h(),w(),h(),false,displayed_revision_,false,false);
+                return 1;
+            }
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
             const bool right=event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&secondary_pointer;
             const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
@@ -1114,6 +1125,7 @@ public:
     Application application;
 #ifdef DATAPUMP_FLTK_ADAPTER_TEST
     void verify_disabled_editor_presentation();
+    void verify_transceiver_bar();
     void verify_detached_monitor();
     Fl_Button* tab_button(ui::Page page) const {
         for(const auto& [id,button]:tabs)if(id==page)return button;
@@ -1274,8 +1286,15 @@ private:
                 b.records->activated=[this,c=&control](std::string id){application.activate_record(*c,id);};break;
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
+                if(control.bitmap_caption==ui::BitmapCaption::compact) {
+                    b.caption->box(FL_FLAT_BOX);
+                    b.caption->color(theme::fltk_color(theme::WidgetRole::surface_fill));
+                }
                 b.bitmap->key_surface=[this]{return application.key_edges_active();};
                 b.bitmap->secondary_pointer=control.secondary_pointer;
+                if(control.bitmap_wheel)b.bitmap->revision_wheel=[this,c=&control](int steps,std::uint64_t revision) {
+                    application.bitmap_wheel(*c,ui::ControlInteractions::wheel_steps(steps),revision);
+                };
                 if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
                     application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging,right);
                 };
@@ -1375,7 +1394,11 @@ private:
         }
         visible(b.label,view.label_visible);
         place(b.suggestions,geometry.suggestions);visible(b.suggestions,view.suggestions_visible);
-        place(b.caption,geometry.caption);visible(b.caption,geometry.has_caption&&ui::drawable(geometry.caption));
+        place(b.caption,geometry.caption);
+        // A resize can run between presentation updates. It must not reveal
+        // an empty overlay across a newly painted plot.
+        visible(b.caption,geometry.has_caption&&ui::drawable(geometry.caption)&&
+                b.caption&&b.caption->label()&&*b.caption->label());
         b.group->box(geometry.border?FL_DOWN_BOX:FL_NO_BOX);
     }
     void apply_binding(Binding& b,const BindingPresentation& view) {

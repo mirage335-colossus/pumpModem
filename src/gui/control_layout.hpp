@@ -20,7 +20,14 @@ struct ControlLayout {
 inline void layout_bitmap_content(const Control& c,ControlLayout& out) {
     if(c.kind==Kind::bitmap) {
         out.has_caption=true;
-        if(c.bitmap_caption==BitmapCaption::overlay_error) {
+        if(c.bitmap_caption==BitmapCaption::compact) {
+            // The complete row belongs to the plot and accepts gestures.
+            // An optional one-line hover readout floats over its lower edge.
+            const int caption_height=std::min(label_height,out.widget.h);
+            out.caption_overlay=true;
+            out.caption={out.widget.x,out.widget.y+out.widget.h-caption_height,out.widget.w,caption_height};
+        }
+        else if(c.bitmap_caption==BitmapCaption::overlay_error) {
             out.caption_overlay=true;
             out.caption={out.widget.x+std::min(8,out.widget.w),out.widget.y+std::min(8,out.widget.h),
                 std::max(0,out.widget.w-16),std::max(0,out.widget.h-16)};
@@ -78,9 +85,11 @@ inline Rect overlay_control_rect(const OverlayPlacement& p,int width,int height)
 inline ControlLayout control_layout(const Control& c,const FieldState& state,int width,int height,
                                     std::span<const Control> controls=console_screen(),
                                     bool transmit_scope_visible=true,bool force_transmit_visible=false,
-                                    Rect page_viewport={},bool matrix_workspace_visible=false) {
+                                    Rect page_viewport={},bool matrix_workspace_visible=false,
+                                    bool satellite_scale=false,bool developer_controls=true) {
     if(c.surface)return control_content_layout(c,state,overlay_control_rect(c.placement,width,height));
-    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible,matrix_workspace_visible);
+    const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible,matrix_workspace_visible,
+                                satellite_scale,developer_controls);
     ControlLayout out;
     out.popup_upward=c.open_upward;
     out.frame=desktop[c.slot];

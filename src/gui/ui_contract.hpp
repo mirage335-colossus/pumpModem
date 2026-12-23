@@ -104,7 +104,10 @@ enum class Field {
     satellite_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
     legacy_sat_qo_rx_lo, legacy_sat_qo_tx_lo, legacy_sat_qo_gain, legacy_sat_qo_monitor,
-    satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan, count
+    satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan,
+    transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels,
+    transceiver_rf_shift, transceiver_baseband, transceiver_shift, transceiver_tuning,
+    transceiver_fhss_lower, transceiver_fhss_upper, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -169,7 +172,7 @@ enum class Bitmap {
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
     matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map,
-    legacy_sat_map
+    legacy_sat_map, satellite_tuning_bar
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };
@@ -178,7 +181,7 @@ enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar }
 enum class ControlPurpose { auxiliary, operating_parameter, operation, setup, content, planning, presentation };
 enum class Menu { none, keyfile, recovery };
 enum class TextTone { normal, muted, data, inverse, negative, discouraged, alert, caution, positive };
-enum class BitmapCaption { footer, overlay_error };
+enum class BitmapCaption { footer, overlay_error, compact };
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
 inline constexpr std::size_t fast_suite_log_byte_limit=1024*1024;
@@ -274,6 +277,7 @@ struct Control {
     Rect page_cell{};
     Command release=Command::none; // Momentary action. Release also on loss of focus/capture.
     bool horizontal_scrollbar=false;
+    bool bitmap_wheel=false;
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();
@@ -293,6 +297,7 @@ struct Option {
     std::string id, label;
     bool enabled = true;
     TextTone text_tone = TextTone::normal; // Presentation never changes selectability.
+    bool cycle = true; // A shortcut may alias another selection in a cycling control.
 };
 // A simulation controller may need asynchronous preparation before its host
 // can attach. A pending controller has neither readiness nor an error.

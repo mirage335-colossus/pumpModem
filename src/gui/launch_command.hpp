@@ -35,6 +35,8 @@ struct MatrixLinkPatch {
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
     // Omitted FHSS fields preserve the current selection and list.
     std::optional<std::string> fhss, fhss_dwell, fhss_list;
+    // Omission preserves the current offset. An explicit Auto resets Upper.
+    std::optional<std::string> fhss_lower, fhss_upper;
     // Omission preserves the current declaration. Any supplied mode replaces it.
     std::optional<MatrixCarrierMotion> carrier_motion;
     std::optional<MatrixCarrier> carrier;

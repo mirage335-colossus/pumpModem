@@ -1423,6 +1423,14 @@ void check_fhss_planning() {
     named(FhssMode::eu, 175000., 200, 2750., 40000);
     named(FhssMode::fcc, 915e6, 50, 25000., 400);
     named(FhssMode::eu, 865e6, 47, 100000., 400);
+    configure_fhss(p, Fhss{.mode = FhssMode::eu, .range = {.lower_hz = -5000.}});
+    require(p.fhss.shifts_hz.front() == p.rf_shift_hz - 5000. &&
+            p.fhss.shifts_hz.back() == p.rf_shift_hz - 5000. + 46. * 100000.,
+            "Auto FHSS upper lost the selected EU profile span");
+    configure_fhss(p, Fhss{.mode = FhssMode::list, .shifts_hz = {25., 10., 15.},
+                            .range = {.relative = true}});
+    require(p.fhss.shifts_hz == std::vector<double>{p.rf_shift_hz + 15., p.rf_shift_hz, p.rf_shift_hz + 5.},
+            "Explicit 0/Auto failed to translate a supplied list to the nominal RF shift");
     configure_fhss(p, Fhss{.mode = FhssMode::eu, .dwell_ms = 10000}, 20.);
     require(p.fhss.dwell_ms == 10000, "Matrix ignored the manual dwell");
     configure_fhss(p, {});
@@ -1441,6 +1449,14 @@ void check_fhss_planning() {
             weak.search.carrier_radius_hz >= .42875 && packet.coded_mfsk && packet.fsk_rate_hz() == 3.125 &&
             weak.search.mfsk_coherent_symbol && plan_search_for_profile(lf, packet).mfsk_coherent_symbol &&
             weak.word_seconds < 2000., "A supplied shift list lost RF coverage or useful coherent accumulation");
+    auto remapped = lf;
+    remapped.transmit_dbm += 10.;
+    remapped.fhss.range = {.lower_hz = -5000., .upper_hz = 25000.};
+    const auto remapped_plan = plan_link(remapped, Profile{.address_mode = AddressMode::utc});
+    require(remapped_plan.fits && remapped_plan.declared_oscillators.shift_hz == 200000. &&
+            remapped_plan.profile.fhss.shifts_hz == std::vector<double>{170000., 200000., 190000., 180000.} &&
+            remapped_plan.profile.rf_shift_hz == lf.shift_hz,
+            "Matrix upper/lower overrides lost the ordered list or quoted its old converter excursion");
     lf.fhss.shifts_hz = {170000., 165000.};
     const auto lower_dials = plan_link(lf, Profile{.address_mode = AddressMode::utc});
     require(lower_dials.fits && lower_dials.declared_oscillators.shift_hz == lf.shift_hz &&

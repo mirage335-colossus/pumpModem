@@ -404,9 +404,11 @@ The Tested reference is 65 dB over 17.45 kHz for Audio cable, 62 dB over
 2.4 kHz for IC-7100 SSB and FM, and 25 dB and
 22 dB over 17.5 kHz for Speakers / microphone and Speakers / mic · short,
 respectively. Each channel has its own default Expected choice. The app
-remembers each channel's playback choices. [Expected profiles](fast-snr-presets.md).
-The six receiver-assumption fields appear together in the compact Console row.
-Their drafts are retained independently for each channel profile. Audio cable
+remembers channel-specific settings. [Expected profiles](fast-snr-presets.md).
+The [shared transceiver row](gui-contract.md#shared-transceiver-controls)
+sets the audio path, RF shift and oscillator assumptions. Explicit choices
+there supersede the Fast profile defaults across profile changes. Console
+keeps profile-specific spread, selective AM and search margins. Audio cable
 offers only **None 0 Hz 0 ms** for Doppler / delay. This also bounds Manual
 operation and suite enumeration. IC-7100 SSB shows all Fast spread choices,
 including **Acoustic worst 0.5Hz 35ms**. The Expected menu disables a choice
@@ -550,11 +552,16 @@ Run it from the repository in an administrator PowerShell on Windows.
 py -3 tools\test_fast_receive_time_clock.py --binary .\build\Release\datapump-gui.exe
 ```
 
-Fast settings, key selection, text/file drafts and history remain independent
-of other modem settings and drafts. The application coordinates access to the audio
-device. Leaving Matrix requests cancellation of playback and reception.
-Legacy also releases its device when deselected. A new audio operation must
-wait for the previous owner to release the device.
+Fast key selection, text/file drafts and history remain independent of
+other modems. Switching from Matrix Satellite to Fast releases Matrix
+tracking and cancels its reservation. Fast cannot follow the Matrix
+scheduler. With **Satellite Tuning → FORCE: Legacy Modem**, Fast can
+use Legacy's satellite tuning and paired USB audio. The tuning bar
+stays above the tabs. Verify a linear data split before sending. For a fixed radio
+dial, choose **Auto**, set **RF shift (Hz)** and **Radio mode**, then
+choose **IC-7100 USB**. In either case check tuning and operate PTT
+yourself. A missing radio holds the audio route unavailable. A new
+audio operation must wait for the previous owner to release the device.
 
 An active Fast transmission or duplex loopback test continues when switching
 to another modem. Receive-only Fast listening stops and releases its audio path.
@@ -589,8 +596,9 @@ Doppler/delay spread, selective AM, modulation versus spread, or high-fidelity
 channel qualification require an explicit user request. See
 [Fast testing scope](building.md#fast-modem).
 
-The compact Console row declares baseband and shift oscillators, Doppler and
-delay spread, selective AM, receiver search margin, and RF shift coordinate.
+The shared row declares baseband and shift oscillators and the RF shift
+coordinate. Console declares Doppler and delay spread, selective AM and
+receiver search margin.
 The initial **Speakers / microphone** and **Speakers / mic · short** declarations
 select **None 0Hz 0ms** for Doppler/delay and **None** for selective AM. Acoustic equalization,
 synchronization and other receiver concessions remain enabled. **IC-7100 SSB**
@@ -1225,9 +1233,9 @@ an active transfer and its plots. Plotting uses independent bounded storage;
 samples, display failures and GUI timing never feed modem decisions or physical
 completion. Both native backends render the same immutable plot snapshots.
 
-Fast uses an 800-logical-pixel default window height and a 720-logical-pixel
+Fast uses an 836-logical-pixel default window height and a 756-logical-pixel
 minimum. Console, Simulation and Modem details share the compact layout at
-smaller heights; profile, audio and action controls remain accessible across tabs.
+smaller heights. Profile, audio and action controls remain accessible across tabs.
 
 ## Channel profiles
 

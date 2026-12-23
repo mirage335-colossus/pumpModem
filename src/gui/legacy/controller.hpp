@@ -4,8 +4,10 @@
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
 #include <functional>
+#include <optional>
 #include <stop_token>
 #include <memory>
+namespace datapump::gui { struct ScalePoint; }
 namespace datapump::gui::legacy_ui {
 class Controller {
 public:
@@ -15,6 +17,22 @@ public:
                         matrix_ui::SatelliteHardware hardware={},ScanClock scan_clock={});
     ~Controller();
     void selected(bool);
+    // A Matrix observer consumes the existing stream. External owners
+    // borrow the dial and paired codec without a second Legacy capture.
+    void station_role(bool observe_matrix,bool external_console,bool external_satellite);
+    std::optional<std::string> radio_audio() const;
+    // Playback eligibility for a borrowed station with physical PTT.
+    // A receive-only USB route still has a valid radio_audio() device.
+    bool operator_audio_tx() const;
+    std::string radio_dial() const;
+    std::string radio_mode() const;
+    bool transmitting() const;
+    bool scanning() const;
+    bool satellite_tracking() const;
+    void set_satellite_tracking(bool);
+    std::optional<std::size_t> scale_index() const;
+    double scale_hz() const;
+    bool tune_scale(const ScalePoint&);
     void console_page(bool);
     void radio_page(bool);
     void set_ft_intensive(bool);

@@ -508,23 +508,27 @@ void fast_console_visibility() {
         return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){
             return p.kind==surface::Primitive::Kind::text&&p.text==label&&p.enabled==enabled;});
     };
-    const auto& baseband=declaration(ui::Field::fast_sim_baseband_oscillator);
+    const auto& baseband=declaration(ui::Field::transceiver_baseband);
     const auto frame=[&] {return app.control_layout(baseband,1200,800).frame;};
     const auto ordinary=frame();
-    const auto& shift=declaration(ui::Field::fast_sim_shift_hz);
+    const auto& shift=declaration(ui::Field::transceiver_rf_shift);
     require(label_visible("Doppler / delay")&&!scene_text(session,"Search margin (x)")&&
-        !scene_text(session,"Shift frequency (Hz)")&&label_visible("Mark tape",false),"Fast ordinary acoustic visibility");
+        label_visible("RF shift (Hz)")&&label_visible("Mark tape",false),"Fast ordinary acoustic visibility");
     app.toggle(ui::Field::developer_mode,true);session.tick();
-    require(label_visible("Search margin (x)")&&label_visible("Shift frequency (Hz)")&&
+    require(label_visible("Search margin (x)")&&label_visible("RF shift (Hz)")&&
         label_visible("Mark tape")&&frame()==ordinary,"Fast Developer mode moved an existing acoustic control");
-    const auto shift_frame=app.control_layout(shift,1200,800).frame;
+    const auto developer_shift=app.control_layout(shift,1200,800).frame;
     app.select(ui::Field::fast_profile,"wire");session.tick();
     require(!scene_text(session,"Doppler / delay"),"Audio cable exposed Doppler even in Developer mode");
     app.toggle(ui::Field::developer_mode,false);session.tick();
-    require(!scene_text(session,"Search margin (x)")&&!scene_text(session,"Shift frequency (Hz)")&&
+    const auto shift_frame=app.control_layout(shift,1200,800).frame;
+    require(shift_frame.w>developer_shift.w&&shift_frame.x+shift_frame.w==developer_shift.x+developer_shift.w&&
+            !scene_text(session,"FHSS Lower")&&!scene_text(session,"FHSS Upper"),
+            "Hidden developer station controls did not return space to the ordinary Console");
+    require(!scene_text(session,"Search margin (x)")&&label_visible("RF shift (Hz)")&&
         label_visible("Mark tape",false)&&frame()==ordinary,"Fast Audio cable selection moved an existing control");
     app.select(ui::Field::fast_profile,"ssb");session.tick();
-    require(label_visible("Doppler / delay")&&label_visible("Shift frequency (Hz)")&&
+    require(label_visible("Doppler / delay")&&label_visible("RF shift (Hz)")&&
         !scene_text(session,"Search margin (x)")&&app.control_layout(shift,1200,800).frame==shift_frame,
         "Fast ordinary radio visibility or geometry changed");
     auto& received=const_cast<ui::FieldState&>(app.field(ui::Field::fast_history));
@@ -576,7 +580,12 @@ void mfd_tuning_and_pages() {
     bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
     mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);
     require(app.field(ui::Field::fast_mode).selected=="matrix","MFD next modem");
-    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="legacy","MFD omitted Legacy from the modem choices");
+    const auto& options=app.field(ui::Field::fast_mode).options;
+    const auto shortcut=std::find_if(options.begin(),options.end(),[](const auto& option){return option.id=="satellite";});
+    require(shortcut!=options.end()&&shortcut->enabled&&!shortcut->cycle,
+        "Satellite shortcut must stay in the menu without trapping the MFD on Matrix");
+    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="legacy"&&app.page()==page,
+        "MFD could not reach Legacy without switching to satellite tracking");
     require(!scene_text(session,"Expected"),"stale Fast tuning in Legacy bank");
     bezel(session,5);require(app.detached_monitor().has_value(),"MFD last modem action did not open the monitor");
     app.close_detached_monitor();session.tick();
@@ -690,8 +699,7 @@ void mfd_operating_subset() {
     session.resize({1480,1220,{8,18}});
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
-        {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
-            "Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
+        {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
         {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"Clear RX","TX"}}
     };
     for(bool developer:{false,true})for(const auto& inventory:inventories) {
@@ -702,8 +710,9 @@ void mfd_operating_subset() {
         for(const auto* bank:{"TUNE","ACTIONS"}) {
             for(int n=0;n<2&&!mfd_status(session).starts_with(bank);++n)bezel(session,1);
             auto expected=std::string_view(bank)=="TUNE"?inventory.tune:inventory.actions;
-            if(developer&&std::string_view(modem)=="fast"&&std::string_view(bank)=="TUNE") {
-                expected.push_back("Search margin (x)");expected.push_back("Shift frequency");
+            if(std::string_view(bank)=="TUNE") {
+                expected.insert(expected.end(),{"Radio mode","RF shift","Baseband osc.","Shift osc."});
+                if(developer&&std::string_view(modem)=="fast")expected.push_back("Search margin (x)");
             }
             const auto initial=mfd_status(session);std::vector<std::string> seen;
             do {

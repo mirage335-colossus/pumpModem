@@ -541,7 +541,7 @@ private:
     termios saved_mode_{};
     int flags_=-1,output_fd_=-1,columns_=0,rows_=0;
     bool output_nonblocking_=false,colors_=false,disconnected_=false,pasting_=false,paste_overflow_=false,resized_=false;
-    bool half_blocks_=false;
+    bool half_blocks_=false,left_held_=false;
     unsigned plot_colors_=0;
     const std::array<int,4> signals_{SIGINT,SIGTERM,SIGHUP,SIGPIPE};
     std::array<struct sigaction,4> saved_signals_{};
@@ -648,9 +648,14 @@ private:
         }
         else if(native.bstate&(BUTTON1_PRESSED|BUTTON1_CLICKED|BUTTON1_DOUBLE_CLICKED)) {
             event.type=Event::Type::pointer;event.double_click=(native.bstate&BUTTON1_DOUBLE_CLICKED)!=0;
+            // A coalesced click already includes its release.
+            left_held_=(native.bstate&BUTTON1_PRESSED)!=0;
         }
+        else if(native.bstate&BUTTON1_RELEASED) {left_held_=false;return;}
 #ifdef REPORT_MOUSE_POSITION
-        else if(native.bstate&REPORT_MOUSE_POSITION)event.type=Event::Type::pointer_move;
+        else if(native.bstate&REPORT_MOUSE_POSITION) {
+            event.type=Event::Type::pointer_move;event.left_held=left_held_;
+        }
 #endif
         else return;
         send(event);

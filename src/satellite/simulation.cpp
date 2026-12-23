@@ -242,6 +242,8 @@ struct SurveyScene::Impl {
     Impl(SurveySetup setup,double start):config(std::move(setup)),last_use(catalog().size()),
         senders(config.site),recovery(catalog().size()) {
         if(!std::isfinite(start)||start<0||config.enabled.size()!=catalog().size()||
+           (config.monitor_hz&&(!config.target||config.operation=="scan"||
+            !std::isfinite(*config.monitor_hz)||*config.monitor_hz<=0))||
            (config.qo100_rx_gain_db&&!std::isfinite(*config.qo100_rx_gain_db))||
            (config.operation!="listen"&&config.operation!="beacon"&&config.operation!="scan"))
             throw std::invalid_argument("Invalid passive simulation setup");
@@ -345,7 +347,8 @@ struct SurveyScene::Impl {
         const auto& orbit=config.orbits.at(m.norad);
         const bool scan=config.operation=="scan";
         if(config.operation=="listen")
-            view.selection.beacon_tile=m.beacon_only||dwell.visit(m,orbit,config.site,t,correction(m.norad,t));
+            view.selection.beacon_tile=m.beacon_only||
+                (!config.monitor_hz&&dwell.visit(m,orbit,config.site,t,correction(m.norad,t)));
         const bool beacon=config.operation=="beacon"||(!scan&&view.selection.beacon_tile);
         // A direct reference takes precedence. FT learning never modifies
         // beacon visits, the pass list, the map or either Matrix endpoint.
@@ -362,7 +365,8 @@ struct SurveyScene::Impl {
         // The synthetic station's receiver can move independently of its
         // signal generator. Sweep tiles stay on the absolute RF grid.
         const double shift=scan||beacon?0.:trim.rx_hz.value_or(initial)-initial;
-        const double base=beacon?follow_beacon_hz(m,t):listening_center_hz(m)+shift;
+        const double base=beacon?config.monitor_hz.value_or(follow_beacon_hz(m,t)):
+            config.monitor_hz.value_or(listening_center_hz(m)-initial)+initial+shift;
         const auto& choice=view.selection;
         const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
                                  scan_center_hz(m,choice.tile_time)):base;
@@ -370,7 +374,8 @@ struct SurveyScene::Impl {
         // an instantaneous error estimate must not cut a burst in half.
         const auto anchor=config.operation=="listen"?position(i,listening_anchor(t)):p;
         const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
-        const double offset=config.operation=="listen"&&!beacon?dwell.offset(m,error,t,config.ft_intensive):0.;
+        const double offset=config.operation=="listen"&&!beacon&&!config.monitor_hz?
+            dwell.offset(m,error,t,config.ft_intensive):0.;
         const bool cw=!scan&&beacon&&direct_carrier(m);
         auto& ref=view.references[i];
         if(cw&&ref.center_parent!=track) {
@@ -394,7 +399,8 @@ struct SurveyScene::Impl {
             else if(config.scenario==SpacecraftScenario::reference)center=ref.center.bias(t).value_or(0.);
             else center=beacon_tuning_bias(ref.center,m.norad,base,t);
         }
-        const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-1550+offset+center;
+        const double audio=config.monitor_ft&&config.monitor_hz?1500.:1550.;
+        const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-audio+offset+center;
         const double accel=(next->range_rate_km_s-p->range_rate_km_s)/step_seconds;
         const double slew=-down*accel/light;
         if(previous_dial!=0&&(std::abs(previous_dial-dial)>1000||center!=held_center))boundary();
@@ -508,7 +514,7 @@ struct SurveyScene::Impl {
             const auto when=tuned(d.utc);
             if(!when)continue;
             const double q=1-when->range_rate_km_s/light;
-            const double rf=(scan?dial:base*q-1550+offset+center)+d.audio_hz;
+            const double rf=(scan?dial:base*q-audio+offset+center)+d.audio_hz;
             const bool in_band=downlink_candidate(m,rf,q,scan,trim.rx_hz);
             const bool relay=!m.receive_only()&&in_band;
             const double reference_hz=nearest_beacon_hz(m,rf);

@@ -37,7 +37,8 @@ struct Settings {
     // Transmitters need private signing material. Public credentials verify asymmetric signatures.
     std::optional<AmateurKey> amateur_key;
     std::string device="default";
-    // Output routing is a local device choice; mono defaults to the left.
+    // Mono selects the same device channel for capture and playback. Stereo
+    // transmits on both outputs and retains first-channel capture.
     bool mono=true;
     audio::ChannelMode channel_mode=audio::ChannelMode::left_mono;
     std::uint64_t quota_bytes=256ULL*1024*1024;

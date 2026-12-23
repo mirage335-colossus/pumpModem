@@ -21,6 +21,10 @@ public:
     void show(bool);
     bool select(std::string_view mode);
     bool direct() const;
+    std::string radio_audio(bool operator_ptt) const {return current(operator_ptt)?usb_.pcm:std::string{};}
+    bool operator_audio_tx() const;
+    std::string radio_dial() const {return scanning_?scan_dial_:f(F::legacy_dial).text;}
+    std::string radio_mode() const {return scanning_?scan_sideband_:f(F::legacy_sideband).selected;}
     void refresh(bool editable);
     void invalidate();
     // True when the caller must end the old stream, including device loss.
@@ -51,6 +55,6 @@ private:
     std::shared_ptr<Playback> playback_;
     void disarm();
     satellite::RadioRelease release(bool restore=true);
-    bool current() const;
+    bool current(bool operator_ptt=false) const;
 };
 }

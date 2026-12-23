@@ -169,7 +169,17 @@ OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillat
     return {percent, ppm, seconds, environment};
 }
 
-// List entries are actual external RF dials. The nominal shift still
+// Resolve requested offsets against the nominal dial. Auto uses the span
+// produced by the selected waveform or the one in the original list.
+std::pair<double, double> hop_bounds(const Fhss& hops, double shift) {
+    const auto first = shift + hops.range.lower_hz;
+    if (hops.range.upper_hz) return {first, shift + *hops.range.upper_hz};
+    if (hops.shifts_hz.empty()) throw std::invalid_argument("Missing Matrix FHSS frequencies.");
+    const auto [low, high] = std::ranges::minmax_element(hops.shifts_hz);
+    return {first, first + (*high - *low)};
+}
+
+// By default list entries are absolute RF dials. The nominal shift still
 // selects the keyed channel. Size the oscillator model for the largest
 // converter excursion including the nominal dial and its tuning correction.
 // Named sets are resolved by plan_link before quoting the final geometry.
@@ -179,8 +189,16 @@ double oscillator_shift(const LinkInputs& inputs) {
     const auto intermediate = inputs.if_radio ? inputs.if_radio->frequency_hz : 0.;
     const auto nominal = std::abs(inputs.shift_hz) - intermediate;
     double converter = nominal;
-    for (const auto dial : inputs.fhss.shifts_hz)
-        converter = std::max(converter, std::abs(dial + correction - intermediate));
+    if (inputs.fhss.mode == FhssMode::list && inputs.fhss.range != FhssRange{}) {
+        // Quote the actual endpoints rather than the original list. The
+        // largest converter excursion always occurs at one of the extremes.
+        const auto [low, high] = hop_bounds(inputs.fhss, inputs.nominal_rf_shift_hz.value_or(inputs.shift_hz));
+        converter = std::max({converter, std::abs(low + correction - intermediate),
+                              std::abs(high + correction - intermediate)});
+    } else {
+        for (const auto dial : inputs.fhss.shifts_hz)
+            converter = std::max(converter, std::abs(dial + correction - intermediate));
+    }
     return converter == nominal ? inputs.shift_hz : intermediate + converter;
 }
 
@@ -1639,6 +1657,10 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
     if (settings.mode != FhssMode::list)
         p.fhss.shifts_hz = illustrative_fhss::shifts(settings.mode == FhssMode::fcc, rf,
             p.transmit_audio_center_hz(), p.position_count() * p.tone_spacing_hz());
+    if (settings.range != FhssRange{}) {
+        const auto [first, last] = hop_bounds(p.fhss, p.rf_shift_hz);
+        illustrative_fhss::fit(p.fhss.shifts_hz, first, last);
+    }
     if (!p.fhss.dwell_ms) p.fhss.dwell_ms = rf >= fhss_boundary_hz ? 400 : 40000;
     p.validate();
     if (!settings.dwell_ms && rf < fhss_boundary_hz && cn0_db_hz) {

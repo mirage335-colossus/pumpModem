@@ -26,7 +26,7 @@ inline std::vector<Rect> cell_layout(std::span<const CellLayoutItem> items,int c
         std::size_t last=first+1;
         while(last<order.size()&&items[order[last]].source.y-items[order[first]].source.y<std::max(1,line_unit/2))++last;
         std::stable_sort(order.begin()+first,order.begin()+last,[&](auto a,auto b){return items[a].source.x<items[b].source.x;});
-        int x=0,height=0;
+        int x=0,height=0,origin=0;
         for(auto i=first;i<last;++i) {
             const auto index=order[i];const auto& item=items[index];
             const auto& source=item.source;
@@ -35,8 +35,14 @@ inline std::vector<Rect> cell_layout(std::span<const CellLayoutItem> items,int c
             const int preferred=static_cast<int>(static_cast<long long>(std::max(0,source.w))*columns/source_width);
             const int width=std::clamp(std::max(item.minimum_width,preferred),1,columns);
             const int h=std::max({item.minimum_height,(std::max(0,source.h)+line_unit-1)/line_unit,item.measure_height?item.measure_height(width):0});
-            int left=static_cast<int>(static_cast<long long>(std::max(0,source.x))*columns/source_width);
-            if(x>0&&std::max(x,left)+width>columns) {y+=height+1;x=0;height=0;left=0;}
+            const int projected=static_cast<int>(static_cast<long long>(std::max(0,source.x))*columns/source_width);
+            // A wrapped fragment starts at column zero. Keep the remaining
+            // fields relative to that fragment instead of reinstating the
+            // desktop's leading gap after every wrap.
+            int left=projected-origin;
+            if(x>0&&std::max(x,left)+width>columns) {
+                y+=height+1;x=0;height=0;origin=projected;left=0;
+            }
             left=std::clamp(std::max(x,left),0,std::max(0,columns-width));
             result[index]={left,y,width,std::max(1,h)};x=left+width+1;height=std::max(height,h);
         }

@@ -11,6 +11,8 @@ struct SatelliteHardware {
     std::function<Ic7100Playback(const Ic7100Usb&)> playback;
 
     bool native_mixer=false;
+    // Tests may supply the observation clock along with the paired endpoints.
+    std::function<double()> satellite_clock;
 
     void use_local_defaults() {
         if(!discover)discover=[](std::string_view port,std::string_view serial) {

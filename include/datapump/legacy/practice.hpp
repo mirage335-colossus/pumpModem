@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/audio.hpp"
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -100,10 +101,10 @@ public:
     std::string text() const;
     std::string marks() const;
     bool down() const;
-    void start_audio(std::string device);
+    void start_audio(std::string device,audio::ChannelMode channels=audio::ChannelMode::left_mono);
     // Play A–Z through the pulse renderer and local sidetone. Zero runs all
     // rates in order. The configured pitch is retained. Stop with stop_audio.
-    void start_alphabet(std::string device,unsigned wpm);
+    void start_alphabet(std::string device,unsigned wpm,audio::ChannelMode channels=audio::ChannelMode::left_mono);
     // Sample offsets at 8 kHz, from the start of the rendered alphabet.
     // The span remains valid until the next start_alphabet call.
     std::span<const MorseAlphabetWindow> alphabet_windows() const;
@@ -117,7 +118,7 @@ public:
     std::string error() const;
 private:
     friend MorseAlphabet render_morse_alphabet(unsigned,double,std::stop_token);
-    void start_playback(std::string device,bool alphabet);
+    void start_playback(std::string device,bool alphabet,audio::ChannelMode channels);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

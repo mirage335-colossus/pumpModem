@@ -128,7 +128,7 @@ struct Session::Impl {
     std::map<Identity,Editor> editors;
     std::map<Identity,ui::RecordScroll> list_scroll;
     std::map<Identity,ui::RecordInteractions> list_events;
-    std::optional<Identity> focus,saved_focus,popup,drag;
+    std::optional<Identity> focus,saved_focus,popup,drag,hover_bitmap;
     void focus_item(int index) {
         const auto& item=items[index];
         const auto next=identity(item);
@@ -356,13 +356,19 @@ struct Session::Impl {
         const auto offset=wrapped[row].begin+glyph_offset(wrapped[row].text,column);
         app.text_hover(c,static_cast<std::size_t>(offset),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,const Event& event,bool click,bool right=false) {
+    void pointer_bitmap(const Item& item,const Event& event,bool click,bool right=false,bool dragging=false) {
         const auto& c=item.control;const auto r=item.geometry.widget;
-        if(!c.pointer_coordinates||!contains(r,event.x,event.y))return;
+        if(!item.enabled||!c.pointer_coordinates||!contains(r,event.x,event.y))return;
         const auto shown=presented_pointers.find(identity(item));
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
+        if(event.type==Event::Type::wheel) {
+            if(c.bitmap_wheel)app.bitmap_wheel(c,ui::ControlInteractions::wheel_steps(event.wheel),shown->second.revision);
+            return;
+        }
+        if(c.bitmap_wheel&&click&&!right&&!dragging)drag=identity(item);
+        if(c.bitmap_wheel)hover_bitmap=identity(item);
         app.bitmap_pointer(c,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
-            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,shown->second.revision,false,false,right);
+            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,shown->second.revision,false,dragging,right);
     }
     int append(const ui::Control& control,const ui::ControlLayout& geometry,std::vector<const ui::Control*> menu={},bool enabled=true) {
         auto presentation=resolve_binding(control,app.control(control),geometry,menu.empty()?std::nullopt:std::optional{app.menu(menu)});
@@ -481,7 +487,13 @@ struct Session::Impl {
             if(geometry.border)fill(geometry.frame,false,focused,true);
             primitive(Primitive::Kind::bitmap,geometry.widget,{},Tone::normal,focused,false,item.enabled,false,plot->source);
             if(geometry.has_caption) {
-                if(geometry.caption_overlay)text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
+                if(c.bitmap_caption==ui::BitmapCaption::compact) {
+                    if(!plot->caption.empty()) {
+                        fill(geometry.caption,false);
+                        line_text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
+                    }
+                }
+                else if(geometry.caption_overlay)text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
                 else line_text(geometry.caption,plot->caption,tone(plot->caption_tone),item.enabled);
             }
             break;
@@ -635,7 +647,11 @@ struct Session::Impl {
         const auto* entry=mfd_entry();if(!entry||mfd_bank!=0||!entry->enabled)return {};
         const auto& c=entry->control;const auto& state=app.control(c).state;
         auto values=state.options;
-        values.erase(std::remove_if(values.begin(),values.end(),[](const auto& option){return !option.enabled;}),values.end());
+        // A shortcut can leave its parent's selection unchanged. Skip it
+        // when moving by detents so the next ordinary choice stays reachable.
+        values.erase(std::remove_if(values.begin(),values.end(),[](const auto& option){
+            return !option.enabled||!option.cycle;
+        }),values.end());
         if(values.empty())return {};
         const bool numbers=c.kind==ui::Kind::text&&std::all_of(values.begin(),values.end(),[](const auto& o){return numeric(o.label).has_value();});
         if(numbers)std::stable_sort(values.begin(),values.end(),[](const auto& a,const auto& b){return *numeric(a.label)<*numeric(b.label);});
@@ -1245,7 +1261,18 @@ struct Session::Impl {
             auto p=std::find(pages.begin(),pages.end(),app.page());int n=p==pages.end()?0:static_cast<int>(p-pages.begin());n=(n+(event.key==Key::left?-1:1)+static_cast<int>(pages.size()))%static_cast<int>(pages.size());app.navigate(pages[n]);document_scroll=0;dirty=true;return;
         }
         if(event.type==Event::Type::pointer_move) {
+            if(hover_bitmap) {
+                const auto old=find(hover_bitmap);
+                const auto shown=presented_pointers.find(*hover_bitmap);
+                if(old<0||shown==presented_pointers.end())hover_bitmap.reset();
+                else if(!contains(shown->second.bounds,event.x,event.y)) {
+                    const auto r=shown->second.bounds;
+                    app.bitmap_pointer(items[old].control,r.w,r.h,r.w,r.h,false,shown->second.revision);
+                    hover_bitmap.reset();
+                }
+            }
             const int n=find(drag);if(n>=0&&items[n].control.kind==ui::Kind::text)editor_pointer(editor(items[n]),items[n].geometry.widget,event,items[n].control.multiline,true);
+            else if(n>=0&&items[n].control.bitmap_wheel)pointer_bitmap(items[n],event,true,false,true);
             else for(auto h=hits.rbegin();h!=hits.rend();++h)if(h->kind==Hit::Kind::item&&contains(h->bounds,event.x,event.y)) {
                 const auto& item=items[h->index];
                 if(item.control.kind==ui::Kind::text)hover_text(item,event);
@@ -1276,6 +1303,9 @@ struct Session::Impl {
         if(event.type==Event::Type::wheel) {
             for(auto h=hits.rbegin();h!=hits.rend();++h)if(h->kind==Hit::Kind::item&&contains(h->bounds,event.x,event.y)) {
                 const auto& item=items[h->index];const auto& c=item.control;if(!item.enabled)return;
+                if(c.kind==ui::Kind::bitmap&&c.bitmap_wheel) {
+                    pointer_bitmap(item,event,false);dirty=true;return;
+                }
                 if(c.kind==ui::Kind::list) {
                     auto& scroll=list_scroll[identity(item)];const auto& state=app.control(c).state;const int row=std::max(1,c.list_row_height);
                     const int maximum=std::max(0,static_cast<int>(state.records.size())*row-item.geometry.widget.h);scroll.capture(scroll.position()-event.wheel*3.0*row,maximum);dirty=true;return;

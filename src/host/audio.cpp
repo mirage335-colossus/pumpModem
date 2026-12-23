@@ -171,12 +171,12 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
         // Preserve the established logical-mode subscription lifecycle. Native
         // capture instead defers provider startup until actual-rate preparation.
         if(!native) {
-            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{},0,dated_capture});
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,options.capture_channels,1,{},0,dated_capture});
             p.fresh_input_monitor=std::move(fresh_input_monitor);p.capture_started=started=true;
         }
     }
     const auto finish=[&]{std::lock_guard lock(p.mutex);p.capturing=false;p.capture_started=false;p.fresh_input_monitor={};p.capture_queue.clear();p.capture_frames=0;
-        if(started && !p.closed && p.events.size()<128)p.event({Kind::capture_stop,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{}});
+        if(started && !p.closed && p.events.size()<128)p.event({Kind::capture_stop,generation,stream,p.input_position,rate,options.capture_channels,1,{}});
         if(!p.closed)p.retired();};
     try {
         if(rate<options.minimum_hardware_rate || (options.maximum_hardware_rate && rate>options.maximum_hardware_rate))
@@ -189,7 +189,7 @@ void AudioEndpoint::capture(std::uint32_t logical,const audio::CaptureCallback& 
             std::lock_guard lock(p.mutex);p.valid(generation,stop);
             // Receiver preparation and actual-rate admission finish before the
             // provider can start collecting a bounded queue of input samples.
-            p.event({Kind::capture_start,generation,stream,p.input_position,rate,audio::ChannelMode::left_mono,1,{},0,dated_capture});
+            p.event({Kind::capture_start,generation,stream,p.input_position,rate,options.capture_channels,1,{},0,dated_capture});
             p.fresh_input_monitor=std::move(fresh_input_monitor);
             p.capture_started=started=true;
         }

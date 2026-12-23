@@ -1173,7 +1173,7 @@ void fast_simulation_controls() {
     Application app({.simulation=true});
     app.select(F::fast_mode,"fast");
     check(!app.control(control(F::fast_sim_selective)).visible&&
-          !app.control(control(F::fast_sim_margin)).visible&&!app.control(control(F::fast_sim_shift_hz)).visible&&
+          !app.control(control(F::fast_sim_margin)).visible&&app.control(control(F::transceiver_rf_shift)).visible&&
           app.control(control(F::fast_sim_spread)).visible&&app.control(control(F::fast_mark_tape)).visible&&
           !app.control(control(F::fast_mark_tape)).enabled&&!app.field(F::fast_mark_tape).checked,
         "Ordinary Short acoustic presented a Developer control or omitted an ordinary one");
@@ -1186,7 +1186,7 @@ void fast_simulation_controls() {
         app.select(F::fast_profile,channel);
         const std::string_view id=channel;
         check(!app.control(control(F::fast_sim_margin)).visible&&
-              app.control(control(F::fast_sim_shift_hz)).visible==(id=="ssb"||id=="fm")&&
+              app.control(control(F::transceiver_rf_shift)).visible&&
               app.control(control(F::fast_sim_spread)).visible==(id!="wire"),
             "Fast channel switch used the wrong ordinary declaration visibility");
     }
@@ -1196,7 +1196,7 @@ void fast_simulation_controls() {
           "Fast simulation tab must be hidden outside Developer mode");
     app.toggle(F::developer_mode,true);
     check(app.control(control(F::fast_sim_selective)).visible&&app.control(control(F::fast_sim_margin)).visible&&
-          app.control(control(F::fast_sim_shift_hz)).visible&&!app.control(control(F::fast_sim_spread)).visible&&
+          app.control(control(F::transceiver_rf_shift)).visible&&!app.control(control(F::fast_sim_spread)).visible&&
           app.control(control(F::fast_mark_tape)).enabled,
         "Developer mode did not expose the cable diagnostics while keeping Doppler hidden");
     app.select(F::fast_profile,"acoustic-short");
@@ -1238,8 +1238,8 @@ void fast_simulation_controls() {
     app.select(F::fast_sim_selective,"off");
     for(const auto field:{F::fast_sim_link_preset,F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise,F::fast_sim_noise_spectrum})
         check(!app.field(field).enabled,"Simulation-only link budget remained editable in live mode");
-    const std::array declarations{F::fast_sim_baseband_oscillator,F::fast_sim_shift_oscillator,F::fast_sim_spread,
-        F::fast_sim_selective,F::fast_sim_margin,F::fast_sim_shift_hz};
+    const std::array declarations{F::transceiver_baseband,F::transceiver_shift,F::fast_sim_spread,
+        F::fast_sim_selective,F::fast_sim_margin,F::transceiver_rf_shift};
     for(const auto field:declarations)
         check(app.field(field).enabled&&control(field).page==ui::Page::console,
             "Live receiver declaration was disabled or declared on the testing page");
@@ -1323,10 +1323,10 @@ void fast_simulation_controls() {
     for(const auto field:declarations)
         check(app.control(control(field)).visible&&app.field(field).enabled,
             "Receiver declaration was missing from the Console during Simulation");
-    app.preset(control(F::fast_sim_shift_hz),"5800000000");
+    app.preset(control(F::transceiver_rf_shift),"5800000000");
     check(app.field(F::fast_sim_shift_hz).text=="5800000000","RF Shift frequency preset was not applied");
     const auto old_rate=app.field(F::fast_diagnostics).text;
-    app.edit(control(F::fast_sim_shift_hz),"14000000");
+    app.edit(control(F::transceiver_rf_shift),"14000000");
     check(app.field(F::fast_sim_shift_hz).text=="14000000"&&app.field(F::fast_diagnostics).text==old_rate,
           "An RF shift within the selected preset's bounds changed its audio carrier/passband");
     const auto old_constellation=app.field(F::fast_constellation).selected;
@@ -1870,7 +1870,7 @@ void fast_noise_control() {
 void audio_settings() {
     using F=ui::Field;
     fast_ui::Controller controller([] {return false;});
-    check(control(F::fast_device).kind==ui::Kind::choice&&controller.field(F::fast_device).selected=="default",
+    check(control(F::transceiver_device).kind==ui::Kind::choice&&controller.field(F::fast_device).selected=="default",
           "Fast audio device is not a dropdown with the system default");
     controller.set_devices({{"first","First interface"},{"second","Second interface"}});
     controller.select(F::fast_device,"second");

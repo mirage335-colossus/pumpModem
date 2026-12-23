@@ -1,6 +1,7 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "../satellite_timeline.hpp"
+#include "../satellite_scale.hpp"
 #include "ic7100_hardware.hpp"
 #include "satellite_acquisition.hpp"
 #include "satellite_map.hpp"
@@ -30,6 +31,12 @@ class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware={});
     bool select(ui::Field,std::string_view);
+    std::optional<std::size_t> scale_index() const;
+    double scale_hz() const;
+    bool tune_scale(const ScalePoint&);
+    // The planned radio dial includes Doppler, possible IF conversion and
+    // the audio offset. It is not an independent readback from the radio.
+    double radio_dial() const {return transmitting_watts_&&rx_dial_?tx_dial_:rx_dial_;}
     void filter_places(std::string text);
     void edit_position(ui::Field,std::string text);
     void edit_reception(ui::Field,std::string text);
@@ -144,13 +151,13 @@ private:
             bool enabled,active;
             int evidence;
             double observed;
+            double offset;
             bool operator==(const Marker&) const=default;
         };
         std::vector<Marker> modes;
         std::map<int,satellite::Adjustment> adjustments;
         SatelliteSettings budget;
         bool auto_courtesy;
-        std::optional<double> offset;
         bool same_as(const MapState&) const;
     };
     void reset_history();
@@ -163,6 +170,7 @@ private:
     satellite::Adjustment correction(int id,double utc) const;
     std::optional<satellite::Position> position(std::size_t,double) const;
     double offset(std::size_t) const;
+    void clear_scale();
     void release(bool restore=true);
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
@@ -233,6 +241,12 @@ private:
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;
     std::optional<double> custom_offset_,channel_,accepted_channel_;
+    // A bar selection is scoped to one pinned satellite. A survey selection
+    // changes only RX, never the shared Matrix rendezvous.
+    std::optional<double> scale_offset_,survey_hz_;
+    std::string offset_draft_;
+    bool survey_ft_=false;
+    double needle_hz_=0,rx_dial_=0;
     satellite::FrequencyTrims trims_;
     std::size_t trim_index_=0;
     void show_trim();

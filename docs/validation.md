@@ -58,6 +58,42 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Shared transceiver and satellite tuning, 23 December 2026 Central
+
+The [station fixture](../tests/test_satellite_transceiver.cpp) exercises
+the [shared controls](gui-contract.md#shared-transceiver-controls) across
+Fast, Legacy and Matrix. It changes the audio device, channels, RF shift
+and oscillator selections, checks the satellite ownership transitions
+and rejects gestures for an obsolete target. Legacy can observe and
+cancel a reserved Matrix send. Its own target controls and transmitter
+stay inactive. The live scheduler fixture advances the clock through
+the opening of a pass with a disconnected USB radio. The reservation
+expires without opening host audio or keying PTT.
+
+The [scale tests](../tests/test_satellite_scale.cpp) compare nominal
+uplink and downlink pairs, beacon and FM targets, FT and Matrix presets,
+skipped gaps, and partial repaints against the catalog. Six FLTK probes
+passed on a private virtual display. The transceiver probe checks the
+shared plot at the compact Legacy size, gestures in the bottom of the
+plot, and caption removal on exit. A resize had previously exposed an
+empty overlay. The [layout tests](../tests/test_gui_layout.cpp) check
+the two header rows and Developer mode. The Matrix Console check also
+covers a 900 × 720 viewport where the original extra row had crowded
+out part of the detector inspector.
+
+The [Matrix FHSS checks](../tests/test_gui_matrix.cpp) exercise a new
+relative list and a 448-entry command imported with its original
+absolute placement. The [duplex checks](../tests/test_gui_matrix_duplex.cpp)
+verify suspension and restoration of terrestrial hopping for both tuning
+owners. The [Legacy audio fixture](../tests/test_gui_legacy_live.cpp)
+checks shared device and channel selection, physical loopback routing
+with mock endpoints, and explicit practice speaker overrides.
+
+The native offline boundary, browser rendering and audio tests, and
+host audio fixture passed. Rev adapter and web bridge objects compiled.
+These checks do not establish real USB timing, RF output, on-air reception
+or full Rev, Windows and browser runtime qualification.
+
 ## Matrix satellite schedule and channel selection, 23 December 2026 Central
 
 The [link checks](../tests/test_satellite_link.cpp) exercise all eight

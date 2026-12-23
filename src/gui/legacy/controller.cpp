@@ -21,6 +21,7 @@
 #include "practice_display.hpp"
 #include "practice_text.hpp"
 #include "../audio_controls.hpp"
+#include "../satellite_scale.hpp"
 #include <array>
 #include <optional>
 #include <stdexcept>
@@ -30,6 +31,7 @@ using F=ui::Field;using C=ui::Command;
 namespace {
 using Mode=legacy::Mode;
 using Keyer=legacy::MorseKeyer;
+constexpr char follow_audio[]="follow-audio";
 struct KeyerChoice {Keyer keyer;const char* id;const char* label;};
 constexpr KeyerChoice keyers[]={
     {Keyer::classic,"classic","Classic · single taps"},
@@ -74,6 +76,11 @@ struct Controller::Impl {
     legacy::Monitor monitor;
     RadioPanel radio{fields};
     bool radio_page=false;
+    enum class Role { normal, matrix_observer, external_console, external_satellite };
+    Role role=Role::normal;
+    bool satellite_view=false;
+    bool observing() const {return role==Role::matrix_observer;}
+    bool borrowed() const {return role!=Role::normal;}
     ScanClock scan_clock;
     struct Scan {
         legacy::Config original;
@@ -148,6 +155,18 @@ struct Controller::Impl {
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
+    const std::string& practice_output() const {
+        // Resolve only the operator's manual route. The USB controller pairs
+        // its codec on a copy of settings for the live radio session.
+        const auto& selected=f(F::legacy_practice_device).selected;
+        return selected==follow_audio?settings.device:selected;
+    }
+    void practice_devices(const std::vector<audio::Device>& devices) {
+        auto& output=f(F::legacy_practice_device);
+        audio_controls::set_device_options(output,devices);
+        std::erase_if(output.options,[](const auto& option){return option.id==follow_audio;});
+        output.options.insert(output.options.begin(),ui::Option{follow_audio,"Follow Audio device"});
+    }
     void close_labels() {
         auto& labels=f(F::legacy_labels);
         if(!labels.visible)return;
@@ -228,8 +247,8 @@ struct Controller::Impl {
         auto& pitch=f(F::legacy_practice_pitch);
         for(int hz=300;hz<=1200;hz+=50)pitch.options.push_back({std::to_string(hz),std::to_string(hz)+" Hz"});
         pitch.selected="700";practice.configure_auto(700);
-        f(F::legacy_practice_device).selected="default";
-        f(F::legacy_practice_device).options={{"default","Default audio device"}};
+        f(F::legacy_practice_device).selected=follow_audio;
+        practice_devices({});
         f(F::legacy_practice_status).text="Ready · silent practice";
         f(F::legacy_suite_status).text="Ready · choose a speed or simulate all 15 speeds";
         f(F::legacy_time_review).text=clock.preview();
@@ -286,7 +305,7 @@ struct Controller::Impl {
         tx_time();
     }
     bool satellite_ft() const {
-        return satellites.visible()&&legacy::is_ft(settings.config.mode)&&
+        return !borrowed()&&satellites.visible()&&legacy::is_ft(settings.config.mode)&&
                satellites.requested_profile()==settings.config.mode;
     }
     void reply_options() {
@@ -468,7 +487,7 @@ struct Controller::Impl {
         try {
             if(simulation.selected())simulation.start(suite_speed,suite_pitch,settings.config.squelch);
             else {
-                practice.start_alphabet(f(F::legacy_practice_device).selected,suite_speed);
+                practice.start_alphabet(practice_output(),suite_speed,settings.channel_mode);
                 report.begin_round(practice.alphabet_windows());
             }
         } catch(const std::exception& e) {
@@ -485,7 +504,7 @@ struct Controller::Impl {
         const bool sim=simulation.selected();
         const auto device=[](const std::string& s){return received_row_text(s.substr(0,256));};
         const auto path=sim?simulation.description():
-            "Input "+device(settings.device)+" | Output "+device(f(F::legacy_practice_device).selected)+
+            "Input "+device(settings.device)+" | Output "+device(practice_output())+
             "\nConsole "+std::string(legacy::mode_name(settings.config.mode))+" "+
             std::to_string(std::lround(settings.config.carrier_hz))+" Hz | "+f(F::legacy_mono).selected+
             (settings.exclusive?" | Exclusive":" | Shared");
@@ -558,13 +577,15 @@ struct Controller::Impl {
         history_state();
         const bool receive=!closing&&!snapshot.transmitting&&!pending_tx&&!cancelling;
         const bool edit=receive&&!scan;
-        satellites.refresh(edit);console_rig.refresh(edit);
-        f(F::legacy_ft_gpu).enabled=receive;
+        satellites.refresh(edit&&!observing());console_rig.refresh(edit&&!observing());
+        f(F::legacy_ft_gpu).enabled=receive&&!observing();
         f(F::legacy_ft_slot).enabled=edit&&satellite_ft();
         if(!satellite_ft())f(F::legacy_ft_slot).selected="any";
-        f(F::legacy_profile).enabled=edit;f(F::legacy_carrier).enabled=edit;f(F::legacy_squelch).enabled=edit;f(F::legacy_mono).enabled=edit&&!controlled();
-        f(F::legacy_device).enabled=edit&&!controlled();f(F::legacy_volume).enabled=edit;
-        f(F::legacy_exclusive).enabled=edit&&!controlled()&&audio::exclusive_supported();
+        f(F::legacy_profile).enabled=edit&&!observing();f(F::legacy_carrier).enabled=edit&&!observing();f(F::legacy_squelch).enabled=edit;
+        f(F::legacy_mono).enabled=f(F::legacy_device).enabled=
+            edit&&!controlled()&&!observing()&&!practice.audio_active()&&!suite_running;
+        f(F::legacy_volume).enabled=edit&&!observing();
+        f(F::legacy_exclusive).enabled=edit&&!controlled()&&!observing()&&audio::exclusive_supported();
         f(F::legacy_text).enabled=!closing;
         f(F::legacy_historical_search).enabled=receive;
         f(F::legacy_frequency_group).enabled=f(F::legacy_scan_list).enabled=edit;
@@ -572,12 +593,12 @@ struct Controller::Impl {
         f(F::legacy_sos_notifications).enabled=!closing;
         f(F::legacy_sos_search).enabled=!closing;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
-            f(id).enabled=edit;
+            f(id).enabled=edit&&!observing();
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
         f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
         f(F::legacy_suite_test_to_fail).enabled=edit&&suite&&!suite_running;
         simulation.refresh(suite,edit&&!suite_running);
-        f(F::legacy_practice_audio).enabled=edit&&practicing;
+        f(F::legacy_practice_audio).enabled=edit&&practicing&&!borrowed();
         f(F::legacy_practice_keyer).enabled=edit&&practicing;
         f(F::legacy_practice_reverse).enabled=edit&&practicing;
         f(F::legacy_practice_example).enabled=edit&&practicing&&!practice.sending_check().active;
@@ -594,7 +615,7 @@ struct Controller::Impl {
     void configure_monitor() {
         using Scope=legacy::Monitor::Scope;
         // A detached Legacy observer must not borrow Matrix's GPU.
-        const bool gpu=selected&&f(F::legacy_ft_gpu).checked;
+        const bool gpu=selected&&!borrowed()&&f(F::legacy_ft_gpu).checked;
         // Keep the same search segment when switching CPU/GPU or enabling
         // history. Live FT decoding follows the waterfall in every profile.
         const auto scope=selected?Scope::satellite:detached?Scope::live:Scope::sos_only;
@@ -619,6 +640,25 @@ struct Controller::Impl {
         failed=false;reconfigure=true;session.cancel();++revision;
     }
     bool controlled() const {return satellites.visible()||console_rig.direct();}
+    void station_owner(bool role_change=false) {
+        // Release the old CI-V owner before exposing its replacement. The
+        // page can stay visible while Matrix owns both CI-V and the codec.
+        const bool sat=role==Role::external_satellite||
+            (selected&&satellite_view&&role!=Role::external_console);
+        if(sat||observing())console_rig.show(false);
+        satellites.external_operator(role==Role::external_satellite);
+        satellites.show(sat,observing());
+        console_rig.show(!sat&&!observing()&&(selected||role==Role::external_console));
+        if(sat&&!observing())satellite_profile();
+        // Switching Legacy tabs while borrowing one continuous Matrix
+        // stream must not break a partially received FT frame.
+        if(!observing()||role_change)
+            monitor.retune(sat||observing()?legacy::TimePreset::automatic:radio.time_preset());
+        radio_tx_error.clear();
+        f(F::legacy_status).text=observing()?"Observing Matrix Satellite · receive only":
+            !valid?"Check the carrier frequency for the selected mode.":
+            sat?"Checking satellite receiver…":"Waiting for audio…";
+    }
     void scan_status(std::string text) {
         auto& out=f(F::legacy_scan_status).text;
         if(out!=text) {out=std::move(text);++revision;}
@@ -738,7 +778,7 @@ struct Controller::Impl {
     }
     void start_loopback() {
         auto output=settings;
-        output.device=f(F::legacy_practice_device).selected;
+        output.device=practice_output();
         output.signing=pending_tx->signing;
         session.test_loopback_text(output,output.signing.public_keys.empty()?pending_tx->text:"Public key");
         traffic.presentation.submitted(pending_tx->text,session.poll().transmission);
@@ -797,10 +837,73 @@ void Controller::selected(bool value) {
         dismiss_distress();
         p.waterfall.end_drag();
         if(!p.detached&&p.waterfall.replaying())p.waterfall.live();
-        satellite_page(false);p.console_rig.show(false);suite_page(false);practice_page(false);p.pending_tx.reset();p.session.cancel();
+        p.satellite_view=false;suite_page(false);practice_page(false);p.pending_tx.reset();p.session.cancel();
     }
-    else {p.console=true;p.console_rig.show(true);p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
+    else {p.console=true;p.failed=false;}
+    p.station_owner();
     p.configure_monitor();p.refresh();
+}
+void Controller::station_role(bool observe_matrix,bool external_console,bool external_satellite) {
+    auto& p=*impl_;
+    using Role=Impl::Role;
+    const auto role=observe_matrix?Role::matrix_observer:external_satellite?Role::external_satellite:
+        external_console?Role::external_console:Role::normal;
+    if(p.closing||p.role==role)return;
+    p.stop_scan();
+    dismiss_distress();
+    if(p.suite_running)p.end_suite(true);
+    if(p.practice.audio_active()) {
+        p.practice.stop_audio();
+        p.f(F::legacy_practice_audio).checked=false;
+    }
+    p.pending_tx.reset();p.session.cancel();
+    p.role=role;
+    p.station_owner(true);
+    p.changed_settings();
+}
+std::optional<std::string> Controller::radio_audio() const {
+    const auto& p=*impl_;
+    if(p.closing||p.observing())return {};
+    if(p.satellites.visible()&&p.satellites.tracking())
+        return p.satellites.radio_audio(p.role==Impl::Role::external_satellite);
+    if(p.console_rig.direct())return p.console_rig.radio_audio(p.role==Impl::Role::external_console);
+    if(p.scan)return std::string{};
+    return {};
+}
+bool Controller::operator_audio_tx() const {
+    const auto& p=*impl_;
+    if(p.closing)return false;
+    if(p.role==Impl::Role::external_satellite)return p.satellites.operator_audio_tx();
+    return p.role==Impl::Role::external_console&&p.console_rig.operator_audio_tx();
+}
+std::string Controller::radio_dial() const {
+    const auto& p=*impl_;
+    return p.satellites.visible()?p.satellites.radio_dial():p.console_rig.radio_dial();
+}
+std::string Controller::radio_mode() const {
+    const auto& p=*impl_;
+    return p.satellites.visible()?p.satellites.radio_mode():p.console_rig.radio_mode();
+}
+bool Controller::transmitting() const {
+    const auto& p=*impl_;
+    return p.pending_tx||p.snapshot.transmitting||p.cancelling||p.radio_output;
+}
+bool Controller::scanning() const {return impl_->scan.has_value();}
+bool Controller::satellite_tracking() const {return impl_->satellites.tracking();}
+void Controller::set_satellite_tracking(bool value) {
+    auto& p=*impl_;
+    if(!p.satellites.visible()||p.satellites.tracking()==value||!enabled(C::legacy_sat_listen))return;
+    p.satellites.toggle_tracking();p.changed_settings();
+}
+std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
+double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
+bool Controller::tune_scale(const ScalePoint& point) {
+    auto& p=*impl_;
+    if(p.closing||p.observing()||p.scan||!p.satellites.visible()||transmitting()||
+       reviewing_distress()||!p.satellites.tune_scale(point))return false;
+    p.satellite_profile(point.mark==ScaleMark::ft||point.mark==ScaleMark::beacon||point.mark==ScaleMark::auxiliary);
+    p.changed_settings();
+    return true;
 }
 void Controller::console_page(bool visible) {impl_->console=visible;}
 void Controller::radio_page(bool visible) {
@@ -809,16 +912,11 @@ void Controller::radio_page(bool visible) {
 }
 void Controller::satellite_page(bool visible) {
     auto& p=*impl_;
-    if(p.satellites.visible()==visible||p.closing)return;
+    if(p.satellite_view==visible||p.closing)return;
     dismiss_distress();
     p.pending_tx.reset();p.session.cancel();
-    if(visible)p.console_rig.show(false);
-    p.satellites.show(visible);p.radio_tx_error.clear();
-    if(!visible)p.console_rig.show(p.selected);
-    if(visible)p.satellite_profile();
-    p.monitor.retune(visible?legacy::TimePreset::automatic:p.radio.time_preset());
-    p.f(F::legacy_status).text=!p.valid?"Check the carrier frequency for the selected mode.":
-        visible?"Checking satellite receiver…":"Waiting for audio…";
+    p.satellite_view=visible;
+    p.station_owner();
     p.changed_settings();
 }
 bool Controller::sos_alert() const {return impl_->traffic.presentation.has_sos();}
@@ -928,11 +1026,11 @@ void Controller::close_monitor() {
 }
 bool Controller::release_audio() {
     auto& p=*impl_;
-    if(!p.selected&&p.detached) {
+    if(p.borrowed()||(!p.selected&&p.detached)) {
         p.yield_until=Waterfall::Clock::now()+std::chrono::milliseconds(500);
         p.session.cancel();
     }
-    return !p.session.active()&&!p.pending_tx;
+    return !p.session.active()&&!p.pending_tx&&!p.practice.audio_active();
 }
 bool Controller::using_device() const {return impl_->session.active()||impl_->pending_tx.has_value()||impl_->practice.audio_active();}
 void Controller::set_local_key_files_available(bool available) {
@@ -1010,11 +1108,11 @@ void Controller::poll() {
         if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
         // A background Legacy listener still owns the input. Switch clocks
         // only when observing another modem's capture.
-        const bool external=!p.selected&&!p.snapshot.active;
+        const bool external=(!p.selected||p.borrowed())&&!p.snapshot.active;
         const auto scan_label=p.scan&&p.scan->entry?legacy::frequencies()[*p.scan->entry].label:std::string_view{};
         p.traffic.consume(observed,p.settings.config,p.snapshot.listening,
                           external?std::nullopt:std::optional{p.snapshot.audio_segment},
-                          p.f(F::legacy_sos_notifications).checked,p.satellites.visible(),scan_label);
+                          p.f(F::legacy_sos_notifications).checked,p.satellites.visible()||p.observing(),scan_label);
         if(external&&p.waterfall.update(observed.recent_samples,observed.audio_revision,
                 observed.active,false,Waterfall::Clock::now(),{observed.segment,true},observed.sample_end)) {
             p.history_state();++p.revision;
@@ -1046,7 +1144,7 @@ void Controller::poll() {
             report_error(jumped?"Clock changed before FT transmission. Draft retained.":
                                 "Live audio handoff timed out. Draft retained.");
         }
-        const auto sending=p.pending_tx||p.snapshot.transmitting;
+        const bool sending=!p.borrowed()&&(p.pending_tx||p.snapshot.transmitting);
         if(tracking?p.satellites.poll(utc,p.settings.config,sending):p.console_rig.poll(utc,sending)) {
             const bool interrupted=p.pending_tx||p.snapshot.transmitting;
             p.pending_tx.reset();
@@ -1061,7 +1159,7 @@ void Controller::poll() {
         }
     }
     if(p.scan&&(!p.controlled()||!p.advance_scan(utc)))return;
-    if(p.closing||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
+    if(p.closing||p.borrowed()||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
     // Keep the receiver and its continuous FT observation intact until the
     // last capture-release interval. The live pass remains pinned above.
     const bool keep_rx=p.pending_tx&&p.pending_tx->slot&&Waterfall::Clock::now()<
@@ -1161,12 +1259,12 @@ void Controller::poll() {
         report_error(e.what());p.refresh();
     }
 }
-void Controller::close() {auto& p=*impl_;radio_page(false);satellite_page(false);p.console_rig.show(false);p.closing=true;p.selected=false;suite_page(false);practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.exercise.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
+void Controller::close() {auto& p=*impl_;radio_page(false);p.satellites.show(false);p.console_rig.show(false);p.closing=true;p.selected=false;suite_page(false);practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.exercise.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
 bool Controller::ready_to_close() const {return impl_->closing&&impl_->session.ready_to_close()&&impl_->monitor.ready_to_close()&&impl_->exercise.monitor.ready_to_close()&&impl_->clock.ready_to_close()&&impl_->traffic.ready_to_close()&&impl_->keys.ready_to_close();}
 bool Controller::active() const {return !impl_->background&&using_device();}
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;audio_controls::set_device_options(p.f(F::legacy_device),devices);
-    audio_controls::set_device_options(p.f(F::legacy_practice_device),devices);++p.revision;
+    p.practice_devices(devices);++p.revision;
 }
 void Controller::edit(F field,std::string value) {
     auto& p=*impl_;if(p.closing||!p.f(field).enabled||p.f(field).text==value)return;
@@ -1326,7 +1424,7 @@ void Controller::select(F field,std::string value) {
         p.settings.mono=value!="stereo";
         p.settings.channel_mode=value=="right"?audio::ChannelMode::right_mono:
             p.settings.mono?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
-        p.f(field).selected=std::move(value);++p.revision;return;
+        p.f(field).selected=std::move(value);p.changed_settings();return;
     }
     auto config=p.settings.config;
     if(field==F::legacy_squelch) {
@@ -1370,7 +1468,7 @@ void Controller::toggle(F field,bool value) {
     if(field==F::legacy_practice_audio&&p.practicing) {
         release_practice_keys();
         try {
-            if(value)p.practice.start_audio(p.f(F::legacy_practice_device).selected);
+            if(value)p.practice.start_audio(p.practice_output(),p.settings.channel_mode);
             else p.practice.stop_audio();
         } catch(const std::exception& e) {report_error(e.what());}
         p.f(field).checked=p.practice.audio_active();p.update_practice();p.refresh();++p.revision;return;
@@ -1610,6 +1708,11 @@ void Controller::queue_transmission() {
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
     if(p.closing)return false;
+    if(p.borrowed()&&(command==C::legacy_transmit||command==C::legacy_confirm_distress||
+        command==C::legacy_send_key||command==C::legacy_send_selected||command==C::legacy_scan_start||
+        command==C::legacy_practice_transmit||(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)))
+        return false;
+    if(p.observing()&&(command==C::legacy_sat_apply||command==C::legacy_sat_listen))return false;
     if(p.scan)return command==C::legacy_scan_start||command==C::legacy_clear_received;
     if(command>=C::legacy_scan_add&&command<=C::legacy_scan_start) {
         if(!p.radio_page||!p.selected||p.pending_tx||p.snapshot.transmitting||p.cancelling||
@@ -1782,7 +1885,7 @@ void Controller::satellite_drag(unsigned x,unsigned y,unsigned w,unsigned h,std:
 }
 void Controller::satellite_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
     auto& p=*impl_;
-    if(!p.selected||p.closing||p.pending_tx||p.snapshot.transmitting||p.cancelling||reviewing_distress())return;
+    if(!p.selected||p.closing||p.observing()||p.pending_tx||p.snapshot.transmitting||p.cancelling||reviewing_distress())return;
     if(p.satellites.map_click(x,y,w,h,revision,right,expanded)) {
         p.satellite_profile();p.changed_settings();
     }
@@ -1826,7 +1929,7 @@ std::string Controller::bitmap_caption() const {
     if((p.monitor_loss||(p.detached&&!p.selected))&&!p.monitor_status.empty())return p.monitor_status;
     if(p.monitor_status.find("capacity")!=std::string::npos||p.monitor_status.find("overrun")!=std::string::npos)
         return p.monitor_status;
-    const auto rf=p.satellites.visible()?std::string{}:p.radio.frequency(p.settings.config.carrier_hz);
+    const auto rf=p.satellites.visible()||p.observing()?std::string{}:p.radio.frequency(p.settings.config.carrier_hz);
     return (rf.empty()?"":rf+" · ")+p.waterfall.caption();
 }
 std::string Controller::bitmap_title() const {return impl_->waterfall.title();}

@@ -47,6 +47,7 @@ std::atomic<unsigned> playback_starts=0;
 std::atomic<bool> playback_had_input=false;
 std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
+std::atomic<datapump::audio::ChannelMode> input_channels=datapump::audio::ChannelMode::stereo;
 std::atomic<double> gain=1.0;
 std::atomic<bool> exclusive=false;
 std::atomic<bool> accelerated=false,interactive=false;
@@ -149,6 +150,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     validate_options(options);
+    fixture::input_channels=options.capture_channels;
     fixture::gain=options.transmit_gain;fixture::exclusive=options.exclusive;
     {std::lock_guard lock(fixture::mutex);fixture::device=fixture::capture_device=device;}
     capture(rate,device,consume,stop,std::move(format));
@@ -885,6 +887,101 @@ void satellite_audio() {
          ctrl.field(F::legacy_rig_status).text.find("144100000")!=std::string::npos;});
     ctrl.close();until(ctrl,"releasing satellite audio",[&]{return ctrl.ready_to_close();});
 }
+void shared_station_ownership() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    const auto rig=std::make_shared<satellite::fixture::FakeRadio>();
+    matrix_ui::SatelliteHardware station;
+    station.monitor=std::make_shared<satellite::Monitor>([rig] {
+        return std::make_unique<satellite::fixture::LocalRadio>(rig);
+    });
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    bool connected=true;
+    unsigned discoveries=0,requests=0;
+    station.discover=[&](auto,auto) {
+        ++discoveries;
+        if(!connected)return matrix_ui::Ic7100Usb{.error="Disconnected fixture"};
+        return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};
+    };
+    station.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    const auto monitor=station.monitor;
+    legacy_ui::Controller ctrl([&]{++requests;return false;},{},std::move(station));
+    ctrl.edit(F::legacy_dial,"14074000");
+    ctrl.select(F::legacy_rig,"usb");
+    ctrl.open_monitor();
+    ctrl.station_role(false,true,false);
+    check(ctrl.radio_audio()==std::optional<std::string>(""),"Borrowed USB fell back before confirmation");
+    until(ctrl,"lending the fixed dial to another modem",[&]{return ctrl.radio_audio()==pcm;});
+    check(ctrl.radio_dial()=="14074000"&&ctrl.radio_mode()=="USB"&&ctrl.operator_audio_tx()&&!requests,
+          "Borrowed console opened a second receiver or lost the VFO");
+    {std::lock_guard lock(rig->mutex);rig->held_ptt=true;rig->keyed=1;}
+    until(ctrl,"holding the operator's VFO",[&]{return ctrl.field(F::legacy_rig_status).text.find("PTT held")!=std::string::npos;});
+    check(ctrl.radio_audio()==pcm&&ctrl.operator_audio_tx(),"Physical PTT interrupted operator-keyed Console audio");
+    ctrl.edit(F::legacy_dial,"7074000");
+    ctrl.poll();
+    check(ctrl.radio_audio()==std::optional<std::string>(""),"An edited dial left the previous stream authorized");
+    {std::lock_guard lock(rig->mutex);rig->held_ptt=false;rig->keyed=0;}
+    until(ctrl,"retuning the borrowed dial",[&]{return ctrl.radio_audio()==pcm;});
+    ctrl.select(F::legacy_sideband,"AM");
+    until(ctrl,"borrowing a receive-only Console profile",[&]{return ctrl.radio_audio()==pcm;});
+    check(!ctrl.operator_audio_tx(),"Console AM authorized data playback");
+    connected=false;
+    until(ctrl,"withholding lost radio audio",[&]{return ctrl.radio_audio()==std::optional<std::string>("");});
+    connected=true;
+    ctrl.station_role(true,false,false);
+    const auto before=discoveries;
+    ctrl.selected(true);ctrl.satellite_page(true);
+    ctrl.edit(F::legacy_text,"TEST");
+    ctrl.transmit();
+    ctrl.poll();
+    check(!ctrl.enabled(C::legacy_transmit)&&!ctrl.transmitting()&&!ctrl.enabled(C::legacy_sat_listen)&&
+          !ctrl.radio_audio()&&before==discoveries&&!requests&&!rig->key_entered,
+          "Matrix observer opened hardware or accepted a Legacy send");
+    const auto observe=ctrl.observer();
+    ctrl.bitmap(10);
+    observe({},8000);observe(std::vector<float>(4096,.1f),8000);
+    until(ctrl,"plotting the Matrix observer stream",[&]{return ctrl.field(F::legacy_history_scroll).scroll.maximum>0;});
+    observe({},0);
+    ctrl.station_role(false,false,false);
+    const auto tle=satellite::builtin_elements().at(44909);
+    const auto point=satellite::Orbit(tle.line1,tle.line2).at(
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(),{});
+    check(bool(point),"Missing borrowed radio subpoint");
+    ctrl.edit(F::legacy_sat_latitude,std::to_string(point->latitude_deg));
+    ctrl.edit(F::legacy_sat_longitude,std::to_string(point->longitude_deg));
+    ctrl.activate(C::legacy_sat_apply);
+    const auto modes=satellite::catalog();
+    const auto index=std::size_t(std::ranges::find(modes,44909,&satellite::Mode::norad)-modes.begin());
+    ctrl.select(F::legacy_sat_target,std::to_string(index));
+    ctrl.select(F::legacy_sat_operation,"ssb");
+    ctrl.selected(false);
+    ctrl.station_role(false,false,true);
+    until(ctrl,"lending satellite tuning",[&]{return ctrl.radio_audio()==pcm;});
+    check(ctrl.radio_mode()=="USB-D"&&ctrl.radio_dial().starts_with("435")&&
+          ctrl.field(F::legacy_sat_operation).selected=="ssb"&&ctrl.operator_audio_tx()&&!requests&&!rig->key_entered,
+          "Borrowed satellite tuning lost the split, opened audio or keyed");
+    {std::lock_guard lock(rig->mutex);
+     check(rig->mode[0][1]==1&&rig->mode[1][1]==1,"A borrowed SSB split left the radio in microphone mode");}
+    check(!monitor->begin_transmit(index,100),"Borrowed split accepted an automatic send");
+    {std::lock_guard lock(rig->mutex);rig->held_ptt=true;rig->keyed=1;}
+    until(ctrl,"detecting physical PTT on a borrowed split",[&]{return monitor->physical_ptt();});
+    const auto held=[&]{std::lock_guard lock(rig->mutex);return rig->frequency;};
+    const auto original=held();
+    const auto dwell=std::chrono::steady_clock::now()+500ms;
+    until(ctrl,"holding a manually keyed satellite split",[&]{return std::chrono::steady_clock::now()>=dwell;});
+    check(held()==original&&ctrl.radio_audio()==pcm&&ctrl.operator_audio_tx()&&!rig->key_entered,
+          "Doppler tuning moved the operator's keyed split or lost the audio route");
+    {std::lock_guard lock(rig->mutex);rig->held_ptt=false;rig->keyed=0;}
+    until(ctrl,"returning the borrowed satellite to RX",[&]{return !monitor->physical_ptt()&&ctrl.radio_audio()==pcm;});
+    ctrl.set_satellite_tracking(false);ctrl.poll();
+    check(!ctrl.radio_audio()&&!ctrl.operator_audio_tx()&&!ctrl.satellite_tracking()&&!requests,
+          "Map only retained the station");
+    ctrl.station_role(false,false,false);ctrl.selected(true);ctrl.satellite_page(true);
+    ctrl.set_satellite_tracking(true);
+    until(ctrl,"restoring Legacy voice routing",[&]{return ctrl.radio_audio()==pcm;});
+    check(ctrl.radio_mode()=="USB"&&!ctrl.operator_audio_tx()&&!rig->key_entered,
+          "Borrowing the split changed ordinary Legacy voice routing");
+    ctrl.close();until(ctrl,"closing borrowed station",[&]{return ctrl.ready_to_close();});
+}
 void satellite_modem_handoff() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;using P=ui::Page;
@@ -979,6 +1076,15 @@ void satellite_modem_handoff() {
     replace_input({});
     const int matrix=fixture::capture_starts.load();
     app.select(F::fast_mode,"legacy");app.navigate(P::legacy_satellite);
+    check(app.field(F::transceiver_tuning).selected=="matrix"&&!app.enabled(C::legacy_sat_listen),
+          "Legacy took over a forced Matrix station");
+    feed();
+    const auto observed=app.field(F::legacy_history_scroll).scroll.maximum;
+    wait([&]{return app.field(F::legacy_history_scroll).scroll.maximum>observed;},
+         "Matrix observation did not advance the Legacy waterfall");
+    check(paired()&&fixture::capture_starts==matrix,"Legacy observation reopened the Matrix input");
+    replace_input({});
+    app.select(F::transceiver_tuning,"auto");
     wait([&]{return paired()&&fixture::capture_starts>matrix;},"Legacy did not reacquire satellite audio");
     const int reopened=fixture::capture_starts.load();
     check(app.field(F::legacy_status).text.starts_with("Opening IC-7100"),"Reported RX before the first sample");
@@ -1171,7 +1277,10 @@ void morse_suite_live() {
     gui::legacy_ui::Controller controller([]{return true;});
     controller.selected(true);
     controller.set_devices({{"speakers","Practice speakers"}});
-    controller.select(F::legacy_practice_device,"speakers");
+    controller.select(F::legacy_device,"speakers");
+    controller.select(F::legacy_mono,"right");
+    check(controller.field(F::legacy_practice_device).selected=="follow-audio",
+          "Morse loopback did not default to the shared audio device");
     controller.select(F::legacy_practice_pitch,"800");
     check(!controller.enabled(C::legacy_suite_5),"A suite started outside its page");
     controller.suite_page(true);
@@ -1185,8 +1294,15 @@ void morse_suite_live() {
         check(status.starts_with("Running")&&status.find(std::to_string(legacy::morse_practice_rates[i])+" WPM")!=status.npos&&
               controller.enabled(C::legacy_suite_stop)&&!controller.enabled(C::legacy_suite_all),
               "Speed button did not start the selected rate or disable other starts");
-        {std::lock_guard lock(fixture::mutex);check(fixture::playback_device=="speakers","Suite ignored selected output device");}
+        {
+            std::lock_guard lock(fixture::mutex);
+            check(fixture::playback_device==(i==1?"default":"speakers")&&
+                  fixture::channels==audio::ChannelMode::right_mono,
+                  "Morse suite lost the selected output or shared channel");
+        }
         controller.activate(C::legacy_suite_stop);
+        if(i==0)controller.select(F::legacy_practice_device,"default");
+        if(i==1)controller.select(F::legacy_practice_device,"follow-audio");
         check(controller.field(F::legacy_suite_status).text.starts_with("Stopped")&&
               !controller.enabled(C::legacy_suite_stop)&&!fixture::outputs,"Suite stop did not release playback");
     }
@@ -1426,6 +1542,7 @@ void console_loopback() {
     // A microphone returning silence must not generate an RX copy of the
     // transmitted text. Keep the input running and inspect direction spans.
     controller.activate(C::legacy_clear_received);
+    controller.select(F::legacy_practice_device,"follow-audio");
     fixture::suite_loopback=2;
     const auto silent_start=fixture::playback_starts.load();
     controller.edit(F::legacy_text,std::string(message));controller.transmit();
@@ -1433,6 +1550,11 @@ void console_loopback() {
         return fixture::playback_starts>silent_start&&fixture::outputs==0&&
             has_message(true)&&controller.command_label()=="Run loopback";
     },25s);
+    {
+        std::lock_guard lock(fixture::mutex);
+        check(fixture::playback_device=="mic"&&fixture::channels==datapump::audio::ChannelMode::right_mono,
+              "Console loopback did not return to the shared device and channel");
+    }
     const auto settle=std::chrono::steady_clock::now()+500ms;
     until(controller,"checking silent loopback",[&]{return std::chrono::steady_clock::now()>=settle;});
     check(!has_message(false)&&fixture::inputs==1,
@@ -1925,7 +2047,12 @@ void sidetone_device() {
     paddle_practice_display();
     controller.practice_page(true);
     controller.set_devices({{"speakers","Practice speakers"}});
-    controller.select(F::legacy_practice_device,"speakers");
+    controller.select(F::legacy_device,"speakers");
+    controller.select(F::legacy_mono,"right");
+    controller.set_devices({{"speakers","Practice speakers"}});
+    const auto& route=controller.field(F::legacy_practice_device);
+    check(route.selected=="follow-audio"&&std::ranges::count(route.options,"follow-audio",&ui::Option::id)==1,
+          "Device enumeration dropped or duplicated the practice follow option");
     controller.select(F::legacy_practice_pitch,"800");
     controller.select(F::legacy_practice_wpm,"20");
     // Exercise the real monitor, including its acquisition threshold. No
@@ -1996,7 +2123,8 @@ void sidetone_device() {
     controller.toggle(F::legacy_practice_audio,true);
     until(controller,"opening the practice output",[&]{return fixture::outputs==1;});
     {std::lock_guard lock(fixture::mutex);check(fixture::device=="speakers","Practice opened the wrong output");}
-    check(fixture::interactive,"Practice did not request responsive key feedback");
+    check(fixture::interactive&&fixture::channels==datapump::audio::ChannelMode::right_mono,
+          "Practice lost the shared playback channel or interactive key feedback");
     controller.activate(C::legacy_practice_key);
     const auto pressed=recorded_output().size();
     until(controller,"generating local sidetone",[&] {
@@ -2567,7 +2695,7 @@ int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
         if(argc==2&&std::string_view(argv[1])=="--satellite") {
-            satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
+            shared_station_ownership();satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
             std::cout<<"Legacy satellite navigation and audio checks passed\n";
             return 0;
         }
@@ -2643,9 +2771,11 @@ int main(int argc,char** argv) {
               "Legacy default left channel did not reach playback");
         const auto capture_starts=fixture::capture_starts.load();
         controller.select(F::legacy_mono,"right");
-        for(unsigned i=0;i<5;++i) {controller.poll();std::this_thread::sleep_for(2ms);}
-        check(fixture::capture_starts==capture_starts&&fixture::inputs==1,
-              "Changing Legacy output routing restarted continuous reception");
+        until(controller,"switching the selected input channel",[&]{
+            return fixture::capture_starts>capture_starts&&fixture::inputs==1;
+        });
+        check(fixture::capture_starts==capture_starts+1&&fixture::input_channels==audio::ChannelMode::right_mono,
+              "Legacy channel choice did not switch the active capture exactly once");
         const auto before_cancel=controller.field(F::legacy_transcript).text;
         const std::string cancelled(1024,'x');controller.edit(F::legacy_text,cancelled);controller.transmit();
         until(controller,"exposing the cancellable transmission prefix",[&]{return controller.field(F::legacy_transcript).text.size()>before_cancel.size()+3;});

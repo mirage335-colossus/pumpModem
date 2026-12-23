@@ -21,11 +21,18 @@ public:
     void set_developer_mode(bool enabled);
     void set_shellcode_mode(bool enabled);
     void set_devices(const std::vector<audio::Device>& devices);
+    // A radio owns both directions while paired. An empty device means the
+    // radio is still connecting. Only nullopt allows the ordinary audio route.
+    // A paired radio may still receive while using its mic or an RX-only pass.
+    void set_radio_audio(std::optional<std::string> device,bool can_play=true);
+    // Explicit station choices override per-profile defaults across changes.
+    void set_station_field(ui::Field fast_field,std::string value);
     // Passive native-rate live input; see fast::Session's segment events.
     void set_capture_observer(audio::CaptureMonitor observer);
     void close();
     bool ready_to_close() const;
     bool active() const;
+    bool transmitting() const;
     // Physical audio ownership or a queued live-audio reservation, including
     // capture shutdown and short key-entropy capture. Simulations return false.
     bool using_device() const;

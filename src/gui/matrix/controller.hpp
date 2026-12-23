@@ -12,7 +12,7 @@
 #include <string_view>
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
-namespace datapump::gui { struct ResourceHistory; }
+namespace datapump::gui { struct ResourceHistory; struct ScalePoint; }
 
 namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
@@ -43,6 +43,16 @@ public:
     void restart_live();
     bool listening() const;
     bool transmitting() const;
+    bool station_armed() const;
+    std::optional<std::size_t> scale_index() const;
+    double scale_hz() const;
+    bool tune_scale(const ScalePoint&);
+    std::string radio_dial() const;
+    std::string radio_mode() const;
+    // Console can borrow another controller's radio without taking over
+    // tuning. Empty PCM reserves the route until pairing succeeds.
+    void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true);
+    void set_station_channels(std::string id);
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);
     // Passive native-rate live input. Empty PCM starts/resets a segment;

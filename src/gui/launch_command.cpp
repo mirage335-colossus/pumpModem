@@ -295,6 +295,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
             flag=="--fec-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
+            flag=="--fhss-lower"||flag=="--fhss-upper"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
             flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if"||
@@ -343,6 +344,13 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             result.fhss_dwell=matrix_fhss_dwell(value);
         }
         else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_matrix_list(value));
+        else if(flag=="--fhss-lower"||flag=="--fhss-upper") {
+            const bool upper=flag=="--fhss-upper";
+            auto& field=upper?result.fhss_upper:result.fhss_lower;
+            if(field)invalid("Repeated Matrix link option: "+std::string(flag)+".");
+            const auto offset=fhss::parse_offset(value,upper);
+            field=offset?numeric(*offset):"Auto";
+        }
         else if(flag=="--fec-channel") {
             if(result.fec_channel)invalid("Repeated Matrix link option: --fec-channel.");
             result.fec_channel=std::string(matrix::FecChannel::parse(value).text());
@@ -390,6 +398,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else result.shift_oscillator=tuning::parse_oscillator_preset(value).id;
     }
     if(result.carrier_motion)validate_matrix_carrier_motion(*result.carrier_motion);
+    if(result.fhss_lower&&result.fhss_upper)(void)fhss::parse_range(*result.fhss_lower,*result.fhss_upper);
     return result;
 }
 
@@ -426,6 +435,11 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
     if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
     if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_matrix_list(*settings.fhss_list)));
+    if(settings.fhss_lower)add("--fhss-lower",numeric(*fhss::parse_offset(*settings.fhss_lower,false)));
+    if(settings.fhss_upper) {
+        const auto offset=fhss::parse_offset(*settings.fhss_upper,true);
+        add("--fhss-upper",offset?numeric(*offset):"Auto");
+    }
     if(settings.clock_sync)add("--clock-sync",clock_sync::format(clock_sync::parse(*settings.clock_sync)));
     if(settings.audio_error) {
         const auto seconds=clock_sync::parse_audio_error(*settings.audio_error);

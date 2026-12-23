@@ -265,6 +265,42 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     r.apply({...snapshot,controls:[]});canvas.dispatch('pointerdown',{clientX:125,clientY:75,button:0});
     assert.equal(events.length,5,'A withdrawn bitmap emitted coordinates');r.destroy();
 }
+// A tuning sweep starts on the bar itself. Wheel steps carry the displayed
+// revision even when the satellite changes under a stationary pointer.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const bar={id:'43',kind:'bitmap',label:'Tuning',enabled:true,wheel:true,bitmapWheel:true,
+        pointerCoordinates:true,pointerRevision:'23',bitmap:{revision:'1',width:8,height:1,rgb:btoa('\0'.repeat(24))}};
+    r.apply({...snapshot,controls:[bar]});const canvas=r.views.get(bar.id).input;
+    canvas.getBoundingClientRect=()=>({left:0,top:0,width:80,height:10});
+    const at=(clientX,buttons)=>({clientX,clientY:5,pointerId:1,button:0,buttons});
+    canvas.dispatch('pointermove',at(10,1));
+    canvas.dispatch('pointermove',at(20,0));
+    canvas.dispatch('pointerdown',at(30,1));
+    canvas.dispatch('pointermove',at(40,1));
+    canvas.dispatch('pointerup',at(40,0));
+    canvas.dispatch('pointermove',at(50,1));
+    assert.deepEqual(events.map(({checked,amount,value})=>[checked,amount,value]),[
+        [false,0,'23 2 0 8 1'],[true,0,'23 3 0 8 1'],[true,1,'23 4 0 8 1']
+    ]);
+    assert.equal(canvas.dispatch('wheel',{deltaY:-1}).prevented,true);
+    r.apply({...snapshot,controls:[{...bar,pointerRevision:'18446744073709551614'}]});
+    assert.equal(canvas.dispatch('wheel',{deltaY:1}).prevented,true);
+    assert.deepEqual(events.slice(3).map(({kind,amount,value})=>[kind,amount,value]),[
+        [eventKinds.wheel,1,'23'],[eventKinds.wheel,-1,'18446744073709551614']
+    ]);
+    canvas.dispatch('pointermove',at(20,0));
+    canvas.dispatch('pointerleave',at(80,0));
+    canvas.dispatch('pointermove',at(20,0));
+    assert.deepEqual(events.slice(5).map(({checked,amount,value})=>[checked,amount,value]),[
+        [false,0,'18446744073709551614 2 0 8 1'],[false,3,'18446744073709551614'],
+        [false,0,'18446744073709551614 2 0 8 1']
+    ]);
+    r.apply({...snapshot,controls:[{...bar,enabled:false}]});
+    assert.equal(canvas.dispatch('wheel',{deltaY:1}).prevented,undefined);
+    canvas.dispatch('pointerleave',at(80,0));
+    assert.equal(events.length,8);r.destroy();
+}
 // Pan gestures wait for release to distinguish a click from rotation.
 // The model checks both the press and release frames as the display advances.
 {
