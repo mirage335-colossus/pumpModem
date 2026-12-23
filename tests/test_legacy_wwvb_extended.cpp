@@ -9,9 +9,13 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 using time_test::require;
 using datapump::legacy::WwvbExtendedDecoder;
+using datapump::legacy::WwvbExtendedObservation;
+using datapump::legacy::wwvb_extended_description;
+static_assert(std::is_trivially_copyable_v<WwvbExtendedObservation> && sizeof(WwvbExtendedObservation)<=24);
 namespace {
 // NIST rev 1.01 Figure 8 and Table 12. Check the generated sequence against
 // the published first 42 bits of both example symbols before using it.
@@ -35,9 +39,9 @@ void run(unsigned index,std::string_view expected,bool bad_middle=false,bool bad
     if(bad_middle)for(unsigned i=127;i<233;++i)frame[i]=frame[i]=='0'?'1':'0'; // invert timing only
     if(bad_mirror)for(unsigned i=233;i<360;++i)frame[i]=frame[i]=='0'?'1':'0';
     unsigned reports=0;
-    WwvbExtendedDecoder decoder([&](double hz,std::string_view label) {
+    WwvbExtendedDecoder decoder([&](double hz,WwvbExtendedObservation observation) {
         require(hz==1000);
-        require(label==expected);
+        require(wwvb_extended_description(observation)==expected);
         ++reports;
     });
     std::mt19937 rng(17);
@@ -59,8 +63,8 @@ void run(unsigned index,std::string_view expected,bool bad_middle=false,bool bad
         // including an arbitrary capture boundary and 3 Hz tuning error.
         unsigned partial=0;
         datapump::legacy::WwvbPhaseDecoder receiver(
-            [](auto...){require(false);},1000.,[&](double,std::string_view label) {
-                require(label==expected);++partial;
+            [](auto...){require(false);},1000.,[&](double,WwvbExtendedObservation observation) {
+                require(wwvb_extended_description(observation)==expected);++partial;
             });
         std::array<float,80> pcm{};
         for(int block=0;block<36420;++block) {

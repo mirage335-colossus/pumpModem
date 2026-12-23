@@ -516,7 +516,7 @@ void nearby_qpsk_labels() {
             audio.events.push_back({++serial,false,std::string(text),{},0,end});
         });
         legacy::SignalBrowser browser(1,{},[&](legacy::Config config,std::string_view text,std::uint64_t stamp) {
-            monitor.detections.push_back({config,std::string(text),false,{},stamp});
+            monitor.detections.push_back({config,std::string(text),false,stamp});
         });
         const auto poll=[&] {
             traffic.consume(audio,tuned);audio.events.clear();
@@ -540,7 +540,7 @@ void nearby_qpsk_labels() {
     const legacy::Config tuned{legacy::Mode::qpsk63,1500},near{legacy::Mode::qpsk63,1503};
     legacy::Snapshot audio;legacy::MonitorSnapshot monitor;
     const auto browser=[&](std::string text,std::uint64_t end) {
-        monitor.detections={{near,std::move(text),false,{},end}};
+        monitor.detections={{near,std::move(text),false,end}};
         traffic.consume(monitor,tuned,true,audio.audio_segment);
     };
     audio.events={{1,false,"CQ ONE",{},0,9000}};
@@ -606,7 +606,7 @@ void olivia_browser_alias() {
         std::uint64_t serial=0;
         const auto browser=[&](std::size_t at,std::size_t length) {
             const auto end=12000+(at+length)*512+delay;
-            monitor.detections={{detected,other.substr(at,length),false,{},end}};
+            monitor.detections={{detected,other.substr(at,length),false,end}};
             traffic.consume(monitor,tuned,true,audio.audio_segment);
         };
         std::size_t seen=0;
@@ -694,7 +694,7 @@ void olivia_browser_alias() {
         legacy::MonitorSnapshot ahead;ahead.segment=3;
         auto other=wire;
         if(scenario==1)other.replace(split,8,"different");
-        ahead.detections={{alias,other+(scenario==3?"":"\n\n"),false,{},10100}};
+        ahead.detections={{alias,other+(scenario==3?"":"\n\n"),false,10100}};
         t.consume(ahead,tuned,true,selected.audio_segment);t.present(transcript,draft,status,false);
         check(transcript.text==received_text(wire.substr(0,split)),
               "A marginally leading browser duplicated or prematurely discarded its uncertain tail");
@@ -765,9 +765,15 @@ void observation_history() {
         both[0].text=="CQ TEST"&&both[1].text==both[0].text,
         "Repeated same-channel CW erased history or duplicated a partial label");
     const auto before=transcript.text;
-    monitor.detections={{{legacy::Mode::bpsk31,100},"DCS 023N / 047I",true},
-                        {{legacy::Mode::bpsk31,100},"WWV/WWVH 06h32m59s UTC",true}};
+    monitor.detections={{{legacy::Mode::bpsk31,100},"DCS 023N / 047I",true}};
+    traffic.consume(monitor,cw);
+    monitor.detections.clear();
+    monitor.time_log.push({100,legacy::TimeOfDay{legacy::TimeSource::wwv,6*3600+32*60+59}});
+    monitor.time_log.push({100,legacy::TimeOfDay{legacy::TimeSource::wwv,86400}});
+    monitor.time_log.push({100,legacy::TimeOfDay{static_cast<legacy::TimeSource>(255),0}});
+    monitor.time_log.push({1000,legacy::HlaObservation{367,24,60}});
     traffic.consume(monitor,cw);traffic.present(transcript,draft,status,false);
+    monitor.time_log.clear();
     const auto radio=traffic.annotations(false);
     check(transcript.text==before&&radio.size()==4&&radio[0].observation&&radio[1].observation&&
           radio[0].visible&&radio[0].text=="WWV/WWVH 06h32m59s UTC"&&radio[1].text=="DCS 023N / 047I"&&
@@ -868,7 +874,7 @@ void distress_history() {
     ui::FieldState transcript,draft,status;
     const legacy::Config cw{legacy::Mode::morse,702},tuned{legacy::Mode::ft8,1500};
     legacy::MonitorSnapshot monitor;monitor.segment=monitor.capture_segment=15;
-    monitor.detections={{cw,"SOS",false,{},16001}};
+    monitor.detections={{cw,"SOS",false,16001}};
     traffic.consume(monitor,tuned,true,7);
     const auto original=traffic.annotations(false);
     check(original.size()==1&&original[0].visible&&!original[0].sos_snr_db,
@@ -876,7 +882,7 @@ void distress_history() {
 
     // A historical match arrives after the ordinary label has been displayed.
     // Its attached string is deliberately unrelated and must never be used.
-    legacy::Detection alert{cw,"DE W1TEST QTH FN42\nDPL1.x\n",false,{},16000,
+    legacy::Detection alert{cw,"DE W1TEST QTH FN42\nDPL1.x\n",false,16000,
                             legacy::SosMatch{4000,16000,700.1,-18}};
     using namespace std::chrono;
     alert.sos->received_at=sys_days{year{2026}/12/19}+12h+34min+56s+7ms;
@@ -904,7 +910,7 @@ void distress_history() {
           transcript.text=="\nMorse 700 Hz  SOS -18dB "+timestamp+"\n"&&transcript.spans.size()==1&&
           !traffic.annotations(true)[1].visible,"Filtering concealed the alert or exposed other unsigned traffic");
     traffic.block_unsigned(false,transcript);
-    monitor.detections={{cw," DE TEST\n",false,{},23000}};
+    monitor.detections={{cw," DE TEST\n",false,23000}};
     traffic.consume(monitor,tuned,true,7);
     const auto extended=traffic.annotations(false);
     check(extended.front().visible&&extended.front().text=="SOS DE TEST",

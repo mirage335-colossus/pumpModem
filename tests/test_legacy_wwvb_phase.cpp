@@ -34,8 +34,8 @@ void run(double detune,bool corrupt,bool noise_only,bool partial,bool agc=false,
     const auto start=boundary?1483228680000LL:epoch;
     std::vector<std::int64_t> times;
     std::vector<std::uint64_t> starts;
-    WwvbPhaseDecoder decoder([&](double hz,std::string_view label,std::int64_t t,std::uint64_t s) {
-        require(hz==1000); require(label=="WWVB PM");
+    WwvbPhaseDecoder decoder([&](double hz,datapump::legacy::TimeSource label,std::int64_t t,std::uint64_t s) {
+        require(hz==1000); require(label==datapump::legacy::TimeSource::wwvb_pm);
         times.push_back(t); starts.push_back(s);
     });
     std::mt19937 random(71);

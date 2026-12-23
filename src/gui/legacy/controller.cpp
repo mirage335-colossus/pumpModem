@@ -7,6 +7,7 @@
 #include "satellite_panel.hpp"
 #include "console_rig.hpp"
 #include "clock_job.hpp"
+#include "time_display.hpp"
 #include "morse_suite.hpp"
 #include "morse_simulation.hpp"
 #include "datapump/legacy/practice.hpp"
@@ -123,7 +124,7 @@ struct Controller::Impl {
     std::string draft_time;
     std::string ft_airtime;
     std::chrono::steady_clock::time_point clock_update{};
-    std::string time_status;
+    std::optional<legacy::TimeProgress> time_status;
     legacy::Config listening;
     std::string monitor_status;
     bool detached=false,background=false,hidden=false,blocked=false,monitor_loss=false,console=true;
@@ -626,7 +627,7 @@ struct Controller::Impl {
         auto text=std::string(manual?"Tune manually · ":"IC-7100 target · ")+
             std::to_string(row->dial_hz)+" Hz "+std::string(mode)+
             " · "+std::to_string(row->audio_hz)+" Hz audio\n";
-        if(!time_status.empty())text+=time_status;
+        if(time_status)text+=time_progress_text(time_status);
         else if(!manual&&!f(F::legacy_rig_status).text.empty())
             text+="Waiting for audio · "+f(F::legacy_rig_status).text;
         else text+="Waiting for receive audio";
@@ -721,7 +722,7 @@ struct Controller::Impl {
     }
     void retune() {
         monitor.retune(radio.time_preset());
-        time_status.clear();
+        time_status.reset();
         clock.invalidate_latest();time_readout();
     }
     void changed_settings() {
@@ -1232,10 +1233,10 @@ void Controller::poll() {
         }
         if(p.capture_segment!=observed.capture_segment) {
             p.capture_segment=observed.capture_segment;
-            p.time_status.clear();
+            p.time_status.reset();
             p.clock.invalidate_latest();p.time_readout();
         }
-        if(observed.segment==observed.capture_segment&&p.time_status!=observed.time_status) {
+        if(observed.segment==observed.capture_segment&&observed.time_status) {
             p.time_status=std::move(observed.time_status);
             if(!p.clock.has_reading())p.time_readout();
         }
@@ -1243,8 +1244,8 @@ void Controller::poll() {
             !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,
             p.f(F::legacy_callsign).text,std::chrono::system_clock::now());
         p.reply_options();
-        for(auto& event:observed.detections)if(event.observation&&event.time) {
-            p.clock.receive(std::move(*event.time));
+        if(observed.segment==observed.capture_segment&&observed.time) {
+            p.clock.receive(*observed.time);
             p.time_readout();
         }
         if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();

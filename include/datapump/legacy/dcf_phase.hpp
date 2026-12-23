@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -11,7 +12,7 @@ namespace datapump::legacy {
 // UTC milliseconds correspond to the reported sample (the next minute edge).
 class DcfPhaseDecoder {
 public:
-    using Callback=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Callback=TimeCallback;
     explicit DcfPhaseDecoder(Callback callback);
     ~DcfPhaseDecoder();
     DcfPhaseDecoder(const DcfPhaseDecoder&)=delete;

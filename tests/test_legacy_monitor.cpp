@@ -1,4 +1,5 @@
 #include "datapump/legacy/monitor.hpp"
+#include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include <atomic>
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <numbers>
 #include <stdexcept>
@@ -48,7 +50,7 @@ void historical_sos(unsigned rate) {
             const auto status=monitor.poll();
             if(status.loss)throw std::runtime_error("SOS capture loss - "+status.status);
             for(const auto& d:status.detections)if(d.sos) {
-                if(status.segment!=segment||d.observation||d.time||d.text!="SOS"||
+                if(status.segment!=segment||d.observation||status.time||d.text!="SOS"||
                    d.config.mode!=Mode::morse||d.config.carrier_hz!=d.sos->carrier_hz||
                    d.sample_end!=d.sos->sample_end||std::abs(d.config.carrier_hz-983.25)>12)
                     throw std::runtime_error("SOS lost its source segment, carrier or classification");
@@ -504,10 +506,17 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
     const auto first=monitor.poll();
     check(!first.loss,"Radio signal bank overran the monitor queue");
     unsigned fixes=0;
-    for(const auto& event:first.detections)if(event.time) {
-        const auto& fix=*event.time;
-        check(event.observation&&event.config.carrier_hz==100&&event.text=="WWV/WWVH 06h32m59s UTC"&&
-              fix.source=="WWV/WWVH"&&fix.utc_ms==calendar+179000&&fix.live,
+    for(const auto& event:first.time_log.entries())if(const auto* label=std::get_if<TimeOfDay>(&event.evidence)) {
+        check(event.hz==100&&label->source==TimeSource::wwv&&label->seconds==6*3600+32*60+59,
+              "Wrong time of day in display-only bank");
+        ++fixes;
+    }
+    for(const auto& event:first.detections)
+        check(!event.text.starts_with("WWV/WWVH"),"Clock data escaped into the text queue");
+    check(first.time.has_value(),"No numeric reference in shared signal bank");
+    {
+        const auto& fix=*first.time;
+        check(fix.source==TimeSource::wwv&&fix.utc_ms==calendar+179000&&fix.live,
               "Wrong source, calendar or cadence in the shared signal bank");
         check(abs(fix.observed-(epoch+179s+delay))<=15ms,
               "UTC anchor changed with device rate, callback size or processing delay");
@@ -516,7 +525,6 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
         clock.receive(fix);clock.hold();
         check(std::abs(std::stoi(clock.preview())-(75-delay.count()))<=15,
               "Held correction did not account for elapsed time or capture bias");
-        ++fixes;
     }
     check(fixes==1,"Lost or competing time references from a single WWV broadcast");
     if(test_gap) {
@@ -527,10 +535,11 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
         observe({},0,end_at(at));
         const auto ended=monitor.poll();
         unsigned labels=0;
-        for(const auto& event:ended.detections) {
-            check(!event.time,"An old segment retained an actionable time after capture ended");
-            if(event.text.starts_with("WWV/WWVH")) {
-                check(event.text=="WWV/WWVH 06h35m59s UTC","Time before the gap corroborated a later frame");
+        check(!ended.time,"An old segment retained an actionable time after capture ended");
+        for(const auto& event:ended.time_log.entries()) {
+            if(const auto* label=std::get_if<TimeOfDay>(&event.evidence)) {
+                check(label->source==TimeSource::wwv&&label->seconds==6*3600+35*60+59,
+                      "Time before the gap corroborated a later frame");
                 ++labels;
             }
         }
@@ -543,6 +552,62 @@ void broadcast_times() {
     broadcast_time(8000,1793,0ms);
     broadcast_time(44100,7339,120ms);
     broadcast_time(48000,22117,0ms);
+}
+void numeric_time_boundary() {
+    using S=TimeSource;
+    using P=TimePreset;
+    using Clock=std::chrono::steady_clock;
+    constexpr std::int64_t minute=1800000000000LL;
+    constexpr auto end=Clock::time_point(180s);
+    constexpr auto samples=std::uint64_t(180)*sample_rate;
+    detail::TimeCapture capture{end,180.,samples,true};
+    constexpr auto edge=std::uint64_t(120)*sample_rate;
+    const auto accept=[&](P preset,S source,std::int64_t utc,std::uint64_t sample=std::uint64_t(120)*sample_rate) {
+        return capture.accept(preset,source,utc,sample).has_value();
+    };
+    for(const auto& [preset,source]:std::array{
+        std::pair{P::wwv,S::wwv},std::pair{P::wwv_usb,S::wwv},
+        std::pair{P::lf60,S::wwvb_am},std::pair{P::lf60,S::wwvb_pm},
+        std::pair{P::lf60,S::msf},std::pair{P::lf60,S::jjy},std::pair{P::jjy,S::jjy},
+        std::pair{P::mikes,S::mikes},std::pair{P::dcf,S::dcf_am},std::pair{P::dcf,S::dcf_pm},
+        std::pair{P::bpc,S::bpc},std::pair{P::als,S::als},std::pair{P::rbu,S::rbu},
+        std::pair{P::pcsk,S::pcsk}}) {
+        const auto utc=minute+(source==S::wwv?59000:0);
+        const auto fix=capture.accept(preset,source,utc,edge);
+        check(fix&&fix->source==source&&fix->utc_ms==utc&&fix->observed==end-60s&&fix->live,
+              "Valid time reference changed at the numeric boundary");
+        check(!accept(preset,source,utc+1)&&!accept(preset,source,utc+1000)&&
+              !accept(preset,source,std::numeric_limits<std::int64_t>::max())&&
+              !accept(preset,source,std::numeric_limits<std::int64_t>::min())&&
+              !accept(P::hla,source,utc)&&!accept(P::bpl,source,utc),
+              "Time source accepted an impossible frame or a candidate-only preset");
+    }
+    for(unsigned id=static_cast<unsigned>(S::pcsk)+1;id<=255;++id)
+        check(!accept(P::automatic,static_cast<S>(id),minute),"Unknown time source accepted");
+    check(!accept(P::automatic,S::unknown,minute)&&!accept(P::ambiguous_dcf,S::dcf_am,minute)&&
+          !accept(P::lf60,S::dcf_am,minute)&&!accept(P::jjy,S::wwvb_am,minute)&&
+          !accept(P::automatic,S::mikes,minute)&&!accept(static_cast<P>(999),S::msf,minute),
+          "Time source did not match the preset");
+    check(accept(P::pcsk,S::pcsk,minute+3000)&&accept(P::bpc,S::bpc,minute+20000),
+          "Valid sub-minute boundary rejected");
+    check(!accept(P::lf60,S::msf,minute,samples+1)&&
+          !accept(P::lf60,S::msf,minute,std::numeric_limits<std::uint64_t>::max()),
+          "Unobserved sample position produced a time reference");
+    capture.seconds=119.;
+    check(!accept(P::lf60,S::msf,minute),"Time reference ahead of native capture accepted");
+    capture.seconds=3721.;
+    check(!accept(P::lf60,S::msf,minute),"Stale time reference accepted");
+    capture.seconds=std::numeric_limits<double>::quiet_NaN();
+    check(!accept(P::lf60,S::msf,minute),"Invalid input duration accepted");
+    capture={Clock::time_point::min(),180.,samples,true};
+    check(!accept(P::lf60,S::msf,minute),"Steady clock projection underflow");
+    TimeLog log;
+    for(unsigned i=0;i<10000;++i)log.push({1000,TimeOfDay{S::msf,i}});
+    check(log.entries().size()==TimeLog::capacity&&
+          std::get<TimeOfDay>(log.entries().front().evidence).seconds==10000-TimeLog::capacity&&
+          std::get<TimeOfDay>(log.entries().back().evidence).seconds==9999,
+          "Time diagnostics failed to retain only the newest bounded observations");
+    log.clear();check(log.entries().empty(),"Clear left stale time diagnostics");
 }
 void gaps_and_bounds() {
     fixture::reset();Monitor monitor;monitor.configure(true,1,false);const auto observer=monitor.observer();
@@ -648,6 +713,7 @@ int main() {
         run("SOS boundaries",sos_delivery_boundaries);
         run("clean end drain",clean_end_drains_admitted_pcm);
         run("resampling",resampled_audio);
+        run("time boundary",numeric_time_boundary);
         run("broadcast time",broadcast_times);
         run("input bounds",gaps_and_bounds);
         run("capture discontinuity",in_stream_gap_latches_loss);
@@ -807,7 +873,7 @@ void practice_session(const std::vector<morse_fixture::PracticeCall>& calls,doub
         state=monitor.poll();
         if(state.loss||state.segment!=segment)throw std::runtime_error("Practice SOS lost capture continuity");
         for(const auto& d:state.detections)if(d.sos) {
-            if(d.text!="SOS"||d.observation||d.time||d.config.mode!=Mode::morse||
+            if(d.text!="SOS"||d.observation||state.time||d.config.mode!=Mode::morse||
                d.config.carrier_hz!=d.sos->carrier_hz||d.sample_end!=d.sos->sample_end)
                 throw std::runtime_error("Practice SOS lost its classification");
             hits.push_back(*d.sos);

@@ -49,6 +49,52 @@ alone does not reject a valid signal, since the system date may be wrong.
 Historical recordings can be held and inspected when the capture owner
 marks them as historical. They cannot enable clock synchronization.
 
+## Numeric boundary for radio time
+
+An unauthenticated transmitter can send a plausible but false date. Verify
+the proposed correction independently before applying it. Parity, repeated
+frames and a steady audio clock establish consistency only. **No reception
+automatically sets the system clock.**
+
+The receiver follows the [early validation and allowlist guidance](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
+at three stages.
+
+1. Each decoder checks its own protocol and emits only numbers. A complete
+   calendar has a [fixed source ID](../include/datapump/legacy/radio_time.hpp),
+   UTC milliseconds and a measured sample position. The audio carrier is a
+   local setting. The [capture check](../include/datapump/legacy/time_admission.hpp)
+   requires an allowed preset and source, the encoded year range, the
+   source's exact second boundary and an edge within processed audio.
+   For example, WWV reports second 59, BPC uses 20-second boundaries and
+   PCSK225 uses three-second boundaries. Local calendar offsets can move
+   the UTC date across the end of a year.
+2. The monitor keeps one latest [numeric fix](../include/datapump/legacy/clock.hpp)
+   for the current capture. A gap or retune revokes it. Only local capture
+   logic supplies pacing and the steady-clock timestamp. UTC and this
+   timestamp let review recompute a correction after a delay. An invalid
+   observation at review clears the latest value and leaves a local reason
+   code. It cannot change a value the operator has already held.
+3. Review rechecks the held value, clock continuity, age and pacing before
+   the operator's explicit write. The platform setter receives a numeric
+   UTC target and local timing and cancellation information. No radio
+   label, broadcast character, buffer length or station identifier is
+   passed to it.
+
+[Display observations](../include/datapump/legacy/time_observation.hpp)
+have a separate fixed-size history of the latest 16 events between polls.
+Older annotations can roll off without affecting the latest fix. A time
+of day, tick sequence, HLA or BPL candidate, or extended WWVB symbol
+cannot supply a clock adjustment. The GUI renders its own labels from
+numeric fields for the World map and waterfall. They bypass chat, command,
+station and message processing.
+
+The native monitor tests check source and preset pairs, unsupported numeric
+IDs, date and cadence limits, sample bounds, discontinuities and bounded
+history. The review tests use fake setters for clock changes and check
+that the worker receives only the held observation. These tests establish
+data handling for those cases. They cannot determine whether a station
+is honest or the receiver path is calibrated.
+
 ## Timing accuracy
 
 Millisecond display units describe the adjustment's representation. They

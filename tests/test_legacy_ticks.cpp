@@ -101,7 +101,11 @@ std::vector<float> lol_dut(int dut,bool missing=false) {
 using Reports=std::vector<std::pair<double,std::string>>;
 Reports decode(const std::vector<float>& audio) {
     Reports out;
-    TickDecoder decoder([&](double hz,std::string_view text) {out.emplace_back(hz,text);});
+    TickDecoder decoder([&](double hz,TickObservation tick) {
+        check(hz==tick.hz,"inconsistent numeric frequency");
+        check(tick_description(tick)!="Invalid tick observation","decoder emitted invalid fields");
+        out.emplace_back(hz,tick_description(tick));
+    });
     std::size_t pos=0;
     for(std::size_t size:{1u,17u,1023u,13u}) {
         decoder.push(std::span(audio).subspan(pos,size));pos+=size;
@@ -181,6 +185,17 @@ void positives() {
     }),"missing second incorrectly accepted for long ticks");
 }
 void negatives() {
+    TickObservation bad{.kind=static_cast<TickObservation::Kind>(255),.hz=65535};
+    check(tick_description(bad)=="Invalid tick observation"&&!bad.correction(),"unknown kind accepted");
+    bad={.kind=TickObservation::Kind::rwm,.hz=1000,.dut_ms=32767,.fine_ms=-32768};
+    check(tick_description(bad)=="Invalid tick observation","out-of-range correction accepted");
+    bad={.kind=TickObservation::Kind::seconds_short,.hz=1000,.marker_ms=42,.hour=1};
+    check(tick_description(bad)=="Invalid tick observation","invalid marker accepted");
+    check(TickObservation{.kind=TickObservation::Kind::hla}.correction()&&
+          TickObservation{.kind=TickObservation::Kind::lol}.correction()&&
+          TickObservation{.kind=TickObservation::Kind::rwm}.correction()&&
+          !TickObservation{.kind=TickObservation::Kind::seconds_short}.correction(),
+          "correction classification incorrect");
     check(decode(waveform(1000,5,0,100.)).empty(),"10 Hz pulses accepted as seconds");
     check(decode(waveform(1000,100,0,800.)).empty(),"irregular period accepted");
     check(decode(waveform(1500,5)).empty(),"wrong frequency accepted");

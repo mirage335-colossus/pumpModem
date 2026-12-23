@@ -79,8 +79,8 @@ std::vector<float> transmission(std::int64_t start,unsigned minutes=4,int zone=1
 struct Fix {std::int64_t utc;std::uint64_t sample;};
 std::vector<Fix> receive(std::span<const float> audio) {
     std::vector<Fix> out;
-    AlsDecoder decoder([&](double hz,std::string_view name,std::int64_t t,std::uint64_t n) {
-        require(hz==1000.&&name=="ALS162","wrong ALS162 source");out.push_back({t,n});
+    AlsDecoder decoder([&](double hz,datapump::legacy::TimeSource name,std::int64_t t,std::uint64_t n) {
+        require(hz==1000.&&name==datapump::legacy::TimeSource::als,"wrong ALS162 source");out.push_back({t,n});
     });
     for(std::size_t i=0;i<audio.size();) {
         const auto n=std::min<std::size_t>(audio.size()-i,1+(i*37+41)%631);

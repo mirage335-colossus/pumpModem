@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -13,7 +14,7 @@ namespace datapump::legacy {
 // No system time is read or changed. Recreate after lost capture samples.
 class WwvDecoder {
 public:
-    using Announce=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Announce=TimeCallback;
     // Pulse-code structure only. This does not establish station identity,
     // calendar format, or time scale. The sample is a position marker.
     using Activity=std::function<void(double,std::uint64_t)>;

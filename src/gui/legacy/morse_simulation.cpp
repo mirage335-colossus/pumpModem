@@ -139,7 +139,7 @@ void MorseSimulation::start(unsigned speed,unsigned pitch,unsigned squelch) {
             std::vector<legacy::Detection> detections;
             legacy::SignalBrowser browser(squelch,{},[&](legacy::Config config,std::string_view text,std::uint64_t at) {
                 if(config.mode==legacy::Mode::morse)
-                    detections.push_back({config,std::string(text),false,{},at});
+                    detections.push_back({config,std::string(text),false,at});
             });
             std::uint64_t count=0;
             audio_loopback::simulate(source.pcm,settings,[&](std::span<const float> pcm,const fast::SimulationReport& channel) {

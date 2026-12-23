@@ -1,5 +1,6 @@
 #include "traffic.hpp"
 #include "ft_slots.hpp"
+#include "time_display.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/sos.hpp"
 #include <cmath>
@@ -478,6 +479,16 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         return snapshot.active&&!snapshot.loss&&snapshot.segment==snapshot.capture_segment?
             std::string(scan_preset)+" / ":std::string("Earlier RX / ");
     };
+    // Time observations are presentation-only. They cannot enter chat,
+    // station parsing, signing, or the text reception pipeline.
+    for(const auto& notice:snapshot.time_log.entries()) {
+        auto label=time_notice_text(notice);
+        if(label.empty())continue;
+        Config config;config.carrier_hz=notice.hz;
+        annotation_bytes_+=label.size();
+        messages_.push_front({{config,std::move(label),{},++annotation_serial_,true,0,true}});
+        trim_annotations();
+    }
     for(const auto& detection:snapshot.detections) {
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;

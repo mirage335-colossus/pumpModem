@@ -34,8 +34,8 @@ struct Fake {
     legacy::ClockAccess access() {
         return {[this]{return wall.load();},[this]{return steady();},{}};
     }
-    legacy::TimeFix fix(std::int64_t delta=125,std::string source="WWV/WWVH") const {
-        return {std::move(source),wall.load()+delta,steady()};
+    legacy::TimeFix fix(std::int64_t delta=125,legacy::TimeSource source=legacy::TimeSource::wwv) const {
+        return {source,wall.load()+delta,steady(),true};
     }
     gui::legacy_ui::ClockJob::Setter setter() {
         return [this](std::int64_t utc_us,auto reference,std::stop_token stop) {
@@ -79,7 +79,7 @@ void delayed_service_and_latest() {
     wait([&]{return f.entered.load(std::memory_order_acquire);});
     require(f.writes==0,"Clock was written before fake permission completed");
     f.advance(seconds(23));
-    job.receive(f.fix(-777,"DCF77"));
+    job.receive(f.fix(-777,legacy::TimeSource::dcf_am));
     require(job.preview().find("+125 ms | WWV/WWVH | held")!=std::string::npos,"New reception changed the busy held selection");
     valid_layout(job.preview());
     bool rejected=false;
@@ -90,7 +90,7 @@ void delayed_service_and_latest() {
     require(f.writes==1&&f.written==target,"Dated service target did not include authorization delay");
     require(job.preview().starts_with("System clock synchronized"),"Clock completion was not presented");
     require(!job.can_sync(),"Completed asynchronous hold could be applied twice");
-    job.release();require(job.preview().starts_with("-902 ms | DCF77"),"Completion overwrote a newer latest observation");
+    job.release();require(job.preview().starts_with("-902 ms | DCF77 AM"),"Completion overwrote a newer latest observation");
     valid_layout(job.preview());
     job.close();require(job.ready_to_close(),"Idle clock job did not close");
 }
@@ -264,7 +264,10 @@ void world_map_time_preset() {
 }
 void formatting_and_poll() {
     Fake f;gui::legacy_ui::ClockJob job(f.access(),f.setter());
-    auto fix=f.fix();fix.source=std::string(96,'A');job.receive(fix);job.hold();
+    auto fix=f.fix();fix.source=static_cast<legacy::TimeSource>(255);job.receive(fix);
+    require(!job.has_reading()&&!job.can_hold()&&job.preview().find("source")!=std::string::npos,
+            "Invalid source was retained by the GUI");
+    job.receive(f.fix());job.hold();
     valid_layout(job.preview());job.poll();f.advance(seconds(1));require(job.poll(),"Observation age failed to update GUI revision");
     f.wall+=1000;require(job.poll()&&!job.can_sync(),"Clock step failed to update action state");
     require(job.preview().starts_with("System clock changed after Hold"),"A material clock change was below the preview");

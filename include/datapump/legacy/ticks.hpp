@@ -1,17 +1,37 @@
 #pragma once
 
 #include <functional>
+#include <cstdint>
 #include <memory>
 #include <span>
-#include <string_view>
+#include <string>
+#include <type_traits>
 
 namespace datapump::legacy {
+// A bounded observation of audio markers. No received text is retained.
+struct TickObservation {
+    enum class Kind : std::uint8_t {
+        fast, fast_marker, forty, rwm, hla, lol, seconds_short, seconds_100ms
+    };
+    Kind kind=Kind::fast;
+    std::uint16_t hz=0,marker_ms=0;
+    std::int16_t dut_ms=0,fine_ms=0;
+    std::uint8_t hour=0;
+    bool correction() const {
+        return kind==Kind::rwm||kind==Kind::hla||kind==Kind::lol;
+    }
+};
+static_assert(std::is_trivially_copyable_v<TickObservation>);
+static_assert(sizeof(TickObservation)<=16);
+// Presentation uses only local labels and bounded numeric fields.
+std::string tick_description(const TickObservation&);
 // Observes repeated audio ticks and, where a complete marker sequence permits,
 // DUT1/dUT1 codes. Reports are candidate signal observations. A pulse pattern
 // alone cannot establish a station identity, UTC date, or time of day.
 class TickDecoder {
 public:
-    explicit TickDecoder(std::function<void(double,std::string_view)> announce);
+    using Announce=std::function<void(double,TickObservation)>;
+    explicit TickDecoder(Announce announce);
     ~TickDecoder();
     TickDecoder(const TickDecoder&)=delete;
     TickDecoder& operator=(const TickDecoder&)=delete;

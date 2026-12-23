@@ -202,7 +202,7 @@ struct WwvDecoder::Impl {
                         if(previous&&frame.utc_ms-previous->utc_ms==60000&&
                            frame.origin>=previous->origin+60*rate-400&&
                            frame.origin<=previous->origin+60*rate+400&&announce)
-                            announce(100.,"WWV/WWVH",*utc+59000,current.origin);
+                            announce(100.,TimeSource::wwv,*utc+59000,current.origin);
                         previous=frame;
                     } else previous.reset();
                     minute.reset();
@@ -301,7 +301,7 @@ WwvDecoder::WwvDecoder(Announce announce,Activity activity,bool enable_usb,HlaTi
         std::optional<std::uint64_t> hla_sample;
     };
     auto reports=std::make_shared<Reports>();
-    Announce once=[announce=std::move(announce),reports](double,std::string_view source,
+    Announce once=[announce=std::move(announce),reports](double,TimeSource source,
             std::int64_t utc,std::uint64_t sample) {
         if(reports->utc==utc)return;
         reports->utc=utc;

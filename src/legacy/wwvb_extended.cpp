@@ -29,15 +29,32 @@ constexpr int bit(unsigned index,unsigned n) {
     // #1 = sequence[1..127], #2 is its one-bit left rotation.
     return sequence[(n+index-1)%127+1];
 }
-struct Symbol {int hour,minute;const char* dst;};
-Symbol meaning(unsigned index) {
+WwvbExtendedObservation meaning(unsigned index) {
+    using Dst=WwvbExtendedObservation::Dst;
     if(index>=97) {
         unsigned slot=(index-97)/2+8; // 04:10 through 10:40
-        return {int(slot/2),int(10+30*(slot%2)),index%2?"starts today":"ends today"};
+        return {std::uint8_t(slot/2),std::uint8_t(10+30*(slot%2)),
+            index%2?Dst::starts_today:Dst::ends_today};
     }
     unsigned slot=(index-1)/2;
-    return {int(slot/2),int(10+30*(slot%2)),index%2?"off":"on"};
+    return {std::uint8_t(slot/2),std::uint8_t(10+30*(slot%2)),index%2?Dst::off:Dst::on};
 }
+}
+std::string wwvb_extended_description(const WwvbExtendedObservation& value) {
+    using Dst=WwvbExtendedObservation::Dst;
+    if(value.hour>23||(value.minute!=10&&value.minute!=40))return {};
+    const char* dst=nullptr;
+    switch(value.dst) {
+    case Dst::off:dst="off";break;
+    case Dst::on:dst="on";break;
+    case Dst::starts_today:dst="starts today";break;
+    case Dst::ends_today:dst="ends today";break;
+    default:return {};
+    }
+    char label[80];
+    std::snprintf(label,sizeof(label),"WWVB PM extended candidate %02u:%02u UTC, DST %s",
+        unsigned(value.hour),unsigned(value.minute),dst);
+    return label;
 }
 struct WwvbExtendedDecoder::Impl {
     Callback report;
@@ -95,9 +112,7 @@ struct WwvbExtendedDecoder::Impl {
         }
         if(!best||best_score<.72||best_score-second<.12)return;
         const auto m=meaning(best);
-        char label[80];
-        std::snprintf(label,sizeof(label),"WWVB PM extended candidate %02d:%02d UTC, DST %s",m.hour,m.minute,m.dst);
-        if(report)report(1000,label);
+        if(report)report(1000,m);
         next_report=start+duration;
     }
     void push(Complex z) {

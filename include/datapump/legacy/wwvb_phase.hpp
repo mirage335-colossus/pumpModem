@@ -1,4 +1,6 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
+#include "datapump/legacy/wwvb_extended.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -10,10 +12,10 @@ namespace datapump::legacy {
 // 8000 Hz mono PCM. Recreate on discontinuity or a change of beat frequency.
 class WwvbPhaseDecoder {
 public:
-    using Callback=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Callback=TimeCallback;
     // The alternate six-minute symbols have no date. They must stay
     // separate from callbacks carrying complete UTC observations.
-    using Partial=std::function<void(double,std::string_view)>;
+    using Partial=WwvbExtendedDecoder::Callback;
     explicit WwvbPhaseDecoder(Callback announce,double carrier_hz=1000,Partial partial={});
     ~WwvbPhaseDecoder();
     WwvbPhaseDecoder(const WwvbPhaseDecoder&)=delete;

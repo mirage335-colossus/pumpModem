@@ -44,11 +44,6 @@ ClockAccess platform_access() {
     access.steady_now=[] {return ClockReview::Clock::now();};
     return access;
 }
-bool valid_source(const std::string& source) {
-    if(source.empty()||source.size()>96)return false;
-    for(unsigned char c:source)if(c<32||c>126)return false;
-    return source.find_first_not_of(' ')!=std::string::npos;
-}
 std::string shorten(std::string text,std::size_t size) {
     if(text.size()>size) {text.resize(size-3);text+="...";}
     return text;
@@ -102,31 +97,53 @@ ClockReview::Reading ClockReview::now() const {
         throw std::runtime_error("Clock reading was delayed. Review the correction again");
     return {before+(after-before)/2,wall,elapsed_ms(after,before)/2};
 }
-std::string ClockReview::problem(const TimeFix& fix,const Reading& reading) const {
-    if(!valid_source(fix.source))return "Time signal source is invalid";
-    if(fix.utc_ms<0||fix.utc_ms>last_utc_ms)return "Received time is outside the supported calendar range";
-    if(!std::isfinite(fix.uncertainty_ms))return "Time signal uncertainty is invalid";
-    if(fix.uncertainty_ms>std::chrono::duration<long double,std::milli>(maximum_age).count())
-        return "Time signal uncertainty exceeds one hour";
+const char* ClockReview::rejection_text(Rejection issue) {
+    switch(issue) {
+    case Rejection::none:return "";
+    case Rejection::source:return "Time signal source is invalid";
+    case Rejection::calendar:return "Received time is outside the supported calendar range";
+    case Rejection::uncertainty:return "Time signal uncertainty is invalid";
+    case Rejection::future:return "Time observation has a future steady-clock reference";
+    case Rejection::stale:return "Time observation is more than one hour old";
+    case Rejection::wall:return "System clock is outside the supported calendar range";
+    case Rejection::projection:return "Projected time exceeds the supported calendar range";
+    case Rejection::clock:return "Clock reading is unavailable";
+    }
+    return "Time observation is invalid";
+}
+ClockReview::Rejection ClockReview::validate(const TimeFix& fix,const Reading& reading) const {
+    if(time_source_name(fix.source).empty())return Rejection::source;
+    if(!valid_radio_epoch(fix.source,fix.utc_ms))return Rejection::calendar;
+    if(!std::isfinite(fix.uncertainty_ms)||
+       (fix.uncertainty_ms!=-1&&(fix.uncertainty_ms<0||fix.uncertainty_ms>3600000)))
+        return Rejection::uncertainty;
     const auto age=elapsed_ms(reading.steady,fix.observed);
-    if(age<0)return "Time observation has a future steady-clock reference";
+    if(age<0)return Rejection::future;
     if(age>std::chrono::duration<long double,std::milli>(maximum_age).count())
-        return "Time observation is more than one hour old";
-    if(reading.wall<0||reading.wall>last_utc_ms)return "System clock is outside the supported calendar range";
-    if(static_cast<long double>(fix.utc_ms)+age>last_utc_ms)return "Projected time exceeds the supported calendar range";
-    return {};
+        return Rejection::stale;
+    if(reading.wall<0||reading.wall>last_utc_ms)return Rejection::wall;
+    if(static_cast<long double>(fix.utc_ms)+age>last_utc_ms)return Rejection::projection;
+    return Rejection::none;
+}
+std::string ClockReview::problem(const TimeFix& fix,const Reading& reading) const {
+    return rejection_text(validate(fix,reading));
 }
 void ClockReview::receive(TimeFix fix) {
-    latest_=std::move(fix);
+    // Reject immediately. Keep only a local reason code after a bad frame.
+    try {rejected_=validate(fix,now());}
+    catch(...) {rejected_=Rejection::clock;}
+    if(rejected_==Rejection::none)latest_=fix;
+    else latest_.reset();
     if(!held_)status_.clear();
 }
-void ClockReview::invalidate_latest() {latest_.reset();if(!held_)status_.clear();}
+void ClockReview::invalidate_latest() {latest_.reset();rejected_=Rejection::none;if(!held_)status_.clear();}
 bool ClockReview::can_hold() const {
     if(!latest_)return false;
     try {return problem(*latest_,now()).empty();}catch(...) {return false;}
 }
 void ClockReview::hold() {
-    if(!latest_)throw std::runtime_error("No decoded time is available to hold");
+    if(!latest_)throw std::runtime_error(rejected_==Rejection::none?
+        "No decoded time is available to hold":rejection_text(rejected_));
     const auto reading=now();
     if(const auto issue=problem(*latest_,reading);!issue.empty())throw std::runtime_error(issue);
     held_=latest_;held_at_=reading;applied_=write_started_=false;status_.clear();
@@ -151,7 +168,7 @@ bool ClockReview::can_sync() const {
 }
 std::string ClockReview::preview(std::string_view activity) const {
     const auto& fix=held_?held_:latest_;
-    if(!fix)return "Waiting for a valid time signal";
+    if(!fix)return rejected_==Rejection::none?"Waiting for a valid time signal":rejection_text(rejected_);
     try {
         const auto reading=now();
         if(const auto issue=problem(*fix,reading);!issue.empty())return issue;
@@ -164,7 +181,7 @@ std::string ClockReview::preview(std::string_view activity) const {
         if(banner.empty()&&held_)banner=sync_problem(reading);
         if(activity.empty()&&write_started_&&!applied_&&!status_.empty())banner+=". Hold again to retry";
         auto lines=banner_lines(banner);
-        lines.push_back((correction>=0?"+":"")+std::to_string(correction)+" ms | "+shorten(fix->source,24)+
+        lines.push_back((correction>=0?"+":"")+std::to_string(correction)+" ms | "+std::string(time_source_name(fix->source))+
             (held_?(applied_?" | applied":" | held"):" | latest"));
         const auto age_text="Age "+std::to_string(age)+" s"+(fix->live?" | paced input":" | historical input");
         const auto uncertainty=fix->uncertainty_ms<0?std::string("UNCALIBRATED receive path"):
@@ -179,6 +196,13 @@ std::string ClockReview::preview(std::string_view activity) const {
         for(const auto& line:banner_lines(error.what())) {if(!text.empty())text+='\n';text+=line;}
         return text;
     }
+}
+ClockReview ClockReview::copy_for_sync() const {
+    ClockReview copy=*this;
+    copy.latest_.reset();
+    copy.rejected_=Rejection::none;
+    copy.status_.clear();
+    return copy;
 }
 void ClockReview::sync(std::stop_token stop) {
     try {

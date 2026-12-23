@@ -124,7 +124,7 @@ struct BpcDecoder::Impl {
            sample>=previous_frame->second) {
             const auto delta=sample-previous_frame->second;
             if(delta>=frame_samples-160&&delta<=frame_samples+160&&announce)
-                announce(carrier,"BPC",best.utc,sample);
+                announce(carrier,TimeSource::bpc,best.utc,sample);
         }
         previous_frame=std::pair{best.utc,sample};
     }

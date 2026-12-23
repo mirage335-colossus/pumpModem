@@ -8,8 +8,8 @@ using namespace pcsk_fixture;
 struct Result {std::int64_t utc;std::uint64_t sample;};
 std::vector<Result> decode(std::span<const float> pcm,double carrier=1000) {
     std::vector<Result> result;
-    PcskDecoder decoder([&](double hz,std::string_view source,std::int64_t utc,std::uint64_t sample) {
-        require(hz==carrier&&source=="PCSK225","Wrong PCSK source");result.push_back({utc,sample});
+    PcskDecoder decoder([&](double hz,datapump::legacy::TimeSource source,std::int64_t utc,std::uint64_t sample) {
+        require(hz==carrier&&source==datapump::legacy::TimeSource::pcsk,"Wrong PCSK source");result.push_back({utc,sample});
     },carrier);
     for(std::size_t at=0;at<pcm.size();) {
         const auto n=std::min<std::size_t>(317+(at%91),pcm.size()-at);

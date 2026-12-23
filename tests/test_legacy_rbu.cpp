@@ -81,8 +81,8 @@ std::vector<float> waveform(std::int64_t first,unsigned count,double carrier=100
 }
 std::vector<Fix> decode(std::span<const float> audio,double frequency=1000) {
     std::vector<Fix> found;
-    RbuDecoder rx([&](double f,std::string_view source,std::int64_t utc,std::uint64_t sample) {
-        require(f==frequency&&source=="RBU/RTZ","Incorrect RBU source identity");
+    RbuDecoder rx([&](double f,datapump::legacy::TimeSource source,std::int64_t utc,std::uint64_t sample) {
+        require(f==frequency&&source==datapump::legacy::TimeSource::rbu,"Incorrect RBU source identity");
         found.push_back({utc,sample});
     },frequency);
     std::size_t at=0;

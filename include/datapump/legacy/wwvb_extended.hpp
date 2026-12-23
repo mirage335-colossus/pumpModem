@@ -1,16 +1,24 @@
 #pragma once
 #include <complex>
+#include <cstdint>
 #include <functional>
 #include <memory>
-#include <string_view>
+#include <string>
 
 namespace datapump::legacy {
+struct WwvbExtendedObservation {
+    enum class Dst : std::uint8_t { off,on,starts_today,ends_today };
+    std::uint8_t hour=0,minute=0;
+    Dst dst=Dst::off;
+};
+// Presentation only. The candidate contains no broadcast-provided text.
+std::string wwvb_extended_description(const WwvbExtendedObservation&);
 // Accepts carrier-corrected complex phasors in consecutive 10 ms blocks.
 // Reports a candidate time of day and DST indication only. No date is carried
 // by the six-minute WWVB symbols.
 class WwvbExtendedDecoder {
 public:
-    using Callback=std::function<void(double,std::string_view)>;
+    using Callback=std::function<void(double,WwvbExtendedObservation)>;
     explicit WwvbExtendedDecoder(Callback report);
     ~WwvbExtendedDecoder();
     WwvbExtendedDecoder(const WwvbExtendedDecoder&)=delete;

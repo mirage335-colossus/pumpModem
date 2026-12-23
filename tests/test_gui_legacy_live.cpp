@@ -1549,7 +1549,7 @@ void morse_suite_live() {
     observed.segment=observed.capture_segment=1;
     observed.sample_origin=legacy::MorsePractice::Clock::now();
     legacy::SignalBrowser browser(1,{},[&](legacy::Config config,std::string_view text,std::uint64_t sample) {
-        observed.detections.push_back({config,std::string(text),false,{},sample});
+        observed.detections.push_back({config,std::string(text),false,sample});
         if(config.mode!=legacy::Mode::morse)return;
         for(char ch:text)if(ch!=' '&&ch!='\n'&&ch!='\r')decoded.push_back({ch,sample,config.carrier_hz});
     });

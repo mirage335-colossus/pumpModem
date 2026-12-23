@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -11,7 +12,7 @@ namespace datapump::legacy {
 // Capture gaps and changes of beat frequency require a fresh decoder.
 class RbuDecoder {
 public:
-    using Announce=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Announce=TimeCallback;
     explicit RbuDecoder(Announce,double carrier_hz=1000);
     ~RbuDecoder();
     RbuDecoder(const RbuDecoder&)=delete;

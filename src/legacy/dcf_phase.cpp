@@ -110,7 +110,7 @@ struct DcfPhaseDecoder::Impl {
             auto& prev=previous[polarity];
             if(prev && *utc==prev->utc+60000 && edge>prev->sample &&
                std::abs(double(edge-prev->sample)-60*second)<=80) {
-                if(callback)callback(1000,"DCF77 PM",*utc,edge);
+                if(callback)callback(1000,TimeSource::dcf_pm,*utc,edge);
             }
             prev=Frame{*utc,edge};
         }

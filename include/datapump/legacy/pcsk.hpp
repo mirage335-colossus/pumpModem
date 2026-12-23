@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -11,7 +12,7 @@ namespace datapump::legacy {
 // frames are required. UTC refers to the returned sample count, not EOF.
 class PcskDecoder {
 public:
-    using Callback=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Callback=TimeCallback;
     explicit PcskDecoder(Callback announce,double carrier_hz=1000);
     ~PcskDecoder();
     PcskDecoder(const PcskDecoder&)=delete;

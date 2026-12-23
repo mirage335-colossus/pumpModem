@@ -71,8 +71,8 @@ std::vector<float> signal(double hz,bool inverted,bool corrupt,bool tone_only=fa
 void check(double hz,bool inverted,bool corrupt,bool tone_only,double noise=0) {
     auto x=signal(hz,inverted,corrupt,tone_only,noise);
     int count=0;
-    datapump::legacy::DcfPhaseDecoder decoder([&](double carrier,std::string_view name,std::int64_t utc,std::uint64_t sample) {
-        require(carrier==1000&&name=="DCF77 PM");
+    datapump::legacy::DcfPhaseDecoder decoder([&](double carrier,datapump::legacy::TimeSource name,std::int64_t utc,std::uint64_t sample) {
+        require(carrier==1000&&name==datapump::legacy::TimeSource::dcf_pm);
         auto first_expected=sys_days{year{2026}/December/23}+hours{11}+minutes{35};
         auto expected=duration_cast<milliseconds>(first_expected.time_since_epoch()).count()+count*60000;
         require(utc==expected);

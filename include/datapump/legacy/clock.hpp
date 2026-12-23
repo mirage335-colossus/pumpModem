@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -6,19 +7,21 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace datapump::legacy {
 struct TimeFix {
-    std::string source;
+    TimeSource source=TimeSource::unknown;
     // UTC at the specified steady-clock observation, already corrected for
     // decoder delay. The capture owner supplies the observation timestamp.
     std::int64_t utc_ms=0;
     std::chrono::steady_clock::time_point observed{};
     // Historical files may be inspected, but cannot authorize a clock write.
-    bool live=true;
-    // Negative means that the complete receive-path uncertainty is unknown.
+    bool live=false;
+    // -1 means that the complete receive-path uncertainty is unknown.
     double uncertainty_ms=-1;
 };
+static_assert(std::is_trivially_copyable_v<TimeFix> && sizeof(TimeFix)<=64);
 struct ClockAccess {
     std::function<std::int64_t()> system_ms;
     std::function<std::chrono::steady_clock::time_point()> steady_now;
@@ -51,11 +54,16 @@ public:
     // writing. Invoking the setter consumes this hold, including on an error
     // because a platform service can fail after applying the clock update.
     void sync(std::stop_token stop={});
+    // A worker receives only the held observation and local clock controls.
+    ClockReview copy_for_sync() const;
     // Merge an asynchronous attempt's outcome without replacing observations
     // received while that attempt was running. The held identity must match.
     void finish_sync(const ClockReview& attempt);
 private:
     struct Reading {Clock::time_point steady;std::int64_t wall;long double spread_ms;};
+    enum class Rejection {none,source,calendar,uncertainty,future,stale,wall,projection,clock};
+    static const char* rejection_text(Rejection);
+    Rejection validate(const TimeFix&,const Reading&) const;
     Reading now() const;
     std::string problem(const TimeFix&,const Reading&) const;
     std::string sync_problem(const Reading&) const;
@@ -63,6 +71,7 @@ private:
     Setter setter_;
     std::optional<TimeFix> latest_,held_;
     std::optional<Reading> held_at_;
+    Rejection rejected_=Rejection::none;
     bool applied_=false,write_started_=false;
     std::string status_;
 };

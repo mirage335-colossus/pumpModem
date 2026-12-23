@@ -16,7 +16,7 @@ using namespace datapump::legacy;
 namespace {
 constexpr std::int64_t rate=8000;
 using Digits=std::array<unsigned,19>;
-struct Event {double frequency;std::string source;std::int64_t utc;std::uint64_t sample;};
+struct Event {double frequency;TimeSource source;std::int64_t utc;std::uint64_t sample;};
 void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
 }
@@ -65,8 +65,8 @@ std::vector<float> waveform(const std::vector<Digits>& frames,double carrier,
 }
 std::vector<Event> decode(const std::vector<float>& pcm,double carrier=1000.) {
     std::vector<Event> events;
-    BpcDecoder decoder([&](double f,std::string_view name,std::int64_t utc,std::uint64_t n) {
-        events.push_back({f,std::string(name),utc,n});
+    BpcDecoder decoder([&](double f,datapump::legacy::TimeSource name,std::int64_t utc,std::uint64_t n) {
+        events.push_back({f,name,utc,n});
     },carrier);
     std::mt19937 rng(13);
     for(std::size_t i=0;i<pcm.size();) {
@@ -94,7 +94,7 @@ int main() {
             check(events.size()==3,"BPC failed to decode three confirmed frames");
             for(unsigned i=0;i<events.size();++i) {
                 const auto utc=duration_cast<milliseconds>((start+seconds{20*(i+1)}-hours{8}).time_since_epoch()).count();
-                check(events[i].source=="BPC"&&events[i].utc==utc,"BPC UTC differs");
+                check(events[i].source==datapump::legacy::TimeSource::bpc&&events[i].utc==utc,"BPC UTC differs");
                 const auto expected=static_cast<std::int64_t>(leading)+(i+1)*20*rate;
                 check(std::abs(static_cast<std::int64_t>(events[i].sample)-expected)<80,
                     "BPC frame-edge timestamp differs");

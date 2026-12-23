@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/radio_time.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -10,7 +11,7 @@ namespace datapump::legacy {
 // conversion to an audio tone. Recreate the decoder when capture has a gap.
 class BpcDecoder {
 public:
-    using Announce=std::function<void(double,std::string_view,std::int64_t,std::uint64_t)>;
+    using Announce=TimeCallback;
     explicit BpcDecoder(Announce announce,double carrier_hz=1000.);
     ~BpcDecoder();
     // 8000 Hz mono PCM. The timestamp refers to the frame's leading edge,

@@ -19,8 +19,8 @@ void check(bool condition,const char* reason) {if(!condition)throw std::runtime_
 using namespace wwv_fixture;
 std::vector<Seen> decode(std::span<const float> pcm,std::size_t block=137) {
     std::vector<Seen> seen;
-    WwvDecoder decoder([&](double hz,std::string_view source,std::int64_t utc,std::uint64_t sample) {
-        check(hz==100&&source=="WWV/WWVH","WWV station or waterfall frequency changed");
+    WwvDecoder decoder([&](double hz,datapump::legacy::TimeSource source,std::int64_t utc,std::uint64_t sample) {
+        check(hz==100&&source==datapump::legacy::TimeSource::wwv,"WWV station or waterfall frequency changed");
         check(sample<=pcm.size(),"WWV observation points beyond input");
         seen.push_back({utc,sample});
     },{},false);
@@ -119,8 +119,8 @@ void usb_and_unverified_activity() {
             usb[i]=static_cast<float>((.7+usb[i])*carrier);
         }
         std::vector<std::int64_t> times;
-        WwvDecoder decoder([&](double hz,std::string_view source,std::int64_t utc,std::uint64_t) {
-            check(hz==100&&source=="WWV/WWVH","USB changed WWV announcement convention");
+        WwvDecoder decoder([&](double hz,datapump::legacy::TimeSource source,std::int64_t utc,std::uint64_t) {
+            check(hz==100&&source==datapump::legacy::TimeSource::wwv,"USB changed WWV announcement convention");
             times.push_back(utc);
         });
         for(std::size_t i=0;i<usb.size();i+=397)
@@ -131,7 +131,7 @@ void usb_and_unverified_activity() {
     for(auto& f:frames) {f[0]=2;f[14]=1;} // valid position markers, non-WWV calendar
     auto pcm=audio(frames);
     unsigned activity=0,utc=0;
-    WwvDecoder decoder([&](double,std::string_view,std::int64_t,std::uint64_t){++utc;},
+    WwvDecoder decoder([&](double,datapump::legacy::TimeSource,std::int64_t,std::uint64_t){++utc;},
         [&](double hz,std::uint64_t sample) {
             check(hz==100&&sample<pcm.size(),"unverified activity has invalid provenance");
             ++activity;
@@ -172,7 +172,7 @@ void hla_partial() {
     struct Partial {unsigned day,hour,minute;std::uint64_t sample;};
     std::vector<Partial> seen;
     unsigned utc=0;
-    WwvDecoder decoder([&](double,std::string_view,std::int64_t,std::uint64_t){++utc;},
+    WwvDecoder decoder([&](double,datapump::legacy::TimeSource,std::int64_t,std::uint64_t){++utc;},
         {},false,[&](double hz,unsigned day,unsigned hour,unsigned minute,std::uint64_t sample) {
             check(hz==100,"IRIG-H frequency convention changed");
             seen.push_back({day,hour,minute,sample});

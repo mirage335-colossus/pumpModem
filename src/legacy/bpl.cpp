@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <numbers>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <complex>
 #include <deque>
@@ -87,7 +88,7 @@ bool valid_crc(const std::array<int,30>& symbols) {
 // TF.2487-0 tables 18 and 19. Bit 1 is the low bit of the first
 // information symbol, following M.589-3 table 11. The broadcast time
 // is a candidate only; frame-to-second alignment is not established here.
-std::string timing(const std::array<int,30>& symbols) {
+std::optional<BplObservation> timing(const std::array<int,30>& symbols) {
     auto bits=[&](int first,int count) {
         unsigned value=0;
         for(int j=0;j<count;++j) {
@@ -100,27 +101,61 @@ std::string timing(const std::array<int,30>& symbols) {
     unsigned subtype=bits(5,2), status=bits(7,2);
     unsigned hour=bits(9,5), minute=bits(14,6), second=bits(20,6);
     if(hour>23 || minute>59 || second>60) return {};
-    char out[180]{};
+    BplObservation result;
+    result.hour=hour; result.minute=minute; result.second=second; result.status=status;
     if(subtype==1) {
         unsigned year=2000+bits(26,6), month=bits(32,4), day=bits(36,5);
         using namespace std::chrono;
         if(!year_month_day{std::chrono::year{int(year)},std::chrono::month{month},std::chrono::day{day}}.ok()) return {};
         unsigned deviation=bits(48,9);
-        int signed_deviation=(deviation&256)?-int(deviation&255):int(deviation);
-        std::snprintf(out,sizeof(out),"BPL type I candidate %04u-%02u-%02u %02u:%02u:%02u status %u TAI-UTC %u s deviation %d × 10 ns; timing unverified",
-            year,month,day,hour,minute,second,status,bits(41,7),signed_deviation);
+        result.kind=BplObservation::Kind::type_i;
+        result.year=year; result.month=month; result.day=day;
+        result.tai_utc=bits(41,7);
+        result.deviation=(deviation&256)?-int(deviation&255):int(deviation);
     } else if(subtype==2) {
         unsigned ms=bits(26,10), us=bits(36,10), ns10=bits(46,7);
         if(ms>999 || us>999 || ns10>99) return {};
-        std::snprintf(out,sizeof(out),"BPL type II candidate %02u:%02u:%02u.%03u%03u%02u status %u station logo %u; timing unverified",
-            hour,minute,second,ms,us,ns10,status,bits(53,4));
+        result.kind=BplObservation::Kind::type_ii;
+        result.millisecond=ms; result.microsecond=us; result.ten_nanoseconds=ns10;
+        result.logo=bits(53,4);
     } else return {};
-    return out;
+    return result;
 }
+}
+std::string bpl_description(const BplObservation& value,bool compact) {
+    using Kind=BplObservation::Kind;
+    char out[180]{};
+    switch(value.kind) {
+    case Kind::group:
+        return compact?"60 ms pulse groups · station unverified":
+            "100 kHz Loran/Eurofix 60 ms group candidate; UTC and station unverified";
+    case Kind::type_i:
+        std::snprintf(out,sizeof(out),"BPL type I candidate %04u-%02u-%02u %02u:%02u:%02u",
+            unsigned(value.year),unsigned(value.month),unsigned(value.day),
+            unsigned(value.hour),unsigned(value.minute),unsigned(value.second));
+        break;
+    case Kind::type_ii:
+        std::snprintf(out,sizeof(out),"BPL type II candidate %02u:%02u:%02u.%03u%03u%02u",
+            unsigned(value.hour),unsigned(value.minute),unsigned(value.second),
+            unsigned(value.millisecond),unsigned(value.microsecond),unsigned(value.ten_nanoseconds));
+        break;
+    default:return {};
+    }
+    std::string description(out);
+    if(!compact) {
+        if(value.kind==Kind::type_i)
+            std::snprintf(out,sizeof(out)," status %u TAI-UTC %u s deviation %d × 10 ns; timing unverified",
+                unsigned(value.status),unsigned(value.tai_utc),int(value.deviation));
+        else
+            std::snprintf(out,sizeof(out)," status %u station logo %u; timing unverified",
+                unsigned(value.status),unsigned(value.logo));
+        description+=out;
+    }
+    return description;
 }
 struct BplDecoder::Impl {
     static constexpr int period=480; // 60 ms at 8 kHz
-    std::function<void(double,std::string_view)> announce;
+    Callback announce;
     std::array<double,period> fold{};
     std::array<double,period> current{};
     std::array<std::array<double,period>,8> frames{};
@@ -133,7 +168,7 @@ struct BplDecoder::Impl {
     std::array<double,8> history{};
     int pos=0, hp=0, groups=0;
     double ci=0,cq=0;
-    explicit Impl(std::function<void(double,std::string_view)> cb):announce(std::move(cb)) {}
+    explicit Impl(Callback cb):announce(std::move(cb)) {}
     void sample(float x) {
         // Sliding one-cycle quadrature detector suppresses the 2 kHz term.
         const int phase=pos%8;
@@ -184,7 +219,7 @@ struct BplDecoder::Impl {
         }
         ++batches;
         if(best>1.7 && announce && (!last_group_report || batches-last_group_report>=63)) {
-            announce(1000.,"100 kHz Loran/Eurofix 60 ms group candidate; UTC and station unverified");
+            announce(1000.,BplObservation{});
             last_group_report=batches; // 63 batches × 480 ms is at least 30 seconds.
         }
         // Squaring removes the 180-degree Loran phase code. The first
@@ -212,7 +247,7 @@ struct BplDecoder::Impl {
                 std::copy(symbols.begin(),symbols.end(),frame.begin());
                 if(bpl_detail::valid_frame(frame) && bpl_detail::valid_crc(frame)) {
                     const auto report=bpl_detail::timing(frame);
-                    if(announce && !report.empty()) announce(1000.,report);
+                    if(announce && report) announce(1000.,*report);
                     symbols.clear();
                 }
             }
@@ -245,7 +280,7 @@ struct BplDecoder::Impl {
         fold.fill(0);
     }
 };
-BplDecoder::BplDecoder(std::function<void(double,std::string_view)> cb):impl_(std::make_unique<Impl>(std::move(cb))) {}
+BplDecoder::BplDecoder(Callback cb):impl_(std::make_unique<Impl>(std::move(cb))) {}
 BplDecoder::~BplDecoder()=default;
 void BplDecoder::push(std::span<const float> pcm){for(float x:pcm)impl_->sample(x);}
 }

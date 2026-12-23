@@ -48,6 +48,54 @@ std::string hundredths(int n) {
 }
 }
 
+std::string tick_description(const TickObservation& tick) {
+    using Kind=TickObservation::Kind;
+    // Validate even locally constructed values at the presentation boundary.
+    // No field may contribute arbitrary text or unbounded numeric output.
+    const auto tone=tick.hz==1000||tick.hz==1200||tick.hz==1800;
+    const auto dut=tick.dut_ms>=-800&&tick.dut_ms<=800&&tick.dut_ms%100==0;
+    const auto fine=tick.fine_ms>=-80&&tick.fine_ms<=80&&tick.fine_ms%20==0;
+    if(tick.hour>1)return "Invalid tick observation";
+    switch(tick.kind) {
+    case Kind::fast:
+        if(tick.hz==1000)return "10 Hz ticks 1000 Hz";
+        break;
+    case Kind::fast_marker:
+        if(tick.hz==1000)return "10 Hz ticks 1000 Hz, 500 ms marker";
+        break;
+    case Kind::forty:
+        if(tick.hz==1000)return "40 Hz 12.5 ms pulses (RAB/RJH-like)";
+        break;
+    case Kind::rwm:
+        if(tick.hz==1000&&dut&&fine)
+            return "RWM-like 1 Hz DUT1 "+hundredths(tick.dut_ms/10)+
+                " s, dUT1 "+hundredths(tick.fine_ms/10)+" s, UT1-UTC "+
+                hundredths((tick.dut_ms+tick.fine_ms)/10)+" s";
+        break;
+    case Kind::hla:
+    case Kind::lol:
+        if(tick.hz==(tick.kind==Kind::hla?1800:1000)&&dut&&tick.fine_ms==0)
+            return std::string(tick.kind==Kind::hla?"HLA-like doubled ticks DUT1 ":"LOL-like lengthened ticks DUT1 ")+
+                hundredths(tick.dut_ms/10)+" s";
+        break;
+    case Kind::seconds_short:
+    case Kind::seconds_100ms:
+        if(tone&&(tick.marker_ms==0||tick.marker_ms==300||tick.marker_ms==500||tick.marker_ms==800)&&
+           (!tick.hour||tick.marker_ms==800)) {
+            auto label="1 s ticks "+std::to_string(tick.hz)+" Hz";
+            label+=tick.kind==Kind::seconds_short?" short pulses":" 100 ms pulses";
+            if(tick.marker_ms) {
+                label+=", "+std::to_string(tick.marker_ms)+" ms";
+                label+=tick.hour?" 1500 Hz hour marker":" marker";
+            }
+            return label;
+        }
+        break;
+    default:break;
+    }
+    return "Invalid tick observation";
+}
+
 struct TickDecoder::Impl {
     struct Track {
         bool active=false;
@@ -79,12 +127,12 @@ struct TickDecoder::Impl {
         unsigned run=0;
         std::uint64_t start=0,previous=0,seen=0,marked=0;
     } lol;
-    std::function<void(double,std::string_view)> announce;
+    TickDecoder::Announce announce;
     std::array<float,window> history{};
     std::array<std::array<double,window>,tones.size()> cosine{},sine{};
     std::array<Track,tones.size()> tracks{};
     std::uint64_t samples=0;
-    explicit Impl(std::function<void(double,std::string_view)> cb):announce(std::move(cb)) {
+    explicit Impl(TickDecoder::Announce cb):announce(std::move(cb)) {
         for(std::size_t t=0;t<tones.size();++t)
             for(std::size_t i=0;i<window;++i) {
                 const auto angle=2*std::numbers::pi*tones[t]*double(i)/8000.;
@@ -120,7 +168,7 @@ struct TickDecoder::Impl {
         s.marker=false;
         if(s.run<100)++s.run;
         if(s.run>=20&&(!s.last_report||start-s.last_report>=30000||confirmed)) {
-            if(announce)announce(1000.,confirmed?"10 Hz ticks 1000 Hz, 500 ms marker":"10 Hz ticks 1000 Hz");
+            if(announce)announce(1000.,{.kind=confirmed?TickObservation::Kind::fast_marker:TickObservation::Kind::fast,.hz=1000});
             s.last_report=start;
         }
     }
@@ -134,7 +182,7 @@ struct TickDecoder::Impl {
         else if(s.run<100)++s.run;
         s.previous=start;
         if(s.run>=40&&(!s.last_report||start-s.last_report>=30000)) {
-            if(announce)announce(1000.,"40 Hz 12.5 ms pulses (RAB/RJH-like)");
+            if(announce)announce(1000.,{.kind=TickObservation::Kind::forty,.hz=1000});
             s.last_report=start;
         }
     }
@@ -152,11 +200,9 @@ struct TickDecoder::Impl {
                     (std::uint64_t{15}<<21)|(std::uint64_t{15}<<31);
                 if((rwm.base&required)==required&&!(rwm.doubled&~groups)&&
                    dut!=100&&fine!=100&&announce) {
-                    const int total=dut*10+fine*2;
-                    const auto label="RWM-like 1 Hz DUT1 "+hundredths(dut*10)+
-                        " s, dUT1 "+hundredths(fine*2)+" s, UT1-UTC "+
-                        hundredths(total)+" s";
-                    announce(1000.,label);
+                    announce(1000.,{.kind=TickObservation::Kind::rwm,.hz=1000,
+                        .dut_ms=static_cast<std::int16_t>(dut*100),
+                        .fine_ms=static_cast<std::int16_t>(fine*20)});
                 }
             }
             rwm={true,false,start,0,0};
@@ -187,8 +233,8 @@ struct TickDecoder::Impl {
                 constexpr auto required=(std::uint64_t{1}<<17)-2;
                 const int dut=signed_run(hla.doubled,1,9,8);
                 if((hla.base&required)==required&&dut!=100) {
-                    const auto label="HLA-like doubled ticks DUT1 "+hundredths(dut*10)+" s";
-                    announce(1800.,label);
+                    announce(1800.,{.kind=TickObservation::Kind::hla,.hz=1800,
+                        .dut_ms=static_cast<std::int16_t>(dut*100)});
                 }
             }
             hla={true,false,start,0,0};
@@ -226,8 +272,8 @@ struct TickDecoder::Impl {
                 const int dut=signed_run(s.marked,1,9,8);
                 constexpr auto code_bits=(std::uint64_t{1}<<17)-2;
                 if((s.seen&required)==required&&!(s.marked&~code_bits)&&dut!=100) {
-                    const auto label="LOL-like lengthened ticks DUT1 "+hundredths(dut*10)+" s";
-                    announce(1000.,label);
+                    announce(1000.,{.kind=TickObservation::Kind::lol,.hz=1000,
+                        .dut_ms=static_cast<std::int16_t>(dut*100)});
                 }
             }
             // A missing 59th tick identifies the next minute boundary.
@@ -298,13 +344,11 @@ struct TickDecoder::Impl {
             s.previous=start;
             const bool confirmed_marker=same&&s.marker!=Shape::none;
             if(s.run>=6&&(!s.last_report||start-s.last_report>=30000||confirmed_marker)) {
-                std::string label="1 s ticks "+std::to_string(int(tones[t]))+" Hz";
-                label+=type==Shape::short_tick?" short pulses":" 100 ms pulses";
-                if(confirmed_marker) {
-                    label+=", "+std::to_string(marker_ms(s.marker))+" ms";
-                    label+=s.hour?" 1500 Hz hour marker":" marker";
-                }
-                if(announce)announce(tones[t],label);
+                const auto hz=static_cast<std::uint16_t>(tones[t]);
+                if(announce)announce(tones[t],{
+                    .kind=type==Shape::short_tick?TickObservation::Kind::seconds_short:TickObservation::Kind::seconds_100ms,
+                    .hz=hz,.marker_ms=static_cast<std::uint16_t>(confirmed_marker?marker_ms(s.marker):0),
+                    .hour=static_cast<std::uint8_t>(confirmed_marker&&s.hour)});
                 s.last_report=start;
             }
             s.marker=Shape::none;
@@ -346,7 +390,7 @@ struct TickDecoder::Impl {
         }
     }
 };
-TickDecoder::TickDecoder(std::function<void(double,std::string_view)> cb):
+TickDecoder::TickDecoder(Announce cb):
     impl_(std::make_unique<Impl>(std::move(cb))) {}
 TickDecoder::~TickDecoder()=default;
 void TickDecoder::push(std::span<const float> pcm) {impl_->push(pcm);}

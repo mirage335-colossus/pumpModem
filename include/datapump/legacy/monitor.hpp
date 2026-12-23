@@ -2,6 +2,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/clock.hpp"
+#include "datapump/legacy/time_observation.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/sos.hpp"
 #include <chrono>
@@ -19,7 +20,6 @@ struct Detection {
     // Non-chat decoders publish observations only. Their audio position
     // cannot select a modem, enter chat, or provide a verified identity.
     bool observation=false;
-    std::optional<TimeFix> time={};
     // End index on the segment's 8 kHz input clock. Zero means unavailable.
     std::uint64_t sample_end=0;
     // An acoustic pattern match, independent of chat and authentication.
@@ -56,8 +56,12 @@ struct MonitorSnapshot {
     std::optional<std::chrono::steady_clock::time_point> sample_origin={};
     // Live satellite FT search, including actual accelerator/fallback status.
     std::string ft_status;
-    // Service observations and acquisition progress, never a clock reference.
-    std::string time_status;
+    // A single consumable numeric reference for the current capture only.
+    // No general text detection can supply or carry a clock adjustment.
+    std::optional<TimeFix> time;
+    // Display-only timing evidence has no conversion to a clock reference.
+    TimeLog time_log;
+    std::optional<TimeProgress> time_status;
 };
 // Observes an existing capture owner. It never opens or controls an audio
 // device. The observer copies a bounded block and never waits for DSP work.

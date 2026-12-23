@@ -120,7 +120,7 @@ struct RbuDecoder::Impl {
                         if(previous&&frame.utc_ms-previous->utc_ms==60000&&
                            frame.boundary>=previous->boundary+minute_samples-frame_tolerance&&
                            frame.boundary<=previous->boundary+minute_samples+frame_tolerance&&announce)
-                            announce(carrier,"RBU/RTZ",frame.utc_ms,frame.boundary);
+                            announce(carrier,TimeSource::rbu,frame.utc_ms,frame.boundary);
                         previous=frame;
                     } else previous.reset();
                 }

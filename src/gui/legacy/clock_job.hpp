@@ -42,7 +42,7 @@ public:
         const auto completion=completion_;
         busy_=true;
         try {
-            worker_=execution::Task([completion,attempt=review_](std::stop_token stop) mutable {
+            worker_=execution::Task([completion,attempt=review_.copy_for_sync()](std::stop_token stop) mutable {
                 // ClockReview retains a standard error for failed attempts.
                 try {attempt.sync(stop);}catch(const std::exception&) {}
                 {std::lock_guard lock(completion->mutex);completion->result=std::move(attempt);}

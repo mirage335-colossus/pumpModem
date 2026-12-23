@@ -52,6 +52,14 @@ sender could use it to improve delivery. This design reduces propagation
 risk. It cannot make a saved file safe to open or guarantee physical
 isolation of a station equipped to transmit and receive.
 
+## Unauthenticated radio time
+
+Legacy radio time uses a [numeric observation boundary](legacy-clock.md#numeric-boundary-for-radio-time).
+The clock path accepts no received text or variable-length payloads.
+Candidate observations can produce local waterfall annotations only.
+An operator must hold a valid reading and explicitly request a clock
+change. A correctly encoded false time remains possible.
+
 ## Offline native operation
 
 The desktop application and command-line tools have no IP client, updater,

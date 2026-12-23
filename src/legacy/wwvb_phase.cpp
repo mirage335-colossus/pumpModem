@@ -144,7 +144,7 @@ struct WwvbPhaseDecoder::Impl {
         auto& old=candidates[(start/stride)%candidates.size()];
         if(old.utc&&*utc==old.utc+60000&&start==old.start+frame&&*utc>last_utc) {
             // start is the first PM bit, 100 ms after the UTC minute boundary.
-            if(announce)announce(carrier,"WWVB PM",*utc,(start-10)*block);
+            if(announce)announce(carrier,TimeSource::wwvb_pm,*utc,(start-10)*block);
             last_utc=*utc;
             awaiting_until=0;
         } else if(*utc>last_utc)awaiting_until=blocks+frame+100;

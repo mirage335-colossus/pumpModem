@@ -37,7 +37,7 @@ void detection(Snapshot& snapshot,std::string text,std::uint64_t end,double hz=8
                Mode mode=Mode::morse,bool observation=false) {
     legacy::Config config;
     config.mode=mode;config.carrier_hz=hz;
-    snapshot.detections.push_back({config,std::move(text),observation,{},end});
+    snapshot.detections.push_back({config,std::move(text),observation,end});
 }
 void delayed_and_overlapping() {
     Log log;

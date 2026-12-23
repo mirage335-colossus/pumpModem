@@ -71,7 +71,7 @@ struct AlsDecoder::Impl {
         if(previous_calendar&&current.utc-previous_calendar->utc==60000&&
            current.onset>=previous_calendar->onset+60*rate-240&&
            current.onset<=previous_calendar->onset+60*rate+240&&announce)
-            announce(carrier,"ALS162",*utc,tick);
+            announce(carrier,TimeSource::als,*utc,tick);
         previous_calendar=current;
     }
     void pulse(const Pulse& found) {

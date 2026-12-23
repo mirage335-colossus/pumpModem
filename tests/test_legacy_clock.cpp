@@ -33,7 +33,7 @@ struct Fake {
         return io;
     }
     void advance(milliseconds amount) {steady+=amount;wall+=amount.count();}
-    TimeFix fix(std::int64_t correction=125) const {return {"WWV/WWVH",wall+correction,steady};}
+    TimeFix fix(std::int64_t correction=125) const {return {TimeSource::wwv,wall+correction,steady,true};}
 };
 void preview_and_hold() {
     Fake f;ClockReview review(f.access());
@@ -45,7 +45,7 @@ void preview_and_hold() {
     require(review.can_hold()&&!review.can_sync()&&f.writes==0,"Receiving time modified the clock");
     review.hold();require(review.held()&&review.can_sync()&&f.writes==0,"Hold modified the clock");
     f.advance(seconds(37));
-    review.receive({"DCF77",f.wall-932,f.steady,true,14.2});
+    review.receive({TimeSource::dcf_am,f.wall-932,f.steady,true,14.2});
     require(review.preview().starts_with("+125 ms | WWV/WWVH | held\nAge 37 s"),"Later reception replaced held time");
     const auto target=f.wall+125;
     review.sync();
@@ -56,7 +56,7 @@ void preview_and_hold() {
     rejects([&]{review.sync();},"already been applied");
     require(f.writes==1,"Repeated sync wrote the clock");
     review.release();
-    require(!review.held()&&review.preview().starts_with("-1057 ms | DCF77"),"Release did not restore latest observation");
+    require(!review.held()&&review.preview().starts_with("-1057 ms | DCF77 AM"),"Release did not restore latest observation");
     require(review.preview().find("+/-15 ms")!=std::string::npos,"Stated uncertainty was not rounded conservatively");
     review.hold();review.sync();
     require(f.writes==2&&f.written==target-1057,"Negative adjustment was incorrect");
@@ -79,7 +79,7 @@ void stale_and_historical() {
     require(!review.can_hold()&&!review.can_sync(),"Stale time remained actionable");
     rejects([&]{review.hold();},"one hour old");
     rejects([&]{review.sync();},"one hour old");
-    review.release();auto old=f.fix(-3500);old.live=false;old.source="CHU recording";
+    review.release();auto old=f.fix(-3500);old.live=false;
     review.receive(old);require(review.can_hold(),"Historical time cannot be inspected");review.hold();
     require(review.preview().find("\n-3500 ms")!=std::string::npos&&review.preview().find("historical input")!=std::string::npos,
         "Historical correction was hidden or mislabeled");
@@ -94,15 +94,24 @@ void invalid_observations() {
         rejects([&]{review.hold();},expected);
         require(f.writes==0,"Malformed time caused a clock write");
     };
-    auto fix=f.fix();fix.source="";invalid(fix,"source");
-    fix=f.fix();fix.source="WWV\nSYNC";invalid(fix,"source");
-    fix=f.fix();fix.source=std::string(97,'A');invalid(fix,"source");
+    auto fix=f.fix();fix.source=TimeSource::unknown;invalid(fix,"source");
+    require(!review.has_reading(),"Invalid source was retained");
+    fix=f.fix();fix.source=static_cast<TimeSource>(255);invalid(fix,"source");
     fix=f.fix();fix.utc_ms=std::numeric_limits<std::int64_t>::min();invalid(fix,"calendar");
     fix=f.fix();fix.utc_ms=std::numeric_limits<std::int64_t>::max();invalid(fix,"calendar");
     fix=f.fix();fix.observed+=milliseconds(1);invalid(fix,"future");
+    fix=f.fix();fix.observed-=hours(1)+milliseconds(1);invalid(fix,"one hour old");
     fix=f.fix();fix.uncertainty_ms=std::numeric_limits<double>::infinity();invalid(fix,"uncertainty");
     fix=f.fix();fix.uncertainty_ms=std::numeric_limits<double>::quiet_NaN();invalid(fix,"uncertainty");
     fix=f.fix();fix.uncertainty_ms=1e100;invalid(fix,"uncertainty");
+    fix=f.fix();fix.uncertainty_ms=-2;invalid(fix,"uncertainty");
+    fix=f.fix();fix.uncertainty_ms=-0.5;invalid(fix,"uncertainty");
+    review.receive(f.fix());review.hold();
+    fix=f.fix();fix.source=TimeSource::unknown;review.receive(fix);
+    require(review.held()&&review.can_sync()&&review.preview().starts_with("+125 ms"),
+            "Invalid latest observation changed a previously reviewed hold");
+    review.release();
+    require(!review.has_reading()&&!review.can_hold(),"Invalid latest observation survived release");
     review.release();review.receive(f.fix());review.hold();f.steady-=seconds(1);
     require(!review.can_sync(),"Backwards monotonic clock allowed a write");
 }
@@ -127,15 +136,28 @@ void large_correction() {
     f.advance(seconds(11));review.sync();
     require(f.written==fix.utc_ms+11000,"Large date correction overflowed or applied an old instant");
 }
+void isolated_worker_snapshot() {
+    Fake f;ClockReview review(f.access());
+    review.receive(f.fix());review.hold();
+    review.receive({TimeSource::dcf_am,f.wall-932,f.steady,true});
+    auto worker=review.copy_for_sync();
+    require(worker.held()&&worker.can_sync(),"Worker lost the reviewed hold");
+    worker.sync();review.finish_sync(worker);
+    require(!review.can_sync()&&f.writes==1,"Worker result failed to consume the hold");
+    worker.release();
+    require(!worker.has_reading(),"Worker retained an unrelated latest observation");
+    review.release();
+    require(review.has_reading(),"Worker discarded the GUI's newer observation");
+}
 void platform_read_only() {
     // Exercise the default readers and platform selection without calling sync.
     ClockReview review;
     const auto wall=duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    review.receive({"Local reader check",wall,ClockReview::Clock::now(),false});
+    review.receive({TimeSource::wwv,wall,ClockReview::Clock::now(),false});
     require(review.can_hold(),"Default clock readers could not form an observation");
     review.hold();require(!review.can_sync(),"Read-only platform check enabled a write");
     review.release();
-    review.receive({"Local reader check",wall,ClockReview::Clock::now()});review.hold();
+    review.receive({TimeSource::wwv,wall,ClockReview::Clock::now(),true});review.hold();
     require(!review.can_sync()&&review.preview().find("unavailable")!=std::string::npos,
         "Browser build obtained a native clock setter");
 }
@@ -143,7 +165,7 @@ void platform_read_only() {
 int main() {
     try {
         preview_and_hold();intervening_steps();stale_and_historical();invalid_observations();
-        write_failure_and_platform();large_correction();platform_read_only();
+        write_failure_and_platform();large_correction();isolated_worker_snapshot();platform_read_only();
         std::cout<<"Legacy time preview, held projection and injected clock writes passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

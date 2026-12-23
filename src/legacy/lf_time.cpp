@@ -181,7 +181,7 @@ struct LfTimeDecoder::Impl {
     std::deque<MsfSecond> msf;
     struct Candidate {Epoch epoch;std::uint64_t sample=0;bool confirmed=false;};
     std::array<Candidate,6> candidates{};
-    static constexpr std::array<std::string_view,6> names{"WWVB AM","DCF77 AM","MSF","JJY AM","MIKES","MIKES"};
+    static constexpr std::array<TimeSource,6> names{TimeSource::wwvb_am,TimeSource::dcf_am,TimeSource::msf,TimeSource::jjy,TimeSource::mikes,TimeSource::mikes};
     Impl(Callback callback,double hz,Channel channel):announce(std::move(callback)),carrier(hz),
         mikes(channel==Channel::mikes),wwvb(channel==Channel::discover||channel==Channel::shared60),
         jjy_enabled(wwvb||channel==Channel::jjy40),dcf_enabled(channel==Channel::discover||channel==Channel::dcf77||mikes) {
@@ -209,27 +209,25 @@ struct LfTimeDecoder::Impl {
         }
         old={epoch,sample,confirmed};
     }
-    std::string status() const {
-        // A noise maximum is guaranteed to win the bin search. Only show
-        // a beat when successive blocks have a stable phase increment.
-        // This is a display diagnostic, never a gate on the decoder.
-        if(ticks<100)return "searching for LF beat";
+    LfProgress status() const {
+        using State=LfProgress::State;
+        if(ticks<100)return {};
         const auto i=selected_frequency;
         if(power[i]<1e-14||std::abs(correlation[i])<.45*power[i])
-            return "no steady LF beat · check antenna or filter";
+            return {State::no_beat};
         const auto phase_hz=carrier+std::arg(correlation[i])*(rate/block)/(2*std::numbers::pi);
         const auto hz=phase_hz+std::round((beat_hz[i]-phase_hz)/(rate/block))*(rate/block);
-        const auto prefix="LF beat "+std::to_string(static_cast<int>(std::lround(hz)))+" Hz";
-        if(!initialized||invalid_ticks>=5)return prefix+" · no pulse contrast";
-        const auto pulses=std::min<std::size_t>(60,std::max({negative.size(),positive.size(),msf.size()}));
+        LfProgress progress{State::no_contrast,static_cast<std::uint16_t>(std::lround(hz))};
+        if(!initialized||invalid_ticks>=5)return progress;
+        progress.state=State::pulses;
+        progress.pulses=static_cast<std::uint16_t>(std::min<std::size_t>(60,std::max({negative.size(),positive.size(),msf.size()})));
         const Candidate* latest=nullptr;
         unsigned source=0;
         for(unsigned k=0;k<candidates.size();++k)
             if(candidates[k].epoch&&count-candidates[k].sample<minute+5*second&&
                (!latest||candidates[k].sample>latest->sample)) {latest=&candidates[k];source=k;}
-        auto result=prefix+" · "+std::to_string(pulses)+" pulses";
-        if(latest)result+=" · "+std::string(names[source])+(latest->confirmed?" 2/2 frames":" 1/2 frames");
-        return result;
+        if(latest) {progress.source=names[source];progress.frames=latest->confirmed?2:1;}
+        return progress;
     }
     void irig(const std::deque<Pulse>& pulses,bool jjy) {
         if(pulses.size()<2||irig_width(pulses.back().width,jjy)!=2||irig_width(pulses[pulses.size()-2].width,jjy)!=2)return;
@@ -407,5 +405,5 @@ LfTimeDecoder::LfTimeDecoder(Callback callback,double hz,bool mikes):
     LfTimeDecoder(std::move(callback),hz,mikes?Channel::mikes:Channel::discover) {}
 LfTimeDecoder::~LfTimeDecoder()=default;
 void LfTimeDecoder::push(std::span<const float> pcm) {impl_->push(pcm);}
-std::string LfTimeDecoder::status() const {return impl_->status();}
+LfProgress LfTimeDecoder::status() const {return impl_->status();}
 }

@@ -16,7 +16,7 @@ namespace {
 using namespace std::chrono;
 enum class Station {wwvb,dcf,msf,jjy,mikes};
 using Frame=std::array<std::array<int,2>,60>;
-struct Event {std::string name;std::int64_t utc;std::uint64_t sample;};
+struct Event {TimeSource name;std::int64_t utc;std::uint64_t sample;};
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
 std::int64_t epoch(int year,int month,int day,int hour,int minute) {
     return duration_cast<milliseconds>((sys_days{std::chrono::year{year}/std::chrono::month{static_cast<unsigned>(month)}/
@@ -135,10 +135,10 @@ using Channel=LfTimeDecoder::Channel;
 std::vector<Event> receive(std::span<const float> pcm,double hz=1000,Channel channel=Channel::discover) {
     std::vector<Event> result;
     std::uint64_t received=0;
-    LfTimeDecoder decoder([&](double carrier,std::string_view name,std::int64_t utc,std::uint64_t sample) {
+    LfTimeDecoder decoder([&](double carrier,datapump::legacy::TimeSource name,std::int64_t utc,std::uint64_t sample) {
         require(carrier==hz,"LF decode changed its beat carrier");
         require(sample<=received+317,"LF decode claims an unobserved future sample");
-        result.push_back({std::string(name),utc,sample});
+        result.push_back({name,utc,sample});
     },hz,channel);
     while(!pcm.empty()) {
         const auto part=pcm.first(std::min<std::size_t>(317,pcm.size()));
@@ -156,7 +156,7 @@ void successful_frames() {
         const auto result=receive(audio(station,date,4,options));
         require(!result.empty(),"LF time format was not acquired from a partial first minute");
         for(const auto& e:result) {
-            const std::string expected=station==Station::wwvb?"WWVB AM":station==Station::dcf?"DCF77 AM":station==Station::msf?"MSF":"JJY AM";
+            const auto expected=station==Station::wwvb?TimeSource::wwvb_am:station==Station::dcf?TimeSource::dcf_am:station==Station::msf?TimeSource::msf:TimeSource::jjy;
             require(e.name==expected,"LF time format misidentified another protocol");
             const auto sample_time=date+(static_cast<std::int64_t>(e.sample)+options.cut)/8;
             require(std::llabs(e.utc-sample_time)<=12,"LF time decode used the wrong minute or pulse edge");
@@ -189,15 +189,15 @@ void detuned_frames() {
 }
 void preset_isolation() {
     const auto date=epoch(2026,12,18,8,12);
-    const auto wrong=[](double,std::string_view,std::int64_t,std::uint64_t) {
+    const auto wrong=[](double,datapump::legacy::TimeSource,std::int64_t,std::uint64_t) {
         throw std::runtime_error("A time preset accepted an unrelated LF service");
     };
     LfTimeDecoder shared(wrong,1000,Channel::shared60);
     shared.push(audio(Station::dcf,date,4,{.zone=1}));
-    require(shared.status().find("DCF")==std::string::npos,"60 kHz indicated a DCF77 frame");
+    require(shared.status().source!=TimeSource::dcf_am,"60 kHz indicated a DCF77 frame");
     LfTimeDecoder forty(wrong,1000,Channel::jjy40);
     forty.push(audio(Station::wwvb,date,4,{}));
-    require(forty.status().find("WWVB")==std::string::npos,"40 kHz indicated a WWVB frame");
+    require(forty.status().source!=TimeSource::wwvb_am,"40 kHz indicated a WWVB frame");
 }
 void shallow_modulation() {
     const auto date=epoch(2026,12,18,23,57);
@@ -208,14 +208,14 @@ void shallow_modulation() {
         require(!result.empty(),"Shallow LF modulation was not acquired");
         for(const auto& event:result) {
             const auto error=event.utc-(date+(static_cast<std::int64_t>(event.sample)+options.cut)/8);
-            if(std::llabs(error)>12)throw std::runtime_error("Shallow LF modulation UTC error: "+event.name+" "+std::to_string(error)+" ms");
+            if(std::llabs(error)>12)throw std::runtime_error("Shallow LF modulation UTC error: "+std::string(time_source_name(event.name))+" "+std::to_string(error)+" ms");
         }
     }
-    LfTimeDecoder decoder([](double,std::string_view,std::int64_t,std::uint64_t){});
-    require(decoder.status().find("searching")!=std::string::npos,"Missing acquisition status");
+    LfTimeDecoder decoder([](double,datapump::legacy::TimeSource,std::int64_t,std::uint64_t){});
+    require(decoder.status().state==LfProgress::State::searching,"Missing acquisition status");
     const auto signal=audio(Station::wwvb,date,2,{.hz=1100,.noise=.01,.phase_code=true});
     decoder.push(std::span(signal).first(80000));
-    require(decoder.status().find("LF beat 1100 Hz")!=std::string::npos,
+    require(decoder.status().beat_hz==1100,
             "Displayed the nearest bin instead of the measured beat");
 }
 void calendar_cases() {
@@ -258,11 +258,11 @@ void bad_inputs() {
     require(receive(pcm).empty(),"Noise produced LF time");
     LfTimeDecoder status({});
     status.push(std::span(pcm).first(80000));
-    require(status.status().find("no steady LF beat")!=std::string::npos,"Noise displayed as an acquired LF tone");
+    require(status.status().state==LfProgress::State::no_beat,"Noise displayed as an acquired LF tone");
     for(std::size_t i=0;i<pcm.size();++i)pcm[i]=static_cast<float>(.5*std::cos(2*std::numbers::pi*1000*static_cast<double>(i)/8000.));
     require(receive(pcm).empty(),"An unmodulated carrier produced LF time");
     status.push(std::span(pcm).first(80000));
-    require(status.status().find("no pulse contrast")!=std::string::npos,"Steady carrier reported as pulsed");
+    require(status.status().state==LfProgress::State::no_contrast,"Steady carrier reported as pulsed");
     for(std::size_t i=0;i<pcm.size();++i)if(i%7919==0)pcm[i]=std::numeric_limits<float>::quiet_NaN();
     require(receive(pcm).empty(),"Invalid samples produced LF time");
     for(double hz:{0.,99.,3501.,std::numeric_limits<double>::infinity()}) {
@@ -322,7 +322,7 @@ void mikes_frames() {
         const auto result=receive(audio(Station::mikes,start,4,options),1000,Channel::mikes);
         require(!result.empty(),"MIKES did not acquire its explicitly selected UTC code");
         for(const auto& e:result) {
-            require(e.name=="MIKES","MIKES preset emitted a competing LF time format");
+            require(e.name==datapump::legacy::TimeSource::mikes,"MIKES preset emitted a competing LF time format");
             require(std::llabs(e.utc-(start+(static_cast<std::int64_t>(e.sample)+options.cut)/8))<=12,
                 "MIKES interpreted zone flags or pulse polarity as a UTC adjustment");
         }

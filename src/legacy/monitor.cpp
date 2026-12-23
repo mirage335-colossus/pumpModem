@@ -1,4 +1,5 @@
 #include "datapump/legacy/monitor.hpp"
+#include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/tones.hpp"
@@ -67,9 +68,9 @@ struct Input {
 // at which the worker or GUI happens to consume a completed frame.
 struct RadioSignals {
     using Steady=std::chrono::steady_clock;
-    using Report=std::function<void(double,std::string_view,std::optional<TimeFix>)>;
+    using Report=std::function<void(TimeNotice,std::optional<TimeFix>)>;
     Report report;
-    std::uint64_t native_samples=0;
+    std::uint64_t native_samples=0,processed=0;
     Steady::time_point end{},start{};
     double elapsed=0;
     bool live=true;
@@ -77,7 +78,7 @@ struct RadioSignals {
     double last_hla_tick=-1000;
     double next_status=0,activity_until=0,last_audio=-1000;
     unsigned activity_priority=0;
-    std::string activity;
+    TimeNotice activity;
     ToneDecoder tones;
     LowferDecoder lowfer;
     TickDecoder ticks;
@@ -104,66 +105,64 @@ struct RadioSignals {
         }
     }
     bool envelope() const {return channel(preset)!=LfTimeDecoder::Channel::discover;}
-    void evidence(std::string_view label,double duration=35.,unsigned priority=0) {
+    void evidence(TimeNotice notice,double duration=35.,unsigned priority=0) {
         if(elapsed<activity_until&&priority<activity_priority)return;
-        activity=label;
+        activity=notice;
         activity_until=elapsed+duration;
         activity_priority=priority;
     }
-    auto observation() {
-        return [this](double hz,std::string_view label){report(hz,label,{});};
-    }
     auto reference() {
-        return [this](double hz,std::string_view label,std::int64_t utc,std::uint64_t index) {
-            using namespace std::chrono;
-            // A 100 Hz BCD signal with HLA tick evidence cannot safely
-            // inherit WWV UTC semantics. Its calendar scale is unresolved.
-            if(hz==100.&&(preset==TimePreset::hla||elapsed-last_hla_tick<70.)) {
-                report(hz,"100 Hz code - UTC source ambiguous",{});return;
+        return [this](double hz,TimeSource source,std::int64_t utc,std::uint64_t index) {
+            const std::uint16_t carrier=source==TimeSource::wwv?100:1000;
+            if(hz!=carrier||!valid_radio_frame(source,utc))return;
+            // With incompatible calendars on the same carrier, even a valid
+            // sequence of pulses may lack an unambiguous UTC interpretation.
+            if(source==TimeSource::wwv&&(preset==TimePreset::hla||elapsed-last_hla_tick<70.)) {
+                report({carrier,TimeIndicator::ambiguous_wwv},{});return;
             }
-            if(preset==TimePreset::ambiguous_dcf&&label=="DCF77 AM") {
-                report(hz,"DCF-like code - select MIKES to confirm UTC",{});return;
+            if(preset==TimePreset::ambiguous_dcf&&source==TimeSource::dcf_am) {
+                report({carrier,TimeIndicator::ambiguous_dcf},{});return;
             }
-            const double delay=elapsed-static_cast<double>(index)/sample_rate;
-            if(delay<-.001||delay>3600.)return;
-            const auto observed=end-duration_cast<Steady::duration>(duration<double>(std::max(0.,delay)));
-            const auto seconds=static_cast<unsigned>(utc/1000%86400);
-            char suffix[24];
-            std::snprintf(suffix,sizeof suffix," %02uh%02um%02us UTC",seconds/3600,seconds/60%60,seconds%60);
-            report(hz,std::string(label)+suffix,TimeFix{std::string(label),utc,observed,live});
+            const detail::TimeCapture capture{end,elapsed,processed,live};
+            if(auto fix=capture.accept(preset,source,utc,index)) {
+                const auto seconds=static_cast<std::uint32_t>(utc/1000%86400);
+                report({carrier,TimeOfDay{source,seconds}},fix);
+            }
         };
     }
-    explicit RadioSignals(Report send,TimePreset selection)
-        :report(std::move(send)),preset(selection),tones(observation()),lowfer(observation()),
-         ticks([this](double hz,std::string_view label) {
+    using Observation=std::function<void(double,std::string_view)>;
+    RadioSignals(Observation observation,Report send,TimePreset selection)
+        :report(std::move(send)),preset(selection),tones(observation),lowfer(observation),
+         ticks([this](double hz,TickObservation tick) {
+             if(hz!=tick.hz)return;
+             const TimeNotice notice{tick.hz,tick};
              if(hz==1800.)last_hla_tick=elapsed;
              if((preset==TimePreset::hla&&hz==1800.)||
                 ((preset==TimePreset::lol||preset==TimePreset::bpm||
                   preset==TimePreset::rwm||preset==TimePreset::vlf)&&hz==1000.)) {
-                 const bool correction=label.find("DUT1")!=label.npos;
-                 evidence(label,correction?65.:35.,correction?2:0);
+                 evidence(notice,tick.correction()?65.:35.,tick.correction()?2:0);
              }
-             report(hz,label,{});
+             report(notice,{});
          }),
          wwv(reference(),[this](double hz,std::uint64_t) {
-             evidence(std::to_string(int(hz))+" Hz code markers · calendar unconfirmed",15.,1);
+             if(hz==100||hz==900||hz==1100)
+                 evidence({static_cast<std::uint16_t>(hz),TimeIndicator::code_markers},15.,1);
          },selection==TimePreset::wwv_usb,selection==TimePreset::hla?
              WwvDecoder::HlaTime{[this](double hz,unsigned day,unsigned hour,unsigned minute,std::uint64_t) {
-                 char label[64];
-                 std::snprintf(label,sizeof label,"IRIG-H candidate · day %03u %02u:%02u · year unknown",day,hour,minute);
-                 evidence(label,65.,3);report(hz,label,{});
+                 if(hz!=100||day<1||day>366||hour>23||minute>59)return;
+                 const TimeNotice notice{100,HlaObservation{static_cast<std::uint16_t>(day),
+                     static_cast<std::uint8_t>(hour),static_cast<std::uint8_t>(minute)}};
+                 evidence(notice,65.,3);report(notice,{});
              }}:WwvDecoder::HlaTime{}),
          lf(reference(),1000.,channel(selection)),bpc(reference()),als(reference()),rbu(reference()),pcsk(reference()) {
-        if(preset==TimePreset::lf60)wwvb_phase.emplace(reference(),1000.,[this](double hz,std::string_view label) {
-            evidence(label,60.);report(hz,label,{});
+        if(preset==TimePreset::lf60)wwvb_phase.emplace(reference(),1000.,[this](double,WwvbExtendedObservation value) {
+            const TimeNotice notice{1000,value};
+            evidence(notice,60.);report(notice,{});
         });
         if(preset==TimePreset::dcf)dcf_phase.emplace(reference());
-        if(preset==TimePreset::bpl)bpl.emplace([this](double hz,std::string_view label) {
-            // Keep the compact time field visible over periodic group
-            // detections. The complete, unverified record stays in the log.
-            if(label.starts_with("BPL type"))evidence(label.substr(0,label.find(" status")),35.,1);
-            else evidence("60 ms pulse groups · station unverified");
-            report(hz,label,{});
+        if(preset==TimePreset::bpl)bpl.emplace([this](double,BplObservation value) {
+            const TimeNotice notice{1000,value};
+            evidence(notice,35.,value.has_time()?1:0);report(notice,{});
         });
     }
     void capture(const Input& block) {
@@ -177,6 +176,7 @@ struct RadioSignals {
         if(std::abs(duration<double>(end-start).count()-elapsed)>.5)live=false;
     }
     void push(std::span<const float> pcm) {
+        processed+=pcm.size();
         tones.push(pcm);ticks.push(pcm);lowfer.push(pcm);
         const bool all=discover();
         if(all||preset==TimePreset::wwv||preset==TimePreset::wwv_usb||preset==TimePreset::hla)wwv.push(pcm);
@@ -190,15 +190,15 @@ struct RadioSignals {
         if(bpl)bpl->push(pcm);
         if(!all&&std::any_of(pcm.begin(),pcm.end(),[](float x){return std::abs(x)>1e-6f;}))last_audio=elapsed;
     }
-    std::string progress() {
+    std::optional<TimeProgress> progress() {
         if(discover()||elapsed<next_status)return {};
         next_status=elapsed+.5;
-        auto text=std::to_string(std::uint64_t(elapsed))+" s audio · ";
-        if(elapsed-last_audio>1.)return text+"silent input · check source and squelch";
-        if(elapsed<activity_until)return text+activity;
-        if(wwvb_phase&&wwvb_phase->awaiting_confirmation())return text+"WWVB PM · 1/2 frames";
-        if(envelope())return text+lf.status();
-        return text+"searching for code or markers";
+        TimeProgress value{static_cast<std::uint64_t>(elapsed),{}};
+        if(elapsed-last_audio>1.)value.notice.evidence=TimeIndicator::silent;
+        else if(elapsed<activity_until)value.notice=activity;
+        else if(wwvb_phase&&wwvb_phase->awaiting_confirmation())value.notice.evidence=TimeIndicator::wwvb_pending;
+        else if(envelope())value.notice.evidence=lf.status();
+        return value;
     }
 };
 struct Delivery {
@@ -262,7 +262,7 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
-        output.ft_status.clear();output.time_status.clear();
+        output.ft_status.clear();output.time_status.reset();output.time.reset();
         output.recent_samples.clear();output.sample_end=0;output.sample_origin.reset();++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
@@ -328,8 +328,15 @@ struct State {
             invalidate(Reason::input_loss);changed.notify_all();
         }
     }
+    void timing(std::uint64_t epoch,TimeNotice notice,std::optional<TimeFix> fix) {
+        std::lock_guard lock(output_mutex);
+        if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
+        sync_output(epoch);
+        output.time_log.push(notice);
+        if(fix)output.time=fix;
+    }
     void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,
-                   std::optional<TimeFix> time={},std::uint64_t sample_end=0,
+                   std::uint64_t sample_end=0,
                    std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
                    bool standard_grid=false,bool ft_corrected=false,
                    std::optional<std::chrono::system_clock::time_point> ft_start_utc={}) {
@@ -345,7 +352,7 @@ struct State {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos,standard_grid,ft_corrected,ft_start_utc});
+        output.detections.push_back({config,std::string(text),observation,sample_end,sos,standard_grid,ft_corrected,ft_start_utc});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -357,12 +364,12 @@ struct State {
         sync_output(epoch);
         output.sample_origin=start;
     }
-    void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded,std::string progress) {
+    void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded,std::optional<TimeProgress> progress) {
         if(!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!valid(epoch))return;
         sync_output(epoch);output.active=true;output.sample_end+=pcm.size();
-        if(!progress.empty())output.time_status=std::move(progress);
+        if(progress)output.time_status=progress;
         output.status=overloaded?"Legacy monitor listening; signal search capacity reached":"Legacy monitor listening";
         if(pcm.size()>=display_limit)output.recent_samples.assign(pcm.end()-display_limit,pcm.end());
         else {
@@ -451,7 +458,7 @@ struct SatelliteFt {
         std::optional<std::chrono::system_clock::time_point> utc;
         if(utc_valid&&start>=0)utc=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::duration<double>(double(start)/sample_rate));
-        state.detection(segment,config,text,false,{},static_cast<std::uint64_t>(start+duration),
+        state.detection(segment,config,text,false,static_cast<std::uint64_t>(start+duration),
                         {},request,clear,grid,shifted,utc);
     }
     void status() const {
@@ -659,7 +666,7 @@ struct SosHistory {
             origin=first.utc_end-std::chrono::duration_cast<std::chrono::system_clock::duration>(first.captured-first.start())](SosMatch match) {
             using namespace std::chrono;
             match.received_at=origin+duration_cast<system_clock::duration>(duration<double>(double(match.sample_begin)/sample_rate));
-            state.detection(epoch,{Mode::morse,match.carrier_hz,level},"SOS",false,{},
+            state.detection(epoch,{Mode::morse,match.carrier_hz,level},"SOS",false,
                             match.sample_end,match,request,clear);
         }) {search.live(live);}
     bool changed() const {
@@ -781,17 +788,19 @@ struct Monitor::Impl {
                             const auto epoch=local_segment;
                             const auto decoded=[s,epoch](Config config,std::string_view text,std::int64_t start,bool grid) {
                                 const auto end=start+ft_frame_samples(config.mode);
-                                if(end>0)s->detection(epoch,config,text,false,{},static_cast<std::uint64_t>(end),{},0,0,grid);
+                                if(end>0)s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),{},0,0,grid);
                             };
                             const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
-                                s->detection(epoch,config,text,false,{},sample_end);
+                                s->detection(epoch,config,text,false,sample_end);
                             };
                             browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
                             if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next);
                             else ftx=std::make_unique<FtxBrowser>(historical,decoded);
-                            radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label,std::optional<TimeFix> time){
+                            radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label){
                                 Config location;location.carrier_hz=hz;
-                                s->detection(epoch,location,label,true,std::move(time));
+                                s->detection(epoch,location,label,true);
+                            },[s,epoch](TimeNotice notice,std::optional<TimeFix> fix) {
+                                s->timing(epoch,notice,fix);
                             },s->time_preset.load());
                         }
                         if(radio)radio->capture(next);
@@ -808,7 +817,7 @@ struct Monitor::Impl {
                                     radio->push(part);
                                 }
                                 sos->push(part,next.sos_clear);
-                                s->audio(local_segment,part,browser&&browser->overloaded(),radio?radio->progress():std::string{});
+                                s->audio(local_segment,part,browser&&browser->overloaded(),radio?radio->progress():std::nullopt);
                                 pcm=pcm.subspan(part.size());
                             }
                         };
@@ -886,7 +895,7 @@ void Monitor::discard_detections() {
     auto& s=*impl_->state;
     std::lock_guard lock(s.output_mutex);
     s.pending.clear();
-    s.output.detections.clear();
+    s.output.detections.clear();s.output.time_log.clear();s.output.time.reset();
     s.retained_text=s.retained_events=0;
     ++s.sos_clear;
     s.changed.notify_all();
@@ -945,7 +954,9 @@ MonitorSnapshot Monitor::poll() {
             result.status="Legacy monitor received before input changed";
         }else {
             result.ft_status=s.output.ft_status;
-            result.time_status=s.output.time_status;
+            result.time_status=std::exchange(s.output.time_status,std::nullopt);
+            result.time=std::exchange(s.output.time,std::nullopt);
+            result.time_log=s.output.time_log;s.output.time_log.clear();
             result.detections=std::move(s.output.detections);s.output.detections.clear();
         }
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();
@@ -955,8 +966,9 @@ MonitorSnapshot Monitor::poll() {
         if(!s.valid(result.segment))
             std::erase_if(result.detections,[](const Detection& event){return event.ft_corrected;});
         result.capture_segment=s.segment.load(std::memory_order_acquire);
-        if(result.segment!=result.capture_segment)
-            for(auto& detection:result.detections)detection.time.reset();
+        if(result.segment!=result.capture_segment) {
+            result.time.reset();result.time_status.reset();
+        }
         result.loss=s.loss.load(std::memory_order_acquire);
         if(result.loss) {
             const auto* warning=reason_text(s.loss_reason.load(std::memory_order_acquire));

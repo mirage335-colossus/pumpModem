@@ -136,7 +136,7 @@ struct PcskDecoder::Impl {
             const auto observed=static_cast<std::int64_t>(current.sample-previous->sample);
             if(elapsed>=3000&&elapsed<=120000&&elapsed%3000==0&&
                std::abs(observed-elapsed*8)<=240+elapsed/1000&&callback)
-                callback(carrier,"PCSK225",current.utc,current.sample);
+                callback(carrier,TimeSource::pcsk,current.utc,current.sample);
         }
         previous=current;
     }
