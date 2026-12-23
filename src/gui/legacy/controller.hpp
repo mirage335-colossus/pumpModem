@@ -3,6 +3,7 @@
 #include "../matrix/ic7100_hardware.hpp"
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/satellite/orbit.hpp"
 #include <functional>
 #include <optional>
 #include <stop_token>
@@ -65,6 +66,9 @@ public:
     void set_shellcode_mode(bool enabled);
     void set_devices(const std::vector<audio::Device>& devices);
     void poll();
+    void suspend();
+    void resume();
+    bool suspending() const;
     void close();
     bool ready_to_close() const;
     bool active() const;
@@ -85,6 +89,7 @@ public:
     BitmapSource practice_bitmap(unsigned height=0) const;
     std::uint64_t practice_revision() const;
     std::string practice_caption() const;
+    std::optional<satellite::Site> satellite_site() const;
     BitmapSource satellite_map(bool expanded=false) const;
     std::uint64_t satellite_map_revision() const;
     std::string satellite_map_caption() const;

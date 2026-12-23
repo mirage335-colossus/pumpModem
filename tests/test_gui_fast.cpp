@@ -603,11 +603,14 @@ void rate_and_spectrum_presentation() {
     simultaneous.cancelled=true;
     check(!fast_ui::loopback_signal_snr(simultaneous,now),"Cancelled test retained a signal estimate");
     Application app({});
-    check(app.field(ui::Field::fast_mode).selected=="fast"&&
+    check(app.field(ui::Field::fast_mode).selected=="screensaver"&&app.page()==ui::Page::screensaver,
+          "Ordinary launch did not default to Screensaver");
+    app.select(ui::Field::fast_mode,"fast");
+    check(app.page()==ui::Page::console&&app.field(ui::Field::fast_mode).selected=="fast"&&
           app.field(ui::Field::fast_profile).selected=="acoustic-short"&&
           app.field(ui::Field::fast_sim_spread).selected=="acoustic-worst"&&
           app.field(ui::Field::fast_expected_snr).selected=="generous:10",
-        "Ordinary launch did not default to Fast Short Acoustic Worst at Generous 10 dB");
+        "Fast selection did not default to Short Acoustic Worst at Generous 10 dB");
     app.close();
     unsigned attempts=0;
     fast_ui::Controller invalid([&] {++attempts;return true;});
@@ -2610,10 +2613,23 @@ void presentation_and_retention() {
     check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="matrix",
           "Simulation launch must select Matrix Modem");
     const auto& options=app.field(F::fast_mode).options;
-    check(options.size()==5&&options[0].label=="Fast Modem"&&
-          options[1].label=="Matrix Modem"&&options[2].label=="Satellite Modem"&&
-          options[3].label=="Legacy Modem"&&options[4].label=="Legacy Monitor",
-          "Modem selector labels changed");
+    const std::array<std::pair<std::string_view,std::string_view>,7> expected{{
+        {"screensaver","Screensaver"},{"fast","Fast Modem"},{"matrix","Matrix Modem"},
+        {"satellite","Satellite Modem"},{"legacy","Legacy Modem"},
+        {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"}}};
+    check(options.size()==expected.size(),"Modem selector option count changed");
+    for(std::size_t i=0;i<expected.size();++i)
+        check(options[i].id==expected[i].first&&options[i].label==expected[i].second,
+              "Modem selector choices changed");
+    app.select(F::fast_mode,"legacy-satellite");
+    check(app.field(F::fast_mode).selected=="legacy"&&app.page()==ui::Page::legacy_satellite,
+          "Satellite Radiotellegraphy did not open Legacy satellite");
+    app.select(F::fast_mode,"legacy");
+    check(app.page()==ui::Page::console,"Legacy choice did not return to Console");
+    app.select(F::fast_mode,"satellite");
+    check(app.page()==ui::Page::matrix_satellite,"Satellite choice did not open Matrix satellite");
+    app.select(F::fast_mode,"matrix");
+    check(app.page()==ui::Page::console,"Matrix choice did not return to Console");
     app.toggle(F::developer_mode,true);
     app.edit(F::matrix_message_bits,"00101011 0");
     const auto bits=app.field(F::matrix_message_bits).text;

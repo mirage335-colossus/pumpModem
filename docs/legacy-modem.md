@@ -1,9 +1,11 @@
 # Legacy Modem
 
-Choose **Legacy Modem** in the Modem dropdown. **Console** normally starts
-simplex reception on the selected audio device. After a switch from Matrix
-Satellite it observes Matrix instead. **Web of trust** manages independent
-Legacy signing keys. **[World map](legacy-world-map.md)** plots received
+Choose **Legacy Modem** in the Modem dropdown to open Console. Choose
+**Satellite Radiotellegraphy** to open Legacy Satellite directly.
+**Console** normally starts simplex reception on the selected audio device.
+After a switch from Matrix Satellite it observes Matrix instead.
+**Web of trust** manages independent Legacy signing keys.
+**[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
 stations. Enable **Developer mode** to reveal **Morse practice** and
@@ -17,6 +19,11 @@ on the top row. With **Auto**, opening the tab starts receive
 tracking on native Linux. **Stop tracking** releases the
 radio and stays in effect until you choose **Start tracking**. The
 **Satellite Modem** shortcut in the main dropdown opens Matrix instead.
+For a device-free view of the map, globe and next 24 hours of passes, choose
+**Screensaver**. Its **Orbit** dropdown switches the map and pass list
+between **LEO** (default) and **GEO**. Its satellite selections and pass previews are for
+visualization only. Entering Screensaver releases active radio and audio
+control and cancels pending transmissions.
 
 * **FORCE: Matrix Modem** leaves Matrix in control while you watch the
   waterfall. **A scheduled Matrix send stays armed.** Legacy has no
@@ -596,9 +603,9 @@ glyph outlines are unavailable. Hover over authenticated chat or a waterfall
 label to read and copy its public key's short filename. The last identified
 key stays visible until replaced or removed.
 
-Select **Legacy Monitor** from the Modem dropdown to open the monitor
-without changing modems. After a one-second confirmation, the dropdown
-shows the current modem again. **Open Legacy Monitor Window** on Console
+Select **Legacy Monitor** from the Modem dropdown to open the monitor.
+The current modem remains selected after a one-second confirmation. From
+Screensaver, Legacy Console opens as well. **Open Legacy Monitor Window** on Console
 also keeps the browser running when switching to
 Fast or Matrix. The monitor observes the current input stream and uses the
 Legacy device when no foreground modem owns audio. It yields to live audio

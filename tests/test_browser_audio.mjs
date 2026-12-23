@@ -89,6 +89,35 @@ function browser() {
     audio.sessions.set('1',{context:audio.context,configured:true,closed:null,idle:false,resolve:null});
     return {audio,environment,sent,posted,states,timers,setNow:value=>now=value,trackStops:()=>trackStops};
 }
+// A map-only client cannot claim a microphone. Leaving an operating mode
+// while permission is pending must also retire a later permission grant.
+{
+    let grant,opened=0,closed=0,stopped=0;
+    const permission=new Promise(resolve=>grant=resolve),sent=[];
+    const environment={
+        AudioContext:class {
+            constructor(){this.state='running';}
+            resume(){return Promise.resolve();}
+            close(){closed++;return Promise.resolve();}
+        },
+        navigator:{mediaDevices:{getUserMedia(){opened++;return permission;}}},
+        clearTimeout(){}
+    };
+    const audio=new BrowserAudio(async event=>sent.push(event),{environment,allowed:false});
+    await assert.rejects(audio.enable(source),/Choose a modem/);
+    assert.equal(opened,0);
+    await audio.setAllowed(true);
+    const enabling=audio.enable(source);
+    assert.equal(opened,1);
+    await audio.setAllowed(false);
+    assert.equal(closed,1);
+    grant({getTracks:()=>[{stop(){stopped++;}}]});
+    await enabling;
+    assert(stopped>=1,'a late microphone grant remained open');
+    assert.equal(audio.context,null);
+    assert(!sent.some(event=>event.kind==='configure'));
+    await assert.rejects(audio.enable(source),/Choose a modem/);
+}
 const dated=browser();
 let wallMillis=1_700_000_000_000,releaseDated;
 dated.environment.Date={now:()=>wallMillis};

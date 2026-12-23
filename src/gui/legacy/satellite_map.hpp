@@ -20,7 +20,7 @@ public:
     };
     void update(double utc,satellite::Site site,double minimum_deg,std::span<const Location>,
                 const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&,
-                std::optional<std::size_t> selected,bool propagate=false);
+                std::optional<std::size_t> selected,bool propagate=false,bool economy=false);
     void invalidate() {fresh_=false;drag_.reset();}
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}
@@ -53,7 +53,7 @@ private:
     void sample_tracks(const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&);
     std::optional<std::size_t> hit(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded) const;
     std::uint64_t revision_=0,report_revision_=0;
-    double minimum_deg_=0,utc_=0;
+    double minimum_deg_=0,utc_=0,track_utc_=0;
     bool fresh_=false;
 };
 }

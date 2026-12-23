@@ -41,7 +41,8 @@ struct Controller::Impl {
     std::filesystem::path key_path;
     std::string key_warning,key_error;
     std::vector<audio::Device> devices;
-    bool started=false, closing=false, discover_devices=true;
+    bool started=false, closing=false, discover_devices=true, suspended=false;
+    const bool allow_device_discovery;
     bool preparing=false, key_loading=false, key_failed=false;
     std::optional<Prepared> pending_key;
     execution::Task worker;
@@ -53,7 +54,7 @@ struct Controller::Impl {
     std::vector<ui::ServiceRequest> services;
     std::vector<ui::ServiceCompletion> completions;
 
-    explicit Impl(bool discover):discover_devices(discover) {
+    explicit Impl(bool discover):discover_devices(discover),allow_device_discovery(discover) {
         publish_keys("key:WARNING-Amateur");
         controls();
     }
@@ -113,7 +114,7 @@ struct Controller::Impl {
         notice(pending_key->generate?"Collecting microphone input and generating keyfile...":"Loading key entries...");
     }
     void dispatch(bool audio_idle,std::optional<std::string> radio_audio) {
-        if(!started||preparing||closing)return;
+        if(!started||preparing||closing||suspended)return;
         Prepared result;
         if(pending_key) {
             if(!audio_idle)return;
@@ -241,6 +242,27 @@ struct Controller::Impl {
 Controller::Controller(bool discover_devices):impl_(std::make_unique<Impl>(discover_devices)) {}
 Controller::~Controller()=default;
 void Controller::start() {if(!impl_->closing)impl_->started=true;}
+void Controller::suspend() {
+    auto& p=*impl_;
+    if(p.closing||p.suspended)return;
+    p.suspended=true;
+    p.discover_devices=false;
+    p.worker.request_stop();
+    if(p.pending_key) {
+        if(p.pending_key->completion_id)
+            p.completions.push_back({p.pending_key->completion_id,"Operation cancelled"});
+        p.pending_key.reset();p.key_loading=false;
+    }
+    p.controls();++p.revision;
+}
+void Controller::resume() {
+    auto& p=*impl_;
+    if(p.closing||!p.suspended)return;
+    p.suspended=false;
+    p.discover_devices=p.allow_device_discovery&&p.devices.empty();
+    ++p.revision;
+}
+bool Controller::suspending() const {return impl_->suspended&&impl_->preparing;}
 void Controller::poll(bool keyfile_audio_idle,std::optional<std::string> radio_audio) {
     auto& p=*impl_;
     std::optional<Impl::Prepared> prepared;

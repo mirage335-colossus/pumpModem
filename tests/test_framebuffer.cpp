@@ -197,7 +197,7 @@ const ui::Control& declaration(ui::Field field) {
     throw std::runtime_error("Missing framebuffer test declaration");
 }
 void disabled_editor_presentation() {
-    Application app({});auto control=declaration(ui::Field::matrix_link_carrier);
+    Application app({});app.select(ui::Field::fast_mode,"matrix");auto control=declaration(ui::Field::matrix_link_carrier);
     // Keep receiver polling independent of the generic editor fixture.
     control.field=ui::Field::developer_mode;control.scope=ui::ScreenScope::shared;control.label="Effective value";
     control.placement={20,40,0,0,300,30};
@@ -235,7 +235,7 @@ void key(framebuffer::Session& session,surface::Key value,bool alt=false) {surfa
 void input(framebuffer::Session& session,std::string text,bool paste=false) {surface::Event event;event.type=surface::Event::Type::text;event.text=std::move(text);event.paste=paste;send(session,std::move(event));}
 void select_all(framebuffer::Session& session) {surface::Event event;event.ctrl=true;event.text="a";send(session,event);}
 void pixel_interaction() {
-    Application app({});auto edit=declaration(ui::Field::fast_text);edit.label="Pixel editor";edit.byte_limit=32;edit.placement={20,40,0,0,300,76};
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto edit=declaration(ui::Field::fast_text);edit.label="Pixel editor";edit.byte_limit=32;edit.placement={20,40,0,0,300,76};
     auto toggle=declaration(ui::Field::developer_mode);toggle.label="Pixel toggle";toggle.placement={350,40,0,0,200,28};
     ui::OverlayDefinition overlay;overlay.controls={edit,toggle};app.show_overlay(std::move(overlay));
     framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
@@ -398,7 +398,7 @@ void minimal_embedding() {
     require(first->pixels.size()==320*240*4&&second->pixels.size()==640*480*4,"runtime destruction invalidated frame handles");
 }
 void overlay_focus_policy() {
-    Application app({});framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
+    Application app({});app.select(ui::Field::fast_mode,"fast");framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
     const auto& c=declaration(ui::Field::fast_text);const auto rect=app.control_layout(c,1200,1026).widget;
     click(session,rect.x+4,rect.y+3);input(session,"base");
     auto overlay_control=c;overlay_control.placement={20,40,0,0,300,60};
@@ -458,7 +458,7 @@ void overlay_keyboard_scope() {
     require(app.field(toggle.field).checked,"visible blocked background tab captured overlay focus");app.close();
 }
 void dropdown_chrome() {
-    Application app({});app.toggle(ui::Field::developer_mode,true);
+    Application app({});app.select(ui::Field::fast_mode,"fast");app.toggle(ui::Field::developer_mode,true);
     app.select(ui::Field::fast_sim_spread,"none");
     app.select(ui::Field::fast_expected_snr,"22");
     auto choice=declaration(ui::Field::fast_coding);choice.label="Long dropdown label";
@@ -501,8 +501,23 @@ ui::Rect mfd_key(const framebuffer::Session& session,unsigned number) {
 bool scene_text(const framebuffer::Session& session,std::string_view value) {
     return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){return p.text.find(value)!=std::string::npos;});
 }
+void screensaver_visibility() {
+    Application app({});
+    require(app.field(ui::Field::fast_mode).selected=="screensaver"&&app.page()==ui::Page::screensaver,
+        "Framebuffer did not start in Screensaver");
+    framebuffer::Session session(app,false);session.resize({1244,1012,{8,18}});session.tick();
+    require(scene_text(session,"Predicted passes"),"Screensaver pass list missing");
+    require(std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p) {
+        return p.kind==surface::Primitive::Kind::bitmap;
+    }),"Screensaver map missing");
+    app.select(ui::Field::legacy_sat_projection,"globe");session.tick();
+    require(app.field(ui::Field::legacy_sat_projection).selected=="globe","Screensaver globe selection failed");
+    app.select(ui::Field::fast_mode,"legacy-satellite");session.tick();
+    require(app.page()==ui::Page::legacy_satellite,"Satellite shortcut did not open Legacy satellite page");
+    app.close();
+}
 void fast_console_visibility() {
-    Application app({});framebuffer::Session session(app,false);
+    Application app({});app.select(ui::Field::fast_mode,"fast");framebuffer::Session session(app,false);
     session.resize({1200,800,{8,18}});session.tick();
     const auto label_visible=[&](std::string_view label,bool enabled=true) {
         return std::any_of(session.scene().primitives.begin(),session.scene().primitives.end(),[&](const auto& p){
@@ -592,6 +607,7 @@ void mfd_tuning_and_pages() {
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD monitor changed the selected modem");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD return from Legacy");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD return to Fast");
+    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD cycling entered Screensaver unexpectedly");
     mfd_choose(session,"TUNE","TX vol");app.select(ui::Field::fast_volume,"100");session.tick();
     bezel(session,4);const auto lower=std::stod(app.field(ui::Field::fast_volume).selected);
     require(lower<100,"MFD lower numeric preset");bezel(session,5);
@@ -754,6 +770,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -15,6 +15,10 @@ public:
     Controller(const Controller&) = delete;
     Controller& operator=(const Controller&) = delete;
     void start();
+    // Screensaver releases pending audio work and defers device discovery.
+    void suspend();
+    void resume();
+    bool suspending() const;
     // Entropy capture is admitted only while all modem audio is idle.
     void poll(bool keyfile_audio_idle=true,std::optional<std::string> radio_audio={});
     void close();

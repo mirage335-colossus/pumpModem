@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,

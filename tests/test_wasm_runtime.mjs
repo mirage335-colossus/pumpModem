@@ -61,7 +61,20 @@ const wait=async (predicate,timeout=10000)=>{
 };
 const event=(kind,target,value='',flags=0,amount=0)=>Buffer.concat([u32(1),u64(snapshot.generation),u64(BigInt(snapshot.ack)+1n),u64(target),u32(kind),u32(flags),u32(amount),text(value),text('')]);
 await invoke('create');await wait(()=>snapshot!==null);
-assert.equal(snapshot.version,1);assert(snapshot.controls.length>0&&snapshot.tabs.length>0);
+assert.equal(snapshot.version,1);assert(snapshot.controls.length>0);
+const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Matrix Modem'));
+assert(modem,'modem selector missing');
+assert.deepEqual(modem.options.map(option=>option.label),[
+    'Screensaver','Fast Modem','Matrix Modem','Satellite Modem','Legacy Modem','Satellite Radiotellegraphy','Legacy Monitor'
+]);
+assert.equal(modem.selected,modem.options[0].id,'Wasm did not start in Screensaver');
+assert(snapshot.controls.some(item=>item.kind==='bitmap'&&/satellite map/i.test(item.label)),'Screensaver map missing');
+assert(snapshot.controls.some(item=>item.kind==='list'&&/pass/i.test(item.label)),'Screensaver passes missing');
+// Select Fast explicitly before testing its editable composer.
+const select_event=Buffer.concat([u32(1),u64(snapshot.generation),u64(BigInt(snapshot.ack)+1n),u64(modem.id),
+    u32(2),u32(0),u32(0),text(modem.options.find(option=>option.label==='Fast Modem').id),text('')]);
+await send(frame(2,select_event));await tick();
+assert(snapshot.tabs.length>0,'Fast tabs missing after selecting Fast');
 // A real shared declaration carries editing behavior; the JS test never maps
 // a feature enum or reimplements a modem/application operation.
 const editor=snapshot.controls.find(control=>control.kind==='text'&&control.enabled&&!control.readOnly&&control.multiline);
@@ -69,7 +82,7 @@ assert(editor,'shared application has no editable composer');
 const literal='<script>literal data & Unicode α</script>';
 await send(frame(2,event(1,editor.id,literal)));await tick();
 assert(snapshot.controls.some(control=>control.kind==='text'&&control.text===literal),'Wasm editor failed to preserve literal source text');
-assert.equal(snapshot.ack,'1');
+assert.equal(snapshot.ack,'2');
 // Real frame fragmentation and clock response work inside the compiled module.
 const ping=Buffer.alloc(16);ping.writeBigUInt64LE(77n);ping.writeDoubleLE(1234.5,8);const packet=frame(15,ping);
 await send(packet.subarray(0,7));await send(packet.subarray(7));flush();
@@ -85,8 +98,6 @@ const act=async(kind,id,value='',flags=0,amount=0)=>{
     const uiError=received.slice(start).find(message=>message.type===103);
     assert(!uiError,'application reported UI fixture error: '+(uiError?.bytes.subarray(4).toString()??''));
 };
-const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Matrix Modem'));
-assert(modem,'modem selector missing');
 await act(2,modem.id,modem.options.find(option=>option.label==='Matrix Modem').id);
 // Active-editor arrows and the encoded bit count are part of the label.
 const composer=prefix=>snapshot.controls.find(item=>item.kind==='text' && item.label.startsWith(prefix));

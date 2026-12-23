@@ -11,14 +11,22 @@ function boundedReason(value) {
     return result;
 }
 export class BrowserAudio {
-    constructor(send, {status=()=>{},environment=globalThis}={}) {
+    constructor(send, {status=()=>{},environment=globalThis,allowed=true}={}) {
         if(typeof send!=='function')throw new TypeError('A local audio callback is required');
-        this.send=send;this.status=status;this.env=environment;this.generation=0n;
+        this.send=send;this.status=status;this.env=environment;this.allowed=allowed;this.generation=0n;
         this.context=null;this.node=null;this.stream=null;this.failed=false;this.pendingDrain=null;this.clockOffset=null;this.clockPending=new Map();this.nextNonce=0n;this.sessions=new Map();this.pendingStart=null;this.playbackStream=null;this.failedPlayback=null;
         this.captureDelivery={queue:[],active:0,frames:0};
         this.datedCaptureStream=null;
     }
+    setAllowed(allowed) {
+        if(this.allowed===(allowed===true))return Promise.resolve();
+        this.allowed=allowed===true;
+        // Stop immediately, including an in-flight permission request. A
+        // late permission grant is stopped by enable's context identity check.
+        return this.allowed?Promise.resolve():this.stop();
+    }
     async enable(workletSource,{microphone=true}={}) {
+        if(!this.allowed)throw new Error('Choose a modem before enabling audio');
         if(typeof workletSource!=='string'||workletSource.length>256*1024)throw new TypeError('Preloaded bounded worklet source is required');
         const stopped=this.stop();this.failed=false;const generation=String(++this.generation);
         // Observe old-close failures immediately even if permission stays open.

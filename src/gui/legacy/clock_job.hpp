@@ -67,6 +67,7 @@ public:
         return changed;
     }
     void close() {closing_=true;worker_.request_stop();}
+    void cancel() {worker_.request_stop();}
     bool ready_to_close() const {
         return closing_&&(!busy_||completion_->done.load(std::memory_order_acquire));
     }

@@ -68,7 +68,9 @@ public:
     Application& operator=(const Application&) = delete;
     void start();
     ui::SimulationStartup simulation_startup() const;
-    bool tick(); // Polls at 25 Hz; true when native state should be presented.
+    bool tick(); // Polls active modems at 25 Hz. True when presentation is due.
+    bool idle_view() const; // Adapters may wait longer between event-loop wakeups.
+    bool audio_allowed() const; // Also covers audio devices provided by a host.
     bool finished() const;
     int result() const;
     void close();

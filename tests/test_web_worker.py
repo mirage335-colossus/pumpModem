@@ -216,7 +216,7 @@ def check_fast_simulation(process, state):
         event(2, control("Channel profile")["id"], channel)
         labels = {item["label"] for item in state["controls"]}
         assert "Search margin (x)" not in labels
-        assert ("Shift frequency (Hz)" in labels) == (channel in ("ssb", "fm"))
+        assert "RF shift (Hz)" in labels and "Shift frequency (Hz)" not in labels
         assert ("Doppler / delay" in labels) == (spread is not None)
         if spread is not None:
             assert control("Doppler / delay")["selected"] == spread
@@ -228,7 +228,7 @@ def check_fast_simulation(process, state):
     developer = control("Developer mode")
     assert not developer["checked"]
     event(3, developer["id"], checked=True)
-    assert control("Search margin (x)")["enabled"] and control("Shift frequency (Hz)")["enabled"]
+    assert control("Search margin (x)")["enabled"] and control("RF shift (Hz)")["enabled"]
     assert control("Mark tape")["enabled"]
     event(3, control("Mark tape")["id"], checked=True)
     assert control("Mark tape")["checked"]
@@ -236,7 +236,7 @@ def check_fast_simulation(process, state):
     assert not control("Mark tape")["enabled"] and not control("Mark tape")["checked"]
     event(3, control("Developer mode")["id"], checked=True)
     event(2, control("Channel profile")["id"], "wire")
-    assert control("Shift frequency (Hz)")["enabled"]
+    assert control("RF shift (Hz)")["enabled"]
     assert all(item["label"] != "Doppler / delay" for item in state["controls"])
     event(2, control("Channel profile")["id"], "acoustic-short")
     open_tab("Sim / live")
@@ -249,7 +249,7 @@ def check_fast_simulation(process, state):
     event(1, control("Noise (dBm/Hz or off)")["id"], "off")
     open_tab("Console")
     for label, value in (("Doppler / delay", "none"), ("Selective AM", "off"),
-                         ("Baseband oscillator", "off"), ("Shift oscillator", "off")):
+                         ("Baseband osc.", "off"), ("Shift osc.", "off")):
         event(2, control(label)["id"], value)
     event(2, control("Expected")["id"], "22")
     snr = control("Expected")

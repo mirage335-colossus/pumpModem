@@ -931,7 +931,7 @@ struct Controller::Impl {
         std::string error;
     };
     std::optional<PlaybackResult> pending_playback;
-    bool selected=false, closing=false;
+    bool selected=false, closing=false, suspended=false;
     std::atomic_bool running=false;
     struct SuiteRequest {
         SpreadTestSuite suite;
@@ -3876,6 +3876,35 @@ void Controller::selected(bool value) {
     }
     ++impl_->revision;
 }
+void Controller::suspend() {
+    auto& p=*impl_;
+    if(p.closing||p.suspended)return;
+    selected(false);
+    p.suspended=true;
+    p.clear_pass();
+    p.requested_suite.reset();
+    p.suite_cancelling=p.suite_running;
+    p.queued_transmit.reset();
+    p.queued_words.clear();
+    p.live_start_pending=false;
+    p.restart_after_playback=false;
+    p.link_apply_at.reset();
+    p.stop_playback();
+    p.request_stop(false);
+    p.cancel_replay();
+    ++p.revision;
+}
+void Controller::resume() {
+    auto& p=*impl_;
+    if(p.closing||!p.suspended)return;
+    p.suspended=false;
+    ++p.revision;
+}
+bool Controller::suspending() const {
+    const auto& p=*impl_;
+    return p.suspended&&(p.running.load()||p.transmit_worker||p.worker.joinable()||
+        p.playback.joinable()||p.suite_running);
+}
 void Controller::restart_live() {
     impl_->channel_restart_at.reset();
     if(!impl_->selected||!impl_->live_selected()||impl_->closing)return;
@@ -4521,6 +4550,7 @@ void Controller::poll_live_pass() {
     }
 }
 void Controller::poll(bool satellite_visible) {
+    if(impl_->suspended)satellite_visible=false;
     update_satellite(satellite_visible);
     poll_live_pass();
     std::unique_lock lock(impl_->mutex);

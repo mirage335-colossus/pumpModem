@@ -16,6 +16,9 @@ public:
                         std::optional<ClockControl> clock_control=std::nullopt);
     ~Controller();
     void poll();
+    void suspend();
+    void resume();
+    bool suspending() const;
     // Selected Fast mode keeps receiving until explicitly paused.
     void set_selected(bool selected);
     void set_developer_mode(bool enabled);

@@ -364,6 +364,7 @@ void SatellitePanel::show_trim(std::size_t i) {
     f(F::legacy_sat_tx_trim).enabled=!catalog()[i].receive_only();
 }
 void SatellitePanel::show_tab(ui::Command tab) {
+    if(screensaver_)return;
     if(!visible_||tab==tab_||tab<ui::Command::legacy_sat_satellites||tab>ui::Command::legacy_sat_setup)return;
     tab_=tab;
     if(setup())next_usb_=0;
@@ -371,6 +372,11 @@ void SatellitePanel::show_tab(ui::Command tab) {
     if(map_now_&&map_.fresh(map_.revision()))update_passes();
 }
 bool SatellitePanel::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
+    if(screensaver_) {
+        if(!visible_||right||!map_.fresh(revision)||x>=w||y>=h||w>16384||h>16384)return false;
+        const auto target=map_.target(x,y,w,h,expanded);
+        return target&&select(F::legacy_sat_list,std::to_string(*target));
+    }
     if(!visible_||map_time_.selection()||dirty_||!f(F::legacy_sat_target).enabled||!map_.fresh(revision)||
        x>=w||y>=h||w>16384||h>16384)return false;
     if(right) {
@@ -456,6 +462,7 @@ void SatellitePanel::release(bool restore) {
     usb_={};mixer_={};next_usb_=0;target_.reset();
 }
 void SatellitePanel::show(bool value,bool observe) {
+    if(screensaver_)return;
     observe=value&&observe;
     if(value==visible_&&observing_==observe)return;
     const bool entering=value&&!visible_;
@@ -476,6 +483,70 @@ void SatellitePanel::show(bool value,bool observe) {
         f(F::legacy_sat_status).text=observe?"Map only · Matrix controls tuning":"Checking local USB and pass geometry…";
     }
     setup_visibility();
+}
+void SatellitePanel::show_screensaver(bool value,std::optional<Site> station) {
+    if(value==screensaver_)return;
+    // This entry point is for a dedicated visualization panel. Never inherit
+    // a live radio session or call release on an unrelated controller.
+    if(value&&visible_)return;
+    screensaver_=value;
+    visible_=value;
+    observing_=value;
+    tracking_=!value;
+    if(value) {
+        tab_=ui::Command::legacy_sat_passes;
+        auto& orbit=f(F::satellite_orbit);
+        orbit.options={{"leo","LEO"},{"geo","GEO"}};
+        if(orbit.selected.empty())orbit.selected="leo";
+        map_time_.follow();map_now_=0;map_positions_.clear();
+        map_selected_.reset();pass_focus_.reset();
+        f(F::legacy_sat_target).selected="auto";
+        f(F::legacy_sat_list).selected.clear();
+        // Respect the station applied in Legacy, including edits that have
+        // not been saved. On a fresh launch reload the locally saved site.
+        const auto previous=site_;
+        initialized_=station.has_value();
+        site_=station.value_or(default_site);
+        reload();
+        if(previous.latitude_deg!=site_.latitude_deg||previous.longitude_deg!=site_.longitude_deg)
+            map_.rotate("home",site_);
+        setup_visibility();
+        poll_screensaver();
+    } else {
+        map_.invalidate();
+        setup_visibility();
+    }
+}
+void SatellitePanel::poll_screensaver() {
+    if(!screensaver_||!visible_)return;
+    const double utc=hardware_.satellite_clock?hardware_.satellite_clock():
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if(!std::isfinite(utc)||utc<=0||(map_now_==utc&&map_.fresh(map_.revision())))return;
+    map_now_=utc;
+    map_minimum_=std::stod(f(F::legacy_sat_minimum).selected);
+    map_positions_.clear();
+    const bool geo=f(F::satellite_orbit).selected=="geo";
+    for(std::size_t i=0;i<catalog().size();++i) {
+        const auto& mode=catalog()[i];
+        if(mode.geostationary()!=geo)continue;
+        const auto orbit=orbits_.find(mode.norad);
+        std::optional<Position> p;
+        if(orbit!=orbits_.end()) {
+            const auto fit=predictions_.adjustments.find(mode.norad);
+            p=adjusted_position(orbit->second,utc,site_,
+                fit!=predictions_.adjustments.end()&&fit->second.current(utc)?fit->second:Adjustment{});
+        }
+        if(p)map_positions_.push_back({i,*p,true});
+    }
+    const bool previewing=map_time_.selection().has_value();
+    map_time_.update(utc,utc);
+    if(previewing&&!map_time_.selection()) {
+        pass_focus_.reset();
+        f(F::legacy_sat_passes).selected.clear();
+    }
+    update_passes();
+    f(F::legacy_sat_history).scroll=map_time_.scroll();
+    render_map();
 }
 bool SatellitePanel::radio_confirmed(bool external) const {
     if(!visible_||!tracking()||!usb_||!hardware_.monitor||
@@ -504,7 +575,7 @@ bool SatellitePanel::operator_audio_tx() const {
 void SatellitePanel::render_map() {
     const auto preview=map_time_.selection();
     map_.update(preview.value_or(map_now_),site_,map_minimum_,map_positions_,orbits_,
-                predictions_.adjustments,pass_focus_?pass_focus_:map_selected_,preview.has_value());
+                predictions_.adjustments,pass_focus_?pass_focus_:map_selected_,preview.has_value(),screensaver_);
 }
 void SatellitePanel::seek_map(int position,bool dragging) {
     if(!visible_||!map_now_)return;
@@ -531,10 +602,13 @@ std::string SatellitePanel::map_caption() const {
             std::string("AO-7"):std::string(mode.name);
         return (selection?"Preview ":"Live ")+name+" · "+stamp;
     }
+    if(screensaver_&&map_selected_)
+        return (selection?"Preview ":"Live ")+std::string(catalog()[*map_selected_].name)+" · "+stamp;
+    if(screensaver_)return (selection?"Preview ":"Live ")+stamp+" · Map only · No audio or radio control";
     return selection?"Preview "+stamp+" · left edge for live":"Live "+stamp+" · "+map_.caption();
 }
 void SatellitePanel::toggle_tracking() {
-    if(!visible_||observing_)return;
+    if(!visible_||observing_||screensaver_)return;
     if(tracking_) {tracking_=false;release();}
     else {apply();tracking_=!dirty_;if(tracking_)release_result_.reset();}
 }
@@ -589,6 +663,7 @@ void SatellitePanel::recall_ft(Profile mode) {
     scale_config_={mode,legacy::satellite_ft_audio_hz};
 }
 bool SatellitePanel::tune_scale(const ScalePoint& point) {
+    if(screensaver_)return false;
     const auto index=scale_index();
     if(!visible_||observing_||dirty_||scan_||!index||!f(F::legacy_sat_target).enabled||
        !f(F::legacy_sat_operation).enabled||!std::isfinite(point.downlink_hz)||
@@ -641,6 +716,7 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     return true;
 }
 void SatellitePanel::apply() {
+    if(screensaver_)return;
     const auto lat=parse(f(F::legacy_sat_latitude).text,90),lon=parse(f(F::legacy_sat_longitude).text,180);
     auto& channel=f(F::legacy_sat_offset).text;
     const bool automatic=channel.empty()||channel=="Auto"||channel=="auto";
@@ -690,6 +766,7 @@ void SatellitePanel::apply() {
     offset_=offset;show_offset();dirty_=false;error_.clear();reload();
 }
 bool SatellitePanel::edit(F field,std::string_view value) {
+    if(screensaver_)return false;
     if(!visible_||(field!=F::legacy_sat_tx_trim&&field!=F::legacy_sat_rx_trim&&
                    (field<F::legacy_sat_qo_rx_lo||field>F::legacy_sat_qo_gain)&&
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
@@ -698,6 +775,7 @@ bool SatellitePanel::edit(F field,std::string_view value) {
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
 void SatellitePanel::profile(Profile mode) {
+    if(screensaver_)return;
     auto& op=f(F::legacy_sat_operation).selected;
     if(op=="beacon"&&mode==Profile::morse)return;
     clear_scale_offset();
@@ -711,6 +789,7 @@ void SatellitePanel::profile(Profile mode) {
     invalidate();
 }
 void SatellitePanel::preset(const legacy::Frequency& entry) {
+    if(screensaver_)return;
     if(const auto i=preset_target(entry)) {
         profile(*entry.profile);
         recall_ft(*entry.profile);
@@ -719,6 +798,7 @@ void SatellitePanel::preset(const legacy::Frequency& entry) {
     }
 }
 bool SatellitePanel::scan_pin(std::string_view paired) {
+    if(screensaver_)return false;
     if(paired.empty())return true;
     if((!serial_.empty()&&serial_!=paired)||(usb_&&usb_.serial!=paired))return false;
     if(serial_.empty())serial_=paired;
@@ -770,6 +850,21 @@ void SatellitePanel::scan_finish() {
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;
+    if(screensaver_&&field==F::satellite_orbit) {
+        auto& orbit=f(field);
+        if((value!="leo"&&value!="geo")||orbit.selected==value)return false;
+        orbit.selected=value;
+        if(pass_focus_)map_time_.follow();
+        pass_focus_.reset();map_selected_.reset();
+        f(F::legacy_sat_list).selected.clear();
+        f(F::legacy_sat_passes).selected.clear();
+        // A change at the same clock instant still needs new pins and rows.
+        map_.invalidate();
+        poll_screensaver();
+        return true;
+    }
+    if(screensaver_&&field!=F::legacy_sat_passes&&field!=F::legacy_sat_target&&
+       field!=F::legacy_sat_list&&!view_control(field))return false;
     if(field==F::legacy_sat_passes)return preview_pass(value);
     if(field==F::legacy_sat_qo_monitor) {
         auto& state=f(field);
@@ -787,6 +882,20 @@ bool SatellitePanel::select(F field,std::string_view value) {
         show_trim(std::stoul(state.selected));
         return true;
     }
+    if(screensaver_&&!view_control(field)) {
+        if(value=="auto")map_selected_.reset();
+        else {
+            std::size_t index=0;
+            const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),index);
+            if(ec!=std::errc{}||end!=value.data()+value.size()||index>=catalog().size()||
+               catalog()[index].geostationary()!=(f(F::satellite_orbit).selected=="geo"))return false;
+            map_selected_=index;
+        }
+        pass_focus_.reset();f(F::legacy_sat_passes).selected.clear();
+        f(F::legacy_sat_list).selected=map_selected_?std::to_string(*map_selected_):"";
+        render_map();
+        return true;
+    }
     if(view_control(field)) {
         auto& state=f(field);
         if(!state.enabled||state.selected==value||std::ranges::none_of(state.options,
@@ -796,6 +905,7 @@ bool SatellitePanel::select(F field,std::string_view value) {
             const bool globe=value=="globe";
             map_.projection(globe,site_,orbits_,predictions_.adjustments);
             f(F::legacy_sat_exaggeration).enabled=f(F::legacy_sat_rotation).enabled=globe;
+            if(screensaver_&&map_now_)update_passes();
         } else if(field==F::legacy_sat_exaggeration) {
             state.selected=value;
             map_.exaggeration(static_cast<unsigned>(std::stoul(state.selected)));
@@ -853,6 +963,7 @@ void SatellitePanel::refresh(bool edit) {
 }
 
 bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) {
+    if(screensaver_)return false;
     scale_config_=config;
     if(!visible_||(utc<next_update_&&utc>next_update_-1))return false;
     const bool time_jump=sending&&(utc<last_utc_||utc-last_utc_>3);

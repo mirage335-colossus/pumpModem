@@ -388,9 +388,9 @@ sensitivity, physical-device behavior, lock-loss reacquisition or
 complete-receiver capacity. These limits remain attached to the original
 results in [validation](validation.md).
 
-Desktop launches select it with Speakers / mic · short and listen continuously.
-The modem dropdown lists Fast, Legacy and Matrix. An explicit simulation
-launch opens Matrix. Console opens first. Developer mode
+Ordinary launches open Screensaver. Choose **Fast Modem** to open its Console.
+Fast starts with Speakers / mic · short and listens continuously.
+An explicit simulation launch opens Matrix. Developer mode
 reveals **Sim / live** and **Modem details**. Turning it off from either tab
 returns to Console.
 The **OFDM** control in Modem details offers **Auto** and **Force Disable**.

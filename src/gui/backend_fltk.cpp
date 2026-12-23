@@ -1135,7 +1135,7 @@ public:
 #endif
     int run() {
         while(!application.finished()) {
-            Fl::wait(.004);
+            Fl::wait(application.idle_view()?.1:.004);
         }
         if(monitor_window)monitor_window->hide();
         window->hide();if(failure_)std::rethrow_exception(failure_);return application.result();
@@ -1201,7 +1201,12 @@ private:
             self.reveal_page_focus();
             if(self.application.smoke_passed())self.scroll_to(self.application.launch.scroll);
         } catch(...) {self.failure_=std::current_exception();self.application.close();}
-        if(!self.application.finished())Fl::repeat_timeout(.004,timer_callback,&self);
+        if(!self.application.finished()) {
+            // Native input still wakes FLTK immediately. Keep the short
+            // interval while dragging a map or servicing a modem.
+            const bool idle=self.application.idle_view()&&!Fl::pushed()&&!Fl::grab();
+            Fl::repeat_timeout(idle?.1:.004,timer_callback,&self);
+        }
     }
 
     void bind(Fl_Widget& widget,std::function<void()> callback,Binding* owner=nullptr) {

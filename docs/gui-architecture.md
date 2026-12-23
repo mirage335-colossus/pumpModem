@@ -21,9 +21,11 @@ other's implementation. See [frontend interfaces](frontend-interfaces.md).
 
 Each modem owns its operating state. The application selects the controller,
 routes platform replies to their original owner and polls asynchronous work
-through shutdown. Fast is the ordinary desktop default. An explicit simulation
-launch starts Matrix. The simulation-only worker restricts the choice to Matrix
-and Fast. See [retirement and regression coverage](robust-retirement.md).
+through shutdown. Screensaver is the ordinary desktop default. It owns a
+separate satellite presentation and defers device discovery until a modem is
+selected. An explicit simulation launch starts Matrix. The simulation-only
+worker restricts operating choices to Matrix and Fast. See
+[retirement and regression coverage](robust-retirement.md).
 
 Audio ownership must transfer only when the previous owner is idle. Keyfile
 entropy capture also waits for idle audio. A pending key load must never

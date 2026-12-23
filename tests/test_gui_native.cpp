@@ -27,14 +27,20 @@ void check(bool value,std::source_location location=std::source_location::curren
 
 void supported_modem_launch_and_selection() {
     gui::Application desktop({});
-    check(desktop.field(F::fast_mode).selected=="fast");
+    check(desktop.field(F::fast_mode).selected=="screensaver"&&desktop.page()==gui::ui::Page::screensaver);
     const auto& choices=desktop.field(F::fast_mode).options;
-    check(choices.size()==5&&choices[1].id=="matrix"&&choices[2].id=="satellite"&&
-          choices[2].label=="Satellite Modem");
-    for (const auto* id:{"fast","matrix","satellite","legacy","legacy-monitor"})
+    check(choices.size()==7&&choices.front().id=="screensaver"&&choices[2].id=="matrix"&&choices[3].id=="satellite"&&
+          choices[3].label=="Satellite Modem"&&choices[4].id=="legacy"&&choices[5].id=="legacy-satellite");
+    for (const auto* id:{"screensaver","fast","matrix","satellite","legacy","legacy-satellite","legacy-monitor"})
         check(std::count_if(choices.begin(),choices.end(),[&](const auto& item) {
             return item.id==id && item.enabled;
         })==1);
+    desktop.select(F::fast_mode,"legacy-monitor");
+    check(desktop.detached_monitor()&&desktop.page()==gui::ui::Page::console&&
+          desktop.page_visible(gui::ui::Page::legacy_satellite));
+    desktop.select(F::fast_mode,"screensaver");
+    check(!desktop.detached_monitor()&&desktop.page()==gui::ui::Page::screensaver);
+    desktop.select(F::fast_mode,"fast");
     // The monitor is an action. An explicit selection during its brief
     // confirmation always wins, including choosing the same modem again.
     desktop.edit(F::fast_text,"keep this draft");
@@ -121,6 +127,10 @@ void matrix_gpu_preference() {
     const auto matrix_gpu=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
         return control.field==F::matrix_gpu;
     });
+    const auto legacy_gpu=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
+        return control.field==F::legacy_ft_gpu;
+    });
+    check(legacy_gpu!=controls.end());
     check(gpu!=controls.end()&&developer!=controls.end()&&gpu<developer);
     check(gpu->persistent&&gpu->scope==gui::ui::ScreenScope::shared);
     check(matrix_gpu!=controls.end()&&matrix_gpu->persistent&&
@@ -138,7 +148,8 @@ void matrix_gpu_preference() {
         for (const auto* modem:{"fast","legacy"}) {
             app.select(F::fast_mode,modem);
             const auto view=app.control(*gpu);
-            check(view.visible&&!view.enabled&&!view.state.checked&&
+            const bool legacy=std::string_view(modem)=="legacy";
+            check(view.visible==!legacy&&!view.enabled&&!view.state.checked&&app.control(*legacy_gpu).visible==legacy&&
                   !app.control(*matrix_gpu).visible);
             app.toggle(*gpu,!enabled);
             app.toggle(*matrix_gpu,!enabled);

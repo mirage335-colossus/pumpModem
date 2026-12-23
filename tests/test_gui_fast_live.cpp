@@ -1234,6 +1234,7 @@ void application_suite_loopback(SuiteInputGain control) {
     const std::string_view gain_diagnostic=control==SuiteInputGain::unavailable?
         "Automatic input gain control unavailable":"Automatic input gain control became unavailable";
     Application app(Launch{});
+    app.select(F::fast_mode,"fast");
     app.toggle(F::developer_mode,true);
     app.select_page(ui::Page::fast_simulation);
     app.select(F::fast_profile,complete_suite?"wire":"acoustic-short");
@@ -1342,6 +1343,7 @@ void application_loopback() {
     fixture::loopback_audio=true;fixture::capture_overlap=false;fixture::capture_samples=0;
     struct Reset {~Reset(){fixture::loopback_audio=false;}} reset;
     Application app(Launch{});
+    app.select(F::fast_mode,"fast");
     app.enable_service_completions(true);
     app.toggle(F::developer_mode,true);
     app.select(F::fast_profile,"acoustic-short");
@@ -1727,6 +1729,7 @@ void application_noise_loopback() {
     }
     fixture::capture_overlap=false;
     Application app(Launch{});
+    app.select(F::fast_mode,"fast");
     app.enable_service_completions(true);
     app.toggle(F::developer_mode,true);
     app.select(F::fast_profile,"acoustic-short");
@@ -2357,6 +2360,7 @@ void receiver_shellcode_live_noise() {
     fixture::capture_overlap=false;
 
     Application receiver(Launch{});
+    receiver.select(F::fast_mode,"fast");
     receiver.enable_service_completions(true);
     receiver.toggle(F::developer_mode,true);
     receiver.select(F::fast_profile,"wire");

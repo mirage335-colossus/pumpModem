@@ -847,6 +847,66 @@ void test_ao7_auto_modes() {
     check(status.starts_with("AO-7 A"),"pinned AO-7 mode changed");
     panel.show(false);
 }
+void test_screensaver() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    const auto elements=builtin_elements().at(44909);
+    double utc=Orbit(elements.line1,elements.line2).epoch_utc();
+    int accesses=0;
+    matrix_ui::SatelliteHardware hw;
+    hw.satellite_clock=[&]{return utc;};
+    hw.discover=[&](auto,auto)->matrix_ui::Ic7100Usb {++accesses;return {};};
+    hw.playback=[&](const auto&)->matrix_ui::Ic7100Playback {++accesses;return {};};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show_screensaver(true);
+    check(panel.visible()&&!panel.tracking()&&panel.map_revision()>0&&field(F::satellite_orbit).selected=="leo"&&
+          field(F::legacy_sat_passes).visible&&field(F::legacy_sat_passes).records.size()>10,
+          "Screensaver did not show local passes without tracking");
+    const auto pass=std::ranges::find_if(field(F::legacy_sat_passes).records,
+        [](const auto& row){return row.enabled&&row.cells[4].text!="Now";});
+    check(pass!=field(F::legacy_sat_passes).records.end(),"No future pass to preview");
+    const auto pass_id=pass->id;
+    check(panel.select(F::legacy_sat_passes,pass_id)&&panel.map_caption().starts_with("Preview "),
+          "Screensaver pass did not preview");
+    const auto before=panel.map_revision();
+    check(panel.select(F::satellite_orbit,"geo")&&panel.map_revision()>before&&
+          field(F::legacy_sat_passes).selected.empty()&&panel.map_caption().starts_with("Live ")&&
+          !panel.select(F::legacy_sat_passes,pass_id)&&!panel.select(F::satellite_orbit,"bad"),
+          "Orbit switch retained a stale pass, preview, or map");
+    for(const auto& row:field(F::legacy_sat_passes).records)
+        check(!row.enabled||row.cells.front().text.starts_with("QO-100"),"LEO pass shown in GEO");
+    bool geo_pin=false;
+    for(unsigned y=5;y<220&&!geo_pin;y+=5)
+        for(unsigned x=5;x<400&&!geo_pin;x+=5)
+            geo_pin=panel.map_click(x,y,400,220,panel.map_revision(),false,true);
+    check(geo_pin&&panel.map_caption().find("QO-100")!=std::string::npos,"Missing geostationary map pin");
+    check(panel.select(F::satellite_orbit,"leo")&&field(F::legacy_sat_list).selected.empty()&&
+          panel.select(F::legacy_sat_passes,pass_id),"LEO passes did not return after switching orbits");
+    panel.seek_map(0,false);
+    for(const auto projection:{"flat","globe"}) {
+        panel.select(F::legacy_sat_projection,projection);
+        check(field(F::legacy_sat_projection).selected==projection,"Screensaver projection did not switch");
+        const auto old_caption=panel.map_caption();
+        bool selected=false;
+        for(unsigned y=10;y<220&&!selected;y+=15)
+            for(unsigned x=10;x<400&&!selected;x+=15)
+                selected=panel.map_click(x,y,400,220,panel.map_revision(),false,true);
+        check(selected&&!field(F::legacy_sat_list).selected.empty()&&panel.map_caption().starts_with("Live ")&&
+              (std::string_view(projection)=="globe"||panel.map_caption()!=old_caption),
+              "Screensaver map or globe did not select a visual target");
+    }
+    check(!panel.select(F::legacy_sat_operation,"data")&&!panel.edit(F::legacy_sat_latitude,"0"),
+          "Screensaver accepted operating controls");
+    const auto rev=panel.map_revision();
+    utc+=5;panel.poll_screensaver();
+    check(panel.map_revision()>rev&&!panel.tracking()&&accesses==0,"Screensaver refresh claimed hardware");
+    panel.toggle_tracking();panel.apply();
+    panel.poll(utc,{legacy::Mode::morse,700},false);
+    check(!panel.tracking()&&!panel.can_send()&&accesses==0,"Screensaver entered radio operation");
+    panel.show_screensaver(false);
+    check(!panel.visible(),"Screensaver did not hide");
+}
+
 void test_pass_list() {
     using C=ui::Command;
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -1658,7 +1718,7 @@ int main(int argc,char** argv) {
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
         test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
-        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
+        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);

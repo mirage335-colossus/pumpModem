@@ -1316,16 +1316,64 @@ void fast_receive_time_layout() {
     require(!receive_time->visible_r(),"Leaving Developer mode retained the native Receive time checkbox");
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+void screensaver_presentation() {
+    Launch launch;NativeApp app(launch);Fl::check();
+    auto* window=application_window();require(window,"Screensaver has no native window");
+    using F=ui::Field;
+    require(app.application.field(F::fast_mode).selected=="screensaver"&&app.application.page()==ui::Page::screensaver,
+        "Ordinary native launch did not start in Screensaver");
+    const auto find_choice=[&](Fl_Group& parent,std::string_view label,auto&& self)->NativeChoice* {
+        for(int i=0;i<parent.children();++i) {
+            auto* child=parent.child(i);
+            if(!child->visible_r())continue;
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()>1&&
+               literal_menu_text(choice->text(0))==label)return choice;
+            if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=self(*group,label,self))return found;
+        }
+        return nullptr;
+    };
+    const auto find_widget=[&]<class Widget>(Fl_Group& parent,auto&& self)->Widget* {
+        for(int i=0;i<parent.children();++i) {
+            auto* child=parent.child(i);
+            if(!child->visible_r())continue;
+            if(auto* found=dynamic_cast<Widget*>(child))return found;
+            if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=self.template operator()<Widget>(*group,self))return found;
+        }
+        return nullptr;
+    };
+    auto* selector=find_choice(*window,"Screensaver",find_choice);
+    auto* orbit=find_choice(*window,"LEO",find_choice);
+    auto* projection=find_choice(*window,"2D map",find_choice);
+    auto* map=find_widget.template operator()<NativeBitmap>(*window,find_widget);
+    auto* passes=find_widget.template operator()<NativeRecords>(*window,find_widget);
+    require(selector&&orbit&&projection&&map&&passes&&map->pointer,"Screensaver omitted map, pass list or display choices");
+    require(orbit->value()==0&&selector->x()+selector->w()<orbit->x(),"Missing default LEO or overlapping selector");
+    orbit->picked(orbit->menu()+1);app.application.tick();Fl::check();
+    require(app.application.field(F::satellite_orbit).selected=="geo","Screensaver GEO selection failed");
+    orbit->picked(orbit->menu());app.application.tick();Fl::check();
+    projection->picked(projection->menu()+1);app.application.tick();Fl::check();
+    require(app.application.field(F::legacy_sat_projection).selected=="globe","Screensaver globe selection did not reach the shared view");
+    projection->picked(projection->menu());app.application.tick();Fl::check();
+    require(app.application.field(F::legacy_sat_projection).selected=="flat","Screensaver map selection did not reach the shared view");
+    const auto& rows=app.application.field(F::legacy_sat_passes).records;
+    const auto pass=std::ranges::find_if(rows,[](const auto& row){return row.enabled;});
+    require(pass!=rows.end()&&passes->selected,"Screensaver has no selectable predicted passes");
+    const auto pass_id=pass->id;
+    passes->selected(pass_id);app.application.tick();Fl::check();
+    require(app.application.field(F::legacy_sat_passes).selected==pass_id&&
+        app.application.field(F::fast_mode).selected=="screensaver","Pass preview changed the modem selection");
+}
 void fast_mode_visibility() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
     auto* window=application_window();require(window,"Fast fixture has no native window");
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==6&&
-                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Matrix Modem"&&
-                literal_menu_text(choice->text(2))=="Satellite Modem"&&literal_menu_text(choice->text(3))=="Legacy Modem"&&
-                literal_menu_text(choice->text(4))=="Legacy Monitor")return choice;
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==8&&
+                literal_menu_text(choice->text(0))=="Screensaver"&&literal_menu_text(choice->text(1))=="Fast Modem"&&
+                literal_menu_text(choice->text(2))=="Matrix Modem"&&literal_menu_text(choice->text(3))=="Satellite Modem"&&
+                literal_menu_text(choice->text(4))=="Legacy Modem"&&literal_menu_text(choice->text(5))=="Satellite Radiotellegraphy"&&
+                literal_menu_text(choice->text(6))=="Legacy Monitor")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -1374,7 +1422,7 @@ void fast_mode_visibility() {
     auto* fast_shift=field_widget.template operator()<NativeInput>("RF shift (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
-    require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
+    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Matrix Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
     app.application.select(ui::Field::fast_mode,"invalid-mode");
@@ -1493,7 +1541,7 @@ void fast_mode_visibility() {
     app.application.edit(ui::Field::matrix_message_bits,"001");
     for(const auto size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
         window->size(size.first,size.second);refresh();
-        selector->picked(selector->menu());refresh();
+        selector->picked(selector->menu()+1);refresh();
         app.application.select(ui::Field::fast_profile,"acoustic-short");refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="fast"&&selector->visible_r()&&selector->active_r()&&choose->visible_r()&&text->visible_r()&&
             transmit->visible_r()&&brightness->visible_r()&&brightness->active_r()&&security->visible_r()&&
@@ -1518,7 +1566,7 @@ void fast_mode_visibility() {
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
         tape_time->value("");tape_time->do_callback();refresh();
-        selector->picked(selector->menu()+1);refresh();
+        selector->picked(selector->menu()+2);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::matrix_min_height&&window->h()>=ui::matrix_min_height,
             "FLTK Matrix transition did not restore its minimum hint and enlarge the compact window");
@@ -1531,7 +1579,7 @@ void fast_mode_visibility() {
                 "FLTK Matrix mode repeatedly overrode a short native window after applying its minimum hint");
         }
         window->size(window->w(),matrix_size.height);refresh();
-        selector->picked(selector->menu());refresh();
+        selector->picked(selector->menu()+1);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::fast_min_height,
             "FLTK transition back to Fast did not restore its compact minimum hint");
@@ -2001,14 +2049,14 @@ void fast_mode_visibility() {
                 !modem_tab->visible_r()&&!simulation_tab->visible_r(),
             "FLTK did not restore Console and hide both developer tabs after each viewport pass");
         app.application.toggle(ui::Field::fast_exclusive,false);refresh();
-        selector->picked(selector->menu()+1);refresh();
+        selector->picked(selector->menu()+2);refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="matrix"&&selector->visible_r()&&selector->active_r()&&
             !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::matrix_message_bits).text=="001",
             "Returning from Fast did not restore the native regular interface and source");
         for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Matrix Modem");
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
-    selector->picked(selector->menu()+3);refresh();
+    selector->picked(selector->menu()+4);refresh();
     theme::apply_palette(true);
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
@@ -2082,17 +2130,17 @@ void fast_mode_visibility() {
     app.application.edit(ui::Field::legacy_device,"");
     app.application.edit(ui::Field::legacy_text,"CQ retained");
     app.application.select_page(ui::Page::legacy_map);refresh();
-    selector->picked(selector->menu()+4);
+    selector->picked(selector->menu()+6);
     require(app.application.detached_monitor().has_value()&&
         app.application.page()==ui::Page::legacy_map&&
         app.application.field(ui::Field::legacy_text).text=="CQ retained",
         "Legacy Monitor changed the modem page or draft");
     const auto confirmation_end=Clock::now()+std::chrono::milliseconds(1600);
     while(Clock::now()<confirmation_end)Fl::wait(.005);
-    require(selector->value()==3&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
+    require(selector->value()==4&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
         app.application.detached_monitor().has_value()&&app.application.page()==ui::Page::legacy_map,
         "Legacy Monitor did not restore the selector and retain the page");
-    selector->picked(selector->menu()+4);refresh();
+    selector->picked(selector->menu()+6);refresh();
     require(app.application.detached_monitor().has_value(),"Repeated monitor selection closed the monitor");
     app.application.close_detached_monitor();
     transcript->apply("Received text\nSent text");
@@ -3386,7 +3434,7 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
     }
     auto& application=app.application;
     application.enable_service_completions(true);
-    if(inspect_expected||suite||wire_expected)application.select(F::fast_mode,"fast");
+    application.select(F::fast_mode,"fast");
     const auto wait=[&](auto predicate,std::chrono::seconds timeout,const char* failure) {
         const auto deadline=Clock::now()+timeout;
         while(!predicate()) {
@@ -4322,6 +4370,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--fast-live-acoustic-peer") {
             theme::apply_palette();fast_live_acoustic_peer();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--screensaver") {
+            theme::apply_palette();screensaver_presentation();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--transceiver") {
             theme::apply_palette();transceiver_bar();return 0;
         }
@@ -4378,6 +4429,7 @@ int main(int argc,char** argv) {
             Probe{"menus",menus},Probe{"generic_gestures_and_bitmaps",generic_gestures_and_bitmaps},
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
+            Probe{"screensaver_presentation",screensaver_presentation},
             Probe{"transceiver_bar",transceiver_bar},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
             Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"legacy_satellite_wheel",legacy_satellite_wheel},

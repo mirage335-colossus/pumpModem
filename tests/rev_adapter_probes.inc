@@ -68,13 +68,16 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        require(selector->params.options.size()==5&&selector->params.options[0].name=="Fast Modem"&&
-            selector->params.options[1].name=="Matrix Modem"&&selector->params.options[1].value=="matrix"&&
-            selector->params.options[0].value=="fast"&&selector->params.options[2].name=="Satellite Modem"&&
-            selector->params.options[2].value=="satellite"&&selector->params.options[3].name=="Legacy Modem"&&
-            selector->params.options[3].value=="legacy"&&selector->params.options[4].name=="Legacy Monitor"&&
-            selector->params.options[4].value=="legacy-monitor"&&selector->params.value=="matrix"&&
-            application.field(ui::Field::fast_mode).selected=="matrix","Rev modem selector did not default to the declared Matrix Modem choice");
+        const std::array<std::pair<std::string_view,std::string_view>,7> modes{{
+            {"screensaver","Screensaver"},{"fast","Fast Modem"},{"matrix","Matrix Modem"},
+            {"satellite","Satellite Modem"},{"legacy","Legacy Modem"},
+            {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"}}};
+        require(selector->params.options.size()==modes.size(),"Rev modem selector option count changed");
+        for(std::size_t i=0;i<modes.size();++i)
+            require(selector->params.options[i].value==modes[i].first&&selector->params.options[i].name==modes[i].second,
+                "Rev modem selector choices changed");
+        require(selector->params.value=="matrix"&&application.field(ui::Field::fast_mode).selected=="matrix",
+            "Rev simulation launch did not default to Matrix Modem");
         application.toggle(ui::Field::fast_mode,true);
         application.select(ui::Field::fast_mode,"invalid-mode");
         require(application.field(ui::Field::fast_mode).selected=="matrix","Rev obsolete toggle or invalid selection changed the modem");

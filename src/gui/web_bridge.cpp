@@ -519,6 +519,7 @@ std::string Bridge::snapshot(int width,int height) {
     }
     body<<",\"title\":"<<json_string(ui::window_title())
         <<",\"ack\":"<<identifier(s.sequence)<<",\"closing\":"<<(s.app.closing()?"true":"false")
+        <<",\"audioAllowed\":"<<(s.app.audio_allowed()?"true":"false")
         <<",\"layout\":{\"width\":"<<s.width<<",\"height\":"<<s.height<<",\"page\":";
     rectangle(body,s.app.page_bounds(s.width,s.height));
     const auto page=std::find_if(ui::pages().begin(),ui::pages().end(),[&](const auto& p){return p.id==s.app.page();});

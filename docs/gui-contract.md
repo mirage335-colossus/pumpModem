@@ -9,16 +9,34 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Fast Modem**, **Matrix Modem**, **Satellite
-Modem**, **Legacy Modem** and **Legacy Monitor**, in that order.
-**Satellite Modem** selects Matrix and opens its Satellite page using the
-same settings, drafts and audio controller. The last entry opens or
-raises the monitor immediately. Show the choice for one second while the
-active modem and page continue unchanged. An explicit modem selection
-supersedes the confirmation.
-Ordinary launches default to Fast. Each modem retains its own controller and
-drafts. Mode changes and pending key loads preserve active intent without
-starting a session with a different key. Robust Modem is retired. See the
+The Modem dropdown offers **Screensaver**, **Fast Modem**, **Matrix Modem**,
+**Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy** and
+**Legacy Monitor**, in that order. Ordinary launches default to Screensaver.
+It shows the Legacy satellite map, rotatable globe and next 24 hours of
+passes without opening audio or radio devices. **Orbit** defaults to **LEO**.
+Choose **GEO** to filter both projections and the pass list. The map shows
+global positions even when the station has no local pass. Changing orbit
+clears the highlighted satellite and pass without changing any modem settings.
+Screensaver uses the station and minimum elevation applied in Legacy. A fresh
+launch uses the locally saved station, falling back to Cedar Park, Texas.
+Selecting a satellite on either map highlights it. Selecting a pass previews its
+peak. Use the timeline to browse the next 24 hours or return to live time.
+Screensaver defers device discovery until a modem is selected.
+
+Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
+opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite
+using the corresponding modem's settings and controller. An explicit
+simulation or Matrix launch still starts Matrix. Each modem retains its own
+controller and drafts. Entering Screensaver releases active radio and audio
+control, cancels pending transmissions including scheduled Matrix sends,
+and closes the separate monitor.
+
+Legacy Monitor opens or raises the separate monitor. Show the choice for
+one second while the active modem and page continue unchanged. From
+Screensaver, open Legacy Console as well so the monitor can operate. An
+explicit modem selection supersedes the confirmation. Mode changes and
+pending key loads preserve active intent without starting a session with a
+different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
 ### Shared transceiver controls

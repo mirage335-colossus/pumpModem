@@ -48,8 +48,13 @@ public:
     // In observer mode the live orbit display remains available, but
     // another panel owns both radio control and the USB sound card.
     void show(bool value,bool observe=false);
+    // Use a dedicated panel and field storage for this display. No radio or
+    // audio endpoint is opened by the screensaver path.
+    std::optional<satellite::Site> applied_site() const {return predictions_.site;}
+    void show_screensaver(bool value,std::optional<satellite::Site> station={});
+    void poll_screensaver();
     bool visible() const { return visible_; }
-    bool tracking() const { return tracking_&&!observing_; }
+    bool tracking() const { return tracking_&&!observing_&&!screensaver_; }
     void external_operator(bool external) {
         if(external_operator_==external)return;
         external_operator_=external;invalidate();
@@ -117,7 +122,8 @@ private:
     // Last disk evidence, distinct from any unsaved local measurements.
     decltype(predictions_.observations) saved_observations_;
     decltype(predictions_.adjustments) saved_adjustments_;
-    satellite::Site site_{30.503322,-97.801092};
+    static constexpr satellite::Site default_site{30.503322,-97.801092};
+    satellite::Site site_=default_site;
     std::map<int,satellite::Orbit> orbits_;
     SatelliteMap map_;
     SatelliteTimeline map_time_;
@@ -180,7 +186,7 @@ private:
     std::optional<ScanRestore> scan_;
     bool scan_warning_=false;
     double next_update_=0,next_usb_=0;
-    bool visible_=false,observing_=false,external_operator_=false,tracking_=true;
+    bool visible_=false,observing_=false,external_operator_=false,tracking_=true,screensaver_=false;
     bool initialized_=false,dirty_=false,ready_=false;
     struct LivePass;
     std::shared_ptr<LivePass> lease_;

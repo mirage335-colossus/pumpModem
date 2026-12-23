@@ -93,6 +93,8 @@ Keep supervising the station even while a different waterfall is visible.
 If you need the Legacy tracker itself, cancel first, then choose **Auto**
 on Legacy Satellite or **FORCE: Legacy Modem**.
 
+Choosing **Matrix Modem** in the selector opens Matrix Console. Choosing
+**Screensaver** releases device control and cancels pending transmissions.
 Opening a Matrix page that uses the Console settings or selecting Fast
 releases Matrix tracking, cancels a scheduled message and restores the
 preceding Matrix link controls. During controlled IC-7100 transmission

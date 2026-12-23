@@ -151,7 +151,7 @@ struct Controller::Impl {
     Waterfall::Clock::time_point capture_retry{};
     Waterfall::Clock::time_point last_satellite_audio{};
     std::string satellite_wait;
-    bool selected=false,watch_keys=false,closing=false,valid=true,failed=false,reconfigure=false,cancelling=false;
+    bool selected=false,watch_keys=false,closing=false,suspended=false,valid=true,failed=false,reconfigure=false,cancelling=false;
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
@@ -619,7 +619,7 @@ struct Controller::Impl {
         // Keep the same search segment when switching CPU/GPU or enabling
         // history. Live FT decoding follows the waterfall in every profile.
         const auto scope=selected?Scope::satellite:detached?Scope::live:Scope::sos_only;
-        monitor.configure(!closing,settings.config.squelch,settings.config.historical_search,scope,gpu);
+        monitor.configure(!closing&&!suspended,settings.config.squelch,settings.config.historical_search,scope,gpu);
     }
     bool offline_suite() const {return suite&&simulation.selected()&&!detached;}
     void suite_mode_changed() {
@@ -842,6 +842,37 @@ void Controller::selected(bool value) {
     else {p.console=true;p.failed=false;}
     p.station_owner();
     p.configure_monitor();p.refresh();
+}
+void Controller::suspend() {
+    auto& p=*impl_;
+    if(p.closing||p.suspended)return;
+    selected(false);
+    close_monitor();
+    radio_page(false);
+    satellite_page(false);
+    suite_page(false);
+    practice_page(false);
+    p.suspended=true;
+    p.pending_tx.reset();
+    p.session.cancel();
+    p.satellites.show(false);
+    p.console_rig.show(false);
+    p.practice.stop_audio();
+    p.clock.cancel();
+    p.clock.invalidate_latest();
+    p.configure_monitor();
+    ++p.revision;
+}
+void Controller::resume() {
+    auto& p=*impl_;
+    if(p.closing||!p.suspended)return;
+    p.suspended=false;
+    p.configure_monitor();
+    ++p.revision;
+}
+bool Controller::suspending() const {
+    const auto& p=*impl_;
+    return p.suspended&&(p.session.active()||p.clock.busy()||p.keys.busy()||!p.traffic.ready_to_close());
 }
 void Controller::station_role(bool observe_matrix,bool external_console,bool external_satellite) {
     auto& p=*impl_;
@@ -1077,6 +1108,13 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::poll() {
     auto& p=*impl_;
+    if(p.suspended&&!p.closing) {
+        // Drain already admitted jobs without reopening capture, scanning
+        // directories or admitting another verification from received text.
+        if(p.clock.busy()&&p.clock.poll())p.time_readout();
+        if(p.keys.busy()&&p.keys.poll(false))++p.revision;
+        return;
+    }
     if((p.clock.busy()||Waterfall::Clock::now()>=p.clock_update)&&p.clock.poll())p.time_readout();
     if(p.practicing)p.update_practice();
     if(p.keys.poll(p.watch_keys)) {
@@ -1871,6 +1909,7 @@ BitmapSource Controller::practice_bitmap(unsigned height) const {
 }
 std::uint64_t Controller::practice_revision() const {return impl_->exercise.plot.revision();}
 std::string Controller::practice_caption() const {return impl_->exercise.caption();}
+std::optional<satellite::Site> Controller::satellite_site() const {return impl_->satellites.applied_site();}
 BitmapSource Controller::satellite_map(bool expanded) const {return impl_->satellites.map_bitmap(expanded);}
 std::uint64_t Controller::satellite_map_revision() const {return impl_->satellites.map_revision();}
 std::string Controller::satellite_map_caption() const {return impl_->satellites.map_caption();}

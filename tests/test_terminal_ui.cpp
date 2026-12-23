@@ -44,7 +44,7 @@ void show_overlay(Application& app,ui::OverlayDefinition overlay) {
     app.show_overlay(std::move(overlay));
 }
 void styled_text_presentation() {
-    Application app({});
+    Application app({});app.select(ui::Field::fast_mode,"fast");
     auto control=declaration(ui::Field::fast_text);
     control.label="Styled text";control.styled_text=true;control.read_only=true;
     control.placement={0,0,0,0,600,90};
@@ -65,7 +65,7 @@ void styled_text_presentation() {
     app.close();
 }
 void disabled_editor_presentation() {
-    Application app({});auto control=declaration(ui::Field::matrix_link_carrier);
+    Application app({});app.select(ui::Field::fast_mode,"matrix");auto control=declaration(ui::Field::matrix_link_carrier);
     // This stable shared fixture is not overwritten by receiver polling.
     control.field=ui::Field::developer_mode;control.scope=ui::ScreenScope::shared;control.label="Effective value";
     auto& state=const_cast<ui::FieldState&>(app.field(control.field));const auto saved=state;
@@ -108,7 +108,7 @@ void option_presentation() {
     app.close();
 }
 void shared_layout_changes() {
-    Application app({});auto editor=declaration(ui::Field::fast_text);editor.label="Layout editor";editor.placement={16,18,0,0,300,72};
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto editor=declaration(ui::Field::fast_text);editor.label="Layout editor";editor.placement={16,18,0,0,300,72};
     auto toggle=declaration(ui::Field::developer_mode);toggle.label="Layout toggle";toggle.placement={350,18,0,0,200,27};
     ui::OverlayDefinition overlay;overlay.controls={editor,toggle};app.show_overlay(overlay);
     terminal::Session session(app);session.resize({120,40,{1,1}});
@@ -156,7 +156,7 @@ void shared_layout_changes() {
     }
 }
 void editing_and_security() {
-    Application app({});auto c=declaration(ui::Field::fast_text);c.label="Portable editor";c.row=0;c.byte_limit=24;
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto c=declaration(ui::Field::fast_text);c.label="Portable editor";c.row=0;c.byte_limit=24;
     ui::OverlayDefinition overlay;overlay.controls={c};show_overlay(app,std::move(overlay));
     terminal::Session session(app);session.resize({80,24,{1,1}});editor_focus(session,"Portable editor");
     session.input(input("alpha\nbeta",true));
@@ -200,7 +200,7 @@ void editable_presets() {
     app.close();
 }
 void focus_choices_and_scroll() {
-    Application app({});auto edit=declaration(ui::Field::fast_text);edit.label="First editor";edit.row=0;
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto edit=declaration(ui::Field::fast_text);edit.label="First editor";edit.row=0;
     auto toggle=declaration(ui::Field::developer_mode);toggle.label="Generic toggle";toggle.row=1;
     auto choice=declaration(ui::Field::fast_mode);choice.label="Generic choice";choice.row=2;
     ui::OverlayDefinition overlay;overlay.controls={edit,toggle,choice};show_overlay(app,std::move(overlay));
@@ -220,7 +220,7 @@ void focus_choices_and_scroll() {
     app.close();
 }
 void focus_boundaries() {
-    Application app({});auto edit=declaration(ui::Field::fast_text);edit.label="First editor";edit.row=0;
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto edit=declaration(ui::Field::fast_text);edit.label="First editor";edit.row=0;
     ui::Control label{};label.kind=ui::Kind::label;label.label="Skipped label";label.row=1;label.scope=ui::ScreenScope::shared;
     auto toggle=declaration(ui::Field::developer_mode);toggle.label="Last control";toggle.row=2;
     ui::Control disabled{};disabled.kind=ui::Kind::action;disabled.command=ui::Command::fast_cancel;disabled.label="Disabled action";disabled.row=3;disabled.scope=ui::ScreenScope::shared;
@@ -242,7 +242,7 @@ void focus_boundaries() {
     check(find(session,"[ ] Last control").focused,"reverse traversal with no focus did not start at the last control");
     app.close();
 
-    Application main_app({});terminal::Session main_session(main_app);main_session.resize({80,24,{1,1}});
+    Application main_app({});main_app.select(ui::Field::fast_mode,"fast");terminal::Session main_session(main_app);main_session.resize({80,24,{1,1}});
     main_session.input(key(terminal::Key::tab));
     const auto first_tab=std::find_if(main_session.scene().primitives.begin(),main_session.scene().primitives.end(),[](const auto& p){return p.focused;});
     check(first_tab!=main_session.scene().primitives.end(),"main page has no initial focus");
@@ -251,7 +251,7 @@ void focus_boundaries() {
     check(find(main_session,tab_label).focused,"Shift+Tab wrapped from the first page tab");main_app.close();
 }
 void incremental_page_scroll() {
-    Application app({});std::vector<std::string> labels;labels.reserve(60);
+    Application app({});app.select(ui::Field::fast_mode,"fast");std::vector<std::string> labels;labels.reserve(60);
     ui::OverlayDefinition overlay;
     for(unsigned n=0;n<60;++n) {
         labels.push_back("Scroll row "+std::to_string(n));
@@ -277,7 +277,7 @@ void incremental_page_scroll() {
     check(find(session,"Scroll row 59").bounds.y==bottom,"PageDown scrolled beyond the final content");app.close();
 }
 void document_resize_scroll() {
-    Application app({});ui::OverlayDefinition overlay;
+    Application app({});app.select(ui::Field::fast_mode,"fast");ui::OverlayDefinition overlay;
     const auto edit=declaration(ui::Field::fast_text);
     overlay.controls.reserve(50);
     for(unsigned n=0;n<50;++n) {
@@ -366,7 +366,7 @@ void draft_submit_shortcuts() {
     }
 }
 void plot_expansion() {
-    Application app({});app.edit(ui::Field::fast_text,"Plot fixture");
+    Application app({});app.select(ui::Field::fast_mode,"fast");app.edit(ui::Field::fast_text,"Plot fixture");
     auto plot=declaration(ui::Field::fast_qr_brightness);
     for(const auto& control:ui::console_screen())if(control.kind==ui::Kind::bitmap&&control.bitmap==ui::Bitmap::fast_qr)plot=control;
     plot.label="Portable plot";plot.row=0;
@@ -397,7 +397,7 @@ void plot_expansion() {
 }
 void overlay_focus_policy() {
     for(bool restore:{true,false}) {
-        Application app({});app.edit(ui::Field::fast_text,"origin");terminal::Session session(app);session.resize({80,300,{1,1}});
+        Application app({});app.select(ui::Field::fast_mode,"fast");app.edit(ui::Field::fast_text,"origin");terminal::Session session(app);session.resize({80,300,{1,1}});
         editor_focus(session,"Message");session.input(key(terminal::Key::end,true));
         auto control=declaration(ui::Field::developer_mode);control.label="Temporary toggle";control.row=0;
         ui::OverlayDefinition first;first.controls={control};first.policy.restore_focus=restore;show_overlay(app,first);session.resize({80,300,{1,1}});
@@ -418,7 +418,7 @@ void popup_binding_identity() {
     check(app.field(ui::Field::matrix_link_loss).text==expected,"visibility changes retargeted an open editable dropdown");app.close();
 }
 void empty_record_placeholder() {
-    Application app({});auto list=declaration(ui::Field::fast_files);list.row=0;
+    Application app({});app.select(ui::Field::fast_mode,"fast");auto list=declaration(ui::Field::fast_files);list.row=0;
     ui::OverlayDefinition overlay;overlay.controls={list};show_overlay(app,std::move(overlay));
     terminal::Session session(app);session.resize({80,24,{1,1}});find(session,list.empty_text);app.close();
 }
@@ -521,7 +521,7 @@ void record_scrolling() {
     app.close();
 }
 void path_dialog_policy() {
-    Application app({});terminal::Session session(app);session.resize({80,24,{1,1}});
+    Application app({});app.select(ui::Field::fast_mode,"fast");terminal::Session session(app);session.resize({80,24,{1,1}});
     const auto original=app.field(ui::Field::fast_file).text;
     app.activate(ui::Command::fast_choose_file);session.tick();
     find(session,"Choose fast source file");

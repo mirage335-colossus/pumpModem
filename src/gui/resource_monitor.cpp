@@ -276,6 +276,7 @@ void ResourceMonitor::start() {
 void ResourceMonitor::stop() {
 #ifndef DATAPUMP_EXECUTION_FIBERS
     sampler_.request_stop();
+    attempted_=false; // A later Matrix selection can restart sampling.
 #endif
 }
 

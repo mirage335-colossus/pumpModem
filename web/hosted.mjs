@@ -53,7 +53,7 @@ window.addEventListener('message',event=>{
 parent.postMessage({type:'datapump-ready',nonce},'*');
 </script>`;
     let port=null,alive=true,bound=false,currentService=null,currentGeneration='0',removeHandshake=()=>{};const pending=[];let pendingBytes=0;const serviceJobs=new Map();
-    const audio=new BrowserAudio(event=>send(encodeAudio(event)),{environment:window,status});
+    const audio=new BrowserAudio(event=>send(encodeAudio(event)),{environment:window,status,allowed:false});
     const ready=new Promise((resolve,reject)=>{
         const handshake=event=>{
             if(!alive||event.source!==frame.contentWindow||event.data?.nonce!==nonce)return;
@@ -107,6 +107,8 @@ parent.postMessage({type:'datapump-ready',nonce},'*');
         // application session. File frames go exclusively to its file service.
         feed(bytes){const message=decodeFrame(bytes);
             if(message.type==='snapshot') {
+                audio.setAllowed(message.snapshot.audioAllowed===true)
+                    .catch(error=>status({state:'error',reason:error?.message||String(error)}));
                 const next=message.snapshot.service;
                 if(currentService&&(next?.id!==currentService.id||message.snapshot.generation!==currentGeneration))
                     for(const job of serviceJobs.values())job.abort();

@@ -430,7 +430,7 @@ struct Controller::Impl {
     std::vector<KeyEntry> keys;
     std::string private_key_display,amateur_key_display;
     std::uint64_t revision=0,service_id=0,history_id=0;
-    bool closing=false,key_loading=false;
+    bool closing=false,key_loading=false,suspended=false;
     std::atomic_bool entropy_device_reserved=false;
     bool tape_time_valid=true,show_transmit_tape_time=false;
     C pending_start=C::none;
@@ -2849,6 +2849,37 @@ void Controller::set_selected(bool selected) {
     }
 
     ++p.revision;p.refresh();
+}
+void Controller::suspend() {
+    auto& p=*impl_;
+    if(p.closing||p.suspended)return;
+    set_selected(false);
+    p.suspended=true;
+    p.revoke_clock_sync();
+    p.suite_estimate_requested=false;
+    p.suite_estimate_worker.request_stop();
+    if(p.suite) {
+        p.suite->cancelled=true;
+        if(p.suite->simulations)p.suite->simulations->stop(false);
+    }
+    p.discard_pending_start();
+    // A normal noise cancellation drains its terminal. Screensaver has no
+    // output owner, so release even a noise or duplex loopback session.
+    p.session.cancel();
+    p.session.force_stop_noise();
+    p.worker.request_stop();
+    ++p.revision;
+}
+void Controller::resume() {
+    auto& p=*impl_;
+    if(p.closing||!p.suspended)return;
+    p.suspended=false;
+    ++p.revision;
+}
+bool Controller::suspending() const {
+    const auto& p=*impl_;
+    return p.suspended&&(p.session.active()||p.key_loading||p.loopback_preflighting||
+        p.clock_worker.joinable()||p.suite_estimate_worker.joinable()||bool(p.suite));
 }
 void Controller::set_developer_mode(bool enabled) {
     auto& p=*impl_;if(p.developer_mode==enabled)return;

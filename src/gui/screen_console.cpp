@@ -46,7 +46,8 @@ const std::vector<PageDefinition>& pages() {
         {.id=Page::legacy_practice,.name="legacy-practice",.title="Morse practice",
          .tab_width=142,.developer_only=true},
         {.id=Page::legacy_suites,.name="legacy-suites",.title="Sim / Live",
-         .tab_width=112,.developer_only=true}
+         .tab_width=112,.developer_only=true},
+        {Page::screensaver,"screensaver","Screensaver",false,112}
     };
     return definitions;
 }
@@ -55,7 +56,7 @@ const std::vector<Control>& console_screen() {
         std::vector<Control> result{
             shared(Kind::label,Field::count,Command::none,"DATA PUMP",Slot::header),
             shared(Kind::choice,Field::fast_mode,Command::none,"",Slot::fast_mode,
-                "Choose a modem, open Matrix Satellite directly, or open Legacy Monitor in a separate window while keeping this modem active."),
+                "Choose Screensaver for map-only viewing, a modem for its console, Satellite Radiotellegraphy for Legacy satellite operation, or Legacy Monitor for a separate window."),
             [] {auto c=shared(Kind::label,Field::matrix_header_status,Command::none,"",Slot::matrix_header_status,
                 "Legacy SOS distress notifications and Matrix operation status.");
                 c.purpose=ControlPurpose::presentation;return c;}(),
@@ -98,6 +99,32 @@ const std::vector<Control>& console_screen() {
         const auto& fast=fast_ui::screen();result.insert(result.end(),fast.begin(),fast.end());
         const auto& legacy=legacy_ui::screen();result.insert(result.end(),legacy.begin(),legacy.end());
         const auto& matrix=matrix_ui::screen();result.insert(result.end(),matrix.begin(),matrix.end());
+        // Read-only orbit visualization shares the satellite map widgets with
+        // Legacy, but has no radio, audio, or transmit controls.
+        auto viewer=[](Kind kind,Field field,Bitmap bitmap,const char* label,const char* help) {
+            Control c{kind,field,Command::none,bitmap,Page::screensaver,0,label};
+            c.scope=ScreenScope::shared;c.help=help;c.purpose=ControlPurpose::presentation;
+            c.persistent=kind==Kind::choice;
+            return c;
+        };
+        auto map=viewer(Kind::bitmap,Field::count,Bitmap::legacy_sat_map,"Satellite map",
+            "Select a satellite for visualization. Drag the globe to rotate it. The map shows predicted positions and coverage.");
+        map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
+        result.push_back(map);
+        auto timeline=viewer(Kind::scrollbar,Field::legacy_sat_history,Bitmap::none,"Map time",
+            "Preview the next 24 hours. Return to the left edge to follow the current time.");
+        timeline.horizontal_scrollbar=true;timeline.wheel_step=60;result.push_back(timeline);
+        auto passes=viewer(Kind::list,Field::legacy_sat_passes,Bitmap::none,"Predicted passes · next 24 hours",
+            "Select a pass to preview its peak on the map.");
+        passes.list_row_height=40;passes.scrollable=true;result.push_back(passes);
+        result.push_back(viewer(Kind::choice,Field::satellite_orbit,Bitmap::none,"Orbit",
+            "Show low Earth orbit or geostationary satellites on the map and in the pass list."));
+        result.push_back(viewer(Kind::choice,Field::legacy_sat_projection,Bitmap::none,"Map view",
+            "Switch between the world map and the rotatable globe."));
+        result.push_back(viewer(Kind::choice,Field::legacy_sat_exaggeration,Bitmap::none,"Altitude",
+            "Exaggerate satellite altitude on the globe."));
+        result.push_back(viewer(Kind::choice,Field::legacy_sat_rotation,Bitmap::none,"Rotation",
+            "Rotate the globe or drag it directly."));
         return result;
     }();
     return controls;

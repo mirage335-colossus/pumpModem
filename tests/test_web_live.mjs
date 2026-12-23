@@ -424,7 +424,11 @@ async function scenario(options,rate) {
         await wait(()=>ready,'runtime initialization',30000);await wait(()=>snapshot!==null,'initial presentation',30000);
         const control=label=>snapshot.controls.find(c=>c.label===label);
         const modem=snapshot.controls.find(c=>c.options?.some(o=>o.label==='Fast Modem'));
-        assert(modem&&modem.options.find(o=>o.id===modem.selected)?.label==='Fast Modem','fixture must start in default Fast live mode');
+        assert(modem&&modem.options.find(o=>o.id===modem.selected)?.label==='Screensaver','map-only launch missing');
+        assert.equal(metrics.captureStarts,0,'map-only launch requested capture');
+        await transport.send(encodeEvent({version:1,generation:snapshot.generation,sequence:String(++sequence),
+            target:modem.id,kind:2,value:modem.options.find(o=>o.label==='Fast Modem').id}));
+        await wait(()=>control('Channel profile'),'select Fast receiver');
         assert.equal(control('Channel profile')?.selected,'acoustic-short','fixture must start in the short acoustic room');
         // Keep the default receiver profile. The physical link independently
         // supplies and verifies 22 dB SNR at the microphone.
@@ -502,9 +506,12 @@ async function scenario(options,rate) {
         // An earlier recording would use a stale waveform epoch.
         if(!options.fds)connectSender();
         await wait(()=>peerReady&&senderSnapshot!==null,'sender runtime initialization',30000);
-        assert.equal(senderControl('Channel profile')?.selected,'acoustic-short','sender must start in the short acoustic room');
         const senderEvent=(target,kind,value)=>senderTransport.send(encodeEvent({version:1,
             generation:senderSnapshot.generation,sequence:String(++senderSequence),target,kind,value}));
+        const senderModem=senderSnapshot.controls.find(c=>c.options?.some(o=>o.label==='Fast Modem'));
+        await senderEvent(senderModem.id,2,senderModem.options.find(o=>o.label==='Fast Modem').id);
+        await wait(()=>senderControl('Channel profile'),'select Fast sender');
+        assert.equal(senderControl('Channel profile')?.selected,'acoustic-short','sender must start in the short acoustic room');
         assert.equal(senderControl('Expected')?.selected,expectedSnr,'sender must use the same acoustic preset');
         await senderAudio.enable(readAsset('audio_worklet.js'),{microphone:true});
         await wait(()=>senderAudio.clockOffset!==null&&senderControl('Message')?.enabled,'sender audio ready');

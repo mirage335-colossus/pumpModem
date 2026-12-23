@@ -151,10 +151,21 @@ void bitmap_history() {
     check(max_wide.width()==1280&&max_wide.height()==160,"Web wide raster exceeded the shared pixel budget");
 }
 void envelopes_and_edits() {
-    Application app({});web::Bridge bridge(app);
+    {
+        Application initial_app({});web::Bridge initial_bridge(initial_app);
+        check(initial_app.field(ui::Field::fast_mode).selected=="screensaver"&&initial_app.page()==ui::Page::screensaver,
+              "Web default did not open Screensaver");
+        const auto initial=initial_bridge.snapshot(360,640);
+        check(initial.find("\"audioAllowed\":false")!=std::string::npos,"Screensaver enabled browser audio");
+        check(initial.find("Satellite Radiotellegraphy")!=std::string::npos&&
+              initial.find("Fast Modem")!=std::string::npos,"Web selector omitted modem choices");
+        initial_app.close();
+    }
+    Application app({});app.select(ui::Field::fast_mode,"fast");web::Bridge bridge(app);
     auto e=event(bridge,web::EventKind::edit,1,1);e.value="x";
     check(!bridge.accept(e).accepted,"Input before snapshot must fail");
     auto snapshot=bridge.snapshot(360,640);const auto message=id(snapshot,"Message");
+    check(snapshot.find("\"audioAllowed\":true")!=std::string::npos,"Fast did not allow browser audio");
     e=event(bridge,web::EventKind::edit,message,1);e.version=99;
     check(!bridge.accept(e).accepted,"Protocol mismatch accepted");e.version=web::protocol_version;
     e.value="<script>literal & text</script>";
@@ -297,7 +308,7 @@ void matrix_long_editor_bounds() {
     app.close();
 }
 void layers_and_services() {
-    Application app({});web::Bridge bridge(app);auto snapshot=bridge.snapshot();
+    Application app({});app.select(ui::Field::fast_mode,"fast");web::Bridge bridge(app);auto snapshot=bridge.snapshot();
     const auto message=id(snapshot,"Message");const auto old=event(bridge,web::EventKind::edit,message,1);
     ui::OverlayDefinition overlay;
     ui::Control editor{};editor.kind=ui::Kind::text;editor.field=ui::Field::fast_text;editor.scope=ui::ScreenScope::fast;
@@ -320,7 +331,7 @@ void layers_and_services() {
     check(!bridge.accept(result).accepted,"Duplicate service completion accepted");app.close();
 }
 void momentary_actions() {
-    Application app({});web::Bridge bridge(app);
+    Application app({});app.select(ui::Field::fast_mode,"fast");web::Bridge bridge(app);
     const auto show=[&] {
         ui::OverlayDefinition overlay;
         ui::Control key{};key.kind=ui::Kind::action;key.label="Held test key";key.scope=ui::ScreenScope::fast;
@@ -425,7 +436,7 @@ void navigation_withdrawal() {
     app.close();
 }
 void service_completion_routing() {
-    Application app({});web::Bridge bridge(app);bridge.snapshot();
+    Application app({});app.select(ui::Field::fast_mode,"fast");web::Bridge bridge(app);bridge.snapshot();
     app.toggle(ui::Field::fast_encryption,true);app.activate(ui::Command::fast_generate_key);
     const auto snapshot=bridge.snapshot();const auto at=snapshot.find("\"service\":{\"id\":\"");
     check(at!=std::string::npos,"Key generation save request omitted");

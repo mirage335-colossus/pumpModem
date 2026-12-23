@@ -1,9 +1,10 @@
 # Robust Modem retirement
 
-The desktop, terminal, framebuffer, browser and native worker share three
-modem choices. **Fast** remains the ordinary desktop default. **Matrix** is
-the default for an explicit simulation launch, including zLab simulation.
-**Legacy** needs live audio and remains disabled in simulation-only sessions.
+The desktop, terminal, framebuffer, browser and native worker share the modem
+selector. **Screensaver** is the ordinary desktop default and displays local
+satellite predictions without claiming devices. **Matrix** is the default for
+an explicit simulation launch, including zLab simulation. **Legacy** needs live
+audio and remains disabled in simulation-only sessions.
 A saved Robust selector or page cannot start a different modem. The CLI
 rejects retired audio commands before it opens files or audio devices.
 

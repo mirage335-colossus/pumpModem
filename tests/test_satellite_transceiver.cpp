@@ -12,11 +12,11 @@
 #include <thread>
 
 namespace {
-std::atomic<unsigned> captures{},playbacks{};
+std::atomic<unsigned> captures{},playbacks{},enumerations{};
 }
 // Even an erroneous ownership change cannot open the host sound card.
 namespace datapump::audio {
-std::vector<Device> devices() {return {{"fixture","Fixture audio"}};}
+std::vector<Device> devices() {++enumerations;return {{"fixture","Fixture audio"}};}
 void capture(std::uint32_t,const std::string&,const CaptureCallback&,std::stop_token,StreamFormatCallback,Options) {
     ++captures;
     throw std::runtime_error("Unexpected capture without a paired radio");
@@ -88,6 +88,59 @@ void poll_until(Application& app,auto done,const char* message) {
     } while(std::chrono::steady_clock::now()<deadline);
     throw std::runtime_error(std::string(message)+" · "+app.field(F::matrix_status).text+
         " / "+app.field(F::legacy_status).text);
+}
+void screensaver(matrix_ui::SatelliteHardware hardware) {
+    int usb=0;
+    hardware.discover=[&](auto,auto) {++usb;return matrix_ui::Ic7100Usb{};};
+    Application app({},std::move(hardware));
+    app.start();
+    const auto& map=declaration([](const auto& c){return c.page==P::screensaver&&c.bitmap==ui::Bitmap::legacy_sat_map;});
+    const auto& list=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::legacy_sat_passes;});
+    check(app.page()==P::screensaver&&app.idle_view()&&app.control(map).visible&&app.control(list).visible&&
+          !app.control(scale()).visible&&!app.control(row(F::transceiver_radio)).visible,"Not a map-only startup");
+    app.tick();
+    const auto scene=app.bitmap(map).revision;
+    for(int i=0;i<4;++i) {
+        std::this_thread::sleep_for(42ms);
+        check(!app.tick()&&app.bitmap(map).revision==scene,"Idle map repainted at modem cadence");
+    }
+    for(const auto projection:{"globe","flat"}) {
+        app.select(F::legacy_sat_projection,projection);
+        check(app.tick()&&app.bitmap(map).pannable==(std::string_view(projection)=="globe"),
+              "Screensaver did not apply the projection");
+        for(const auto size:{app.window_sizing(),WindowSizing{ui::legacy_min_width,ui::legacy_min_height}}) {
+            const auto image=app.control_layout(map,size.width,size.height).frame;
+            const auto passes=app.control_layout(list,size.width,size.height).frame;
+            check(image.h>300&&passes.h>100&&passes.w>=380&&
+                  (image.x+image.w<passes.x||image.y+image.h<passes.y),"Map or passes obscured");
+        }
+    }
+    const auto& rows=app.field(list.field).records;
+    const auto pass=std::ranges::find_if(rows,[](const auto& r){return r.enabled;});
+    check(pass!=rows.end(),"Missing Screensaver forecast");
+    app.select(list,pass->id);
+    app.select(F::transceiver_radio,"usb");
+    app.select(F::transceiver_tuning,"legacy");
+    app.activate(C::legacy_sat_listen);
+    app.tick();
+    check(!app.poll_count()&&!enumerations&&!usb&&!captures&&!playbacks&&
+          app.field(F::transceiver_tuning).selected=="auto"&&app.idle_view(),
+          "Screensaver polled a modem or attempted hardware discovery");
+    // Apply a station in the QO-100 footprint without saving a prediction
+    // file. Leave another coordinate uncommitted to check which is copied.
+    app.select(F::fast_mode,"legacy-satellite");
+    app.activate(C::legacy_sat_setup);
+    app.edit(F::legacy_sat_latitude,"51.50");
+    app.edit(F::legacy_sat_longitude,"-0.12");
+    app.activate(C::legacy_sat_apply);
+    app.edit(F::legacy_sat_longitude,"-97.80");
+    app.select(F::fast_mode,"screensaver");
+    app.select(F::satellite_orbit,"geo");
+    check(std::ranges::any_of(app.field(list.field).records,[](const auto& r){
+        return r.enabled&&r.cells.front().text.starts_with("QO-100")&&r.cells[1].text=="Continuous";
+    })&&!usb&&!captures&&!playbacks,"GEO view did not use the applied London station");
+    app.close();
+    poll_until(app,[&]{return app.finished();},"Screensaver did not close");
 }
 void preset(const matrix_ui::SatelliteHardware& hardware) {
     // Use an independent Console so the preset's link assumptions cannot
@@ -317,6 +370,16 @@ void reservation(Application& app) {
     app.activate(cancel);
     check(!app.control(cancel).visible&&app.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
           "Observer's header action failed to cancel the Matrix message");
+    app.select(F::fast_mode,"satellite");
+    app.dispatch(C::matrix_run_operation);
+    check(app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled"),"Unable to rearm");
+    app.select(F::fast_mode,"legacy-satellite");
+    app.select(F::fast_mode,"screensaver");
+    poll_until(app,[&]{return app.idle_view();},"Screensaver did not release the station");
+    check(!app.detached_monitor()&&app.field(F::satellite_tx_plan).text.starts_with("No TX scheduled")&&
+          app.field(F::transceiver_tuning).selected=="auto"&&app.field(F::matrix_message_text).text=="Hi",
+          "Screensaver kept the scheduled send or lost the draft");
+    app.select(F::fast_mode,"legacy-satellite");
     app.preset(row(F::transceiver_tuning),"auto");
     check_header(app,true);
     app.select(F::legacy_sat_target,"0");
@@ -438,6 +501,7 @@ int main() {
         hardware.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture",false};};
         double wall=1797778800.;
         hardware.satellite_clock=[&] {return wall;};
+        screensaver(hardware);
         preset(hardware);
         Application app({.simulation=true},std::move(hardware));
         app.start();

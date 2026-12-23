@@ -1106,6 +1106,19 @@ void satellite_modem_handoff() {
     const auto last=app.field(F::legacy_history_scroll).scroll.maximum;
     wait([&]{return paired()&&app.field(F::legacy_history_scroll).scroll.maximum>last;},
          "Reconnecting the paired radio did not restore the Legacy waterfall");
+    app.select(F::fast_mode,"legacy-monitor");
+    app.select(F::fast_mode,"screensaver");
+    wait([&]{return app.idle_view()&&!fixture::inputs&&!fixture::outputs;},
+         "Screensaver did not release an active USB input");
+    check(!app.detached_monitor()&&!app.audio_allowed(),"Screensaver retained the detached monitor");
+    const int stopped=fixture::capture_starts.load();
+    app.select(F::legacy_sat_projection,"globe");
+    for(int i=0;i<5;++i) {app.tick();std::this_thread::sleep_for(45ms);}
+    check(!fixture::inputs&&fixture::capture_starts==stopped,"Screensaver reopened USB audio");
+    app.select(F::fast_mode,"legacy-satellite");
+    feed();
+    wait([&]{return app.audio_allowed()&&paired()&&fixture::capture_starts>stopped;},
+         "Satellite Radiotellegraphy did not resume the paired input");
     app.close();wait([&]{return app.finished()&&!fixture::inputs;},"Satellite handoff did not close");
     check(!fixture::overlap&&fixture::default_captures==defaults&&fixture::playback_starts==outputs&&!radio->key_entered,
           "Satellite handoff overlapped input, used a default microphone, or transmitted");

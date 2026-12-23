@@ -30,7 +30,8 @@ export async function boot({root,factorySource,wasmBytes,workletSource,workerSou
         const id=++nextId;pendingBytes+=bytes.byteLength;
         return new Promise((resolve,reject)=>{pending.set(id,{resolve,reject,size:bytes.byteLength});worker.postMessage({type:'feed',id,bytes},[bytes.buffer]);});
     };
-    const audio=new BrowserAudio(event=>send(encodeAudio(event)),{environment,status:value=>{
+    enable.disabled=true;
+    const audio=new BrowserAudio(event=>send(encodeAudio(event)),{environment,allowed:false,status:value=>{
         if(value.state==='ready')status.textContent=`Audio enabled at ${value.rate} Hz. Keep this page in the foreground. Microphone processing depends on the browser and device.`;
         else if(value.state==='interrupted'||value.state==='playback-failed')status.textContent=value.reason;
     }});
@@ -101,7 +102,14 @@ export async function boot({root,factorySource,wasmBytes,workletSource,workerSou
         });
     };
     const decoder=new FrameDecoder(message=>{
-        if(message.type==='snapshot')present(message.snapshot);
+        if(message.type==='snapshot') {
+            const allowed=message.snapshot.audioAllowed===true;
+            if(allowed&&enable.disabled)status.textContent='Choose Enable audio to use the selected modem.';
+            enable.disabled=!allowed;
+            audio.setAllowed(allowed).catch(error=>{status.textContent=error?.message||String(error);});
+            if(!allowed)status.textContent='Screensaver is map only. Choose a modem to enable audio.';
+            present(message.snapshot);
+        }
         else if(message.type==='audio')audio.accept(message.event);
         else if(message.type==='clock')audio.clock(message);
         else if(message.type==='error'){renderer.error(message.error);for(const download of downloads.values())download.reject(new Error(message.error));downloads.clear();}
@@ -143,6 +151,8 @@ export async function boot({root,factorySource,wasmBytes,workletSource,workerSou
     stop.addEventListener('click',()=>audio.stop().catch(fail));
     const close=()=>{if(!alive)return;alive=false;renderer.destroy();audio.stop().catch(()=>{});worker.postMessage({type:'close'});worker.terminate();fail(new Error('Application closed'));};
     environment.addEventListener('pagehide',close,{once:true});
-    await ready;status.textContent='Ready. Enable browser audio when you want to use the microphone or speaker.';
+    await ready;
+    if(enable.disabled)status.textContent='Screensaver is map only. Choose a modem to enable audio.';
+    else status.textContent='Ready. Enable browser audio when you want to use the microphone or speaker.';
     return {close,renderer,audio};
 }

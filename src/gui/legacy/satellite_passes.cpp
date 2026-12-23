@@ -27,7 +27,13 @@ std::string local_start(Site site,double utc) {
     return stamp.substr(5,zone.size()>3?11:14)+" "+zone;
 }
 ui::Record columns(std::string id,std::string satellite,std::string start,std::string peak,
-                   std::string span,std::string until,ui::TextTone tone,bool header=false) {
+                   std::string span,std::string until,ui::TextTone tone,bool header,bool wide) {
+    if(wide)return {std::move(id),{
+        {std::move(satellite),8,10,100,22,13,tone,header},
+        {std::move(start),110,10,158,22,13,tone,header},
+        {std::move(peak),270,10,58,22,13,tone,header},
+        {std::move(span),330,10,78,22,13,tone,header},
+        {std::move(until),410,10,78,22,13,tone,header}},!header};
     const int height=header?40:20;
     return {std::move(id),{
         {std::move(satellite),4,0,81,height,12,tone,header},
@@ -58,7 +64,7 @@ double reference_rf(const Mode& mode,bool beacon) {
     return beacon&&mode.selected_beacon_hz()?mode.selected_beacon_hz():mode.downlink_hz;
 }
 
-void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now) {
+void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool wide=false) {
     std::string text="Start ";
     if(estimate.start_seconds) {
         const auto ticks=std::max(1L,std::lround(std::ceil(*estimate.start_seconds*10)));
@@ -79,7 +85,7 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now) {
         case PassUncertainty::mixed:text+="Fit/TLE";break;
         }
     }
-    row.cells.push_back({std::move(text),5,19,-2,20,12,ui::TextTone::muted});
+    row.cells.push_back({std::move(text),wide?490:5,wide?10:19,-2,20,12,ui::TextTone::muted});
 }
 }
 
@@ -175,7 +181,9 @@ void SatellitePanel::update_passes() {
         if(std::abs(now-orbit.epoch_utc())>7*day)stale=true;
     }
     if(stale)note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
-    rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",ui::TextTone::normal,true));
+    const bool wide=screensaver_&&f(F::legacy_sat_projection).selected=="flat";
+    rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",ui::TextTone::normal,true,wide));
+    if(wide)rows.back().cells.push_back({"Estimated uncertainty",490,10,-2,22,13,ui::TextTone::normal,true});
     const auto headings=rows.size();
     for(const auto& w:forecast_->windows) {
         const auto& pass=w.pass;
@@ -200,7 +208,7 @@ void SatellitePanel::update_passes() {
         rows.push_back(columns(w.id,name,pass.continuous?"Continuous":local_start(site_,pass.start_utc),
             std::to_string(std::lround(pass.peak_elevation_deg))+"°",
             pass.continuous?"24h+":interval(std::lround(pass.end_utc-pass.start_utc)),
-            underway?"Now":interval(std::ceil(pass.start_utc-now)),tone));
+            underway?"Now":interval(std::ceil(pass.start_utc-now)),tone,false,wide));
         const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
         double rf=reference_rf(modes[*index],beacon);
         // Auto collapses AO-7 A and B. Quote the larger of the two RX
@@ -208,7 +216,7 @@ void SatellitePanel::update_passes() {
         if(automatic&&w.norad==7530)for(const auto& location:map_positions_)
             if(location.compatible&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
-        annotate(rows.back(),rf,w.uncertainty,pass.continuous);
+        annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide);
     }
     if(rows.size()==headings) {
         if(!available)

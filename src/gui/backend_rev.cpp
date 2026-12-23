@@ -2058,7 +2058,7 @@ int run(Launch launch) {
             app->smoke_layout_pending=launch.smoke;
             if(app->application.smoke_passed())app->scroll_page(launch.scroll);
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        std::this_thread::sleep_for(std::chrono::milliseconds(app->application.idle_view()?32:4));
     }
     return app->application.result();
 }
