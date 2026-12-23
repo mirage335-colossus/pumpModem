@@ -236,36 +236,31 @@ down while keeping the receiver in place. A low return needs a negative
 adjustment. A missing spot or another caller's drift cannot establish this
 correction. See the [JO-97 comparison and limitations](../_ref/satellite/Astra-6.3/jo97-uplink.md).
 
-**RF power and audio drive.** The default **FT Auto** can request full
-radio power when you select FT4 or FT8 on RS-44, JO-97 or TO-108. It keeps
-the 1 W ceiling on AO-73 and for voice, Morse and other data. AO-7 and
-FO-29 FT presets remain receive-only. Hearing an FT signal does not change
-the selected operation. Scans leave RF power alone and only the operator
-can start a transmission.
-
-FT Auto also falls back to 1 W if the actual uplink could enter a visible
-AO-7, AO-73 or FO-29 passband. The display names the possible overlap.
-The check includes unselected spacecraft and looks ahead through radio
-preparation, the longest wait for the selected slot parity and a whole
-frame. FT Auto and explicit Auto use the closest predicted range during
-that interval to set FT power. This covers 25.75 seconds for FT4 and
-48.25 seconds for FT8, including a one-second guard. The display uses
-the current range to estimate demand, which can be lower on approach.
-The radio holds a single setting during the send. This prediction depends
-on local orbital data and unmeasured spacecraft shifts.
-
-**Auto** extends automatic power and the 1 W overlap ceiling to the
-other linear operations. The selected relay itself counts if sensitive.
-Before keying voice or open-ended data, Legacy checks the next 30 seconds.
-Longer transmissions can outlast this forecast. The cap changes requested
-RF drive, leaving the Legacy waveform alone. **Auto · no overlap cap**
-selects the previous explicit Auto behavior. It skips that reduction but
-retains the individual relay's drive model and peak limits.
-Choose **1% max** to limit RF to the lowest step, or a maximum of 0.5, 1, 2
-or 4 W. Check **Setup → Net TX gain** before transmitting. Enter antenna
-gain toward the spacecraft less feedline and other station losses in dB.
+**RF power and audio drive.** Legacy Satellite and Matrix Satellite
+offer the same **TX power** choices under USB control. Each tab keeps
+its own selection. The default **Auto** can request full radio power
+for SSB voice, Morse, FT4, FT8 and other data on linear relays.
+The 13 numeric choices from **1 µW** through **4 W** are ceilings.
+For example, selecting 4 W lets the planner request 2 W if that is
+enough for the selected relay. Check **Setup → Net TX gain** before
+transmitting. Enter antenna gain toward the spacecraft less feedline
+and other station losses in dB.
 The default is 0 dBi. Higher gain reduces the radio power needed to reach
-the same target. The pass display shows the gain and requested watts.
+the same target.
+
+Legacy preserves each mode's native waveform. Matrix courtesy settings
+have no effect here. Legacy does not lower drive automatically for
+other satellites with overlapping uplinks. Check the passbands and use
+a lower ceiling when necessary. AO-7 and FO-29 FT presets remain
+receive-only. Scans leave RF power alone. Hearing a call cannot start
+a transmission or change the power setting.
+
+For FT4 and FT8 the planner checks the closest predicted approach during
+radio preparation, the longest wait for the selected slot parity and a
+whole frame. This covers 25.75 seconds for FT4 and 48.25 seconds for FT8,
+including a one-second guard. The radio holds the selected RF step through
+the send. The displayed demand uses the current range and can be lower
+on approach. Voice and open-ended data use the current range before PTT.
 
 On LEO linear relays Legacy estimates the drive for a continuous tone to demand **20% of
 nominal sustained satellite output** before shared compression. Legacy
@@ -274,11 +269,17 @@ a missed reply. There is no blanket 10 W LEO EIRP limit. AO-73 retains a
 modeled peak EIRP limit of about 25 W. Choose a lower station limit as
 needed, especially for a directional antenna.
 
-The Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or **1.75 W on
-70 cm**, except **AO-7 B** at **0.35 W**. A numeric maximum takes priority
-over these minima. The drive calculation can reduce the setting further.
-A request below an available step can leave only RX. **Auto** uses 1 W
-for FM. Console preserves the operator's RF setting.
+At 0 dBi the Auto minimum is 1.75 W, rounded up to **2 W on 2 m** or
+**1.75 W on 70 cm**, except **AO-7 B** at **0.35 W**. Positive net gain
+reduces these minima. Numeric ceilings bypass the Auto minimum. **Auto**
+uses 1 W for FM repeaters. Console preserves the operator's RF setting.
+
+The pass display shows the planned RF setting as a percentage. Below
+the first radio step, a selection such as **2 mW** declares the station's
+effective output at **RF 1%**. Verify that output with the station's
+attenuation in place. The software cannot command a fraction of a radio
+step. If the planner itself needs less than one step with an ordinary
+ceiling, the split may be unavailable.
 
 For linear Auto, check **Setup** for the chosen gain and the estimated
 demand at the current range and held setting. Hardware limits can leave
@@ -286,8 +287,7 @@ demand below target. At full RF setting the display gives the remaining
 shortfall in dB against the modeled target. This does not measure the
 receiver's decoding margin. Minimum steps or a changing range can put
 demand above target.
-Speech and keyed Morse may average much less. Legacy uses its ordinary
-waveforms without Matrix courtesy shaping. These values describe the
+Speech and keyed Morse may average much less. These values describe the
 [nominal power model](../_ref/satellite/Astra-6.3/automatic-demand.md).
 Verify the RF output and monitor the return. Uncertain relay gain and
 other users' signals can change the available headroom substantially.

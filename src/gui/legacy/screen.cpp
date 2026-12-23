@@ -70,11 +70,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::legacy_sat_apply,{627,22,101,28},"Apply",
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
-        "FT Auto uses automatic drive for FT4/FT8 on ordinary LEO relays, 1 W max otherwise. Auto includes other linear operations. Both limit possible sensitive overlaps to 1 W. Auto · no overlap cap skips that reduction. Check station gain and actual RF.");
+        "Auto uses Matrix's full-amplitude power model for linear relays and 1 W for FM. A watt selection limits drive. Below the first step, declare station output at 1% RF. Check gain and actual output. Legacy does not reduce power for overlapping satellites.");
     button(C::legacy_sat_listen,{856,22,180,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
-    button(C::legacy_sat_setup,{1036,22,144,28},"Setup",
-        "Switch between the satellite list and the station settings and operating notes.");
 
     auto map=placed(Kind::bitmap,F::count,"Live satellite map",Slot::none,page,
         "Click a satellite to track it. Right-click to set your station. Rings show geometric reach at the minimum elevation. "
@@ -87,37 +85,50 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Drag right to preview the next 24 hours. Drag to the left edge for the live map. The radio keeps tracking live.");
     timeline.purpose=ControlPurpose::presentation;timeline.horizontal_scrollbar=true;timeline.wheel_step=60;
     add(timeline,{0,303,644,17});
+    auto tab=[&](C command,Rect cell,const char* label,const char* help) {
+        auto c=action(command,label,Slot::none,page,help);
+        c.purpose=ControlPurpose::presentation;
+        add(c,cell);
+    };
+    tab(C::legacy_sat_satellites,{644,53,184,22},"Satellites","Show satellite selection.");
+    tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Show predicted passes over the next 24 hours.");
+    tab(C::legacy_sat_setup,{992,53,188,22},"Setup","Show station settings and operating notes.");
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
         "Choose a satellite to follow. Elevation and the planned RX dial in MHz are predictions. Visibility does not confirm that a relay is active.");
     list.list_row_height=24;list.scrollable=list.hide_label=true;
-    add(list,{644,53,536,262});
+    add(list,{644,78,536,237});
+    auto passes=placed(Kind::list,F::legacy_sat_passes,"Predicted passes",Slot::none,page,
+        "Passes in the next 24 hours above the minimum elevation, in station time. Select a pass to preview its peak on the map without retuning.");
+    passes.list_row_height=24;passes.scrollable=passes.hide_label=true;
+    passes.purpose=ControlPurpose::presentation;
+    add(passes,{644,78,536,237});
     // Station setup replaces the list, leaving the map and live controls
     // in place through pending edits, disconnection and reacquisition.
-    setting(Kind::text,F::legacy_sat_latitude,{644,78,170,28},"Latitude °",
+    setting(Kind::text,F::legacy_sat_latitude,{644,96,170,28},"Latitude °",
         "Station latitude in degrees north. Use negative values south of the equator.");
-    setting(Kind::text,F::legacy_sat_longitude,{814,78,182,28},"East longitude °",
+    setting(Kind::text,F::legacy_sat_longitude,{814,96,182,28},"East longitude °",
         "Station longitude in degrees east. Use negative values west of Greenwich.");
-    setting(Kind::choice,F::legacy_sat_minimum,{996,78,184,28},"Min. elevation",
+    setting(Kind::choice,F::legacy_sat_minimum,{996,96,184,28},"Min. elevation",
         "Track above this elevation. Trees and terrain can obstruct low passes.");
-    setting(Kind::text,F::legacy_sat_port,{644,132,182,28},"IC-7100 USB port",
+    setting(Kind::text,F::legacy_sat_port,{644,142,182,28},"IC-7100 USB port",
         "Leave blank for automatic detection or enter the local CI-V A port. The built-in sound card is paired by USB.");
-    setting(Kind::choice,F::legacy_sat_gain,{826,132,146,28},"Net TX gain",
+    setting(Kind::choice,F::legacy_sat_gain,{826,142,146,28},"Net TX gain",
         "Linear satellites only. Enter antenna gain toward the satellite less feedline losses. Higher gain reduces the requested radio power for the same modeled demand.");
-    setting(Kind::choice,F::legacy_sat_trim_target,{644,166,176,28},"Trim for",
+    setting(Kind::choice,F::legacy_sat_trim_target,{644,188,176,28},"Trim for",
         "Choose the satellite mode to calibrate. Apply edits before switching. Values remain local to this Satellite panel.");
-    setting(Kind::text,F::legacy_sat_rx_trim,{820,166,180,28},"RX trim Hz",
+    setting(Kind::text,F::legacy_sat_rx_trim,{820,188,180,28},"RX trim Hz",
         "Auto uses the starting estimate. Enter a signed receive correction in Hz in the spacecraft frame. It leaves the uplink unchanged. Beacons use their own reference.");
-    setting(Kind::text,F::legacy_sat_tx_trim,{1000,166,180,28},"TX trim Hz",
+    setting(Kind::text,F::legacy_sat_tx_trim,{1000,188,180,28},"TX trim Hz",
         "Signed uplink correction in Hz before Doppler for all linear modes. Use an independently measured local return. Zero leaves the automatic pairing unchanged.");
-    setting(Kind::text,F::legacy_sat_qo_rx_lo,{644,203,126,28},"RX LO MHz",
+    setting(Kind::text,F::legacy_sat_qo_rx_lo,{644,234,126,28},"RX LO MHz",
         "QO-100 low-side downconverter oscillator in MHz. Leave blank until the receiver chain is configured.");
-    setting(Kind::text,F::legacy_sat_qo_tx_lo,{770,203,126,28},"TX LO MHz",
+    setting(Kind::text,F::legacy_sat_qo_tx_lo,{770,234,126,28},"TX LO MHz",
         "QO-100 low-side upconverter oscillator in MHz. Leave blank for receive only.");
-    setting(Kind::text,F::legacy_sat_qo_gain,{896,203,132,28},"TX net dB",
+    setting(Kind::text,F::legacy_sat_qo_gain,{896,234,132,28},"TX net dB",
         "Total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna. Enter a measured value.");
-    setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,203,152,28},"QO monitoring",
+    setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
-    readout(F::legacy_sat_detail,{644,239,536,76},"Station and operating notes",
+    readout(F::legacy_sat_detail,{644,280,536,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");

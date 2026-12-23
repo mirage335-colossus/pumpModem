@@ -30,7 +30,8 @@ if(NOT TARGET datapump_gui_application)
     src/gui/audio_loopback.cpp src/gui/legacy/morse_simulation.cpp src/gui/legacy/morse_suite.cpp
     src/gui/legacy/controller.cpp src/gui/legacy/keys.cpp src/gui/legacy/traffic.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
     src/gui/legacy/qth.cpp src/gui/legacy/stations.cpp src/gui/legacy/world_map.cpp src/gui/legacy/radio.cpp
-    src/gui/legacy/satellite_panel.cpp src/gui/legacy/satellite_map.cpp src/gui/legacy/console_rig.cpp
+    src/gui/legacy/satellite_panel.cpp src/gui/legacy/satellite_map.cpp src/gui/legacy/satellite_passes.cpp
+    src/gui/legacy/console_rig.cpp
     src/gui/matrix/satellite_map.cpp src/gui/matrix/satellite_panel.cpp src/gui/matrix/satellite_link.cpp src/gui/matrix/satellite_transfer.cpp
     src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/tone_scope.cpp src/gui/matrix/waterfall.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)

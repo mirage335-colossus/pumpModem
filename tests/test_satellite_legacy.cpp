@@ -1,9 +1,11 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
+#include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
+#include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -22,6 +24,7 @@
 #include <numbers>
 #include <random>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <thread>
 using namespace datapump;
@@ -446,7 +449,7 @@ void test_converted_station() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
     auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
     legacy_ui::SatellitePanel panel(fields,hw);
-    panel.show(true);panel.toggle_setup();
+    panel.show(true);panel.show_tab(ui::Command::legacy_sat_setup);
     const auto* preset=legacy::satellite_frequency(m.norad,ft.mode);
     check(preset&&!panel.scan_available(*preset,start)&&!panel.scan_prepare(*preset)&&
           !field(F::legacy_sat_qo_rx_lo).visible,"GEO leaked into local scan");
@@ -484,6 +487,35 @@ void test_converted_station() {
     check(radio->frequency==saved&&!radio->key_entered&&field(F::legacy_sat_qo_monitor).selected=="rx",
           "GEO release retained split or TX permission");
 }
+void test_shared_power() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    matrix_ui::SatellitePanel matrix_panel(fields);
+    legacy_ui::SatellitePanel legacy_panel(fields);
+    const auto& legacy_power=fields[static_cast<std::size_t>(F::legacy_sat_power)];
+    const auto& matrix_power=fields[static_cast<std::size_t>(F::satellite_power)];
+    check(legacy_power.selected==matrix_power.selected&&legacy_power.options.size()==14&&
+          std::ranges::equal(legacy_power.options,matrix_power.options,[](const auto& a,const auto& b) {
+              return a.enabled&&b.enabled&&a.id==b.id&&a.label==b.label;
+          }),"Legacy TX menu differs from Matrix USB menu");
+    // Compare the two production planners at the same instant. No Matrix
+    // courtesy, link rescue, FT slot wait or receiver feedback is involved.
+    matrix_ui::SatelliteSettings settings;
+    settings.automatic_power=true;
+    const legacy::Config cw{legacy::Mode::morse,700};
+    for(const auto& m:catalog())if(!m.receive_only()&&!m.geostationary()) {
+        for(double gain:{0.,10.,20.})for(double range:{700.,2200.}) {
+            const Position p{0,0,600,0,20,range,-3};
+            for(const auto& option:legacy_power.options) {
+                settings.gain_db=gain;
+                settings.watts=std::stod(option.id);
+                const auto expected=matrix_ui::satellite_drive_watts(m,p,settings);
+                const auto plan=legacy_ui::radio_plan(m,p,"data",cw,0,settings.watts,gain);
+                check(plan&&plan->tx_power_watts.value_or(0)==expected&&plan->receive_only==(expected==0),
+                      "Legacy CW and full-drive Matrix disagree on "+std::string(m.name)+" "+option.label);
+            }
+        }
+    }
+}
 void test_search_windows() {
     const auto elements=builtin_elements();
     const auto make_orbit=[&](int id) {
@@ -495,7 +527,7 @@ void test_search_windows() {
         const auto orbit=make_orbit(norad);
         auto utc=orbit.epoch_utc();
         auto p=orbit.at(utc,{});
-        // Use an isolated overhead pass for the FT Auto comparison. Exercise
+        // Use an isolated overhead pass for the Auto comparison. Exercise
         // the converse at a fixed, simultaneous RS-44 and FO-29 pass below.
         if(norad==44909||norad==43803) {
             for(int n=0;n<120&&p;++n) {
@@ -512,8 +544,9 @@ void test_search_windows() {
         auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
-        check(field(F::legacy_sat_power).selected=="ft-auto"&&field(F::legacy_sat_gain).selected=="0"&&
-              !field(F::legacy_sat_gain).visible,"Legacy default FT power or net gain");
+        const auto& power=field(F::legacy_sat_power);
+        check(power.selected=="40"&&field(F::legacy_sat_gain).selected=="0"&&
+              !field(F::legacy_sat_gain).visible,"Legacy default power or net gain");
         panel.edit(F::legacy_sat_latitude,std::to_string(p->latitude_deg));
         panel.edit(F::legacy_sat_longitude,std::to_string(p->longitude_deg));
         panel.apply();
@@ -524,19 +557,30 @@ void test_search_windows() {
         panel.poll(utc,ft,false);
         const auto& status=field(F::legacy_sat_status).text;
         const auto& detail=field(F::legacy_sat_detail).text;
+        auto target_watts=[&] {
+            const auto marker=status.find(" W target");
+            check(marker!=status.npos,"missing RF target in "+status);
+            return std::stod(status.substr(status.rfind(' ',marker-1)+1));
+        };
+        Site station{std::stod(field(F::legacy_sat_latitude).text),std::stod(field(F::legacy_sat_longitude).text)};
+        station.altitude_m=terrain_height_m(station.latitude_deg,station.longitude_deg)+geoid_undulation_m(station);
         if(fm) {
             check(status.find("1.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
                   "Auto leaked a linear setting into FM");
-            panel.select(F::legacy_sat_power,"min");
+            panel.select(F::legacy_sat_power,"0.5");
             panel.poll(utc+1,ft,false);
             check(status.find("0.50 W target")!=status.npos,"FM minimum RF");
         } else if(norad==39444) {
-            check(detail.find("relay demand")==detail.npos&&status.find("0.70 W target")!=status.npos,
-                  "FT Auto did not keep the 1 W ceiling on power-sensitive AO-73");
-            panel.select(F::legacy_sat_power,"auto");
-            panel.poll(utc+1,ft,false);
-            check(detail.find("1 W max")!=detail.npos&&status.find("0.70 W target")!=status.npos,
-                  "sensitive relay was not protected by Auto");
+            // Compare the whole FT4 window against full-amplitude Matrix.
+            // The Auto floor is a minimum, not the expected pass power.
+            matrix_ui::SatelliteSettings settings;
+            settings.automatic_power=true;
+            double expected=35.;
+            for(int n=0;n<=103;++n)
+                expected=std::min(expected,matrix_ui::satellite_drive_watts(mode(norad),*orbit.at(utc+n*.25,station),settings));
+            check(expected>=1.75&&expected<=peak_eirp_limit(mode(norad))&&
+                  std::abs(target_watts()-expected)<.0051&&detail.find("relay demand")!=detail.npos,
+                  "AO-73 Auto differs from full-drive Matrix in "+status);
             panel.select(F::legacy_sat_operation,"ssb");
             panel.edit(F::legacy_sat_offset,"9500");panel.apply();
             panel.poll(utc+2,ft,false);
@@ -556,9 +600,7 @@ void test_search_windows() {
             panel.edit(F::legacy_sat_offset,"");panel.apply();panel.poll(utc+2,ft,false);
             check(status.find(std::string("Auto ")+trim+" Hz")!=status.npos,"clearing offset did not restore Auto");
             if(norad==43803) {
-                Site station{std::stod(field(F::legacy_sat_latitude).text),std::stod(field(F::legacy_sat_longitude).text)};
-                station.altitude_m=terrain_height_m(station.latitude_deg,station.longitude_deg)+geoid_undulation_m(station);
-                panel.toggle_setup();
+                panel.show_tab(ui::Command::legacy_sat_setup);
                 panel.select(F::legacy_sat_gain,"6");
                 panel.select(F::legacy_sat_operation,"ft8");
                 // A rising pass and a window straddling closest approach.
@@ -566,9 +608,7 @@ void test_search_windows() {
                 for(double lead:{70.,24.}) {
                     const auto when=utc-lead;
                     panel.poll(when,{legacy::Mode::ft8,1500},false);
-                    const auto marker=status.find(" W target");
-                    check(marker!=status.npos&&status.find("overlap")==status.npos,"isolated FT8 pass unavailable");
-                    const auto watts=std::stod(status.substr(status.rfind(' ',marker-1)+1));
+                    const auto watts=target_watts();
                     const auto& m=mode(norad);
                     const auto initial=uplink_watts(m,*orbit.at(when,station),40.,6.);
                     double allowed=initial;
@@ -583,8 +623,8 @@ void test_search_windows() {
                 }
             }
             if(norad==44909) {
-                check(status.find("50.00 W target")!=status.npos,"FT Auto retained the old RS-44 1 W ceiling");
-                panel.toggle_setup();
+                check(status.find("50.00 W target · RF 100%")!=status.npos,"RS-44 Auto did not reach full power");
+                panel.show_tab(ui::Command::legacy_sat_setup);
                 check(field(F::legacy_sat_gain).visible&&panel.select(F::legacy_sat_gain,"10"),"net TX gain selector");
                 panel.select(F::legacy_sat_operation,"ft8");
                 panel.poll(utc+3,{legacy::Mode::ft8,1500},false);
@@ -592,8 +632,17 @@ void test_search_windows() {
                       detail.find("10 dBi tone · est. relay demand")!=detail.npos,"FT8 did not apply net gain");
                 panel.select(F::legacy_sat_operation,"ssb");
                 panel.poll(utc+4,ft,false);
-                check(status.find("1.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
-                      "FT Auto leaked into voice");
+                check(status.find(" W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                      status.find("TX gain 10 dBi")!=status.npos,"Auto did not apply to voice");
+                // A fixed choice through 4 W is a ceiling. With a high-gain
+                // antenna the common relay calculation can request less.
+                panel.select(F::legacy_sat_gain,"20");
+                panel.select(F::legacy_sat_power,"4");
+                panel.poll(utc+5,ft,false);
+                const double expected_watts=uplink_watts(mode(norad),*orbit.at(utc+5,station),4.,20.);
+                check(expected_watts>0&&expected_watts<4&&std::abs(target_watts()-expected_watts)<.0051,
+                      "4 W ceiling did not allow a lower common relay request");
+                panel.select(F::legacy_sat_power,"40");
                 panel.select(F::legacy_sat_gain,"0");
                 panel.select(F::legacy_sat_operation,"ft4");
                 panel.edit(F::legacy_sat_latitude,"30.5129");
@@ -602,22 +651,24 @@ void test_search_windows() {
                 panel.apply();
                 constexpr double overlap=1797902710.;
                 panel.poll(overlap,ft,false);
-                check(status.find("1.00 W target")!=status.npos&&status.find("FO-29")!=status.npos&&
-                      detail.find("1 W max")!=detail.npos,"FT Auto raised RF into a simultaneous FO-29 pass");
-                panel.select(F::legacy_sat_power,"auto");
-                panel.poll(overlap+1,ft,false);
-                check(status.find("1.00 W target")!=status.npos,"Auto ignored FT overlap");
+                check(status.find("50.00 W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                      detail.find("1 W max")==detail.npos,"Legacy applied a separate FT overlap cap");
                 for(const auto op:{"ssb","data"}) {
                     panel.select(F::legacy_sat_operation,op);
                     panel.poll(overlap+(op==std::string_view("ssb")?2:3),{legacy::Mode::bpsk31,1500},false);
-                    check(status.find("1.00 W target")!=status.npos&&detail.find("1 W max")!=detail.npos,
-                          "Auto ignored voice or PSK overlap");
+                    check(status.find("50.00 W target")!=status.npos&&detail.find("relay demand")!=detail.npos&&
+                          detail.find("1 W max")==detail.npos,"Legacy applied a separate voice or PSK overlap cap");
                 }
                 panel.select(F::legacy_sat_operation,"ft4");
-                panel.select(F::legacy_sat_power,"override");
+                panel.select(F::legacy_sat_power,"2");
                 panel.poll(overlap+4,ft,false);
-                check(status.find("50.00 W target")!=status.npos&&detail.find("20% target")!=detail.npos,
-                      "explicit power control unavailable in overlapping pass");
+                check(status.find("2.00 W target")!=status.npos&&detail.find("relay demand")==detail.npos,
+                      "operator ceiling unavailable in overlapping pass");
+                panel.select(F::legacy_sat_power,"0.002");
+                panel.poll(overlap+5,ft,false);
+                check(status.find("2 mW declared")!=status.npos&&status.find("RF 1%")!=status.npos&&
+                      detail.find("relay demand")==detail.npos,
+                      "sub-step station limit unavailable");
             }
         }
     }
@@ -645,10 +696,10 @@ void test_ao7_auto_modes() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
     auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
     legacy_ui::SatellitePanel panel(fields,hw);
-    panel.show(true);panel.toggle_setup();
+    panel.show(true);panel.show_tab(ui::Command::legacy_sat_setup);
     panel.edit(F::legacy_sat_latitude,std::to_string(site.latitude_deg));
     panel.edit(F::legacy_sat_longitude,std::to_string(site.longitude_deg));
-    panel.apply();panel.toggle_setup();panel.select(F::legacy_sat_operation,"data");
+    panel.apply();panel.show_tab(ui::Command::legacy_sat_satellites);panel.select(F::legacy_sat_operation,"data");
     const legacy::Config cw{legacy::Mode::morse,700};
     const auto& status=field(F::legacy_sat_status).text;
     panel.poll(utc,cw,false);
@@ -666,6 +717,77 @@ void test_ao7_auto_modes() {
     panel.select(F::legacy_sat_target,std::to_string(index_of(7530)));
     panel.poll(utc+400,cw,false);
     check(status.starts_with("AO-7 A"),"pinned AO-7 mode changed");
+    panel.show(false);
+}
+void test_pass_list() {
+    using C=ui::Command;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[](auto,auto)->matrix_ui::Ic7100Usb {throw std::runtime_error("Forecast opened a radio");};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);panel.toggle_tracking();
+    const auto e=builtin_elements().at(44909);
+    const Orbit orbit(e.line1,e.line2);
+    const auto start=orbit.epoch_utc();
+    const legacy::Config cw{legacy::Mode::morse,700};
+    panel.poll(start,cw,false);
+    panel.show_tab(C::legacy_sat_passes);
+    auto& list=field(F::legacy_sat_passes);
+    auto& bar=field(F::legacy_sat_history).scroll;
+    const auto has=[&](std::string_view id) {return std::ranges::find(list.records,id,&ui::Record::id)!=list.records.end();};
+    check(list.visible&&list.records.size()>10&&!panel.tracking(),"Missing day of predictions with tracking stopped");
+    std::set<std::string> seen;
+    long long last=0;
+    for(const auto& row:list.records)if(row.enabled) {
+        check(row.id.starts_with("pass-")&&seen.insert(row.id).second,"Duplicate or malformed pass");
+        const auto rise=std::stoll(row.id.substr(row.id.rfind('-')+1));
+        check(rise>=last&&rise<=start+86401&&
+              row.cells[1].text.ends_with(station_clock({30.503322,-97.801092},rise).abbreviation),
+              "Auto pass order, day boundary or station zone");
+        last=rise;
+    }
+    check(!panel.select(F::legacy_sat_passes,"head")&&!panel.select(F::legacy_sat_passes,"pass-invalid"),
+          "Header or invalid pass selected");
+    const auto pin=[&](int id){panel.select(F::legacy_sat_target,std::to_string(index_of(id)));};
+    pin(44909);panel.poll(start+1,cw,false);
+    auto site=Site{30.503322,-97.801092};
+    site.altitude_m=terrain_height_m(site.latitude_deg,site.longitude_deg)+geoid_undulation_m(site);
+    const auto expected=predict_passes(orbit,site,start+1,86400.,{},5.);
+    check(!expected.empty()&&std::ranges::count(list.records,true,&ui::Record::enabled)==
+          static_cast<std::ptrdiff_t>(expected.size()),"Pinned target must show only its passes");
+    const auto& pass=expected.back();
+    const auto row=list.records.back();
+    check(row.cells[0].text==mode(44909).name&&
+          row.cells[1].text.starts_with(station_time(site,pass.start_utc).substr(5,11))&&
+          row.cells[2].text==std::to_string(std::lround(pass.peak_elevation_deg))+"°",
+          "Local start or peak differs from propagation");
+    const auto status=field(F::legacy_sat_status).text;
+    check(panel.select(F::legacy_sat_passes,row.id)&&
+          std::abs(bar.position-std::min(86400.,pass.peak_utc-start-1))<1&&
+          panel.map_caption().starts_with("Preview")&&status==field(F::legacy_sat_status).text&&!panel.tracking(),
+          "Pass selection must only move the preview");
+    panel.poll(pass.peak_utc,cw,false);
+    check(has(row.id)&&std::ranges::find(list.records,row.id,&ui::Record::id)->cells.back().text=="Now",
+          "Ongoing pass vanished at culmination");
+    panel.poll(pass.end_utc+2,cw,false);
+    check(!has(row.id)&&!panel.select(F::legacy_sat_passes,row.id),"Expired pass remained selectable");
+    panel.select(F::legacy_sat_target,"auto");panel.select(F::legacy_sat_operation,"fm");
+    panel.select(F::legacy_sat_minimum,"45");
+    panel.poll(start+2,cw,false);
+    for(const auto& r:list.records)if(r.enabled)
+        check((r.id.starts_with("pass-27607-")||r.id.starts_with("pass-25544-"))&&
+              std::stoi(r.cells[2].text)>=45,"Mode or elevation change left stale passes");
+    pin(43700);panel.poll(start+3,cw,false);
+    check(has("no-pass"),"GEO below the horizon should have no pass");
+    panel.show_tab(C::legacy_sat_setup);
+    panel.edit(F::legacy_sat_latitude,"0");panel.edit(F::legacy_sat_longitude,"26");panel.apply();
+    panel.show_tab(C::legacy_sat_passes);panel.poll(start+4,cw,false);
+    check(has("pass-43700-continuous")&&list.records.back().cells[1].text=="Continuous"&&
+          panel.select(F::legacy_sat_passes,"pass-43700-continuous")&&bar.position==0,
+          "Site change failed to replace GEO forecast with continuous visibility");
+    panel.poll(start+15*86400,cw,false);
+    check(has("old-elements"),"Old predictions need a warning");
     panel.show(false);
 }
 void test_sky() {
@@ -691,14 +813,14 @@ void test_sky() {
         auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
         legacy_ui::SatellitePanel panel(fields,hw);
         panel.show(true);
-        check(!panel.setup()&&field(F::legacy_sat_list).visible&&!field(F::legacy_sat_detail).visible,
+        check(panel.tab()==ui::Command::legacy_sat_satellites&&field(F::legacy_sat_list).visible&&!field(F::legacy_sat_detail).visible,
               "live pass list must be primary");
-        panel.toggle_setup();
-        check(panel.setup()&&!field(F::legacy_sat_list).visible&&field(F::legacy_sat_detail).visible&&
+        panel.show_tab(ui::Command::legacy_sat_setup);
+        check(panel.tab()==ui::Command::legacy_sat_setup&&!field(F::legacy_sat_list).visible&&field(F::legacy_sat_detail).visible&&
               field(F::legacy_sat_minimum).visible,"station details behind setup");
         panel.edit(F::legacy_sat_latitude,std::to_string(subpoint->latitude_deg));
         panel.edit(F::legacy_sat_longitude,std::to_string(subpoint->longitude_deg));
-        panel.apply();panel.toggle_setup();
+        panel.apply();panel.show_tab(ui::Command::legacy_sat_satellites);
         legacy::Config cw{legacy::Mode::morse,700};
         panel.select(F::legacy_sat_operation,"data");
         panel.poll(utc,cw,false);
@@ -1051,7 +1173,7 @@ void test_station() {
     advance([&]{return panel.can_send();});
     const auto& detail=field(F::legacy_sat_detail).text;
     const auto& status=field(F::legacy_sat_status).text;
-    panel.toggle_setup();
+    panel.show_tab(ui::Command::legacy_sat_setup);
     advance([&]{return detail.find("USB MOD 128/255")!=std::string::npos;});
     check(detail.find("fake PCM")!=std::string::npos&&detail.find("Raw peaks")==std::string::npos&&
           status.find("W target")!=std::string::npos,"paired playback, raw MOD and planned watts before first TX");
@@ -1063,13 +1185,15 @@ void test_station() {
         for(int i=0;i<100&&monitor->rf_power_level()!=raw;++i)std::this_thread::sleep_for(5ms);
         check(monitor->rf_power_level()==raw&&!radio->key_entered,"wrong transmit VFO power or premature PTT");
     };
-    verify_power("auto","50.00 W target",255);
+    verify_power("40","50.00 W target",255);
     check(detail.find("below 20% target")!=detail.npos&&detail.find("Full RF setting")!=detail.npos,
           "Auto did not show the RS-44 demand shortfall at full RF");
-    verify_power("min","0.50 W target",3);
+    verify_power("0.5","0.50 W target",3);
     check(detail.find("relay demand")==detail.npos,"manual maximum inherited Auto demand");
     verify_power("1","1.00 W target",5);
-    panel.toggle_setup();
+    verify_power("3","3.00 W target",15);
+    verify_power("0.002","2 mW declared",3);
+    panel.show_tab(ui::Command::legacy_sat_satellites);
     legacy::Settings tx;tx.config=cw;
     check(panel.configure(tx,true)&&tx.exclusive&&tx.device==usb.pcm,"data station owns playback");
     muted=true;
@@ -1101,9 +1225,10 @@ void test_station() {
     check(status.find("last TX PO 0/255")!=std::string::npos&&std::ranges::count(status,'\n')<=2,
           "report sampled PO zero concisely after TX");
     mixer="restored PCM";
-    panel.toggle_setup();
+    panel.show_tab(ui::Command::legacy_sat_setup);
     advance([&]{return detail.find("restored PCM")!=std::string::npos;});
-    check(detail.find("PO 0/255 · ALC 38/255 · uncalibrated")!=std::string::npos&&
+    check(detail.find("2 mW declared · RF 1%")!=std::string::npos&&
+          detail.find("PO 0/255 · ALC 38/255 · uncalibrated")!=std::string::npos&&
           detail.find("TX USB MOD 128/255 · fake PCM")!=std::string::npos,
           "retain the paired TX levels separately from the restored mixer");
     {
@@ -1114,7 +1239,7 @@ void test_station() {
     finish_after_meters();
     check(status.find("PO 0/255")==std::string::npos&&detail.find("PO unavailable · ALC 38/255")!=std::string::npos,
           "unavailable PO cannot inherit a zero or imply zero watts");
-    panel.toggle_setup();
+    panel.show_tab(ui::Command::legacy_sat_satellites);
     check(panel.edit(F::legacy_sat_offset,"+123")&&!panel.can_send(),"pending edits inhibit software send");
     panel.poll(utc,cw,false);utc+=.3;
     check(status.find("click Apply")!=std::string::npos,"pending edits must name the visible Apply button");
@@ -1193,8 +1318,8 @@ int main(int argc,char** argv) {
 #else
         check(!setenv("XDG_DATA_HOME",root.c_str(),1),"fixture home");
 #endif
-        test_dials();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
-        test_search_windows();test_ao7_auto_modes();test_sky();test_globe_scan();
+        test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
+        test_search_windows();test_ao7_auto_modes();test_pass_list();test_sky();test_globe_scan();
         test_ft_radio_hold();test_station();test_saved_reference();
         std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";

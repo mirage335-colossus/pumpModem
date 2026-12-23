@@ -174,11 +174,13 @@ Matrix overlap checks follow the occupied RF interval at the other
 spacecraft, including the estimated DATA skirt, sideband, hopping,
 frequency-hop extremes and trim. The ±1600 Hz guard remains a minimum.
 The continuous interval can include gaps that were never transmitted.
-Legacy applies a drive limit to sensitive overlaps in both automatic
-policies. The 1 W ceiling and a 30 s look-ahead for live voice and
-open-ended data are engineering choices. A long over can outlast that
-interval. Neither policy measures the spacecraft supply. A manual Legacy
-override is distinct from Matrix's time-varying waveform courtesy.
+The earlier Legacy implementation limited drive on sensitive overlaps.
+Its 1 W ceiling and 30 s look-ahead for live voice and open-ended data
+were engineering choices. A long over could outlast that interval.
+The [current Legacy controls](../../../docs/legacy-modem.md#live-satellite-operation)
+use a single Auto policy and operator ceilings. Legacy applies the selected
+relay's drive limits without Matrix waveform courtesy or an additional
+overlap cap. Neither modem measures the spacecraft supply.
 
 For QO-100 the [AMSAT-DL plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
 gives these candidate digital allocations. Keep the complete emission

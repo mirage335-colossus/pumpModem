@@ -8,7 +8,7 @@ constexpr auto expedition="DXpedition listening reference. Some expedition messa
 constexpr auto provisional="Provisional WSJT-X dial. Check local activity and band plan.";
 constexpr Frequency satellite_preset(Mode mode,std::string_view label,std::uint64_t dial,int norad,bool rx_only=false) {
     const auto note=norad==43700?"Microwave reference. Configure converters and independent full-duplex monitoring in Satellite Setup.":
-                    rx_only&&norad==7530?"RX-only search suggestion, not a confirmed FT channel. AO-7 is power-sensitive; check current guidance and use courtesy.":
+                    rx_only&&norad==7530?"RX-only FT search suggestion. AO-7 is power-sensitive. Check current guidance and keep drive low on permitted modes.":
                     rx_only?"RX-only search suggestion, not a confirmed FT channel. AMSAT reports SSB/CW only on FO-29.":
                     mode==Mode::ft8?"FT8 search using the FT4 dial. Open Satellite for Doppler tracking.":
                                      "FT4 search dial. Open Satellite for Doppler tracking.";

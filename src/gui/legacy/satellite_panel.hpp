@@ -8,6 +8,7 @@
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/frequency_trim.hpp"
+#include "datapump/satellite/passes.hpp"
 #include <atomic>
 
 namespace datapump::gui::legacy_ui {
@@ -45,8 +46,8 @@ public:
     void show(bool);
     bool visible() const { return visible_; }
     bool tracking() const { return tracking_; }
-    bool setup() const {return setup_;}
-    void toggle_setup();
+    ui::Command tab() const {return tab_;}
+    void show_tab(ui::Command);
     BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded);}
     std::uint64_t map_revision() const {return map_.revision();}
     std::string map_caption() const;
@@ -103,7 +104,20 @@ private:
     std::optional<std::size_t> map_selected_;
     double map_now_=0,map_minimum_=5;
     void render_map();
-    bool setup_=false;
+    ui::Command tab_=ui::Command::legacy_sat_satellites;
+    bool setup() const {return tab_==ui::Command::legacy_sat_setup;}
+    struct Window {
+        int norad;
+        satellite::Pass pass;
+        std::string id;
+    };
+    struct Forecast {
+        double from=0,minimum=0;
+        std::vector<Window> windows;
+    };
+    std::optional<Forecast> forecast_;
+    void update_passes();
+    bool preview_pass(std::string_view);
     GeoConverters geo_;
     bool geo_selected() const;
     void setup_visibility();

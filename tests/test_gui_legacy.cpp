@@ -19,7 +19,7 @@ const ui::Control& control(ui::Field field) {
     throw std::runtime_error("Missing Legacy control");
 }
 void satellite_geometry(const Application& app) {
-    using F=ui::Field;using B=ui::Bitmap;using P=ui::Page;
+    using F=ui::Field;using B=ui::Bitmap;using P=ui::Page;using C=ui::Command;
     const auto& screen=ui::console_screen();
     const auto satellite=[&](auto match)->const ui::Control& {
         for(const auto& c:screen)if(c.page==P::legacy_satellite&&match(c))return c;
@@ -27,6 +27,9 @@ void satellite_geometry(const Application& app) {
     };
     const auto field=[&](F id)->const ui::Control& {
         return satellite([&](const auto& c){return c.field==id;});
+    };
+    const auto command=[&](C id)->const ui::Control& {
+        return satellite([&](const auto& c){return c.command==id;});
     };
     const auto& map=satellite([](const auto& c){return c.bitmap==B::legacy_sat_map;});
     const auto& waterfall=satellite([](const auto& c){return c.bitmap==B::legacy_waterfall;});
@@ -50,15 +53,30 @@ void satellite_geometry(const Application& app) {
                          ui::Rect{0,0,1920,1080}}) {
         const auto frame=[&](const ui::Control& c){return app.control_layout(c,size.w,size.h).frame;};
         const auto world=frame(map),list=frame(field(F::legacy_sat_list)),detail=frame(field(F::legacy_sat_detail));
+        const auto passes=frame(field(F::legacy_sat_passes));
+        const auto satellites_tab=frame(command(C::legacy_sat_satellites));
+        const auto passes_tab=frame(command(C::legacy_sat_passes)),setup_tab=frame(command(C::legacy_sat_setup));
         const auto status=frame(field(F::legacy_sat_status)),projection=frame(field(F::legacy_sat_projection));
         const auto expand=frame(full),backend=frame(field(F::legacy_ft_status));
         const auto header=frame(control(F::matrix_header_status)),intensive=frame(history),acceleration=frame(gpu);
         const auto slot=frame(field(F::legacy_ft_slot));
         const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
         const auto slider=frame(timeline);
-        check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==list.y&&
+        check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==satellites_tab.y&&
+              satellites_tab.x==list.x&&satellites_tab.x+satellites_tab.w<=passes_tab.x&&
+              passes_tab.x+passes_tab.w<=setup_tab.x&&setup_tab.x+setup_tab.w<=list.x+list.w+1&&
+              satellites_tab.w>=90&&passes_tab.w>=90&&setup_tab.w>=90&&
+              satellites_tab.y+satellites_tab.h<list.y&&passes==list&&
+              setup_tab.y+setup_tab.h<=frame(field(F::legacy_sat_latitude)).label_above().y&&
+              frame(field(F::legacy_sat_latitude)).y+frame(field(F::legacy_sat_latitude)).h<=
+                  frame(field(F::legacy_sat_port)).label_above().y&&
+              frame(field(F::legacy_sat_port)).y+frame(field(F::legacy_sat_port)).h<=
+                  frame(field(F::legacy_sat_trim_target)).label_above().y&&
+              frame(field(F::legacy_sat_trim_target)).y+frame(field(F::legacy_sat_trim_target)).h<=
+                  frame(field(F::legacy_sat_qo_rx_lo)).label_above().y&&
+              frame(field(F::legacy_sat_qo_rx_lo)).y+frame(field(F::legacy_sat_qo_rx_lo)).h<=detail.label_above().y&&
               slider.x==world.x&&slider.y>=world.y+world.h&&slider.y+slider.h<status.y&&
-              detail.x==list.x&&detail.y+detail.h<=list.y+list.h&&list.y+list.h<status.y&&
+              detail.x==list.x&&detail.y+detail.h<=status.y&&list.y+list.h<status.y&&
               status.h>=64&&status.y+status.h<size.h,
               "Satellite setup and list must share the space next to a live, readable map");
         check(header.x+header.w<intensive.x&&intensive.w>=160&&intensive.x+intensive.w<acceleration.x&&
@@ -92,6 +110,20 @@ void shared_ft_controls() {
     app.select_page(P::legacy_satellite);
     check(app.page()==P::legacy_satellite&&app.control(legacy).visible&&app.control(gpu).visible&&
           app.control(legacy).state.checked,"Legacy Satellite lost the shared console toggles");
+    const auto& satellites=control(F::legacy_sat_list);
+    const auto& passes=control(F::legacy_sat_passes);
+    const auto& setup=control(F::legacy_sat_latitude);
+    check(app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible,
+          "Legacy Satellite did not start on the satellite list");
+    app.activate(ui::Command::legacy_sat_passes);
+    check(!app.control(satellites).visible&&app.control(passes).visible&&!app.control(setup).visible,
+          "Passes subtab did not show the forecast list");
+    app.activate(ui::Command::legacy_sat_setup);
+    check(!app.control(satellites).visible&&!app.control(passes).visible&&app.control(setup).visible,
+          "Setup subtab did not show station settings");
+    app.activate(ui::Command::legacy_sat_satellites);
+    check(app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible,
+          "Satellites subtab did not restore the satellite list");
     app.toggle(gpu,!legacy_gpu);
     check(app.field(gpu.field).checked!=legacy_gpu&&app.field(F::matrix_gpu).checked==matrix_gpu&&
           app.field(legacy.field).checked,"Legacy GPU changed the Matrix GPU or intensive preference");

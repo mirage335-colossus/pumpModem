@@ -203,14 +203,14 @@ void NativeApp::verify_detached_monitor() {
 void detached_monitor_lifecycle() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_detached_monitor();
 }
-void legacy_satellite_wheel() {
+void legacy_satellite_wheel_for(ui::Field list_field) {
     theme::apply_palette();
     const auto control=[](ui::Field field)->const ui::Control& {
         for(const auto& c:ui::console_screen())
             if(c.page==ui::Page::legacy_satellite&&c.field==field)return c;
         throw std::runtime_error("Missing Legacy Satellite control");
     };
-    const auto& list=control(ui::Field::legacy_sat_list);
+    const auto& list=control(list_field);
     const auto& history=control(ui::Field::legacy_history_scroll);
     legacy_ui::Waterfall waterfall;
     waterfall.viewport(200);
@@ -270,6 +270,10 @@ void legacy_satellite_wheel() {
     wheel(20,320,1);
     require(waterfall.position()==history.wheel_step,"Waterfall history stopped accepting its own wheel events");
     Fl::e_x=old_x;Fl::e_y=old_y;Fl::e_dx=old_dx;Fl::e_dy=old_dy;
+}
+void legacy_satellite_wheel() {
+    legacy_satellite_wheel_for(ui::Field::legacy_sat_list);
+    legacy_satellite_wheel_for(ui::Field::legacy_sat_passes);
 }
 void momentary_actions() {
     Fl_Window window(320,170);

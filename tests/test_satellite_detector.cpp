@@ -352,6 +352,13 @@ void observed_contacts(const std::filesystem::path& measurements) {
         return messages;
     };
     using Texts=std::vector<std::string>;
+    // One IC-7100 pass. The first directed call shared its slot with a
+    // second station, followed by two repeats 15 seconds apart.
+    check(replay("rs44-20261223-utc/261223_015522.wav",1797990922.5)==
+          Texts{"AB3PI K4YYL EM84","CQ NF3R FN20"},"lost overlapping calls on the RS-44 downlink");
+    check(replay("rs44-20261223-utc/261223_015537.wav",1797990937.5)==Texts{"AB3PI K4YYL EM84"}&&
+          replay("rs44-20261223-utc/261223_015552.wav",1797990952.5)==Texts{"AB3PI K4YYL EM84"},
+          "lost a repeated FT4 call during descending RS-44 pass");
     check(replay("rs44-20261222-am/261222_135907.wav",1797947947.5)==
           Texts{"AB3PI N2YZH +07","AB3PI NF3R +22","CQ WV8T EM98"},
           "lost simultaneous FT4 reports in the satellite detector");

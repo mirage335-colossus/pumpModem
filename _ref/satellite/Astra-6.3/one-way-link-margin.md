@@ -411,7 +411,13 @@ under a measured distribution of real fades.
 The listening-only FT survey optionally interleaves neighboring
 30-second windows and gives a fresh decode one additional dwell.
 Spectrum power or stale text cannot renew a window. A single radio can
-miss traffic elsewhere. Legacy FT Auto estimates a possible overlap and
+miss traffic elsewhere. The former Legacy FT Auto strategy estimated a possible overlap and
 closest approach through preparation, slot wait and burst. This protects
 against freezing an earlier, higher RF step on approach. Both functions
 are separate from deciding whether a Matrix message should be sent.
+
+**Implementation update.** [Legacy Satellite](../../../docs/legacy-modem.md#live-satellite-operation)
+retains the closest-approach estimate for FT bursts under both Auto and
+numeric ceilings. Its current Auto uses the selected relay's nominal
+full-amplitude drive without a second reduction for overlapping satellites.
+Matrix still evaluates overlap for its own waveform and extra drive.

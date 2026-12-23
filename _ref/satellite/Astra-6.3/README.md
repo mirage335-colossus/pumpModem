@@ -48,6 +48,11 @@ the direct beacon fit, message-window drive and matching waveforms at
 stations with different link budgets. It separates replay tests from
 conditional RF calculations.
 
+**RS-44 receive test, 22 December evening in Texas.** The
+[recordings and dial trace](rs44-evening-pass.md) include three calls to
+AB3PI and a simultaneous CQ. Prompt historical replay recovered one
+additional call. The test never keyed the radio.
+
 **RS-44 two-way FT4, 22 December morning in Texas.** The
 [station record](rs44-morning-pass.md) includes two reports addressed
 to AB3PI, the transmit settings, a beacon comparison and a correction

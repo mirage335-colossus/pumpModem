@@ -505,6 +505,9 @@ void satellite_navigation() {
     const auto sat=[&](F field)->const ui::Control& {return field_control(P::legacy_satellite,field);};
     check(!app.field(F::legacy_sat_detail).visible&&app.field(F::legacy_sat_list).visible,
           "Setup displaced the operational satellite list");
+    check(!app.field(F::legacy_sat_passes).visible&&
+          app.command_label(C::legacy_sat_satellites)=="[Satellites]",
+          "Legacy Satellite did not start on Satellites");
     const auto& gpu=field_control(P::console,F::legacy_ft_gpu);
     app.toggle(gpu,true);
     check(app.field(F::legacy_ft_gpu).checked,"Legacy Satellite cannot request GPU FT searches");
@@ -545,6 +548,34 @@ void satellite_navigation() {
     check(app.field(F::legacy_ft_slot).selected=="even"&&
           app.field(F::legacy_duration).text.find("Z even")!=std::string::npos,
           "FT8 parity preview failed or accepted an unknown value");
+    const auto initial_target=app.field(F::legacy_sat_target).selected;
+    const auto initial_operation=app.field(F::legacy_sat_operation).selected;
+    app.dispatch(C::legacy_sat_passes);
+    app.dispatch(C::legacy_sat_passes); // Selecting the active sub-tab is idempotent.
+    check(!app.field(F::legacy_sat_list).visible&&app.field(F::legacy_sat_passes).visible&&
+          !app.field(F::legacy_sat_detail).visible&&app.command_label(C::legacy_sat_passes)=="[Passes]",
+          "Passes did not replace the satellite list");
+    wait([&]{
+        return std::ranges::any_of(app.field(F::legacy_sat_passes).records,[](const auto& row) {
+            return row.id.starts_with("pass-");
+        });
+    },"Legacy Satellite did not forecast any passes");
+    const auto& passes=app.field(F::legacy_sat_passes).records;
+    // The first window may already be underway or past its peak.
+    const auto pass=std::find_if(passes.rbegin(),passes.rend(),[](const auto& row){return row.id.starts_with("pass-");});
+    const auto pass_id=pass->id; // Polling may replace the records.
+    app.select(sat(F::legacy_sat_passes),pass_id);
+    check(app.field(F::legacy_sat_history).scroll.position>0&&
+          app.field(F::legacy_sat_target).selected==initial_target&&
+          app.field(F::legacy_sat_operation).selected==initial_operation&&
+          app.command_label(C::legacy_sat_listen)=="Stop tracking"&&
+          !app.enabled(C::legacy_transmit),
+          "Forecast selection did not preview independently of live tracking");
+    app.dispatch(C::legacy_sat_satellites);
+    check(app.field(F::legacy_sat_list).visible&&!app.field(F::legacy_sat_passes).visible&&
+          app.command_label(C::legacy_sat_satellites)=="[Satellites]",
+          "Satellites did not restore the operational list");
+    app.dispatch(C::legacy_sat_setup);
     app.dispatch(C::legacy_sat_setup);
     check(!app.field(F::legacy_sat_list).visible&&sat(F::legacy_sat_status).read_only&&app.field(F::legacy_sat_status).text.find(
               "Fixture USB is disconnected")!=std::string::npos&&sat(F::legacy_sat_detail).read_only&&
@@ -575,7 +606,7 @@ void satellite_navigation() {
     app.select(sat(F::legacy_sat_power),"0.5");
     check(app.field(F::legacy_sat_minimum).selected=="20"&&app.field(F::legacy_sat_power).selected=="0.5",
           "Legacy's elevation or power selector failed to apply");
-    app.dispatch(C::legacy_sat_setup);
+    app.dispatch(C::legacy_sat_satellites);
     for(auto mode:{"voice","fm","ssb","data","beacon","ft4","ft8"}) {
         app.select(sat(F::legacy_sat_operation),mode);
         check(app.field(F::legacy_sat_operation).selected==mode&&!app.enabled(C::legacy_transmit),

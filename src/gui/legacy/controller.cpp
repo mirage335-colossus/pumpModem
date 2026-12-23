@@ -1218,7 +1218,7 @@ void Controller::select(F field,std::string value) {
         }
         return;
     }
-    if(SatellitePanel::view_control(field)||field==F::legacy_sat_trim_target) {
+    if(SatellitePanel::view_control(field)||field==F::legacy_sat_trim_target||field==F::legacy_sat_passes) {
         if(p.satellites.select(field,value))++p.revision;
         return;
     }
@@ -1371,8 +1371,8 @@ void Controller::activate(C command) {
             else p.scan_status("No change · select a supported preset or group to add");
             return;
         }
-        if(command==C::legacy_sat_setup) {
-            p.satellites.toggle_setup();++p.revision;return;
+        if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup) {
+            p.satellites.show_tab(command);++p.revision;return;
         }
         if(command==C::legacy_sat_apply||command==C::legacy_sat_listen) {
             if(command==C::legacy_sat_apply)p.satellites.apply();
@@ -1584,7 +1584,9 @@ bool Controller::enabled(C command) const {
         if(command==C::legacy_scan_remove)return !p.f(F::legacy_scan_list).selected.empty();
         return command==C::legacy_scan_group||!p.radio.scan_entries().empty();
     }
-    if(command==C::legacy_sat_setup||command==C::legacy_sat_apply||command==C::legacy_sat_listen)
+    if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup)
+        return p.satellites.visible()&&!reviewing_distress();
+    if(command==C::legacy_sat_apply||command==C::legacy_sat_listen)
         return p.satellites.visible()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling&&!reviewing_distress();
     if(p.controlled()) {
         if(command==C::legacy_send_key||command==C::legacy_send_selected)return false;
@@ -1648,7 +1650,9 @@ bool Controller::enabled(C command) const {
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
     if(command==C::legacy_scan_start)return p.scan?"Stop scan":"Start scan · IC-7100";
-    if(command==C::legacy_sat_setup)return p.satellites.setup()?"Satellites":"Setup";
+    if(command==C::legacy_sat_satellites)return p.satellites.tab()==command?"[Satellites]":"Satellites";
+    if(command==C::legacy_sat_passes)return p.satellites.tab()==command?"[Passes]":"Passes";
+    if(command==C::legacy_sat_setup)return p.satellites.tab()==command?"[Setup]":"Setup";
     if(command==C::legacy_sat_listen)return p.satellites.tracking()?"Stop tracking":"Start tracking";
     if(command==C::legacy_practice_transmit)return p.practice.example_active()?"Stop":"Transmit";
     if(command==C::legacy_sending_check)return p.practice.sending_check().active?"End check":"Start check";

@@ -52,7 +52,53 @@ The centers and widths describe the spacecraft-frame passband envelope. For an u
 
 ## Offline element snapshot
 
-### 22 December 2026
+### 23 December 2026 refresh
+
+The compiled fallback was refreshed from the current
+[AMSAT General Perturbations TLE bulletin](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.tle)
+and individual CelesTrak GP records for
+[AO-7](https://celestrak.org/NORAD/elements/gp.php?CATNR=7530&FORMAT=tle)
+and [LASARsat](https://celestrak.org/NORAD/elements/gp.php?CATNR=62391&FORMAT=tle).
+AMSAT reported retrieval of current source elements at 23:46 UTC on
+22 December, with publication by 00:00 UTC on 23 December. Its TLE
+distribution contains current records for eight of the ten compiled
+objects. It omits AO-7 (NORAD 7530) and LASARsat (NORAD 62391), so those
+two records were retrieved individually from CelesTrak. The downloaded
+source file, individual records and the strings compiled into the program
+were checked for 69-column TLE lines, checksums, matching catalog
+identities and international designators. All three downloaded files
+passed. The downloaded AMSAT bulletin SHA-256 is
+`b6bc8d8ef6f024d8edbc94ade3b8e4c3a3969e50a064d8bad1b245e4368b0ecb`.
+The AO-7 and LASARsat individual records' SHA-256 hashes are
+`1afa9d70d931097738870beb94f8b36986c667f5bae080e8f6585dc0475423ea`
+and `65c608ea16129dc2da75b4e9024ca9528d8c8d5400b1684b3b1164580942af43`
+respectively.
+
+| Compiled spacecraft | NORAD ID | Element source | Epoch in UTC |
+| --- | ---: | --- | --- |
+| RS-44 | 44909 | AMSAT · Space-Track GP | 22 Dec 08:10:56 |
+| JO-97 | 43803 | AMSAT · Space-Track GP | 22 Dec 10:24:29 |
+| QO-100 | 43700 | AMSAT · Space-Track GP | 22 Dec 13:49:47 |
+| AO-7 | 7530 | CelesTrak individual GP | 22 Dec 07:04:26 |
+| AO-73 | 39444 | AMSAT · Space-Track GP | 22 Dec 08:57:54 |
+| FO-29 | 24278 | AMSAT · Space-Track GP | 22 Dec 11:19:35 |
+| TO-108 | 44881 | AMSAT · Space-Track GP | 22 Dec 15:20:56 |
+| LASARsat | 62391 | CelesTrak individual GP | 22 Dec 02:54:19 |
+| SO-50 | 27607 | AMSAT · Space-Track GP | 22 Dec 04:50:19 |
+| ISS | 25544 | AMSAT · Space-Track GP | 22 Dec 13:02:24 |
+
+The TLE epochs in this table describe each object's orbit-fit time,
+which can precede the bulletin retrieval by several hours. AO-7's
+published current set has the same epoch and orbital terms as the
+preceding compiled set. LASARsat and SO-50 also retain their epochs,
+with final-digit changes to eccentricity and mean motion respectively.
+The other seven records have later element epochs than the
+previous snapshot. An epoch is not a claim about payload availability
+or frequency accuracy. This dated bundle is a local fallback only.
+The application does not connect to AMSAT, CelesTrak or any network
+source to update it.
+
+### Previous compiled snapshot · 22 December 2026
 
 The [compiled fallback](../../../src/satellite/elements.cpp) contains ten
 distinct orbits covering seven relay spacecraft and three listening targets.

@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "../satellite_power.hpp"
 #include "satellite_globe.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/beacon_acquisition.hpp"
@@ -33,9 +34,6 @@ using Tone=ui::TextTone;
 constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
-// Preserve the default numeric ID used by the link planner and calibration.
-// Under USB control it denotes the full range, independent of the band's scale.
-constexpr char auto_power_id[]="40";
 bool direct_radio(const Mode& mode) {
     return satellite_dials(mode,0,{}).supported;
 }
@@ -273,7 +271,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     for(int db:{0,3,6,10,15,20,25,30,35,40,45,50,55,60,65,70})
         indoor.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
     indoor.selected="0";
-    field(F::satellite_power).selected=auto_power_id;
+    field(F::satellite_power).selected=ui::satellite_auto_power_id;
     power_options();
     auto& courtesy=field(F::satellite_courtesy);
     courtesy.options={{"auto","Auto"},{"10","10%"},{"50","50%"},{"100","100%"}};
@@ -1064,21 +1062,14 @@ bool SatellitePanel::geo_only() const {
 void SatellitePanel::power_options() {
     auto& power=field(F::satellite_power);
     const bool automatic=field(F::satellite_rig).selected=="auto";
-    power.options={{"0.000001","1 µW"},{"0.00003","30 µW"},{"0.001","1 mW"},{"0.002","2 mW"},
-        {"0.01","10 mW"},{"0.05","50 mW"},{"0.1","100 mW"},{"0.35","350 mW"},{"0.5","500 mW"}};
-    for(int watts:{1,2,3,4,5,10,15,20,25,30,35,40,50,75,100}) {
-        if(automatic&&watts>satellite_power_limit_threshold_watts)continue;
-        const auto id=std::to_string(watts);
-        power.options.push_back({id,id+" W"});
-    }
+    power.options=ui::satellite_power_options(automatic);
     // Low limits carry across both ways. Auto hides the manual wattage
     // until the operator returns to Manual dials.
     if(automatic) {
-        power.options.insert(power.options.begin(),ui::Option{auto_power_id,"Auto"});
         manual_power_=power.selected;
         if(parse(power.selected,100,"power")>satellite_power_limit_threshold_watts)
-            power.selected=auto_power_id;
-    } else if(power.selected==auto_power_id)power.selected=manual_power_;
+            power.selected=ui::satellite_auto_power_id;
+    } else if(power.selected==ui::satellite_auto_power_id)power.selected=manual_power_;
 }
 void SatellitePanel::target_options() {
     auto& target=field(F::satellite_target);
