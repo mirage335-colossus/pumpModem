@@ -27,6 +27,9 @@ namespace {
 constexpr std::size_t block_limit=65536,block_queue_limit=128,display_limit=4096;
 constexpr std::size_t dsp_block=1024;
 constexpr std::uint32_t maximum_rate=768000;
+constexpr int ft_frame_samples(Mode mode) {
+    return mode==Mode::ft8?1280*79:384*105;
+}
 enum class Reason { disabled,waiting,stream_start,stream_end,input_loss,text_loss,unsupported_rate,decode_error,closing };
 const char* reason_text(Reason reason) {
     switch(reason) {
@@ -358,7 +361,7 @@ struct SatelliteFt {
         // Preserve native raw/history separation. Allow for the two dial
         // references only when comparing raw and corrected decodes.
         const int symbol=mode==Mode::ft8?1280:384;
-        const auto duration=symbol*(mode==Mode::ft8?79:105);
+        const auto duration=ft_frame_samples(mode);
         if(start+duration<=0||clear!=state.sos_clear.load())return;
         if(config.historical_search&&state.ft_request.load()!=request)return;
         if(std::any_of(hits.begin(),hits.end(),[&](const Hit& hit) {
@@ -700,8 +703,9 @@ struct Monitor::Impl {
                         }
                         if(!browser&&scope!=Scope::sos_only) {
                             const auto epoch=local_segment;
-                            const auto decoded=[s,epoch](Config config,std::string_view text,std::int64_t,bool grid) {
-                                s->detection(epoch,config,text,false,{},0,{},0,0,grid);
+                            const auto decoded=[s,epoch](Config config,std::string_view text,std::int64_t start,bool grid) {
+                                const auto end=start+ft_frame_samples(config.mode);
+                                if(end>0)s->detection(epoch,config,text,false,{},static_cast<std::uint64_t>(end),{},0,0,grid);
                             };
                             const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
                                 s->detection(epoch,config,text,false,{},sample_end);
@@ -834,6 +838,16 @@ void Monitor::configure(bool enabled,unsigned squelch,bool historical_search,Sco
     }
     if(!enabled)p.worker.request_stop();
     s.changed.notify_all();
+}
+Monitor::Position Monitor::position() const {
+    auto& s=*impl_->state;
+    std::lock_guard lock(s.output_mutex);
+    Position at{s.segment.load(std::memory_order_acquire),0};
+    if(s.output.segment==at.segment) {
+        at.sample_end=s.output.sample_end;
+        for(const auto& d:s.output.detections)at.sample_end=std::max(at.sample_end,d.sample_end);
+    }
+    return at;
 }
 MonitorSnapshot Monitor::poll() {
     auto& p=*impl_;auto& s=*p.state;

@@ -588,6 +588,14 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing()||impl_->screensaver())return;
+    // The top-bar action clears map observations across this instance.
+    // Keep each modem's other receive history local to its own action.
+    if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
+       command==ui::Command::fast_clear_received) {
+        if(!enabled(command))return;
+        if(command!=ui::Command::matrix_clear_received)impl_->matrix_controller.clear_map_spots();
+        if(command!=ui::Command::legacy_clear_received)impl_->legacy_controller.clear_map_spots();
+    }
     if(command==ui::Command::matrix_cancel&&impl_->station.observing_tx()) {
         impl_->matrix_controller.activate(command);return;
     }
@@ -950,6 +958,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(declaration.command==ui::Command::satellite_reset_calibration)
         view.visible=view.visible&&field(ui::Field::satellite_trim_target).visible;
     if(impl_->matrix_selected()&&impl_->matrix_controller.satellite_owns(declaration.field))view.enabled=false;
+    if(declaration.page==ui::Page::matrix_satellite&&declaration.field==ui::Field::matrix_message_text&&
+       field(ui::Field::satellite_queued_message).visible)view.visible=false;
     if(declaration.command==ui::Command::matrix_previous_text_page||declaration.command==ui::Command::matrix_next_text_page)
         view.visible=view.visible&&(impl_->matrix_controller.enabled(ui::Command::matrix_previous_text_page)||
                                     impl_->matrix_controller.enabled(ui::Command::matrix_next_text_page));
@@ -1100,6 +1110,8 @@ const ui::FieldState& Application::field(ui::Field field) const {
 }
 bool Application::enabled(ui::Command command) const {
     if(impl_->screensaver())return false;
+    if(command==ui::Command::matrix_clear_received&&impl_->matrix_selected()&&
+       impl_->legacy_controller.has_map_spots())return !closing();
     if(command==ui::Command::matrix_cancel&&impl_->station.observing_tx())
         return !closing()&&impl_->matrix_controller.enabled(command);
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);

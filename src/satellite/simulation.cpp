@@ -227,6 +227,7 @@ void ReferenceDwell::observe_ft(const Mode& mode,const Detection& d) {
 struct SurveyScene::Impl {
     SurveySetup config;
     SurveyState view;
+    std::optional<double> spots_cleared_utc;
     std::vector<double> last_use;
     CallerPopulation senders;
     std::vector<Recovery> recovery;
@@ -306,6 +307,7 @@ struct SurveyScene::Impl {
     }
     void remember(const Detection& d) {
         if(!d.qth||d.kind==Detection::power)return;
+        if(spots_cleared_utc&&d.utc<=*spots_cleared_utc)return;
         view.grids.discard_before(view.utc);
         view.grids.report(*d.qth,d.utc);
         auto& points=view.locations;
@@ -576,6 +578,11 @@ struct SurveyScene::Impl {
 };
 SurveyScene::SurveyScene(SurveySetup config,double utc):impl_(std::make_unique<Impl>(std::move(config),utc)) {}
 SurveyScene::~SurveyScene()=default;
+void SurveyScene::clear_map_spots() {
+    impl_->spots_cleared_utc=impl_->view.utc;
+    impl_->view.locations.clear();
+    impl_->view.grids={};
+}
 void SurveyScene::set_ft_intensive(bool enabled) {
     impl_->config.ft_intensive=enabled;
     impl_->detector.set_ft_intensive(enabled);
@@ -592,6 +599,7 @@ struct SurveySimulation::Impl {
     SurveyState published;
     double goal;
     unsigned requested=0;
+    bool clear_spots=false;
     bool stopping=false;
     std::thread worker;
     Impl(SurveySetup config,double start):ft_intensive(config.ft_intensive),scene(std::move(config),start),
@@ -609,13 +617,19 @@ struct SurveySimulation::Impl {
         try {
             std::unique_lock lock(mutex);
             for(;;) {
-                wake.wait(lock,[&]{return stopping||scene.state().utc+step_seconds<=goal;});
+                wake.wait(lock,[&]{return stopping||clear_spots||scene.state().utc+step_seconds<=goal;});
                 if(stopping)return;
+                if(clear_spots) {
+                    scene.clear_map_spots();
+                    clear_spots=false;
+                    continue;
+                }
                 const auto intensive=ft_intensive;
                 lock.unlock();
                 scene.set_ft_intensive(intensive);
                 scene.step();
                 lock.lock();
+                if(clear_spots)continue; // Do not republish the pre-clear snapshot.
                 const auto now=Clock::now();
                 if(now-last>=25ms||scene.state().utc+step_seconds>goal) {
                     published=scene.state();
@@ -630,6 +644,13 @@ struct SurveySimulation::Impl {
 };
 SurveySimulation::SurveySimulation(SurveySetup setup,double start)
     :impl_(std::make_unique<Impl>(std::move(setup),start)) {}
+void SurveySimulation::clear_map_spots() {
+    std::lock_guard lock(impl_->mutex);
+    impl_->published.locations.clear();
+    impl_->published.grids={};
+    impl_->clear_spots=true;
+    impl_->wake.notify_one();
+}
 void SurveySimulation::set_ft_intensive(bool enabled) {
     std::lock_guard lock(impl_->mutex);
     impl_->ft_intensive=enabled;
@@ -652,6 +673,7 @@ SurveyState SurveySimulation::advance(double elapsed,unsigned speed,std::optiona
 #else
 struct SurveySimulation::Impl {};
 SurveySimulation::SurveySimulation(SurveySetup,double) {}
+void SurveySimulation::clear_map_spots() {}
 void SurveySimulation::set_ft_intensive(bool) {}
 SurveyState SurveySimulation::advance(double,unsigned,std::optional<double>) {
     SurveyState state;

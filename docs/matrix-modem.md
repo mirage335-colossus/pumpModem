@@ -5441,8 +5441,9 @@ reported no compatible GPU. These bounded checks verify queue behavior and
 CPU occupancy through startup, and leave reception outcomes and physical GPU
 throughput outside their scope.
 
-**Clear received** discards received messages, plots, replay and queued DSP
-work. Active live capture reopens with a fresh receiver and acquires new DATA
+**Clear received** discards received messages, plots, replay, queued DSP
+work and map spots across the application. Outgoing messages stay queued.
+Active live capture reopens with a fresh receiver and acquires new DATA
 from the timestamps of the new capture.
 Changing the detector plane, track, phase reference or selected history row
 leaves detection unchanged.

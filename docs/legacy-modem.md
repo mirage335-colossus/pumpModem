@@ -609,8 +609,9 @@ unsigned filter or losing trust in a displayed signer closes the snapshot.
 
 **Clear received** empties **Received and transmitted text**, closes
 the label snapshot and clears the hovered key, last signature check and
-shared waterfall history. It leaves your draft, tuning, keys and World
-map reports intact. Reception and any transmission in progress continue.
+shared waterfall history. It also removes spots from the World map and
+both satellite maps, including hidden reports. Your draft, tuning and keys
+are preserved. Reception and any transmission in progress continue.
 
 Drag the scrollbar down for older rows or back to the top to follow
 live audio. The Console and monitor share the same position. Each wheel

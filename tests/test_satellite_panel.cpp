@@ -1156,6 +1156,15 @@ void simulated_reception() {
     check(panel.simulated_survey()&&!get(F::satellite_ft_intensive).checked&&
           report.find("FT4/FT8 Intensive")==std::string::npos&&report.find("Audio S/N ≈ ")!=std::string::npos,
           "disabling intensive FT search lost existing FT reports");
+    check(panel.seek(end-86400+60,false)&&panel.has_map_spots(),"missing spot before clear");
+    const auto map_revision=panel.revision();
+    panel.clear_map_spots();
+    check(!panel.has_map_spots()&&panel.revision()>map_revision&&
+          panel.map_caption().ends_with(" · 0 grids")&&
+          panel.seek(end-86400+60,false)&&panel.map_caption().ends_with(" · 0 grids")&&
+          panel.seek(end,false)&&panel.map_caption().ends_with(" · 0 grids")&&
+          panel.activate(C::satellite_follow),"cleared spots reappeared in map history");
+    check(panel.simulated_survey()&&!panel.spectrum().empty(),"clearing spots stopped the receiver");
     panel.select(F::satellite_operation,"preview");
     panel.select(F::satellite_speed,"1000");
     panel.poll(wall,true,false,false);
@@ -1163,6 +1172,14 @@ void simulated_reception() {
     check(mode_row(rows,2).cells[0].text=="+"&&panel.spectrum().empty(),"recent evidence vanished");
     for(int s=2;s<=88;++s)panel.poll(wall+s,true,false,false);
     check(mode_row(rows,2).cells[0].text=="X"&&report.find("Recent ")==std::string::npos,"simulation evidence did not expire");
+    panel.select(F::satellite_operation,"listen");
+    wall+=89;
+    const auto next_spot=std::chrono::steady_clock::now()+8s;
+    while(!panel.has_map_spots()&&std::chrono::steady_clock::now()<next_spot) {
+        std::this_thread::sleep_for(5ms);
+        panel.poll(wall+=.1,true,true,false);
+    }
+    check(panel.has_map_spots(),"new simulated reception did not restore spots after clear");
 }
 void relay_hypotheses() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -1834,6 +1851,8 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     }
     wall+=.2;session.poll(true);
     check(!session.active()&&device_requests==0,"scheduled run timed out or acquired audio "+report());
+    check(!session.field(F::satellite_queued_message).visible&&session.field(F::matrix_message_text).text=="Hi"&&
+          !session.satellite_owns(F::matrix_message_text),"Simulated playback consumed or locked the draft");
     check(session.field(F::satellite_operation).selected==(automatic?"track":"listen"),"lost prior satellite mode after simulation");
     check(report().find("Recorded pass")!=std::string::npos&&report().find("failed")==std::string::npos&&
           report().find("cancelled")==std::string::npos,"native path failed "+report());
@@ -1853,7 +1872,9 @@ void private_file() {
     const auto key=root/"test.key",note=root/"note.txt";
     check(create_keyring(key,{"Satellite test"},std::nullopt,fixture_keyfile::generation()).audio_used,"fixture key");
     std::ofstream(note)<<"Test file contents";
-    Application app({.simulation=true,.page=P::matrix_satellite});
+    matrix_ui::SatelliteHardware hardware;
+    hardware.satellite_clock=[]{return 1798044024.;};
+    Application app({.simulation=true,.page=P::matrix_satellite},std::move(hardware));
     app.start();app.tick();
     auto supply=[&](const auto& path) {
         auto requests=app.take_services();
@@ -1876,10 +1897,26 @@ void private_file() {
     check(app.field(F::matrix_status).text.find("Select a local")!=std::string::npos,
           "switching tabs bypassed the satellite attachment path check");
     app.select_page(P::matrix_satellite);
+    app.select(F::satellite_place,"Cedar Park TX");
+    app.select(F::satellite_target,"mode-1");
+    app.select(control(F::transceiver_gain,P::console),"18");
+    app.select(F::satellite_margin,"8");
     app.edit(control(F::matrix_message_text),"Back to text");
     app.activate(attach);supply(note);
     check(app.field(F::matrix_editor_mode).selected=="file"&&
           app.control(control(F::matrix_message_text)).label.find("note.txt")!=std::string::npos,"file draft missing");
+    const auto ready=std::chrono::steady_clock::now()+5s;
+    while(!app.enabled(C::matrix_run_operation)&&std::chrono::steady_clock::now()<ready) {
+        app.tick();std::this_thread::sleep_for(5ms);
+    }
+    app.dispatch(C::matrix_run_operation);
+    const auto& preview=app.field(F::satellite_queued_message);
+    check(preview.visible&&preview.text=="File · note.txt\n18 bytes"&&
+          !app.control(control(F::matrix_message_text)).visible,
+          "File reservation did not identify the attachment · "+preview.text+" / "+app.field(F::satellite_status).text);
+    app.dispatch(C::matrix_cancel);
+    check(!preview.visible&&preview.text.empty()&&app.field(F::matrix_editor_mode).selected=="file",
+          "Cancelling a reservation lost the attachment or kept its preview");
     app.activate(action(C::matrix_file_draft));
     check(app.field(F::matrix_editor_mode).selected=="text"&&app.field(F::matrix_message_text).text=="Back to text",
           "removing file discarded text");

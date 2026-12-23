@@ -18,6 +18,8 @@ public:
     ~Traffic();
     void reset_tuned();
     void reset_reports(std::optional<ui::Field> source={});
+    // Clear map observations while allowing pending verification to finish.
+    void clear_map_spots(legacy::Monitor::Position through={});
     void consume(const legacy::Snapshot&,legacy::Config);
     void ft_played(legacy::Mode,const legacy::FtSlot&);
     void consume(const legacy::MonitorSnapshot&,legacy::Config,bool tuned_active=true,
@@ -60,6 +62,7 @@ private:
         std::size_t probed_bytes=0;
         unsigned idle_probes=0;
         std::uint64_t last=0,annotation=0;
+        std::uint64_t map_generation=0;
     };
     struct Packet {
         legacy::Config config;
@@ -68,6 +71,7 @@ private:
         Waterfall::Clock::time_point received_at;
         bool unterminated=false;
         Preview readable;
+        std::uint64_t map_generation=0;
     };
     struct Result {
         legacy::Config config;
@@ -77,6 +81,7 @@ private:
         std::optional<std::vector<legacy::auth::KeyInfo>> inventory;
         bool unterminated=false;
         Preview readable;
+        std::uint64_t map_generation=0;
     };
     enum class Source {independent,tuned,browser};
     struct Unpaired {
@@ -103,7 +108,7 @@ private:
     void remember_tuned(legacy::Config,std::string_view,Annotation::Arrival);
     void finish_copy(Line&,legacy::Config,Annotation::Arrival,bool force=false);
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={},
-              bool compare_tuned=false);
+              bool compare_tuned=false,bool map_allowed=true);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
     void sos(legacy::Config,const legacy::SosMatch&,bool notify);
     std::uint64_t pending_sos_=0;
@@ -111,11 +116,14 @@ private:
               std::optional<Waterfall::Clock::time_point> received_at={},Annotation::Arrival arrival={},
               Source source=Source::independent);
     void trim_annotations();
-    void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at={},const Preview* readable=nullptr);
+    void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at,
+               const Preview* readable,std::uint64_t map_generation);
     std::vector<Annotation::TimingSource> timing_sources(const Preview&,std::string_view) const;
     Keys& keys_;
     Stations& stations_;
     std::uint64_t event_=0,serial_=0,segment_=0,sequence_=0,annotation_serial_=0;
+    std::uint64_t map_generation_=0;
+    legacy::Monitor::Position map_cleared_through_;
     std::uint64_t record_serial_=0,tuned_record_=0,loopback_record_=0;
     bool label_tuned_=false;
     legacy::Snapshot pending_;

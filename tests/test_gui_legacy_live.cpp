@@ -1210,6 +1210,36 @@ void detached_radio_handoff() {
     wait([&]{return app.finished()&&!fixture::inputs;});
 #endif
 }
+void cross_modem_clear_spots() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    fixture::accelerated=true;
+    replace_input(waveform({legacy::Mode::bpsk125,1500},"DE W1ABC QTH FN42\n"));
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.select(F::legacy_profile,"bpsk125");
+    app.start();
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+15s;
+        while(!done()) {
+            app.tick();
+            check(std::chrono::steady_clock::now()<deadline,"Timeout waiting for cross-modem map test");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    wait([&]{return app.field(F::legacy_map_list).records.size()==1&&
+        app.field(F::legacy_transcript).text.find("FN42")!=std::string::npos;});
+    check(app.field(F::legacy_map_detail).text.find("FN42")!=std::string::npos,
+          "Legacy did not publish the received grid");
+    app.select(F::fast_mode,"matrix");app.tick();
+    const auto history=app.field(F::legacy_transcript).text;
+    check(history.find("FN42")!=std::string::npos,"Switching modems lost Legacy history");
+    check(app.enabled(C::matrix_clear_received),"Matrix clear was disabled with a Legacy map spot present");
+    app.activate(C::matrix_clear_received);
+    check(app.field(F::legacy_map_list).records.empty(),"Matrix clear left a Legacy map spot");
+    check(app.field(F::legacy_transcript).text==history,"Matrix clear removed unrelated Legacy history");
+    app.close();wait([&]{return app.finished();});
+    fixture::accelerated=false;
+}
 void distress_header() {
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
     fixture::suite_capture=true;
@@ -2593,7 +2623,7 @@ void signed_live() {
     check(controller.field(F::legacy_map_detail).text.find("Unsigned")!=std::string::npos,
           "Map report still trusted a quarantined sender");
 
-    const auto map_detail=controller.field(F::legacy_map_detail).text;
+    const auto previous_map=controller.map_revision();
     controller.bitmap();
     const auto previous_plot=controller.bitmap_revision();
     const auto previous_carrier=controller.field(F::legacy_carrier).text;
@@ -2606,8 +2636,9 @@ void signed_live() {
     const auto& cleared=controller.field(F::legacy_transcript);
     check(cleared.text.empty()&&cleared.spans.empty()&&
           controller.field(F::legacy_hovered_key).text.empty()&&!controller.enabled(C::legacy_quarantine_key)&&
-          controller.field(F::legacy_map_detail).text==map_detail&&!controller.enabled(C::legacy_older),
-          "Clear received retained chat, hover or waterfall history, or changed the station map");
+          controller.map_revision()>previous_map&&!controller.has_map_spots()&&
+          controller.field(F::legacy_map_list).records.empty()&&!controller.enabled(C::legacy_older),
+          "Clear received retained chat, hover, waterfall history or station reports");
 
     controller.activate(C::legacy_monitor);
     check(controller.monitor_open(),"Detached monitor did not open");
@@ -2831,6 +2862,11 @@ void signed_mode_roundtrips() {
 int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==2&&std::string_view(argv[1])=="--cross-modem-clear") {
+            cross_modem_clear_spots();
+            std::cout<<"Cross-modem map clearing checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--satellite") {
             shared_station_ownership();satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
             std::cout<<"Legacy satellite navigation and audio checks passed\n";
@@ -2866,6 +2902,7 @@ int main(int argc,char** argv) {
             return 0;
         }
         if(argc!=1)throw std::invalid_argument("Unknown Legacy live test argument");
+        cross_modem_clear_spots();
         const std::string received="RX: CQ TEST\n",sent="TX: café 123\n",later="next draft";
         const std::string displayed_received="RX_ CQ TEST\n";
         legacy::Transmitter transmitter({legacy::Mode::bpsk125,1500},received);std::vector<float> block(400);

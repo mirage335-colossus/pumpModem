@@ -291,7 +291,7 @@ const std::vector<Control>& screen() {
     static const std::vector<Control> controls=[] {
     std::vector<Control> result{
         action(Command::legacy_clear_received,"Clear received",Slot::clear,Page::console,
-            "Clear received and transmitted text, SOS alerts and waterfall history. Keep drafts, map reports and tuning."),
+            "Clear received and transmitted text, SOS alerts, waterfall history and map reports. Keep drafts and tuning."),
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),

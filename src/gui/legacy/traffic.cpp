@@ -60,6 +60,13 @@ void Traffic::reset_reports(std::optional<ui::Field> source) {
     reset(tuned_);
     for(auto& [id,line]:tracks_)reset(line);
 }
+void Traffic::clear_map_spots(Monitor::Position through) {
+    map_cleared_through_=through;
+    ++map_generation_;
+    reset_reports();
+    stations_.clear();
+    stations_.publish();
+}
 void Traffic::clear_received(ui::FieldState& transcript) {
     pending_.events.clear();
     pending_sos_=0;
@@ -184,11 +191,12 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
     }
     trim_annotations();
 }
-void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at,const Preview* readable) {
+void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at,
+                    const Preview* readable,std::uint64_t map_generation) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
     if(std::ranges::any_of(queue_,[&](const auto& packet){return packet.wire==wire;}))return;
     queue_.push_back({config,std::move(wire),keys_.ring(),unterminated_at.value_or(Waterfall::Clock::now()),
-                      unterminated_at.has_value(),readable?*readable:Preview{}});
+                      unterminated_at.has_value(),readable?*readable:Preview{},map_generation});
 }
 std::vector<Annotation::TimingSource> Traffic::timing_sources(const Preview& preview,std::string_view body) const {
     if(body.empty()||body.size()>auth::signed_text_limit||body.find('\0')!=body.npos||
@@ -288,7 +296,7 @@ void Traffic::finish_copy(Line& line,Config config,Annotation::Arrival arrival,b
     chat(heading(config),false,{},line.relay);chat(wire,false,{},line.relay);
 }
 void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel,Annotation::Arrival arrival,
-                   bool compare_tuned) {
+                   bool compare_tuned,bool map_allowed) {
     // Wire observations never inherit a verified identity. TextPresentation
     // applies the received-byte policy even to damaged or incomplete records.
     if(tuned&&!bytes.empty()) {
@@ -339,7 +347,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                         if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
                         line={};continue;
                     }
-                    if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes,{},&line.readable);
+                    if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes,{},&line.readable,line.map_generation);
                     if(line.breaks<2&&line.bytes.size()<auth::protected_wire_limit) {
                         line.bytes+=c;line.tail=line.bytes.size();++line.breaks;
                         line.plotted_from=line.tail;line.annotation=0;continue;
@@ -347,7 +355,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                 }
                 else if(!line.plain&&line.bytes.starts_with(canonical)) {
                     if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
-                    queue(config,std::move(line.bytes),{},&line.readable);
+                    queue(config,std::move(line.bytes),{},&line.readable,line.map_generation);
                 } else {
                     auto readable=std::move(line.readable);
                     if(line.bytes=="-signed- SQIsign") {
@@ -370,9 +378,15 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                             else line.preview.clear();
                         }
                         auto prefix=std::move(line.preview);
-                        line={};line.preview=std::move(prefix);line.readable=std::move(readable);continue;
+                        const auto generation=line.map_generation;
+                        line={};line.preview=std::move(prefix);line.readable=std::move(readable);
+                        if(!line.preview.empty()||!line.readable.wire.empty())line.map_generation=generation;
+                        continue;
                     }
-                    line={};line.readable=std::move(readable);continue;
+                    const auto generation=line.map_generation;
+                    line={};line.readable=std::move(readable);
+                    if(!line.readable.wire.empty())line.map_generation=generation;
+                    continue;
                 }
             }
             line={};continue;
@@ -386,6 +400,8 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
         if(line.bytes.size()>=auth::protected_wire_limit) {
             line.bytes.clear();line.discard=true;continue;
         }
+        if(line.bytes.empty()&&line.preview.empty()&&line.readable.wire.empty())
+            line.map_generation=map_allowed?map_generation_:0;
         line.bytes+=c;
         if(line.breaks) {
             const auto suffix=std::string_view(line.bytes).substr(line.tail);
@@ -408,7 +424,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
         }
         const bool first_plain=!line.plain&&(!carries_signed_text(config.mode)||!possible_packet(line.bytes));
         if(first_plain)line.plain=true;
-        if(line.plain) {
+        if(line.plain&&map_allowed) {
             // CW can stop without a newline. Parse a word at its following
             // space, or wait for idle before committing a final locator.
             if(first_plain)line.report=line.bytes;
@@ -485,10 +501,14 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             }
             continue;
         }
+        // Poll can deliver several older segments and then historical FT
+        // decodes from the current segment. Their text remains useful.
+        const bool map_allowed=!map_cleared_through_.segment||snapshot.segment>map_cleared_through_.segment||
+            (snapshot.segment==map_cleared_through_.segment&&detection.sample_end>map_cleared_through_.sample_end);
         if(is_ft(config.mode)) {
             // Standard messages carry an actual grid flag. A free-text
             // message resembling a CQ must not put a station on the map.
-            if(detection.standard_grid)stations_.receive(config,detection.text);
+            if(map_allowed&&detection.standard_grid)stations_.receive(config,detection.text);
             const auto title=std::string(mode_name(config.mode))+
                 (config.historical_search?" deep":"")+(detection.ft_corrected?" tracked ":" ");
             const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
@@ -512,7 +532,7 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         // After a monitor overrun their segment origins may differ.
         const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
         push(tracks_[id],config,detection.text,false,off_channel,{0,segment,end},
-             tuned_active&&comparable_channel(config,tuned));
+             tuned_active&&comparable_channel(config,tuned),map_allowed);
     }
 }
 bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
@@ -540,7 +560,7 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         if(!closing_&&!line.plain&&!line.discard&&line.bytes.starts_with(coded)&&
            line.bytes.size()>line.tail&&line.bytes.size()!=line.probed_bytes&&line.idle_probes<2&&
            queue_.size()<8) {
-            queue(line.config,line.bytes,line.last_byte,&line.readable);
+            queue(line.config,line.bytes,line.last_byte,&line.readable,line.map_generation);
             ++line.idle_probes;line.probed_bytes=line.bytes.size();
         }
     };
@@ -579,7 +599,8 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
             if(!hide&&!result.text.empty()) {
                 // Always retain the wire observation separately. Only this
                 // independently recovered copy may carry the signer's key.
-                stations_.receive(completed->config,result.text,key,result.key_filename);
+                if(completed->map_generation==map_generation_)
+                    stations_.receive(completed->config,result.text,key,result.key_filename);
                 if(completed->unterminated)chat("\n");
                 chat(result.text,false,key);chat("\n",false,key);
                 const auto prior=annotation_serial_;
@@ -593,7 +614,8 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         auto packet=std::move(queue_.front());queue_.pop_front();
         if(packet.ring==keys_.ring()) {
             worker_=execution::Task([this,packet=std::move(packet),receive_keys](std::stop_token stop) mutable {
-                Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated,std::move(packet.readable)};
+                Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated,
+                              std::move(packet.readable),packet.map_generation};
                 if(packet.wire.starts_with(coded)) {
                     try {packet.wire=auth::recover(packet.wire);}
                     catch(const std::exception&) {result.received.notice="Signature or key data is incomplete or damaged.";}

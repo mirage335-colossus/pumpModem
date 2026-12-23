@@ -1922,6 +1922,10 @@ public:
                 else help_text->content=b.control.help;
             }
             if(b.editor){b.editor->limit=b.control.byte_limit;b.editor->read_only=b.control.read_only;
+                if(b.control.read_only&&!b.control.styled_text) {
+                    const auto tone=value.text_tone==ui::TextTone::normal?ui::TextTone::data:value.text_tone;
+                    b.editor->style->text.color=theme::rev_color(theme::text_rgb(tone,launch.color,view.enabled));
+                }
                 b.editor->apply_spans(b.control.styled_text,value.spans);
                 b.editor->scroll_content=b.control.multiline&&(b.control.document_only||b.control.read_only||
                     b.control.follow_tail||b.control.scrollable);

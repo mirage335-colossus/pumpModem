@@ -32,6 +32,7 @@ std::shared_ptr<FakeRadio> tx_radio;
 bool reject_open=false;
 std::atomic<unsigned> nonzero_blocks{};
 std::atomic<bool> full_drive_block{};
+std::atomic<bool> hold_playback{},playback_held{};
 std::atomic<bool> fixture_usb_available{true};
 std::atomic<unsigned> fixture_discoveries{};
 bool keyed() {
@@ -71,6 +72,14 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     format.usable_passband_hz=rate/2.;
     on_format(format);
     check(keyed(),"CI-V did not wait for and key on format readiness");
+    if(hold_playback) {
+        playback_held=true;
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        while(hold_playback&&std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(1ms);
+        playback_held=false;
+        check(!hold_playback,"Playback observation timed out");
+    }
     std::array<float,2048> samples{};
     for(unsigned i=0;i<4096;++i) {
         const auto n=next(samples);
@@ -152,7 +161,7 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
 
 namespace {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-enum class ClickStart { connecting, listening, tracking, moving };
+enum class ClickStart { connecting, listening, tracking, moving, failed_open };
 
 // The IC-7100 can take a full tracking interval to update both VFOs.
 // Keep the GUI clock advancing independently of the radio worker.
@@ -385,9 +394,24 @@ void one_click_live_message(ClickStart start) {
     require(controller.enabled(C::matrix_run_operation),"Transmit unavailable before the click");
     require(fixture_discoveries>0&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
             "Listening keyed the radio");
+    // Pause the simulated output so the GUI can be inspected during playback.
+    struct ReleasePlayback {~ReleasePlayback(){hold_playback=false;}} release_playback;
+    if(start==ClickStart::tracking)hold_playback=true;
+    reject_open=start==ClickStart::failed_open;
     controller.activate(C::matrix_run_operation);
     require(controller.field(F::satellite_operation).selected=="track",
             "Transmit did not select Track Matrix");
+    const auto draft_locked=[&](std::string_view expected) {
+        const auto& field=controller.field(F::matrix_message_text);
+        const auto& preview=controller.field(F::satellite_queued_message);
+        const bool locked=controller.satellite_owns(F::matrix_message_text);
+        return locked&&field.text==expected&&preview.visible&&preview.text==expected&&
+               preview.text_tone==ui::TextTone::muted;
+    };
+    require(draft_locked("e"),
+            "Scheduled message disappeared or remained editable");
+    controller.edit(F::matrix_message_text,"changed");
+    require(draft_locked("e"),"Scheduled message accepted an edit");
     require(controller.field(F::satellite_ptt).selected=="auto","Default PTT is not Auto");
     if(start==ClickStart::connecting) {
         for(int i=0;i<3;++i) {
@@ -398,6 +422,26 @@ void one_click_live_message(ClickStart start) {
                 "Radio keyed before USB became available");
         fixture_usb_available=true;
     }
+    if(start==ClickStart::failed_open) {
+        wait_for(controller,[&] {
+            return output_attempts==initial_outputs+1&&!controller.transmitting()&&
+                   !controller.field(F::satellite_queued_message).visible;
+        },"Injected playback failure did not finish");
+        reject_open=false;
+        require(controller.field(F::matrix_message_text).text=="e"&&
+                !controller.satellite_owns(F::matrix_message_text)&&!keyed()&&!tx_radio->key_entered,
+                "Failed playback discarded the draft or retained radio ownership");
+        controller.close();
+        wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},"Failed launch did not close");
+        tx_radio.reset();
+        return;
+    }
+    if(start==ClickStart::tracking) {
+        wait_for(controller,[]{return playback_held.load();},"Playback did not reach the observation point");
+        require(draft_locked("e"),
+                "Scheduled message disappeared or became editable during playback");
+        hold_playback=false;
+    }
     const auto expected=start==ClickStart::listening?"listen":"track";
     wait_for(controller,[&] {
         return tx_radio->key_entered.load()&&!controller.transmitting()&&
@@ -405,6 +449,9 @@ void one_click_live_message(ClickStart start) {
     },"One-click transmission did not complete");
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
+    require(controller.field(F::matrix_message_text).text.empty()&&
+            !controller.field(F::satellite_queued_message).visible&&controller.field(F::satellite_queued_message).text.empty(),
+            "Completed playback retained the scheduled draft");
     if(moving) {
         // A lagging radio may start preparation, but keying still requires
         // independent TX-dial and power readbacks after the last VFO write.
@@ -425,15 +472,19 @@ void one_click_live_message(ClickStart start) {
     require(output_attempts==initial_outputs+1&&!keyed(),"Message was transmitted twice");
     require(!unexpected_capture,"Capture used the wrong format or audio endpoint");
     controller.select(F::satellite_operation,"track");
+    controller.edit(F::matrix_message_text,"i");
     require(controller.enabled(C::matrix_run_operation)&&!keyed(),
             "Track Matrix did not offer unkeyed Transmit");
     controller.activate(C::matrix_run_operation);
     require(controller.enabled(C::matrix_cancel)&&!controller.enabled(C::matrix_run_operation)&&
-            controller.field(F::satellite_operation).selected=="track",
+            controller.field(F::satellite_operation).selected=="track"&&
+            draft_locked("i"),
             "Transmit from Track Matrix did not reserve the message");
     controller.activate(C::matrix_cancel);
     require(controller.field(F::satellite_operation).selected=="track"&&
-            output_attempts==initial_outputs+1&&!keyed(),
+            controller.field(F::matrix_message_text).text=="i"&&
+            !controller.field(F::satellite_queued_message).visible&&
+            !controller.satellite_owns(F::matrix_message_text)&&output_attempts==initial_outputs+1&&!keyed(),
             "Cancel changed explicit tracking or sent another message");
     controller.select(F::satellite_ptt,"manual");
     controller.select(F::satellite_operation,"listen");
@@ -718,6 +769,7 @@ int main() {
         one_click_live_message(ClickStart::connecting);
         one_click_live_message(ClickStart::listening);
         one_click_live_message(ClickStart::tracking);
+        one_click_live_message(ClickStart::failed_open);
 #endif
         std::cout<<"Satellite passive and controlled playback integration passed\n";
     } catch(const std::exception& e) {

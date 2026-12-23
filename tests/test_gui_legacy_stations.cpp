@@ -82,6 +82,22 @@ void streams() {
     traffic.consume(stream,{});stations.publish();
     check(list.records.size()==4&&list.records.front().cells.front().text.find("IO99")!=std::string::npos,
         "Source toggle retained a partial report or reset a different source");
+    traffic.clear_map_spots({5,90000});
+    ui::FieldState transcript,draft,status;
+    stream.detections={{{M::ft4,1400},"CQ W1XYZ FN44"},{{M::olivia4_2000,1500},"QTH IO99\n"}};
+    auto& ft=stream.detections.front();
+    ft.standard_grid=true;ft.config.historical_search=true;
+    for(const auto segment:{3u,4u,5u}) {
+        stream.segment=segment;
+        ft.sample_end=segment<5?120000:90000;
+        traffic.consume(stream,{M::ft4,1500});stations.publish();
+        check(list.records.empty(),"An earlier monitor delivery restored a cleared spot");
+    }
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text.find("CQ W1XYZ FN44")!=std::string::npos,"Map-only clear discarded delayed chat");
+    ft.sample_end=90001;
+    traffic.consume(stream,{M::ft4,1500});stations.publish();
+    check(list.records.size()==1,"First post-clear FT observation could not restore the grid");
 }
 void satellite_ft_transcript() {
     using namespace std::chrono;

@@ -1656,7 +1656,7 @@ void Controller::activate(C command) {
             p.save_requested=true;++p.save_id;++p.revision;return;
         }
         if(command==C::legacy_clear_received) {
-            if(p.session.active()||p.snapshot.active)p.observe();
+            clear_map_spots();
             p.monitor.discard_detections();
             p.traffic.clear_received(p.f(F::legacy_transcript));
             p.close_labels();
@@ -1740,7 +1740,7 @@ void Controller::activate(C command) {
             p.update_practice();return;
         }
         if(command==C::legacy_map_clear) {
-            p.traffic.reset_reports();p.stations.clear();p.stations.publish();++p.revision;return;
+            clear_map_spots();return;
         }
         if(p.keys.activate(command)) {p.key_estimate();++p.revision;return;}
         if(command==C::legacy_monitor) {
@@ -2037,6 +2037,14 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned w,unsigned h,std
     }
 }
 BitmapSource Controller::map_bitmap() const {return impl_->stations.bitmap();}
+bool Controller::has_map_spots() const {return !impl_->stations.empty();}
+void Controller::clear_map_spots() {
+    auto& p=*impl_;
+    if(p.session.active()||p.snapshot.active)p.observe();
+    p.traffic.clear_map_spots(p.monitor.position());
+    p.satellites.map_reports(p.stations.points(),p.stations.revision());
+    ++p.revision;
+}
 std::uint64_t Controller::map_revision() const {return impl_->stations.revision();}
 std::string Controller::map_caption() const {return impl_->stations.caption();}
 void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision) {

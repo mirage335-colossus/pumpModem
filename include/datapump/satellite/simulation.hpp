@@ -126,6 +126,7 @@ struct RelayActivity {
 // receiver completed several decodes between display updates.
 class GridHistory {
 public:
+    bool empty() const {return spans_.empty();}
     void report(Site site,double utc);
     bool merge(const GridHistory&);
     void discard_before(double utc);
@@ -167,6 +168,7 @@ class SurveyScene {
 public:
     SurveyScene(SurveySetup,double start_utc);
     ~SurveyScene();
+    void clear_map_spots();
     void set_ft_intensive(bool enabled);
     void step(); // one eighth of a simulated second
     const SurveyState& state() const;
@@ -181,6 +183,7 @@ class SurveySimulation {
 public:
     SurveySimulation(SurveySetup,double start_utc);
     ~SurveySimulation();
+    void clear_map_spots();
     void set_ft_intensive(bool enabled);
     // A ceiling limits the requested budget to whole 125 ms steps. Supply it
     // before a run-up to a path boundary. Already executed steps cannot rewind.

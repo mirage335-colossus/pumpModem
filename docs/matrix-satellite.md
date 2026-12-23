@@ -982,6 +982,19 @@ The plan is separate from actual playback progress and keying status.
 you preview another time on the map. **No TX scheduled** means there is no
 message reservation.
 
+While a reservation is armed, **Scheduled message** replaces the editor
+with a grey, read-only view. Scroll to check the text or check the
+attachment name and byte count. It remains visible during playback.
+Successful live playback and radio release clear the sent draft. This
+does not confirm reception. Cancelling, a failed launch or a simulation
+leaves the draft available for editing.
+
+Use **Clear received** before comparing configurations. It removes map
+spots in both modems, including the history available when you move the
+simulation time slider. It keeps your site, passive prediction corrections,
+satellite evidence and scheduled message. Fresh reports can mark the same
+grid again.
+
 The queue holds **one message in memory**. It freezes the composed words,
 key, relay, waveform, repetitions and quiet interval. **Cancel**,
 **Cancel Matrix TX**, releasing Matrix tuning, replacing the key or

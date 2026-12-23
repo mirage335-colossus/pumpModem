@@ -839,6 +839,7 @@ void SatellitePanel::source_changed() {
     // the boundary to the real serial port or prediction history.
     stop();
     clear_diagnostics();
+    live_spots_cleared_utc_.reset();
     simulating_=false;simulated_utc_=wall_utc_=rate_start_=0;achieved_=0;
     last_tick_=last_map_=0;
 }
@@ -850,6 +851,19 @@ void SatellitePanel::clear_diagnostics() {
         e.decoded.clear();e.decoded_utc=e.fixed_utc=e.moving_utc=0;
     }
     dirty_=true;
+}
+void SatellitePanel::clear_map_spots() {
+    // The monitor may still return a decode whose burst predates this action.
+    // The simulator also retains its own reports across display updates.
+    if(last_live_utc_>0)live_spots_cleared_utc_=last_live_utc_;
+    if(simulation_)simulation_->clear_map_spots();
+    simulated_.locations.clear();simulated_.grids={};
+    fixes_.clear();map_grids_.clear();grid_history_={};
+    grids_changed_=true;dirty_=true;
+    ++revision_;
+}
+bool SatellitePanel::has_map_spots() const {
+    return !fixes_.empty()||!map_grids_.empty()||!grid_history_.empty();
 }
 void SatellitePanel::restore_centers(double utc) {
     const auto tag=beacon_receiver_tag(receiver_serial_);
@@ -1512,6 +1526,7 @@ BitmapSource SatellitePanel::map(bool expanded) const {
 }
 void SatellitePanel::remember(const Detection& d) {
     if(!d.qth||d.kind==Detection::power)return;
+    if(!simulating_&&live_spots_cleared_utc_&&d.utc<=*live_spots_cleared_utc_)return;
     const auto same=[&](const Detection& prev) {
         return prev.qth->latitude_deg==d.qth->latitude_deg&&prev.qth->longitude_deg==d.qth->longitude_deg;
     };
@@ -2591,6 +2606,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         } else {
             if(!transmitting) {
                 if(last_live_utc_>utc+2.) {
+                    live_spots_cleared_utc_.reset();
                     restore_history(utc);
                     error("UTC moved backward · listening history rechecked. Verify clock and tuning.");
                 }

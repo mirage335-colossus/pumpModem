@@ -160,7 +160,7 @@ bool satellite_field(Field field) {
            field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
            field==Field::satellite_peer_gain||field==Field::satellite_calibration_status||
            field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||field==Field::satellite_relay_gaps||
-           field==Field::satellite_tx_plan;
+           field==Field::satellite_tx_plan||field==Field::satellite_queued_message;
 }
 bool owns(Field field) {
     return satellite_field(field)||
@@ -402,7 +402,12 @@ void add_satellite_screen(std::vector<Control>& controls) {
     tab(C::satellite_show_calibration,"Calibration",
         "Optional manual frequency calibration. Automatic acquisition is used by default.");
 
-    add(console_message_editor(F::matrix_message_text,"Send text"),{0,426,309,94});
+    constexpr Rect message_area{0,426,309,94};
+    add(console_message_editor(F::matrix_message_text,"Send text"),message_area);
+    auto queued=readout(F::satellite_queued_message,"Scheduled message",page,0);
+    queued.scrollable=true;
+    queued.help="Read-only copy of the queued message or file details. Cancel to edit before transmission.";
+    add(queued,message_area);
     add(console_signals(),{309,426,226,94});
     shared(F::matrix_signal_detail,C::none,{535,426,279,94});
     action(C::matrix_use_text_draft,0,527,98);
@@ -621,7 +626,7 @@ const std::vector<Control>& screen() {
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice. Satellite FT4/FT8 stays on CPU.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
         [] {auto value=matrix_page(Kind::action,Field::count,Command::matrix_clear_received,Page::console,0,
-                    "Clear received","Discard received messages, plots, and queued receiver work.");
+                    "Clear received","Clear received messages, plots, queued receiver work and map spots in both modems. Keep outgoing drafts and scheduled transmissions.");
             value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
         console_header_action(Command::matrix_file_draft,Slot::matrix_file_draft,"Use file",

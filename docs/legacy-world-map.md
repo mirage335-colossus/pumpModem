@@ -7,7 +7,10 @@ reports to a server or download map tiles.
 * The **FT8 / FT4**, **PSK**, **Olivia**, **Contestia** and **Morse** boxes start checked.
   Uncheck a family to hide its retained reports and stop collecting new ones.
   Re-enable it to see earlier observations. **Clear map** removes the
-  session's history, including hidden observations.
+  session's history, including hidden observations, from the World map
+  and the Legacy satellite map. The top-bar **Clear received** in any
+  modem also clears Matrix satellite spots and the active modem's
+  receive history. Fresh reports can put a station back on the map.
 * Click the map to fill the window. Click again or press **Escape** to
   return to the list and filters. Marker selection works at either size.
 * Click a marker or select a row in the time-ordered list. The details show

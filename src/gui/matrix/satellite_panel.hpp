@@ -103,6 +103,9 @@ public:
         return monitoring_?monitor_->spectrum():std::vector<satellite::SpectrumRow>{};
     }
     std::uint64_t revision() const {return revision_;}
+    // Clear displayed grids while retaining receiver and prediction evidence.
+    void clear_map_spots();
+    bool has_map_spots() const;
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;
     matrix::Interruption tracking_interruption() const;
@@ -294,6 +297,7 @@ private:
     std::vector<TrackSource> track_sources_;
     std::vector<satellite::Site> map_grids_;
     satellite::GridHistory grid_history_;
+    std::optional<double> live_spots_cleared_utc_;
     bool grids_changed_=false;
     unsigned map_radius_=5;
     std::deque<MapState> history_;

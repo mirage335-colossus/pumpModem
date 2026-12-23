@@ -364,11 +364,14 @@ found that horizontal scrolling preserved much literal comprehension but
 made inference harder. None of these studies tested moving radio annotations.
 Use the waterfall to locate signals and keep a stationary reading option.
 
-**Clear received** removes both directions of retained and queued chat,
-the label snapshot, waterfall history and stale bitmap and hover targets.
-Admitted key verification can finish without republishing cleared chat.
-The action preserves capture, pending sends, draft progress, map reports
-and trust decisions.
+In any modem, **Clear received** also clears this instance's Legacy world
+and satellite map spots and Matrix satellite grid history, including
+hidden reports and earlier simulation times. Other modems keep their chat
+and alerts. In Legacy the action removes both directions of retained and
+queued chat, the label snapshot, waterfall history and stale bitmap and
+hover targets. Admitted key verification can finish without republishing
+cleared chat or map spots. Capture, pending sends, draft progress and
+trust decisions are preserved.
 Spectrum hits refer to the same immutable revision and sample extent that
 the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified
@@ -488,7 +491,8 @@ beside detected tones, leaving the tone pixels visible.
 The draft editors sit above the received browser, which sits above the
 I/Q scope and waterfall. The draft selected for transmission has a trailing
 arrow. **Delete message** stays in the browser header. The standard top-right
-**Clear received** clears Matrix messages, plots and queued receiver work.
+**Clear received** clears Matrix received messages, plots, queued receiver
+work and map spots. It leaves outgoing drafts and reservations alone.
 **Transmit** sends the selected draft. **Transmit noise** on Console and
 Matrix Transmission sends continuous random DATA with its own disposable
 key in Live audio. With Helper or Aux only enabled, **Transmit noise uses

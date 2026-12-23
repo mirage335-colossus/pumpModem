@@ -351,16 +351,27 @@ void sweep(Application& app) {
 }
 void reservation(Application& app) {
     const auto& cancel=declaration([](const auto& c){return c.command==C::matrix_cancel&&c.persistent;});
+    const auto& editor=declaration([](const auto& c){return c.page==P::matrix_satellite&&c.field==F::matrix_message_text;});
+    const auto& queued=declaration([](const auto& c){return c.field==F::satellite_queued_message;});
+    const auto review=[&] {
+        const auto view=app.control(queued);
+        return view.visible&&view.enabled&&queued.read_only&&queued.multiline&&queued.scrollable&&
+               view.state.text=="Hi"&&view.state.text_tone==ui::TextTone::muted&&!app.control(editor).visible;
+    };
     app.select(F::satellite_place,"Cedar Park TX");
     app.select(row(F::transceiver_gain),"0");
     app.select(F::satellite_margin,"13");
     app.select(F::satellite_speed,"1");
     app.select(F::satellite_operation,"listen");
     app.edit(F::matrix_message_text,"Hi");
+    check(app.control(editor).visible&&!app.control(queued).visible,"Unexpected scheduled preview before arming");
     app.dispatch(C::matrix_run_operation);
     const auto plan=app.field(F::satellite_tx_plan).text;
     check(plan.starts_with("Sim TX scheduled")&&app.enabled(C::matrix_cancel)&&!app.control(cancel).visible,
           "Did not arm a simulation at the fixture epoch · "+plan+" / "+app.field(F::matrix_status).text);
+    check(review(),"Missing scrollable read-only preview of scheduled message");
+    app.edit(F::satellite_queued_message,"changed");
+    check(review(),"Scheduled preview accepted edits");
     const auto observe=[&] {
         app.select(F::fast_mode,"legacy");
         check_header(app,true);
@@ -393,13 +404,15 @@ void reservation(Application& app) {
     observe();
     app.select(F::fast_mode,"satellite");
     check(app.page()==P::matrix_satellite&&app.enabled(C::matrix_cancel)&&!app.control(cancel).visible&&
-          app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled"),
+          app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled")&&review(),
           "Returning to Matrix Satellite via the shortcut cancelled the pending message");
     observe();
     app.activate(cancel);
     check(!app.control(cancel).visible&&app.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
           "Observer's header action failed to cancel the Matrix message");
     app.select(F::fast_mode,"satellite");
+    check(app.control(editor).visible&&app.control(editor).enabled&&!app.control(queued).visible&&
+          app.field(F::matrix_message_text).text=="Hi","Cancellation failed to restore the editable draft");
     app.dispatch(C::matrix_run_operation);
     check(app.field(F::satellite_tx_plan).text.starts_with("Sim TX scheduled"),"Unable to rearm");
     app.select(F::fast_mode,"legacy-satellite");

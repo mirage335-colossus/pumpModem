@@ -415,12 +415,11 @@ void clear_received() {
     traffic.present(transcript,draft,status,false);
     check(!field(fields,F::legacy_receive_keys).enabled,"Verification did not start");
     // The readable on-air preview already supplied an unsigned location.
-    // Clearing received text preserves that independently observed map history.
+    // Clearing the map must also suppress the pending verification's marker.
     stations.publish();
-    const auto map_before=field(fields,F::legacy_map_list).records;
-    const auto detail_before=field(fields,F::legacy_map_detail).text;
-    check(map_before.size()==1,"The unsigned preview did not establish map history");
+    check(field(fields,F::legacy_map_list).records.size()==1,"The unsigned preview did not establish map history");
     traffic.clear_received(transcript);
+    traffic.clear_map_spots();
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
     while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<deadline) {
         execution::pump();traffic.present(transcript,draft,status,false);
@@ -428,14 +427,49 @@ void clear_received() {
     }
     stations.publish();
     check(field(fields,F::legacy_receive_keys).enabled&&transcript.text.empty()&&
-          traffic.annotations(false).empty()&&field(fields,F::legacy_map_list).records==map_before&&
-          field(fields,F::legacy_map_detail).text==detail_before&&keys.trusted(signer),
+          traffic.annotations(false).empty()&&field(fields,F::legacy_map_list).records.empty()&&
+          stations.points().empty()&&keys.trusted(signer),
           "A pre-clear verification restored received content");
     audio.events={{6,false,"NEW RX\n",{}},{7,true,"C",{}}};audio.sent_bytes=3;
     traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
     check(transcript.text=="NEW RX\nC"&&draft.text.empty(),"Reception or TX progress did not resume after clear");
     traffic.present(transcript,draft,status,false);
     check(transcript.text=="NEW RX\nC","Post-clear traffic was duplicated");
+    audio.events={{8,false,"DE W1CLEAR QTH FN42\n",{}}};traffic.consume(audio,config);
+    stations.publish();
+    check(stations.points().size()==1,"A fresh reception did not restore the cleared grid");
+    traffic.present(transcript,draft,status,false);
+    traffic.close();
+}
+
+void clear_map_during_verification() {
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"W1CLEAR");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const legacy::Config config{legacy::Mode::bpsk125,1500};
+    legacy::Snapshot audio;
+    const auto frame=legacy::auth::on_air(keys.ring()->sign_text(signer,"DE W1CLEAR QTH FN43"));
+    audio.events={{1,false,frame+"\n\n\n",{}}};
+    traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
+    stations.publish();
+    check(!field(fields,F::legacy_receive_keys).enabled&&stations.points().size()==1,
+          "Map-only clear fixture did not start verification");
+    traffic.clear_map_spots();
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<deadline) {
+        execution::pump();traffic.present(transcript,draft,status,false);
+        execution::sleep_for(std::chrono::milliseconds(1));
+    }
+    stations.publish();
+    check(field(fields,F::legacy_receive_keys).enabled&&stations.points().empty()&&
+          transcript.text.find("DE W1CLEAR QTH FN43")!=std::string::npos,
+          "Map-only clear lost the pending text or restored a stale marker");
+    audio.events={{2,false,"DE W1CLEAR QTH FN43\n",{}}};
+    traffic.consume(audio,config);stations.publish();
+    check(stations.points().size()==1,"First fresh reception did not restore the grid after map-only clear");
     traffic.close();
 }
 
@@ -1060,6 +1094,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

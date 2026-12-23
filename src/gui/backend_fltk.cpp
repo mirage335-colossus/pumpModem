@@ -1424,7 +1424,14 @@ private:
         }
         if(b.input){b.input->byte_limit=c.byte_limit;b.input->readonly(c.read_only);b.input->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
             b.input->apply_transient(view.enabled&&!c.read_only?state.transient_text:std::string{});}
-        if(b.editor){b.editor->byte_limit=c.byte_limit;b.editor->read_only=c.read_only;if(b.editor->tab_nav()!=c.tab_navigation)b.editor->tab_nav(c.tab_navigation);b.editor->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);b.editor->apply_styles(c.styled_text,state.spans);}
+        if(b.editor) {
+            b.editor->byte_limit=c.byte_limit;b.editor->read_only=c.read_only;
+            if(c.read_only&&!c.styled_text)
+                b.editor->textcolor(text_color(state.text_tone==ui::TextTone::normal?ui::TextTone::data:state.text_tone));
+            if(b.editor->tab_nav()!=c.tab_navigation)b.editor->tab_nav(c.tab_navigation);
+            b.editor->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
+            b.editor->apply_styles(c.styled_text,state.spans);
+        }
         if(b.presentation.update_options(view.options,Fl::grab()!=nullptr)) {
             for(auto* menu:std::initializer_list<Fl_Menu_*>{b.choice,b.suggestions,b.menu})
                 if(menu)populate(*menu,b.presentation.options());

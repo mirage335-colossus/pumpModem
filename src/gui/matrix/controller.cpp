@@ -461,6 +461,9 @@ struct Controller::Impl {
                   const std::shared_ptr<const SatelliteHardware>& station):
         acquire_audio(std::move(acquire)),resource_history(std::move(resources)),simulation_only(simulationOnly),
         satellites(fields,station?*station:SatelliteHardware{}) {
+        auto& queued=fields[index(Field::satellite_queued_message)];
+        queued.visible=false;
+        queued.text_tone=ui::TextTone::muted;
         auto& operation=fields[index(Field::matrix_source)];
         choice(operation,simulationOnly?"simulation":"live",
             {{"simulation","Simulation"},{"live","Live audio"},{"duplex","Live duplex audio"}});
@@ -769,7 +772,34 @@ struct Controller::Impl {
         std::string_view waiting_for{};
     };
     std::optional<ScheduledTx> scheduled_tx;
+    void show_queued_message() {
+        // Keep the editor untouched until playback succeeds. A file
+        // reservation must never show the unrelated saved text draft.
+        auto& preview=fields[index(Field::satellite_queued_message)];
+        preview.text=editor_mode()=="file"?
+            "File · "+received_text(attached.filename)+"\n"+std::to_string(original_file_bytes)+" bytes":
+            fields[index(Field::matrix_message_text)].text;
+        ++preview.text_history_revision;
+        preview.visible=true;
+    }
+    void consume_scheduled_draft() {
+        if(editor_mode()=="file") {
+            remove_file();
+            return;
+        }
+        auto& text=fields[index(Field::matrix_message_text)];
+        text.text.clear();
+        ++text.text_history_revision;
+        refresh_draft();
+        refresh_operation_status();
+    }
     void clear_pass(std::string message={}) {
+        auto& preview=fields[index(Field::satellite_queued_message)];
+        if(preview.visible) {
+            preview.visible=false;
+            preview.text.clear();
+            ++preview.text_history_revision;
+        }
         if(scheduled_tx) {
             if(queued_transmit) {
                 queued_transmit.reset();
@@ -4211,7 +4241,13 @@ void Controller::set_ft_intensive(bool enabled) {
     impl_->satellites.set_ft_intensive(enabled);
     ++impl_->revision;
 }
+bool Controller::has_map_spots() const {return impl_->satellites.has_map_spots();}
+void Controller::clear_map_spots() {
+    impl_->satellites.clear_map_spots();
+    ++impl_->revision;
+}
 bool Controller::satellite_owns(Field f) const {
+    if(f==Field::satellite_queued_message)return false; // Read-only and scrollable.
     if(impl_->satellite_no_hops()&&hop_control(f))return true;
     if(f==Field::satellite_ft_intensive||SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
@@ -4780,6 +4816,7 @@ void Controller::poll(bool satellite_visible) {
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
         if(impl_->scheduled_tx) {
+            if(!result.cancelled&&result.error.empty())impl_->consume_scheduled_draft();
             impl_->clear_pass(!result.error.empty()?"Scheduled TX failed · "+result.error:
                 result.cancelled?"Scheduled TX cancelled.":"Scheduled TX playback complete · delivery unconfirmed.");
         }
@@ -5614,6 +5651,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
             } else p.satellites.queue_transfer(payload.size(),p.quiet_slots(),repeats);
             if(p.satellites.pending()) {
                 p.pass_words=std::move(payload);p.pass_private=p.private_draft();
+                p.show_queued_message();
             }
         } catch(const std::exception& e) {
             p.clear_pass();p.satellites.error(e.what());
@@ -5627,6 +5665,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         return;
     }
     if(command==Command::matrix_clear_received) {
+        clear_map_spots();
         impl_->reset_receive_display(false);
         return;
     }
@@ -6529,7 +6568,7 @@ bool Controller::enabled(Command command) const {
     if(command==Command::matrix_load_link_command)
         return !transmitting()&&!impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
-    if(command==Command::matrix_clear_received)return impl_->receive_overflow||
+    if(command==Command::matrix_clear_received)return has_map_spots()||impl_->receive_overflow||
         !impl_->fields[index(Field::matrix_signals)].records.empty()||
         impl_->waterfall.history_size()||impl_->simulation_ready||
         (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);

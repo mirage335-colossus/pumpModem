@@ -110,6 +110,10 @@ public:
     enum class Scope { browser, live, sos_only, satellite };
     void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser,
                    bool ft_gpu=false);
+    // Latest published position, including detections ahead of their PCM
+    // display block. Does not consume queued observations or reset DSP.
+    struct Position {std::uint64_t segment=0,sample_end=0;};
+    Position position() const;
     MonitorSnapshot poll();
     void close();
     bool ready_to_close() const;
