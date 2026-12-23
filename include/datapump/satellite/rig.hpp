@@ -38,8 +38,8 @@ struct RigPlan {
     // FM repeater uplink access tone, in tenths of one Hz (0 = none).
     // Quiet uses this as the receive squelch tone, defaulting to 254.1 Hz.
     unsigned tone_tenths_hz = 0;
-    // Matrix tracking needs the full USB-D receive aperture for guarded
-    // carrier searches. Other DATA profiles retain their normal width.
+    // Matrix tracking, FT surveys and selected telemetry use the full
+    // USB-D receive aperture. The transmit filter is independent.
     bool wide_rx = false;
     // An externally operated split may feed another modem's audio. Hold
     // the dials across physical PTT and never arm software keying for it.

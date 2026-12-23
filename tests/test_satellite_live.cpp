@@ -152,7 +152,21 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
 
 namespace {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-enum class ClickStart { connecting, listening, tracking };
+enum class ClickStart { connecting, listening, tracking, moving };
+
+// The IC-7100 can take a full tracking interval to update both VFOs.
+// Keep the GUI clock advancing independently of the radio worker.
+class MovingRadio final:public datapump::satellite::CivTransport {
+    LocalRadio local{tx_radio};
+public:
+    bool open(std::string& error) override {return local.open(error);}
+    void close() noexcept override {local.close();}
+    bool write(std::span<const std::uint8_t> frame,Deadline end) override {
+        if(frame.size()==12&&frame[4]==0x25)std::this_thread::sleep_for(110ms);
+        return local.write(frame,end);
+    }
+    bool read(std::uint8_t& b,Deadline end) override {return local.read(b,end);}
+};
 
 // Exercise the actual Track Matrix receiver in two independent controller
 // sessions, including a station whose return budget cannot support sending.
@@ -195,11 +209,12 @@ void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak)
     check(!keyed()&&output_attempts==outputs,"changing the receive profile started TX");
 }
 
-std::shared_ptr<datapump::gui::matrix_ui::SatelliteHardware> fake_hardware() {
+std::shared_ptr<datapump::gui::matrix_ui::SatelliteHardware> fake_hardware(bool moving=false) {
     using namespace datapump::satellite;
     using namespace datapump::gui::matrix_ui;
     auto hardware=std::make_shared<SatelliteHardware>();
-    hardware->monitor=std::make_shared<Monitor>([]{
+    hardware->monitor=std::make_shared<Monitor>([moving]() -> std::unique_ptr<CivTransport> {
+        if(moving)return std::make_unique<MovingRadio>();
         return std::make_unique<LocalRadio>(tx_radio);
     });
     hardware->discover=[](std::string_view,std::string_view) {
@@ -318,7 +333,8 @@ void one_click_live_message(ClickStart start) {
     nonzero_blocks=0;
     full_drive_block=false;
     const auto initial_outputs=output_attempts.load();
-    auto hardware=fake_hardware();
+    const bool moving=start==ClickStart::moving;
+    auto hardware=fake_hardware(moving);
     const auto utc=std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const auto elements=builtin_elements().at(44909);
@@ -350,13 +366,20 @@ void one_click_live_message(ClickStart start) {
     const auto require=[&](bool ok,const char* message) {
         if(!ok)throw std::runtime_error(std::string(message)+" · "+report());
     };
-    require(controller.field(F::satellite_operation).selected=="listen",
-            "Satellite did not start in Listen only");
+    require(controller.field(F::satellite_operation).selected=="track"&&!controller.transmitting()&&
+            !controller.enabled(C::matrix_cancel)&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
+            "Satellite did not start in receive-only Matrix tracking");
+    if(start==ClickStart::listening)controller.select(F::satellite_operation,"listen");
     if(start!=ClickStart::connecting) {
-        wait_for(controller,[&]{return active!=0;},"IC-7100 survey never opened");
-        if(start==ClickStart::tracking) {
-            controller.select(F::satellite_operation,"track");
+        wait_for(controller,[&]{return active!=0;},"IC-7100 capture never opened");
+        if(start==ClickStart::tracking||moving) {
             wait_for(controller,[&]{return controller.listening();},"Track Matrix never started receiving");
+            if(moving)wait_for(controller,[]{
+                std::lock_guard lock(tx_radio->mutex);
+                return std::count_if(tx_radio->commands.begin(),tx_radio->commands.end(),[](const auto& c){
+                    return c.size()==7&&c[0]==0x25&&c[1]==1;
+                })>=3;
+            },"moving fixture did not exercise repeated Doppler updates");
         }
     }
     require(controller.enabled(C::matrix_run_operation),"Transmit unavailable before the click");
@@ -375,13 +398,26 @@ void one_click_live_message(ClickStart start) {
                 "Radio keyed before USB became available");
         fixture_usb_available=true;
     }
-    const auto expected=start==ClickStart::tracking?"track":"listen";
+    const auto expected=start==ClickStart::listening?"listen":"track";
     wait_for(controller,[&] {
         return tx_radio->key_entered.load()&&!controller.transmitting()&&
                controller.field(F::satellite_operation).selected==expected;
     },"One-click transmission did not complete");
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
+    if(moving) {
+        // A lagging radio may start preparation, but keying still requires
+        // independent TX-dial and power readbacks after the last VFO write.
+        using Bytes=FakeRadio::Bytes;
+        std::lock_guard lock(tx_radio->mutex);
+        const auto& commands=tx_radio->commands;
+        const auto key=std::find(commands.begin(),commands.end(),Bytes{0x1c,0,1});
+        auto begin=key;
+        while(begin!=commands.begin()&&!(begin[-1].size()==7&&begin[-1][0]==0x25))--begin;
+        require(key!=commands.end()&&begin!=commands.begin()&&
+                std::find(begin,key,Bytes{0x1c,3})!=key&&std::find(begin,key,Bytes{0x14,0x0a})!=key,
+                "moving split keyed without final frequency and power verification");
+    }
     if(start==ClickStart::tracking)
         require(full_drive_block&&controller.field(F::matrix_carrier_status).text.find("Aux ")==std::string::npos,
                 "Console auxiliary carrier consumed satellite DATA drive");
@@ -404,7 +440,7 @@ void one_click_live_message(ClickStart start) {
     controller.select(F::satellite_operation,"track");
     require(controller.field(F::satellite_ptt).selected=="manual"&&!keyed(),
             "Explicit manual PTT did not survive the tracking transition");
-    if(start!=ClickStart::connecting) {
+    if(start!=ClickStart::connecting&&!moving) {
         shared_receiver(controller,start==ClickStart::tracking);
         controller.satellite_page(false);
         require(controller.field(F::matrix_radio_fsk).text==console_power&&
@@ -429,8 +465,16 @@ void scheduled_live_panel() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<std::size_t>(f)];};
     tx_radio=std::make_shared<FakeRadio>();
-    auto owner=std::make_shared<Monitor>([]{return std::make_unique<LocalRadio>(tx_radio);});
-    gui::matrix_ui::SatellitePanel panel(fields,{.monitor=owner});
+    fixture_usb_available=true;
+    auto hardware=fake_hardware();
+    // Even an injected weak playback description must never cause native
+    // mixer access. This fixture has no physical USB devices.
+    hardware->native_mixer=true;
+    hardware->playback=[](const gui::matrix_ui::Ic7100Usb&) {
+        return gui::matrix_ui::Ic7100Playback{.description="Fixture weak PCM",.weak_drive=true};
+    };
+    auto owner=hardware->monitor;
+    gui::matrix_ui::SatellitePanel panel(fields,*hardware);
     get(F::matrix_source).selected="live";
     const auto elements=builtin_elements().at(44909);
     const Orbit orbit(elements.line1,elements.line2);
@@ -441,6 +485,7 @@ void scheduled_live_panel() {
     const auto below=orbit.at(armed_at,{point->latitude_deg,point->longitude_deg});
     check(below&&below->elevation_deg<0,"fixture needs a future pass below the horizon");
     panel.poll(armed_at-1,true,true,false);
+    panel.refresh_usb(true);
     get(F::satellite_latitude).text=std::to_string(point->latitude_deg);
     get(F::satellite_longitude).text=std::to_string(point->longitude_deg);
     get(F::satellite_serial).text="test-memory-radio";
@@ -496,6 +541,10 @@ void scheduled_live_panel() {
     panel.poll(armed_at+1,true,true,false);
     check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
           get(F::satellite_status).text.find("Extra RX loss after reserve")!=std::string::npos&&
+          get(F::satellite_status).text.find("Required carrier up to")!=std::string::npos&&
+          get(F::satellite_status).text.find("TX loss room")!=std::string::npos&&
+          get(F::satellite_status).text.find("TX Doppler")!=std::string::npos&&
+          panel.tx_audio_offsets().size()>=2&&
           !get(F::satellite_rx_radius).enabled,"missing scheduled RX extent or edit lock");
     check(panel.channel().has_value()&&panel.effective_watts().has_value()&&!keyed()&&!tx_radio->key_entered,
           "waiting live pass did not configure unkeyed channel and power");
@@ -527,9 +576,10 @@ void scheduled_live_panel() {
         check(tx_radio->frequency[0]!=prior_frequency,"scheduled Doppler did not follow the pass");
     }
     check(panel.live_transfer_valid(opening+.3),"scheduled live pass rejected at opening");
-    check(panel.effective_watts().has_value()&&panel.begin_transmit(*panel.effective_watts())&&!keyed(),
+    const matrix::Profile profile{.address_mode=matrix::AddressMode::utc};
+    check(panel.effective_watts().has_value()&&panel.begin_transmit(*panel.effective_watts(),profile)&&!keyed(),
           "scheduled live handoff could not arm unkeyed radio");
-    auto power=panel.transmit_power();
+    auto power=panel.transmit_power(false,true);
     check(power.ready&&power.ready({})&&keyed()&&power.heartbeat&&power.heartbeat(),
           "scheduled CI-V handoff did not key the verified radio");
     {
@@ -539,7 +589,8 @@ void scheduled_live_panel() {
     power.finish();
     check(panel.end_transmit().empty()&&!keyed(),"scheduled handoff did not return to RX");
     panel.finish_transfer("Scheduled test complete");
-    check(!panel.pending()&&!panel.live_transfer()&&banner=="No TX scheduled","completed live pass remained armed");
+    check(!panel.pending()&&!panel.live_transfer()&&panel.tx_audio_offsets().empty()&&
+          banner=="No TX scheduled","completed live pass remained armed");
     check(panel.select(F::satellite_peer,"nearby")&&get(F::satellite_rx_radius).selected=="0",
           "could not restore default live return geometry");
     check(panel.queue_live(expiry+30,1,matrix::default_quiet_slots),"could not queue a second pass");
@@ -663,6 +714,7 @@ int main() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         receding_live_receiver(true);
         receding_live_receiver(false);
+        one_click_live_message(ClickStart::moving);
         one_click_live_message(ClickStart::connecting);
         one_click_live_message(ClickStart::listening);
         one_click_live_message(ClickStart::tracking);

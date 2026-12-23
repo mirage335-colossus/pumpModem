@@ -309,6 +309,9 @@ void scheduled_playback() {
     session.select(F::satellite_gain,"18");
     session.select(F::satellite_margin,"8");
     session.edit(F::matrix_message_text,"e");
+    require(session.field(F::satellite_operation).selected=="track"&&!session.transmitting()&&
+            output_attempts==before,"Satellite entry did not start unarmed Matrix tracking");
+    session.select(F::satellite_operation,"listen");
     require(!session.enabled(C::satellite_schedule),"Listen only offered a scheduled transmission");
     session.select(F::satellite_operation,"track");
     const auto report=[&] {return session.field(F::matrix_status).text+" / "+
@@ -659,7 +662,7 @@ int main(int argc,char** argv) {
             if(action==Action::opt_out)handoff.select(F::satellite_operation,"preview");
             handoff.activate(C::matrix_cancel);
             wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},"handoff did not reopen audio");
-            require(handoff.field(F::satellite_operation).selected==(action==Action::stay?"listen":"preview"),
+            require(handoff.field(F::satellite_operation).selected==(action==Action::stay?"track":"preview"),
                     "deferred passive start lost or applied after cancellation");
             if(action==Action::opt_out) {
                 // Manual preview has no guaranteed TX band. AO-7 is up

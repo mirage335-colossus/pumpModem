@@ -456,3 +456,51 @@ retains the closest-approach estimate for FT bursts under both Auto and
 numeric ceilings. Its current Auto uses the selected relay's nominal
 full-amplitude drive without a second reduction for overlapping satellites.
 Matrix still evaluates overlap for its own waveform and extra drive.
+
+## Drive and relay output after JO-97
+
+23 December 2026. This update supersedes the 1 dB preference in
+[Comparing complete messages](#comparing-complete-messages). The
+[JO-97 attempt](jo97-matrix-launch.md#what-changed-after-the-pass)
+had no higher radio setting available. A separate question is what to
+do when spare power exists and the waveform is already agreed.
+
+For the same duration and no later finish, an available higher RF step
+can now be used when the minimum margin is less than 3 dB above the
+requested reserve and **both** that margin and the additional RX loss
+allowance improve by at least 0.5 dB. A fixed common waveform retains
+its rate and calendar. The highest 40% scenario still requires no fit
+through 30%. The thresholds express a preference for usable margin
+on an attended one-way transfer. They are not measured safe shares
+or an estimate of building penetration. Building loss depends on
+frequency, geometry, construction and probability, as described in
+[ITU-R P.2109-2](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.2109-2-202308-I%21%21PDF-E.pdf#page=4).
+Give the intended peer its own loss allowance.
+
+The [RS-44 regression](../../../tests/test_satellite_transfer.cpp)
+uses a 6 dBi TX station, a 0 dBi peer three degrees south, a shared
+48 dB-Hz reference, 18 dB reserve, six words, two closing slots and
+15 s launch slack. In this controlled forecast the ordinary 14.5 W
+case yields 20.88 dB minimum margin and 0.64 dB additional RX loss
+allowance. Auto selects 18.5 W and yields 21.93 dB and 1.70 dB.
+Both trains take 8.192 s. At 17 dB reserve the ordinary setting stays.
+This illustrates an available RF step. It cannot establish the watts
+needed for a different station, relay or pass.
+
+At each sampled instant let U and D be linear uplink and downlink
+C/N₀, R the required combined C/N₀ including reserve or the agreed
+reference, and P the predicted delivered relay carrier EIRP. Holding
+U fixed requires D at least R U / (U − R), impossible if U ≤ R.
+The minimum required carrier is therefore P R U / [D (U − R)].
+The plan shows the largest such requirement over the window. The
+minimum delivered carrier may occur at another time. The fit is
+checked on simultaneous values, not by comparing unrelated extrema.
+
+At fixed effective transponder gain a ground drive loss lowers both
+U and D together. The separate TX loss allowance in dB is the
+minimum of 10 log₁₀[(1/U + 1/D)⁻¹ / R]. Recovery from compression
+could help as drive falls, but this estimate credits none. Additional
+ground RX loss reduces D alone. These two loss allowances spend the
+same reserve. The regression reevaluates 129 instants per case at
+the reported thresholds, including the independent 20%, 25%, 30%
+and 40% cases. The checks concern the model, not field reliability.

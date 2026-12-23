@@ -141,7 +141,7 @@ void voice_monitor() {
     RigPlan plan{436795000,145850000,false,false,1.,RigProfile::fm_voice,670};
     monitor.tune(0,plan,0,true,0,"fake-local");
     await([&]{return monitor.tuned(0);},"voice window not acknowledged");
-    check(!monitor.tuned(1)&&!monitor.physical_ptt()&&!monitor.power_ready(0,1.)&&
+    check(!monitor.tuned(1)&&!monitor.physical_ptt()&&!monitor.power_ready(0,1.)&&!monitor.can_prepare_transmit(0,1.)&&
           !monitor.begin_transmit(0,1.)&&!monitor.usb_mod_level(),"voice allowed computer playback");
     monitor.transmitting(true);
     check(!monitor.transmit_ready()&&!monitor.key_transmit(TransmitKeying::civ)&&
@@ -258,8 +258,8 @@ void explicit_transmission() {
         await([&]{monitor.transmit_heartbeat();return !monitor.meter_status().empty();},"raw meters unavailable");
         const auto first=monitor.meter_peaks();
         check(first.forward==0&&first.alc==38,"raw zero PO or nonzero ALC missing from meter snapshot");
-        check(monitor.meter_status().find("PO 0/255")!=std::string::npos&&
-              monitor.meter_status().find("ALC 38/255")!=std::string::npos,"raw meter readout");
+        check(monitor.meter_status().find("PO 0/255 (n=1)")!=std::string::npos&&
+              monitor.meter_status().find("ALC 38/255 (n=1)")!=std::string::npos,"raw meter readout");
         {
             std::lock_guard lock(radio->mutex);
             radio->po_meter={0,5};radio->unsupported_alc=true;
@@ -268,6 +268,9 @@ void explicit_transmission() {
               "independent raw meter peak not updated",400);
         monitor.transmitting(false);
         const auto last=monitor.meter_peaks();
+        check(monitor.meter_status().find("PO 5/255 (n=2)")!=std::string::npos&&
+              monitor.meter_status().find("ALC 38/255 (n=1)")!=std::string::npos,
+              "missing ALC response counted as an observation");
         check(last.forward==5&&last.alc==38&&monitor.transmit_error().empty()&&
               monitor.meter_status().find("ALC 38/255")!=std::string::npos,
               "normal finish lost raw peaks or reported fault");
@@ -642,6 +645,44 @@ void full_power_monitor() {
     check(radio->power[0]==FakeRadio::Bytes({2,0x54}),
           "operator power change was overwritten");
 }
+void moving_preflight() {
+    // Hold the fake serial endpoint, never the monitor lock, so a newer
+    // Doppler request cannot finish until the preparation checks have run.
+    const auto radio=std::make_shared<FakeRadio>();
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    const RigPlan initial{435621000,145982000,true,false,50.};
+    const auto tune=[&](RigPlan plan){monitor.tune(0,plan,0,true,0,"fake-local");};
+    tune(initial);
+    await([&]{return monitor.power_ready(0,50.);},"initial Matrix split not acknowledged");
+    auto step=initial;
+    step.rx_dial_hz-=100;step.tx_dial_hz+=33;
+    {
+        std::lock_guard lock(radio->mutex);
+        tune(step);
+        check(!monitor.power_ready(0,50.)&&monitor.can_prepare_transmit(0,50.)&&
+              !monitor.transmit_ready()&&!radio->key_entered,"pending Doppler step failed preparation isolation");
+        check(!monitor.can_prepare_transmit(1,50.)&&!monitor.can_prepare_transmit(0,49.),
+              "preparation accepted another relay or a lower ceiling");
+        const auto reject=[&](RigPlan changed) {
+            tune(changed);
+            check(!monitor.can_prepare_transmit(0,50.),"non-Doppler change admitted to TX preparation");
+        };
+        auto other=step;other.rx_dial_hz-=1;reject(other);
+        other=step;other.tx_dial_hz+=68;reject(other);
+        other=step;other.tx_power_watts=25.;reject(other);
+        other=step;other.tx_lsb=false;reject(other);
+        tune(step);
+    }
+    check(monitor.begin_transmit(0,50.)&&monitor.power_ready(0,50.)&&!radio->key_entered,
+          "pending Doppler split was not verified before playback");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->frequency[1]==FakeRadio::Bytes({0x33,0x20,0x98,0x45,0x01}),
+              "preflight did not read back the latest uplink");
+    }
+    monitor.transmitting(false);
+    monitor.stop();
+}
 void powered_monitor() {
     {
         const auto muted=std::make_shared<FakeRadio>();
@@ -649,7 +690,7 @@ void powered_monitor() {
         Monitor rx([muted]{return std::make_unique<LocalRadio>(muted);});
         rx.tune(0,{435612123,145965123,true,false,.5},0,true,0,"fake-local");
         await([&]{return rx.tuned(0);},"muted split lost reception");
-        check(rx.usb_mod_level()==0&&!rx.power_ready(0,.5)&&!rx.begin_transmit(0,.5)&&
+        check(rx.usb_mod_level()==0&&!rx.power_ready(0,.5)&&!rx.can_prepare_transmit(0,.5)&&!rx.begin_transmit(0,.5)&&
               rx.transmit_error().find("muted")!=std::string::npos,"muted split armed");
         rx.transmitting(true);
         check(!rx.transmit_ready()&&!rx.key_transmit(TransmitKeying::civ)&&
@@ -685,7 +726,8 @@ void powered_monitor() {
     {
         std::lock_guard lock(radio->mutex);radio->power[0]={0,4};radio->commands.clear();
     }
-    check(!monitor.begin_transmit(0,.5),"fresh begin ignored an operator power increase");
+    check(!monitor.begin_transmit(0,.5)&&!monitor.key_transmit(TransmitKeying::civ)&&!radio->key_entered,
+          "fresh begin ignored an operator power increase");
     {
         std::lock_guard lock(radio->mutex);
         check(radio->power[0]==FakeRadio::Bytes({0,4}),"operator power was overwritten while arming");
@@ -968,6 +1010,7 @@ int main() {
         monitor.tune(5,{0,0,true,true},0,false);
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
+        moving_preflight();
         powered_monitor();
         extended_power_monitor();
         minimum_power_monitor();

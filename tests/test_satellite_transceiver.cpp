@@ -274,10 +274,12 @@ void sweep(Application& app) {
         return it->label;
     };
     check_header(app,true);
-    check(app.page()==P::matrix_satellite&&app.field(F::transceiver_tuning).selected=="matrix",
-          "Satellite shortcut did not assign the scheduler");
+    check(app.page()==P::matrix_satellite&&app.field(F::transceiver_tuning).selected=="matrix"&&
+          app.field(F::satellite_operation).selected=="track"&&!app.enabled(C::matrix_cancel),
+          "Satellite shortcut did not assign unarmed Matrix tracking");
     app.preset(row(F::transceiver_tuning),"legacy");
-    check(app.field(F::transceiver_tuning).selected=="matrix"&&!app.control(row(F::transceiver_fhss_lower)).enabled,
+    check(app.field(F::transceiver_tuning).selected=="matrix"&&app.field(F::satellite_operation).selected=="track"&&
+          !app.control(row(F::transceiver_fhss_lower)).enabled,
           "Satellite page permitted a second radio owner or FHSS");
     app.select(F::satellite_target,"mode-0");
     const auto& bar=scale();

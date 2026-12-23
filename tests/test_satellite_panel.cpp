@@ -510,6 +510,8 @@ void tuning_scale() {
     tick();
     check(!panel.channel()&&panel.scale_windows().ft_dial_hz==435613850.&&std::abs(panel.radio_dial()-ft_dial-950.)<=1.,
           "listen sweep lost the FT 1500 Hz or normal 1550 Hz audio reference");
+    check(get(F::satellite_status).text.starts_with("Listen only · Manual RX"),
+          "manual survey was labeled as the FT preset");
     panel.select(F::satellite_operation,"scan");
     bool saw_tile=false;
     for(int t=0;t<80&&!saw_tile;t+=8) {
@@ -1314,6 +1316,42 @@ void listening_forecast() {
     check(!panel.channel()&&status.find("JO-97")!=status.npos&&status.find("145.840")!=status.npos&&
           status.find("No direct CW reference")!=status.npos&&status.find("beacon search")!=status.npos,
           "explicit JO-97 telemetry is not a receive-only diagnostic "+status);
+    panel.select(F::satellite_operation,"listen");
+    panel.poll(1797821646,true,true,false);
+    const auto& banner=get(F::satellite_tx_plan).text;
+    const auto survey_dial=panel.radio_dial();
+    check(!panel.channel()&&panel.scale_hz()<145860000.&&
+          banner.find("FT4/FT8 survey · Matrix preview")!=banner.npos&&
+          status.starts_with("Listen only · FT4/FT8 survey")&&
+          status.find("Track Matrix for FSK")!=status.npos,
+          "JO-97 survey confused with its prospective Matrix pair "+status);
+    check(panel.tune_scale({145871000.,435104000.,ScaleMark::matrix}),"JO-97 marker rejected");
+    panel.poll(1797821647,true,true,false);
+    check(panel.scale_hz()==145871000.&&panel.channel()==435104000.&&
+          panel.radio_dial()>survey_dial+10000.&&get(F::satellite_operation).selected=="track"&&
+          banner.find("Matrix preview")==banner.npos&&banner.find("UL 435.104000 / DL 145.871000")!=banner.npos&&
+          status.find("Track Matrix for FSK")==status.npos,
+          "JO-97 stayed on the survey dial or retained its preview after selecting Matrix "+status);
+    panel.select(F::satellite_target,"auto");
+    // Leave JO-97 as the only enabled linear target and use its own
+    // orbital elements to find a time just before it rises.
+    for(std::size_t i=0;i<catalog().size();++i) {
+        const auto& mode=catalog()[i];
+        if(i!=1&&!mode.geostationary()&&!mode.receive_only()&&
+           !mode_row(get(F::satellite_list).records,i).cells[1].text.ends_with("OFF"))
+            panel.select(F::satellite_list,"mode-"+std::to_string(i));
+    }
+    const auto jo=builtin_elements().at(43803);
+    const Orbit orbit(jo.line1,jo.line2);
+    const auto passes=predict_passes(orbit,{30.503322,-97.801092,280},orbit.epoch_utc());
+    const auto next=std::ranges::find_if(passes,[&](const auto& pass) {
+        return pass.start_utc>orbit.epoch_utc()+300;
+    });
+    check(next!=passes.end(),"missing future JO-97 pass");
+    panel.poll(next->start_utc-240,true,true,false);
+    check(!panel.channel()&&banner.starts_with("No TX scheduled")&&
+          status.find("Next local 5° crossing · JO-97")!=status.npos,
+          "between passes, Auto did not distinguish the next local pass from scheduled TX "+status);
     panel.stop();
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
@@ -1767,7 +1805,8 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     session.satellite_page(false);
     check(!session.active()&&!session.enabled(C::matrix_cancel),"switching page left a pending simulation");
     session.satellite_page(true);
-    if(automatic)session.select(F::satellite_operation,"track");
+    check(session.field(F::satellite_operation).selected=="track","re-entry did not restore Matrix tracking");
+    if(!automatic)session.select(F::satellite_operation,"listen");
     session.activate(C::matrix_run_operation);
     check(session.field(F::satellite_operation).selected=="track","Run did not track the simulated pass");
     check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
@@ -1921,6 +1960,9 @@ void application() {
     Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
     app.start();app.tick();
     check(app.page()==P::matrix_satellite&&app.page_visible(P::matrix_satellite),"missing page");
+    check(app.field(F::satellite_operation).selected=="track"&&!app.enabled(C::matrix_cancel),
+          "Satellite should open in Matrix tracking without a pending send");
+    app.select(control(F::satellite_operation),"listen");
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
@@ -2303,6 +2345,13 @@ void application() {
           "non-default Console power fixture not set");
     app.edit(control(F::matrix_message_bits,P::console),"0101010101");
     check(app.field(F::matrix_editor_mode).selected=="bits","Console bit fixture not selected");
+    // Snapshot the actual Console. Track Matrix can replace these values
+    // on entry whenever any enabled relay is already in view.
+    const auto old=app.field(F::matrix_link_rf_shift).text;
+    const auto old_loss=std::stod(app.field(F::matrix_link_loss).text);
+    const auto old_power=app.field(F::matrix_radio_fsk).text;
+    const auto old_unit=app.field(F::matrix_radio_fsk_unit).selected;
+    const auto old_margin=app.field(F::matrix_link_reserve).text;
     app.select_page(P::matrix_satellite);
     check(!app.control(action(C::matrix_run_operation)).enabled,"raw bit draft can run from Satellite");
     app.edit(control(F::matrix_message_text),"Orbital test 2");
@@ -2311,11 +2360,6 @@ void application() {
     auto& list=control(F::satellite_list);
     app.select(list,"mode-0");
     check(mode_row(app.field(F::satellite_list).records,0).cells[1].text.find("OFF")!=std::string::npos,"list click ignored");
-    const auto old=app.field(F::matrix_link_rf_shift).text;
-    const auto old_loss=std::stod(app.field(F::matrix_link_loss).text);
-    const auto old_power=app.field(F::matrix_radio_fsk).text;
-    const auto old_unit=app.field(F::matrix_radio_fsk_unit).selected;
-    const auto old_margin=app.field(F::matrix_link_reserve).text;
     check(app.field(F::satellite_health).selected=="typical"&&app.field(F::satellite_health).options.size()==3,
           "missing independent spacecraft scenarios");
     app.select(control(F::satellite_health),"stressed");
@@ -2405,7 +2449,7 @@ void application() {
           app.field(F::matrix_radio_fsk_unit).selected==old_unit&&app.field(F::matrix_link_reserve).text==old_margin,
           "operator budget not restored");
     app.select_page(P::matrix_satellite);
-    check(app.field(F::satellite_operation).selected=="listen","return did not resume listening");
+    check(app.field(F::satellite_operation).selected=="track","return did not resume Matrix tracking");
     app.activate(action(C::satellite_show_gpredict));
     app.edit(control(F::satellite_import),"not an orbit");
     app.activate(C::satellite_load);

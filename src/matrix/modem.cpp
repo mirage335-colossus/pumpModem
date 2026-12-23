@@ -433,7 +433,8 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
                           const AudioFrequencies& frequencies, int bin,
                           std::uint8_t phase_quarters, float amplitude,
                           std::size_t tone_start, bool ramp_up, bool ramp_down,
-                          std::uint64_t carrier_start_frame) {
+                          std::uint64_t carrier_start_frame,
+                          std::span<const double> carrier_phase_rad = {}) {
     const auto overlap_first = std::max(request_first, segment_first);
     const auto request_end = request_first + output.size();
     const auto segment_end = segment_first + segment_size;
@@ -460,7 +461,13 @@ void render_audio_segment(std::span<float> output, std::size_t request_first,
             const double fraction = static_cast<double>(local_sample) / (segment_size - 1);
             envelope = 0.5 + 0.5 * std::cos(std::numbers::pi_v<double> * fraction);
         }
-        destination[sample] = amplitude * static_cast<float>(envelope * real);
+        if (carrier_phase_rad.empty()) {
+            destination[sample] = amplitude * static_cast<float>(envelope * real);
+        } else {
+            const double extra = carrier_phase_rad[overlap_first - request_first + sample];
+            const double shifted = real * std::cos(extra) - imag * std::sin(extra);
+            destination[sample] = amplitude * static_cast<float>(envelope * shifted);
+        }
         const double next_real = real * step_real - imag * step_imag;
         imag = real * step_imag + imag * step_real;
         real = next_real;
@@ -1192,9 +1199,18 @@ float Profile::fhss_gain(std::size_t word_sample, unsigned rate) const {
     return std::min(edge_gain(offset), edge_gain(length - 1 - offset));
 }
 
-std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_frame) const {
+std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_frame,
+                                  std::span<const double> carrier_phase_rad) const {
+    if (!carrier_phase_rad.empty() && (!profile_.coded_mfsk || profile_.guarded_hops() || profile_.fhss.enabled()))
+        throw std::invalid_argument("Matrix carrier phase requires unguarded coded MFSK");
     if (output.empty() || first_frame >= sample_count_) return 0;
     const auto count = std::min(output.size(), sample_count_ - first_frame);
+    if (!carrier_phase_rad.empty()) {
+        if (carrier_phase_rad.size() < count ||
+            !std::all_of(carrier_phase_rad.begin(), carrier_phase_rad.begin() + count,
+                         [](double phase) { return std::isfinite(phase); }))
+            throw std::invalid_argument("Matrix carrier phase must cover the rendered samples and be finite");
+    }
     auto destination = output.first(count);
     const auto last_frame = first_frame + count - 1;
 
@@ -1208,13 +1224,18 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const auto& tone = tones_[i];
         const int bin = int(tone.position) + first_bin;
         render_audio_segment(destination, first_frame, onset, tone_audio_samples, frequencies, bin,
-                             tone.phase_quarters, amplitude_, onset, false, false, carrier_start_frame_);
+                             tone.phase_quarters, amplitude_, onset, false, false, carrier_start_frame_,
+                             carrier_phase_rad);
         shape_tone(profile_, adjacent_, i, onset, tone_audio_samples, up, down, audio_rate, first_frame,
                    first_frame + count, [&](std::size_t index) { return tones_[index]; },
                    [&](std::size_t frame, double correction) {
                        const double phase = audio_phase(frequencies, bin, tone.phase_quarters, frame, onset,
                                                         carrier_start_frame_);
-                       destination[frame - first_frame] = amplitude_ * static_cast<float>(std::cos(phase + correction));
+                       if (carrier_phase_rad.empty())
+                           destination[frame - first_frame] = amplitude_ * static_cast<float>(std::cos(phase + correction));
+                       else
+                           destination[frame - first_frame] = amplitude_ * static_cast<float>(
+                               std::cos(phase + correction + carrier_phase_rad[frame - first_frame]));
                    });
     };
     if (!profile_.guarded_hops()) {

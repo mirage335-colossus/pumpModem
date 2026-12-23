@@ -13,6 +13,7 @@
 #include "message_train.hpp"
 #include "observation.hpp"
 #include "pilot_tuner.hpp"
+#include "playback_tuning.hpp"
 #include "power_envelope.hpp"
 #include "search_fft.hpp"
 #include "tone_observation.hpp"
@@ -1569,10 +1570,23 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     std::optional<PlaybackProgressReporter> progress;
     std::optional<PlaybackCarrier> playback_carrier;
     std::optional<detail::TransmissionWordContext> tone_context;
+    std::optional<detail::PlaybackTuning> tuning;
+    double tuning_start=0.;
+    std::array<double,1024> correction;
+    if(courtesy.window&&!courtesy.window->audio_offsets_hz.empty()) {
+        if(!use_utc||noise||calibrated||carrier||!profile.coded_mfsk||profile.hopping||profile.fhss.enabled())
+            throw Error("Unsupported Matrix TX tuning configuration.");
+        tuning.emplace(*courtesy.window);
+    }
     double data_gain = amplitude;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         prepared_address = address;
         opening = opening_address;
+        if(tuning) {
+            if(!opening)throw Error("Missing Matrix TX tuning time.");
+            tuning_start=std::chrono::duration<double>(
+                utc_opening_time(*opening,profile)-courtesy.window->earliest).count();
+        }
         playback_carrier.reset();
         data_gain = amplitude;
         if (carrier) {
@@ -1651,9 +1665,18 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                                                   carrier_frame, word.adjacent);
                     }
                 }
-                const auto destination = output.subspan(produced);
+                auto destination = output.subspan(produced);
                 const auto& waveform = waveforms[noise || streamed ? 0 : word_index];
-                const auto count = waveform ? waveform->render(destination, word_cursor) :
+                std::span<const double> phase;
+                if(tuning&&waveform) {
+                    const auto first=detail::pcm_frame_at_iq(profile,profile.word_offset(prepared_address,word_index));
+                    const auto n=std::min({destination.size(),correction.size(),word_frames-word_cursor});
+                    for(std::size_t j=0;j<n;++j)
+                        correction[j]=tuning->phase(tuning_start+double(first+word_cursor+j)/audio_sample_rate);
+                    phase=std::span(correction).first(n);
+                    destination=destination.first(n);
+                }
+                const auto count = waveform ? waveform->render(destination, word_cursor,phase) :
                     std::min(destination.size(), word_frames - word_cursor);
                 if (!waveform) std::ranges::fill(destination.first(count), 0.f);
                 if (waveform && playback_carrier) {
@@ -1694,7 +1717,12 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             return produced;
         }, stop,
         [&](const audio::StreamFormat& format) {
-            const auto [low_edge, high_edge] = audio_band_edges(profile, profile.transmit_audio_center_hz());
+            auto [low_edge, high_edge] = audio_band_edges(profile, profile.transmit_audio_center_hz());
+            if(tuning) {
+                const auto [lo,hi]=std::ranges::minmax(courtesy.window->audio_offsets_hz);
+                low_edge+=lo;
+                high_edge+=hi;
+            }
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");

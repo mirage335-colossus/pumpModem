@@ -13,6 +13,71 @@
 #include <utility>
 
 namespace datapump::gui::matrix_ui {
+MatrixUplink matrix_uplink(const satellite::Orbit& orbit,satellite::Site site,satellite::Adjustment fit,
+                           const SatelliteTransfer& t,double trim) {
+    using namespace satellite;
+    const auto& p=t.link.plan.profile;
+    if(t.index>=catalog().size()||t.schedule!=SatelliteSchedule::conditional||!t.link.plan.fits||
+       !p.coded_mfsk||p.hopping||p.fhss.enabled()||p.address_mode!=matrix::AddressMode::utc||
+       !t.link.inputs.carrier_hz||!std::isfinite(trim))return {};
+    const auto& mode=catalog()[t.index];
+    const double carrier=*t.link.inputs.carrier_hz;
+    const double audio=p.transmit_audio_center_hz();
+    const double span=t.latest_end_utc-t.start_utc;
+    if(mode.receive_only()||mode.geostationary()||mode.norad!=orbit.norad()||
+       !(span>0&&span<=7200&&std::isfinite(t.start_utc))||
+       !(std::abs(carrier-mode.uplink_hz)<=mode.bandwidth_hz/2)||
+       audio!=satellite_audio_hz(carrier))return {};
+    const double sign=mode.inverting?-1.:1.;
+    const auto tones=satellite_tone_range(p);
+    // Keep the entire keyed allocation and the same first-null allowance
+    // as the placement check within the conservative FT audio interval.
+    const double guard=std::max(.5*p.tone_spacing_hz(),p.fsk_rate_hz());
+    const double low=400.-tones.low_hz+guard,high=2600.-tones.high_hz-guard;
+    const double center=.5*(low+high);
+    const double offset=std::round(center-audio);
+    if(!(audio+offset>=low&&audio+offset<=high&&std::abs(offset)<=1500.))return {};
+    const MatrixUplink stepped{std::nullopt,-sign*offset,{offset,offset}};
+    // Bound orbit work. Stop as soon as a single split cannot span the
+    // train and every permissible late launch. No overlap with CI-V steps.
+    if(span>600.)return stepped;
+    const int n=std::max(1,int(std::ceil(span/.1)));
+    std::vector<double> rf;
+    rf.reserve(n+1);
+    double minimum=std::numeric_limits<double>::infinity(),maximum=-minimum;
+    for(int j=0;j<=n;++j) {
+        const auto pos=adjusted_position(orbit,t.start_utc+span*j/n,site,fit);
+        if(!pos||!(std::abs(pos->range_rate_km_s)<15))return stepped;
+        const double f=(carrier+trim)/(1.-pos->range_rate_km_s/299792.458);
+        if(!civ_dial_hz(f)||ic7100_power_group(f)!=ic7100_power_group(mode.uplink_hz))return stepped;
+        minimum=std::min(minimum,f);
+        maximum=std::max(maximum,f);
+        if(maximum-minimum>high-low)return stepped;
+        rf.push_back(f);
+    }
+    const double dial=std::round(.5*(minimum+maximum)-sign*center);
+    if(!civ_dial_hz(dial)||ic7100_power_group(dial)!=ic7100_power_group(mode.uplink_hz))return stepped;
+    for(auto& f:rf) {
+        const double tone=sign*(f-dial);
+        if(!(tone>=low&&tone<=high&&std::abs(tone-audio)<=1500.))return stepped;
+        f=tone-audio;
+    }
+    return {dial,0,std::move(rf)};
+}
+
+double stepped_tx_dial(const MatrixUplink& path,const satellite::Orbit& orbit,satellite::Site site,
+        satellite::Adjustment fit,const satellite::Mode& mode,double offset,
+        const SatelliteSettings& settings,double utc,double current) {
+    // The command is held for a tracking interval. Center its residual
+    // about zero instead of leaving a full tick of one-sided error. No
+    // assumption about additional radio latency or USB buffering.
+    if(const auto p=satellite::adjusted_position(orbit,utc+.5*satellite_tracking_seconds,site,fit)) {
+        const auto mid=satellite_dials(mode,offset,settings,p->range_rate_km_s);
+        if(mid.supported&&std::abs(mid.tx_hz-current)<=100.)current=mid.tx_hz;
+    }
+    return current+path.dial_adjustment_hz;
+}
+
 satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode& mode,double offset,
         const SatelliteSettings& settings,const matrix::Profile& profile) {
     const auto placement=satellite_placement(mode,offset,settings,profile);
@@ -306,7 +371,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         }
         double lowest=link.cn0_db_hz;
         double min_cn0=std::numeric_limits<double>::infinity(),min_carrier=min_cn0,min_demand=min_cn0;
-        double downlink_headroom=min_cn0;
+        double downlink_headroom=min_cn0,required_carrier=-min_cn0;
         // A shared reference is an additional hard condition. The Auto
         // waveform can spend its surplus margin down to the operator reserve.
         const double required=link.shared_cn0_db_hz.value_or(
@@ -322,7 +387,9 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             const auto power=legs_budget.with_rx_improvement(credit);
             if(!std::isfinite(power))return {};
             min_cn0=std::min(min_cn0,power);
-            downlink_headroom=std::min(downlink_headroom,legs_budget.downlink_headroom_db(required)+credit);
+            const double room=legs_budget.downlink_headroom_db(required)+credit;
+            downlink_headroom=std::min(downlink_headroom,room);
+            required_carrier=std::max(required_carrier,legs_budget.carrier_eirp_dbw-room);
             min_carrier=std::min(min_carrier,legs_budget.carrier_eirp_dbw);
             min_demand=std::min(min_demand,legs_budget.demand_eirp_dbw);
             if(power<lowest) {p=sample;lowest=power;budget=current;evaluated=when;}
@@ -335,6 +402,8 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         result.target=target;
         result.min_margin_db=result.link.plan.margin_db+min_cn0-result.link.plan.cn0_db_hz;
         result.downlink_headroom_db=downlink_headroom;
+        result.required_carrier_eirp_watts=std::pow(10.,required_carrier/10.);
+        result.drive_headroom_db=min_cn0-required;
         result.min_carrier_eirp_watts=std::pow(10.,min_carrier/10.);
         if(!mode.geostationary())
             result.min_demand_fraction=std::pow(10.,min_demand/10.)/transponder(mode).shared_eirp_watts();
@@ -388,6 +457,14 @@ std::optional<double> signal_peak(const Orbit& orbit,SatelliteOpportunity op,Sit
 
 double airtime(const SatelliteTransfer& t) {return t.end_utc-t.start_utc;}
 
+// A modest extra cushion for a one-way contact. This is a preference,
+// never a second admission threshold. A shared waveform still has a real
+// link margin, even though higher drive cannot change its DATA rate.
+constexpr double preferred_surplus_db=3.;
+bool thin_reserve(const SatelliteTransfer& t,double reserve) {
+    return t.min_margin_db<reserve+preferred_surplus_db;
+}
+
 // Compare actual UTC reservations. A shorter train starting later may
 // still miss the earlier plan's finish time. At equal drive policy use
 // the stronger equivalent opening. Extra RF needs a larger justification.
@@ -395,7 +472,9 @@ bool improves(const SatelliteTransfer& offer,const SatelliteTransfer& original,d
     if(offer.end_utc>original.end_utc+.001||airtime(offer)>airtime(original)+.001)return false;
     if(airtime(offer)<airtime(original)-.001)return true;
     if(offer.target==original.target)return offer.min_margin_db>original.min_margin_db+.05;
-    return original.min_margin_db<reserve+1.&&offer.min_margin_db>=original.min_margin_db+.5;
+    return thin_reserve(original,reserve)&&offer.link.effective_watts>original.link.effective_watts&&
+           offer.min_margin_db>=original.min_margin_db+.5&&
+           offer.downlink_headroom_db>=original.downlink_headroom_db+.5;
 }
 
 std::optional<SatelliteTransfer> forecast_at_target(const Orbit& orbit,SatelliteOpportunity op,
@@ -537,11 +616,10 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
     const auto sufficient=[&] {
         if(!best)return false;
         if(op.prefer_current&&utc>=op.window.start_utc&&!immediate(*best))return false;
-        // A shared waveform is fixed. For Auto, a single 1.024 s word
-        // already uses the fastest LEO calendar. Keep a 1 dB cushion
-        // above the selected reserve where an actual RF step can help.
-        return best->link.shared_cn0_db_hz||
-            (best->link.plan.word_seconds<=1.024001&&best->min_margin_db>=settings.margin_db+1.);
+        // A 1.024 s word can still improve to 32 tones at 62.5 Bd
+        // (0.512 s). An agreed waveform must keep its exact calendar.
+        return (best->link.shared_cn0_db_hz||best->link.plan.word_seconds<=.512001)&&
+            !thin_reserve(*best,settings.margin_db);
     };
     if(sufficient())return best;
     // If even the closest point requires full scale there is no higher

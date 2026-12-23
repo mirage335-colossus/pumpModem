@@ -59,6 +59,9 @@ using namespace ui;
 using datapump::matrix::Compute;
 using datapump::matrix::OscillatorEnvironment;
 using datapump::matrix::Waveform;
+// Listen on the Matrix channel on entry. The FT survey is an explicit
+// diagnostic operation, and neither operation arms a message.
+constexpr char satellite_entry_operation[]="track";
 constexpr std::size_t field_count=static_cast<std::size_t>(Field::count);
 constexpr std::string_view live_status_prefix="Live - ";
 std::string_view compute_name(Compute compute) {
@@ -751,7 +754,7 @@ struct Controller::Impl {
     std::array<FieldState,field_count> fields{};
     SatellitePanel satellites;
     std::function<double()> satellite_clock=SatellitePanel::now;
-    bool on_satellite=false,pass_launched=false,listen_after_tx=false;
+    bool on_satellite=false,pass_launched=false,track_after_tx=false;
     std::vector<std::uint16_t> pass_words;
     bool pass_private=false;
     // Only a mode entered automatically is restored on completion.
@@ -763,6 +766,7 @@ struct Controller::Impl {
         std::optional<std::string> device;
         double previous_tick, pair_until;
         bool opening_seen=false;
+        std::string_view waiting_for{};
     };
     std::optional<ScheduledTx> scheduled_tx;
     void clear_pass(std::string message={}) {
@@ -2453,6 +2457,8 @@ struct Controller::Impl {
             else if(queued_transmit)status="Preparing TX · pausing RX";
             else if(automatic_satellite_calibration()&&!satellite_calibration_current())
                 status="Preparing TX · Apply + PEP needed";
+            else if(!scheduled_tx->waiting_for.empty())
+                status="Preparing TX · "+std::string(scheduled_tx->waiting_for);
             else if(satellites.geo_only())status=satellites.automatic_ptt()?
                 "GEO · CI-V TX armed · Cancel disarms":"GEO · manual PTT";
             else status=satellites.automatic_ptt()?
@@ -4229,9 +4235,9 @@ void Controller::satellite_page(bool shown) {
     if(p.on_satellite==shown)return;
     p.on_satellite=shown;
     p.update_helper_fields();
-    p.listen_after_tx=shown&&transmitting();
+    p.track_after_tx=shown&&transmitting();
     if(shown) {
-        if(!p.listen_after_tx)select(Field::satellite_operation,"listen");
+        if(!p.track_after_tx)select(Field::satellite_operation,satellite_entry_operation);
     } else {
         const bool passive=p.survey_selected();
         // A pending audio handoff must not outlive the rig that authorized it.
@@ -4531,8 +4537,13 @@ void Controller::poll_live_pass() {
     }
     p.scheduled_tx->opening_seen=true;
     if(now>pass->start_utc+(pass->latest_end_utc-pass->end_utc)) {
-        cancel(p.automatic_satellite_calibration()&&!p.satellite_calibration_current()?
-            "radio PEP unconfirmed. Check Apply + PEP.":"radio or audio preparation exceeded the launch window.");
+        if(p.automatic_satellite_calibration()&&!p.satellite_calibration_current())
+            cancel("radio PEP unconfirmed. Check Apply + PEP.");
+        else {
+            const auto stage=p.queued_transmit?std::string_view("capture shutdown"):p.scheduled_tx->waiting_for;
+            cancel("launch window expired waiting for "+
+                std::string(stage.empty()?"radio or audio preparation":stage)+".");
+        }
         return;
     }
     if(p.queued_transmit||!p.scheduled_tx->device)return;
@@ -4543,14 +4554,18 @@ void Controller::poll_live_pass() {
     if(p.transmit_blocked()) {
         cancel("Matrix link is not ready.");return;
     }
-    // A mode change may still be draining the passive receiver. Wait for
-    // verified tracking before pausing Matrix capture. begin_transmit()
-    // independently reads back the radio again just before playback.
-    if(p.tx_quiet_wait(Impl::ReplayClock::now())||
-       (p.worker.joinable()&&(!p.running||p.worker.get_stop_token().stop_requested()))||
-       (p.duplex_selected()&&!listening())||
-       (p.automatic_satellite_calibration()&&!p.satellite_calibration_current())||
-       !p.satellites.transmit_ready(p.applied_fsk_watts.value_or(0)))return;
+    // This runs both before and after half-duplex capture shutdown. A
+    // Doppler step can be in flight here. begin_transmit serializes and
+    // verifies the latest split before handing off to playback.
+    auto& wait=p.scheduled_tx->waiting_for;
+    if(p.tx_quiet_wait(Impl::ReplayClock::now()))wait="quiet interval";
+    else if(p.worker.joinable()&&(!p.running||p.worker.get_stop_token().stop_requested()))wait="receiver shutdown";
+    else if(p.duplex_selected()&&!listening())wait="duplex capture";
+    else if(p.automatic_satellite_calibration()&&!p.satellite_calibration_current())wait="radio PEP confirmation";
+    else if(!p.satellites.transmit_configured(p.applied_fsk_watts.value_or(0)))wait="Matrix channel and power";
+    else if(!p.satellites.transmit_ready(p.applied_fsk_watts.value_or(0)))wait="IC-7100 split, RF power and USB MOD";
+    else wait={};
+    if(!wait.empty())return;
     p.fields[index(Field::matrix_status)].text.clear();
     activate_impl(Command::matrix_transmit,true);
     if(!p.transmit_worker&&!p.queued_transmit) {
@@ -4881,9 +4896,9 @@ void Controller::poll(bool satellite_visible) {
     restore_pass_operation();
     // A Console transmission owns its dials and audio through the last
     // sample. Apply the Satellite entry default once the output releases.
-    if(impl_->listen_after_tx&&!transmitting()&&!impl_->closing) {
-        impl_->listen_after_tx=false;
-        if(impl_->on_satellite)select(Field::satellite_operation,"listen");
+    if(impl_->track_after_tx&&!transmitting()&&!impl_->closing) {
+        impl_->track_after_tx=false;
+        if(impl_->on_satellite)select(Field::satellite_operation,satellite_entry_operation);
     }
     if(impl_->preparing_file) {
         try { impl_->advance_file_preparation(); }
@@ -5144,11 +5159,11 @@ void Controller::select(Field field,std::string value) {
             if(impl_->satellites.select(field,value))++impl_->revision;
             return;
         }
-        if(field==Field::satellite_operation&&impl_->listen_after_tx&&value!="listen"&&
+        if(field==Field::satellite_operation&&impl_->track_after_tx&&value!=satellite_entry_operation&&
            std::ranges::any_of(impl_->fields[index(field)].options,[&](const auto& opt){return opt.enabled&&opt.id==value;}))
-            impl_->listen_after_tx=false;
+            impl_->track_after_tx=false;
         if(transmitting())return;
-        if(field==Field::satellite_operation)impl_->listen_after_tx=false;
+        if(field==Field::satellite_operation)impl_->track_after_tx=false;
         const bool old_survey=impl_->survey_selected();
         if(impl_->satellites.select(field,value)) {
             update_satellite(true);
@@ -5374,9 +5389,9 @@ void Controller::select(Field field,std::string value) {
         impl_->refresh_decision();
     if(field==Field::matrix_source&&previous!=state.selected&&
        (previous=="simulation"||state.selected=="simulation")) {
-        impl_->clear_pass();impl_->listen_after_tx=false;
+        impl_->clear_pass();impl_->track_after_tx=false;
         impl_->satellites.source_changed();
-        if(impl_->on_satellite)impl_->satellites.select(Field::satellite_operation,"listen");
+        if(impl_->on_satellite)impl_->satellites.select(Field::satellite_operation,satellite_entry_operation);
         ++impl_->bitmap_revision;
     }
     const bool restarts_capture=(field==Field::matrix_source&&previous=="simulation")||
@@ -6304,11 +6319,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
-    auto courtesy=transmit&&impl_->on_satellite?impl_->satellites.transmit_power(noise):datapump::matrix::TransmitPower{};
+    auto courtesy=transmit&&impl_->on_satellite?
+        impl_->satellites.transmit_power(noise,scheduled&&!radio_power&&playback_gain==1.):
+        datapump::matrix::TransmitPower{};
     if(scheduled) {
         const auto deadline=datapump::matrix::UtcTime{std::chrono::floor<std::chrono::nanoseconds>(
             std::chrono::duration<double>(pass->latest_end_utc))};
-        courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet};
+        courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet,
+            impl_->satellites.tx_audio_offsets()};
     }
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
         exclusive_audio,channels,stream=impl_->capture_stream(),

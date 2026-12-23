@@ -224,3 +224,7 @@ and downlink propagation and receiver noise separate. See the
 sender cannot by itself select AB3PI's drive. The receiver changes
 create no automatic reply, feedback into transmission or alternate
 Matrix waveform.
+
+The [later RS-44 Matrix launch checks](rs44-matrix-launch.md) used a
+different pass and a receiver in New Mexico. Their preparation timeouts
+are separate from this Highland FT4 comparison.

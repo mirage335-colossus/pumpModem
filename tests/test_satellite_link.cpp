@@ -1,6 +1,7 @@
 #include "../src/gui/matrix/satellite_link.hpp"
 #include "../src/gui/matrix/satellite_acquisition.hpp"
 #include "../src/gui/matrix/satellite_transfer.hpp"
+#include "../src/matrix/playback_tuning.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
@@ -375,6 +376,111 @@ void matrix_channels() {
         }
     }
     check(linear==std::size(expected),"Matrix channel table lost a linear mode");
+}
+void uplink_tracking() {
+    using namespace satellite;
+    using namespace std::chrono_literals;
+    // Freeze the 2026-12-23 Cedar Park geometry independently of TLE updates.
+    // These are tuning checks, not evidence of a successful on-air decode.
+    const Orbit jo("1 43803U 18099AX  26356.43366534  .00007441  00000-0  19115-3 0  9997",
+                   "2 43803  97.3905  60.4412 0004076 327.3587  32.7406 15.39587930442532");
+    const Orbit ao("1 07530U 74089B   26357.33224381 -.00000035  00000-0  68708-4 0  9994",
+                   "2 07530 101.9844  12.5041 0012419 129.9127 241.9009 12.53701165384220");
+    constexpr Site site{30.503322,-97.801092};
+    constexpr int opening=1798044084; // 16:41:24 UTC
+    const auto verify=[&](const Orbit& orbit,int start,double trim,bool fixed) {
+        const auto& m=mode(orbit.norad());
+        const double offset=matrix_channel(m).offset_hz,carrier=m.uplink_hz+offset;
+        const double sign=m.inverting?-1.:1.;
+        SatelliteTransfer t{};
+        t.index=&m-catalog().data();
+        t.schedule=SatelliteSchedule::conditional;
+        t.start_utc=start;
+        t.end_utc=start+4.096;
+        t.latest_end_utc=t.end_utc+15.;
+        t.link.inputs.carrier_hz=carrier;
+        t.link.plan=shared_satellite_plan(carrier,55,13);
+        const auto& p=t.link.plan.profile;
+        check(p.fsk_rate_hz()==62.5&&p.tone_spacing_hz()==62.5&&p.position_count()==32,
+              "unexpected geometry for the short JO-97 train");
+        const auto tx=matrix_uplink(orbit,site,{},t,trim);
+        check(tx.fixed_dial_hz.has_value()==fixed&&
+              (fixed?(tx.dial_adjustment_hz==0&&tx.audio_offsets_hz.size()>2):
+                      (tx.audio_offsets_hz.size()==2&&tx.audio_offsets_hz.front()==tx.audio_offsets_hz.back())),
+              "fixed split did not account for the complete launch allowance");
+        SatelliteSettings settings;
+        settings.trims.set(m,{-350.,trim});
+        const matrix::UtcTime first{std::chrono::seconds{start}};
+        const matrix::TransmitWindow window{first,first+19096ms,1,tx.audio_offsets_hz};
+        const matrix::detail::PlaybackTuning tuning(window);
+        // Differentiate actual playback phase between knots, including a late
+        // launch. Check the spacecraft RF after the signed sideband and path.
+        for(int i=0;i<=100;++i) {
+            const double sec=19.096*i/100;
+            const double a=std::max(0.,sec-.0001),b=std::min(19.096,sec+.0001);
+            const double af=p.transmit_audio_center_hz()+
+                (tuning.phase(b)-tuning.phase(a))/(2*std::numbers::pi*(b-a));
+            const auto pos=orbit.at(start+sec,site).value();
+            const auto dials=satellite_dials(m,offset,settings,pos.range_rate_km_s);
+            const double dial=tx.fixed_dial_hz.value_or(dials.tx_hz+tx.dial_adjustment_hz);
+            const double rf=(dial+sign*af)*(1.-pos.range_rate_km_s/299792.458);
+            check(pos.elevation_deg>5&&std::round(dial)==dial&&
+                  std::abs(rf-carrier-trim)<(fixed?.01:.501),
+                  "split and playback applied the wrong Doppler, trim or sideband");
+            check(af-1000.-62.5>=400.&&af+937.5+62.5<=2600.,
+                  "outer keyed tone or first null fell outside the TX passband");
+        }
+        return t;
+    };
+    auto t=verify(jo,opening,0.,false); // 3.23 kHz excursion near culmination
+    const auto fast=matrix_uplink(jo,site,{},t,0.);
+    const auto& relay=catalog()[t.index];
+    const double offset=matrix_channel(relay).offset_hz;
+    double centered_peak=0,instant_peak=0;
+    for(int i=0;i<20;++i) {
+        const double utc=opening+i*satellite_tracking_seconds;
+        const auto now=satellite_dials(relay,offset,{},jo.at(utc,site)->range_rate_km_s);
+        const double dial=stepped_tx_dial(fast,jo,site,{},relay,offset,{},utc,now.tx_hz);
+        for(const double fraction:{0.,.5,1.}) {
+            const auto q=1.-jo.at(utc+satellite_tracking_seconds*fraction,site)->range_rate_km_s/299792.458;
+            const double ideal=(relay.uplink_hz+offset)/q;
+            const double audio=t.link.plan.profile.transmit_audio_center_hz();
+            instant_peak=std::max(instant_peak,std::abs(now.tx_hz-audio-ideal));
+            centered_peak=std::max(centered_peak,std::abs(dial-audio-fast.audio_offsets_hz.front()-ideal));
+        }
+    }
+    check(instant_peak>32.&&centered_peak<18.&&centered_peak<.55*instant_peak,
+          "held split did not reduce peak JO-97 uplink error over a tracking tick");
+    // Reconstruct the local return and two independent SDR paths for the
+    // same assumed transmitter. Indoor loss is a sensitivity trial only.
+    struct Endpoint {Site peer;double outdoor,indoor;};
+    for(const auto& [peer,outdoor,indoor]:{
+            Endpoint{site,55.10,45.15},
+            Endpoint{{32.821796,-97.319701,13},53.38,43.41},
+            Endpoint{{32.74884,-105.97760,1234},47.48,37.49}}) {
+        for(double loss:{0.,10.}) {
+            SatelliteSettings settings{35,0,13};
+            settings.indoor_loss_db=loss;
+            double minimum=1.e9,min_carrier=1.e9;
+            for(int j=0;j<=128;++j) {
+                const double utc=opening+19.096*j/128.;
+                const auto b=satellite_budget(relay,*jo.at(utc,site),*jo.at(utc,peer),settings);
+                minimum=std::min(minimum,b.cn0_db_hz);
+                min_carrier=std::min(min_carrier,1000.*std::pow(10.,b.carrier_eirp_dbw/10.));
+            }
+            check(std::abs(minimum-(loss?indoor:outdoor))<.02&&std::abs(min_carrier-92.51)<.02,
+                  "JO-97 destination loss changed the uplink or reused local margin");
+        }
+    }
+    verify(jo,opening-180,125.,true);   // 106 Hz on approach, LSB
+    verify(jo,opening-160,-125.,false); // only the launch allowance takes it over the edge
+    verify(ao,opening+24080,-125.,true); // 112 Hz, noninverting USB
+    check(matrix_uplink(ao,site,{},t,0.).audio_offsets_hz.empty(),"used another spacecraft's correction");
+    t.schedule=SatelliteSchedule::simulated;
+    check(matrix_uplink(jo,site,{},t,0.).audio_offsets_hz.empty(),"applied radio IF to a simulation");
+    t.schedule=SatelliteSchedule::conditional;
+    t.link.plan.profile.coded_mfsk=false;
+    check(matrix_uplink(jo,site,{},t,0.).audio_offsets_hz.empty(),"applied MFSK tuning outside coded DATA");
 }
 void occupied_courtesy() {
     using namespace satellite;
@@ -1168,6 +1274,7 @@ int main() {
         microwave_chain();
         placement();
         matrix_channels();
+        uplink_tracking();
         occupied_courtesy();
         receiver_settings();
         indoor_receiver();

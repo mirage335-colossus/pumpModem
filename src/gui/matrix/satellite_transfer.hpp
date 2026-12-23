@@ -57,7 +57,26 @@ struct SatelliteTransfer {
     // Extra loss at the peer, after configured building loss and reserve.
     // Recombine both legs at each sample before taking this minimum.
     double downlink_headroom_db=0;
+    // Independent one-at-a-time sensitivities, never additive. The relay
+    // threshold assumes the modeled spacecraft input. The drive threshold
+    // lets both legs weaken together at the current effective relay gain.
+    double required_carrier_eirp_watts=0;
+    double drive_headroom_db=0;
 };
+// Physical, local TX translation only. A fixed split gets the Doppler
+// trajectory in the audio. Otherwise track with the radio as usual and
+// move the audio allocation by a constant, opposite dial adjustment.
+struct MatrixUplink {
+    std::optional<double> fixed_dial_hz;
+    double dial_adjustment_hz=0;
+    std::vector<double> audio_offsets_hz;
+};
+MatrixUplink matrix_uplink(const satellite::Orbit&,satellite::Site,satellite::Adjustment,
+                           const SatelliteTransfer&,double tx_trim_hz);
+inline constexpr double satellite_tracking_seconds=.20;
+double stepped_tx_dial(const MatrixUplink&,const satellite::Orbit&,satellite::Site,
+                       satellite::Adjustment,const satellite::Mode&,double offset,
+                       const SatelliteSettings&,double utc,double current_dial_hz);
 // Conservative preset while tracking without a known message duration.
 // Reservations check one fixed setting across the actual train and its
 // launch allowance. Zero denotes an unachievable setting.

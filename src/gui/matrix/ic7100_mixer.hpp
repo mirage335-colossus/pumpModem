@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ic7100_usb.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -79,6 +80,22 @@ struct Ic7100Playback {
     bool weak_drive = false;
     bool operator==(const Ic7100Playback&) const = default;
 };
+
+// A codec adjustment changes the physical drive. Limit it to an ordinary
+// scheduled Matrix transfer using the native paired codec and full envelope.
+// Each condition is established by the caller from the current TX plan.
+struct Ic7100MatrixDrivePolicy {
+    bool requested=false, native=false, automatic_radio=false;
+    double selected_watts=0;
+    bool routine_relay=false, automatic_ptt=false, full_envelope=false;
+    bool exposed=false, scheduled=false, fixed_channel=false;
+};
+inline bool ic7100_matrix_drive_allowed(const Ic7100MatrixDrivePolicy& p) {
+    return p.requested&&p.native&&p.automatic_radio&&std::isfinite(p.selected_watts)&&
+        p.selected_watts>satellite::satellite_power_limit_threshold_watts&&
+        p.routine_relay&&p.automatic_ptt&&p.full_envelope&&
+        !p.exposed&&p.scheduled&&p.fixed_channel;
+}
 
 // The description includes both channels, the switch and the actual dB
 // metadata, so it can be used as part of a calibration key.
@@ -160,7 +177,8 @@ private:
 #endif
 };
 
-inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lease,int target_db) {
+inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lease,int target_db,
+                                       const Ic7100Playback* expected=nullptr) {
 #ifdef DATAPUMP_IC7100_ALSA_MIXER
     namespace fs = std::filesystem;
     if (!usb || usb.serial.empty() || ic7100_usb(usb.port, usb.serial) != usb) return {};
@@ -231,6 +249,10 @@ inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lea
         for (unsigned i = 0; i < volume.count; ++i) raw.push_back(values.value.integer.value[i]);
         for (unsigned i = 0; i < mute.count; ++i) enabled.push_back(switches.value.integer.value[i]);
         if(lease) {
+            // Do not replace an operator adjustment between preflight and
+            // opening this control. apply() also re-reads it before writing.
+            if(!expected||ic7100_pcm_description(volume.value.integer.min,volume.value.integer.max,
+                tlv.words[0],static_cast<int>(tlv.words[2]),tlv.words[3],raw,enabled)!=*expected)return {};
             const auto target=ic7100_pcm_target(volume.value.integer.min,volume.value.integer.max,
                 tlv.words[0],static_cast<int>(tlv.words[2]),tlv.words[3],raw,enabled,target_db);
             if(target) {
@@ -248,7 +270,7 @@ inline Ic7100Playback ic7100_pcm_access(const Ic7100Usb& usb,Ic7100PcmLease* lea
         return ic7100_usb(usb.port, usb.serial) == usb ? result : Ic7100Playback{};
     } catch (const std::exception&) { return {}; }
 #else
-    (void)usb;(void)lease;(void)target_db;
+    (void)usb;(void)lease;(void)target_db;(void)expected;
     return {};
 #endif
 }
@@ -267,9 +289,9 @@ inline Ic7100Playback ic7100_prepare_drive(const Ic7100Usb& usb,Ic7100PcmLease& 
         Ic7100Playback current,std::optional<unsigned> usb_mod,bool native_mixer) {
     if(current.muted)throw std::runtime_error("IC-7100 USB playback is muted");
     if(!native_mixer||!current.weak_drive||current.description.empty()||!ic7100_weak_drive_profile(usb_mod))return current;
-    auto set=ic7100_pcm_access(usb,&lease,-12);
+    auto set=ic7100_pcm_access(usb,&lease,-12,&current);
     if(set.description.empty()||set.muted||ic7100_playback(usb)!=set) {
-        lease.restore();
+        if(!lease.restore())throw std::runtime_error("Check IC-7100 PCM level. Mixer restoration failed.");
         throw std::runtime_error("Cannot verify paired IC-7100 playback level");
     }
     return set;

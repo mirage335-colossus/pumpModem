@@ -766,7 +766,11 @@ public:
     AudioWaveform(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1,
                   std::uint64_t carrier_start_frame = 0, DataNeighbors adjacent = {});
     std::size_t size_samples() const noexcept { return sample_count_; }
-    std::size_t render(std::span<float> output, std::size_t first_frame) const;
+    // Optional additive carrier phase in radians, indexed from output[0].
+    // Only ordinary, unguarded coded MFSK supports this correction. The
+    // span must cover all samples actually rendered and contain finite values.
+    std::size_t render(std::span<float> output, std::size_t first_frame,
+                       std::span<const double> carrier_phase_rad = {}) const;
 
 private:
     Profile profile_;

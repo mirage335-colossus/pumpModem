@@ -112,6 +112,7 @@ struct Monitor::Impl {
     Steady::time_point lease{}, manual_deadline{}, next_key_check{};
     Steady::time_point next_meter_check{};
     TransmitMeters peaks;
+    std::uint64_t po_samples=0,alc_samples=0;
     std::uint64_t meter_session=0;
     std::size_t mode=0;
     RigPlan desired{}, applied{};
@@ -156,6 +157,13 @@ struct Monitor::Impl {
     void clear_meters() {
         ++meter_session;
         peaks={};
+        po_samples=alc_samples=0;
+    }
+    bool acknowledged_power(std::size_t index,double watts) const {
+        return std::isfinite(watts)&&watts>0&&requested&&automatic&&ready&&
+            !radio_failed&&!detector_failed&&mode==index&&applied.profile==RigProfile::data&&
+            !applied.receive_only&&!applied.operator_ptt&&usb_mod.value_or(0)&&
+            applied.tx_power_watts&&*applied.tx_power_watts>0&&*applied.tx_power_watts<=watts;
     }
     void boundary(bool keep_display=false) {
         ++connection_epoch;
@@ -463,8 +471,14 @@ struct Monitor::Impl {
                     lock.lock();radio_busy=false;
                     // A late response must not populate the next radio's meters.
                     if(session==meter_session) {
-                        if(meters.forward)peaks.forward=std::max(peaks.forward.value_or(0),*meters.forward);
-                        if(meters.alc)peaks.alc=std::max(peaks.alc.value_or(0),*meters.alc);
+                        if(meters.forward) {
+                            peaks.forward=std::max(peaks.forward.value_or(0),*meters.forward);
+                            ++po_samples;
+                        }
+                        if(meters.alc) {
+                            peaks.alc=std::max(peaks.alc.value_or(0),*meters.alc);
+                            ++alc_samples;
+                        }
                     }
                     next_meter_check=Steady::now()+std::chrono::seconds(1);
                     wake.notify_all();
@@ -879,13 +893,15 @@ TransmitMeters Monitor::meter_peaks() const {
     return s.peaks;
 }
 std::string Monitor::meter_status() const {
-    const auto peaks=meter_peaks();
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    const auto& peaks=s.peaks;
     if(!peaks.forward&&!peaks.alc)return {};
     std::string result="Raw peaks · ";
-    if(peaks.forward)result+="PO "+std::to_string(*peaks.forward)+"/255";
+    if(peaks.forward)result+="PO "+std::to_string(*peaks.forward)+"/255 (n="+std::to_string(s.po_samples)+")";
     if(peaks.alc) {
         if(peaks.forward)result+=" · ";
-        result+="ALC "+std::to_string(*peaks.alc)+"/255";
+        result+="ALC "+std::to_string(*peaks.alc)+"/255 (n="+std::to_string(s.alc_samples)+")";
     }
     return result+" · uncalibrated";
 }
@@ -908,11 +924,28 @@ void Monitor::transmitting(bool active) {
 bool Monitor::power_ready(std::size_t mode,double watts) const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
-    return std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
-        !s.radio_busy&&!s.radio_failed&&!s.detector_failed&&s.mode==mode&&
-        s.applied.profile==RigProfile::data&&!s.applied.receive_only&&!s.applied.operator_ptt&&s.usb_mod.value_or(0)&&
-        s.applied.tx_power_watts&&same(s.desired,s.applied)&&
-        *s.applied.tx_power_watts<=watts;
+    return s.acknowledged_power(mode,watts)&&!s.radio_busy&&same(s.desired,s.applied);
+}
+bool Monitor::can_prepare_transmit(std::size_t mode,double watts) const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    if(!s.acknowledged_power(mode,watts)||s.closing||s.external_ptt||s.tx_fault||
+       s.key_actions||s.transmitting)return false;
+    if(!s.radio_busy&&same(s.desired,s.applied))return true;
+    // A paired CI-V update can take longer than the 200 ms tracking tick.
+    // Admit only small dial movements on a recently verified split, never
+    // a changed power, RF group, mode or sideband. No PTT is authorized
+    // here. verify_transmit holds control and verifies the exact latest
+    // request after the in-flight transaction, before playback can key.
+    const double age=utc_now()-s.physical_ack_utc;
+    if(!(age>=0&&age<=1.)||
+       std::abs(s.desired.rx_dial_hz-s.applied.rx_dial_hz)>100.||
+       std::abs(s.desired.tx_dial_hz-s.applied.tx_dial_hz)>100.||
+       ic7100_power_group(s.desired.tx_dial_hz)!=ic7100_power_group(s.applied.tx_dial_hz))return false;
+    auto pending=s.desired;
+    pending.rx_dial_hz=s.applied.rx_dial_hz;
+    pending.tx_dial_hz=s.applied.tx_dial_hz;
+    return same(pending,s.applied);
 }
 void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
     auto& s=*impl_;
@@ -1013,6 +1046,7 @@ TransmitMeters Monitor::meter_peaks() const {return {};}
 std::string Monitor::meter_status() const {return {};}
 void Monitor::transmitting(bool) {}
 bool Monitor::power_ready(std::size_t,double) const {return false;}
+bool Monitor::can_prepare_transmit(std::size_t,double) const {return false;}
 std::optional<unsigned> Monitor::usb_mod_level() const {return {};}
 std::optional<unsigned> Monitor::rf_power_level() const {return {};}
 void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}

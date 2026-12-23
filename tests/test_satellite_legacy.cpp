@@ -251,18 +251,29 @@ void test_dials() {
             const double rf=preset->dial_hz+1500+125;
             check(std::abs((plan->rx_dial_hz+1500)/q-rf)<0.001,"corrected USB receiver dial");
             check(std::abs((plan->tx_dial_hz-1500)*q-(m.uplink_hz+m.downlink_hz-rf))<0.001,"inverted uplink");
-            check(plan->profile==RigProfile::data,"FT8 needs USB data modulation");
+            check(plan->profile==RigProfile::data&&plan->wide_rx,"FT8 needs wide USB data reception");
         }
         for(const auto& m:catalog())if(m.norad==7530||m.norad==24278) {
             for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
                 const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
                 const auto plan=radio_plan(m,p,op,{profile,1500},0,40);
-                check(plan&&plan->receive_only&&!plan->tx_power_watts&&plan->tx_dial_hz==0&&
+                check(plan&&plan->receive_only&&plan->wide_rx&&!plan->tx_power_watts&&plan->tx_dial_hz==0&&
                       std::abs((plan->rx_dial_hz+1500)/q-m.downlink_hz+500)<.001,
                       "proposed receive-only search window or Doppler dial "+std::string(m.name));
             }
         }
         const auto& rs=mode(44909);
+        for(const auto profile:{legacy::Mode::ft4,legacy::Mode::ft8}) {
+            const auto op=profile==legacy::Mode::ft4?"ft4":"ft8";
+            const auto fallback=radio_plan(rs,p,op,{profile,1500},{},40,0,{{},50000.});
+            check(fallback&&fallback->receive_only&&fallback->wide_rx&&
+                  !fallback->tx_power_watts&&fallback->tx_dial_hz==0,
+                  "FT receive fallback must retain wide RX without arming TX");
+        }
+        const auto voice_plan=radio_plan(rs,p,"ssb",cw,0,1);
+        const auto data_plan=radio_plan(rs,p,"data",cw,0,1);
+        check(voice_plan&&!voice_plan->wide_rx&&data_plan&&!data_plan->wide_rx,
+              "FT filter selection must not change voice or Morse");
         for(const auto operation:{"voice","ssb","ft8"}) {
             const auto standard=radio_plan(rs,p,operation,ft,500.,1);
             const auto borrowed=radio_plan(rs,p,operation,ft,500.,1,0,{},{},{},true);
@@ -285,7 +296,8 @@ void test_dials() {
                 const auto automatic=radio_plan(rs,p,op,c,std::nullopt,1);
                 const auto manual=radio_plan(rs,p,op,c,-1700,1);
                 const auto nominal=radio_plan(rs,p,op,c,0,1);
-                check(automatic&&manual&&nominal&&automatic->tx_lsb&&!automatic->receive_only&&
+                check(automatic&&manual&&nominal&&automatic->wide_rx&&manual->wide_rx&&nominal->wide_rx&&
+                      automatic->tx_lsb&&!automatic->receive_only&&
                       std::abs((automatic->rx_dial_hz+audio)/q-(435610300+audio))<.001&&
                       std::abs((automatic->tx_dial_hz-audio)*q-(145992100-audio))<.001&&
                       automatic->rx_dial_hz==manual->rx_dial_hz&&
@@ -1296,8 +1308,8 @@ void test_globe_scan() {
           "wrong scan mode, device, receive-only discipline or Doppler window");
     {
         std::lock_guard lock(radio->mutex);
-        check(!radio->split&&!radio->key_entered&&radio->power==power&&radio->frequency[1]==other,
-              "receive scan changed the TX VFO, armed split, set RF power or keyed");
+        check(radio->filter_width==0x40&&!radio->split&&!radio->key_entered&&radio->power==power&&radio->frequency[1]==other,
+              "receive scan lost wide FT reception, changed the TX VFO, armed split, set RF power or keyed");
     }
     const auto rev=panel.map_revision();
     panel.refresh(false);

@@ -443,9 +443,12 @@ corner. Matrix text, file, transmit noise and waterfall controls remain
 on the page. Repeated right-clicks near the station change its radius.
 Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
-**Listen only** starts on entry. It uses input capture for live surveys and
-a local synthetic audio worker for simulated surveys. Switching sources
-clears evidence and starts a new passive session. Releasing Matrix tuning
+**Track Matrix** starts on entry so the default live receiver follows
+the Matrix FSK channel. Starting tracking does not schedule or key TX.
+**Listen only** explicitly switches to an FT4/FT8 survey. It uses input
+capture for live surveys and a local synthetic audio worker for simulated
+surveys. Switching between live and simulated sources clears evidence
+and selects unarmed Matrix tracking. Releasing Matrix tuning
 cancels a queued simulated pass and restores the Console declarations.
 The [Legacy observer handoff](#shared-transceiver-controls) keeps a
 simulated reservation just as it keeps a live one.

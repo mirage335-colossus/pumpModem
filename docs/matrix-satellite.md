@@ -68,10 +68,25 @@ ends it. This is a sustained transmit action for testing, independent of any
 text draft. Use a nonradiating setup to check levels and routing. Tracking,
 searching, and opening either subtab never start this action.
 
-**Listen only** starts automatically when you enter Satellite. If Console is
-transmitting, listening waits until it finishes. Releasing Matrix tuning or selecting
-**Map only** cancels the deferred start. Choose a station
-and leave **Auto** selected, or pin one target. **Stop listening** returns to
+**Track Matrix** starts when you enter Satellite or switch between live
+audio and simulation. With live audio it follows the eligible satellite's
+Matrix FSK channel for reception. Selecting it does not arm a transmission.
+If Console is transmitting, tracking waits until playback ends. Releasing
+Matrix tuning or selecting **Map only** cancels the deferred start.
+Leave **Target** on **Auto** or pin a satellite in that dropdown. Map
+and list clicks change eligibility.
+
+Between LEO passes, **Track Matrix** with **Auto** reports the next
+predicted local 5° crossing among enabled linear modes in the selected
+radio bands. This is a visibility forecast. It does not establish relay
+availability, a fit to the destination or a TX reservation. A future
+message can already be scheduled while the satellite is below the horizon.
+
+Choose **Listen only** for an FT4/FT8 activity survey. While surveying,
+the tuning needle follows the survey frequency and the Matrix pair is a
+preview. Click the **Matrix** marker to return to that satellite's standard
+FSK channel or select **Track Matrix** to keep your channel settings.
+**Stop listening** returns to
 **Map only** and stays off until you select another operation or re-enter the
 page. In Live audio it releases satellite tuning and resumes ordinary Matrix
 receive. A survey never opens an audio output or keys a transmitter.
@@ -408,7 +423,7 @@ See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/cont
 ## Try a pass without radio hardware
 
 1. Select **Simulation** under **Matrix audio**. On **Full screen map** try
-   Austin and **Default · no RX target**, then **Back to Satellite**. Leave **Listen only**
+   Austin and **Default · no RX target**, then **Back to Satellite**. Start **Listen only** and leave it
    running. In **Auto**, RS-44 and JO-97 are useful FT4 examples. Quiet
    periods, weak passes and elevation-dependent fades are intentional.
 2. For an FT4 and FT8 exercise without waiting for a low-orbit pass, select
@@ -720,8 +735,10 @@ link settings. **Run simulation** never arms the live transmitter.
    Reconnection never starts a transmission.
 3. Direct tuning sets and checks **USB-D** with FIL1, at least 3 kHz
    receive width, demodulated AF and open USB audio. LEO **Track Matrix**
-   requests and checks 3.6 kHz. For manual dials use the displayed RX
-   and TX frequencies. The Matrix audio center is 1650 Hz for a VHF
+   and the linear relay FT survey request and check 3.6 kHz. A wider
+   receive filter can preserve outer tones but cannot recover signals
+   outside the hardware passband. For manual dials use the displayed RX
+   and TX frequencies. The ordinary Matrix audio center is 1650 Hz for a VHF
    uplink and 1775 Hz for UHF. This keeps the extra receive search inside
    the modeled passband while preserving the RF carrier. It restores muted RX
    audio to a working level for the session. It temporarily switches off
@@ -963,6 +980,22 @@ allowance. Missed openings, changed USB pairing, invalid tracking or an
 unconfirmed required PEP reference cancel the attempt. The audio worker checks timing before
 keying, after readiness and at the actual UTC opening. The whole train,
 including acquisition and closing quiet slots, must still fit.
+
+**CI-V acknowledged** means the radio accepted a tuning update. To check
+an actual launch, look for playback progress and the radio's TX indicator.
+If **Preparing TX** persists, check the named step. A timeout can identify
+receiver shutdown, duplex capture, the quiet interval, Matrix channel and
+power, PEP confirmation, or the IC-7100 split, RF power and USB MOD.
+The latest possible start is **finish by** minus the entire train duration.
+Increasing power cannot fix a preparation timeout.
+
+During [continuous Doppler tracking](../_ref/satellite/Astra-6.3/rs44-matrix-launch.md),
+Matrix can begin the audio handoff while a small frequency change is in
+progress on a recently acknowledged split. Before playback can key the
+radio, Data Pump still verifies the latest requested dials, sideband, power
+and USB modulation. A changed power setting must be acknowledged first.
+The handoff neither extends the launch window nor retries a cancelled send.
+
 Satellite uses the planned UTC waveform and assigns the available
 message power to DATA. A guarded Console tone pool, separate carrier,
 auxiliary message, Helper and cover power stay on the Console. Leaving
@@ -994,10 +1027,38 @@ radio or a held physical PTT can prevent release. **Monitor the radio and
 be ready to stop TX independently.** A successful playback does not
 establish an RF level, linear operation, relay reception or delivery.
 
-Where available, raw PO and ALC peaks are sparse CI-V samples. A zero PO
+Where available, raw PO and ALC peaks are sparse CI-V samples. Each
+**n** counts successful readings of that meter for this transmission.
+Tuning takes priority, so a short burst may have very few samples.
+Missing readings do not count as zero. A zero PO
 reading at low drive can accompany nonzero ALC. Neither is a calibrated
 power measurement. The software never increases drive from these readings.
 See the [attended test and mixer readings](../_ref/satellite/Astra-6.3/ic7100-field-log.md).
+
+**Check USB drive independently of RF POWER.** A full RF setting can
+coexist with low playback volume. On native Linux, a scheduled Auto
+message on RS-44, JO-97 or TO-108 can temporarily bring the paired
+IC-7100 PCM control to −12 dB. This applies only at full TX Volume with
+uncalibrated audio, automatic CI-V keying, full envelope, no predicted
+sensitive overlap and no explicit station power ceiling. It requires
+USB MOD 1–44 of 255 and equal, unmuted channels on the recognized
+1 dB scale reading −30 dB through −13 dB. The app checks the pairing
+and mixer again before PTT and restores its own change on release.
+It leaves a subsequent operator change alone. Check the mixer after
+a disconnect or restoration warning. An 11 dB increase from −23 dB
+is an audio adjustment. RF output and linearity still need measurement.
+
+**TX Doppler** reports how a scheduled, uncalibrated, CI-V keyed
+LEO message places its tones. The split dial compensates a change
+in TX audio center, leaving the agreed satellite channel and RX center
+unchanged. For coded MFSK that fits within a 400–2600 Hz audio
+interval throughout the reservation, including late starts, Data Pump
+can hold the split and follow Doppler continuously in playback.
+Otherwise the radio follows Doppler in steps. During keyed playback
+the inactive RX dial can stay still to reduce serial work. The
+[JO-97 analysis](../_ref/satellite/Astra-6.3/jo97-matrix-launch.md#what-changed-after-the-pass)
+explains the filter assumption and remaining timing error. These
+adjustments leave calibrated, manual and Console playback alone.
 
 On a Linux serial permission denial Data Pump automatically attempts
 `sudo -n` with `setfacl` for the current user's access to the verified
@@ -1082,9 +1143,11 @@ for the first usable UTC opening in a current pass.
 Auto compares **20%, 25% and 30%** modeled demand on RS-44, JO-97 and
 TO-108. A higher target can make a message fit, permit an immediate
 opening, or shorten the train while still meeting **Margin**. At the
-same duration, when less than 1 dB remains above the requested reserve,
-an improvement of at least 0.5 dB can justify another step. A feasible
-shared waveform stays fixed. **40%** is available only when the planner
+same duration, when less than 3 dB remains above the requested reserve,
+a higher radio step must improve both minimum margin and extra RX loss
+tolerance by at least 0.5 dB without finishing later. This preference
+also applies to a shared waveform without changing its rate or copies.
+**40%** is available only when the planner
 finds no complete fit through 30%. The launch is checked again.
 
 Extra demand requires full courtesy amplitude, available radio headroom
@@ -1104,6 +1167,12 @@ margin and any shared level. It accounts for noise at both receivers.
 For example, 10 dB of entered building loss and 2 dB extra means the
 model could accommodate about 12 dB total under those same assumptions.
 Neither a building survey nor a guarantee of reception is implied.
+**Required carrier** shows the largest estimated relay carrier EIRP
+needed at the modeled spacecraft input. **TX loss room** estimates
+how far the ground signal can fall below plan at fixed effective relay
+gain before losing the reserve or shared level. Less drive weakens
+both legs. Treat this and extra RX loss as separate tests. Spending
+both allowances at once can leave too little margin.
 Check gain, audio drive, feed losses, RF output and tuning before attributing
 a weak result to the satellite. For an agreed **Shared C/N₀**, the plan
 must still supply that level at the destination with the selected indoor
@@ -1529,7 +1598,10 @@ different frequency to look for FT signals.
 **Uplink Δ Hz** defaults to **Auto**. Both ends use the same
 [satellite-specific choices and operating evidence](../_ref/satellite/Astra-6.3/matrix-channels.md).
 For example, RS-44 uses 145.981 MHz up and 435.624 MHz down, clear of the
-usual lower FT window and off the passband center. These shared channels
+usual lower FT window and off the passband center. JO-97 uses 435.104 MHz
+up and 145.871 MHz down. Its FT survey is near 145.857 MHz. Both relays
+invert, so a positive downlink offset on the bar corresponds to a negative
+uplink offset in the plan. These shared channels
 can still be busy. Check the full bandwidth for weak traffic, the relay
 mode and operator guidance. An empty waterfall at one station cannot
 rule out another user. FO-29 is SSB/CW only under its published rules.

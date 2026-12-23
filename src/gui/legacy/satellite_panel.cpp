@@ -206,7 +206,12 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     if(!std::isfinite(pair_delta)||std::abs(pair_delta)>m.bandwidth_hz/2)return {};
     const double rx=down*q-audio-geo.rx_lo_hz;
     if(!civ_dial_hz(rx))return {};
-    const RigPlan listen{rx,0,false,true};
+    // FT survey searches can reach the edge of the ordinary SSB-D filter.
+    // Request the wider receive filter even when the paired uplink is not
+    // available. This changes RX only, independently of the FT dial.
+    const bool ft_search=op=="ft4"||op=="ft8";
+    RigPlan listen{rx,0,false,true};
+    listen.wide_rx=ft_search;
     if(preset&&preset->receive_only)return listen;
     if(m.geostationary()) {
         if(!geo.monitor||!(geo.tx_lo_hz>0)||!geo.tx_gain_db||!std::isfinite(*geo.tx_gain_db))
@@ -224,6 +229,7 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     const double up=m.uplink_hz+up_delta;
     RigPlan result{rx,up/q+(m.inverting?audio:-audio)-geo.tx_lo_hz,m.inverting,false,{},
                    mic?RigProfile::ssb_voice:RigProfile::data};
+    result.wide_rx=ft_search;
     if(!civ_dial_hz(result.tx_dial_hz))return listen;
     // Use the same nominal, full-drive RF policy as Matrix. Legacy modes
     // retain their native envelopes and have no scheduled peer link budget.
@@ -1219,7 +1225,9 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     if(scan_&&best) {
         // A receive scan never configures the second VFO or an RF power
         // target. Only the same Doppler-corrected receive dial is needed.
+        const bool wide_rx=plan.wide_rx;
         plan={plan.rx_dial_hz,0,false,true};
+        plan.wide_rx=wide_rx;
     } else if(best&&plan.tx_power_watts) {
         const auto& m=catalog()[*best];
         if(sending&&best==target_) {
@@ -1245,7 +1253,11 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             double watts=quote(fit);
             if(fit.current(utc)&&!fit.current(last))watts=std::min(watts,quote({}));
             if(watts>0)plan.tx_power_watts=watts;
-            else plan={plan.rx_dial_hz,0,false,true};
+            else {
+                const bool wide_rx=plan.wide_rx;
+                plan={plan.rx_dial_hz,0,false,true};
+                plan.wide_rx=wide_rx;
+            }
         }
     }
     if(target_!=best||utc<target_since_)target_since_=utc;

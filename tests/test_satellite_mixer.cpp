@@ -40,12 +40,35 @@ int main() {
         }
         check(!ic7100_weak_drive_profile({})&&!ic7100_weak_drive_profile(0)&&ic7100_weak_drive_profile(44)&&
               !ic7100_weak_drive_profile(45),"USB drive guard");
+        const Ic7100MatrixDrivePolicy allowed{
+            .requested=true,.native=true,.automatic_radio=true,.selected_watts=40,
+            .routine_relay=true,.automatic_ptt=true,.full_envelope=true,.exposed=false,
+            .scheduled=true,.fixed_channel=true};
+        check(ic7100_matrix_drive_allowed(allowed),"ordinary scheduled native drive was excluded");
+        for(auto member:{&Ic7100MatrixDrivePolicy::requested,&Ic7100MatrixDrivePolicy::native,
+                         &Ic7100MatrixDrivePolicy::automatic_radio,&Ic7100MatrixDrivePolicy::routine_relay,
+                         &Ic7100MatrixDrivePolicy::automatic_ptt,&Ic7100MatrixDrivePolicy::full_envelope,
+                         &Ic7100MatrixDrivePolicy::scheduled,&Ic7100MatrixDrivePolicy::fixed_channel}) {
+            auto denied=allowed;
+            denied.*member=false;
+            check(!ic7100_matrix_drive_allowed(denied),"missing drive condition accepted");
+        }
+        auto denied=allowed;
+        denied.exposed=true;
+        check(!ic7100_matrix_drive_allowed(denied),"exposed relay accepted");
+        denied=allowed;
+        for(double watts:{0.,.002,1.,4.,std::numeric_limits<double>::quiet_NaN(),
+                          std::numeric_limits<double>::infinity()}) {
+            denied.selected_watts=watts;
+            check(!ic7100_matrix_drive_allowed(denied),"explicit or invalid watt limit accepted");
+        }
         Ic7100PcmLease inert;
         check(inert.restore()&&inert.restore(),"empty mixer release");
         const auto ready=ic7100_pcm_description(0,128,1,-12800,100,{105,105},{1});
         const auto higher=ic7100_pcm_description(0,128,1,-12800,100,{121,121},{1});
         check(!higher.weak_drive&&ic7100_prepare_drive({},inert,higher,44,true)==higher&&
-              ic7100_prepare_drive({},inert,ready,45,true)==ready,
+              ic7100_prepare_drive({},inert,ready,45,true)==ready&&
+              ic7100_prepare_drive({},inert,ready,44,false)==ready,
               "already sufficient playback must not need write access");
         check(ready.weak_drive && !ready.muted && ready.description==
               "PCM 105/128 (-23.00 dB, on), 105/128 (-23.00 dB, on)", "stereo description");

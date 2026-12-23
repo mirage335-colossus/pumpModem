@@ -102,6 +102,9 @@ public:
     std::string meter_status() const;
     void transmitting(bool active);
     bool power_ready(std::size_t mode_index, double maximum_watts) const;
+    // Permission to pause capture for a scheduled Matrix preflight only.
+    // A pending Doppler step still requires an exact begin_transmit readback.
+    bool can_prepare_transmit(std::size_t mode_index, double maximum_watts) const;
     std::optional<unsigned> usb_mod_level() const;
     // Last verified TX-band RF POWER control value (0-255), when available.
     std::optional<unsigned> rf_power_level() const;

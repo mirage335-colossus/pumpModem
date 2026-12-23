@@ -570,7 +570,7 @@ void marginal_power() {
                 live_path_fits(orbit,*fit,{},site,peer,0,station,fit->start_utc+15),
                 "wrong preflight target, margin, RF step or launch recheck");
         auto fixed=station;fixed.automatic_power=false;fixed.watts=watts;
-        double weak=1.e9,carrier=1.e9,remaining=1.e9;
+        double weak=1.e9,carrier=1.e9,remaining=1.e9,at_required=1.e9,at_lower_drive=1.e9;
         for(int j=0;j<=128;++j) {
             const auto t=fit->start_utc+(fit->latest_end_utc-fit->start_utc)*j/128.;
             const auto up=*orbit.at(t,site),down=*orbit.at(t,peer);
@@ -580,11 +580,18 @@ void marginal_power() {
             weak=std::min(weak,b.cn0_db_hz);
             carrier=std::min(carrier,std::pow(10.,b.carrier_eirp_dbw/10.));
             remaining=std::min(remaining,b.with_rx_improvement(-fit->downlink_headroom_db));
+            const double change=10*std::log10(fit->required_carrier_eirp_watts)-b.carrier_eirp_dbw;
+            at_required=std::min(at_required,b.with_rx_improvement(change));
+            auto quieter=fixed;
+            quieter.watts*=std::pow(10.,-fit->drive_headroom_db/10.);
+            at_lower_drive=std::min(at_lower_drive,satellite_budget(catalog()[0],up,down,quieter).cn0_db_hz);
         }
         const auto agreed=shared_satellite_plan(catalog()[0].uplink_hz,cn0,13);
         require(weak>=cn0&&std::abs(weak-cn0+fit->link.plan.margin_db-fit->min_margin_db)<.01&&
                 std::abs(carrier-fit->min_carrier_eirp_watts)<.001&&
                 fit->downlink_headroom_db>0&&std::abs(remaining-cn0)<.01&&
+                fit->required_carrier_eirp_watts>0&&std::abs(at_required-cn0)<.01&&
+                fit->drive_headroom_db>0&&std::abs(at_lower_drive-cn0)<.01&&
                 agreed.fits&&fit->link.plan.cn0_db_hz==agreed.cn0_db_hz&&
                 fit->link.plan.profile.waveform==agreed.profile.waveform&&
                 fit->link.plan.profile.copies==agreed.profile.copies&&
@@ -597,6 +604,34 @@ void marginal_power() {
         auto limited=station;limited.watts=4;
         require(!live_path_fits(orbit,*fit,{},site,peer,0,limited,fit->start_utc),
                 "in-flight change to explicit limit ignored");
+    }
+    // A fixed common waveform cannot become faster, but Auto can spend
+    // spare RF on receive margin. Compare against the ordinary physical
+    // setting with identical geometry and the same agreed reference.
+    {
+        auto thin=station;
+        thin.margin_db=18;
+        thin.shared_cn0_db_hz=48;
+        auto ordinary=thin;
+        ordinary.automatic_power=false;
+        ordinary.watts=14.5;
+        const auto base=plan_transfer(orbit,op,site,peer,ordinary,now,6,2,{},live);
+        const auto improved=plan_transfer(orbit,op,site,peer,thin,now,6,2,{},live);
+        require(base&&improved&&base->min_margin_db>thin.margin_db+1&&
+                base->min_margin_db<thin.margin_db+3&&
+                improved->target==UplinkTarget::marginal25&&improved->link.effective_watts==18.5&&
+                improved->min_margin_db>=base->min_margin_db+.5&&
+                improved->downlink_headroom_db>=base->downlink_headroom_db+.5&&
+                std::abs((improved->end_utc-improved->start_utc)-(base->end_utc-base->start_utc))<.001&&
+                live_path_fits(orbit,*improved,{},site,peer,0,thin,improved->start_utc),
+                "Auto omitted useful reserve on a fixed shared waveform");
+        // A more generous reserve already satisfies the preference.
+        thin.shared_cn0_db_hz=46;
+        thin.margin_db=17;
+        const auto ample=plan_transfer(orbit,op,site,peer,thin,now,6,2,{},live);
+        require(ample&&ample->target==UplinkTarget::normal&&
+                ample->link.effective_watts==14.5&&ample->min_margin_db>=thin.margin_db+3,
+                "Auto raised drive despite ample modeled reserve");
     }
     station.shared_cn0_db_hz=52;
     require(!plan(),"marginal target invented headroom beyond the preflight targets");

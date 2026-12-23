@@ -54,6 +54,10 @@ struct TransmitWindow {
     // Silence needed to score physical message completion is included in
     // the window, even though playback itself ends after the final word.
     unsigned quiet_slots = 0;
+    // Optional physical TX audio translation, relative to the ordinary
+    // keyed carrier. Knots are evenly spaced from earliest to latest_end,
+    // including the launch allowance. Never changes the public channel.
+    std::vector<double> audio_offsets_hz{};
 };
 // The GUI updates the optional live power setting from geometry. Audio
 // never owns an orbit or UI.

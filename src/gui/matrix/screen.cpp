@@ -279,7 +279,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
     setting(Kind::choice,F::satellite_operation,{0,22,146,28},"Operation",
-        "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
+        "Track Matrix receives Matrix FSK. Listen only surveys FT4/FT8 and other activity. Search sweeps the bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
     setting(Kind::choice,F::satellite_target,{146,22,225,28},"Target",
         "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
     setting(Kind::text,F::satellite_serial,{371,22,224,28},"USB port",

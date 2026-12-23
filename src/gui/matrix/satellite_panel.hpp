@@ -14,6 +14,7 @@
 #include <deque>
 #include <functional>
 #include <chrono>
+#include <mutex>
 #include <tuple>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <future>
@@ -79,7 +80,7 @@ public:
     bool begin_transmit(double applied_watts,const matrix::Profile& profile={});
     bool radio_transmission() const {return transmitting_watts_.has_value();}
     bool automatic_ptt(bool noise=false) const;
-    matrix::TransmitPower transmit_power(bool noise=false) const;
+    matrix::TransmitPower transmit_power(bool noise=false,bool allow_drive=false);
     void update_transmit_power(double utc);
     std::string end_transmit();
     std::optional<double> cn0() const {return cn0_;}
@@ -92,6 +93,9 @@ public:
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
     }
     bool live_transfer_valid(double utc) const;
+    std::vector<double> tx_audio_offsets() const {
+        return live_context_?live_context_->uplink.audio_offsets_hz:std::vector<double>{};
+    }
     bool ready() const {return transfer_&&!live_transfer()&&simulated_utc_>=transfer_->end_utc;}
     void finish_transfer(std::string message={});
     std::vector<satellite::SpectrumRow> spectrum() const {
@@ -230,6 +234,8 @@ private:
         double offset,rx_lo,tx_lo,epoch,launch_slack;
         std::vector<std::string> choices;
         satellite::Site destination;
+        MatrixUplink uplink{};
+        std::optional<double> held_rx;
     };
     std::optional<LiveTransferContext> live_context_;
     std::vector<std::string> live_choices() const;
@@ -305,7 +311,19 @@ private:
     SatelliteAcquisition acquisition_;
     bool dirty_=true,initialized_=false,monitoring_=false;
     bool height_edited_=false;
+    bool native_mixer_=false,drive_eligible_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
+    // One lease belongs to one physical playback, including failed preflight.
+    // The worker prepares/releases it and the GUI reads its status under lock.
+    struct DrivePlayback {
+        std::mutex mutex;
+        Ic7100PcmLease lease;
+        std::optional<Ic7100Playback> borrowed;
+        bool finished=false;
+        std::string fault;
+    };
+    std::shared_ptr<DrivePlayback> drive_;
+    std::string drive_notice_;
     decltype(SatelliteHardware::discover) discover_;
     decltype(SatelliteHardware::playback) playback_;
     Ic7100Playback read_playback(const Ic7100Usb&) const;

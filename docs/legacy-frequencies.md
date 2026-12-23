@@ -107,6 +107,16 @@ for **Satellite**. Open that tab to use radio
 tracking. Check the station coordinates and pass display. These are the
 catalog references before automatic search placement, calibration and Doppler.
 
+For an explicit **FT4** or **FT8** search on the Satellite tab, automatic
+IC-7100 control requests the wide USB-D receive filter. This also applies
+when a preset is receive-only or the paired uplink cannot be prepared.
+The dial and Doppler calculations remain the same. The transmit filter,
+voice, Morse, beacon and FM settings retain their existing behavior.
+The native FT browser searches audio up to 3900 Hz, but the IC-7100's
+requested 3.6 kHz filter width does not guarantee usable response to
+3900 Hz. Filter placement and roll-off can attenuate signals near an edge.
+Check the actual radio passband and audio routing when searching there.
+
 | Satellite | Nominal downlink USB dial (MHz) | Use |
 |---|---:|---|
 | RS-44 | 435.612000 | FT4 search, occasional FT8 reported |

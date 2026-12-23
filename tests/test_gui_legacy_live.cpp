@@ -1066,6 +1066,9 @@ void satellite_modem_handoff() {
     fixture::suite_loopback=0;replace_input({});
     app.select(F::fast_mode,"satellite");
     app.select(F::matrix_source,"live");
+    check(app.field(F::transceiver_tuning).selected=="matrix"&&app.field(F::satellite_operation).selected=="track",
+          "Matrix Satellite did not take over the Legacy station for Matrix reception");
+    app.select(F::satellite_operation,"listen");
     wait([&]{return paired()&&fixture::capture_starts>working&&app.field(F::satellite_operation).selected=="listen";},
          "Matrix did not acquire the paired satellite input");
     feed();

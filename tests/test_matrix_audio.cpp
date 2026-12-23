@@ -813,6 +813,61 @@ void require_scheduled_transmit_window() {
     playback_schedule_lead = saved_lead;
 }
 
+void require_scheduled_audio_translation() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile profile{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+        .audio_carrier_hz=1775.,.absolute_carrier_hz=435104000.,.coded_mfsk=true,.mfsk_looks=1};
+    const auto old_rate=std::exchange(fixture_iq_rate,profile.iq_rate());
+    const auto old_lead=std::exchange(playback_schedule_lead,.5);
+    const auto before=transmitted.size(), epochs=playback_epochs.size();
+    const auto now=time_point_cast<nanoseconds>(system_clock::now());
+    const auto key=Crypto::temporary();
+    constexpr std::array<std::uint16_t,2> words{713,81};
+    TransmitPower tx;
+    tx.window=TransmitWindow{now-seconds(10),now+seconds(60),2,{-280.,-245.,-210.}};
+    unsigned ready=0,finished=0;
+    tx.ready=[&](std::stop_token){++ready;return true;};
+    tx.heartbeat=[] {return true;};
+    tx.finish=[&]{++finished;};
+    const auto send=[&] {
+        transmit(profile,key,0,words,"fixture",.4f,std::stop_token{}, {}, {}, {},1.,0,{}, {},tx);
+    };
+    send();
+    const auto start=scheduled_data_time(profile);
+    const double delay=duration<double>(start-tx.window->earliest).count();
+    const auto frames=profile.audio_samples(profile.block_samples());
+    if(ready!=1||finished!=1||transmitted.size()!=before+1||transmitted.back().size()!=2*frames)
+        throw std::runtime_error("Matrix scheduled tuning missed a word or the PTT interlock");
+    std::vector<double> phase(frames);
+    std::vector<float> expected(frames);
+    for(unsigned i=0;i<2;++i) {
+        const auto plan=expected_utc_schedule(profile,key,start,i);
+        const AudioWaveform wave(profile,plan,words[i],.4f,profile.smooth_tones()?i*frames:0,
+                                 expected_train_neighbors(profile,key,words,i,0,start));
+        for(std::size_t j=0;j<frames;++j) {
+            const double t=delay+double(i*frames+j)/audio_rate;
+            phase[j]=2*std::numbers::pi*t*(-280.+.5*t);
+        }
+        wave.render(expected,0,phase);
+        for(std::size_t j=0;j<frames;++j)
+            if(std::abs(expected[j]-transmitted.back()[i*frames+j])>3.e-6)
+                throw std::runtime_error("Matrix Doppler phase lost UTC opening, schedule or word continuity");
+    }
+    for(auto path : {std::vector<double>{0.}, {-1800.,0.}, {-900.,-900.}, {0.,NAN}}) {
+        tx.window->audio_offsets_hz=path;
+        bool rejected=false;
+        try {send();} catch(const Error&) {rejected=true;}
+        if(!rejected||ready!=1||transmitted.size()!=before+1||playback_epochs.size()!=epochs+1)
+            throw std::runtime_error("Invalid or out-of-band Matrix TX path reached keying");
+    }
+    transmitted.resize(before);
+    playback_epochs.resize(epochs);
+    fixture_iq_rate=old_rate;
+    playback_schedule_lead=old_lead;
+}
+
 void require_playback_interlock() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2813,11 +2868,65 @@ void require_hf_fsk_spectrum() {
 }
 }
 
+void require_additive_carrier_phase() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    Profile profile{.copies = 1, .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 1};
+    const auto schedule = make_schedule(profile, Crypto::amateur(), 7);
+    const AudioWaveform original(profile, schedule, 713, .7f);
+    const auto n = original.size_samples();
+    std::vector<float> plain(n), zero(n), shifted(n), reference(n), chunks(n);
+    std::vector<double> phase(n);
+    original.render(plain, 0);
+    original.render(zero, 0, phase);
+    constexpr double delta = 37.25;
+    auto translated = profile;
+    translated.audio_carrier_hz = profile.transmit_audio_center_hz() + delta;
+    AudioWaveform translated_wave(translated, schedule, 713, .7f);
+    translated_wave.render(reference, 0);
+    for (std::size_t i = 0; i < n; ++i)
+        phase[i] = 2 * std::numbers::pi * delta * double(i) / audio_rate;
+    original.render(shifted, 0, phase);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (std::abs(plain[i] - zero[i]) > 2.e-6 || std::abs(shifted[i] - reference[i]) > 3.e-6)
+            throw std::runtime_error("Matrix additive carrier phase disagrees with constant translation");
+    }
+    // Each phase slice starts at the requested output block, even when the
+    // first frame lies inside a tone or a shaped transition.
+    for (std::size_t first = 0; first < n;) {
+        const auto count = std::min<std::size_t>(173, n - first);
+        if (original.render(std::span(chunks).subspan(first, count), first,
+                            std::span(phase).subspan(first, count)) != count)
+            throw std::runtime_error("Matrix partial phase render stopped early");
+        first += count;
+    }
+    for (std::size_t i = 0; i < n; ++i)
+        if (std::abs(chunks[i] - shifted[i]) > 3.e-6)
+            throw std::runtime_error("Matrix partial phase render lost continuity");
+    const auto rejects = [&](const AudioWaveform& wave, std::span<const double> phases) {
+        try { wave.render(std::span(chunks).first(4), 0, phases); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    if (!rejects(original, std::span(phase).first(3)))
+        throw std::runtime_error("Matrix accepted a short phase span");
+    phase[2] = std::numeric_limits<double>::quiet_NaN();
+    if (!rejects(original, std::span(phase).first(4)))
+        throw std::runtime_error("Matrix accepted nonfinite carrier phase");
+    Profile ordinary{.copies = 1, .waveform = Waveform::fast_62};
+    const AudioWaveform other(ordinary, make_schedule(ordinary, Crypto::amateur(), 7), 713);
+    phase[2] = 0;
+    if (!rejects(other, std::span(phase).first(4)))
+        throw std::runtime_error("Matrix accepted carrier phase for an unsupported profile");
+}
+
 int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        require_additive_carrier_phase();
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
+            require_scheduled_audio_translation();
             require_average_power_courtesy();
             require_live_average_power();
             require_playback_interlock();
@@ -3361,6 +3470,7 @@ int main(int argc, char* argv[]) {
         require_live_average_power();
         require_playback_interlock();
         require_scheduled_transmit_window();
+        require_scheduled_audio_translation();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {
