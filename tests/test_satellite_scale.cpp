@@ -116,7 +116,8 @@ void check_wheel(const satellite::Mode& m) {
     check(up&&up->downlink_hz==center+200&&up->uplink_hz==known+(m.inverting?-200:200),
           "wheel direction or pairing");
     const auto back=satellite_scale_step(m,up->downlink_hz,-2);
-    check(back&&back->mark==ScaleMark::matrix&&back->uplink_hz==known,"wheel round-trip");
+    check(back&&back->mark==ScaleMark::tuning&&back->downlink_hz==center&&back->uplink_hz==known,
+          "wheel round-trip recalled Matrix instead of tuning");
 }
 
 void check_grid() {
@@ -128,8 +129,20 @@ void check_grid() {
     const auto up=satellite_scale_step(m,999100.,1,121);
     const auto wide=satellite_scale_step(m,999100.,1,120);
     const auto down=satellite_scale_step(m,999123.5,-1,121);
-    check(up&&up->downlink_hz==999150.&&wide&&wide->downlink_hz==999200.&&
-          down&&down->downlink_hz==999100.,"wheel grid or off-grid direction");
+    check(up&&up->downlink_hz==999200.&&wide&&wide->downlink_hz==999200.&&
+          down&&down->downlink_hz==999023.5,"wheel step depended on width or rounded the starting offset");
+    const auto edge=satellite_scale_step(m,999023.5,-1,121);
+    check(edge&&edge->downlink_hz==999000.,"wheel skipped past a passband edge");
+    const auto& rs=satellite::catalog().front();
+    for(unsigned width:{320u,4000u})for(double marker:{435614400.,435624000.}) {
+        for(int direction:{-1,1}) {
+            const auto land=satellite_scale_step(rs,marker-direction*100.,direction,width);
+            const auto cross=satellite_scale_step(rs,marker-direction*37.,direction,width);
+            check(land&&land->downlink_hz==marker&&land->mark==ScaleMark::tuning&&
+                  cross&&cross->downlink_hz==marker+direction*63.&&cross->mark==ScaleMark::tuning,
+                  "wheel recalled or snapped to a preset");
+        }
+    }
     const auto exact=satellite_scale_at(m,999123.5);
     check(exact&&exact->downlink_hz==999123.5&&exact->uplink_hz==145000876.5,
           "exact lookup must preserve the requested frequency and inversion");

@@ -428,13 +428,28 @@ void tuning_scale() {
     check(!panel.channel()&&panel.scale_hz()==435605000.&&get(F::satellite_operation).selected=="beacon",
           "reference selected a transmit channel");
     check(!panel.tune_scale({435613500.,145991500.,ScaleMark::ft}),"stale catalog FT marker accepted");
-    const auto ft=satellite_scale_step(catalog()[0],435614300.,1);
+    std::optional<ScalePoint> ft;
+    for(unsigned x=0;x<640;++x) {
+        ft=satellite_scale_pick(catalog()[0],x,640);
+        if(ft&&ft->mark==ScaleMark::ft)break;
+    }
     check(ft&&ft->mark==ScaleMark::ft&&panel.tune_scale(*ft),"FT center not selectable");
     tick();
     const auto ft_dial=panel.radio_dial();
     check(!panel.channel()&&panel.scale_hz()==435614400.&&panel.scale_windows().ft_dial_hz==435612900.&&
           get(F::satellite_operation).selected=="listen"&&
           get(F::satellite_offset).text=="Auto","FT preset changed the shared Matrix channel");
+    for(int steps:{1,-2,1}) {
+        const auto before=panel.radio_dial();
+        const auto next=satellite_scale_step(catalog()[0],panel.scale_hz(),steps,4000);
+        check(next&&panel.tune_scale(*next),"Matrix FT wheel step rejected");
+        tick();
+        check(!panel.channel()&&get(F::satellite_operation).selected=="listen"&&
+              panel.scale_windows().ft_dial_hz==panel.scale_hz()-1500.&&
+              std::abs(panel.radio_dial()-before-100.*steps)<=1.,
+              "Matrix FT wheel changed the audio reference or receiver step");
+    }
+    check(panel.radio_dial()==ft_dial,"Matrix FT wheel did not return to the same dial");
     check(panel.tune_scale({435615400.,145989600.,ScaleMark::tuning}),"listen-only sweep failed");
     tick();
     check(!panel.channel()&&panel.scale_windows().ft_dial_hz==435613850.&&std::abs(panel.radio_dial()-ft_dial-950.)<=1.,

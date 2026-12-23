@@ -155,9 +155,10 @@ private:
     satellite::RigPlan plan_;
     std::optional<double> offset_;
     legacy::Config scale_config_;
-    // A picked channel is local to its relay and operation. Typed offsets
-    // are deliberately portable across targets.
-    bool scale_offset_=false;
+    // Bar tuning is scoped to one relay and operation. A wheel move from
+    // an explicit Offset (Hz) keeps that field's manual RX reference.
+    enum class OffsetSource { field, scale, manual_step };
+    OffsetSource offset_source_=OffsetSource::field;
     void clear_scale_offset();
     bool radio_confirmed(bool external=false) const;
     satellite::FrequencyTrims trims_;
@@ -174,7 +175,7 @@ private:
     struct ScanRestore {
         std::string operation,target,list,trim;
         std::optional<double> offset;
-        bool scale_offset;
+        OffsetSource offset_source;
     };
     std::optional<ScanRestore> scan_;
     bool scan_warning_=false;

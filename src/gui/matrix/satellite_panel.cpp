@@ -1500,6 +1500,9 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     const bool paired=point.mark==ScaleMark::tuning&&field(F::satellite_operation).selected=="track"&&
         std::abs(delta)+1100<=m.bandwidth_hz/2&&satellite_channel_in_passband(m,delta,settings());
     const auto operation=beacon?"beacon":matrix||paired?"track":"listen";
+    // Retain the FT audio reference across relative moves. Switching to
+    // the normal survey reference would shift the USB dial by another 50 Hz.
+    const bool ft=point.mark==ScaleMark::ft||(point.relative&&survey_ft_);
     const auto target=key(*i);
     if(field(F::satellite_target).selected!=target&&!select(F::satellite_target,target))return false;
     if(field(F::satellite_operation).selected!=operation&&!select(F::satellite_operation,operation))return false;
@@ -1514,7 +1517,7 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
         draft=compact(delta);
     } else {
         survey_hz_=point.downlink_hz;
-        survey_ft_=point.mark==ScaleMark::ft;
+        survey_ft_=ft;
     }
     if(simulation_)restart_survey();
     acquisition_.reset();

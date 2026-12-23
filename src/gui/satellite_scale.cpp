@@ -123,8 +123,7 @@ struct Scale {
             return {hz,up,Mark::fm};
         }
         if(s.kind!=Mark::tuning)return {hz,0,s.kind};
-        return {hz,m.uplink_hz+(m.inverting?-1:1)*(hz-m.downlink_hz),
-                hz==ft?Mark::ft:hz==matrix?Mark::matrix:Mark::tuning};
+        return {hz,m.uplink_hz+(m.inverting?-1:1)*(hz-m.downlink_hz),Mark::tuning};
     }
     std::optional<ScalePoint> pick(const Mode& m,int x) const {
         for(unsigned i=0;i<count;++i) {
@@ -141,7 +140,12 @@ struct Scale {
                     if(distance<=radius) {hz=f;radius=distance-1;}
                 }
             }
-            return point(m,s,hz);
+            auto picked=point(m,s,hz);
+            if(s.kind==Mark::tuning) {
+                if(hz==ft)picked.mark=Mark::ft;
+                else if(hz==matrix)picked.mark=Mark::matrix;
+            }
+            return picked;
         }
         return {};
     }
@@ -369,22 +373,11 @@ std::optional<ScalePoint> satellite_scale_step(const Mode& m,double hz,int steps
         }
         if(hz<s.high||(hz==s.high&&steps<0)) {
             if(s.kind!=Mark::tuning)return scale.point(m,s,hz);
-            const double grid=s.grid();
-            const int direction=steps>0?1:-1;
-            long long remaining=steps>0?static_cast<long long>(steps):-static_cast<long long>(steps);
-            while(remaining-->0) {
-                // Move to the next grid point from an exact preset or typed
-                // frequency. Visit off-grid presets without trapping the wheel.
-                double next=direction>0?(std::floor(hz/grid)+1)*grid:(std::ceil(hz/grid)-1)*grid;
-                for(double f:{scale.ft,scale.matrix})
-                    if(f>=s.low&&f<=s.high&&direction*(f-hz)>0&&direction*(next-f)>0)
-                        next=f;
-                next=std::clamp(next,s.low,s.high);
-                if(next==hz)break;
-                hz=next;
-                if(hz==s.low||hz==s.high)break;
-            }
-            return scale.point(m,s,hz);
+            // Preserve the starting offset from the grid, even on a wide
+            // strip. Stop at its edge before visiting a separate segment.
+            auto next=scale.point(m,s,std::clamp(hz+100.*steps,s.low,s.high));
+            next.relative=true;
+            return next;
         }
         previous=&s;
     }

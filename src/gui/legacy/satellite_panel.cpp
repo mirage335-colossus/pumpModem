@@ -546,8 +546,8 @@ void SatellitePanel::show_offset() {
     field.disabled_text=field.transient_text;
 }
 void SatellitePanel::clear_scale_offset() {
-    if(!scale_offset_)return;
-    offset_.reset();scale_offset_=false;
+    if(offset_source_==OffsetSource::field)return;
+    offset_.reset();offset_source_=OffsetSource::field;
     f(F::legacy_sat_offset).text.clear();show_offset();
 }
 std::optional<std::size_t> SatellitePanel::scale_index() const {
@@ -582,7 +582,7 @@ void SatellitePanel::recall_ft(Profile mode) {
     // station edits intact until the operator applies or discards them.
     if(!dirty_) {
         offset_.reset();
-        scale_offset_=false;
+        offset_source_=OffsetSource::field;
         f(F::legacy_sat_offset).text.clear();
         show_offset();
     }
@@ -631,7 +631,9 @@ bool SatellitePanel::tune_scale(const ScalePoint& point) {
     f(F::legacy_sat_operation).selected=op;
     if(point.mark==ScaleMark::ft)recall_ft(config.mode);
     else {
-        scale_config_=config;offset_=offset;scale_offset_=offset.has_value();
+        const bool manual=point.relative&&offset_&&offset_source_!=OffsetSource::scale;
+        offset_source_=!offset?OffsetSource::field:manual?OffsetSource::manual_step:OffsetSource::scale;
+        scale_config_=config;offset_=offset;
         f(F::legacy_sat_offset).text=offset?fixed(*offset,*offset==std::round(*offset)?0:1):"";
         show_offset();
     }
@@ -692,7 +694,7 @@ bool SatellitePanel::edit(F field,std::string_view value) {
                    (field<F::legacy_sat_qo_rx_lo||field>F::legacy_sat_qo_gain)&&
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
     f(field).text=value;
-    if(field==F::legacy_sat_offset) {scale_offset_=false;show_offset();}
+    if(field==F::legacy_sat_offset) {offset_source_=OffsetSource::field;show_offset();}
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
 void SatellitePanel::profile(Profile mode) {
@@ -745,7 +747,7 @@ bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(scan_&&f(F::legacy_sat_target).selected==std::to_string(*index)&&
        requested_profile()==entry.profile&&!offset_)return true;
     if(!scan_)scan_=ScanRestore{f(F::legacy_sat_operation).selected,f(F::legacy_sat_target).selected,
-                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,scale_offset_};
+                               f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,offset_source_};
     preset(entry);
     return true;
 }
@@ -764,7 +766,7 @@ void SatellitePanel::scan_finish() {
     f(F::legacy_sat_target).selected=scan_->target;
     f(F::legacy_sat_list).selected=scan_->list;
     f(F::legacy_sat_offset).text=scan_->trim;
-    offset_=scan_->offset;scale_offset_=scan_->scale_offset;show_offset();scan_.reset();setup_visibility();invalidate();
+    offset_=scan_->offset;offset_source_=scan_->offset_source;show_offset();scan_.reset();setup_visibility();invalidate();
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;
@@ -958,12 +960,13 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
     const auto& m=catalog()[index];
     auto trim=trims_.get(m);
     const auto it=references_.find(index);
-    if((!offset_||scale_offset_)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
+    const bool calibrated=offset_source_==OffsetSource::scale;
+    if((!offset_||calibrated)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
         if(const auto b=relay_receive_bias(it->second.track,m.norad,m.beacon_hz,utc))
             trim.rx_hz=*b/q;
     // A selected channel fixes the nominal pair but retains the measured
     // receiver correction. A typed numeric offset keeps its manual meaning.
-    if(scale_offset_&&m.norad==44909&&!trim.rx_hz)trim.rx_hz=rs44_reference_rx_trim_hz;
+    if(calibrated&&m.norad==44909&&!trim.rx_hz)trim.rx_hz=rs44_reference_rx_trim_hz;
     return trim;
 }
 void SatellitePanel::update(double utc,const legacy::Config& config,bool sending) {
@@ -1000,7 +1003,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         if(p&&!geo_idle)positions.push_back({i,*p,compatible(m,op)});
         const bool dark=p&&m.norad==7530&&sunlight_fraction(*p,utc)==0;
         const double q=p?1-p->range_rate_km_s/299792.458:1.;
-        const auto channel=scale_offset_&&id!=wanted?std::nullopt:offset_;
+        const auto channel=offset_source_!=OffsetSource::field&&id!=wanted?std::nullopt:offset_;
         auto candidate=p&&!geo_idle?radio_plan(m,*p,op,config,channel,power,leo_gain,
             calibration(i,utc,q),utc,geo,external_operator_):std::nullopt;
         double carrier=candidate&&op=="beacon"&&direct_carrier(m)?candidate->rx_dial_hz+700.:0.;
@@ -1212,7 +1215,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
                     " for validation. "+detail;
         }
         if(!scan_&&op!="beacon"&&(calibration.rx_hz||calibration.tx_hz!=0)) {
-            const bool reference=m.norad==44909&&scale_offset_&&!trims_.get(m).rx_hz&&
+            const bool reference=m.norad==44909&&offset_source_==OffsetSource::scale&&!trims_.get(m).rx_hz&&
                 calibration.rx_hz==rs44_reference_rx_trim_hz;
             const auto note=std::string(reference?"Reference RX ":
                 calibration.rx_hz&&!trims_.get(m).rx_hz?"Multi-pass RX ":"RX trim ")+

@@ -83,8 +83,11 @@ The earlier −26500 Hz marker used the catalog dial and skipped the
 +900 Hz search placement. JO-97 now shows −7700 Hz including its
 −1200 Hz adjustment. In the native
 FLTK fixture, typing `+1237 Hz` left the receiver unchanged until Enter,
-then updated the disabled offset row. The scale checks straddle the
-three-pixel threshold at widths of 120 and 121 pixels for a 2 kHz strip.
+then updated the disabled offset row. One wheel step raised that exact
+offset to +1337 Hz in Matrix and with Legacy observing Matrix. The
+pointer checks straddle the three-pixel threshold at widths of 120 and
+121 pixels for a 2 kHz strip. Wheel tuning adds or subtracts 100 Hz at
+both widths and passes through preset frequencies without recalling them.
 They also check the wider FT and Matrix capture zones on RS-44 and the
 FT zone on a 4000-pixel JO-97 plot. These are simulated control and
 geometry tests.
@@ -94,6 +97,11 @@ compares both FT operation choices with marker recall after exact manual
 tuning on all eight linear relay modes. The
 [Legacy checks](../tests/test_satellite_legacy.cpp) cover a moved audio
 cursor, restoration of Auto, and the Doppler-adjusted RS-44 radio dial.
+Wheel tests preserve a 1600 Hz FT8 cursor at the marker and keep a
+manual RS-44 offset from acquiring the automatic −2600 Hz reference.
+The Matrix FT survey keeps its 1500 Hz audio reference across wheel
+steps. Changing to the 1550 Hz reference for ordinary clicks would
+shift the dial by an extra 50 Hz.
 The [Matrix checks](../tests/test_satellite_panel.cpp) compare forecast
 and applied search bounds, including a 32-position profile spanning
 −1000 to +937.5 Hz before the carrier search. A simulated RS-44 acquisition

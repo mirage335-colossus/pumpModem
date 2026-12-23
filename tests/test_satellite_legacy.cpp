@@ -575,9 +575,27 @@ void test_tuning_scale() {
           "scale needle ignored a waterfall carrier change");
     // Recall must restore automatic placement even after a manual offset.
     panel.select(F::legacy_sat_operation,"ft8");
+    panel.poll(utc+3.5,{legacy::Mode::ft8,1600},false);
+    const auto on_marker=satellite_scale_step(mode(44909),panel.scale_hz(),-1,4000);
+    check(on_marker&&panel.tune_scale(*on_marker)&&panel.scale_hz()==rs_ft.downlink_hz&&
+          operation=="ft8"&&offset=="800"&&panel.scale_ft_dial_hz()==435612800.,
+          "scrolling to FT reset the FT8 audio cursor or recalled Auto");
     panel.poll(utc+4,{legacy::Mode::ft8,1500},false);
     panel.edit(F::legacy_sat_offset,"1234");panel.apply();
     check(offset=="1234"&&panel.scale_hz()==435614734,"manual FT offset changed unexpectedly");
+    // A numeric Offset (Hz) bypasses the automatic RS-44 RX reference.
+    // A relative move must not turn that 2600 Hz correction back on.
+    for(int n=1;n<=2;++n) {
+        const auto nudge=satellite_scale_step(mode(44909),panel.scale_hz(),-1);
+        check(nudge&&panel.tune_scale(*nudge),"manual FT nudge failed");
+        const double t=utc+4+.25*n;
+        panel.poll(t,{legacy::Mode::ft8,1500},false);
+        const double factor=1-orbit.at(t,site)->range_rate_km_s/299792.458;
+        const auto& current=field(F::legacy_sat_list).records.at(index_of(44909));
+        const double expected=435614734.-100*n;
+        check(panel.scale_hz()==expected&&std::abs(std::stod(current.cells.at(2).text)*1.e6-
+              (expected*factor-1500.))<.51,"manual FT wheel changed the RX calibration");
+    }
     check(panel.tune_scale(rs_ft)&&operation=="ft8"&&offset.empty()&&
           panel.scale_hz()==rs_ft.downlink_hz&&panel.scale_ft_dial_hz()==435612900.,
           "FT marker did not recall automatic FT8 search");

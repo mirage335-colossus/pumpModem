@@ -145,9 +145,11 @@ it, so use short overs when Doppler is changing rapidly.
 
 **Tuning by ear.** The [tuning bar](matrix-satellite.md#satellite-tuning-bar)
 in the shared transceiver row shows the nominal downlink and the paired
-uplink on hover. Click, drag or scroll to tune in 50 Hz steps where
-the strip has at least three pixels per step, otherwise 100 Hz. FT and
-Matrix presets have wider snap zones. A click
+uplink on hover. Within a passband, scroll to move 100 Hz per step
+without snapping to presets. This keeps your audio cursor and receiver
+calibration, even when the needle lands on the FT marker. Click or drag
+to tune in 50 Hz steps where the strip has at least three pixels per
+step, otherwise 100 Hz. FT and Matrix presets have wider snap zones. A click
 pins the displayed satellite. **FT4/8** recalls the same automatic
 placement as **FT4 search**, keeping FT8 if already selected. Both
 restore the 1500 Hz first tone and clear a previous manual channel
@@ -174,6 +176,7 @@ its paired uplink. On FM or a beacon it moves reception only. Doppler
 tracking continues in either case. Enter **0** for the nominal channel.
 To return to automatic tuning, clear the field or type **Auto**, then
 click **Apply**. A manual offset carries over when the satellite changes.
+Once you tune on the bar, the new offset belongs to that relay and operation.
 See the [satellite tuning examples](legacy-frequencies.md#satellite-search-presets).
 
 **Satellite calibration.** In **Setup**, use **Trim for** to select a

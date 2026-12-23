@@ -151,6 +151,8 @@ void NativeApp::verify_transceiver_bar() {
         Fl::e_dy=-1;
         require(plot->handle(FL_MOUSEWHEEL),"Native tuning plot did not accept a wheel step");
         apply();Fl::flush();
+        require(application.field(F::transceiver_tuning).text=="1337",
+                "Native wheel did not add 100 Hz to the exact 1237 Hz offset");
         if(application.bitmap(*(*bar)->control).revision==revision)
             throw std::runtime_error("Wheel did not tune the shared native scale on "+
                 application.field(F::fast_mode).selected+" / "+application.field(F::transceiver_tuning).selected+

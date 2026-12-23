@@ -11,6 +11,7 @@ enum class ScaleMark { tuning, ft, matrix, beacon, auxiliary, fm };
 struct ScalePoint {
     double downlink_hz = 0, uplink_hz = 0;
     ScaleMark mark = ScaleMark::tuning;
+    bool relative=false; // A wheel step within a passband keeps the current receive reference.
 };
 // All edges are nominal downlink Hz. The carrier can move by ±radius
 // within this one tuning. DATA positions extend to either side of it.
@@ -25,7 +26,8 @@ struct ScaleWindows {
     bool operator==(const ScaleWindows&) const=default;
 };
 std::optional<ScalePoint> satellite_scale_pick(const satellite::Mode&, unsigned x, unsigned width);
-// Look up an exact nominal downlink inside a tunable relay segment.
+// Only a pointer pick recalls a named preset. Exact entries and wheel
+// steps remain ordinary tuning even when they land on a marker.
 std::optional<ScalePoint> satellite_scale_at(const satellite::Mode&, double downlink_hz);
 std::optional<ScalePoint> satellite_scale_step(const satellite::Mode&, double downlink_hz, int steps,
                                                unsigned width=512);

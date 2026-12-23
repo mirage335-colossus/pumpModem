@@ -1380,12 +1380,20 @@ these signal centers because of the audio frequency, sideband, Doppler,
 local calibration and any converters. A needle alone does not confirm
 that a radio has tuned or that a relay is active.
 
-Click a preset or sweep by dragging along a passband. The bar uses a
+Click a preset or sweep by dragging along a passband. Clicks and drags use a
 50 Hz grid where each step spans at least three pixels and a 100 Hz
 grid elsewhere. Each continuous strip uses its own width, excluding
 beacon pads and gaps. FT and Matrix marks have wider snap zones and
-keep their exact frequencies. The wheel moves to the next grid point
-or intervening preset. Separate beacon and FM positions
+keep their exact frequencies.
+
+**Scroll to tune by ear.** Each wheel step adds or subtracts 100 Hz
+from the current downlink anywhere within a continuous passband. For
+example, +1237 Hz steps up to +1337 Hz. Scrolling across or onto a
+marker keeps the current tuning mode. After clicking FT, the wheel
+keeps its 1500 Hz audio reference so you can listen on either side
+and return to the same dial. Click the marker to recall the preset.
+The wheel stops at the passband edge before moving to another strip.
+Separate beacon and FM positions
 represent individual frequencies. Gaps omit unavailable spectrum, so
 equal pixel distances across gaps need not correspond to equal RF steps.
 Choosing a position pins the displayed target. With an armed Matrix

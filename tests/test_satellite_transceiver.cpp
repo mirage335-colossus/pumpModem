@@ -213,6 +213,12 @@ void sweep(Application& app) {
     const auto hint=view().caption;
     check(hint.find("435.")!=hint.npos&&hint.find("145.")!=hint.npos&&hint.find("FT4")!=hint.npos,
           "FT hover omitted the uplink, downlink or mode · "+hint);
+    point(ScaleMark::ft,true);
+    app.edit(tuning,"-16100");
+    check(app.submit(tuning,false,false),"Matrix listen offset rejected");
+    app.bitmap_wheel(bar,1,view().revision,width);
+    check(readout()=="Offset frequency -16000 Hz"&&app.field(F::satellite_operation).selected=="listen",
+          "Landing on the Matrix marker switched from listening to tracking");
     point(ScaleMark::beacon,true);
     check(app.field(F::satellite_operation).selected=="beacon"&&readout()=="Offset frequency —",
           "A beacon must not report a transponder offset");
@@ -245,8 +251,8 @@ void sweep(Application& app) {
           "Increasing the downlink must decrease the RS-44 uplink");
     constexpr unsigned large=3800;
     app.bitmap_wheel(bar,1,app.bitmap(bar,large,height).revision,large);
-    check(readout()=="Offset frequency 150 Hz"&&app.field(F::satellite_offset).text=="-150",
-          "Wide scale did not advance the downlink by 50 Hz");
+    check(readout()=="Offset frequency 200 Hz"&&app.field(F::satellite_offset).text=="-200",
+          "Wide scale did not advance the downlink by 100 Hz");
     app.edit(tuning,"4321");
     const auto history=app.field(F::transceiver_tuning).text_history_revision;
     const auto stale=view().revision;
@@ -343,6 +349,12 @@ void reservation(Application& app) {
             const auto downlink=satellite_scale_pick(m,x,width)->downlink_hz;
             check(automatic==std::to_string(std::lround(downlink-m.downlink_hz))&&
                   app.field(F::legacy_sat_offset).text.empty(),"FT operation and bar disagree on "+std::string(m.name));
+            app.bitmap_wheel(bar,-1,app.bitmap(bar,width,height).revision,width);
+            check(app.field(F::transceiver_tuning).text==std::to_string(std::lround(downlink-m.downlink_hz)-100),
+                  "FT wheel step missed the neighboring channel on "+std::string(m.name));
+            app.bitmap_wheel(bar,1,app.bitmap(bar,width,height).revision,width);
+            check(app.field(F::legacy_sat_operation).selected==op&&!app.field(F::legacy_sat_offset).text.empty()&&
+                  app.field(F::transceiver_tuning).text==automatic,"Wheel recalled an FT preset on "+std::string(m.name));
             const auto manual=m.geostationary()?"-12345":"-1234";
             app.edit(tuning,manual);
             check(app.submit(tuning,false,false)&&app.field(F::transceiver_tuning).text==manual,

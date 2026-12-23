@@ -280,11 +280,8 @@ std::string Transceiver::commit_offset() {
     const auto delta=frequency_input::parse(*offset_edit);
     if(!delta||std::round(*delta)!=*delta)return "Enter a signed whole number of Hz from the satellite downlink center.";
     // The bar runs in downlink order. The scale pairs the uplink, including inversion.
-    auto point=satellite_scale_at(*m,m->downlink_hz+*delta);
+    const auto point=satellite_scale_at(*m,m->downlink_hz+*delta);
     if(!point)return "Offset is outside the satellite's tunable passband.";
-    // Exact entry moves the channel. Only a deliberate preset click should
-    // switch a survey to Track Matrix or select a different FT mode.
-    point->mark=ScaleMark::tuning;
     if(!tune(*point))return "Satellite tuning is busy. Check the active target and station settings.";
     return {};
 }
