@@ -150,6 +150,8 @@ private:
         std::map<int,satellite::Recovery::Spread> spreads;
     };
     std::optional<Forecast> forecast_;
+    bool match_radio() const {return !screensaver_&&f(F::legacy_sat_pass_scope).selected=="radio";}
+    bool group_pass_modes() const {return !match_radio()||f(F::legacy_sat_target).selected=="auto";}
     std::optional<std::size_t> forecast_mode(int norad) const;
     void update_passes();
     void annotate_satellites();

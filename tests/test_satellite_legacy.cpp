@@ -862,6 +862,8 @@ void test_screensaver() {
     check(panel.visible()&&!panel.tracking()&&panel.map_revision()>0&&field(F::satellite_orbit).selected=="leo"&&
           field(F::legacy_sat_passes).visible&&field(F::legacy_sat_passes).records.size()>10,
           "Screensaver did not show local passes without tracking");
+    check(!field(F::legacy_sat_pass_scope).visible&&!panel.select(F::legacy_sat_pass_scope,"radio"),
+          "Screensaver exposed a radio-specific pass filter");
     const auto pass=std::ranges::find_if(field(F::legacy_sat_passes).records,
         [](const auto& row){return row.enabled&&row.cells[4].text!="Now";});
     check(pass!=field(F::legacy_sat_passes).records.end(),"No future pass to preview");
@@ -925,6 +927,35 @@ void test_pass_list() {
     auto& bar=field(F::legacy_sat_history).scroll;
     const auto has=[&](std::string_view id) {return std::ranges::find(list.records,id,&ui::Record::id)!=list.records.end();};
     check(list.visible&&list.records.size()>10&&!panel.tracking(),"Missing day of predictions with tracking stopped");
+    // Compare the same UTC, station and elevation cutoff in the two panels.
+    // The compact and wide lists have different cells, but the physical
+    // passes (including repeat visits of one spacecraft) must agree.
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> viewer_fields{};
+    hw.satellite_clock=[&]{return start;};
+    legacy_ui::SatellitePanel viewer(viewer_fields,hw);
+    viewer.show_screensaver(true,panel.applied_site());
+    const auto pass_ids=[](const auto& state) {
+        std::vector<std::string> ids;
+        for(const auto& row:state.records)if(row.enabled)ids.push_back(row.id);
+        return ids;
+    };
+    const auto all=pass_ids(viewer_fields[static_cast<std::size_t>(F::legacy_sat_passes)]);
+    const auto visible=pass_ids(list);
+    check(visible==all,"Legacy shows "+std::to_string(visible.size())+" passes but Screensaver shows "+
+          std::to_string(all.size())+" for the same station and day");
+    const auto beacon=std::ranges::find_if(all,[](const auto& id){return id.starts_with("pass-62391-");});
+    check(beacon!=all.end()&&field(F::legacy_sat_pass_scope).selected=="all"&&
+          !panel.select(F::legacy_sat_pass_scope,"bad"),"Missing beacon-only pass or invalid filter accepted");
+    const auto initial_status=field(F::legacy_sat_status).text;
+    check(panel.select(F::legacy_sat_passes,*beacon)&&panel.map_caption().find("LASARsat")!=std::string::npos&&
+          field(F::legacy_sat_operation).selected=="voice"&&field(F::legacy_sat_target).selected=="auto"&&
+          field(F::legacy_sat_status).text==initial_status,"Preview of a beacon changed live voice settings");
+    check(panel.select(F::legacy_sat_pass_scope,"radio")&&!has(*beacon)&&
+          !panel.select(F::legacy_sat_passes,*beacon)&&list.selected.empty()&&bar.position==0&&
+          panel.map_caption().starts_with("Live ")&&field(F::legacy_sat_status).text==initial_status,
+          "Changing filter did not clear the excluded preview immediately");
+    check(panel.select(F::legacy_sat_pass_scope,"all")&&pass_ids(list)==all,
+          "Returning to all passes lost forecast rows");
     const auto ao=std::ranges::find_if(list.records,[](const auto& row){return row.id.starts_with("pass-7530-");});
     const auto& modes=field(F::legacy_sat_list).records;
     const auto a=index_of(7530);
@@ -932,6 +963,7 @@ void test_pass_list() {
           modes[a].cells.back().text!=modes[a+1].cells.back().text&&
           ao->cells.back().text==modes[a+1].cells.back().text,
           "Combined AO-7 forecast understated the higher-frequency Doppler allowance");
+    const auto ao_id=ao->id;
     std::set<std::string> seen;
     long long last=0;
     for(const auto& row:list.records)if(row.enabled) {
@@ -975,12 +1007,28 @@ void test_pass_list() {
         panel.seek_map(0,false);
     }
     const auto pin=[&](int id){panel.select(F::legacy_sat_target,std::to_string(index_of(id)));};
+    pin(7530);panel.poll(start,cw,false);
+    const auto ao_row=[&] {return std::ranges::find(list.records,ao_id,&ui::Record::id);};
+    check(pass_ids(list)==all&&ao_row()!=list.records.end()&&
+          ao_row()->cells.back().text==modes[a+1].cells.back().text&&
+          panel.select(F::legacy_sat_passes,ao_id)&&panel.map_caption().find("AO-7 ·")!=std::string::npos,
+          "Pinning AO-7 A changed the combined pass or its Doppler allowance");
+    check(panel.select(F::legacy_sat_pass_scope,"radio")&&list.selected==ao_id&&
+          ao_row()!=list.records.end()&&ao_row()->cells.back().text==modes[a].cells.back().text&&
+          panel.map_caption().find("AO-7 A")!=std::string::npos,
+          "Matching the pinned AO-7 mode lost the pass or kept the combined allowance");
+    panel.select(F::legacy_sat_pass_scope,"all");
     pin(44909);panel.poll(start+1,cw,false);
+    check(pass_ids(list)==all&&panel.select(F::legacy_sat_passes,*beacon)&&
+          field(F::legacy_sat_target).selected==std::to_string(index_of(44909)),
+          "A radio pin changed the full forecast or a preview changed the pin");
+    check(panel.select(F::legacy_sat_pass_scope,"radio")&&list.selected.empty()&&!has(*beacon),
+          "Pinned radio filter retained an unrelated pass");
     auto site=Site{30.503322,-97.801092};
     site.altitude_m=terrain_height_m(site.latitude_deg,site.longitude_deg)+geoid_undulation_m(site);
     const auto expected=predict_passes(orbit,site,start+1,86400.,{},5.);
     check(!expected.empty()&&std::ranges::count(list.records,true,&ui::Record::enabled)==
-          static_cast<std::ptrdiff_t>(expected.size()),"Pinned target must show only its passes");
+          static_cast<std::ptrdiff_t>(expected.size()),"Match radio must show only the pinned target's passes");
     const auto& pass=expected.back();
     const auto row=list.records.back();
     check(row.cells[0].text==mode(44909).name&&
@@ -1004,6 +1052,10 @@ void test_pass_list() {
           std::abs(bar.position-std::min(86400.,pass.peak_utc-start-1))<1&&
           panel.map_caption().starts_with("Preview")&&status==field(F::legacy_sat_status).text&&!panel.tracking(),
           "Pass selection must only move the preview");
+    const auto preview=bar.position;
+    check(panel.select(F::legacy_sat_pass_scope,"all")&&list.selected==row.id&&bar.position==preview&&
+          panel.select(F::legacy_sat_pass_scope,"radio")&&list.selected==row.id&&bar.position==preview,
+          "A still-visible pass lost its preview when the filter changed");
     panel.poll(pass.peak_utc,cw,false);
     check(has(row.id)&&std::ranges::find(list.records,row.id,&ui::Record::id)->cells[4].text=="Now",
           "Ongoing pass vanished at culmination");
@@ -1492,7 +1544,10 @@ void test_passive_forecast() {
         const auto text=list.records[index_of(m.norad)].cells.back().text;
         panel.show_tab(ui::Command::legacy_sat_passes);
         const auto& windows=fields[static_cast<std::size_t>(F::legacy_sat_passes)].records;
-        const auto next=std::ranges::find(windows,true,&ui::Record::enabled);
+        const auto prefix="pass-"+std::to_string(m.norad)+"-";
+        const auto next=std::ranges::find_if(windows,[&](const auto& row) {
+            return row.enabled&&row.id.starts_with(prefix);
+        });
         check(next!=windows.end()&&next->cells.back().text==text,"Corrected forecasts disagree");
         panel.show(false);
         return text;

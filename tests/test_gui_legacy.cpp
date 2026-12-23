@@ -59,6 +59,7 @@ void satellite_geometry(const Application& app) {
         const auto frame=[&](const ui::Control& c){return app.control_layout(c,size.w,size.h).frame;};
         const auto world=frame(map),list=frame(field(F::legacy_sat_list)),detail=frame(field(F::legacy_sat_detail));
         const auto passes=frame(field(F::legacy_sat_passes));
+        const auto scope=frame(field(F::legacy_sat_pass_scope)),tracking=frame(command(C::legacy_sat_listen));
         const auto satellites_tab=frame(command(C::legacy_sat_satellites));
         const auto passes_tab=frame(command(C::legacy_sat_passes)),setup_tab=frame(command(C::legacy_sat_setup));
         const auto status=frame(field(F::legacy_sat_status)),projection=frame(field(F::legacy_sat_projection));
@@ -72,6 +73,9 @@ void satellite_geometry(const Application& app) {
               scale.frame.x>=0&&scale.frame.x+scale.frame.w<=size.w&&
               scale.frame.y+scale.frame.h<=ui::fast_page_top-28,
               "The satellite tuning scale must fit between the modem selector and page tabs");
+        check(scope.y==tracking.y&&tracking.x+tracking.w<scope.x&&scope.x+scope.w<size.w&&
+              scope.w>=100&&tracking.w>=100&&scope.y+scope.h<=setup_tab.y,
+              "Pass filter overlaps station controls or satellite tabs");
         check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==satellites_tab.y&&
               satellites_tab.x==list.x&&satellites_tab.x+satellites_tab.w<=passes_tab.x&&
               passes_tab.x+passes_tab.w<=setup_tab.x&&setup_tab.x+setup_tab.w<=list.x+list.w+1&&
@@ -145,15 +149,26 @@ void shared_ft_controls() {
           app.control(legacy).state.checked,"Legacy Satellite lost the shared console toggles");
     const auto& satellites=control(F::legacy_sat_list);
     const auto& passes=control(F::legacy_sat_passes);
+    const auto& scope=control(F::legacy_sat_pass_scope);
     const auto& setup=control(F::legacy_sat_latitude);
-    check(app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible,
+    check(app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible&&
+          !app.control(scope).visible,
           "Legacy Satellite did not start on the satellite list");
     app.activate(ui::Command::legacy_sat_passes);
-    check(!app.control(satellites).visible&&app.control(passes).visible&&!app.control(setup).visible,
+    check(!app.control(satellites).visible&&app.control(passes).visible&&!app.control(setup).visible&&
+          app.control(scope).visible&&app.control(scope).enabled&&app.field(scope.field).selected=="all",
           "Passes subtab did not show the forecast list");
+    const auto target=app.field(F::legacy_sat_target).selected,op=app.field(F::legacy_sat_operation).selected;
+    app.select(scope,"radio");
+    check(app.field(scope.field).selected=="radio"&&app.field(F::legacy_sat_target).selected==target&&
+          app.field(F::legacy_sat_operation).selected==op,"Pass filter changed the radio selection");
     app.activate(ui::Command::legacy_sat_setup);
-    check(!app.control(satellites).visible&&!app.control(passes).visible&&app.control(setup).visible,
+    check(!app.control(satellites).visible&&!app.control(passes).visible&&app.control(setup).visible&&
+          !app.control(scope).visible,
           "Setup subtab did not show station settings");
+    app.activate(ui::Command::legacy_sat_passes);
+    check(app.field(scope.field).selected=="radio","Switching subtabs lost the forecast filter");
+    app.select(scope,"all");
     app.activate(ui::Command::legacy_sat_satellites);
     check(app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible,
           "Satellites subtab did not restore the satellite list");

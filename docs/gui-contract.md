@@ -132,6 +132,10 @@ Legacy's **Satellites** and **Passes** rows share a second line for
 [pass-start and receive Doppler uncertainty](legacy-modem.md#live-satellite-operation).
 The first list uses the ongoing or next local pass. The second uses each
 listed window. Both stay on the live forecast clock during a map preview.
+**Pass list** defaults to **All passes**, including passes outside the
+current radio selection. **Match radio** restricts the list to the active
+operation and any pinned target. This display filter never retunes the
+radio or changes which satellites are eligible for tracking.
 The mouse wheel over the satellite list scrolls its rows. If all rows
 fit, the enclosing page can scroll. Neither action should seek the
 waterfall history or scroll another editor.

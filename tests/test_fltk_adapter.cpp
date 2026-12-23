@@ -302,6 +302,7 @@ void NativeApp::verify_detached_monitor() {
 void detached_monitor_lifecycle() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_detached_monitor();
 }
+Fl_Group* record_widget(Fl_Group& group,const std::string& text);
 void legacy_satellite_wheel_for(ui::Field list_field) {
     theme::apply_palette();
     const auto control=[](ui::Field field)->const ui::Control& {
@@ -367,6 +368,31 @@ void legacy_satellite_wheel_for(ui::Field list_field) {
     }
     wheel(125,75,1);
     require(records->yposition()>0,"Satellite wheel did not scroll the rows");
+    ui::FieldState extended;
+    for(int i=0;i<36;++i)extended.records.push_back({"pass-"+std::to_string(i),
+        {{"Pass "+std::to_string(i),5,0,101,24,12},{"Start ±20s · Doppler ±4Hz",5,19,300,20,12}},true,true});
+    records->apply(extended);Fl::check();
+    require(records->scrollbar.visible(),"Multi-page satellite forecast did not expose its list scrollbar");
+    for(int attempt=0;attempt<200;++attempt) {
+        const auto previous=records->yposition();
+        wheel(125,75,1);
+        if(records->yposition()==previous)break;
+    }
+    const auto visible_row=[&](const char* name) {
+        const auto* row=record_widget(*records,name);
+        const auto bottom=records->hscrollbar.visible()?records->hscrollbar.y():records->y()+records->h();
+        return row&&row->y()>=records->y()&&row->y()+row->h()<=bottom;
+    };
+    require(visible_row("Pass 35"),
+            "Scrolling the multi-page satellite forecast could not reveal its final pass row");
+    ui::FieldState filtered;
+    for(int i=0;i<4;++i)filtered.records.push_back({"pass-"+std::to_string(i),
+        {{"Pass "+std::to_string(i),5,0,101,24,12},{"Filtered forecast",5,19,300,20,12}},true,true});
+    records->apply(filtered);Fl::check();
+    require(records->yposition()==0&&!records->scrollbar.visible()&&!page->yposition(),
+            "Shrinking a filtered satellite forecast retained an invalid list scroll position");
+    require(visible_row("Pass 3"),
+            "Shrinking a filtered satellite forecast hid its final remaining row");
     wheel(20,320,1);
     require(waterfall.position()==history.wheel_step,"Waterfall history stopped accepting its own wheel events");
     Fl::e_x=old_x;Fl::e_y=old_y;Fl::e_dx=old_dx;Fl::e_dy=old_dy;
@@ -2465,11 +2491,17 @@ void repeatable_clicks() {
         Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;Fl::handle(event,window);
     };
     app.application.edit(ui::Field::matrix_message_text,"Click test body");refresh();
-    const auto geometry=ui::checkbox_layout(toggle->w(),toggle->h());
-    for(const auto& target:{geometry.box,geometry.label})for(bool initial:{false,true}) {
+    // Enabling Developer mode moves its checkbox up to make room for
+    // the second row. Start every gesture on the current box or label.
+    const auto center=[&](bool label) {
+        const auto geometry=ui::checkbox_layout(toggle->w(),toggle->h());
+        const auto target=label?geometry.label:geometry.box;
+        return std::pair{toggle->x()+target.x+target.w/2,toggle->y()+target.y+target.h/2};
+    };
+    for(bool label:{false,true})for(bool initial:{false,true}) {
         app.application.toggle(ui::Field::developer_mode,initial);refresh();
         const auto before=app.application.field(ui::Field::matrix_message_text).text;
-        const int px=toggle->x()+target.x+target.w/2,py=toggle->y()+target.y+target.h/2;
+        const auto [px,py]=center(label);
         const auto count=calls;pointer(FL_PUSH,px,py);refresh();
         require(Fl::pushed()==toggle&&app.application.field(ui::Field::developer_mode).checked==initial&&calls==count,
             "Held native toggle committed before mouse release");
@@ -2479,10 +2511,12 @@ void repeatable_clicks() {
             "Presentation swallowed or duplicated the native toggle or changed the draft");
         for(bool return_inside:{false,true}) {
             const auto checked=app.application.field(ui::Field::developer_mode).checked;
-            const auto count=calls;pointer(FL_PUSH,px,py);refresh();
-            pointer(FL_DRAG,toggle->x()+toggle->w()+10,py);refresh();
-            if(return_inside){pointer(FL_DRAG,px,py);refresh();}
-            pointer(FL_RELEASE,return_inside?px:toggle->x()+toggle->w()+10,py);refresh();
+            const auto [dx,dy]=center(label);
+            const auto count=calls;pointer(FL_PUSH,dx,dy);refresh();
+            require(Fl::pushed()==toggle,"Drag did not start on the Developer mode checkbox");
+            pointer(FL_DRAG,toggle->x()+toggle->w()+10,dy);refresh();
+            if(return_inside){pointer(FL_DRAG,dx,dy);refresh();}
+            pointer(FL_RELEASE,return_inside?dx:toggle->x()+toggle->w()+10,dy);refresh();
             require(app.application.field(ui::Field::developer_mode).checked==(checked!=return_inside)&&
                 calls==count+(return_inside?1:0)&&app.application.field(ui::Field::matrix_message_text).text==before,
                 "Native toggle lost drag cancellation or dispatched more than once");
@@ -2494,6 +2528,7 @@ void repeatable_clicks() {
         require(app.application.field(ui::Field::developer_mode).checked!=initial&&(toggle->value()!=0)==!initial,
             "Keyboard toggle did not survive presentation");
     }
+    const auto geometry=ui::checkbox_layout(toggle->w(),toggle->h());
     pointer(FL_PUSH,toggle->x()+geometry.box.x+1,toggle->y()+geometry.box.y+1);
     auto& state_value=const_cast<ui::FieldState&>(app.application.field(ui::Field::developer_mode));
     const auto previous=state_value.checked;const auto count=calls;state_value.enabled=false;refresh();

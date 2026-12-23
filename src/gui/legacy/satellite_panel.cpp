@@ -299,6 +299,9 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     for(std::size_t i=0;i<catalog().size();++i)
         target.options.push_back({std::to_string(i),std::string(catalog()[i].name)});
     target.selected="auto";
+    auto& scope=f(F::legacy_sat_pass_scope);
+    scope.options={{"all","All passes"},{"radio","Match radio"}};
+    scope.selected="all";
     show_offset();
     auto& el=f(F::legacy_sat_minimum);
     for(auto s:{"0","5","10","20","30","45"})el.options.push_back({s,std::string(s)+"°"});
@@ -343,6 +346,7 @@ bool SatellitePanel::geo_selected() const {
 void SatellitePanel::setup_visibility() {
     f(F::legacy_sat_list).visible=tab_==ui::Command::legacy_sat_satellites;
     f(F::legacy_sat_passes).visible=tab_==ui::Command::legacy_sat_passes;
+    f(F::legacy_sat_pass_scope).visible=!screensaver_&&tab_==ui::Command::legacy_sat_passes;
     for(auto id:{F::legacy_sat_latitude,F::legacy_sat_longitude,F::legacy_sat_port,
                   F::legacy_sat_minimum,F::legacy_sat_trim_target,
                   F::legacy_sat_rx_trim,F::legacy_sat_tx_trim,
@@ -609,7 +613,7 @@ std::string SatellitePanel::map_caption() const {
     const auto stamp=station_time(site_,instant);
     if(pass_focus_) {
         const auto& mode=catalog()[*pass_focus_];
-        const auto name=mode.norad==7530&&f(F::legacy_sat_target).selected=="auto"?
+        const auto name=mode.norad==7530&&group_pass_modes()?
             std::string("AO-7"):std::string(mode.name);
         return (selection?"Preview ":"Live ")+name+" · "+stamp;
     }
@@ -877,6 +881,17 @@ bool SatellitePanel::select(F field,std::string_view value) {
     if(screensaver_&&field!=F::legacy_sat_passes&&field!=F::legacy_sat_target&&
        field!=F::legacy_sat_list&&!view_control(field))return false;
     if(field==F::legacy_sat_passes)return preview_pass(value);
+    if(field==F::legacy_sat_pass_scope) {
+        auto& scope=f(field);
+        if(!scope.visible||!scope.enabled||(value!="all"&&value!="radio")||scope.selected==value)return false;
+        scope.selected=value;
+        if(map_now_&&map_.fresh(map_.revision())) {
+            update_passes();
+            f(F::legacy_sat_history).scroll=map_time_.scroll();
+            render_map();
+        }
+        return true;
+    }
     if(field==F::legacy_sat_qo_monitor) {
         auto& state=f(field);
         if(!state.visible||!state.enabled||(value!="rx"&&value!="duplex")||state.selected==value)return false;

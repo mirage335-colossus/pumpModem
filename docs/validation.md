@@ -187,6 +187,29 @@ FLTK `--matrix-workspace-visibility` and `--matrix-labels` probes passed.
 All 11 focused panel, scheduling, link, GUI and offline checks passed
 again after the final display change, including the midnight fixture.
 
+## Legacy pass visibility, 23 December 2026 Central
+
+At Cedar Park with a 5° cutoff and the built-in RS-44 epoch
+`26357.04453255`, the default Legacy voice view showed 33 passes while
+Screensaver showed 39. The [forecast regression](../tests/test_satellite_legacy.cpp)
+now finds the same 39 passes in the same order over 24 hours. It compares
+satellite and rise time so it can also run with new elements and different
+counts. **Match radio** narrows the list by operation and pinned target.
+The test covers beacon-only previews, both AO-7 modes and the return to
+live time when a filter removes the preview. A separate correction check
+now locates the next RS-44 pass by satellite ID in the full list.
+
+The [native Legacy test](../tests/test_fltk_adapter.cpp) reached the last
+of 36 rows with the mouse wheel, then verified that all four remaining
+rows fit after filtering. These checks used local predictions and
+synthetic GUI input. They did not measure relay activity.
+
+All 28 contract checks, 12 focused checks and the Legacy live and
+satellite GUI fixtures passed. The full FLTK suite initially failed a
+drag test that used the old checkbox position after enabling Developer
+mode moved the control. With each gesture starting at its current
+position, the isolated check and full FLTK suite passed under Xvfb.
+
 ## Legacy pass uncertainty, 23 December 2026 Central
 
 The [Legacy forecast check](../tests/test_satellite_legacy.cpp) used five

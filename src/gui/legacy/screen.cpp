@@ -67,8 +67,12 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Apply the downlink offset and station settings. Reload local predictions.");
     setting(Kind::choice,F::legacy_sat_power,{728,22,128,28},"TX power",
         "Auto uses Matrix's full-amplitude power model for linear relays and 1 W for FM. A watt selection limits drive. Below the first step, declare station output at 1% RF. Check gain and actual output. Legacy does not reduce power for overlapping satellites.");
-    button(C::legacy_sat_listen,{856,22,180,28},"Start tracking",
+    button(C::legacy_sat_listen,{856,22,164,28},"Start tracking",
         "Follow the selected pass over USB. Tracking alone never keys the transmitter.");
+    auto scope=placed(Kind::choice,F::legacy_sat_pass_scope,"Pass list",Slot::none,page,
+        "All passes shows every satellite on the map above the elevation cutoff. Match radio limits the list to the selected operation and target. Neither changes tuning.");
+    scope.purpose=ControlPurpose::presentation;
+    add(scope,{1020,22,160,28});
 
     auto map=placed(Kind::bitmap,F::count,"Live satellite map",Slot::none,page,
         "Click a satellite to track it. Right-click to set your station. Rings show geometric reach at the minimum elevation. "
@@ -87,7 +91,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         add(c,cell);
     };
     tab(C::legacy_sat_satellites,{644,53,184,22},"Satellites","Show satellite selection.");
-    tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Show the next 24 hours for this operation and satellite selection.");
+    tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Preview the next 24 hours. Use Pass list to filter by operation and target.");
     tab(C::legacy_sat_setup,{992,53,188,22},"Setup","Show station settings and operating notes.");
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
         "Choose a satellite to follow. Elevation and RX dial (MHz) are live predictions. Start and RX Doppler are estimated uncertainties at rise and peak for the current or next pass in 24 h. Without a pass, Doppler is for now. Beacon observations can refine the orbit.");

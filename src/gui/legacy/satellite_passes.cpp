@@ -91,9 +91,13 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
 
 std::optional<std::size_t> SatellitePanel::forecast_mode(int norad) const {
     const auto& target=f(F::legacy_sat_target).selected;
-    for(const auto& item:map_positions_)
-        if(item.compatible&&catalog()[item.index].norad==norad&&
-           (target=="auto"||target==std::to_string(item.index)))return item.index;
+    // The map includes preview-only spacecraft. Only an explicit filter
+    // should restrict the forecast to the current radio operation and pin.
+    for(const auto& item:map_positions_) {
+        if(catalog()[item.index].norad!=norad)continue;
+        if(!match_radio()||(item.compatible&&(target=="auto"||target==std::to_string(item.index))))
+            return item.index;
+    }
     return {};
 }
 
@@ -167,7 +171,7 @@ void SatellitePanel::update_passes() {
     }
     if(tab_!=ui::Command::legacy_sat_passes&&!pass_focus_)return;
 
-    const bool automatic=f(F::legacy_sat_target).selected=="auto";
+    const bool grouped=group_pass_modes();
     const auto& modes=catalog();
     auto& list=f(F::legacy_sat_passes);
     auto& rows=list.records;
@@ -196,7 +200,7 @@ void SatellitePanel::update_passes() {
         if(w.norad==7530) {
             // Both modes share one pass. Darkness at culmination does not
             // imply that the entire pass is in eclipse.
-            if(automatic)name="AO-7";
+            if(grouped)name="AO-7";
             const auto fit=predictions_.adjustments.find(w.norad);
             const auto p=adjusted_position(orbits_.at(w.norad),pass.peak_utc,site_,
                 fit!=predictions_.adjustments.end()&&fit->second.current(pass.peak_utc)?fit->second:Adjustment{});
@@ -211,10 +215,10 @@ void SatellitePanel::update_passes() {
             underway?"Now":interval(std::ceil(pass.start_utc-now)),tone,false,wide));
         const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
         double rf=reference_rf(modes[*index],beacon);
-        // Auto collapses AO-7 A and B. Quote the larger of the two RX
+        // Grouped passes collapse AO-7 A and B. Quote the larger RX
         // uncertainties instead of implicitly assuming the 10 m mode.
-        if(automatic&&w.norad==7530)for(const auto& location:map_positions_)
-            if(location.compatible&&modes[location.index].norad==w.norad)
+        if(grouped&&w.norad==7530)for(const auto& location:map_positions_)
+            if((!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
         annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide);
     }

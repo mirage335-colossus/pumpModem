@@ -106,14 +106,22 @@ the first block never arrives. Silent samples count as working audio.
 Legacy waits for capture to close before trying the paired device again.
 It never switches to the computer microphone or retries a transmission.
 
-**Finding a pass.** Choose **Passes** to see current and upcoming windows
-in order of rise. **Auto** includes compatible satellites for the selected
-operation. Pin a satellite to see only its passes. **Min. elevation** in
+**Finding a pass.** Choose **Passes** to see the next 24 hours in order
+of rise. **Pass list** defaults to **All passes**. With the same station,
+predictions and elevation cutoff, this includes the same LEO passes as
+Screensaver, even when you pin a satellite or select a different radio
+operation. Legacy also includes QO-100 when selected and above the cutoff.
+
+Choose **Match radio** to show only passes compatible with the current
+operation. With a pinned target, this narrows the list to that target.
+Changing the filter leaves tracking and tuning alone. If a preview drops
+out of the list, the map returns to live time. **Min. elevation** in
 **Setup** sets the cutoff for both the forecast and live tracking.
 Each row shows the start in station time, peak elevation, total time above
 the cutoff and wait until rise. **Now** marks a pass already in progress.
-Auto shows both AO-7 modes as a single pass. **Dark** means AO-7 is in
-eclipse at the peak. Visibility alone cannot confirm an active relay.
+Both AO-7 modes share a row unless you pin one mode and choose
+**Match radio**. **Dark** means AO-7 is in eclipse at the peak.
+Visibility alone cannot confirm an active relay.
 
 **How early should I listen?** The second line under **Satellites** describes
 the current or next pass above the cutoff in the next 24 hours. **Passes**
@@ -121,7 +129,8 @@ shows the same estimates for each window. For example, **Start ±5.5s**
 suggests starting at least 5.5 seconds early. **Doppler ±63 Hz peak**
 estimates the remaining RX frequency uncertainty at peak elevation. Allow
 extra room for clock error, oscillators, transponder drift and other users'
-uplinks. Auto uses the larger of the two compatible AO-7 allowances.
+uplinks. A combined AO-7 row uses the larger RX allowance for the
+included modes.
 **Start —** means no reliable rise time, including continuous coverage,
 no pass in the window or a marginal pass that might disappear. **Hz now**
 uses the current geometry when there is no distinct peak to quote.
