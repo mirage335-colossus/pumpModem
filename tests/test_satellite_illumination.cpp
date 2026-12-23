@@ -30,10 +30,15 @@ void tests() {
     // March 2024 equinox, 03:06 UTC. Near longitude 135 degrees
     // the Sun is high; the opposite GEO passes through the shadow.
     constexpr double march=1710903960.;
+    const auto equinox=solar_direction(march);
+    check(equinox&&std::abs(equinox->z)<.002&&equinox->x<-.65&&equinox->y>.65,
+          "March day/night boundary should cross both poles");
     check(sunlight_fraction(at(0,135,35786),march)==1.,"equinox sunward GEO");
     check(sunlight_fraction(at(0,-45,35786),march)==0.,"equinox shadow GEO");
     // June solstice, 20:51 UTC. The Sun is ~23.44 degrees north.
     constexpr double june=1718916660.;
+    const auto summer=solar_direction(june);
+    check(summer&&summer->z>.39&&summer->z<.40,"June polar daylight");
     check(sunlight_fraction(at(0,48,35786),june)==1.,"June GEO misses shadow");
     check(sunlight_fraction(at(0,48,600),june)==0.,"June LEO enters shadow");
     // Find a solar limb crossing. The partial phase must be continuous,

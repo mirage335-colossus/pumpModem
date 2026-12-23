@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "datapump/satellite/station_time.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/beacon_history.hpp"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <chrono>
 #include <mutex>
 #include <stdexcept>
 
@@ -332,6 +334,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     rotate.options={{"rotate","Rotate"},{"home","Center station"},{"east","East 30°"},{"west","West 30°"},
                     {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
     rotate.selected="rotate";rotate.enabled=false;
+    f(F::legacy_sat_history).scroll=map_time_.scroll();
     hardware_.use_local_defaults();
     setup_visibility();
 }
@@ -368,7 +371,7 @@ void SatellitePanel::toggle_setup() {
     setup_visibility();
 }
 bool SatellitePanel::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
-    if(!visible_||dirty_||!f(F::legacy_sat_target).enabled||!map_.fresh(revision)||
+    if(!visible_||map_time_.selection()||dirty_||!f(F::legacy_sat_target).enabled||!map_.fresh(revision)||
        x>=w||y>=h||w>16384||h>16384)return false;
     if(right) {
         const auto point=map_.location(x,y,w,h,expanded);
@@ -447,6 +450,7 @@ void SatellitePanel::show(bool value) {
     if(value==visible_)return;
     visible_=value;
     if(value) {
+        map_time_.follow();map_now_=0;map_positions_.clear();
         reload();invalidate();
         f(F::legacy_sat_status).text="Checking local USB and pass geometry…";
     } else {
@@ -454,6 +458,29 @@ void SatellitePanel::show(bool value) {
         if(f(F::legacy_sat_operation).selected=="so50-tone")f(F::legacy_sat_operation).selected="fm";
     }
     setup_visibility();
+}
+void SatellitePanel::render_map() {
+    const auto preview=map_time_.selection();
+    map_.update(preview.value_or(map_now_),site_,map_minimum_,map_positions_,orbits_,
+                predictions_.adjustments,map_selected_,preview.has_value());
+}
+void SatellitePanel::seek_map(int position,bool dragging) {
+    if(!visible_||!map_now_)return;
+    const auto previous=map_time_.selection();
+    map_time_.seek(position,dragging);
+    auto& field=f(F::legacy_sat_history);
+    field.scroll=map_time_.scroll();
+    if(previous!=map_time_.selection()) {
+        map_.invalidate();
+        render_map();
+    }
+}
+std::string SatellitePanel::map_caption() const {
+    const auto selection=map_time_.selection();
+    const double instant=selection.value_or(map_now_);
+    if(!instant)return "Waiting for local predictions";
+    const auto stamp=station_time(site_,instant);
+    return selection?"Preview "+stamp+" · left edge for live":"Live "+stamp+" · "+map_.caption();
 }
 void SatellitePanel::toggle_tracking() {
     if(!visible_)return;
@@ -896,7 +923,15 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         monitor->tune(index,plan,0,true,dial_rate,usb_.port,beacon_rf,utc);
         ready_=monitor->tuned(index)&&!monitor->physical_ptt();
     }
-    map_.update(utc,site_,minimum,positions,orbits_,predictions_.adjustments,pinned?pinned:best);
+    // Cache the same instant and positions that were painted. The radio
+    // advances several times per frame and must never drive a preview seek.
+    const auto selected=pinned?pinned:best;
+    if(!map_.fresh(map_.revision())||map_selected_!=selected||utc<map_now_||utc-map_now_>=1.) {
+        map_now_=utc;map_minimum_=minimum;map_positions_=std::move(positions);map_selected_=selected;
+        map_time_.update(utc,utc);
+        f(F::legacy_sat_history).scroll=map_time_.scroll();
+        render_map();
+    }
 
     auto& status=f(F::legacy_sat_status).text;
     if(best) {

@@ -212,6 +212,28 @@ void intensive_windows() {
     check(alternating.state().rx_hz-ordinary.state().rx_hz==1800,
           "simulated dial moved during an FT frame");
 }
+void grid_history() {
+    constexpr double day=86400;
+    const Site a{31.5,-97},b{41.5,-75};
+    GridHistory first,review;
+    first.report(a,epoch+30);
+    first.report(b,epoch+20);
+    first.report(a,epoch+10); // A later decode of an earlier burst.
+    check(review.merge(first)&&!review.merge(first),"grid publication was not idempotent");
+    check(review.at(epoch+9).empty()&&review.at(epoch+10).size()==1&&
+          review.at(epoch+20).size()==2&&review.at(epoch+31).size()==2,
+          "between-poll or repeated FT reports appeared at the wrong time");
+    check(review.at(epoch+day+25).size()==1&&review.at(epoch+day+31).empty(),
+          "repeated spot did not renew just its own grid for 24 hours");
+    review.report(a,epoch+2*day);
+    check(review.at(epoch+day+60).empty(),"a quiet interval was filled in");
+    review.report(a,epoch+day+15);
+    check(review.at(epoch+day+60).size()==1&&review.at(epoch+2*day).size()==1,
+          "a delayed report did not join overlapping intervals");
+    review.discard_before(epoch+day+60);
+    check(review.at(epoch+day+60).size()==1&&review.at(epoch+3*day+1).empty(),
+          "rolling map history lost a still-visible spot");
+}
 void scene() {
     const auto config=setup();
     SurveyScene a(config,epoch),b(config,epoch);
@@ -236,6 +258,9 @@ void scene() {
     check(x.evidence[2]&&x.evidence[2]->kind!=Detection::power,"decoded evidence");
     check(x.locations.size()>=2&&x.locations.size()<=3&&
           std::ranges::is_sorted(x.locations,{},&Detection::utc),"lost or duplicate decoded grids");
+    check(x.grids.at(epoch).empty()&&x.grids.at(x.locations.front().utc).size()>=1&&
+          x.grids.at(x.utc).size()==x.locations.size()&&x.grids.at(x.utc+86400).empty(),
+          "map history did not use actual decoded FT burst timestamps");
     check(!x.rows.empty()&&x.rows.size()<=spectrum_history_rows,"bounded spectrum");
     auto omni=config;
     omni.gain_db=0;
@@ -815,6 +840,7 @@ int main() {
         direct_beacon();
         displaced_beacon();
         fm_receive();
+        grid_history();
         scene();
         cedar_park_pass();
         passive_learning();

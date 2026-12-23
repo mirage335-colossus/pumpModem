@@ -73,7 +73,8 @@ void station_height() {
         check(!panel.activate(C::satellite_set_site)&&history.enabled,"invalid station height was applied");
     }
     panel.edit_position(F::satellite_altitude,"1234.56");
-    check(panel.activate(C::satellite_set_site)&&height=="1234.56"&&!history.enabled,
+    check(panel.activate(C::satellite_set_site)&&height=="1234.56"&&history.enabled&&
+          history.scroll.maximum==86400&&history.scroll.position==0,
           "changing only elevation did not reset the observation context");
     panel.edit_position(F::satellite_latitude,"-");
     check(!panel.activate(C::satellite_set_site),"invalid latitude accepted");
@@ -538,7 +539,7 @@ void map_coverage_history() {
           "globe switch did not use the reviewed orbit and displayed UTC");
     check(panel.select(F::satellite_projection,"flat")&&map_pixels(panel)==first,
           "history retained the extended globe track on the flat map");
-    check(panel.seek(bar.scroll.maximum,false)&&map_pixels(panel)==low,"map lost the latest budget");
+    check(panel.activate(C::satellite_follow)&&map_pixels(panel)==low,"map lost the latest budget");
     check(panel.select(F::satellite_power,"40"),"missing normal drive");
     panel.poll(utc+1,true,false,false);
     check(map_pixels(panel)!=low,"map ignored the uplink power limit at unchanged geometry");
@@ -790,6 +791,14 @@ void accelerated_map() {
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
     constexpr double t=1800000000.;
+    SatelliteTimeline timeline;
+    timeline.update(t,t);
+    timeline.seek(3600,false);
+    for(double elapsed:{.125,.5,.875,1.,199.25,3600.375,3601.}) {
+        timeline.update(t+elapsed,t);
+        check(timeline.scroll().position==3600&&timeline.utc()==t+3600,
+              "fractional simulation steps moved a held map cursor");
+    }
     check(get(F::satellite_speed).selected=="1000","wrong startup speed");
     panel.poll(t,true,false,false);
     check(get(F::satellite_place).selected=="Cedar Park TX"&&get(F::satellite_latitude).text=="30.5129000"&&
@@ -799,13 +808,22 @@ void accelerated_map() {
     const auto first=map_pixels(panel);
     auto& status=get(F::satellite_status).text;
     check(status.find("02:00:00 CST")!=std::string::npos,"wrong initial simulated clock "+status);
+    auto& bar=get(F::satellite_history);
+    const auto initial_status=status;
+    check(bar.enabled&&bar.scroll.maximum==86400&&bar.scroll.position==0&&
+          panel.seek(86400,false)&&panel.map_caption().find("2027-01-16 02:00:00 CST")!=std::string::npos&&
+          map_pixels(panel)!=first&&status==initial_status&&!panel.simulated_survey(),
+          "day-ahead preview required elapsed simulation or changed the receiver");
+    check(panel.seek(500,false),"cannot preview the next pass");
+    const auto ahead=map_pixels(panel);
+    check(panel.activate(C::satellite_follow)&&map_pixels(panel)==first,"preview moved the simulation clock");
     panel.poll(t+.5,true,false,false);
+    check(map_pixels(panel)==ahead,"preview disagrees with the subsequent orbit at the same UTC");
     check(status.find("02:08:20 CST")!=std::string::npos,"map clock missed 1000× step "+status);
     const auto& clocks=get(F::satellite_utc).text;
-    auto& bar=get(F::satellite_history);
     check(clocks.find("2027-01-15 02:00:00 CST")!=std::string::npos&&
           clocks.find("2027-01-15 02:08:20 CST")!=std::string::npos&&
-          bar.enabled&&bar.scroll.maximum==500&&bar.scroll.position==500,"wrong clocks or playback bounds");
+          bar.enabled&&bar.scroll.maximum==86400+500&&bar.scroll.position==500,"wrong clocks or playback bounds");
     check(first!=map_pixels(panel)&&panel.seek(0,true)&&first==map_pixels(panel),"map did not rewind");
     check(get(F::satellite_map_filter).selected=="linear"&&panel.select(F::satellite_map_filter,"all")&&
           map_pixels(panel)!=first&&bar.scroll.position==0,"beacon did not appear on held map");
@@ -815,12 +833,12 @@ void accelerated_map() {
     check(get(F::satellite_latitude).text=="30.5129000","historical map edited the station");
     panel.poll(t+.75,true,false,false);
     check(panel.map_caption().find("02:00:00 CST")!=std::string::npos&&
-          clocks.find("02:12:30 CST")!=std::string::npos&&map_pixels(panel)==first&&bar.scroll.maximum==500,
+          clocks.find("02:12:30 CST")!=std::string::npos&&map_pixels(panel)==first&&bar.scroll.maximum==86400+500,
           "held map advanced, stopped processing or changed drag range");
     check(panel.seek(250,false)&&panel.map_caption().find("02:04:10 CST")!=std::string::npos&&
-          bar.scroll.maximum==750&&bar.scroll.position==250,"intermediate map selection");
-    check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest")&&
-          first!=map_pixels(panel),"right edge did not resume follow");
+          bar.scroll.maximum==86400+750&&bar.scroll.position==250,"intermediate map selection");
+    check(panel.activate(C::satellite_follow)&&panel.map_caption().starts_with("Following latest")&&
+          bar.scroll.position==750&&first!=map_pixels(panel),"could not resume follow");
     panel.select(F::satellite_speed,"1");
     panel.poll(t+.75,true,false,false);
     panel.poll(t+1.75,true,false,false);
@@ -829,8 +847,16 @@ void accelerated_map() {
     get(F::matrix_source).selected="live";
     panel.poll(t+2,true,false,false);
     check(status.find("02:00:02 CST")!=std::string::npos&&!get(F::satellite_speed).enabled&&
-          !bar.enabled&&!panel.seek(0,false)&&clocks.find("Sim")==std::string::npos,
+          bar.enabled&&bar.scroll.maximum==86400&&!bar.scroll.position&&clocks.find("Sim")==std::string::npos,
           "simulated clock carried over to live");
+    const auto live=map_pixels(panel);
+    const auto live_status=status;
+    check(panel.seek(43200,true)&&panel.map_caption().find("14:00:02 CST")!=std::string::npos&&
+          map_pixels(panel)!=live&&status==live_status,"live preview advanced radio time");
+    panel.poll(t+4,true,false,false);
+    check(panel.seek(43200,false)&&panel.map_caption().find("14:00:02 CST")!=std::string::npos&&
+          bar.scroll.position==43198,"moving live range changed the instant on release");
+    check(panel.seek(0,false)&&!panel.map_caption().starts_with("Preview"),"live edge failed to follow");
     panel.source_changed();
     get(F::matrix_source).selected="simulation";
     panel.select(F::satellite_speed,"1000");
@@ -840,10 +866,10 @@ void accelerated_map() {
           clocks.find("2027-01-16 00:08:10 CST")!=std::string::npos,"local date rollover");
     check(panel.seek(0,true),"cannot hold oldest map");
     for(int second=1;second<=605;++second)panel.poll(t+79190.5+second,true,false,false);
-    check(bar.enabled&&bar.scroll.maximum==7*86400&&bar.scroll.position==0&&
+    check(bar.enabled&&bar.scroll.maximum==8*86400&&bar.scroll.position==0&&
           panel.map_caption().find("2027-01-16 00:11:30 CST")!=std::string::npos,
           "expired drag range blocked review or exceeded the seven-day window");
-    check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest"),
+    check(panel.activate(C::satellite_follow)&&panel.map_caption().starts_with("Following latest"),
           "cannot resume after seven-day window rollover");
 }
 void simulated_reception() {
@@ -866,6 +892,9 @@ void simulated_reception() {
     panel.select(F::satellite_operation,"listen");
     panel.poll(t,true,true,false); // Simulation takes precedence over a stale live request.
     const auto no_reports=map_pixels(panel);
+    check(panel.seek(3600,false)&&panel.map_caption().ends_with(" · 0 grids")&&panel.spectrum().empty(),
+          "preview fabricated future receiver activity");
+    const auto held_preview=map_pixels(panel);
     const auto& rows=get(F::satellite_list).records;
     const auto deadline=std::chrono::steady_clock::now()+8s;
     double wall=t;
@@ -876,6 +905,10 @@ void simulated_reception() {
     check(mode_row(rows,2).cells[0].tone==ui::TextTone::positive&&
           mode_row(rows,2).cells[2].text.find("Sim FT4")!=std::string::npos&&
           !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
+    check(panel.map_caption().starts_with("Preview")&&!panel.map_caption().ends_with(" · 0 grids")&&
+          map_pixels(panel)!=held_preview,"missing held preview update: "+panel.map_caption());
+    check(get(F::satellite_history).scroll.position==3600,
+          "held preview cursor moved to "+std::to_string(get(F::satellite_history).scroll.position));
     const auto& report=get(F::satellite_status).text;
     check(report.find("By relay · decoded / in band")!=std::string::npos&&
           report.find(std::string(catalog()[2].name)+" · FT4 ")!=std::string::npos&&
@@ -887,7 +920,10 @@ void simulated_reception() {
           report.find("No direct CW reference")!=std::string::npos,
           "missing relay opportunities and weak-burst count");
     check(panel.seek(0,false)&&map_pixels(panel)==no_reports,"later grids leaked into an earlier map");
-    check(panel.seek(get(F::satellite_history).scroll.maximum,false),"cannot return after reviewing FT report");
+    const int end=get(F::satellite_history).scroll.maximum;
+    check(panel.seek(end-86400+60,false)&&panel.map_caption().find(" · 0 grids")==std::string::npos&&
+          panel.seek(end,false)&&panel.map_caption().ends_with(" · 0 grids")&&
+          panel.activate(C::satellite_follow),"future map lost a real simulated report or kept it past expiry");
     const auto before=get(F::satellite_history).scroll.maximum;
     panel.set_ft_intensive(true);
     panel.poll(wall+=.1,true,true,false);
@@ -1235,7 +1271,7 @@ void geo_availability() {
     const auto converted=map_pixels(panel);
     const auto& bar=get(F::satellite_history);
     check(panel.seek(0,false)&&map_pixels(panel)==initial&&
-          panel.seek(bar.scroll.maximum,false)&&map_pixels(panel)==converted,
+          panel.activate(C::satellite_follow)&&map_pixels(panel)==converted,
           "history projected the current converter setup onto the original map");
     get(F::satellite_tx_lo).text="0";
     get(F::satellite_rx_lo).text="0";
@@ -1908,6 +1944,11 @@ void application() {
     check(app.field(F::satellite_history).scroll.position==0&&app.field(F::satellite_operation).selected=="listen"&&
           app.field(F::satellite_exaggeration).selected=="10","camera movement interrupted history or listening");
     app.scroll(slider,app.field(F::satellite_history).scroll.maximum,false);
+    check(app.bitmap(*bitmap,800).caption.starts_with("Preview")&&
+          app.field(F::satellite_operation).selected=="listen","expanded globe did not preview while listening");
+    const auto follow=std::ranges::find(overlay->controls,C::satellite_follow,&ui::Control::command);
+    check(follow!=overlay->controls.end()&&app.control(*follow).enabled,"missing expanded Follow receiver");
+    app.activate(*follow);
     check(app.overlay_key({ui::Key::escape})&&app.bitmap(*bitmap,800).caption.starts_with("Following latest"),
           "expanded map did not return inline map to latest");
     check(app.field(F::satellite_operation).selected=="listen"&&

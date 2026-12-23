@@ -31,6 +31,9 @@ void satellite_geometry(const Application& app) {
     const auto& map=satellite([](const auto& c){return c.bitmap==B::legacy_sat_map;});
     const auto& waterfall=satellite([](const auto& c){return c.bitmap==B::legacy_waterfall;});
     const auto& full=satellite([](const auto& c){return c.command==ui::Command::legacy_sat_full_map;});
+    const auto& timeline=field(F::legacy_sat_history);
+    check(timeline.kind==ui::Kind::scrollbar&&timeline.horizontal_scrollbar&&app.control(timeline).enabled,
+          "Legacy satellite preview needs an enabled horizontal scrollbar");
     const auto& history=control(F::legacy_historical_search);
     const auto& gpu=control(F::legacy_ft_gpu);
     check(map.pointer_coordinates&&map.secondary_pointer&&field(F::legacy_sat_projection).kind==ui::Kind::choice&&
@@ -52,7 +55,9 @@ void satellite_geometry(const Application& app) {
         const auto header=frame(control(F::matrix_header_status)),intensive=frame(history),acceleration=frame(gpu);
         const auto slot=frame(field(F::legacy_ft_slot));
         const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
+        const auto slider=frame(timeline);
         check(world.w>=430&&world.h>=240&&world.x+world.w<list.x&&list.w>=360&&world.y==list.y&&
+              slider.x==world.x&&slider.y>=world.y+world.h&&slider.y+slider.h<status.y&&
               detail.x==list.x&&detail.y+detail.h<=list.y+list.h&&list.y+list.h<status.y&&
               status.h>=64&&status.y+status.h<size.h,
               "Satellite setup and list must share the space next to a live, readable map");
@@ -97,6 +102,9 @@ void shared_ft_controls() {
           std::ranges::any_of(overlay->controls,[](const auto& c){return c.bitmap==ui::Bitmap::legacy_sat_map;}),
           "Legacy full map did not open with the selected globe");
     const auto scale=std::ranges::find(overlay->controls,F::legacy_sat_exaggeration,&ui::Control::field);
+    const auto timeline=std::ranges::find(overlay->controls,F::legacy_sat_history,&ui::Control::field);
+    check(timeline!=overlay->controls.end()&&timeline->horizontal_scrollbar&&app.control(*timeline).enabled,
+          "Legacy full map has no time preview");
     check(scale!=overlay->controls.end()&&app.control(*scale).enabled,"Legacy globe altitude control unavailable");
     std::vector<ui::Rect> frames;
     for(const auto& c:overlay->controls) {

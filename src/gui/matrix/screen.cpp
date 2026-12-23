@@ -180,7 +180,7 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_pick_rx||command==Command::satellite_apply_rx||
+    return command==Command::satellite_pick_rx||command==Command::satellite_apply_rx||command==Command::satellite_follow||
            command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
            command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
@@ -336,15 +336,18 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Future tracks and predicted Matrix FSK range",
         "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
-    add(map,{0,102,545,223});
-    auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",
-        "Drag to review completed simulation time. Move to the right end to follow the latest map. Listening continues.");
+    add(map,{0,102,545,198});
+    auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
+        "Preview the next 24 hours or revisit completed simulation time. Follow returns to the receiver clock. Only the map moves.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
+    history.wheel_step=60;
+    add(history,{0,302,545,22});
     auto [projection,exaggeration,rotate]=satellite_view_choices();
     add(projection,{0,326,105,22});
     add(exaggeration,{105,326,141,22});
     add(rotate,{246,326,100,22});
-    add(history,{346,328,199,19});
+    button(C::satellite_follow,{346,326,199,22},"Follow receiver",
+        "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
         "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;

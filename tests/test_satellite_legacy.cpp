@@ -804,6 +804,23 @@ void test_globe_scan() {
             [&](unsigned x,unsigned y,PixelBlock b){image.blit(x,y,b);});
         return image;
     };
+    const auto live=snapshot();
+    const auto live_status=field(F::legacy_sat_status).text;
+    const auto live_target=field(F::legacy_sat_target).selected;
+    check(field(F::legacy_sat_history).enabled&&field(F::legacy_sat_history).scroll.maximum==86400,
+          "Legacy map needs a 24-hour preview even without simulation");
+    panel.seek_map(21600,false);
+    const auto future=snapshot();
+    check(field(F::legacy_sat_history).scroll.position==21600&&
+          panel.map_caption().find(" · left edge for live")!=std::string::npos&&
+          !std::ranges::equal(live.pixels(),future.pixels())&&
+          field(F::legacy_sat_status).text==live_status&&field(F::legacy_sat_target).selected==live_target&&
+          panel.scan_tuned(*rs)&&!panel.map_click(400,220,w,h,panel.map_revision(),true,true),
+          "Preview must change the map without changing the live radio or station");
+    panel.seek_map(0,false);
+    check(field(F::legacy_sat_history).scroll.position==0&&panel.map_caption().starts_with("Live")&&
+          std::ranges::equal(live.pixels(),snapshot().pixels())&&panel.scan_tuned(*rs),
+          "Returning to live failed to restore the map or interrupted tracking");
     const auto unrotated=snapshot();
     const auto press=panel.map_revision();
     check(!panel.map_drag(400,220,w,h,press,false,true)&&panel.map_drag(500,230,w,h,press,true,true)&&

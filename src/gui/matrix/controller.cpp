@@ -5252,7 +5252,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
     }
-    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+    if(command==Command::satellite_follow||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
        command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration) {
         if(enabled(command)) {impl_->satellites.activate(command);++impl_->revision;}
         return;
@@ -6240,6 +6240,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::satellite_follow)return impl_->on_satellite&&!impl_->closing;
     if(command==Command::satellite_pick_rx||command==Command::satellite_apply_rx)
         return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting();
     if(command==Command::satellite_schedule&&impl_->satellites.geo_only())return false;

@@ -430,6 +430,10 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
         impl_->matrix_controller.satellite_history(position,dragging);
         impl_->next_presentation={};
     }
+    else if(declaration.field==ui::Field::legacy_sat_history) {
+        impl_->legacy_controller.satellite_seek(position,dragging);
+        impl_->next_presentation={};
+    }
     else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position,dragging);
     else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position,dragging);
 }

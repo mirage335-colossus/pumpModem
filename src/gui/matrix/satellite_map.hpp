@@ -2,6 +2,7 @@
 #include "../bitmap.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -42,7 +43,8 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,
                            unsigned radius_miles=5,std::span<const satellite::Site> decoded={},
-                           bool expanded=false,std::optional<MapReception> reception={},MapView view={});
+                           bool expanded=false,std::optional<MapReception> reception={},MapView view={},
+                           double utc=std::numeric_limits<double>::quiet_NaN());
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite>,
     unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false,MapView view={});
 std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,

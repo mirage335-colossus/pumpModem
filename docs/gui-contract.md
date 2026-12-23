@@ -29,6 +29,12 @@ uses **IC-7100 USB** to follow RF Shift without changing RF power. Satellite
 takes exclusive tracking control with the paired USB codec and shows its
 own live map. Its full-window and tab views share the same projection,
 camera, station and satellite. Escape returns from the expanded map.
+Both modems keep a horizontal time scrollbar below each satellite map and
+globe, including the expanded view. The shared cursor for each modem
+previews 24 hours of orbital geometry and day/night shading without
+advancing the receiver, scheduling a message or tuning the radio.
+Legacy follows live time at the left edge. Matrix also retains simulation
+history and provides **Follow receiver** to return from either direction.
 The mouse wheel over the satellite list scrolls its rows. If all rows
 fit, the enclosing page can scroll. Neither action should seek the
 waterfall history or scroll another editor.

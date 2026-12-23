@@ -1,6 +1,7 @@
 #include "satellite_map.hpp"
 #include "satellite_globe.hpp"
 #include "../legacy/world_map.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,6 +34,33 @@ Color blend(Color a,Color b,double t) {
     return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};
 }
 unsigned char byte(double v) {return static_cast<unsigned char>(std::lround(std::clamp(v,0.,255.)));}
+// The twilight band is a visual approximation to atmospheric scattering.
+// Keep the night side legible and paint overlays after the illumination.
+Color sunlight(Color surface,double cosine,double coverage=1.) {
+    const double t=std::clamp((cosine+.105)/.21,0.,1.); // civil twilight
+    const double daylight=t*t*(3.-2.*t);
+    const Color night{surface.r*.38+2.,surface.g*.43+4.,surface.b*.53+9.};
+    return blend(surface,night,(1.-daylight)*coverage);
+}
+struct DiskSun {double east,north,forward;};
+DiskSun disk_sun(const legacy_ui::EarthDisk& disk,const satellite::SolarDirection& sun) {
+    const double lat=disk.latitude_deg*rad,lon=disk.longitude_deg*rad;
+    const double sl=std::sin(lat),cl=std::cos(lat),so=std::sin(lon),co=std::cos(lon);
+    const double meridian=sun.x*co+sun.y*so;
+    return {-sun.x*so+sun.y*co,-sl*meridian+cl*sun.z,cl*meridian+sl*sun.z};
+}
+Color illuminate_disk(Color p,const legacy_ui::EarthDisk& disk,DiskSun sun,unsigned x,unsigned y) {
+    if(!(disk.radius>0))return p;
+    const double dx=double(x)-disk.x,dy=disk.y-double(y),r=disk.radius;
+    if(std::abs(dx)>r+.5||std::abs(dy)>r+.5)return p;
+    const double distance=std::hypot(dx,dy);
+    const double coverage=std::clamp(r+.5-distance,0.,1.)*std::min(1.,std::numbers::pi*r*r);
+    if(coverage<=0)return p;
+    // Clamp the antialiased limb to the surface normal at the horizon.
+    const double scale=std::max(r,distance),east=dx/scale,north=dy/scale;
+    const double forward=std::sqrt(std::max(0.,1.-east*east-north*north));
+    return sunlight(p,east*sun.east+north*sun.north+forward*sun.forward,coverage);
+}
 bool valid(double lat,double lon) {
     return std::isfinite(lat)&&std::isfinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180;
 }
@@ -289,7 +317,7 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
 
 BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
                            unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded,
-                           std::optional<MapReception> reception,MapView view) {
+                           std::optional<MapReception> reception,MapView view,double utc) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);
     for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
     // The presentation owns a bounded snapshot. The caller may replace its
@@ -297,13 +325,23 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
     constexpr std::size_t max_decoded=256;
     if(decoded.size()>max_decoded)decoded=decoded.last(max_decoded);
     std::vector<satellite::Site> stations(decoded.begin(),decoded.end());
-    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded,reception,view](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+    const auto sun=satellite::solar_direction(utc);
+    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded,reception,view,sun](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
         const auto& d=req.damage;
         if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
         if(req.width>16384||req.height>16384)throw std::invalid_argument("Satellite map exceeds display bounds");
         const unsigned width=std::min(d.width,req.width-d.x),height=std::min(d.height,req.height-d.y);
         const SatelliteGlobe camera(req.width,req.height,view,sats);
         const auto r=viewport(req.width,req.height,expanded,camera);
+        const auto orbital_sun=sun&&r.globe?disk_sun(camera.orbit,*sun):DiskSun{};
+        const auto surface_sun=sun&&r.globe?disk_sun(camera.surface,*sun):DiskSun{};
+        // Precompute the equatorial projection once per column. Damage
+        // rectangles use global coordinates so tiled paints match full paints.
+        std::vector<double> solar_columns(width);
+        if(sun&&!r.globe&&r.width>1)for(unsigned i=0;i<width;++i) {
+            const double lon=(-180.+360.*(double(d.x+i)-r.x)/(r.width-1))*rad;
+            solar_columns[i]=sun->x*std::cos(lon)+sun->y*std::sin(lon);
+        }
         const auto pins=markers(sats,r);
         std::vector<Segment> lines,rings;
         std::vector<Label> labels;
@@ -460,6 +498,19 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         auto paint_row=[&](unsigned left,unsigned y,PixelBlock block) {
             for(unsigned i=0;i<width;++i)row[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
             if(r.width&&y>=r.y&&y<r.y+r.height) {
+                if(sun) {
+                    if(r.globe) {
+                        for(unsigned i=0;i<width;++i) {
+                            row[i]=illuminate_disk(row[i],camera.orbit,orbital_sun,left+i,y);
+                            if(camera.split)row[i]=illuminate_disk(row[i],camera.surface,surface_sun,left+i,y);
+                        }
+                    } else if(r.height>1) {
+                        const double lat=(90.-180.*(double(y)-r.y)/(r.height-1))*rad;
+                        const double cl=std::cos(lat),sz=std::sin(lat)*sun->z;
+                        for(unsigned i=0;i<width;++i)if(left+i>=r.x&&left+i<r.x+r.width)
+                            row[i]=sunlight(row[i],cl*solar_columns[i]+sz);
+                    }
+                }
                 for(const auto& line:lines)draw_segment(line,y,left,width,r,row);
                 auto marker=[&](Point m,Color color,bool active,bool enabled,bool station,double extent,bool backing) {
                     // On the inline map some real service radii are smaller

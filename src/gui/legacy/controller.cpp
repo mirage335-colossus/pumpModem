@@ -1732,6 +1732,12 @@ std::string Controller::practice_caption() const {return impl_->exercise.caption
 BitmapSource Controller::satellite_map(bool expanded) const {return impl_->satellites.map_bitmap(expanded);}
 std::uint64_t Controller::satellite_map_revision() const {return impl_->satellites.map_revision();}
 std::string Controller::satellite_map_caption() const {return impl_->satellites.map_caption();}
+void Controller::satellite_seek(int position,bool dragging) {
+    auto& p=*impl_;
+    if(!p.selected||p.closing||!p.satellites.visible()||reviewing_distress())return;
+    p.satellites.seek_map(position,dragging);
+    ++p.revision;
+}
 void Controller::satellite_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
     auto& p=*impl_;
     if(p.selected&&!p.closing&&!reviewing_distress()&&p.satellites.map_drag(x,y,w,h,revision,motion,expanded))++p.revision;

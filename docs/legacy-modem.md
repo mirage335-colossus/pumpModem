@@ -40,6 +40,11 @@ radio and stays in effect until you choose **Start tracking**. The
    Choose **3D globe** and drag to rotate the view. **Full map** expands
    either projection. On the globe, use **Rotate** or select an altitude
    scale of 1×, 10×, 1000× or 10000×. The scale changes the drawing only.
+   Drag the scrollbar below either map to preview up to 24 hours ahead.
+   The caption shows the selected station time. Positions, forward tracks,
+   rings and daylight follow that time. The darker side of Earth is night.
+   The radio and pass list stay live. You can rotate the preview without
+   selecting a new target. Return to the left edge for live map controls.
    Press **Escape** or **Back to Satellite** to return without retuning.
    **Setup** replaces the list with station controls and operating notes.
    Check the schedule and listen before calling. Auto can follow FO-29

@@ -82,11 +82,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
     map.bitmap=Bitmap::legacy_sat_map;
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
     map.purpose=ControlPurpose::presentation;
-    add(map,{0,59,644,256});
+    add(map,{0,53,644,249});
+    auto timeline=placed(Kind::scrollbar,F::legacy_sat_history,"Map time",Slot::none,page,
+        "Drag right to preview the next 24 hours. Drag to the left edge for the live map. The radio keeps tracking live.");
+    timeline.purpose=ControlPurpose::presentation;timeline.horizontal_scrollbar=true;timeline.wheel_step=60;
+    add(timeline,{0,303,644,17});
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
         "Choose a satellite to follow. Elevation and the planned RX dial in MHz are predictions. Visibility does not confirm that a relay is active.");
     list.list_row_height=24;list.scrollable=list.hide_label=true;
-    add(list,{644,59,536,256});
+    add(list,{644,53,536,262});
     // Station setup replaces the list, leaving the map and live controls
     // in place through pending edits, disconnection and reacquisition.
     setting(Kind::text,F::legacy_sat_latitude,{644,78,170,28},"Latitude °",

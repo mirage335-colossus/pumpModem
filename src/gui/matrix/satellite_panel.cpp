@@ -715,6 +715,7 @@ void SatellitePanel::source_changed() {
 }
 void SatellitePanel::clear_diagnostics() {
     fixes_.clear();forecasts_.clear();
+    grid_history_={};grids_changed_=true;
     for(auto& e:entries_) {
         e.evidence=0;e.observed=0;e.source.clear();e.last_use=0;
         e.decoded.clear();e.decoded_utc=e.fixed_utc=e.moving_utc=0;
@@ -917,6 +918,12 @@ void SatellitePanel::import(std::string_view text) {
 }
 bool SatellitePanel::activate(C command) {
     try {
+        if(command==C::satellite_follow) {
+            if(history_.empty())return false;
+            timeline_.follow();
+            render_cursor();
+            return true;
+        }
         if(command!=C::satellite_set_site)initialize();
         if(command==C::satellite_pick_rx||command==C::satellite_apply_rx) {
             if(transfer_||transmitting_watts_)return false;
@@ -924,7 +931,7 @@ bool SatellitePanel::activate(C command) {
             if(command==C::satellite_pick_rx) {
                 picking_rx_=!picking_rx_;
                 if(picking_rx_) {
-                    viewed_utc_.reset();drag_end_.reset();last_map_=0;
+                    timeline_.follow();last_map_=0;
                     hint="Left-click the map to place RX.";
                 } else hint=rx_draft_?"Apply RX or choose a destination.":"RX placement cancelled.";
                 dirty_=true;
@@ -1185,7 +1192,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         if(!geo_only())leo_target_=field(F::satellite_target).selected;
         for(std::size_t i=0;i<entries_.size();++i)
             if(catalog()[i].geostationary())entries_[i].enabled=false;
-        viewed_utc_.reset();drag_end_.reset();
+        timeline_.follow();
     }
     state.selected=id;
     if(f==F::satellite_orbit) {
@@ -1218,10 +1225,8 @@ bool SatellitePanel::select(F f,std::string_view id) {
     if(f==F::satellite_map_filter) {
         // Visibility belongs to the viewer. Preserve the playback cursor
         // and all live observations, including those for hidden beacons.
-        if(viewed_utc_) {
-            const auto next=std::ranges::upper_bound(history_,*viewed_utc_,{},&MapState::utc);
-            render_map(*viewed_utc_,*std::prev(next));
-        } else dirty_=true;
+        if(timeline_.selection())render_cursor();
+        else dirty_=true;
         return true;
     }
     if(f==F::satellite_area||f==F::satellite_country||f==F::satellite_region) {
@@ -1294,7 +1299,7 @@ bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint6
         // One diameter sweeps a hemisphere, even when the fitted Earth in
         // the orbital view is smaller than a pixel.
         rotation_=Rotation{x,y,w,h,expanded,view_,90./std::max(1.,camera.surface.radius),picking_rx_,
-                           revision==revision_&&!dirty_&&!viewed_utc_&&!transfer_&&!transmitting_watts_,{}};
+                           revision==revision_&&!dirty_&&!timeline_.selection()&&!transfer_&&!transmitting_watts_,{}};
         if(rotation_->editable&&!picking_rx_)
             if(const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))rotation_->target=track_sources_.at(*pin).index;
         return false;
@@ -1308,7 +1313,7 @@ bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint6
     return true;
 }
 void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
-    if(revision!=revision_||dirty_||!initialized_||viewed_utc_||transfer_||transmitting_watts_)return;
+    if(revision!=revision_||dirty_||!initialized_||timeline_.selection()||transfer_||transmitting_watts_)return;
     // A quick press and release can span several simulated frames. Require
     // the same target under both painted points. Direct clicks from hosts
     // without drag support still use the single displayed revision above.
@@ -1348,7 +1353,7 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
     } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))select(F::satellite_list,key(track_sources_.at(*pin).index));
 }
 BitmapSource SatellitePanel::map(bool expanded) const {
-    return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded,reception_,view_);
+    return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded,reception_,view_,timeline_.utc());
 }
 void SatellitePanel::remember(const Detection& d) {
     if(!d.qth||d.kind==Detection::power)return;
@@ -2055,14 +2060,12 @@ bool SatellitePanel::MapState::same_as(const MapState& b) const {
                         x.watts,x.gain_db,x.margin_db,x.noise,x.automatic_power,x.scenario,x.courtesy,x.relay_model,x.qo100,x.bands,
                         x.peer_gain_db,x.trims,x.shared_cn0_db_hz,x.indoor_loss_db);
     };
-    return inputs(*this)==inputs(b)&&modes==b.modes&&adjustments==b.adjustments&&std::ranges::equal(grids,b.grids,[](Site a,Site b) {
-        return a.latitude_deg==b.latitude_deg&&a.longitude_deg==b.longitude_deg;
-    });
+    return inputs(*this)==inputs(b)&&modes==b.modes&&adjustments==b.adjustments;
 }
 void SatellitePanel::reset_history() {
-    history_.clear();viewed_utc_.reset();drag_end_.reset();
+    history_.clear();timeline_={};
     auto& control=field(F::satellite_history);
-    control.enabled=false;control.scroll={};
+    control.enabled=true;control.scroll=timeline_.scroll();
 }
 std::optional<Position> SatellitePanel::TrackSource::at(double when) const {
     return adjusted_position(orbit,when,site,fit.current(when)?fit:Adjustment{});
@@ -2071,7 +2074,12 @@ std::vector<Site> SatellitePanel::TrackSource::sample(MapView view) const {
     return future_track(utc,orbit.period_seconds(),[this](double when){return at(when);},view);
 }
 void SatellitePanel::render_map(double utc,const MapState& state) {
-    map_grids_=state.grids;map_radius_=state.radius;
+    if(simulating_)map_grids_=grid_history_.at(utc);
+    else {
+        map_grids_.clear();
+        for(const auto& fix:fixes_)if(fix.utc<=utc&&utc-fix.utc<=day)map_grids_.push_back(*fix.qth);
+    }
+    map_radius_=state.radius;
     pins_.clear();track_sources_.clear();
     for(std::size_t i=0;i<state.modes.size();++i) {
         const auto& m=catalog()[i];
@@ -2081,14 +2089,15 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
         const auto& orbit=orbits_.at(m.norad);
         TrackSource source{i,utc,orbit,predictions_.site.value_or(Site{}),
                            a!=state.adjustments.end()?a->second:Adjustment{}};
-        const auto p=viewed_utc_?source.at(utc):entries_[i].position;
+        const auto p=timeline_.selection()?source.at(utc):entries_[i].position;
         if(!p)continue;
-        const auto flags=state.modes[i];
+        const auto& marker=state.modes[i];
+        const bool recent=marker.observed<=utc&&utc-marker.observed<=day;
         MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
-                         bool(flags&1),bool(flags&2),flags>>2,{}};
+                         marker.enabled,marker.active,recent?marker.evidence:0,{}};
         if(!m.receive_only()) {
-            pin.coverage_rad=viewed_utc_?
-                map_range(m,p->altitude_km,state.budget,state.auto_courtesy,state.offset,flags&1):entries_[i].coverage_rad;
+            pin.coverage_rad=timeline_.selection()?
+                map_range(m,p->altitude_km,state.budget,state.auto_courtesy,state.offset,marker.enabled):entries_[i].coverage_rad;
             if(simulating_)
                 pin.relay_off=!spacecraft_state(orbit,m,utc,state.budget.scenario).relay;
         }
@@ -2097,60 +2106,53 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
     }
     ++revision_;
 }
-void SatellitePanel::update_scroll() {
-    auto& control=field(F::satellite_history);
-    const double start=history_.front().utc;
-    if(drag_end_&&*drag_end_<=start)drag_end_.reset();
-    const double end=drag_end_.value_or(last_map_);
-    const int span=static_cast<int>(std::ceil(end-start));
-    const int position=viewed_utc_?static_cast<int>(std::floor(*viewed_utc_-start)):span;
-    control.scroll={std::clamp(position,0,span),span,std::clamp(span/20,1,600)};
-    control.enabled=span>0;
+void SatellitePanel::render_cursor() {
+    field(F::satellite_history).scroll=timeline_.scroll();
+    const double utc=timeline_.utc();
+    // Only settings and actual observations are historical. The orbit, link
+    // footprint and sunlight are computed at the cursor, even beyond the DSP.
+    const auto next=std::ranges::upper_bound(history_,utc,{},&MapState::utc);
+    render_map(utc,next==history_.begin()?history_.front():*std::prev(next));
 }
 void SatellitePanel::update_history(double utc) {
-    MapState state{utc,predictions_.radius_miles,{},{},adjustments(),settings(),automatic_courtesy(),custom_offset_};
+    MapState state{utc,predictions_.radius_miles,{},adjustments(),settings(),automatic_courtesy(),custom_offset_};
     for(std::size_t i=0;i<entries_.size();++i) {
         const auto& e=entries_[i];
-        state.modes.push_back(static_cast<unsigned char>(e.enabled|((i==active_)<<1)|(e.evidence<<2)));
+        state.modes.push_back({e.enabled,i==active_,e.evidence,e.observed});
     }
-    for(const auto& fix:fixes_)state.grids.push_back(*fix.qth);
+    const double previous=last_map_;
     last_map_=utc;
-    if(!simulating_) {
-        render_map(utc,state);
-        return;
-    }
-    // Timestamp the first display of each change, not the earlier burst
-    // midpoint. A later decoder result cannot appear on an earlier map.
+    // Live preview needs only the latest settings. In simulation timestamp
+    // each change at the completed step, never before the decoder result.
+    if(!simulating_)history_.clear();
     while(!history_.empty()&&history_.back().utc>=utc)history_.pop_back();
-    if(history_.empty()||!history_.back().same_as(state))history_.push_back(std::move(state));
+    const bool changed=history_.empty()||!history_.back().same_as(state);
+    if(changed)history_.push_back(std::move(state));
     const double cutoff=utc-7*day;
     while(history_.size()>32768||(history_.size()>1&&history_[1].utc<=cutoff))history_.pop_front();
     history_.front().utc=std::max(cutoff,history_.front().utc);
-    if(!viewed_utc_)render_map(utc,history_.back());
-    else if(*viewed_utc_<history_.front().utc) {
-        viewed_utc_=history_.front().utc;
-        render_map(*viewed_utc_,history_.front());
-    }
-    update_scroll();
+    grid_history_.discard_before(history_.front().utc);
+    const auto held=timeline_.selection();
+    timeline_.update(utc,history_.front().utc);
+    // Late decodes can add a dot to an already held map at the time of
+    // the burst. Later bursts must never change an earlier map.
+    if(!held||grids_changed_||held!=timeline_.selection()||(*held>=previous&&(*held<utc||changed)))
+        render_cursor();
+    else field(F::satellite_history).scroll=timeline_.scroll();
+    grids_changed_=false;
 }
 bool SatellitePanel::seek(int position,bool dragging) {
-    const auto& control=field(F::satellite_history);
-    if(!simulating_||history_.empty()||!control.enabled)return false;
-    if(dragging&&!drag_end_)drag_end_=last_map_;
-    if(!dragging)drag_end_.reset();
-    if(position>=control.scroll.maximum) {
-        viewed_utc_.reset();
-        render_map(last_map_,history_.back());
-    } else {
-        viewed_utc_=history_.front().utc+std::max(0,position);
-        const auto next=std::ranges::upper_bound(history_,*viewed_utc_,{},&MapState::utc);
-        render_map(*viewed_utc_,*std::prev(next));
-    }
-    update_scroll();
+    if(history_.empty())return false;
+    timeline_.seek(position,dragging);
+    render_cursor();
     return true;
 }
 std::string SatellitePanel::map_caption() const {
-    if(viewed_utc_)return "Map history · "+local_label(*predictions_.site,*viewed_utc_,true)+" · FSK range · dashed = off";
+    if(const auto utc=timeline_.selection()) {
+        const auto label=*utc>last_map_?"Preview · ":"Map history · ";
+        return label+local_label(*predictions_.site,*utc,true)+" · "+std::to_string(map_grids_.size())+
+            (map_grids_.size()==1?" grid":" grids");
+    }
     if(simulating_)return "Following latest · nominal FSK range · dashed = relay off · dots = grids";
     return "Rings = predicted FSK range · X none · + power / FT · dots = grids (24 h)";
 }
@@ -2204,7 +2206,9 @@ void SatellitePanel::advance_simulation(double wall) {
             simulation_=std::make_unique<SurveySimulation>(std::move(setup),simulated_utc_);
             rate_start_=0;
         }
+        const auto decoded=simulated_.ft4+simulated_.ft8;
         simulated_=simulation_->advance(elapsed,speed_);
+        if(simulated_.ft4+simulated_.ft8!=decoded)grids_changed_|=grid_history_.merge(simulated_.grids);
         if(simulated_.utc>0)simulated_utc_=simulated_.utc;
         for(const auto& fix:simulated_.locations)remember(fix);
         active_=simulated_.selection.index;

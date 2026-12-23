@@ -1,5 +1,6 @@
 #pragma once
 #include "satellite_map.hpp"
+#include "../satellite_timeline.hpp"
 #include "../ui_contract.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "datapump/legacy/session.hpp"
@@ -48,7 +49,8 @@ public:
     void toggle_setup();
     BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded);}
     std::uint64_t map_revision() const {return map_.revision();}
-    std::string map_caption() const {return map_.caption();}
+    std::string map_caption() const;
+    void seek_map(int position,bool dragging);
     bool map_reports(std::span<const MapPoint> points,std::uint64_t revision) {return map_.reports(points,revision);}
     bool map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right=false,bool expanded=false);
     bool map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded=false) {
@@ -96,6 +98,11 @@ private:
     satellite::Site site_{30.503322,-97.801092};
     std::map<int,satellite::Orbit> orbits_;
     SatelliteMap map_;
+    SatelliteTimeline map_time_;
+    std::vector<SatelliteMap::Location> map_positions_;
+    std::optional<std::size_t> map_selected_;
+    double map_now_=0,map_minimum_=5;
+    void render_map();
     bool setup_=false;
     GeoConverters geo_;
     bool geo_selected() const;

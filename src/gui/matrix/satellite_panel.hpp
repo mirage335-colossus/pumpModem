@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../satellite_timeline.hpp"
 #include "ic7100_hardware.hpp"
 #include "satellite_acquisition.hpp"
 #include "satellite_map.hpp"
@@ -133,8 +134,13 @@ private:
     struct MapState {
         double utc;
         unsigned radius;
-        std::vector<unsigned char> modes;
-        std::vector<satellite::Site> grids;
+        struct Marker {
+            bool enabled,active;
+            int evidence;
+            double observed;
+            bool operator==(const Marker&) const=default;
+        };
+        std::vector<Marker> modes;
         std::map<int,satellite::Adjustment> adjustments;
         SatelliteSettings budget;
         bool auto_courtesy;
@@ -144,7 +150,7 @@ private:
     void reset_history();
     void render_map(double utc,const MapState&);
     void update_history(double utc);
-    void update_scroll();
+    void render_cursor();
     void observe(double utc);
     void collect_fit();
     void choose(double utc,bool transmitting,bool automatic_usb);
@@ -255,9 +261,11 @@ private:
     std::vector<MapSatellite> pins_;
     std::vector<TrackSource> track_sources_;
     std::vector<satellite::Site> map_grids_;
+    satellite::GridHistory grid_history_;
+    bool grids_changed_=false;
     unsigned map_radius_=5;
     std::deque<MapState> history_;
-    std::optional<double> viewed_utc_,drag_end_;
+    SatelliteTimeline timeline_;
     std::uint64_t revision_=0;
     std::uint64_t context_revision_=0;
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)

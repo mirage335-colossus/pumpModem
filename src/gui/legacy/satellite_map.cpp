@@ -17,9 +17,8 @@ double visibility_radius(double h,double minimum_deg) {
 
 void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<const Location> positions,
                           const std::map<int,Orbit>& orbits,const std::map<int,Adjustment>& adjustments,
-                          std::optional<std::size_t> selected) {
-    // Radio updates run more frequently than a visible change on a world map.
-    if(fresh_&&selected_==selected&&utc>=utc_&&utc-utc_<1.)return;
+                          std::optional<std::size_t> selected,bool propagate) {
+    if(fresh_&&selected_==selected&&utc==utc_)return;
     utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;
     pins_.clear();indices_.clear();
     for(const auto& item:positions) {
@@ -31,7 +30,14 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
         if(selected&&catalog()[*selected].norad==id&&!active)continue;
         if(std::ranges::any_of(indices_,[id](auto i){return catalog()[i].norad==id;}))continue;
         if(!orbits.contains(id))continue;
-        const auto& p=item.position;
+        auto position=std::optional<Position>{item.position};
+        if(propagate) {
+            const auto fit=adjustments.find(id);
+            position=adjusted_position(orbits.at(id),utc,site,
+                fit!=adjustments.end()&&fit->second.current(utc)?fit->second:Adjustment{});
+        }
+        if(!position)continue;
+        const auto& p=*position;
         matrix_ui::MapSatellite pin{id==7530&&!active?"AO-7":std::string(m.name),
                                    p.latitude_deg,p.longitude_deg,p.altitude_km,
                                    item.compatible||active,active,-1,{}};
@@ -124,7 +130,7 @@ std::optional<Site> SatelliteMap::location(unsigned x,unsigned y,unsigned w,unsi
     return matrix_ui::satellite_site(x,y,w,h,expanded,view_,pins_);
 }
 BitmapSource SatelliteMap::bitmap(bool expanded) const {
-    return matrix_ui::satellite_map(pins_,site_,5,reports_,expanded,{},view_);
+    return matrix_ui::satellite_map(pins_,site_,5,reports_,expanded,{},view_,utc_);
 }
 std::string SatelliteMap::caption() const {
     const auto camera=view_.globe?"3D · altitude "+std::to_string(view_.exaggeration)+"× · ":std::string{};

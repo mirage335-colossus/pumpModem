@@ -99,7 +99,7 @@ enum class Field {
     satellite_projection, satellite_exaggeration, satellite_rotation, satellite_ft_intensive, satellite_orbit,
     legacy_sat_operation, legacy_sat_target, legacy_sat_list, legacy_sat_latitude, legacy_sat_longitude,
     legacy_sat_port, legacy_sat_offset, legacy_sat_power, legacy_sat_minimum, legacy_sat_status, legacy_sat_detail,
-    legacy_sat_projection, legacy_sat_exaggeration, legacy_sat_rotation, legacy_scan_list, legacy_scan_status,
+    legacy_sat_projection, legacy_sat_exaggeration, legacy_sat_rotation, legacy_sat_history, legacy_scan_list, legacy_scan_status,
     legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_slot, legacy_ft_status,
     satellite_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
@@ -161,7 +161,7 @@ enum class Command {
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
     legacy_sat_apply, legacy_sat_listen, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
-    satellite_show_calibration, satellite_reset_calibration
+    satellite_show_calibration, satellite_reset_calibration, satellite_follow
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

@@ -58,6 +58,32 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite daylight and time preview, 22 December 2026 Central
+
+The [map checks](../tests/test_satellite_map.cpp) cover day and night
+on flat and rotated views, including partial repaints. The
+[Matrix panel checks](../tests/test_satellite_panel.cpp) compare preview
+geometry with a later simulation frame at the same instant. They also
+hold a preview while decoding, rewind to before a report and advance past
+its 24-hour lifetime. The [grid tests](../tests/test_satellite_simulation.cpp)
+cover repeat and out-of-order reports. A fractional receiver step originally
+moved the scrollbar by one second. Both the live marker and the held time
+now use the same origin. The [Legacy checks](../tests/test_satellite_legacy.cpp)
+exposed a difference on return to live when the radio had updated between
+frames. Legacy now caches the positions for the painted frame. The radio
+checks use a fake device. No on-air operation was needed. All 16 focused
+checks and all 28 contract checks passed, as did the native FLTK
+`--legacy-presentation` check under Xvfb.
+
+In the default GUI under Xvfb, the selected time held across a switch
+from an inline simulation preview to the expanded globe while listening
+continued. A separate native check on a Ryzen 5 PRO 5650U sought 48
+successive half-hour positions per view from Unix time 1800000000, with
+the receiver idle. Median times to update geometry were approximately
+0.6 ms flat and 0.7 ms globe. Rendering each full 1200 × 620 RGB image
+took about 35 and 38 ms respectively at the median. These local timings
+exclude desktop compositing and concurrent decoding.
+
 ## Legacy Satellite wheel routing, 22 December 2026 Central
 
 On the default FLTK desktop, a wheel event over a satellite list with

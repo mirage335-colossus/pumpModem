@@ -117,6 +117,20 @@ struct RelayActivity {
     // interference. Kept separate from the detector's estimate on PCM.
     std::optional<double> peak_ft4_db;
 };
+// A decoded grid is visible for the 24 hours following its burst midpoint.
+// Overlapping sightings form one continuous interval, including when the
+// receiver completed several decodes between display updates.
+class GridHistory {
+public:
+    void report(Site site,double utc);
+    bool merge(const GridHistory&);
+    void discard_before(double utc);
+    std::vector<Site> at(double utc) const;
+private:
+    struct Interval {Site site;double first,last;};
+    std::vector<Interval> spans_;
+    bool include(Interval);
+};
 struct SurveyState {
     double utc=0;
     Selection selection;
@@ -129,6 +143,7 @@ struct SurveyState {
     std::vector<std::optional<Detection>> evidence;
     // Latest decode per reported grid, in time order, up to 64 in 24 h.
     std::vector<Detection> locations;
+    GridHistory grids;
     std::vector<SpectrumRow> rows;
     std::uint64_t ft4=0,ft8=0,power=0;
     // Synthetic receiver learning stays separate from the saved predictions.

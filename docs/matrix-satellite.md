@@ -227,22 +227,34 @@ that time, so the track can finish at a different longitude. A geostationary
 satellite may trace only a small path. **2D map** shows three quarters of
 a period, up to 90 minutes.
 
-Drag the scrollbar under either map to see an earlier position,
-footprint, evidence marker or reported grid. Tracks then run forward from
-that earlier time. The caption shows the time under review. Move the thumb to
-the far right to **follow the latest** again. Both sizes share the same
-cursor. During review the receiver, clocks, list, radio status and waterfall
-keep advancing. Clicks on the historical map cannot move the station or
-toggle a relay.
+Drag the horizontal scrollbar below the map to **preview the next 24 hours**
+in Live or Simulation. The right end is one day beyond the receiver clock.
+In Simulation the left part of the bar also covers completed history.
+**Follow receiver** returns to the current live or processed simulation
+time. The caption shows the selected station time. The tab and expanded
+map share the same cursor, including when you rotate the globe.
+
+The shaded part of Earth is in darkness. The soft edge approximates
+twilight. A spacecraft above the night side can still see the Sun.
+The map computes sunlight, positions, forward tracks and footprints
+directly for the selected instant using local data. Previewing a later
+pass does not wait for signal processing or run it ahead. The receiver,
+clocks, list, radio status and waterfall keep advancing independently.
+Clicks on a held map cannot move the station or toggle a relay.
 
 History is local to the session. The display retains up to seven simulated
 days or 32,768 changes, whichever fills first. Positions are recalculated
 for the requested second. Rings use the link settings in effect at the
 displayed time. The **R** values in the list follow the latest time.
 Switching orbit returns to the latest map and keeps the history available.
-The orbit selector filters past and current maps alike. Markers reflect
-what the display knew at the time under review. A result
-first seen on a later refresh stays off earlier maps.
+The orbit selector filters past and current maps alike. Relay evidence
+uses the completed receiver snapshots. Simulated FT4 and FT8 grid dots
+use the estimated burst midpoint once the receiver has decoded the grid.
+Rewind across a pass to see the dots appear in signal time, even when
+several decodes arrived in one screen refresh. A dot lasts 24 hours from
+each report. Repeats extend its visibility without erasing earlier
+appearances. A future preview can show still-recent reports but never
+invents a future decode.
 Leaving Satellite, moving the station, switching audio source or replacing
 predictions clears this history. The scrollbar does not replay audio.
 

@@ -526,10 +526,18 @@ void satellite_navigation() {
     app.bitmap_pointer(*map,400,220,802,441,false,globe_revision,false,true);
     app.bitmap_pointer(*map,480,240,802,441,true,globe_revision,false,true);
     check(app.bitmap(*map).revision>globe_revision,"Legacy full map globe did not rotate");
+    const auto& timeline=overlay_control(F::legacy_sat_history);
+    const auto radio_status=app.field(F::legacy_sat_status).text;
+    app.scroll(timeline,86400,false);
+    check(app.bitmap(*map).caption.starts_with("Preview")&&app.field(timeline.field).scroll.position==86400&&
+          app.field(F::legacy_sat_status).text==radio_status,"Legacy preview changed the station or missed the next day");
     app.select(overlay_control(F::legacy_sat_projection),"flat");
     check(!app.bitmap(*map).pannable&&app.overlay()==overlay,"Legacy full map failed to switch back to flat");
     check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.page()==P::legacy_satellite,
           "Escape did not return from Legacy full map");
+    check(app.field(F::legacy_sat_history).scroll.position==86400,"Legacy map lost its cursor on return");
+    app.scroll(sat(F::legacy_sat_history),0,false);
+    check(app.field(F::legacy_sat_history).scroll.position==0,"inline Legacy map did not resume tracking");
     check(app.field(F::legacy_ft_slot).enabled&&app.field(F::legacy_ft_slot).selected=="any",
           "FT8 satellite preset needs a next-available UTC slot by default");
     app.select(sat(F::legacy_ft_slot),"even");

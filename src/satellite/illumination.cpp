@@ -67,6 +67,13 @@ double visible_disk(double earth, double sun, double separation) {
 }
 } // namespace
 
+std::optional<SolarDirection> solar_direction(double utc) {
+    if (!std::isfinite(utc) || utc < -2208988800. || utc >= 4133980800.) return {};
+    const auto p=sun_position(utc);
+    const double length=norm(p);
+    return SolarDirection{p.x/length,p.y/length,p.z/length};
+}
+
 double sunlight_fraction(const Position& p, double utc) {
     // The approximation is intended for near-Earth satellites. Reject
     // invalid coordinates and dates outside the supported ephemeris interval.

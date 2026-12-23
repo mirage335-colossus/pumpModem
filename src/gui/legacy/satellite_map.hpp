@@ -20,7 +20,7 @@ public:
     };
     void update(double utc,satellite::Site site,double minimum_deg,std::span<const Location>,
                 const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&,
-                std::optional<std::size_t> selected);
+                std::optional<std::size_t> selected,bool propagate=false);
     void invalidate() {fresh_=false;drag_.reset();}
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}

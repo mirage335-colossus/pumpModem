@@ -69,6 +69,7 @@ public:
     BitmapSource satellite_map(bool expanded=false) const;
     std::uint64_t satellite_map_revision() const;
     std::string satellite_map_caption() const;
+    void satellite_seek(int position,bool dragging);
     void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool,bool expanded=false);
     void satellite_drag(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool motion,bool expanded);
     BitmapSource map_bitmap() const;

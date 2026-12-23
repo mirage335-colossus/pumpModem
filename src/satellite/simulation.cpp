@@ -24,6 +24,39 @@ constexpr double step_seconds=.125;
 constexpr double day=86400;
 }
 
+bool GridHistory::include(Interval span) {
+    // A delayed decode may bridge two previously separate intervals.
+    for(auto it=spans_.begin();it!=spans_.end();) {
+        if(it->site.latitude_deg!=span.site.latitude_deg||it->site.longitude_deg!=span.site.longitude_deg||
+           it->last<span.first||span.last<it->first) {++it;continue;}
+        if(it->first<=span.first&&it->last>=span.last)return false;
+        span.first=std::min(it->first,span.first);
+        span.last=std::max(it->last,span.last);
+        it=spans_.erase(it);
+    }
+    spans_.insert(std::ranges::upper_bound(spans_,span.last,{},&Interval::last),span);
+    // At most eight disjoint periods per grid across seven days of review.
+    if(spans_.size()>8*256)spans_.erase(spans_.begin());
+    return true;
+}
+void GridHistory::report(Site site,double utc) {
+    if(std::isfinite(utc))include({site,utc,utc+day});
+}
+bool GridHistory::merge(const GridHistory& other) {
+    bool changed=false;
+    if(this!=&other)for(const auto& span:other.spans_)changed|=include(span);
+    return changed;
+}
+void GridHistory::discard_before(double utc) {
+    spans_.erase(spans_.begin(),std::ranges::lower_bound(spans_,utc,{},&Interval::last));
+}
+std::vector<Site> GridHistory::at(double utc) const {
+    std::vector<Site> result;
+    for(const auto& span:spans_)if(span.first<=utc&&utc<=span.last)result.push_back(span.site);
+    if(result.size()>256)result.erase(result.begin(),result.end()-256);
+    return result;
+}
+
 // An illustrative mean-motion error, bounded to avoid implying reliable
 // extrapolation. Near the TLE epoch the drift is 0.35 s/day for lower LEO
 // and 0.10 s/day for longer-period LEO. No assigned error for GEO.
@@ -271,6 +304,8 @@ struct SurveyScene::Impl {
     }
     void remember(const Detection& d) {
         if(!d.qth||d.kind==Detection::power)return;
+        view.grids.discard_before(view.utc);
+        view.grids.report(*d.qth,d.utc);
         auto& points=view.locations;
         const auto old=std::ranges::find_if(points,[&](const Detection& other) {
             return other.qth->latitude_deg==d.qth->latitude_deg&&other.qth->longitude_deg==d.qth->longitude_deg;

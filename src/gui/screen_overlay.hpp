@@ -38,7 +38,7 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     map.bitmap=Bitmap::legacy_sat_map;map.scope=ScreenScope::legacy;
     map.hide_label=true;map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
     map.help="Drag the globe to rotate. Select a satellite or right-click to set your station. Escape returns to Satellite.";
-    map.placement={.left=8,.top=64,.right=8,.bottom=28};map.instance=1;
+    map.placement={.left=8,.top=64,.right=8,.bottom=32};map.instance=1;
     Control back{Kind::action,Field::count,Command::dismiss_overlay};
     back.scope=ScreenScope::legacy;back.label="Back to Satellite";
     back.placement={.left=8,.top=24,.width=153,.height=30};back.instance=2;
@@ -53,6 +53,13 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     choice(Field::legacy_sat_projection,169,"Map view");
     choice(Field::legacy_sat_exaggeration,367,"Altitude scale");
     choice(Field::legacy_sat_rotation,565,"Rotate globe");
+    Control timeline{Kind::scrollbar,Field::legacy_sat_history};
+    timeline.scope=ScreenScope::legacy;timeline.purpose=ControlPurpose::presentation;
+    timeline.horizontal_scrollbar=true;timeline.wheel_step=60;timeline.label="Map time";
+    timeline.help="Drag right to preview the next 24 hours. Drag to the left edge for the live map.";
+    timeline.placement={.left=8,.right=8,.bottom=7,.height=19,.anchor_bottom=true};
+    timeline.instance=static_cast<unsigned>(view.controls.size()+1);
+    view.controls.push_back(timeline);
     return view;
 }
 // The same live map remains interactive at the overlay's current dimensions.
@@ -140,15 +147,19 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     Control east=north;east.label="Lon °";east.placement.left=698;east.instance=22;
     Control history{Kind::scrollbar,Field::satellite_history};
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
-    history.horizontal_scrollbar=true;history.label="Simulation map history";
-    history.help="Move to the right end to follow the latest map. Reviewing earlier times leaves the receiver running.";
+    history.horizontal_scrollbar=true;history.wheel_step=60;history.label="Map time";
+    history.help="Review simulation history or preview the next 24 hours. Only the map moves.";
+    Control follow{Kind::action,Field::count,Command::satellite_follow};
+    follow.scope=ScreenScope::matrix;follow.label="Follow receiver";follow.instance=26;
+    follow.help="Return to the current live or processed simulation time.";
+    follow.placement={.right=8,.bottom=7,.width=144,.height=22,.anchor_right=true,.anchor_bottom=true};
     auto [projection,exaggeration,rotate]=matrix_ui::satellite_view_choices();
     projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};projection.instance=23;
     exaggeration.placement={.left=113,.bottom=7,.width=133,.height=22,.anchor_bottom=true};exaggeration.instance=24;
     rotate.placement={.left=254,.bottom=7,.width=92,.height=22,.anchor_bottom=true};rotate.instance=25;
-    history.placement={.left=354,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
+    history.placement={.left=354,.right=160,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
     view.controls={map,back,area,country,region,place,filter_label,filter,matches,orbit,satellites,clocks,
-                   pick,peer,radius,north,lat,east,lon,apply,status,projection,exaggeration,rotate,history};
+                   pick,peer,radius,north,lat,east,lon,apply,status,projection,exaggeration,rotate,history,follow};
     return view;
 }
 }

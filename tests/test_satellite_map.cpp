@@ -1,6 +1,7 @@
 #include "../src/gui/matrix/satellite_map.hpp"
 #include "../src/gui/matrix/satellite_globe.hpp"
 #include "../src/gui/legacy/world_map.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -103,10 +104,48 @@ void globe() {
     check(difference_near(with_track,without,w/2,h/2)==0&&with_track.pixels()!=without.pixels(),
           "Back arc not clipped to Earth");
 }
+void solar_shading() {
+    constexpr double j2000=946728000.,half_day=43200.;
+    const auto noon=datapump::satellite::solar_direction(j2000);
+    const auto midnight=datapump::satellite::solar_direction(j2000+half_day);
+    check(noon&&midnight&&std::abs(std::hypot(noon->x,noon->y,noon->z)-1)<1e-12&&
+          noon->x>.90&&noon->z<-.38&&noon->z>-.40&&midnight->x<-.90,
+          "Solar direction disagrees with J2000 near-solstice position");
+    check(!datapump::satellite::solar_direction(std::numeric_limits<double>::quiet_NaN())&&
+          !datapump::satellite::solar_direction(4133980800.),"Invalid solar epoch accepted");
+    constexpr unsigned w=640,h=360;
+    const auto flat=satellite_map({}, {},5,{},false,{}, {},j2000);
+    const auto later=satellite_map({}, {},5,{},false,{}, {},j2000+half_day);
+    const auto base=satellite_map({}, {});
+    const auto day=render(flat,w,h,PixelFormat::rgb24,false);
+    const auto night=render(later,w,h,PixelFormat::rgb24,false);
+    const auto unshaded=render(base,w,h,PixelFormat::rgb24,false);
+    const auto [noon_x,noon_y]=project(0,0,w,h);
+    const auto [night_x,night_y]=project(0,170,w,h);
+    check(rgb(day,noon_x,noon_y)==rgb(unshaded,noon_x,noon_y)&&
+          rgb(night,noon_x,noon_y)[1]<rgb(day,noon_x,noon_y)[1]-15&&
+          rgb(day,night_x,night_y)[1]<rgb(unshaded,night_x,night_y)[1]-15,
+          "Flat map did not move the day/night boundary with UTC");
+    for(const auto view:{MapView{},MapView{true,-23,0,1},MapView{true,23,-179,1},
+                         MapView{true,78,175,1000}}) {
+        const auto source=satellite_map({}, {},5,{},true,{},view,j2000);
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(source,w,h,format,false).pixels()==render(source,w,h,format,true).pixels(),
+                  "Partial sunlight repaint mismatch");
+    }
+    for(const auto view:{MapView{true,-23,0,1},MapView{true,23,-179,1}}) {
+        const auto shaded=render(satellite_map({}, {},5,{},true,{},view,j2000),w,h,PixelFormat::rgb24,false);
+        const auto plain=render(satellite_map({}, {},5,{},true,{},view),w,h,PixelFormat::rgb24,false);
+        const auto& a=rgb(shaded,w/2,h/2);
+        const auto& b=rgb(plain,w/2,h/2);
+        check(view.latitude_deg<0?a==b:a[1]<b[1]-15,"Globe camera did not rotate sunlight with Earth");
+    }
+}
 }
 int main() {
     try {
         globe();
+        solar_shading();
         // Live and historical views both pass the displayed UTC. No points
         // may precede it, even when the simulation has advanced since seek.
         for(const double displayed:{1800000000.,1800000500.,1799990000.}) {
