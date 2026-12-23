@@ -7,7 +7,18 @@
 #include "datapump/satellite/noise.hpp"
 #include "datapump/satellite/uplink.hpp"
 
+#include <string_view>
+
 namespace datapump::gui::matrix_ui {
+// Fixed rendezvous in the spacecraft frame. A numeric offset (including
+// zero) replaces Auto. Neither endpoint infers a channel from local noise.
+struct MatrixChannel {
+    double offset_hz; // From the catalog uplink center, before trim or Doppler.
+    std::string_view reason;
+    double ft_guard_hz=0; // Distance from the lower downlink edge, where applicable.
+};
+MatrixChannel matrix_channel(const satellite::Mode&);
+
 // The residual covers both stations' complete converted path after
 // correction, including the LNB, exciter, converter and relay. An entered
 // LO frequency alone is not a measurement of either error or slew.
@@ -83,6 +94,7 @@ struct SatellitePlacement {
     SatellitePlacementKind kind=SatellitePlacementKind::invalid;
     double low_hz=0,high_hz=0;
 };
+bool overlaps_ft_window(const satellite::Mode&,const SatellitePlacement&,double tx_trim_hz);
 SatellitePlacement satellite_placement(const satellite::Mode&,double offset,
                                       const SatelliteSettings&,const matrix::Profile&);
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,

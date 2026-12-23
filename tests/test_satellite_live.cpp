@@ -3,6 +3,7 @@
 #include "datapump/audio.hpp"
 #include "datapump/utc_timing.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/satellite/station_time.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <array>
@@ -12,7 +13,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <iomanip>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -164,7 +167,9 @@ void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak)
     controller.activate(C::satellite_show_model);
     std::string previous;
     for(int level:{36,48}) {
-        const auto expected=gui::matrix_ui::shared_satellite_plan(satellite::catalog()[0].uplink_hz,level,13);
+        const auto& m=satellite::catalog()[0];
+        const auto expected=gui::matrix_ui::shared_satellite_plan(
+            m.uplink_hz+gui::matrix_ui::matrix_channel(m).offset_hz,level,13);
         check(expected.fits,"missing shared receiver reference");
         const auto& p=expected.profile;
         std::string waveform="Tracking · FSK "+format_number(p.fsk_rate_hz())+
@@ -475,6 +480,17 @@ void scheduled_live_panel() {
     check(plan&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
     const double opening=plan->start_utc;
     const double expiry=plan->latest_end_utc;
+    const auto& banner=get(F::satellite_tx_plan).text;
+    const auto time_at_station=[&](double utc,bool date) {
+        const auto label=station_time({point->latitude_deg,point->longitude_deg},utc,date);
+        return label.substr(0,label.find(" (UTC"));
+    };
+    std::ostringstream duration;
+    duration<<"duration "<<std::fixed<<std::setprecision(1)<<plan->end_utc-opening<<" s";
+    check(expiry>plan->end_utc&&banner.starts_with("Live TX scheduled · RS-44")&&
+          banner.find(time_at_station(opening,true))!=banner.npos&&banner.find(" · in ")!=banner.npos&&
+          banner.find(duration.str())!=banner.npos&&banner.find(time_at_station(plan->end_utc,false))!=banner.npos,
+          "missing station-local plan or train confused with launch slack");
     check(!panel.live_transfer_valid(opening-1)&&!panel.live_transfer_valid(expiry+1),
           "live pass accepted an early or expired launch");
     panel.poll(armed_at+1,true,true,false);
@@ -493,6 +509,7 @@ void scheduled_live_panel() {
         throw std::runtime_error("scheduled radio did not verify its tuned power");
     };
     panel.poll(opening-10,true,true,false);
+    check(banner.find(" · in 10s · ")!=banner.npos,"countdown did not follow station clock");
     panel.commit_link(panel.channel());
     panel.poll(opening-9,true,true,false);
     wait_tuned();
@@ -502,6 +519,8 @@ void scheduled_live_panel() {
         prior_frequency=tx_radio->frequency[0];
     }
     panel.poll(opening+.3,true,true,false);
+    check(banner.starts_with("Live TX plan")&&banner.find(" · in ")==banner.npos,
+          "opened window still counting down");
     wait_tuned();
     {
         std::lock_guard lock(tx_radio->mutex);
@@ -520,7 +539,7 @@ void scheduled_live_panel() {
     power.finish();
     check(panel.end_transmit().empty()&&!keyed(),"scheduled handoff did not return to RX");
     panel.finish_transfer("Scheduled test complete");
-    check(!panel.pending()&&!panel.live_transfer(),"completed live pass remained armed");
+    check(!panel.pending()&&!panel.live_transfer()&&banner=="No TX scheduled","completed live pass remained armed");
     check(panel.select(F::satellite_peer,"nearby")&&get(F::satellite_rx_radius).selected=="0",
           "could not restore default live return geometry");
     check(panel.queue_live(expiry+30,1,matrix::default_quiet_slots),"could not queue a second pass");

@@ -159,7 +159,8 @@ bool satellite_field(Field field) {
     return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
            field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
            field==Field::satellite_peer_gain||field==Field::satellite_calibration_status||
-           field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss;
+           field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||
+           field==Field::satellite_tx_plan;
 }
 bool owns(Field field) {
     return satellite_field(field)||
@@ -336,28 +337,28 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Future tracks and predicted Matrix FSK range",
         "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
-    add(map,{0,102,545,198});
+    add(map,{0,102,545,174});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
         "Preview the next 24 hours or revisit completed simulation time. Follow returns to the receiver clock. Only the map moves.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     history.wheel_step=60;
-    add(history,{0,302,545,22});
+    add(history,{0,278,545,22});
     auto [projection,exaggeration,rotate]=satellite_view_choices();
-    add(projection,{0,326,105,22});
-    add(exaggeration,{105,326,141,22});
-    add(rotate,{246,326,100,22});
-    button(C::satellite_follow,{346,326,199,22},"Follow receiver",
+    add(projection,{0,302,105,22});
+    add(exaggeration,{105,302,141,22});
+    add(rotate,{246,302,100,22});
+    button(C::satellite_follow,{346,302,199,22},"Follow receiver",
         "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
         "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
-    add(list,{545,76,408,272});
+    add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
     setting(Kind::text,F::satellite_longitude,{1076,76,124,28},"East lon. °");
     setting(Kind::text,F::satellite_altitude,{953,123,123,28},"Height m MSL",
         "Estimated ground elevation. Enter antenna height above mean sea level in metres, including any mast. Clear or type Auto and Apply station to recalculate from offline terrain.");
     setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
-        "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
+        "Auto selects a shared Matrix channel for each satellite. A number overrides Auto in Hz from the satellite's uplink passband center. Enter 0 for the center. Both stations must use the same channel. See Pass and radio for details.");
     setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
         "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
     setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
@@ -387,6 +388,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Apply station, USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
     button(C::satellite_listen,{1076,297,124,28},"Listen only",
         "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
+    auto plan=matrix_page(Kind::label,F::satellite_tx_plan,C::none,page,0,"",
+        "Planned message start and duration in station time. Simulation follows its own clock. See Pass and radio for channel details.");
+    plan.purpose=ControlPurpose::presentation;plan.font_size=12;
+    add(plan,{0,326,953,22});
     shared(F::matrix_operation_status,C::none,{953,326,247,22});
 
     input(F::matrix_source,0,123);

@@ -58,6 +58,35 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix satellite schedule and channel selection, 23 December 2026 Central
+
+The [link checks](../tests/test_satellite_link.cpp) exercise all eight
+linear mode pairs, receive-only exclusions, actual wide DATA placement,
+partial FT overlap, uplink trim and both Doppler signs. The
+[panel checks](../tests/test_satellite_panel.cpp) include explicit zero
+for earlier LEO peers, restoration of Auto, FO-29 overlap courtesy, an
+impossible path, scheduled simulations and cancellation. The
+[fake-radio test](../tests/test_satellite_live.cpp) compares the
+displayed times to a real reservation, including a separate launch allowance.
+No RF was sent. The [channel study](../_ref/satellite/Astra-6.3/matrix-channels.md)
+documents the uncertain relationship between these defaults and occupancy.
+
+Under Xvfb, the development FLTK application showed the idle frequency
+pair and a simulated 4.1 s message plan at the default and minimum sizes.
+The first version wrapped the MHz unit. The shorter UL/DL display fit on
+one line for RS-44. A separate presentation fixture put a 165 h 59 min
+59 s countdown and an 823.2 s train through the same formatter and
+minimum-width control. Both dates and the end time remained visible.
+The full times remain in **Pass and radio**.
+
+The Matrix group completed 41 checks successfully before the command
+exited with status 143 during `gui_matrix`. After compacting the end date,
+the rebuilt `gui_matrix` passed alone in 136.57 seconds. All 42 Matrix
+checks therefore passed across the runs. The 28 contract checks and the
+FLTK `--matrix-workspace-visibility` and `--matrix-labels` probes passed.
+All 11 focused panel, scheduling, link, GUI and offline checks passed
+again after the final display change, including the midnight fixture.
+
 ## Legacy pass uncertainty, 23 December 2026 Central
 
 The [Legacy forecast check](../tests/test_satellite_legacy.cpp) used five

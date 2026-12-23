@@ -104,7 +104,7 @@ enum class Field {
     satellite_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
     legacy_sat_qo_rx_lo, legacy_sat_qo_tx_lo, legacy_sat_qo_gain, legacy_sat_qo_monitor,
-    satellite_trim_target, satellite_tx_trim, satellite_calibration_status, count
+    satellite_trim_target, satellite_tx_trim, satellite_calibration_status, satellite_tx_plan, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

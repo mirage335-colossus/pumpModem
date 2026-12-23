@@ -90,6 +90,35 @@ void quote_plan(SatelliteLink& quote) {
     quote.ten_seconds=satellite_airtime(p,1,repeats);
 }
 }
+MatrixChannel matrix_channel(const satellite::Mode& mode) {
+    // Engineering choices for a roughly 2.2 kHz signal. See the frequency
+    // pairs, operating reports and limits in matrix-channels.md under
+    // _ref/satellite/Astra-6.3. The two AO-7 relays share one orbit.
+    if(mode.receive_only())return {};
+    switch(mode.norad) {
+    case 44909:return {16000,"Above 435.612 FT traffic, below center. Uplink avoids AO-7 A.",8000};
+    case 43803:return {-6000,"Upper passband, away from the 145.857 FT window and center.",5000};
+    case 43700:return {-150000,"AMSAT-DL digital segment up to 2700 Hz. Monitor in full duplex."};
+    case 7530:
+        if(mode.inverting)return {12000,"Below historical 145.940–960 activity, above the low CW edge. Low drive."};
+        return {-13000,"Below center, away from the low CW edge and FO-29 uplink. Low drive."};
+    case 39444:return {-6000,"Above the 145.952 FT search window. Verify cold uplink shift.",5000};
+    case 24278:return {-22000,"SSB/CW only under published rules. No digital operation."};
+    case 44881:return {-5000,"Above the 145.917 FT window. Check for relay interruptions.",5000};
+    default:return {};
+    }
+}
+bool overlaps_ft_window(const satellite::Mode& m,const SatellitePlacement& span,double tx_trim_hz) {
+    const double width=matrix_channel(m).ft_guard_hz;
+    if(!width||span.kind==SatellitePlacementKind::invalid)return false;
+    // Compare both the nominal pair (trim perfectly compensates the relay)
+    // and the requested RF (no compensating shift), including intermediate
+    // offsets. Doppler at the ground radio does not change this allocation.
+    const double low=span.low_hz-m.uplink_hz-std::max(0.,tx_trim_hz);
+    const double high=span.high_hz-m.uplink_hz-std::min(0.,tx_trim_hz);
+    const double bottom=-m.bandwidth_hz/2;
+    return (m.inverting?-high:low)<=bottom+width&&(m.inverting?-low:high)>=bottom;
+}
 double satellite_audio_hz(double up) {
     // Center the ordinary MFSK positions [-1000,+937.5] Hz and their
     // guarded search above 250 Hz. At 291/436 Hz carrier uncertainty,

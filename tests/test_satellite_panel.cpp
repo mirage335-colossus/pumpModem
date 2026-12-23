@@ -31,6 +31,17 @@ using C=ui::Command;
 using P=ui::Page;
 namespace {
 void check(bool ok,std::string message) {if(!ok)throw std::runtime_error(message);}
+void plan_rollover() {
+    SatelliteTransfer t{};
+    t.schedule=SatelliteSchedule::conditional;
+    t.index=0;
+    t.start_utc=1798091970.; // 23:59:30 at Cedar Park on 23 December 2026
+    t.end_utc=t.start_utc+823.2;
+    t.latest_end_utc=t.end_utc+60;
+    const auto plan=satellite_tx_plan_text(t,{30.5,-97.8},t.start_utc-165*3600-3599);
+    check(plan=="Live TX scheduled · RS-44 V/u · 2026-12-23 23:59:30 CST · in 165h 59m 59s · "
+                "duration 823.2 s · est. end 12-24 00:13:13 CST","midnight reservation "+plan);
+}
 const ui::Record& mode_row(const std::vector<ui::Record>& rows,std::size_t index) {
     const auto id="mode-"+std::to_string(index);
     const auto it=std::ranges::find(rows,id,&ui::Record::id);
@@ -297,15 +308,19 @@ void model() {
     panel.click(x,y,800,400,panel.revision(),true);
     panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
-    check(panel.channel()==145965000.,"auto selection did not choose overhead RS-44");
+    check(panel.channel()==145981000.,"auto selection did not choose overhead RS-44");
     auto location=satellite_site(x,y,800,400);
     location->altitude_m=terrain_height_m(location->latitude_deg,location->longitude_deg)+geoid_undulation_m(*location);
     const auto q=1-orbit.at(utc,*location)->range_rate_km_s/299792.458;
     auto& status=get(F::satellite_status).text;
-    check(status.find("LSB TX "+std::to_string(std::llround(145965000/q+1650)))!=std::string::npos,
+    check(status.find("LSB TX "+std::to_string(std::llround(145981000/q+1650)))!=std::string::npos,
           "wrong inverting TX "+status);
-    check(status.find("USB RX "+std::to_string(std::llround(435637400*q-1650)))!=std::string::npos,
+    check(status.find("USB RX "+std::to_string(std::llround(435621400*q-1650)))!=std::string::npos,
           "wrong downlink "+status);
+    check(get(F::satellite_tx_plan).text.starts_with("No TX scheduled")&&
+          get(F::satellite_tx_plan).text.find("UL 145.981000 / DL 435.624000")!=status.npos&&
+          status.find("Matrix Auto · Δ +16000 Hz")!=status.npos&&status.find("435.612 FT")!=status.npos,
+          "nominal Matrix channel or frequency choice missing from idle display");
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
     check(get(F::satellite_ptt).enabled&&get(F::satellite_ptt).selected=="auto"&&
@@ -333,7 +348,7 @@ void model() {
           "rejected plan not reported");
     panel.commit_link(panel.channel());
     panel.poll(utc+189,true,false,true);
-    check(panel.channel()==145965000.,"changed during TX");
+    check(panel.channel()==145981000.,"changed during TX");
     check(!panel.select(F::satellite_target,"mode-2"),
           "GEO target was offered in LEO scope");
     panel.select(F::satellite_orbit,"geo");
@@ -409,7 +424,7 @@ void receiver_controls() {
     check(panel.activate(C::satellite_set_site),"explicit nominal receive trim rejected");
     panel.poll(utc,true,false,false);
     check(status().find("RS-44 V/u RX trim 0 Hz")!=status().npos&&tx_line()==expected_tx&&
-          panel.channel()==145965000.&&panel.path_loss()==loss,
+          panel.channel()==145981000.&&panel.path_loss()==loss,
           "receive trim altered the uplink channel, power model or public Matrix carrier");
     const auto initial_target=get(F::satellite_trim_target).selected;
     get(F::satellite_tx_trim).text="125";
@@ -423,7 +438,7 @@ void receiver_controls() {
           "switching trim targets discarded an unapplied correction");
     check(panel.activate(C::satellite_set_site),"independent transmit trim rejected");
     panel.poll(utc,true,false,false);
-    check(tx_line()!=expected_tx&&panel.channel()==145965000.&&
+    check(tx_line()!=expected_tx&&panel.channel()==145981000.&&
           status().find("TX trim 125 Hz")!=status().npos,
           "transmit trim did not change the radio dial independently of the Matrix carrier");
     check(panel.select(F::satellite_trim_target,"mode-1")&&
@@ -1133,6 +1148,18 @@ void courtesy() {
     auto& status=get(F::satellite_status).text;
     panel.poll(t,true,false,false);
     check(status.find("Auto · 100%")!=std::string::npos,"unrelated RF attenuated "+status);
+    get(F::satellite_offset).text="26500";
+    check(panel.activate(C::satellite_set_site),"numeric uplink offset unavailable");
+    panel.poll(t,true,false,false);
+    check(panel.channel()==145991500.&&status.find("possible FT4/FT8 overlap")!=status.npos,
+          "manual channel at the FT4 search frequency did not warn");
+    get(F::satellite_offset).text="0";
+    check(panel.activate(C::satellite_set_site),"explicit center unavailable");
+    panel.poll(t,true,false,false);
+    check(panel.channel()==145965000.&&status.find("Matrix manual · Δ 0 Hz")!=status.npos&&
+          status.find("UL 145.965000 / DL 435.640000")!=status.npos&&status.find("435.612 FT")==status.npos&&
+          status.find("possible FT4/FT8 overlap")==status.npos,
+          "numeric 0 did not restore the original rendezvous channel");
     get(F::satellite_offset).text="-15000";
     panel.activate(C::satellite_set_site);
     panel.poll(t,true,false,false);
@@ -1162,15 +1189,15 @@ void courtesy() {
         check(panel.select(F::satellite_courtesy,value)&&panel.transmit_power().current()==level,
               "manual courtesy not respected");
     }
-    // RS-44 and FO-29 are both visible over Cedar Park. A 145.980 MHz
+    // RS-44 and FO-29 are both visible over Cedar Park. A 145.981 MHz
     // uplink reaches FO-29's input and clears AO-7 A's upper band edge.
     const double pass=1797902710.;
     panel.select(F::satellite_courtesy,"auto");
     panel.select(F::satellite_operation,"track");
-    get(F::satellite_offset).text="15000";
+    get(F::satellite_offset).text="Auto";
     panel.activate(C::satellite_set_site);
     panel.poll(pass,true,false,false);
-    check(status.find("RS-44 V/u")!=std::string::npos&&status.find("Auto · 20% · FO-29")!=std::string::npos&&
+    check(panel.channel()==145981000.&&status.find("Auto · 20% · FO-29")!=std::string::npos&&
           panel.begin_transmit(40)&&panel.transmit_power().current()==Power::voice,
           "disabled FO-29 lost overlap courtesy "+status);
     panel.end_transmit();
@@ -1184,7 +1211,8 @@ void courtesy() {
     check(!panel.channel(),"Auto targeted an unselected relay "+status);
     check(panel.select(F::satellite_list,"mode-6"),"could not enable FO-29");
     panel.poll(pass,true,false,false);
-    check(panel.channel()&&status.find("FO-29 V/u")!=std::string::npos&&
+    check(panel.channel()==145928000.&&status.find("No digital operation")!=status.npos&&
+          get(F::satellite_tx_plan).text.find("SSB/CW only")!=status.npos&&
           status.find("Auto · 20%")!=std::string::npos,"Auto did not track FO-29 with courtesy "+status);
     panel.select(F::satellite_operation,"listen");
     panel.poll(pass,true,false,false);
@@ -1500,8 +1528,10 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     session.select(F::satellite_peer,"Sydney");
     session.activate(C::matrix_run_operation);
     const auto report=[&]{return session.field(F::satellite_status).text+" "+session.field(F::matrix_status).text;};
+    const auto& plan=session.field(F::satellite_tx_plan).text;
     check(report().find("No shared pass")!=std::string::npos&&!session.active()&&
-          session.field(F::satellite_operation).selected=="listen","impossible path ran or lost Listen "+report());
+          plan.starts_with("No TX scheduled")&&session.field(F::satellite_operation).selected=="listen",
+          "impossible path ran or lost Listen "+report());
     if(reduced) {
         session.select(F::satellite_peer,"Cedar Park TX");
         session.select(F::satellite_rx_radius,"25");
@@ -1510,6 +1540,10 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     check(session.field(F::satellite_operation).selected=="track"&&
           session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
+    check(plan.starts_with("Sim TX scheduled · RS-44")&&plan.find(" · in ")!=plan.npos&&
+          plan.find("duration ")!=plan.npos&&plan.find("s · est. end ")!=plan.npos&&
+          report().find("UL 145.981000 / DL 435.624000")!=plan.npos&&
+          report().find("Est. DATA width ")!=plan.npos,"wrong simulation plan "+plan);
     for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
           {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"},
           {F::satellite_ft_uplink,"stepped"},{F::satellite_orbit_scenario,"late"},{F::satellite_shared_cn0,"35"}}) {
@@ -1518,7 +1552,8 @@ void scheduled_contact(bool automatic,bool reduced=false) {
         check(session.field(field).selected==before,"queued transfer accepted a relay model change");
     }
     session.activate(C::matrix_cancel);
-    check(!session.active()&&!session.enabled(C::matrix_cancel)&&session.field(F::satellite_operation).selected=="listen",
+    check(!session.active()&&plan.starts_with("No TX scheduled")&&
+          !session.enabled(C::matrix_cancel)&&session.field(F::satellite_operation).selected=="listen",
           "Cancel did not return to Listen");
     session.activate(C::matrix_run_operation);
     session.satellite_page(false);
@@ -1664,6 +1699,9 @@ void application() {
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
+    check(app.control(control(F::satellite_tx_plan)).visible&&
+          app.control(control(F::satellite_tx_plan)).label.starts_with("No TX scheduled"),
+          "Matrix Satellite missing its permanent plan display");
     const auto& reset=action(C::satellite_reset_calibration);
     check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
           !app.control(control(F::satellite_directory)).visible&&
@@ -2106,7 +2144,7 @@ void application() {
     app.activate(C::satellite_set_site);
     app.select(control(F::satellite_operation),"track");
     const auto carrier=app.field(F::matrix_link_carrier).text;
-    check(carrier!="Auto"&&std::stod(carrier)==145965000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
+    check(carrier!="Auto"&&std::stod(carrier)==145981000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
     check(app.field(F::matrix_link_spread).selected=="hf-best","wrong spread");
     check(std::stod(app.field(F::matrix_radio_fsk).text)==40&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
           std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,
@@ -2161,7 +2199,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            power_menu();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
+            plan_rollover();power_menu();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
             places();station_height();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);scheduled_contact(false);scheduled_contact(true);
         }

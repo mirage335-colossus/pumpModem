@@ -241,7 +241,9 @@ void scheduled_playback() {
         check(session.field(F::satellite_orbit).selected=="leo","queued message changed orbit");
         check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
               !session.enabled(C::matrix_transmit)&&!session.enabled(C::matrix_transmit_noise)&&
-              report().find("Live TX scheduled")!=std::string::npos,"Live pass was not armed");
+              report().find("Live TX scheduled")!=std::string::npos&&
+              session.field(F::satellite_tx_plan).text.starts_with("Live TX scheduled")&&
+              !session.satellite_owns(F::satellite_tx_plan),"Live pass was not armed or visible");
     };
     arm();
     session.edit(F::matrix_message_text,"other draft");
@@ -251,7 +253,8 @@ void scheduled_playback() {
     check(!session.transmitting()&&session.field(F::matrix_message_text).text=="e"&&
           session.field(F::matrix_source).selected=="live","Armed payload or mode changed");
     session.activate(C::matrix_cancel);
-    check(!session.enabled(C::matrix_cancel),"Pass cancellation left the schedule armed");
+    check(!session.enabled(C::matrix_cancel)&&session.field(F::satellite_tx_plan).text.starts_with("No TX scheduled"),
+          "Pass cancellation left the schedule armed");
     arm();
     session.satellite_page(false);
     check(!session.enabled(C::satellite_schedule)&&!session.transmitting(),"Console kept scheduled authorization");

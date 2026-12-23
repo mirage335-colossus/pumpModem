@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
@@ -302,6 +303,78 @@ void placement() {
           "absolute FHSS dial allocation");
     check(satellite_placement(mode(27607),0,s,wide).kind==K::invalid,
           "FM repeater treated as linear");
+}
+void matrix_channels() {
+    using K=SatellitePlacementKind;
+    // Nominal spacecraft RF, independent of local calibration and Doppler.
+    // FT dials include the Legacy receive-only probes and imply no reservation.
+    struct Pair {double midpoint,up,down,ft_dial;};
+    constexpr Pair expected[]{
+        {145965000, 145981000, 435624000, 435612000}, // RS-44
+        {435110000, 435104000, 145871000, 145857000}, // JO-97
+        {2400250000., 2400100000., 10489600000., 10489540000.}, // QO-100
+        {145900000, 145887000,  29437000,  29448000}, // AO-7 A
+        {432150000, 432162000, 145938000, 145948000}, // AO-7 B
+        {435140000, 435134000, 145966000, 145952000}, // AO-73
+        {145950000, 145928000, 435872000, 435848000}, // FO-29 reference only
+        {435280000, 435275000, 145930000, 145917000}, // TO-108
+    };
+    std::size_t linear=0;
+    for(const auto& m:satellite::catalog()) {
+        const auto channel=matrix_channel(m);
+        const auto x=channel.offset_hz;
+        if(m.receive_only()) {
+            check(!x&&channel.reason.empty(),"receive-only target received a Matrix channel");
+            continue;
+        }
+        ++linear;
+        const auto pair=std::ranges::find(expected,m.uplink_hz,&Pair::midpoint);
+        check(pair!=std::end(expected)&&!channel.reason.empty()&&m.uplink_hz+x==pair->up&&
+              m.downlink_hz+(m.inverting?-x:x)==pair->down,"missing or changed shared Matrix channel");
+
+        // Exercise the full 352-position allocation with the actual satellite IF.
+        // A center in range is insufficient if an outer DATA tone lands off-band.
+        constexpr double guard=1200;
+        matrix::Profile wide;
+        wide.audio_carrier_hz=satellite_audio_hz(pair->up);
+        const auto band=satellite_placement(m,x,{},wide);
+        check(band.kind==(m.geostationary()?K::qo100_wide:K::inside)&&
+              band.high_hz-band.low_hz>=2200&&
+              std::abs(x)+guard<m.bandwidth_hz/2&&!overlaps_ft_window(m,band,0),
+              "Auto channel lost the wide DATA guard");
+        if(m.norad==44909||m.norad==43803||m.norad==39444||m.norad==44881) {
+            // The inverting low-downlink guard must also see a carrier
+            // outside it whose outer DATA tones or TX trim enter it.
+            const double edge=m.bandwidth_hz/2-channel.ft_guard_hz;
+            const auto near=satellite_placement(m,edge-500,{},wide);
+            check(overlaps_ft_window(m,near,0)&&
+                  overlaps_ft_window(m,band,x-edge),"missed a partial or calibrated FT overlap");
+        }
+        if(m.geostationary())
+            check(pair->up-guard>=2400080000.&&pair->up+guard<=2400150000.,
+                  "QO-100 Auto moved out of the wide digital segment");
+        check((pair->down+guard<pair->ft_dial||pair->down-guard>pair->ft_dial+3000)&&
+              std::abs(pair->down-m.beacon_hz)>guard&&std::abs(pair->down-m.auxiliary_beacon_hz)>guard,
+              "Auto guard overlaps a beacon or Legacy FT search window");
+
+        SatelliteSettings s;
+        s.trims.set(m,{-350.,125.});
+        const double tx_lo=m.geostationary()?2256e6:0.,rx_lo=m.geostationary()?10345e6:0.;
+        if(m.geostationary())s.qo100=Qo100Station{Qo100Reference::stable,12,35,tx_lo,rx_lo};
+        const auto p=path(m.geostationary()?38000:1200,45);
+        const auto quote=satellite_link(m,p,p,s,x);
+        check(quote.inputs.carrier_hz==pair->up&&
+              (!quote.plan.fits||quote.plan.profile.absolute_carrier_hz==pair->up),
+              "physical tuning changed the public Auto carrier");
+        for(const double rate:{-4.,4.}) {
+            const auto d=satellite_dials(m,x,s,rate);
+            const double q=1.-rate/299792.458,audio=*wide.audio_carrier_hz;
+            check(d.supported&&d.rx_hz==std::round((pair->down-350.)*q-rx_lo-audio)&&
+                  d.tx_hz==std::round((pair->up+125.)/q-tx_lo+(m.inverting?audio:-audio)),
+                  "split dials did not track the same Auto channel");
+        }
+    }
+    check(linear==std::size(expected),"Matrix channel table lost a linear mode");
 }
 void occupied_courtesy() {
     using namespace satellite;
@@ -1094,6 +1167,7 @@ int main() {
         budget();
         microwave_chain();
         placement();
+        matrix_channels();
         occupied_courtesy();
         receiver_settings();
         indoor_receiver();

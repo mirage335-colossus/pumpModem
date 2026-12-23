@@ -4040,7 +4040,8 @@ bool Controller::satellite_owns(Field f) const {
     if(impl_->satellites.pending()) {
         if(satellite_field(f))
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
-                   f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
+                   f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_tx_plan&&
+                   f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
         if(impl_->scheduled_tx) {
             if((f>=Field::matrix_source&&f<=Field::matrix_helper_stray_limit)||

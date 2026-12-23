@@ -864,7 +864,7 @@ see [QO-100 narrowband](#qo-100-narrowband).
    only** this selects **Track Matrix** for the message. You can also select
    **Track Matrix** yourself first. Data Pump tries the current pass and
    queues a later window if necessary. **The radio can key later without
-   another click.** Check the relay, local opening time, countdown and latest
+   another click.** Check the plan above **Transmit** and the latest
    finish in **Pass and radio**. **Cancel** disarms the request. If no pass
    fits, the message stays in the editor and nothing is armed.
 3. Stay on Satellite with the application running and the station supervised.
@@ -879,6 +879,17 @@ see [QO-100 narrowband](#qo-100-narrowband).
    selected audio output. You supply tuning, split, power and keying.
    Check the playback result and return to RX. A completed playback cannot
    establish delivery.
+
+The line above the send controls shows **Live TX scheduled**, the relay,
+station-local start date, time and zone, countdown, duration and estimated
+end. The duration covers the composed text or file, acquisition repeats,
+gaps and closing silence. The **10b** estimate in the list is only a
+one-word comparison. The start is the planned opening. Radio preparation
+or manual keying can move playback later within the **finish by** limit.
+The plan is separate from actual playback progress and keying status.
+**Sim TX** follows the simulation clock, in simulated seconds, even while
+you preview another time on the map. **No TX scheduled** means there is no
+message reservation.
 
 The queue holds **one message in memory**. It freezes the composed words,
 key, relay, waveform, repetitions and quiet interval. **Cancel**, leaving
@@ -1331,10 +1342,32 @@ or explicit change of budget can trigger a new plan. If a declaration is
 rejected, check the warning and verify the radio before use. Direct IC-7100 control uses LSB-D transmit
 and USB-D receive on inverting relays to preserve tone order. Noninverting
 plans use USB-D for both.
-The automatic uplink offset selects the catalog's default channel, including a
-digital-segment candidate for QO-100. An explicit offset is measured in Hz
-from the spacecraft's uplink center. Check the complete occupied bandwidth
-against the current allocation and band plan.
+
+### Choosing a Matrix frequency
+
+Select a **Target** to preview its nominal uplink (UL) and downlink (DL)
+in MHz, even below the horizon. **Pass and radio** explains the choice,
+shows the applied offset in Hz and estimates the DATA width when a profile
+fits. The separately displayed radio dials include sideband, audio,
+converter, trim and Doppler corrections. **Listen only** can tune a
+different frequency to look for FT signals.
+
+**Uplink Δ Hz** defaults to **Auto**. Both ends use the same
+[satellite-specific choices and operating evidence](../_ref/satellite/Astra-6.3/matrix-channels.md).
+For example, RS-44 uses 145.981 MHz up and 435.624 MHz down, clear of the
+usual lower FT window and off the passband center. These shared channels
+can still be busy. Check the full bandwidth for weak traffic, the relay
+mode and operator guidance. An empty waterfall at one station cannot
+rule out another user. FO-29 is SSB/CW only under its published rules.
+
+To coordinate an alternative, enter a signed number in Hz from the
+satellite's **uplink passband center** at both stations and click
+**Apply station**. This setting applies across targets, so pin the relay.
+**0** restores the old LEO center for contact with an older build.
+For QO-100 keep **Auto** or coordinate a suitable digital channel.
+Its passband center is a beacon. Return to **Auto** after the contact.
+Local listening, trim and updated orbital elements never renegotiate
+this frequency.
 
 ### Automatic Matrix reception
 

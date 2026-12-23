@@ -19,6 +19,10 @@
 #endif
 
 namespace datapump::gui::matrix_ui {
+// Station-local schedule line for a composed train. UTC follows the
+// selected live or simulation clock, independently of the map cursor.
+std::string satellite_tx_plan_text(const SatelliteTransfer&,satellite::Site,double utc);
+
 // One owner on the application thread. Capture sees the passive tap and
 // the monitor's independently synchronized receive-dial history.
 // Defer filesystem access, propagation and worker creation until first use.
@@ -117,6 +121,8 @@ private:
     void rebuild();
     void restore_history(double utc);
     void clear_diagnostics();
+    void clear_reservation();
+    std::string channel_summary(SatellitePlacement);
     void reset_observations();
     void reset_receiver(bool hardware_changed=true);
     void restore_centers(double utc);
