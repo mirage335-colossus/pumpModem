@@ -233,6 +233,7 @@ struct RadioSignals {
         value.live=live;
         if(screen)value.activity=screen->active();
         if(scale&&elapsed-last_hla_tick>=70.) {
+            value.modulation=scale->pulses();
             value.sample_ppb=scale->sample_ppb();
             value.sample_uncertainty_ppb=scale->uncertainty_ppb();
         }

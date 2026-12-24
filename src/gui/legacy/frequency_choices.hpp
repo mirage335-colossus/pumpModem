@@ -309,17 +309,6 @@ public:
         return false;
     }
     std::uint64_t generation() const {return serial_;}
-    // A new USB beat far from the other RFs helps separate tuning and
-    // sampling errors. This ranks short visits only, never the actual fit.
-    std::uint64_t carrier_separation(std::uint64_t start,std::uint64_t hz,std::uint64_t reserved) const {
-        if(manual_)return 0;
-        const auto distance=[hz](std::uint64_t rf){return rf>hz?rf-hz:hz-rf;};
-        auto separation=distance(reserved);
-        for(std::size_t i=0;i<size_;++i)
-            if(entries_[i].id>start&&entries_[i].beat)
-                separation=std::min(separation,distance(entries_[i].rf));
-        return separation;
-    }
     bool agreed_since(std::uint64_t start) const {
         if(manual_)return false;
         const auto mask=selection()&recent(start);

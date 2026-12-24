@@ -59,7 +59,7 @@ by applying the local station on Legacy Satellite. A saved station is
 used when available, otherwise the initial location is Cedar Park, Texas.
 
 * **Regional** ranks supported calendar services by
-  [estimated station distance](legacy-time-geography.md). It visits three
+  [estimated station distance](legacy-time-geography.md). It lists three
   to six presets, favoring nearby LF and USB references. It prefers USB
   over a duplicate filtered WWV AM path.
 * **WWV USB** covers six off-carrier USB presets from 2.5 to 25 MHz.
@@ -69,118 +69,80 @@ used when available, otherwise the initial location is Cedar Park, Texas.
   supplies the decoder profile. Select an alternate service directly if
   needed. The ordinary Frequencies scan queue remains unchanged.
 
-The [scan controller](../src/gui/legacy/time_scan.hpp) starts dwell with
-acknowledged tuning and fresh capture. A capture break restarts dwell.
-Physical PTT pauses scanning. These targets describe **repeatability**.
-They cannot guarantee accuracy or even reception.
+Choose **Quick** for routine frequency calibration. Choose **Quick + time**
+when you also want a clock correction. Either can stop before covering
+the entire scope. For a full survey or to compare several dated readings,
+choose **Standard** or **Fine**.
 
-| Target | Continuous listening per setting | Dated observations | Adjacent time tolerance | Beat tolerance |
-| --- | --- | ---: | ---: | ---: |
-| Quick | Adaptive, up to 210 s on first visit or 300 s on retry | 1 per useful dial | No comparison with one frame | 15 mHz |
-| Standard | 245–300 s | 2 | 50 ms | 10 mHz |
-| Fine | 365–540 s | 4 | 10 ms | 5 mHz |
+| Precision target | Time budget | Time evidence sought | Beat tolerance |
+| --- | --- | --- | ---: |
+| Quick (default) | 2 minutes total | Keeps any cue received during calibration | 15 mHz |
+| Quick + time | 4 minutes total | First broadcast phase or full UTC reading | 15 mHz |
+| Standard | 245–300 s per setting | 2 dated observations within 50 ms of the expected interval | 10 mHz |
+| Fine | 365–540 s per setting | 4 dated observations with adjacent intervals within 10 ms of expected | 5 mHz |
 
-**Quick** is the default. It looks for useful corrections across
-frequencies. A time code and a carrier estimate can mature at different
-times. Tuning, capture startup and GUI polling add to the listening times.
+The [scan controller](../src/gui/legacy/time_scan.hpp) starts listening
+after tuning is acknowledged and fresh audio arrives. A capture break
+restarts the visit's listening timer. The two short scans each use one
+steady-clock budget across all settings, retunes and retries. Physical
+PTT pauses scanning. Allow for polling and restoring the radio. A scan
+can run out of settings or time before reaching its targets.
+
+### How the short scans decide when to move on
+
+Both short scans prioritize USB settings. They look for a cross-check
+on the shift and baseband oscillator estimates, usually three agreeing
+USB carriers on different frequencies or two plus a consistent WWV
+audio scale. A lone strong carrier cannot separate the two errors.
 
 * A quiet [half-second screen](../include/datapump/legacy/time_activity.hpp)
-  moves on immediately. A narrow line without further evidence can take
-  about 10 seconds to rule out. The screen cannot identify a station.
-* A steady carrier can finish after 20 seconds of audio with ten stable
-  updates. A fading signal can take longer. The stability test governs
-  when to move on. Only the separate fit can propose a correction.
-* While seeking a date, an active WWV setting gets at least 65 seconds
-  to reveal markers, phase or an audio scale. A developing code on a
-  calendar service gets time to finish, up to the visit limit. Waiting
-  for a second calendar on the same dial cannot establish agreement
-  across frequencies.
-* Quick ends after a visit with both goals met. It needs at least
-  two agreeing full UTC readings on distinct frequencies and a
-  corroborated two-oscillator estimate. The latter usually takes three
-  agreeing USB carriers or two with corroborating WWV modulation.
-  Relative phase can still be selected for review.
-* Otherwise Quick can revisit inconclusive dials once, prioritizing
-  timing evidence and carriers over quiet settings. A second quiet
-  check uses eight seconds of audio. The longer budget gives a weak
-  or intermittently modulated signal another chance. When only time
-  evidence is missing, Quick skips services without a calendar decoder
-  and settings where this scan has already decoded a date on the same RF.
+  lets the scan move on. Activity without a coherent carrier or code
+  gets about 10 seconds. An inconclusive dial can be revisited once,
+  with an eight-second quiet check on retry.
+* Ten stable beat updates can finish a USB carrier check in 17 seconds.
+  The ordinary visit limit is 25 seconds. Quick allows up to 50 seconds
+  on the first promising WWV USB signal to measure the audio scale.
+  The AM scale check allows 32 seconds. Detecting a repeating envelope helps
+  schedule listening. It cannot supply a calibration or a clock reading.
+* **Quick** can finish as soon as the frequency check succeeds. A result
+  of **Frequency ready · no time cue** still allows frequency review.
+* **Quick + time** also waits for one fresh broadcast time cue. A
+  promising WWV signal gets up to 65 seconds for the first nearest-second
+  estimate. Other calendar services can get up to 190 seconds when code
+  evidence appears. All visits share the remaining scan budget.
+  After a cue arrives, only the frequency check remains.
+  A [phase cue](#partial-time) can resolve the fraction of a second
+  while leaving the whole-second count unknown. Earlier scans, FT8
+  and alternative hour offsets derived from a calendar cannot satisfy
+  this goal.
 
 **Standard** and **Fine** visit every setting in scope. After the minimum,
 both the stated number of consistent dated observations and ten stable
 carrier updates are required for early advance. Use these modes to look
 for weaker signals or check for conflicting stations. A long sweep can
-exceed the one-hour review lifetime. Neither mode authenticates a signal.
+exceed the one-hour review lifetime. These targets measure repeatability.
+They cannot guarantee accuracy, reception or authenticity.
 
-**Stop time scan** collects already published results from the current
-dial and reviews the available readings before restoring the radio.
-The status shows how many time and frequency rows were checked. Starting
-a new scan requests fresh suggestions in both lists. Earlier rows remain
-available for manual review. A manual change during the current scan
-takes precedence for that list, including at Stop. A lone time reading,
-an uncorroborated frequency pair or a split vote can still leave a list
-unchecked. Stopping never applies calibration or writes the clock.
-
-### How Quick budgets extra readings
-
-Quick estimates how much each dated frequency influences the mean.
-For example, two readings 12 ms apart move the average by 6 ms if either
-one is dropped. Quick can move on to just the frequency measurements.
-For a 40 ms difference, that change is 20 ms. Quick then looks for
-additional dates during the first sweep. A third reading halfway between
-the first two brings the largest change down to 10 ms.
-
-The **dates** count in scan progress compares the checked full dates
-with the current target. The target uses the observed range divided by
-10 ms, rounded up and limited to two through four frequencies. It can
-drop once omitting any one reading moves the mean by at most 10 ms.
-Four is a listening budget. Quick may finish with more scatter, and
-won't launch another sweep just to refine an agreeing pair. Partial
-phase cues remain available separately. This heuristic estimates
-repeatability only. Frequencies from the same broadcaster can share
-clock and path errors, and a biased group may agree very closely.
-
-### Carrier checks before a minute frame
-
-**Carrier gap** means Quick is measuring a USB carrier on another
-frequency before starting the next time-code observation. The relevant
-codes repeat on minute boundaries. See the
-[WWV and WWVH format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/wwv-and-wwvh-digital-time-code),
+Full calendars can take much longer than a carrier or phase measurement.
+WWV can require a preceding marker and two consecutive frames. Changing
+dials starts a fresh decoder and carrier fit. For the minute formats, see
+the [WWV and WWVH format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/wwv-and-wwvh-digital-time-code),
 [WWVB format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwvb/wwvb-time-code-format),
 [MSF format](https://www.npl.co.uk/getattachment/2afd4c3b-fc8d-486c-b2b9-fc9a5a66394c/msf-time-date-code-2019.pdf#page=1),
 [JJY format](https://www.nict.go.jp/en/sts/jjy_signal.html) and
 [PTB description of DCF77](https://www.ptb.de/cms/fileadmin/internet/fachabteilungen/abteilung_4/4.4_zeit_und_frequenz/pdf/2011_PTBMitt_50a_DCF77_engl.pdf#page=11).
-Quick uses this opportunity only before an unstarted WWV, WWVH, shared
-60 kHz, JJY or DCF77 visit. Once started, acquisition stays on that dial
-through the usual dwell decision. For example, WWV can need a preceding
-marker and two consecutive frames.
 
-A full dated observation from this scan supplies the minute phase.
-Quick advances it from the sample timestamp by monotonic elapsed time.
-The computer's date can be wrong. A clock step, conflicting minute
-phases, a possible midnight transition, manual selection or a lack
-of dated evidence within five minutes rules out this scheduling hint.
-No observation authorizes a clock or calibration change.
+### Review the suggestions
 
-Quick requires at least 48 seconds of lead time. It allows 12 seconds
-per handover, 20 seconds for a beat and four seconds of pre-roll.
-It favors an unmeasured USB carrier well separated from both the next
-RF and existing beats. It probes at most one later setting per opening
-and each candidate at most once per first sweep. The return deadline
-includes device startup and remains fixed across capture interruptions.
-Each retune starts a new decoder and coherent fit. The regular visit
-stays available if a date is still needed or the carrier failed to
-settle. Device delays, physical PTT or an incorrect phase estimate can
-still cost a frame. Standard and Fine keep their uninterrupted sweeps.
+**Stop time scan** collects results already published on the current
+dial and reviews the available readings before restoring the radio.
+The status shows how many time and frequency rows were checked.
+A new scan requests fresh suggestions in both lists. Earlier rows stay
+available for manual review. Your changes to a list during the scan take
+precedence for that list, including at Stop. Stopping never applies
+calibration or writes the clock.
 
-The [mock-radio check](../tests/test_gui_legacy_live.cpp) uses a
-synthetic PCSK225 calendar, a separate USB tone and a return to the
-DCF77 dial. It advances the dwell clock to exercise the deadline. It
-checks for a fresh capture on return and retains the first date. It
-doesn't measure physical tuning latency or demonstrate a DCF77 decode.
-
-The time list retains up to 16 numeric corrections. It initially checks
+The time list retains up to 16 numeric corrections. It normally checks
 the largest untied strict majority within 100 ms, requiring at least two
 distinct RF frequencies. Each frequency supplies at most one vote,
 preferably its latest full calendar. With two regional readings, those more than
@@ -191,7 +153,15 @@ authenticity or a propagation delay. There is no automatic time-zone
 shift. Stations with a valid date that differs by an hour or day may
 still provide a **1 h** alternative using the nearest hour.
 
-Click a row to take over selection. **Hold average** freezes the arithmetic
+At the end of either short scan, including a manual stop, one fresh
+broadcast frequency can be enough for a time suggestion. The scan checks
+a single eligible reading of at most **5 seconds** in either direction
+and labels it **single source · unconfirmed**. Larger single corrections
+remain available for manual review. This exception never breaks a split
+between frequencies or changes the separate frequency fit.
+
+Click a row to take over selection. **Hold correction** freezes one
+checked offset for review. **Hold average** freezes the arithmetic
 mean of the checked signed offsets, rounded once to microseconds. Check the
 count, range, sign and any ambiguity before **Sync system clock**. With
 nothing checked, **Hold latest time** still reviews an individual full
@@ -205,15 +175,16 @@ separately. A change in selection never initiates a clock write.
 ### Partial time
 
 The WWV detector can supply the nearest second, minute or hour when the
-date is unresolved. A single phase observation stays unchecked. Live WWV
+date is unresolved. A nearest-second correction cannot recover whole
+seconds lost or gained by the computer clock. Live WWV
 phase readings from distinct frequencies can be checked together when
 their actual signed corrections agree within 100 ms. A dated reading
 takes priority on the same frequency. A phase estimate can supplement
 a dated consensus, or corroborate a single matching dated reading.
-Ambiguous splits and conflicting dates require review. Phase readings
-cannot satisfy the scan's requirement for two full calendars. Always
-check the assumed cycle before holding the average. FT8 and the nearest
-hour alternatives derived from a conflicting calendar remain manual.
+Ambiguous splits and conflicting dates require review. Standard and Fine
+still require dated observations for early advance. Check the assumed cycle
+before holding a phase correction or average. FT8 and the nearest-hour
+alternatives derived from a conflicting calendar remain manual.
 
 The FT8 cue uses three to five distinct recent live slots with corrections within
 one second of the expected starts and no more than 250 ms total spread.
@@ -509,15 +480,18 @@ that a particular installation has clock-setting permission.
 The [recorded survey](legacy-time-survey.md) covers the original
 hardware observations and native replay. The GUI tests use a simulated
 radio, injected elapsed time and fake clock setters. They exercise all six
-WWV USB settings, the single deeper pass after an inconclusive sweep,
-page exit and restoration of the prior scan queue and radio state.
+WWV USB settings, a retry after an inconclusive sweep, the shared scan
+budget, page exit and restoration of the prior scan queue and radio state.
 The live-paced [scan fixture](../tests/test_gui_legacy_live.cpp) stops
-after one manually selected 1 kHz beat and then stops a new scan after
-three matching beats on distinct RF settings. It checks the restored
-dial, automatic frequency selection and absence of a clock proposal
-or an applied correction. Separate [decision tests](../tests/test_gui_legacy_clock.cpp)
-cover missing activity, stale polls, partial phase, late dates and a
-fresh two-list agreement that suppresses the second pass. The half-second screen needs 4,000 samples.
+after one manually selected 1 kHz beat. On a fresh scan, three matching
+beats on distinct frequencies let Quick finish automatically. The test
+checks the restored dial, automatic frequency selection and absence of
+a clock proposal or an applied correction. Another case retains a
+synthetic PCSK225 calendar while checking a USB carrier on the DCF77
+dial. It does not establish DCF77 reception or physical tuning latency.
+Separate [decision tests](../tests/test_gui_quick_timing.inc) cover
+single-source review, conflicting readings, stale evidence and scan
+termination. The half-second screen needs 4,000 samples.
 Synthetic silence, noise, stray tones and weak references exercise that
 decision separately from full calendar validation.
 

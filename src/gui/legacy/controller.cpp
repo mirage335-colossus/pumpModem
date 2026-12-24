@@ -115,8 +115,6 @@ struct Controller::Impl {
         unsigned completed=0,quiet=0;
         bool repeat=false;
         TimeScanGoal goal;
-        std::optional<QuickCarrierGap> gap;
-        std::vector<std::size_t> probed,settled_beats;
         struct Retry {std::size_t index;unsigned priority;};
         std::vector<Retry> revisit;
     };
@@ -342,7 +340,8 @@ struct Controller::Impl {
         f(F::legacy_suite_status).text="Ready · choose a speed or simulate all 15 speeds";
         f(F::legacy_time_scan_scope).options={{"regional","Regional"},{"hf","WWV USB"},{"all","All supported"}};
         f(F::legacy_time_scan_scope).selected="regional";
-        f(F::legacy_time_precision).options={{"quick","Quick · adaptive"},{"standard","Standard · ≤5 min"},{"fine","Fine · ≤9 min"}};
+        f(F::legacy_time_precision).options={{"quick","Quick · ≤2 min"},{"quick-time","Quick + time"},
+            {"standard","Standard · ≤5 min"},{"fine","Fine · ≤9 min"}};
         f(F::legacy_time_precision).selected="quick";
         f(F::legacy_time_scan_status).text="One pass · receive only";
         auto& prior=f(F::legacy_oscillator_prior);
@@ -979,8 +978,16 @@ struct Controller::Impl {
             correction_text(false);
             choices.begin_scan();time_rows();time_readout();
             frequency_refs.begin_scan();frequency_rows();
-            scan->goal={choices.generation(),frequency_refs.generation()};
-            scan->dwell=TimeDwell::target(f(F::legacy_time_precision).selected);
+            const auto& precision=f(F::legacy_time_precision).selected;
+            scan->goal={choices.generation(),frequency_refs.generation(),scan_clock(),precision=="quick-time"};
+            scan->dwell=TimeDwell::target(precision);
+            if(scan->dwell.quick()) {
+                // USB can contribute both a beat and a time cue. Don't
+                // spend the short budget on duplicate AM paths first.
+                const auto rows=legacy::frequencies();
+                std::stable_partition(scan->time_entries.begin(),scan->time_entries.end(),
+                    [&](auto i){return rows[i].radio_mode=="USB";});
+            }
         }
         scan_status("Preparing receive scan…");
         session.cancel();refresh();++revision;
@@ -994,9 +1001,17 @@ struct Controller::Impl {
         settings.config.historical_search=f(F::legacy_historical_search).checked;
         const bool time=scan->timing();
         if(time) {
-            choices.finish_scan();frequency_refs.finish_scan();
+            const bool quick=scan->dwell.quick();
+            choices.finish_scan(TimeChoices::local_pair(),quick);frequency_refs.finish_scan();
             time_rows();frequency_rows();
-            f(F::legacy_time_scan_status).text=std::string(finished?"Complete":"Stopped")+" · "+
+            const bool partial=quick&&!frequency_refs.agreed_since(scan->goal.first_frequency);
+            const auto cue=choices.cue_since(scan->goal.first_clock);
+            const auto outcome=!finished?"Stopped":!quick?"Complete":
+                partial?(cue==TimeChoices::Cue::none?"Quick · no frequency consensus · no time cue":
+                         cue==TimeChoices::Cue::phase?"Phase only · no frequency consensus":"Time found · no frequency consensus"):
+                cue==TimeChoices::Cue::none?"Frequency ready · no time cue":
+                cue==TimeChoices::Cue::phase?"Frequency ready · phase only":"Frequency ready · date found";
+            f(F::legacy_time_scan_status).text=std::string(outcome)+" · "+
                 std::to_string(choices.checked())+" time / "+std::to_string(frequency_refs.checked())+
                 " freq checked · "+std::to_string(scan->completed)+" finished · "+std::to_string(scan->quiet)+" quiet";
         }
@@ -1017,16 +1032,18 @@ struct Controller::Impl {
         auto& state=*scan;
         if(state.entry)return true;
         const auto now=scan_clock();
+        const bool adaptive=state.timing()&&state.dwell.quick();
+        if(adaptive)state.goal.advance(now);
         if(session.active()||now<state.next)return false;
+        if(adaptive&&state.goal.done(frequency_refs,choices)) {stop_scan(true);return false;}
         if(state.timing()&&state.cursor==state.time_entries.size()) {
             // Revisit weak or inconclusive settings once, never loop. A
             // previous sweep's proposals cannot satisfy this sweep's goal.
-            if(!state.goal.revisit(state.repeat,!state.revisit.empty(),choices,frequency_refs)) {
+            if(!adaptive||state.repeat||state.revisit.empty()) {
                 stop_scan(true);return false;
             }
-            // Let promising code and carrier candidates resolve the missing
-            // goals before trying the quiet settings. Preserve regional order
-            // among otherwise equivalent observations.
+            // Recheck unstable carriers before quiet settings. Preserve
+            // regional order among otherwise equivalent observations.
             std::stable_sort(state.revisit.begin(),state.revisit.end(),[](auto a,auto b){
                 return a.priority<b.priority;
             });
@@ -1034,27 +1051,14 @@ struct Controller::Impl {
             for(const auto& item:state.revisit)state.time_entries.push_back(item.index);
             state.cursor=0;state.repeat=true;
         }
-        const bool adaptive=state.timing()&&state.dwell.quick();
-        if(adaptive&&state.goal.reached(choices,frequency_refs,state.repeat)) {stop_scan(true);return false;}
         const auto& queue=state.timing()?state.time_entries:radio.scan_entries();
+        const bool time_only=adaptive&&frequency_refs.agreed_since(state.goal.first_frequency);
         for(std::size_t n=0;n<queue.size();++n) {
-            if(state.timing()&&state.cursor>=queue.size()){stop_scan(true);return false;}
-            // Borrow only unused time before the next minute code. Keep
-            // the cursor on that code until its own capture is started.
-            if(state.gap)state.gap.reset(); // Always return after one probe.
-            else if(adaptive&&!state.repeat)
-                state.gap=QuickCarrierGap::plan(now,std::span(queue).subspan(state.cursor),
-                    state.probed,state.goal,choices,frequency_refs);
-            const auto index=state.gap?state.gap->index:queue[state.cursor++];
-            if(state.gap)state.probed.push_back(index);
+            if(state.timing()&&state.cursor>=queue.size())break;
+            const auto index=queue[state.cursor++];
             if(!state.timing())state.cursor%=queue.size();
             const auto& row=legacy::frequencies()[index];
-            if(adaptive&&!state.gap) {
-                const bool seek_date=calendar_preset(row.time_preset)&&!state.goal.clock_ready(choices,state.repeat)&&
-                    !choices.dated_since(state.goal.first_clock,time_rf(row));
-                if(!seek_date&&(frequency_refs.agreed_since(state.goal.first_frequency)||
-                   std::ranges::find(state.settled_beats,index)!=state.settled_beats.end()))continue;
-            }
+            if(time_only&&!calendar_preset(row.time_preset))continue;
             if(row.satellite_norad) {
                 if(!satellites.scan_available(row,utc))continue;
                 console_rig.show(false);
@@ -1076,7 +1080,9 @@ struct Controller::Impl {
             changed_settings();
             return true;
         }
-        if(state.timing()){stop_scan(true);return false;}
+        // Let the next poll handle any pending retries even if the last
+        // settings were skipped (for example, marker-only services).
+        if(state.timing())return false;
         satellites.show(false);console_rig.show(false);
         scan_status(satellites.scan_ready()?"Waiting for a visible satellite or usable receive preset…":
                                              "Satellite tracking stopped or edits pending · check Satellite setup");
@@ -1092,20 +1098,20 @@ struct Controller::Impl {
         const bool tuned=sat?satellites.scan_tuned(row):console_rig.scan_tuned();
         const bool ptt=sat?satellites.scan_ptt():console_rig.scan_ptt();
         if(state.serial.empty())state.serial=sat?satellites.scan_serial():console_rig.scan_serial();
-        const auto label=state.gap?"Carrier gap · "+std::to_string(time_rf(row)/1000)+" kHz · ":
-            state.timing()?(state.repeat?"Deep ":"")+std::to_string(state.cursor)+"/"+std::to_string(state.time_entries.size())+
+        const bool quick=state.timing()&&state.dwell.quick();
+        if(quick) {
+            state.goal.advance(now,ptt);
+            if(!ptt&&state.goal.expired()) {stop_scan(true);return false;}
+        }
+        const auto label=state.timing()?(state.repeat?"Retry ":"")+std::to_string(state.cursor)+"/"+std::to_string(state.time_entries.size())+
             " · "+std::to_string(time_rf(row)/1000)+" kHz · ":std::string(row.label)+" · ";
-        if(state.gap&&!ptt&&now>=state.gap->leave) {
-            // The deadline includes tuning and audio startup. A delayed
-            // device or capture restart must not extend this visit.
-            scan_status("Returning for time code…");
-        } else if(!tuned||!snapshot.listening||reconfigure||!snapshot.sample_end||!session.active()) {
+        if(!tuned||!snapshot.listening||reconfigure||!snapshot.sample_end||!session.active()) {
             state.receiving.reset();radio.scan_highlight(SIZE_MAX);
             if(ptt)state.started=now;
             const auto& detail=f(sat?F::legacy_sat_status:F::legacy_rig_status).text;
             scan_status(label+(ptt?"PTT held · scan paused":failed?snapshot.error:
                 tuned?"Waiting for USB audio…":detail.substr(0,detail.find('\n'))));
-            if(ptt||((!sat||satellites.scan_available(row,utc))&&now-state.started<QuickCarrierGap::handover))
+            if(ptt||((!sat||satellites.scan_available(row,utc))&&now-state.started<std::chrono::seconds(12)))
                 return true;
         } else {
             if(!state.receiving||state.segment!=snapshot.audio_segment) {
@@ -1115,36 +1121,38 @@ struct Controller::Impl {
             }
             state.started=now;
             const auto duration=std::chrono::duration<double>(now-*state.receiving).count();
-            const auto left=state.gap?std::chrono::duration<double>(state.gap->leave-now).count():
-                (state.timing()?state.dwell.maximum:RadioPanel::scan_dwell(row)+2.)-duration;
             if(state.timing()) {
-                const bool clock_needed=!state.gap&&!state.goal.clock_ready(choices,state.repeat)&&
-                    !choices.dated_since(state.goal.first_clock,time_rf(row));
-                const bool frequency_needed=!frequency_refs.agreed_since(state.goal.first_frequency);
-                if(!state.dwell.ready(duration,row.time_preset,clock_needed,frequency_needed)) {
-                    const auto stage=state.dwell.screening()?(state.repeat?"weak check 8 s":"check 0.5 s"):
-                        !state.dwell.quick()?"":state.dwell.code&&clock_needed&&!state.dwell.count?
-                        "time code · ":"carrier · ";
-                    const auto timing=choices.quick_timing(state.goal.first_clock);
-                    const auto progress=state.dwell.quick()&&!state.gap&&!state.repeat&&timing.dates?
-                        " · dates "+std::to_string(timing.dates)+"/"+std::to_string(timing.target):std::string{};
-                    scan_status(label+"Listening · "+stage+(state.dwell.screening()?std::string{}:
+                const auto aim=state.goal.aim(choices);
+                const bool frequency_needed=!quick||!frequency_refs.agreed_since(state.goal.first_frequency);
+                const auto& dwell=state.dwell;
+                if(!dwell.ready(duration,row.time_preset,aim,frequency_needed)) {
+                    auto left=dwell.limit(row.time_preset,aim)-duration;
+                    if(quick)left=std::min(left,std::chrono::duration<double>(state.goal.remaining).count());
+                    const auto stage=dwell.screening()?(state.repeat?"weak check 8 s":"check 0.5 s"):
+                        !quick?"":dwell.timing_window(row.time_preset,aim)?"time cue · ":
+                        dwell.scale_window(row.time_preset,aim)?"audio scale · ":"carrier · ";
+                    const auto cue=choices.cue_since(state.goal.first_clock);
+                    const auto progress=!quick?"":!frequency_needed&&aim==QuickAim::time?" · frequency ready":
+                        cue==TimeChoices::Cue::none?"":cue==TimeChoices::Cue::dated?
+                        " · date found":" · phase only";
+                    scan_status(label+"Listening · "+stage+(dwell.screening()?std::string{}:
                         "≤"+std::to_string(int(std::ceil(left)))+" s")+progress);
                     return true;
                 }
-                if(state.gap) {
-                    if(state.dwell.stable>=10&&state.dwell.last_s>=state.dwell.minimum)
-                        state.settled_beats.push_back(index);
-                } else {
-                    if(state.dwell.screening()&&state.dwell.screen_complete)++state.quiet;
-                    if(state.dwell.quick()&&!state.repeat&&!state.dwell.qualified())
-                        state.revisit.push_back({index,state.dwell.priority()});
-                    ++state.completed;
+                if(dwell.screening()&&dwell.screen_complete)++state.quiet;
+                if(quick&&row.time_preset==legacy::TimePreset::wwv_usb&&dwell.code&&duration>=dwell.minimum)
+                    state.goal.tried_scale=true;
+                if(quick&&!state.repeat&&(!dwell.settled()||
+                   (aim==QuickAim::time&&row.time_preset==legacy::TimePreset::wwv_usb&&!dwell.code)))
+                    state.revisit.push_back({index,dwell.priority()});
+                ++state.completed;
+            } else {
+                const auto left=RadioPanel::scan_dwell(row)+2.-duration;
+                if(left>0) {
+                    scan_status(label+"Listening · "+std::to_string(int(std::ceil(left)))+" s · "+
+                                f(F::legacy_ft_status).text);
+                    return true;
                 }
-            } else if(left>0) {
-                scan_status(label+"Listening · "+std::to_string(int(std::ceil(left)))+" s · "+
-                            f(F::legacy_ft_status).text);
-                return true;
             }
             // A single continuously available channel needs no periodic gap.
             if(!state.timing()&&radio.scan_entries().size()==1) {state.receiving=now;return true;}
@@ -2356,7 +2364,7 @@ std::string Controller::command_label(C command) const {
         return label+(right!=p.f(F::legacy_practice_reverse).checked?"Dash":"Dot");
     }
     if(command==C::legacy_hold_time&&p.clock.held())return "Release time";
-    if(command==C::legacy_hold_time&&p.choices.selected())return "Hold average";
+    if(command==C::legacy_hold_time&&p.choices.selected())return p.choices.checked()==1?"Hold correction":"Hold average";
     if(command==C::legacy_transmit)return p.cancelling?"Cancelling…":p.pending_tx||p.snapshot.transmitting?"Cancel":
         p.simplex()?"Transmit":"Run loopback";
     if(command==C::legacy_monitor&&p.detached)return "Close Legacy Monitor";

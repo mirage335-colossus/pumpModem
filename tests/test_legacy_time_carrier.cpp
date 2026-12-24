@@ -100,7 +100,9 @@ void sample_scale() {
         for(double ppm:{-150.,30.,150.}) {
             auto pcm=scale_signal(usb,ppm);
             TimeScale scale(usb);
-            scale.push(std::span(pcm).first(20*rate));
+            scale.push(std::span(pcm).first(17*rate));
+            require(scale.pulses()&&!scale.sample_ppb(),"Early WWV pulse hint missing or used for calibration");
+            scale.push(std::span(pcm).subspan(17*rate,3*rate));
             require(!scale.sample_ppb(),"Sample scale acquired too early");
             for(std::size_t i=20*rate;i<pcm.size();i+=317)
                 scale.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,pcm.size()-i)));
@@ -108,7 +110,10 @@ void sample_scale() {
             require(result&&std::abs(*result-ppm*1000)<1000,"Sample scale incorrect");
             require(scale.uncertainty_ppb()>0,"Sample-scale uncertainty was not bounded");
         }
-        for(auto pcm:{scale_signal(usb,0.,false),scale_signal(usb,250.),
+        TimeScale plain(usb);
+        plain.push(scale_signal(usb,0.,false));
+        require(!plain.pulses()&&!plain.sample_ppb(),"Unmodulated signal reported WWV timing");
+        for(auto pcm:{scale_signal(usb,250.),
                       scale_signal(usb,0.,true,true)}) {
             TimeScale scale(usb);scale.push(pcm);
             require(!scale.sample_ppb(),"Unqualified sample scale accepted");
@@ -118,7 +123,7 @@ void sample_scale() {
         require(scale.sample_ppb().has_value(),"Scale before fade");
         require(scale.uncertainty_ppb()>0,"Qualified scale has no uncertainty estimate");
         scale.push(std::vector<float>(5*rate,0.f));
-        require(!scale.sample_ppb()&&!scale.uncertainty_ppb(),"Stale scale after fade");
+        require(!scale.pulses()&&!scale.sample_ppb()&&!scale.uncertainty_ppb(),"Stale scale after fade");
         scale.push(std::vector<float>(rate,std::numeric_limits<float>::quiet_NaN()));
         require(!scale.sample_ppb()&&!scale.uncertainty_ppb(),"Nonfinite scale retained");
     }

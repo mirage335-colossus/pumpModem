@@ -62,22 +62,29 @@ you review a held observation. Check the source and listen for evidence
 of live reception. A recording played at normal speed can pass the
 cadence check. The broadcast has no Legacy signature.
 
-For automatic comparisons, keep **Regional** and **Quick** and
-press **Scan time · IC-7100**. Quick checks half a second of audio
-per setting. It moves on from settled carriers, waits for developing
-time codes and can finish as soon as both estimates agree across
-frequencies. If needed, it revisits promising signals before quiet
-frequencies. Choose Standard or Fine to check the entire scope.
+For routine calibration, keep **Regional**, choose a **Precision target**
+and press **Scan time · IC-7100**.
 
-**Stop time scan** leaves the suggested rows checked for review. Your
-changes to the current scan's selections take precedence. Start another
-scan for fresh automatic choices. Neither action applies a correction.
+* **Quick** is the default. It spends up to two minutes checking frequency
+  references. It can finish with a useful calibration and no time reading.
+* **Quick + time** waits for the same frequency check and one broadcast
+  time cue, with up to four minutes for both. A fractional-second cue is
+  enough. It assumes the nearest second and cannot correct an error of
+  whole seconds.
+* **Standard** and **Fine** visit the full scope. Use them for weaker
+  signals, a complete UTC date or comparison of several time readings.
 
-**Dates** shows Quick's estimate of how many agreeing dated frequencies
-are useful. **Carrier gap** shows a short measurement on another dial
-before the next time-code frame. See the
-[timing and frequency scan policy](legacy-clock.md#how-quick-budgets-extra-readings)
-for how the receiver decides when to move on.
+**Frequency ready · phase only** means you can review the oscillator
+estimates and a correction relative to the nearest cycle. **Frequency
+ready · no time cue** means only the oscillator estimates are ready.
+Either short scan can run out of time or stations before finding both.
+
+**Stop time scan** leaves the suggested rows checked for review. At the
+end of either short scan, a lone time correction within five seconds can
+be checked as **single source · unconfirmed**. Verify the source and
+assumed cycle before using it. Your manual choices during a scan take
+precedence. Start another scan for fresh suggestions. No scan applies
+a correction. See [how the short scans decide when to move on](legacy-clock.md#how-the-short-scans-decide-when-to-move-on).
 
 The two lists fill independently. A stable 60 kHz tone may appear under
 **Frequency references** while the receiver is still looking for time
@@ -103,7 +110,8 @@ Uncheck **Select text** to see the latest checkmarks, review a time, sync
 the clock or apply calibration. Leaving World map, starting a new time
 scan or using **Clear received** also closes the snapshots.
 
-**Hold average** reviews the selected offsets. **Apply calibration**
+**Hold correction** reviews one checked time offset. **Hold average**
+reviews the mean of several checked offsets. **Apply calibration**
 applies the frequency estimates to Legacy reception and paired Matrix
 live FSK reception until reset or exit. The [oscillator menu limits](legacy-clock.md#oscillator-declarations)
 expire separately. Developer mode adds **Prior calibration** beside
@@ -111,9 +119,9 @@ the scan settings for a recent independent calibration.
 See [scan targets and calibration](legacy-clock.md#scan-and-review-several-references)
 for listening times, the station location, selection criteria and limits.
 
-For a single reading, choose **Hold latest time** and review the correction again. Choose
-**Release time** to return to the latest observation or **Sync system
-clock** to apply the held one. Receiving and holding leave the clock
+With no time rows checked, **Hold latest time** reviews the latest full
+reading. Choose **Release time** to return to the latest observation
+or **Sync system clock** to apply the held one. Receiving and holding leave the clock
 untouched. Browser builds have no system clock setter. See the
 [clock guide](legacy-clock.md) for permissions, uncertainty, stale readings
 and the effect of a failed write. Clearing location reports is independent

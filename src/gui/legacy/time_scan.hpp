@@ -4,9 +4,7 @@
 #include "datapump/legacy/time_geography.hpp"
 #include "datapump/legacy/time_observation.hpp"
 #include <algorithm>
-#include <array>
 #include <chrono>
-#include <span>
 #include <string_view>
 #include <optional>
 #include <vector>
@@ -63,58 +61,29 @@ inline std::vector<std::size_t> time_queue(std::string_view scope,double lat,dou
     return result;
 }
 
-// Snapshot only local generation counters. Existing proposals stay visible,
-// but cannot decide that a new sweep has found its references.
+enum class QuickAim { carrier,scale,time };
+
+// Each Quick mode has one budget across all dials, retries and retunes. Do not
+// charge the operator for holding PTT or use adjusted wall-clock time.
 struct TimeScanGoal {
-    std::uint64_t first_clock=0,first_frequency=0;
-    bool clock_ready(const TimeChoices& clocks,bool deep) const {
-        return deep?clocks.agreed_since(first_clock):clocks.quick_timing(first_clock).settled();
-    }
-    bool reached(const TimeChoices& clocks,const FrequencyChoices& frequencies,bool deep=false) const {
-        return clock_ready(clocks,deep)&&frequencies.agreed_since(first_frequency);
-    }
-    bool revisit(bool deep,bool pending,const TimeChoices& clocks,const FrequencyChoices& frequencies) const {
-        // Wider scatter can justify another first-pass date. Never start a
-        // deep sweep solely to refine a pair that already agrees.
-        return pending&&!deep&&!reached(clocks,frequencies,true);
-    }
-};
-
-// Only schedule between visits. The next unvisited dial stays at the
-// queue head, so no partial frame or phase fit has to survive a retune.
-struct QuickCarrierGap {
     using Time=std::chrono::steady_clock::time_point;
-    static constexpr auto handover=std::chrono::seconds(12);
-    static constexpr auto lead=std::chrono::seconds(4);
-    static constexpr unsigned beat_seconds=20;
-    std::size_t index;
-    Time leave;
-
-    static std::optional<QuickCarrierGap> plan(Time now,std::span<const std::size_t> pending,
-            std::span<const std::size_t> tried,const TimeScanGoal& goal,
-            const TimeChoices& clocks,const FrequencyChoices& frequencies,
-            legacy::TimeCorrection sample=TimeChoices::local_pair()) {
-        using T=legacy::TimePreset;
-        if(pending.size()<2||goal.clock_ready(clocks,false)||frequencies.agreed_since(goal.first_frequency))return {};
-        const auto catalog=legacy::frequencies();
-        const auto& next=catalog[pending.front()];
-        const auto p=next.time_preset;
-        if(p!=T::wwv_usb&&p!=T::wwv&&p!=T::lf60&&p!=T::jjy&&p!=T::dcf)return {};
-        const auto reserved=time_rf(next);
-        if(clocks.dated_since(goal.first_clock,reserved))return {};
-        const auto wait=clocks.until_minute(goal.first_clock,sample);
-        if(!wait||*wait<2*handover+lead+std::chrono::seconds(beat_seconds))return {};
-        std::optional<QuickCarrierGap> best;
-        std::uint64_t separation=0;
-        for(auto index:pending.subspan(1)) {
-            const auto& f=catalog[index];
-            if(f.radio_mode!="USB"||f.audio_hz!=1000||std::ranges::find(tried,index)!=tried.end())continue;
-            const auto span=frequencies.carrier_separation(goal.first_frequency,time_rf(f),reserved);
-            if(span<=separation)continue;
-            best=QuickCarrierGap{index,now+std::chrono::duration_cast<Time::duration>(*wait-handover-lead)};
-            separation=span;
-        }
-        return best;
+    std::uint64_t first_clock=0,first_frequency=0;
+    Time updated{};
+    bool wait_for_time=false;
+    Time::duration remaining=std::chrono::minutes(wait_for_time?4:2);
+    bool tried_scale=false;
+    void advance(Time now,bool paused=false) {
+        if(!paused&&now>updated)remaining-=std::min(remaining,now-updated);
+        updated=now;
+    }
+    bool expired() const {return remaining==Time::duration::zero();}
+    QuickAim aim(const TimeChoices& clocks) const {
+        if(wait_for_time&&clocks.cue_since(first_clock)==TimeChoices::Cue::none)
+            return QuickAim::time;
+        return tried_scale?QuickAim::carrier:QuickAim::scale;
+    }
+    bool done(const FrequencyChoices& frequencies,const TimeChoices& clocks) const {
+        return expired()||(aim(clocks)!=QuickAim::time&&frequencies.agreed_since(first_frequency));
     }
 };
 
@@ -125,7 +94,7 @@ struct TimeDwell {
     double time_ms,beat_hz;
     bool retry=false;
     static TimeDwell target(std::string_view id,bool deeper=false) {
-        if(id=="quick")return {QuickCarrierGap::beat_seconds,deeper?300u:210u,1,100,.015,deeper};
+        if(id=="quick"||id=="quick-time")return {17,25,1,100,.015,deeper};
         if(id=="fine")return {365,540,4,10,.005};
         return {245,300,2,50,.010};
     }
@@ -133,14 +102,14 @@ struct TimeDwell {
     std::optional<legacy::TimeFix> last;
     std::optional<int> beat;
     std::uint64_t last_s=0;
-    bool signal=false,screen_complete=false,code=false,carrier_seen=false,scale_seen=false;
+    bool signal=false,screen_complete=false,code=false,carrier_seen=false,scale_seen=false,cue_seen=false;
     bool quick() const {return frames==1;}
     bool screening() const {return quick()&&!signal;}
-    void observe_phase() {signal=code=true;}
+    void observe_phase() {signal=code=cue_seen=true;}
     bool qualified() const {return count>=frames&&stable>=10;}
     void observe(const legacy::TimeFix& fix) {
         if(!fix.live)return;
-        signal=code=true;
+        signal=code=cue_seen=true;
         const auto step=last?fix.utc_ms-last->utc_ms:0;
         if(!last||last->source!=fix.source||step<=0||step>60000||
            std::abs(std::chrono::duration<double,std::milli>(fix.observed-last->observed).count()-step)>time_ms)
@@ -164,7 +133,7 @@ struct TimeDwell {
         } else code=true;
         carrier_seen|=s.carrier.seconds>=4;
         scale_seen|=s.sample_ppb.has_value();
-        code|=scale_seen;
+        code|=scale_seen||s.modulation;
         signal|=code||carrier_seen;
         if(s.seconds<=last_s)return;
         if(s.carrier.seconds<8||last_s+2<s.seconds) {stable=0;beat.reset();}
@@ -175,42 +144,46 @@ struct TimeDwell {
         }
         ++stable;
     }
+    bool timing_window(legacy::TimePreset preset,QuickAim aim) const {
+        if(!quick()||aim!=QuickAim::time||!calendar_preset(preset))return false;
+        // Prefer evidence of actual modulation. Weak WWV may yield a
+        // folded phase without a clean carrier or an early envelope.
+        return code||(retry&&signal&&preset==legacy::TimePreset::wwv_usb);
+    }
+    bool scale_window(legacy::TimePreset preset,QuickAim aim) const {
+        return quick()&&aim==QuickAim::scale&&!retry&&code&&preset==legacy::TimePreset::wwv_usb;
+    }
+    unsigned limit(legacy::TimePreset preset,QuickAim aim) const {
+        if(!quick())return maximum;
+        if(timing_window(preset,aim)) {
+            // WWV can report seconds after 62 s. LF calendars can
+            // require two complete minutes after finding the boundary.
+            if(preset==legacy::TimePreset::wwv_usb||preset==legacy::TimePreset::wwv)return 65;
+            return 190;
+        }
+        if(scale_window(preset,aim))return 50;
+        if(preset==legacy::TimePreset::wwv)return 32; // AM audio scale starts at 30 s.
+        return maximum;
+    }
+    bool settled() const {return stable>=10&&last_s>=minimum;}
     bool ready(double elapsed,legacy::TimePreset preset=legacy::TimePreset::automatic,
-               bool need_clock=true,bool need_frequency=true) const {
-        if(elapsed>=maximum)return true;
+               QuickAim aim=QuickAim::carrier,bool need_frequency=true) const {
+        if(elapsed>=limit(preset,aim))return true;
         if(!quick())return elapsed>=minimum&&qualified();
         // A delayed GUI poll cannot substitute for actual audio. The
         // half-second result comes from the detector's first 4,000 samples.
         const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
         if(screening())return screen_complete&&(retry?heard(8):elapsed>=.5);
-        // A newly admitted eight-second beat can complete a fit but
-        // still be transient. Let the current carrier settle before leaving.
-        if(!need_clock&&!need_frequency&&(count||scale_seen))return true;
-
-        using T=legacy::TimePreset;
-        const bool wwv=preset==T::wwv||preset==T::wwv_usb;
-        const bool seek_date=need_clock&&calendar_preset(preset)&&!count;
-        // A first WWV phase can appear just after a minute. Other decoders
-        // can produce their first visible indication only at a frame edge.
-        if(seek_date) {
-            if(code)return false;
-            if(retry&&carrier_seen)return false;
-            if(wwv&&!heard(65))return false;
-        }
-        // In AM, a 100 Hz line alone is not an RF calibration. Give
-        // the sideband phase fit its 30–60 s acquisition window.
-        if(preset==T::wwv&&need_frequency&&!scale_seen&&!heard(65))return false;
-        if(count&&(!need_frequency||stable>=10||preset==T::wwv))return true;
-        if(heard(minimum)&&stable>=10)return true;
-        if(!carrier_seen&&!code)return heard(retry?60:10);
-        // Unstable or missing carrier. Keep a chance to measure the WWV
-        // audio scale, then try another dial instead of waiting for a date
-        // that is already known or cannot be provided on this service.
-        return heard(retry?90:wwv?65:45);
+        if(timing_window(preset,aim))return false;
+        if(!need_frequency&&(scale_seen||cue_seen))return true;
+        if(!carrier_seen&&!code)return heard(10);
+        if(need_frequency&&scale_window(preset,aim)&&!scale_seen)return false;
+        if(preset==legacy::TimePreset::wwv)return scale_seen;
+        return elapsed>=minimum&&settled();
     }
     unsigned priority() const {
-        if(code&&!count)return 0;
-        if(carrier_seen||count)return 1;
+        if(carrier_seen)return 0;
+        if(code)return 1;
         return signal?2:3;
     }
 };

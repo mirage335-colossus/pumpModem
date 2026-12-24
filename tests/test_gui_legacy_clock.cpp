@@ -118,7 +118,7 @@ void relative_consensus_choices() {
         return c.selection(out).size();
     };
 
-    require(phase(2500000,12000)&&phase(5000000,25000)&&selected()==2&&!c.agreed_since(0)&&
+    require(phase(2500000,12000)&&phase(5000000,25000)&&selected()==2&&c.cue_since(0)==gui::legacy_ui::TimeChoices::Cue::phase&&
             c.preview().find("nearest cycle")!=std::string::npos,
             "Matching live relative signals did not default to the shared correction");
     c.clear();
@@ -225,34 +225,53 @@ void quick_progress_and_stop() {
     require(deep.ready(8,T::lf60),"Weak revisit spent a full frame budget on silence");
     auto quick=TimeDwell::target("quick");
     quick.observe(progress(10,true));
-    require(quick.ready(10,T::lf60)&&!quick.ready(10,T::wwv_usb),
-            "A transient line blocked the scan or skipped WWV's first phase opportunity");
+    require(quick.ready(10,T::lf60)&&quick.ready(10,T::wwv_usb),
+            "Transient activity took a whole time-code window");
     quick=TimeDwell::target("quick");
-    for(unsigned i=8;i<=20;++i)quick.observe(progress(i,true,i));
-    require(!quick.ready(19,T::lf60)&&quick.ready(20,T::lf60)&&
-            quick.ready(20,T::wwv_usb,false,true)&&!quick.ready(20,T::wwv_usb,true,true),
-            "Settled frequency-only source did not advance independently of the time goal");
-    quick.observe(progress(21,true,21,75000));
-    require(!quick.ready(21,T::lf60),"Early exit used an unstable carrier");
-    quick.observe_phase();
-    quick.observe(progress(65,true));
-    require(!quick.ready(65,T::wwv_usb)&&!quick.ready(196,T::wwv_usb)&&
-            quick.ready(210,T::wwv_usb),"WWV partial phase lost its date opportunity or timeout");
+    for(unsigned i=8;i<=17;++i)quick.observe(progress(i,true,i));
+    require(!quick.ready(16,T::lf60)&&quick.ready(17,T::lf60)&&quick.ready(17,T::wwv_usb),
+            "A stable unmodulated carrier waited for a time cue");
+    auto pulsed=progress(17,true,17);pulsed.modulation=true;
+    quick.observe(pulsed);
+    using Aim=QuickAim;
+    require(quick.limit(T::wwv_usb,Aim::time)==65&&quick.limit(T::wwv_usb,Aim::scale)==50&&
+            quick.ready(17,T::wwv_usb,Aim::carrier,true)&&!quick.ready(17,T::wwv_usb,Aim::time,true),
+            "A first time cue did not release the next stable carrier");
+    require(quick.ready(17,T::wwv_usb,Aim::scale,false)&&!quick.ready(17,T::wwv_usb,Aim::time,false),
+            "Quick and Quick + time behaved alike after a completed frequency fit");
+    auto scale=progress(45,true,45);scale.sample_ppb=-6533;
+    auto late=quick;late.observe(scale);
+    require(late.ready(45,T::wwv_usb,Aim::scale,false)&&!late.ready(45,T::wwv_usb,Aim::time,false)&&
+            late.ready(62,T::wwv_usb,Aim::carrier,false)&&late.ready(65,T::wwv_usb,Aim::time,false),
+            "Final WWV scale lost the first phase or waited past its deadline");
+    auto markers=progress(22,true,22);
+    markers.notice.evidence=legacy::TimeIndicator::code_markers;
+    quick.observe(markers);
+    require(!quick.ready(40,T::wwv_usb,Aim::time)&&quick.ready(65,T::wwv_usb,Aim::time)&&
+            quick.ready(40,T::wwv_usb,Aim::carrier),"First WWV phase opportunity lost its short deadline");
+    quick=TimeDwell::target("quick");
+    for(unsigned i=8;i<=17;++i)quick.observe(progress(i,true,i));
+    quick.observe(progress(18,true,18,75000));
+    require(!quick.ready(18,T::lf60),"Early exit used an unstable carrier");
     Fake f;
-    quick.observe(f.fix(0,legacy::TimeSource::wwv));
-    require(quick.ready(197,T::wwv_usb),"A weak dated WWV signal waited for the old dwell ceiling");
     auto lf=TimeDwell::target("quick");
     auto s=progress(20,true,20);
     legacy::LfProgress pulses;pulses.pulses=4;s.notice.evidence=pulses;
     lf.observe(s);
-    require(!lf.ready(120,T::lf60)&&lf.priority()<deep.priority(),
-            "LF pulse evidence lost the long dwell or revisit priority");
+    require(!lf.ready(20,T::lf60)&&lf.ready(25,T::lf60)&&lf.priority()<deep.priority(),
+            "LF evidence lost its bounded visit or revisit priority");
     auto historical=progress(30,false);historical.live=false;
     auto unobserved=TimeDwell::target("quick");
     unobserved.observe(historical);
-    require(!unobserved.ready(30,T::lf60),"Historical audio decided the live dwell");
-    require(!TimeDwell::target("fine").ready(539,T::lf60,false,false)&&
-            !TimeDwell::target("standard").ready(230,T::wwv_usb,false,false),
+    require(!unobserved.ready(20,T::lf60),"Historical audio decided the live dwell");
+    require(!lf.ready(125,T::lf60,Aim::time,false)&&lf.ready(190,T::lf60,Aim::time,false),
+            "Quick + time did not allow a bounded LF calendar opportunity");
+    auto retry=TimeDwell::target("quick-time",true);
+    retry.observe(progress(10,true));
+    require(!retry.ready(10,T::wwv_usb,Aim::time,false)&&retry.ready(65,T::wwv_usb,Aim::time,false),
+            "Weak WWV without an early envelope never got a phase opportunity");
+    require(!TimeDwell::target("fine").ready(539,T::lf60,Aim::carrier,false)&&
+            !TimeDwell::target("standard").ready(230,T::wwv_usb,Aim::carrier,false),
             "Quick ended a deliberate full sweep");
 
     TimeChoices clocks;
@@ -269,7 +288,7 @@ void quick_progress_and_stop() {
             "A previous sweep supplied a vote");
     require(phase(5000000,120000)&&phase(10000000,-300000),"Missing relative-time evidence");
     clocks.finish_scan(now);
-    require(clocks.checked()==2&&!clocks.agreed_since(0)&&clocks.preview().starts_with("+115.000 ms"),
+    require(clocks.checked()==2&&clocks.cue_since(0)==TimeChoices::Cue::phase&&clocks.preview().starts_with("+115.000 ms"),
             "Stop did not publish the fresh time consensus or credited phase as full UTC");
     clocks.publish(rows);
     require(clocks.toggle(rows.records.front().id),"Could not override proposed time cluster");
@@ -300,7 +319,7 @@ void time_scan_checks() {
             "Geographic priority ignored the station");
     auto quick=TimeDwell::target("quick");
     legacy::TimeProgress quiet;quiet.live=true;quick.observe(quiet);
-    require(!quick.ready(100),"Wall time alone ended screening");
+    require(!quick.ready(20),"Wall time alone ended screening");
     quiet.activity=false;quick.observe(quiet);
     require(!quick.ready(.49)&&quick.ready(.5),"Half-second screening skipped too early or too late");
     quick=TimeDwell::target("quick");quiet.activity=true;quick.observe(quiet);
@@ -308,7 +327,7 @@ void time_scan_checks() {
     quiet.activity=false;quiet.seconds=20;
     quick=TimeDwell::target("quick");
     quiet.carrier.seconds=4;quick.observe(quiet);
-    require(!quick.ready(20)&&!quick.ready(175),"Quick discarded a coherent signal");
+    require(!quick.ready(20)&&quick.ready(25),"Quick discarded a coherent signal");
     quick=TimeDwell::target("quick");
     quiet.carrier.seconds=0;quiet.notice.evidence=legacy::TimeIndicator::code_markers;
     quick.observe(quiet);require(!quick.ready(20),"Quick discarded weak code markers");
@@ -328,22 +347,21 @@ void time_scan_checks() {
         {60000,10000,1250},{5000000,20000,1250},{40000,300000,9750},{77500,310000,9900},{162000,320000,10100}}})
         choices.calendar({legacy::TimeSource::wwvb_am,f.wall,f.steady(),true},
                          {0,f.steady(),f.wall*1000-us},hz,km);
-    require(choices.agreed_since(0)&&!choices.agreed_since(choices.generation()),
+    require(choices.cue_since(0)==TimeChoices::Cue::dated&&choices.cue_since(choices.generation())==TimeChoices::Cue::none,
             "Old clocks incorrectly satisfied a fresh scan");
     require(choices.preview().starts_with("+15.000 ms"),"Farther observations overrode coherent local clocks");
-    TimeScanGoal goal;
+    TimeScanGoal goal{0,0,f.steady(),true};
     FrequencyChoices refs;
-    require(goal.revisit(false,true,choices,refs),"Clock agreement alone incorrectly ended frequency search");
+    require(goal.aim(choices)!=QuickAim::time&&!goal.done(refs,choices),"Clock agreement alone incorrectly ended frequency search");
     for(unsigned dial:{2499000,4999000,9999000}) {
         legacy::TimeProgress beat;beat.live=true;beat.seconds=60;
         beat.carrier={int(10000-dial/5),0,60};
         refs.observe({"Time","",dial,"USB",1000,{},"",legacy::TimePreset::wwv_usb},beat);
     }
-    require(goal.reached(choices,refs)&&!goal.revisit(false,true,choices,refs),
+    require(goal.done(refs,choices),
             "Fresh agreeing clock and frequency references still launched deep scan");
-    const TimeScanGoal fresh{choices.generation(),refs.generation()};
-    require(fresh.revisit(false,true,choices,refs)&&!fresh.revisit(true,true,choices,refs)&&
-            !fresh.revisit(false,false,choices,refs),"Retry used stale evidence, repeated or lacked candidates");
+    const TimeScanGoal fresh{choices.generation(),refs.generation(),f.steady(),true};
+    require(fresh.aim(choices)==QuickAim::time&&!fresh.done(refs,choices),"Fresh scan used stale evidence");
 }
 void manual_choices() {
     using gui::legacy_ui::TimeChoices;
@@ -474,7 +492,8 @@ void monitor_to_clock_controls() {
     require(!choices.empty(),"Live calendar did not produce a correction choice");
     const auto id=choices.front().id;
     controller.select(F::legacy_time_choices,id);
-    require(preview.find("mean of 1")!=preview.npos&&!attempts,"Selecting a correction changed the clock");
+    require(preview.find("Manual selection")!=preview.npos&&preview.find("Hold correction")!=preview.npos&&
+            !attempts,"Selecting a correction changed the clock or lost the single-reading review");
     controller.toggle(F::legacy_correction_text,true);
     const auto& copy=controller.field(F::legacy_time_snapshot);
     const auto expected=choices.front().cells[0].text+"\n"+choices.front().cells[1].text;
@@ -630,7 +649,7 @@ void formatting_and_poll() {
 int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
-        frequency_calibration_age();calibration_limits();quick_timing();quick_carrier_windows();
+        frequency_calibration_age();calibration_limits();quick_timing();quick_budget();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

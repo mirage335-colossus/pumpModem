@@ -7,7 +7,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <optional>
 #include <span>
 #include <string>
 
@@ -38,7 +37,7 @@ class TimeChoices {
     // Each RF gets a single vote. A dated reading wins over relative
     // phase, then prefer the longest resolved cycle on that frequency.
     // Never extend the range of a cluster by chaining short differences.
-    void consensus() {
+    void consensus(bool quick_finish=false) {
         if(manual_||frozen_)return;
         std::array<std::size_t,16> ids{};
         std::size_t count=0;
@@ -53,7 +52,15 @@ class TimeChoices {
                 if(old&&(!e.period||e.period>old))ids[at]=i;
             }
         }
-        if(count<2)return;
+        if(count<2) {
+            // A single small adjustment can be offered for review after
+            // Quick. Never let this fallback resolve a split across RFs.
+            if(quick_finish&&count==1) {
+                auto& e=entries_[ids[0]];
+                e.selected=std::abs(e.correction.delta_us)<=5000000;
+            }
+            return;
+        }
         unsigned dated=0,all=0;
         for(std::size_t j=0;j<count;++j) {
             const auto bit=1u<<ids[j];all|=bit;
@@ -173,71 +180,18 @@ public:
         return false;
     }
     std::uint64_t generation() const {return serial_;}
-    struct QuickTiming {
-        unsigned dates=0,target=2;
-        bool settled() const {return dates>=target;}
-    };
-    QuickTiming quick_timing(std::uint64_t start) const {
-        QuickTiming result;
-        if(manual_)return result;
-        std::int64_t low=0,high=0,sum=0;
+    enum class Cue { none,phase,dated };
+    // A listening decision only. The operator's checkmarks never turn a
+    // partial phase, old scan, folded calendar alternative or FT8 into UTC.
+    Cue cue_since(std::uint64_t start) const {
+        Cue cue=Cue::none;
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
-            // Automatic selection already permits one vote per physical RF.
-            if(e.id<=start||!e.selected||e.period)continue;
-            const auto x=e.correction.delta_us;
-            low=result.dates?std::min(low,x):x;
-            high=result.dates?std::max(high,x):x;
-            sum+=x;++result.dates;
+            if(e.id<=std::max(start,scan_start_)||!e.frequency_hz)continue;
+            if(!e.period)return Cue::dated;
+            if(e.relative)cue=Cue::phase;
         }
-        const std::int64_t n=result.dates;
-        if(n<2)return result;
-        // Dropping one date moves the mean by |n*x-sum| / (n*(n-1)),
-        // at most span/n. Quick budgets two to four dates for 10 ms
-        // repeatability. Shared propagation and clock biases can remain.
-        constexpr std::int64_t tolerance=10000;
-        result.target=std::clamp<unsigned>((high-low+tolerance-1)/tolerance,2,4);
-        if(std::max(high*n-sum,sum-low*n)<=tolerance*n*(n-1))
-            result.target=std::min(result.target,result.dates);
-        return result;
-    }
-    bool agreed_since(std::uint64_t start) const {return quick_timing(start).dates>=2;}
-    bool dated_since(std::uint64_t start,std::uint64_t hz) const {
-        if(manual_||!hz)return false;
-        return std::any_of(entries_.begin(),entries_.begin()+size_,[&](const auto& e) {
-            return e.id>std::max(start,scan_start_)&&!e.period&&e.frequency_hz==hz;
-        });
-    }
-    // Scheduling hint only. Project a received calendar from its original
-    // sample boundary. The host clock can be hours or days wrong and is
-    // checked only for a step since capture. A single date can guide tuning.
-    std::optional<std::chrono::microseconds> until_minute(std::uint64_t start,Value now=local_pair()) const {
-        using namespace std::chrono;
-        if(manual_||now.wall_us<0||now.wall_us>253402300799999000LL)return {};
-        constexpr std::int64_t minute=60000000,day=1440*minute;
-        std::int64_t reference=0,low=0,high=0,wait=minute;
-        bool found=false;
-        for(std::size_t i=0;i<size_;++i) {
-            const auto& e=entries_[i];
-            if(e.id<=std::max(start,scan_start_)||e.period||!e.frequency_hz)continue;
-            const auto& v=e.correction;
-            if(now.observed<v.observed)return {};
-            const auto age=duration_cast<microseconds>(now.observed-v.observed);
-            if(age>minutes(5))continue;
-            if(std::abs(now.wall_us-v.wall_us-age.count())>legacy::ClockReview::clock_step_tolerance_ms*1000)
-                return {};
-            const auto utc=v.wall_us+v.delta_us;
-            // Avoid projecting through a possible leap second at midnight.
-            if(utc%day+age.count()>=day-minute)return {};
-            const auto phase=(utc+age.count())%minute;
-            if(!found) {reference=phase;found=true;}
-            const auto offset=(phase-reference+minute+minute/2)%minute-minute/2;
-            low=std::min(low,offset);high=std::max(high,offset);
-            if(high-low>250000)return {};
-            wait=std::min(wait,minute-phase);
-        }
-        if(!found)return {};
-        return microseconds(wait);
+        return cue;
     }
     // A new explicit scan requests a fresh recommendation. Keep old rows
     // available for review without letting a previous manual override, or a
@@ -246,9 +200,9 @@ public:
         if(frozen_)return;
         scan_start_=serial_;manual_=false;consensus();
     }
-    void finish_scan(Value now=local_pair()) {
+    void finish_scan(Value now=local_pair(),bool quick=false) {
         expire(now);
-        consensus(); // honors manual choices made during this scan
+        consensus(quick); // honors manual choices made during this scan
     }
     unsigned checked() const {
         return std::count_if(entries_.begin(),entries_.begin()+size_,[](const auto& e){return e.selected;});
@@ -290,6 +244,10 @@ public:
             partial|=entries_[i].period!=0;
         }
         if(!count)return {};
+        if(count==1)
+            return amount(sum)+(manual_?" · Manual selection\n":" · single source · unconfirmed\n")+
+                (partial?"Phase only · check nearest cycle and local time":"Full UTC · receive delay uncalibrated")+
+                "\nHold correction to review.";
         return amount(std::llround(double(sum)/count))+" · mean of "+std::to_string(count)+
             " · range "+amount(high-low)+"\n"+
             (partial?"Includes phase only · check nearest cycle and local time":"Full UTC · receive delay uncalibrated")+

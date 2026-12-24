@@ -127,7 +127,7 @@ unchecked. This result is useful evidence against assuming a steady
 tone alone is a reliable calibration. It does not identify which path,
 oscillator or transmitter caused the disagreement.
 
-### Adaptive Quick scan replay
+### Earlier adaptive Quick scan replay
 
 The four long captures above also tested the Quick listening decisions
 against the previous policy in `e12d3fdd`. Replay used the native
@@ -159,3 +159,33 @@ window fell from 39 to 30 seconds. The 5 MHz result shows why leaving
 every active frequency after a short carrier check would lose useful UTC
 evidence. A silent opening or a later fade can still hide a station.
 Use Standard or Fine when a complete survey matters.
+
+### Frequency-first and first-cue replay
+
+The [two short scans](legacy-clock.md#how-the-short-scans-decide-when-to-move-on)
+were replayed with the 60 kHz and 2.5 MHz captures in that order,
+using 100 ms blocks at 48 kHz and simulated live timestamps. The native
+monitor supplied the same progress, scale and phase observations used by
+the GUI. The native scan logic stopped both runs before another dial
+was needed. These durations count input audio only. They exclude USB
+startup, radio tuning, GUI polling delays and restoration.
+
+| Scan | 60 kHz | 2.5 MHz | Total audio | Evidence at exit |
+| --- | ---: | ---: | ---: | --- |
+| Quick | 17.1 s | 45.1 s | 62.2 s | Two carrier estimates and one WWV audio scale |
+| Quick + time | 17.1 s | 62.1 s | 79.2 s | Same three kinds of measurements plus nearest-second phase |
+
+The repeating WWV envelope first registered at 16.1 s on 2.5 MHz.
+It justified listening past the ordinary carrier check. The first
+qualified audio scale was −6.533 ppm at 45.1 s. Only the second run
+waited another 17 s for a timing cue. Neither needed the full date,
+which arrived at 152.1 s in the longer replay. The phase cue cannot
+resolve a whole-second error. The synthetic host timestamps make the
+absolute offset unsuitable for historical clock calibration.
+
+The three checked frequency rows in these short runs are a limited
+cross-check. The longer survey above found disagreement when more
+frequencies were included. Early completion can miss contradictory
+references as well as later decodes. These two captures demonstrate
+the stopping decisions and do not establish oscillator accuracy,
+station identity or typical scan duration.

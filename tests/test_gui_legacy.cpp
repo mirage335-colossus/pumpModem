@@ -722,6 +722,8 @@ void radio_and_keying() {
     app.select_page(P::legacy_map);
     check(!app.field(F::legacy_correction_text).checked&&app.control(control(F::legacy_time_choices)).visible&&
           app.control(control(F::legacy_frequency_choices)).visible,"Reopening World map retained a stale snapshot");
+    app.select(F::legacy_time_precision,"quick-time");
+    check(app.field(F::legacy_time_precision).selected=="quick-time","Quick + time selection ignored");
     app.select(F::legacy_time_precision,"fine");
     check(app.field(F::legacy_time_precision).selected=="fine","Time precision selection ignored");
     const auto& time_picker=app.field(F::legacy_time_preset);

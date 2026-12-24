@@ -43,6 +43,7 @@ struct TimeProgress {
     bool live=false;
     // Initial half-second screen. This flag is never a timing reference.
     std::optional<bool> activity{};
+    bool modulation=false; // Repeated pulse envelope, for scan scheduling only.
 };
 static_assert(std::is_trivially_copyable_v<TimeNotice> && sizeof(TimeNotice)<=32);
 static_assert(std::is_trivially_copyable_v<TimeProgress> && sizeof(TimeProgress)<=64);

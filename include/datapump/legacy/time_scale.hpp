@@ -29,7 +29,7 @@ class TimeScale {
     std::array<float,block> input_{};
     unsigned sample_=0,block_count_=0,write_=0,count_=0;
     C accumulated_{};
-    bool valid_=true;
+    bool valid_=true,pulses_=false;
     std::optional<int> estimate_;
     std::uint16_t uncertainty_ppb_=0;
 
@@ -38,7 +38,7 @@ class TimeScale {
     }
     void clear() noexcept {
         block_count_=write_=count_=0;
-        accumulated_={};estimate_.reset();uncertainty_ppb_=0;
+        accumulated_={};estimate_.reset();uncertainty_ppb_=0;pulses_=false;
     }
     struct Line {double slope=0.,intercept=0.,rms=0.;};
     struct Point {double t,phase,weight;};
@@ -64,7 +64,8 @@ class TimeScale {
     }
     void update() noexcept {
         estimate_.reset();
-        if(count_<300)return;
+        pulses_=false;
+        if(count_<120)return;
         // Find a repeating high/low pulse envelope. A steady carrier alone
         // cannot establish a scale. Each candidate compares the expected
         // early high and late low portions of a second.
@@ -100,6 +101,10 @@ class TimeScale {
             if(h>.45*best_high&&h>1.35*l)++recent;
         }
         if(recent<2)return;
+        // Scheduling hint only. Repeating modulation can justify staying
+        // for WWV phase, but is neither a scale estimate nor a time fix.
+        pulses_=true;
+        if(count_<300)return;
 
         std::array<Point,capacity> points{};
         unsigned used=0;
@@ -189,6 +194,7 @@ public:
             valid_=true;
         }
     }
+    bool pulses() const noexcept {return pulses_;}
     std::optional<int> sample_ppb() const noexcept {return estimate_;}
     std::uint16_t uncertainty_ppb() const noexcept {return estimate_?uncertainty_ppb_:0;}
 };

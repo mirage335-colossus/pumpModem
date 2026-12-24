@@ -785,6 +785,8 @@ void legacy_scan_audio(bool check_calibration=false) {
     check(ctrl.field(F::legacy_time_scan_scope).selected=="hf"&&
           ctrl.field(F::legacy_time_precision).selected=="quick"&&ctrl.enabled(C::legacy_time_scan),
           "Time scan choices unavailable on World map");
+    fixture::suite_capture=true;
+    replace_input(std::vector<float>(20*legacy::sample_rate));
     ctrl.activate(C::legacy_time_scan);
     std::array<std::uint64_t,6> expected{2499000,4999000,9999000,14999000,19999000,24999000};
     auto deeper=expected;
@@ -808,29 +810,28 @@ void legacy_scan_audio(bool check_calibration=false) {
             ctrl.poll();
             check(listening()&&dial()==current,"Quick scan left without a half-second dwell");
         }
-        seconds+=225;ctrl.poll();
-    }
-    // No usable clocks or oscillator solution. Each inconclusive dial gets
-    // one deeper visit. Its quiet check must last longer than the first pass.
-    for(unsigned i=0;i<deeper.size();++i) {
-        until(ctrl,"revisiting inconclusive time references",[&]{
-            return listening()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Deep ")&&
-                   std::ranges::find(deeper,dial())!=deeper.end();
-        });
-        const auto current=dial();
-        *std::ranges::find(deeper,current)=0;
         seconds+=1;ctrl.poll();
-        check(listening()&&dial()==current,"Deep pass reused the short screening deadline");
-        // Accelerated fixture audio may be rejected for live measurements.
-        // The maximum still has to release that dial without any estimate.
-        seconds+=300;ctrl.poll();
     }
+    // Real silence should reach the weaker second look after six brief
+    // screens. A poll jump then exhausts the whole budget during the retry.
+    until(ctrl,"rechecking quiet time references",[&]{
+        return listening()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Retry ")&&
+               std::ranges::find(deeper,dial())!=deeper.end();
+    });
+    const auto retry_dial=dial();
+    seconds+=1;ctrl.poll();
+    check(listening()&&dial()==retry_dial,"Retry reused the short screening deadline");
+    seconds+=113;ctrl.poll();
     const auto restored=[&] {
         std::lock_guard lock(radio->mutex);
         return radio->frequency==original_freq&&radio->mode==original_mode&&
                ctrl.field(F::legacy_time_precision).enabled;
     };
     until(ctrl,"finishing a single HF time scan",restored);
+    check(!ctrl.scanning()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Quick · no frequency consensus"),
+          "Expired Quick budget restarted or claimed a completed calibration");
+    fixture::suite_capture=false;
+    replace_input({});
     if(check_calibration) {
         // Exercise the real monitor, radio handoff and GUI selection with
         // live-paced audio. Only the dwell clock is advanced between dials.
@@ -879,17 +880,19 @@ void legacy_scan_audio(bool check_calibration=false) {
         ctrl.toggle(F::legacy_correction_text,true);
         check(copy.visible&&copy.enabled&&copy.text==first_text&&!ctrl.field(F::legacy_frequency_choices).visible,
               "Copy view omitted the current carrier or exposed the live checklist");
-        seconds+=225;ctrl.poll();
+        seconds+=33;ctrl.poll();
         reference(5000000);
         verify_copy(first_text);
         ctrl.activate(C::legacy_copy_frequency);
         verify_copy(first_text);
-        seconds+=225;ctrl.poll();
+        seconds+=26;ctrl.poll();
         reference(10000000);
-        ctrl.activate(C::legacy_time_scan);
-        until(ctrl,"restoring the radio with a fresh three-carrier consensus",restored);
+        seconds+=26;ctrl.poll();
+        until(ctrl,"automatically finishing on three carriers without a date",restored);
+        check(ctrl.field(F::legacy_time_scan_status).text.starts_with("Frequency ready · no time cue"),
+              "Quick waited for a date after meeting the frequency goal");
         check(copy.text==first_text&&checked()==3&&!ctrl.enabled(C::legacy_apply_calibration),
-              "Scan or Stop rewrote a snapshot, blocked consensus or allowed stale calibration");
+              "Scan completion rewrote a snapshot, blocked consensus or allowed stale calibration");
         ctrl.toggle(F::legacy_correction_text,false);
         ctrl.toggle(F::legacy_correction_text,true);
         std::string expected;
@@ -899,7 +902,7 @@ void legacy_scan_audio(bool check_calibration=false) {
         check(!ctrl.scanning()&&references.size()==3&&checked()==3&&
               ctrl.enabled(C::legacy_apply_calibration)&&!ctrl.enabled(C::legacy_reset_calibration)&&
               !ctrl.enabled(C::legacy_sync_clock)&&ctrl.field(F::legacy_time_choices).records.empty(),
-              "Stop failed to propose three agreeing carriers, applied them or invented a clock correction");
+              "Quick failed to propose three agreeing carriers, applied them or invented a clock correction");
 
         // A Polish regional sweep starts at PCSK225, then DCF77. The two
         // three-second packets establish the minute even with a wrong host
@@ -912,6 +915,7 @@ void legacy_scan_audio(bool check_calibration=false) {
         ctrl.activate(C::legacy_sat_apply);
         ctrl.satellite_page(false);ctrl.radio_page(false,true);
         ctrl.select(F::legacy_time_scan_scope,"regional");
+        ctrl.select(F::legacy_time_precision,"quick-time");
         const auto before_pcsk=fixture::capture_starts.load();
         ctrl.activate(C::legacy_time_scan);
         until(ctrl,"opening the PCSK225 capture",[&] {
@@ -928,23 +932,15 @@ void legacy_scan_audio(bool check_calibration=false) {
         for(std::size_t i=0;i<carrier.size();++i)
             carrier[i]=.15f*std::cos(2*std::numbers::pi*1000.02*i/legacy::sample_rate);
         replace_input(std::move(carrier));
-        seconds+=225;ctrl.poll();
-        until(ctrl,"using the gap before DCF77 for a carrier",[&] {
-            return listening()&&ctrl.field(F::legacy_time_scan_status).text.find("Carrier gap")!=std::string::npos;
+        seconds+=26;ctrl.poll();
+        until(ctrl,"measuring the next USB carrier after one date",[&] {
+            return listening()&&dial()==76500&&ctrl.field(F::legacy_time_scan_status).text.find("date found")!=std::string::npos;
         });
-        const auto gap_dial=dial();
-        check(gap_dial!=224000&&gap_dial!=76500&&!ctrl.enabled(C::legacy_transmit),
-              "Carrier gap reused the time dial or enabled TX");
-        reference(gap_dial+1000);
-        const auto gap_capture=fixture::capture_starts.load();
-        seconds+=45;ctrl.poll();
-        until(ctrl,"returning to DCF77 with fresh capture before the minute",[&] {
-            return listening()&&dial()==76500&&fixture::capture_starts>gap_capture;
-        });
-        check(!clocks.empty()&&clocks.front().id==date_id&&!ctrl.enabled(C::legacy_sync_clock),
-              "Carrier gap lost the dated evidence or authorized a clock write");
+        reference(77500);
+        check(!clocks.empty()&&clocks.front().id==date_id&&!ctrl.enabled(C::legacy_sync_clock)&&
+              !ctrl.enabled(C::legacy_transmit),"Frequency work discarded the dated evidence or enabled a write");
         ctrl.activate(C::legacy_time_scan);
-        until(ctrl,"restoring the radio after a scheduled carrier visit",restored);
+        until(ctrl,"restoring the radio after the first calendar",restored);
         fixture::suite_capture=false;
         replace_input({});
     }
