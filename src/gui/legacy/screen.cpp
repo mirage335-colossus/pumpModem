@@ -21,6 +21,13 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
     auto c=placed(Kind::action,Field::count,label,slot,page,help);
     c.command=command;return c;
 }
+Control correction_snapshot(Field field,const char* label,Slot slot) {
+    auto c=placed(Kind::text,field,label,slot,Page::legacy_map,
+        "Drag to select, or select all and copy. Clear Select text to return to live checkmarks.");
+    c.read_only=c.scrollable=c.multiline=c.copy_selection=true;
+    c.font_size=12;
+    return c;
+}
 Control ft_slot(Page page,Slot slot=Slot::none) {
     auto c=placed(Kind::choice,Field::legacy_ft_slot,"FT TX slot (UTC)",slot,page,
         "Choose Next available, Even or Odd for FT4/FT8 on Console, Templates or Satellite. "
@@ -412,6 +419,8 @@ const std::vector<Control>& screen() {
             "Show received Morse location reports."),
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
             "Clear the received location reports."),
+        placed(Kind::toggle,Field::legacy_correction_text,"Select text",Slot::legacy_correction_text,Page::legacy_map,
+            "Freeze both correction lists for copying. Reception continues. Uncheck to review live selections and apply corrections."),
         placed(Kind::choice,Field::legacy_time_preset,"Time signal",Slot::legacy_time_preset,Page::legacy_map,
             "Select a time reference to tune the radio for reception. Current dial keeps tuning and turns off broadcast time decoding."),
         [] {auto c=placed(Kind::text,Field::legacy_time_review,"Radio time correction (unauthenticated)",Slot::legacy_time_review,Page::legacy_map,
@@ -420,6 +429,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::list,Field::legacy_time_choices,"Corrections · click to include",Slot::legacy_time_choices,Page::legacy_map,
             "Agreeing time readings from distinct frequencies start checked. Check the nearest cycle for phase estimates. Click any row for manual selection.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No live corrections yet";return c;}(),
+        correction_snapshot(Field::legacy_time_snapshot,"Time corrections · snapshot",Slot::legacy_time_choices),
         action(Command::legacy_hold_time,"Hold latest time",Slot::legacy_hold_time,Page::legacy_map,
             "Freeze this observation for review. The estimate advances with elapsed time."),
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
@@ -430,6 +440,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
             "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No stable references yet";return c;}(),
+        correction_snapshot(Field::legacy_frequency_snapshot,"Frequency references · snapshot",Slot::legacy_frequency_choices),
         action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
             "Apply the selected estimates to Legacy RX and paired Matrix live FSK RX. Restarts capture. Precision is limited to supported radio classes."),
         action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,

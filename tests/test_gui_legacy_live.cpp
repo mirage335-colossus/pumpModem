@@ -6,6 +6,7 @@
 #include "legacy/practice_display.hpp"
 #include "../src/gui/matrix/ic7100_hardware.hpp"
 #include "fixture_satellite_radio.hpp"
+#include "legacy_pcsk_fixture.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -864,16 +865,74 @@ void legacy_scan_audio(bool check_calibration=false) {
               "Early Stop lost a deliberate check or made one carrier sufficient");
         ctrl.activate(C::legacy_time_scan);
         reference(2500000,previous);
+        const auto& copy=ctrl.field(F::legacy_frequency_snapshot);
+        ctrl.toggle(F::legacy_correction_text,true);
+        const auto first_text=references.front().cells[0].text+"\n"+references.front().cells[1].text;
+        check(copy.visible&&copy.enabled&&copy.text==first_text&&!ctrl.field(F::legacy_frequency_choices).visible,
+              "Copy view omitted the current carrier or exposed the live checklist");
         seconds+=225;ctrl.poll();
         reference(5000000);
         seconds+=225;ctrl.poll();
         reference(10000000);
         ctrl.activate(C::legacy_time_scan);
         until(ctrl,"restoring the radio with a fresh three-carrier consensus",restored);
+        check(copy.text==first_text&&checked()==3&&!ctrl.enabled(C::legacy_apply_calibration),
+              "Scan or Stop rewrote a snapshot, blocked consensus or allowed stale calibration");
+        ctrl.toggle(F::legacy_correction_text,false);
+        ctrl.toggle(F::legacy_correction_text,true);
+        std::string expected;
+        for(const auto& row:references)expected+=row.cells[0].text+"\n"+row.cells[1].text+"\n";
+        check(copy.text+"\n"==expected,"Copy view did not include all checked frequency rows in order");
+        ctrl.toggle(F::legacy_correction_text,false);
         check(!ctrl.scanning()&&references.size()==3&&checked()==3&&
               ctrl.enabled(C::legacy_apply_calibration)&&!ctrl.enabled(C::legacy_reset_calibration)&&
               !ctrl.enabled(C::legacy_sync_clock)&&ctrl.field(F::legacy_time_choices).records.empty(),
               "Stop failed to propose three agreeing carriers, applied them or invented a clock correction");
+
+        // A Polish regional sweep starts at PCSK225, then DCF77. The two
+        // three-second packets establish the minute even with a wrong host
+        // date. Supply them only to the newly tuned 8 kHz capture.
+        replace_input({});
+        ctrl.activate(C::legacy_clear_received);
+        ctrl.radio_page(false);ctrl.satellite_page(true);
+        ctrl.edit(F::legacy_sat_latitude,"53.017");
+        ctrl.edit(F::legacy_sat_longitude,"18.267");
+        ctrl.activate(C::legacy_sat_apply);
+        ctrl.satellite_page(false);ctrl.radio_page(false,true);
+        ctrl.select(F::legacy_time_scan_scope,"regional");
+        const auto before_pcsk=fixture::capture_starts.load();
+        ctrl.activate(C::legacy_time_scan);
+        until(ctrl,"opening the PCSK225 capture",[&] {
+            return dial()==224000&&fixture::inputs==1&&fixture::capture_starts>before_pcsk;
+        });
+        replace_input(pcsk_fixture::signal(1000,1.871,std::numbers::pi/5,false,false,false,false,2));
+        const auto& clocks=ctrl.field(F::legacy_time_choices).records;
+        until(ctrl,"decoding a paced PCSK225 date",[&] {
+            return listening()&&dial()==224000&&!clocks.empty()&&
+                   clocks.front().cells.front().text.find("PCSK225")!=std::string::npos;
+        },12s);
+        const auto date_id=clocks.front().id;
+        std::vector<float> carrier(20*legacy::sample_rate);
+        for(std::size_t i=0;i<carrier.size();++i)
+            carrier[i]=.15f*std::cos(2*std::numbers::pi*1000.02*i/legacy::sample_rate);
+        replace_input(std::move(carrier));
+        seconds+=225;ctrl.poll();
+        until(ctrl,"using the gap before DCF77 for a carrier",[&] {
+            return listening()&&ctrl.field(F::legacy_time_scan_status).text.find("Carrier gap")!=std::string::npos;
+        });
+        const auto gap_dial=dial();
+        check(gap_dial!=224000&&gap_dial!=76500&&!ctrl.enabled(C::legacy_transmit),
+              "Carrier gap reused the time dial or enabled TX");
+        reference(gap_dial+1000);
+        const auto gap_capture=fixture::capture_starts.load();
+        seconds+=45;ctrl.poll();
+        until(ctrl,"returning to DCF77 with fresh capture before the minute",[&] {
+            return listening()&&dial()==76500&&fixture::capture_starts>gap_capture;
+        });
+        check(!clocks.empty()&&clocks.front().id==date_id&&!ctrl.enabled(C::legacy_sync_clock),
+              "Carrier gap lost the dated evidence or authorized a clock write");
+        ctrl.activate(C::legacy_time_scan);
+        until(ctrl,"restoring the radio after a scheduled carrier visit",restored);
         fixture::suite_capture=false;
         replace_input({});
     }

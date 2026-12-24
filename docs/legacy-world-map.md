@@ -73,12 +73,30 @@ frequencies. Choose Standard or Fine to check the entire scope.
 changes to the current scan's selections take precedence. Start another
 scan for fresh automatic choices. Neither action applies a correction.
 
+**Dates** shows Quick's estimate of how many agreeing dated frequencies
+are useful. **Carrier gap** shows a short measurement on another dial
+before the next time-code frame. See the
+[timing and frequency scan policy](legacy-clock.md#how-quick-budgets-extra-readings)
+for how the receiver decides when to move on.
+
 The two lists fill independently. A stable 60 kHz tone may appear under
 **Frequency references** while the receiver is still looking for time
 markers. **Provisional** indicates a solvable pair without a cross-check.
 The scanner checks agreeing references as they arrive. Review the
 suggested shift and baseband errors, the number of comparisons and the
 scatter. Click a row to include or exclude it manually.
+
+For diagnostics, check **Select text** next to **Clear map**. Both lists
+become read-only snapshots, including unchecked rows and all details below
+each reading. Drag across the text and press **Ctrl+C** to copy it for
+pasting elsewhere. To copy a whole list, click inside it, then press
+**Ctrl+A** and **Ctrl+C**. On macOS use Command instead of Ctrl.
+
+Reception and the live estimates continue while the snapshots stay fixed.
+Uncheck **Select text** to see the latest checkmarks, review a time, sync
+the clock or apply calibration. Leaving World map, starting a new time
+scan or using **Clear received** also closes the snapshots.
+
 **Hold average** reviews the selected offsets. **Apply calibration**
 applies the frequency estimates to Legacy reception and paired Matrix
 live FSK reception until reset or exit. The [oscillator menu limits](legacy-clock.md#oscillator-declarations)

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -172,14 +173,71 @@ public:
         return false;
     }
     std::uint64_t generation() const {return serial_;}
-    bool agreed_since(std::uint64_t start) const {
-        if(manual_)return false;
-        unsigned n=0;
+    struct QuickTiming {
+        unsigned dates=0,target=2;
+        bool settled() const {return dates>=target;}
+    };
+    QuickTiming quick_timing(std::uint64_t start) const {
+        QuickTiming result;
+        if(manual_)return result;
+        std::int64_t low=0,high=0,sum=0;
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
-            if(e.id>start&&e.selected&&!e.period)++n;
+            // Automatic selection already permits one vote per physical RF.
+            if(e.id<=start||!e.selected||e.period)continue;
+            const auto x=e.correction.delta_us;
+            low=result.dates?std::min(low,x):x;
+            high=result.dates?std::max(high,x):x;
+            sum+=x;++result.dates;
         }
-        return n>=2;
+        const std::int64_t n=result.dates;
+        if(n<2)return result;
+        // Dropping one date moves the mean by |n*x-sum| / (n*(n-1)),
+        // at most span/n. Quick budgets two to four dates for 10 ms
+        // repeatability. Shared propagation and clock biases can remain.
+        constexpr std::int64_t tolerance=10000;
+        result.target=std::clamp<unsigned>((high-low+tolerance-1)/tolerance,2,4);
+        if(std::max(high*n-sum,sum-low*n)<=tolerance*n*(n-1))
+            result.target=std::min(result.target,result.dates);
+        return result;
+    }
+    bool agreed_since(std::uint64_t start) const {return quick_timing(start).dates>=2;}
+    bool dated_since(std::uint64_t start,std::uint64_t hz) const {
+        if(manual_||!hz)return false;
+        return std::any_of(entries_.begin(),entries_.begin()+size_,[&](const auto& e) {
+            return e.id>std::max(start,scan_start_)&&!e.period&&e.frequency_hz==hz;
+        });
+    }
+    // Scheduling hint only. Project a received calendar from its original
+    // sample boundary. The host clock can be hours or days wrong and is
+    // checked only for a step since capture. A single date can guide tuning.
+    std::optional<std::chrono::microseconds> until_minute(std::uint64_t start,Value now=local_pair()) const {
+        using namespace std::chrono;
+        if(manual_||now.wall_us<0||now.wall_us>253402300799999000LL)return {};
+        constexpr std::int64_t minute=60000000,day=1440*minute;
+        std::int64_t reference=0,low=0,high=0,wait=minute;
+        bool found=false;
+        for(std::size_t i=0;i<size_;++i) {
+            const auto& e=entries_[i];
+            if(e.id<=std::max(start,scan_start_)||e.period||!e.frequency_hz)continue;
+            const auto& v=e.correction;
+            if(now.observed<v.observed)return {};
+            const auto age=duration_cast<microseconds>(now.observed-v.observed);
+            if(age>minutes(5))continue;
+            if(std::abs(now.wall_us-v.wall_us-age.count())>legacy::ClockReview::clock_step_tolerance_ms*1000)
+                return {};
+            const auto utc=v.wall_us+v.delta_us;
+            // Avoid projecting through a possible leap second at midnight.
+            if(utc%day+age.count()>=day-minute)return {};
+            const auto phase=(utc+age.count())%minute;
+            if(!found) {reference=phase;found=true;}
+            const auto offset=(phase-reference+minute+minute/2)%minute-minute/2;
+            low=std::min(low,offset);high=std::max(high,offset);
+            if(high-low>250000)return {};
+            wait=std::min(wait,minute-phase);
+        }
+        if(!found)return {};
+        return microseconds(wait);
     }
     // A new explicit scan requests a fresh recommendation. Keep old rows
     // available for review without letting a previous manual override, or a

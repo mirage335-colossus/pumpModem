@@ -209,6 +209,7 @@ void frequency_choices() {
     require(!c.can_apply(),"Unstable survey fit accepted");
 }
 #include "test_gui_frequency_choices.inc"
+#include "test_gui_quick_timing.inc"
 void quick_progress_and_stop() {
     using namespace gui::legacy_ui;
     using T=legacy::TimePreset;
@@ -451,6 +452,7 @@ void monitor_to_clock_controls() {
         return r.time_preset==legacy::TimePreset::pcsk;
     });
     require(row!=rows.end(),"Missing PCSK time preset");
+    controller.radio_page(false,true);
     controller.select(F::legacy_time_preset,std::to_string(1+(row-rows.begin())));
     const auto capture=controller.observer();
     const auto pcm=pcsk_fixture::signal(1000,1.871,std::numbers::pi/5,false,false,false,false,2);
@@ -473,6 +475,19 @@ void monitor_to_clock_controls() {
     const auto id=choices.front().id;
     controller.select(F::legacy_time_choices,id);
     require(preview.find("mean of 1")!=preview.npos&&!attempts,"Selecting a correction changed the clock");
+    controller.toggle(F::legacy_correction_text,true);
+    const auto& copy=controller.field(F::legacy_time_snapshot);
+    const auto expected=choices.front().cells[0].text+"\n"+choices.front().cells[1].text;
+    require(copy.visible&&copy.enabled&&copy.text.starts_with(expected)&&expected.starts_with("[x]")&&
+            !controller.field(F::legacy_time_choices).visible&&!controller.enabled(C::legacy_hold_time),
+            "Time text view omitted the checked correction or allowed a stale review");
+    controller.select(F::legacy_time_choices,id);
+    controller.edit(F::legacy_time_snapshot,"+999 ms");
+    require(copy.text.starts_with(expected)&&choices.front().cells[0].text.starts_with("[x]")&&!attempts,
+            "Editing the snapshot or a delayed row click changed the correction");
+    controller.toggle(F::legacy_correction_text,false);
+    require(!copy.visible&&copy.text.empty()&&controller.field(F::legacy_time_choices).visible,
+            "Live review did not replace the time snapshot");
     controller.select(F::legacy_time_choices,id);
     require(preview.find("PCSK225")!=preview.npos,"Deselection did not restore the latest reading");
     controller.activate(C::legacy_sync_clock);
@@ -480,6 +495,11 @@ void monitor_to_clock_controls() {
     controller.activate(C::legacy_hold_time);
     require(controller.enabled(C::legacy_sync_clock)&&attempts==0&&preview.find("held")!=preview.npos,
             "Hold changed the clock or failed to admit the held observation");
+    controller.toggle(F::legacy_correction_text,true);
+    require(copy.visible&&copy.enabled&&copy.text.starts_with("[ ]")&&!controller.enabled(C::legacy_sync_clock),
+            "A held reading could not be copied safely");
+    controller.toggle(F::legacy_correction_text,false);
+    require(controller.enabled(C::legacy_sync_clock)&&!attempts,"Copying disturbed the held clock observation");
     capture({},0);controller.poll();
     controller.activate(C::legacy_sync_clock);
     wait([&]{controller.poll();return preview.find("Injected permission failure")!=preview.npos;});
@@ -602,7 +622,7 @@ void formatting_and_poll() {
 int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
-        frequency_calibration_age();calibration_limits();
+        frequency_calibration_age();calibration_limits();quick_timing();quick_carrier_windows();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

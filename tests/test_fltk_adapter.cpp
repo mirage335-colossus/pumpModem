@@ -3196,26 +3196,89 @@ void matrix_bits_labels() {
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 
+void clipboard_shortcut(NativeEditor& editor,int key,int state) {
+    const auto previous_key=Fl::e_keysym,previous_state=Fl::e_state,previous_length=Fl::e_length;
+    auto* previous_text=Fl::e_text;char text[]{static_cast<char>(key&31),0};
+    Fl::e_keysym=key;Fl::e_state=state;Fl::e_text=text;Fl::e_length=1;
+    const auto handled=editor.handle(FL_KEYDOWN);
+    Fl::e_keysym=previous_key;Fl::e_state=previous_state;Fl::e_text=previous_text;Fl::e_length=previous_length;
+    require(handled!=0,"Native editor ignored a clipboard shortcut");
+}
+void legacy_correction_copy() {
+    using F=ui::Field;
+    Launch launch;launch.simulation=true;NativeApp app(launch);
+    app.application.select(F::fast_mode,"legacy");
+    app.application.edit(F::legacy_device,"");
+    app.application.select_page(ui::Page::legacy_map);
+    // Supply formatted records at the shared presentation boundary, without a radio.
+    auto& times=const_cast<ui::FieldState&>(app.application.field(F::legacy_time_choices));
+    auto& frequencies=const_cast<ui::FieldState&>(app.application.field(F::legacy_frequency_choices));
+    times.records={{"1",{{"[x] WWV · -40.309 ms"},{"00:47:44 · 2500000 Hz"}}},
+                   {"2",{{"[ ] WWV · +12.000 ms"},{"00:51:00 · 5000000 Hz"}}},
+                   {"3",{{"[x] WWV · -39.900 ms"},{"00:53:00 · 10000000 Hz"}}},
+                   {"4",{{"[x] WWV · -39.877 ms"},{"00:55:00 · 15000000 Hz"}}}};
+    frequencies.records={{"1",{{"[ ] 60000 Hz · 60 s USB"},{"+0.0155 Hz · unverified"}}},
+                         {"2",{{"[x] 2500000 Hz · 45 s USB"},{"+0.2050 Hz · 1307 km"}}},
+                         {"3",{{"[x] 5000000 Hz · 30 s USB"},{"+0.4050 Hz · 1307 km"}}},
+                         {"4",{{"[x] 10000000 Hz · 25 s USB"},{"+0.8050 Hz · 1307 km"}}}};
+    app.application.toggle(F::legacy_correction_text,true);
+    auto* window=application_window();require(window,"Missing Legacy correction fixture window");
+    window->wait_for_expose();
+    const auto until=Clock::now()+std::chrono::milliseconds(120);
+    while(Clock::now()<until)Fl::wait(.005);
+    const auto check_copy=[](NativeEditor& editor,const std::string& expected) {
+        clipboard_shortcut(editor,'c',FL_CTRL);
+        PasteProbe probe;Fl::paste(probe,1);
+        const auto deadline=Clock::now()+std::chrono::seconds(2);
+        while(!probe.text&&Clock::now()<deadline)Fl::wait(.005);
+        require(probe.text==expected,"Copy changed the selected correction text");
+    };
+    for(auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
+        const auto& controls=ui::console_screen();
+        const auto control=std::ranges::find(controls,field,&ui::Control::field);
+        require(control!=controls.end(),"Missing correction snapshot declaration");
+        auto* heading=find_label(*window,app.application.control(*control).label,true);
+        require(heading,"Snapshot heading did not replace the live checklist");
+        auto* group=heading->parent();
+        NativeEditor* editor=nullptr;
+        for(int i=0;i<group->children();++i)
+            if(auto* child=dynamic_cast<NativeEditor*>(group->child(i)))editor=child;
+        const auto expected=app.application.field(field).text;
+        require(editor&&editor->visible_r()&&editor->active_r()&&editor->read_only&&
+                expected.find('\n')!=std::string::npos&&buffer_text(*editor->buffer())==expected,
+                "Legacy correction list is not a selectable multiline display");
+        const int end=static_cast<int>(expected.find('\n'))+6;
+        const auto key=Fl::e_keysym,state=Fl::e_state,x=Fl::e_x,y=Fl::e_y;
+        const auto clicks=Fl::event_clicks(),click=Fl::event_is_click();
+        auto pointer=[&](int event,int pos) {
+            int left=0,top=0;
+            require(editor->position_to_xy(pos,&left,&top),"Expected correction text was not visible");
+            Fl::e_x=left+1;Fl::e_y=top+2;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
+            Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;Fl::event_clicks(0);Fl::event_is_click(0);
+            editor->handle(event);
+        };
+        pointer(FL_PUSH,4);pointer(FL_DRAG,end);pointer(FL_RELEASE,end);
+        Fl::e_keysym=key;Fl::e_state=state;Fl::e_x=x;Fl::e_y=y;
+        Fl::event_clicks(clicks);Fl::event_is_click(click);
+        check_copy(*editor,expected.substr(4,end-4));
+        editor->scroll(4,0);
+        clipboard_shortcut(*editor,'a',FL_CTRL);check_copy(*editor,expected);
+        require(!editor->paste("replace")&&buffer_text(*editor->buffer())==expected,
+                "Read-only correction snapshot accepted a clipboard edit");
+    }
+}
 void clipboard_shortcuts() {
     Fl_Double_Window host(600,220,"Native editor clipboard shortcuts");
     auto* source=new NativeEditor;source->resize(10,10,580,90);
     auto* target=new NativeEditor;target->resize(10,110,580,90);
     host.end();host.show();Fl::check();
-    const auto shortcut=[](NativeEditor& editor,int key,int state) {
-        const auto previous_key=Fl::e_keysym,previous_state=Fl::e_state,previous_length=Fl::e_length;
-        auto* previous_text=Fl::e_text;char text[]{static_cast<char>(key&31),0};
-        Fl::e_keysym=key;Fl::e_state=state;Fl::e_text=text;Fl::e_length=1;
-        const auto handled=editor.handle(FL_KEYDOWN);
-        Fl::e_keysym=previous_key;Fl::e_state=previous_state;Fl::e_text=previous_text;Fl::e_length=previous_length;
-        require(handled!=0,"Native editor ignored a clipboard shortcut");
-    };
     unsigned changes=0,errors=0;
     target->changed=[&](std::string){++changes;};target->error=[&](std::string){++errors;};
     source->apply("01000001 01000010");source->buffer()->select(0,8);source->insert_position(8);source->take_focus();
     source->read_only=true;
-    shortcut(*source,'c',FL_CTRL);
+    clipboard_shortcut(*source,'c',FL_CTRL);
     target->apply("00000000 11111111");target->buffer()->select(9,17);target->insert_position(17);target->take_focus();
-    shortcut(*target,'v',FL_CTRL);
+    clipboard_shortcut(*target,'v',FL_CTRL);
     auto deadline=Clock::now()+std::chrono::seconds(3);
     while(changes==0&&Clock::now()<deadline)Fl::wait(.005);
     require(buffer_text(*target->buffer())=="00000000 01000001"&&changes==1&&errors==0,
@@ -3223,18 +3286,18 @@ void clipboard_shortcuts() {
     int start=0,end=0;
     require(buffer_text(*source->buffer())=="01000001 01000010"&&source->buffer()->selection_position(&start,&end)&&start==0&&end==8,
         "Ctrl+C changed source binary text or selection");
-    source->apply("111111111");source->buffer()->select(0,9);source->insert_position(9);source->take_focus();shortcut(*source,'c',FL_CTRL);
+    source->apply("111111111");source->buffer()->select(0,9);source->insert_position(9);source->take_focus();clipboard_shortcut(*source,'c',FL_CTRL);
     target->byte_limit=17;target->buffer()->select(0,8);target->insert_position(8);target->take_focus();
     for(const auto [key,state]:std::array<std::pair<int,int>,2>{{{'v',FL_CTRL},{FL_Insert,FL_SHIFT}}}) {
-        const auto previous_errors=errors;shortcut(*target,key,state);deadline=Clock::now()+std::chrono::seconds(3);
+        const auto previous_errors=errors;clipboard_shortcut(*target,key,state);deadline=Clock::now()+std::chrono::seconds(3);
         while(errors==previous_errors&&Clock::now()<deadline)Fl::wait(.005);
         require(buffer_text(*target->buffer())=="00000000 01000001"&&changes==1&&errors==previous_errors+1&&
             target->insert_position()==8&&target->buffer()->selection_position(&start,&end)&&start==0&&end==8,
             "Rejected keyboard paste deleted selected binary text or emitted an edit");
     }
     const std::string message="caf\xc3\xa9\n\xf0\x9f\x8c\x8d";
-    source->apply(message);source->buffer()->select(0,static_cast<int>(message.size()));source->take_focus();shortcut(*source,'c',FL_CTRL);
-    target->byte_limit=64;target->buffer()->select(0,target->buffer()->length());target->take_focus();shortcut(*target,'v',FL_CTRL);
+    source->apply(message);source->buffer()->select(0,static_cast<int>(message.size()));source->take_focus();clipboard_shortcut(*source,'c',FL_CTRL);
+    target->byte_limit=64;target->buffer()->select(0,target->buffer()->length());target->take_focus();clipboard_shortcut(*target,'v',FL_CTRL);
     deadline=Clock::now()+std::chrono::seconds(3);while(changes==1&&Clock::now()<deadline)Fl::wait(.005);
     require(buffer_text(*target->buffer())==message&&changes==2,"Keyboard clipboard round trip changed multiline UTF-8 text or emitted multiple edits");
 }
@@ -4436,6 +4499,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--disabled-text") {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
+        if(argc==2&&command=="--legacy-corrections") {
+            theme::apply_palette();legacy_correction_copy();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--legacy-presentation") {
             legacy_satellite_wheel();styled_transcript_and_pointer();legacy_signed_copy_visibility();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
         }
@@ -4478,7 +4544,7 @@ int main(int argc,char** argv) {
             Probe{"momentary_actions",momentary_actions},
             Probe{"practice_key_presentation",practice_key_presentation},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
-            Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
+            Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"legacy_correction_copy",legacy_correction_copy},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},
             Probe{"developer_mode_visibility",developer_mode_visibility},
             Probe{"matrix_workspace_visibility",matrix_workspace_visibility},Probe{"matrix_suite_scrolling",matrix_suite_scrolling},

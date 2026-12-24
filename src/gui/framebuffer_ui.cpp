@@ -172,6 +172,8 @@ struct Session::Impl {
     std::deque<ui::ServiceRequest> requests;
     std::optional<ui::ServiceRequest> dialog,host_wait;
     std::vector<ui::ServiceRequest> host_services;
+    struct SelectionCopy {Identity source;std::uint64_t history;std::string text;int first,last;};
+    std::optional<SelectionCopy> selection_copy;
     Editor prompt;
     int prompt_button=0;
     ui::Rect prompt_bounds;
@@ -248,6 +250,9 @@ struct Session::Impl {
     Editor& editor(const Item& item) {
         auto& e=editors[identity(item)];const auto& state=app.control(item.control).state;
         const auto& shown=ui::editor_text(state,item.enabled);
+        if(item.control.copy_selection&&e.history_revision!=state.text_history_revision) {
+            e.selection={};e.manually_scrolled=false;
+        }
         if(e.text!=shown){e.text=shown;e.selection=e.selection.clamped(e.text);}
         if(e.cursor_revision!=state.text_cursor_end_revision) {
             e.cursor_revision=state.text_cursor_end_revision;const int end=static_cast<int>(e.text.size());e.selection={end,end,end};
@@ -980,6 +985,13 @@ struct Session::Impl {
     void edit_key(Editor& e,const Event& event,int columns,bool multiline,std::size_t limit,const ui::Control* control,bool read_only=false) {
         e.manually_scrolled=false;
         if(event.type==Event::Type::text) {if(!read_only)replace(e,event.text,multiline,limit,control);return;}
+        if(event.type==Event::Type::key&&event.ctrl&&!event.alt&&!event.repeat&&
+           (event.text=="c"||event.text=="C")&&read_only&&control&&control->copy_selection&&focus) {
+            const auto [first,last]=std::minmax(e.selection.anchor,e.selection.end);
+            if(first!=last&&e.text.size()<=limit)
+                selection_copy=SelectionCopy{*focus,e.history_revision,e.text,first,last};
+            return;
+        }
         if(event.ctrl&&(event.text=="a"||event.text=="A")){e.selection={static_cast<int>(e.text.size()),0,static_cast<int>(e.text.size())};dirty=true;return;}
         int target=e.selection.cursor;bool move=false;
         switch(event.key) {
@@ -1117,6 +1129,7 @@ struct Session::Impl {
         if(event.type==Event::Type::pointer&&event.right&&
            (dialog||host_wait||help||popup||app.detached_monitor()))return;
         if(event.type==Event::Type::focus_lost) {
+            selection_copy.reset();
             app.release_keys();
             if(monitor_grab)if(const auto monitor=app.detached_monitor())
                 app.seek_detached_monitor(monitor->history.position,false);
@@ -1378,8 +1391,31 @@ void Session::press_mfd_button(unsigned number) {
     impl_->mfd_dispatch(number);
 }
 const Scene& Session::scene() const{return impl_->scene;}
-std::vector<ui::ServiceRequest> Session::take_host_services(){auto result=std::move(impl_->host_services);impl_->host_services.clear();return result;}
+std::vector<ui::ServiceRequest> Session::take_host_services() {
+    auto& p=*impl_;
+    auto result=std::move(p.host_services);p.host_services.clear();
+    // SDL can process a page change or Clear before asking for host work.
+    // Recheck the exact displayed snapshot before exporting any bytes.
+    if(auto copy=std::exchange(p.selection_copy,std::nullopt);copy&&p.focus==copy->source&&
+       !p.app.closing()&&!p.dialog&&!p.host_wait&&!p.popup&&!p.help) {
+        const int index=p.find(p.focus);
+        if(index<0)return result;
+        const auto& c=p.items[index].control;
+        const auto view=p.app.control(c);
+        if(c.copy_selection&&c.read_only&&view.visible&&view.enabled&&
+           (c.surface||c.persistent||c.page==p.app.page())&&view.state.text_history_revision==copy->history&&
+           view.state.text==copy->text)
+            result.push_back({0,ui::ServiceKind::clipboard,{},copy->text.substr(copy->first,copy->last-copy->first),c.byte_limit,{}});
+    }
+    return result;
+}
 void Session::complete_host_service(ui::ServiceResult result) {
+    // Controller-issued service IDs start at one. A local selection has no
+    // controller action to complete.
+    if(!result.id) {
+        if(!result.error.empty()){impl_->notice=result.error;impl_->dirty=true;}
+        return;
+    }
     if(!impl_->host_wait||impl_->host_wait->id!=result.id)return;
     if(impl_->host_wait->valid&&!*impl_->host_wait->valid){result.cancelled=true;result.value.clear();result.error.clear();}
     if(!result.error.empty())impl_->notice=result.error;

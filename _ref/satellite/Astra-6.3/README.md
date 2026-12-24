@@ -10,6 +10,11 @@ power and frequency plans. It separates long-term guidance from the
 The [Matrix channel study](matrix-channels.md) lists the common frequency
 pairs, occupied-bandwidth checks, operating reports and coexistence limits.
 
+**RS-44 Matrix FSK, 24 December UTC.** The [two SDR recordings and replay](measurements/rs44-matrix-20261224/README.md)
+document four recovered words out of seven in New Mexico, including one
+after premature completion. A separate simulation compares cross-word
+interleaving at equal airtime with stronger received signals.
+
 **Start with the [Cedar Park field lessons](field-lessons.md)** for
 the combined IC-7100, FT4, tracking, power and simulation findings.
 See [reply timing](rs44-auto-field.md#choosing-a-reply-slot) for how a

@@ -350,8 +350,9 @@ void legacy_compact_geometry() {
         check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
               "Legacy map source controls overlap");
-        const auto time_picker=layout[Slot::legacy_time_preset];
-        check(time_picker.x>=clear.x+clear.w&&time_picker.x+time_picker.w<=size.w-margin&&
+        const auto time_picker=layout[Slot::legacy_time_preset],select_text=layout[Slot::legacy_correction_text];
+        check(select_text.x>=clear.x+clear.w&&select_text.w>=110&&select_text.y==clear.y&&
+              time_picker.x>=select_text.x+select_text.w&&time_picker.x+time_picker.w<=size.w-margin&&
               time_picker.w>=220&&time_picker.y==clear.y&&time_picker.y+time_picker.h<review.label_above().y,
               "Legacy time picker must fit beside the map controls");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],

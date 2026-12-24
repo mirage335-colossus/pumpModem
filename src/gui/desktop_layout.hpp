@@ -105,7 +105,7 @@ enum class Slot {
     legacy_not_filter, legacy_check_all, legacy_uncheck_all, legacy_quarantine_all,
     legacy_key_list, legacy_key_notice, legacy_approve_key, legacy_reject_key,
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse, legacy_map_clear,
-    legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia,
+    legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia, legacy_correction_text,
     legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_time_choices, legacy_hold_time, legacy_sync_clock,
@@ -915,12 +915,12 @@ private:
         // Keep the world projection at its natural 2:1 aspect. The reports
         // and selected report share the remaining space below the map.
         const int time_picker_width=std::min(300,std::max(220,legacy_width/4));
-        const int source_width=legacy_width-time_picker_width-6*legacy_gap;
-        const auto source=[&](int nominal){return nominal*source_width/740;};
-        legacy_row(112,{{Slot::legacy_map_ft,source(140)},{Slot::legacy_map_psk,source(112)},
-            {Slot::legacy_map_olivia,source(118)},{Slot::legacy_map_contestia,source(130)},
-            {Slot::legacy_map_morse,source(120)},{Slot::legacy_map_clear,source(120)},
-            {Slot::legacy_time_preset,time_picker_width}});
+        const int source_width=legacy_width-time_picker_width-7*top_gap;
+        const auto source=[&](int nominal){return nominal*source_width/600;};
+        legacy_row(112,{{Slot::legacy_map_ft,source(93)},{Slot::legacy_map_psk,source(59)},
+            {Slot::legacy_map_olivia,source(77)},{Slot::legacy_map_contestia,source(102)},
+            {Slot::legacy_map_morse,source(71)},{Slot::legacy_map_clear,source(84)},
+            {Slot::legacy_correction_text,source(114)},{Slot::legacy_time_preset,time_picker_width}},top_gap);
         out[Slot::legacy_map_clear].h=action_height;
         const int choice_w=std::clamp(legacy_width/3,267,395);
         out[Slot::legacy_time_review]={margin,163,legacy_width-210-choice_w,82};

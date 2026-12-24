@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <span>
 #include <string_view>
 #include <optional>
 #include <vector>
@@ -66,11 +67,54 @@ inline std::vector<std::size_t> time_queue(std::string_view scope,double lat,dou
 // but cannot decide that a new sweep has found its references.
 struct TimeScanGoal {
     std::uint64_t first_clock=0,first_frequency=0;
-    bool reached(const TimeChoices& clocks,const FrequencyChoices& frequencies) const {
-        return clocks.agreed_since(first_clock)&&frequencies.agreed_since(first_frequency);
+    bool clock_ready(const TimeChoices& clocks,bool deep) const {
+        return deep?clocks.agreed_since(first_clock):clocks.quick_timing(first_clock).settled();
+    }
+    bool reached(const TimeChoices& clocks,const FrequencyChoices& frequencies,bool deep=false) const {
+        return clock_ready(clocks,deep)&&frequencies.agreed_since(first_frequency);
     }
     bool revisit(bool deep,bool pending,const TimeChoices& clocks,const FrequencyChoices& frequencies) const {
-        return pending&&!deep&&!reached(clocks,frequencies);
+        // Wider scatter can justify another first-pass date. Never start a
+        // deep sweep solely to refine a pair that already agrees.
+        return pending&&!deep&&!reached(clocks,frequencies,true);
+    }
+};
+
+// Only schedule between visits. The next unvisited dial stays at the
+// queue head, so no partial frame or phase fit has to survive a retune.
+struct QuickCarrierGap {
+    using Time=std::chrono::steady_clock::time_point;
+    static constexpr auto handover=std::chrono::seconds(12);
+    static constexpr auto lead=std::chrono::seconds(4);
+    static constexpr unsigned beat_seconds=20;
+    std::size_t index;
+    Time leave;
+
+    static std::optional<QuickCarrierGap> plan(Time now,std::span<const std::size_t> pending,
+            std::span<const std::size_t> tried,const TimeScanGoal& goal,
+            const TimeChoices& clocks,const FrequencyChoices& frequencies,
+            legacy::TimeCorrection sample=TimeChoices::local_pair()) {
+        using T=legacy::TimePreset;
+        if(pending.size()<2||goal.clock_ready(clocks,false)||frequencies.agreed_since(goal.first_frequency))return {};
+        const auto catalog=legacy::frequencies();
+        const auto& next=catalog[pending.front()];
+        const auto p=next.time_preset;
+        if(p!=T::wwv_usb&&p!=T::wwv&&p!=T::lf60&&p!=T::jjy&&p!=T::dcf)return {};
+        const auto reserved=time_rf(next);
+        if(clocks.dated_since(goal.first_clock,reserved))return {};
+        const auto wait=clocks.until_minute(goal.first_clock,sample);
+        if(!wait||*wait<2*handover+lead+std::chrono::seconds(beat_seconds))return {};
+        std::optional<QuickCarrierGap> best;
+        std::uint64_t separation=0;
+        for(auto index:pending.subspan(1)) {
+            const auto& f=catalog[index];
+            if(f.radio_mode!="USB"||f.audio_hz!=1000||std::ranges::find(tried,index)!=tried.end())continue;
+            const auto span=frequencies.carrier_separation(goal.first_frequency,time_rf(f),reserved);
+            if(span<=separation)continue;
+            best=QuickCarrierGap{index,now+std::chrono::duration_cast<Time::duration>(*wait-handover-lead)};
+            separation=span;
+        }
+        return best;
     }
 };
 
@@ -81,7 +125,7 @@ struct TimeDwell {
     double time_ms,beat_hz;
     bool retry=false;
     static TimeDwell target(std::string_view id,bool deeper=false) {
-        if(id=="quick")return {20,deeper?300u:210u,1,100,.015,deeper};
+        if(id=="quick")return {QuickCarrierGap::beat_seconds,deeper?300u:210u,1,100,.015,deeper};
         if(id=="fine")return {365,540,4,10,.005};
         return {245,300,2,50,.010};
     }

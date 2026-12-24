@@ -703,6 +703,25 @@ void radio_and_keying() {
           control(F::legacy_frequency_choices).list_row_height>=33&&
           control(F::legacy_time_choices).list_row_height>=33,
           "World map lacks automatic reference controls");
+    for(auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
+        const auto& c=control(field);
+        check(c.kind==ui::Kind::text&&c.read_only&&c.multiline&&c.scrollable&&c.copy_selection&&
+              !app.control(c).visible,"Correction diagnostics must start hidden and support read-only copying");
+    }
+    app.toggle(F::legacy_correction_text,true);
+    check(app.control(control(F::legacy_time_snapshot)).visible&&
+          app.control(control(F::legacy_frequency_snapshot)).visible&&
+          !app.control(control(F::legacy_time_choices)).visible&&
+          !app.control(control(F::legacy_frequency_choices)).visible,
+          "Select text did not replace both checklists in place");
+    app.activate(C::legacy_clear_received);
+    check(!app.field(F::legacy_correction_text).checked&&app.field(F::legacy_time_snapshot).text.empty()&&
+          app.field(F::legacy_frequency_snapshot).text.empty(),"Clear retained correction diagnostics");
+    app.toggle(F::legacy_correction_text,true);
+    app.select_page(P::console);
+    app.select_page(P::legacy_map);
+    check(!app.field(F::legacy_correction_text).checked&&app.control(control(F::legacy_time_choices)).visible&&
+          app.control(control(F::legacy_frequency_choices)).visible,"Reopening World map retained a stale snapshot");
     app.select(F::legacy_time_precision,"fine");
     check(app.field(F::legacy_time_precision).selected=="fine","Time precision selection ignored");
     const auto& time_picker=app.field(F::legacy_time_preset);

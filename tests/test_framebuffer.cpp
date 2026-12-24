@@ -264,6 +264,45 @@ void select_legacy_without_audio(Application& app) {
     app.select(ui::Field::fast_mode,"legacy");
     app.edit(ui::Field::legacy_device,"");
 }
+void correction_selection() {
+    using F=ui::Field;
+    Launch launch;launch.smoke=true;Application app(launch);
+    select_legacy_without_audio(app);app.navigate(ui::Page::legacy_map);
+    // Supply already formatted rows at the presentation boundary, without
+    // waiting for a physical radio or applying any correction.
+    const_cast<ui::FieldState&>(app.field(F::legacy_time_choices)).records={
+        {"1",{{"[x] WWV · +10 ms"},{"01:23:45 · 5000000 Hz"}}}};
+    const_cast<ui::FieldState&>(app.field(F::legacy_frequency_choices)).records={
+        {"2",{{"[ ] 60000 Hz"},{"+0.0100 Hz · unverified carrier"}}}};
+    app.toggle(F::legacy_correction_text,true);
+    framebuffer::Session session(app,false);session.resize({1244,1012,{8,18}});session.tick();
+    surface::Event copy;copy.ctrl=true;copy.text="c";
+    const auto verify=[&](std::string_view expected) {
+        send(session,copy);
+        const auto requests=session.take_host_services();
+        require(requests.size()==1&&requests.front().kind==ui::ServiceKind::clipboard&&
+                requests.front().value==expected,"Wrong framebuffer clipboard selection");
+        session.complete_host_service({requests.front().id,false,{},{}});
+    };
+    for(const auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
+        const auto text=app.field(field).text;
+        const auto& items=session.scene().primitives;
+        const auto line=std::find_if(items.begin(),items.end(),[&](const auto& p) {
+            return p.kind==surface::Primitive::Kind::text&&p.text==text.substr(0,text.find('\n'));
+        });
+        require(line!=items.end()&&text.starts_with("["),"Missing framebuffer correction snapshot");
+        const auto x=line->bounds.x,y=line->bounds.y+2;
+        click(session,x+24,y);
+        click(session,x,y,surface::Event::Type::pointer_move);
+        click(session,x,y,surface::Event::Type::pointer_up);
+        verify(text.substr(0,3));
+        select_all(session);input(session,"paste",true);verify(text);
+    }
+    send(session,copy);
+    app.toggle(F::legacy_correction_text,false);app.toggle(F::legacy_correction_text,true);
+    require(session.take_host_services().empty(),"Clipboard exported an expired snapshot");
+    app.close();
+}
 void momentary_action() {
     Launch launch;launch.smoke=true;Application app(launch);
     select_legacy_without_audio(app);
@@ -798,6 +837,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();correction_selection();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();legacy_template_buttons();screensaver_visibility();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

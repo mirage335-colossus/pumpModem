@@ -63,8 +63,8 @@ used when available, otherwise the initial location is Cedar Park, Texas.
   to six presets, favoring nearby LF and USB references. It prefers USB
   over a duplicate filtered WWV AM path.
 * **WWV USB** covers six off-carrier USB presets from 2.5 to 25 MHz.
-* **All supported** visits each of the 24 distinct supported IC-7100
-  dial and mode combinations in each full sweep, including AM and marker services.
+* **All supported** includes the 24 distinct supported IC-7100
+  dial and mode combinations, including AM and marker services.
   Where several services share a setting the closest plausible service
   supplies the decoder profile. Select an alternate service directly if
   needed. The ordinary Frequencies scan queue remains unchanged.
@@ -95,16 +95,17 @@ times. Tuning, capture startup and GUI polling add to the listening times.
   calendar service gets time to finish, up to the visit limit. Waiting
   for a second calendar on the same dial cannot establish agreement
   across frequencies.
-* Quick ends as soon as a visit finishes with both goals met. It needs
+* Quick ends after a visit with both goals met. It needs at least
   two agreeing full UTC readings on distinct frequencies and a
-  corroborated two-oscillator estimate. This normally takes three
+  corroborated two-oscillator estimate. The latter usually takes three
   agreeing USB carriers or two with corroborating WWV modulation.
   Relative phase can still be selected for review.
 * Otherwise Quick can revisit inconclusive dials once, prioritizing
   timing evidence and carriers over quiet settings. A second quiet
   check uses eight seconds of audio. The longer budget gives a weak
   or intermittently modulated signal another chance. When only time
-  evidence is missing, Quick skips services without a calendar decoder.
+  evidence is missing, Quick skips services without a calendar decoder
+  and settings where this scan has already decoded a date on the same RF.
 
 **Standard** and **Fine** visit every setting in scope. After the minimum,
 both the stated number of consistent dated observations and ten stable
@@ -120,6 +121,64 @@ available for manual review. A manual change during the current scan
 takes precedence for that list, including at Stop. A lone time reading,
 an uncorroborated frequency pair or a split vote can still leave a list
 unchecked. Stopping never applies calibration or writes the clock.
+
+### How Quick budgets extra readings
+
+Quick estimates how much each dated frequency influences the mean.
+For example, two readings 12 ms apart move the average by 6 ms if either
+one is dropped. Quick can move on to just the frequency measurements.
+For a 40 ms difference, that change is 20 ms. Quick then looks for
+additional dates during the first sweep. A third reading halfway between
+the first two brings the largest change down to 10 ms.
+
+The **dates** count in scan progress compares the checked full dates
+with the current target. The target uses the observed range divided by
+10 ms, rounded up and limited to two through four frequencies. It can
+drop once omitting any one reading moves the mean by at most 10 ms.
+Four is a listening budget. Quick may finish with more scatter, and
+won't launch another sweep just to refine an agreeing pair. Partial
+phase cues remain available separately. This heuristic estimates
+repeatability only. Frequencies from the same broadcaster can share
+clock and path errors, and a biased group may agree very closely.
+
+### Carrier checks before a minute frame
+
+**Carrier gap** means Quick is measuring a USB carrier on another
+frequency before starting the next time-code observation. The relevant
+codes repeat on minute boundaries. See the
+[WWV and WWVH format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/wwv-and-wwvh-digital-time-code),
+[WWVB format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwvb/wwvb-time-code-format),
+[MSF format](https://www.npl.co.uk/getattachment/2afd4c3b-fc8d-486c-b2b9-fc9a5a66394c/msf-time-date-code-2019.pdf#page=1),
+[JJY format](https://www.nict.go.jp/en/sts/jjy_signal.html) and
+[PTB description of DCF77](https://www.ptb.de/cms/fileadmin/internet/fachabteilungen/abteilung_4/4.4_zeit_und_frequenz/pdf/2011_PTBMitt_50a_DCF77_engl.pdf#page=11).
+Quick uses this opportunity only before an unstarted WWV, WWVH, shared
+60 kHz, JJY or DCF77 visit. Once started, acquisition stays on that dial
+through the usual dwell decision. For example, WWV can need a preceding
+marker and two consecutive frames.
+
+A full dated observation from this scan supplies the minute phase.
+Quick advances it from the sample timestamp by monotonic elapsed time.
+The computer's date can be wrong. A clock step, conflicting minute
+phases, a possible midnight transition, manual selection or a lack
+of dated evidence within five minutes rules out this scheduling hint.
+No observation authorizes a clock or calibration change.
+
+Quick requires at least 48 seconds of lead time. It allows 12 seconds
+per handover, 20 seconds for a beat and four seconds of pre-roll.
+It favors an unmeasured USB carrier well separated from both the next
+RF and existing beats. It probes at most one later setting per opening
+and each candidate at most once per first sweep. The return deadline
+includes device startup and remains fixed across capture interruptions.
+Each retune starts a new decoder and coherent fit. The regular visit
+stays available if a date is still needed or the carrier failed to
+settle. Device delays, physical PTT or an incorrect phase estimate can
+still cost a frame. Standard and Fine keep their uninterrupted sweeps.
+
+The [mock-radio check](../tests/test_gui_legacy_live.cpp) uses a
+synthetic PCSK225 calendar, a separate USB tone and a return to the
+DCF77 dial. It advances the dwell clock to exercise the deadline. It
+checks for a fresh capture on return and retains the first date. It
+doesn't measure physical tuning latency or demonstrate a DCF77 decode.
 
 The time list retains up to 16 numeric corrections. It initially checks
 the largest untied strict majority within 100 ms, requiring at least two
