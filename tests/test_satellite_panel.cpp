@@ -974,6 +974,12 @@ void row_diagnostics() {
           panel.pending()->index==6,"a tuning gesture changed the scheduled relay");
     panel.finish_transfer();
     panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
+    const auto london=panel.scan_station();
+    check(london&&london->site.latitude_deg>51&&london->site.latitude_deg<52&&london->radius_miles==5,
+          "Matrix local place did not reach the FT scan snapshot");
+    panel.edit_position(F::satellite_latitude,"-16");
+    check(panel.scan_station()->site==london->site&&panel.scan_station()->chosen==london->chosen,
+          "Unapplied Matrix coordinates changed the FT receiver");
     check(get(F::satellite_utc).text.find(" GMT")!=std::string::npos,"station time did not follow location");
     panel.select(F::satellite_rig,"auto");panel.select(F::satellite_power,"0.1");
     panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");

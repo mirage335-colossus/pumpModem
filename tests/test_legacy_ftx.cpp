@@ -123,6 +123,34 @@ std::vector<float> fixture(const char* filename) {
     result.resize(result.size()+3*sample_rate);
     return result;
 }
+void numeric_grid_calibration() {
+    struct Seen {std::string text;std::uint16_t grid=0;Mode mode=Mode::ft8;};
+    std::vector<Seen> seen;
+    FtxBrowser browser(false,[&](Config config,std::string_view text,std::int64_t,bool,
+                                  std::optional<FtxCalibration> fit) {
+        if(fit)seen.push_back({std::string(text),fit->grid4,config.mode});
+    });
+    browser.calibration_enabled(true);
+    const auto add=[&](Mode mode,std::string_view text,double carrier) {
+        const auto base=ftx_baseband(mode,text);
+        std::vector<float> pcm(2*sample_rate);
+        for(std::size_t n=0;n<base.size();++n) {
+            const auto phase=float(2*std::numbers::pi*carrier*n/sample_rate);
+            pcm.push_back(.35f*std::imag(base[n]*std::polar(1.f,phase)));
+        }
+        pcm.resize(pcm.size()+3*sample_rate);
+        browser.push(pcm);
+    };
+    add(Mode::ft8,"CQ K1ABC FN42",1512.5);
+    check(std::ranges::any_of(seen,[](const Seen& item) {
+        return item.text=="CQ K1ABC FN42"&&item.grid==10343&&item.mode==Mode::ft8;
+    }),"FT8 calibration did not carry its validated numeric Maidenhead grid");
+    seen.clear();browser.reset();
+    add(Mode::ft4,"CQ K1ABC -10",1731.5);
+    check(std::ranges::any_of(seen,[](const Seen& item) {
+        return item.text=="CQ K1ABC -10"&&item.grid==0&&item.mode==Mode::ft4;
+    }),"FT report was misclassified as a numeric Maidenhead grid");
+}
 void independent_audio() {
     const auto ft8=receive(fixture("ft8-wsjtx-210703_133430.s16le"),false);
     check(ft8.text.contains("W1FC F5BZB -08")&&ft8.text.contains("CQ F5RXL IN94")&&
@@ -508,7 +536,7 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--require-fallback"){search_backend(false);return 0;}
         if(argc==2&&std::string_view(argv[1])=="--calibration"){clock_calibration();return 0;}
         check(argc==1,"Expected --require-gpu, --require-fallback or --calibration");
-        tone_paths();packing();physical_envelopes();independent_audio();highland_ft4();ft4_repeat_interference();
+        tone_paths();packing();physical_envelopes();numeric_grid_calibration();independent_audio();highland_ft4();ft4_repeat_interference();
         unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
         historical_near_far(Mode::ft4,5,.08,.02);

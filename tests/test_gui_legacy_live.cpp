@@ -77,7 +77,9 @@ std::atomic<std::uint64_t> reference_dial_hz=0;
 // Optional paced FT8 station for the opt-in scan review fixture. The signal
 // is synthesized only from public standard messages and never enters TX.
 std::atomic<bool> ft_cal_scan_stream=false;
+std::atomic<bool> ft_cal_scan_ft4=false;
 std::array<std::vector<std::complex<float>>,3> ft_cal_frames;
+std::array<std::vector<std::complex<float>>,3> ft_cal_ft4_frames;
 void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop,
                double shift_ppm=12.,double sample_ppm=30.,
                const std::function<bool()>& keep_going=[]{return true;}) {
@@ -125,14 +127,16 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
             std::array<float,400> block{};
             for(std::size_t i=0;i<block.size();++i) {
                 const auto instant=wall+duration_cast<system_clock::duration>(duration<double>(double(samples+i)/rate));
-                const auto slot=legacy::FtSlot::boundary_at(legacy::Mode::ft8,instant);
+                const auto mode=fixture::ft_cal_scan_ft4?legacy::Mode::ft4:legacy::Mode::ft8;
+                const auto slot=legacy::FtSlot::boundary_at(mode,instant);
                 const double within=duration<double>(instant-slot).count();
-                const double frame=within-.5;
+                const double frame=within-duration<double>(legacy::FtSlot::offset(mode)).count();
                 if(frame>=0) {
                     for(unsigned station=0;station<fixture::ft_cal_frames.size();++station) {
                         const double index=frame*rate/(1.+scale[station]*1e-6);
                         const auto position=static_cast<std::size_t>(index);
-                        const auto& waveform=fixture::ft_cal_frames[station];
+                        const auto& waveform=mode==legacy::Mode::ft4?fixture::ft_cal_ft4_frames[station]:
+                            fixture::ft_cal_frames[station];
                         if(position+1<waveform.size()) {
                             const auto z=waveform[position]+float(index-position)*(waveform[position+1]-waveform[position]);
                             const double phase=2*std::numbers::pi*audio[station]*frame;
@@ -1585,6 +1589,139 @@ void ft_calibration_scan() {
         check(!radio->key_entered,"FT scan cleanup keyed the radio");}
     fixture::ft_cal_scan_stream=false;
     ctrl.close();until(ctrl,"releasing the FT scan receiver",[&] {return ctrl.ready_to_close();});
+}
+void ft_pass_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;
+    const auto tle=satellite::builtin_elements().at(44909);
+    satellite::Orbit orbit(tle.line1,tle.line2);
+    const auto epoch=orbit.epoch_utc();
+    const auto overhead=orbit.at(epoch,{});
+    check(bool(overhead),"Missing FT scan handoff orbit");
+    auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    const auto frequency=radio->frequency,mode=radio->mode,power=radio->power;
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    matrix_ui::SatelliteHardware hw;
+    hw.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    hw.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    hw.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    // Move the simulated sky in and out of a qualified pass while the
+    // terrestrial dwell clock advances by just one second.
+    double offset=std::floor(epoch/15.)*15.+2.-epoch-30.*86400;
+    const auto origin=std::chrono::steady_clock::now();
+    hw.satellite_clock=[&]{return epoch+offset+std::chrono::duration<double>(
+        std::chrono::steady_clock::now()-origin).count();};
+    auto now=origin;
+    legacy_ui::Controller ctrl([]{return true;},{},std::move(hw),[&]{
+        return now+(std::chrono::steady_clock::now()-origin);
+    });
+    ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
+    ctrl.set_scan_station(ScanStation{{overhead->latitude_deg,overhead->longitude_deg,0},5,now});
+    ctrl.toggle(F::legacy_ft_satellites,true);
+    const auto status=[&]() -> const auto& {return ctrl.field(F::legacy_time_scan_status).text;};
+    const auto playbacks=fixture::playback_starts.load();
+    fixture::ft_cal_scan_stream=true;
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"checking another frequency during a missed 20 m FT8 slot",[&] {
+        return status().find("Activity check")!=std::string::npos&&ctrl.radio_dial()!="14074000";
+    });
+    const auto first_check=ctrl.radio_dial();
+    until(ctrl,"making a second short check within the same slot gap",[&] {
+        return status().find("Activity check")!=std::string::npos&&ctrl.radio_dial()!=first_check;
+    });
+    check(ctrl.field(F::legacy_time_choices).records.empty()&&
+          ctrl.field(F::legacy_frequency_choices).records.empty(),
+          "An activity check generated a calibration measurement");
+    // Skip to the return guard. Wall and dwell clocks advance together.
+    now+=10s;offset+=10.;
+    until(ctrl,"waiting for terrestrial audio while orbital data is ineligible",[&] {
+        return ctrl.radio_dial()=="14074000"&&status().find("watching passes")!=std::string::npos;
+    });
+    offset=0;now+=1s;
+    until(ctrl,"preempting a terrestrial FT8 dwell with a fresh RS-44 pass",[&] {
+        return status().starts_with("FT4 RS-44")&&status().find("Matrix ")!=std::string::npos&&
+               ctrl.radio_dial().starts_with("435")&&fixture::inputs==1;
+    });
+    check(ctrl.scanning()&&!ctrl.enabled(C::legacy_transmit),"FT4 scan enabled satellite transmission");
+    offset=30.*86400;now+=25s;
+    until(ctrl,"resuming the terrestrial search when predictions no longer qualify",[&] {
+        return status().find("watching passes")!=std::string::npos&&ctrl.radio_dial()=="14080000";
+    });
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"restoring after terrestrial to satellite to terrestrial handoff",[&] {
+        std::lock_guard lock(radio->mutex);
+        return !ctrl.scanning()&&radio->frequency==frequency&&radio->mode==mode;
+    });
+    ctrl.close();until(ctrl,"closing the FT handoff test",[&]{return ctrl.ready_to_close();});
+    fixture::ft_cal_scan_stream=false;
+    std::lock_guard lock(radio->mutex);
+    check(!radio->key_entered&&radio->power==power&&fixture::playback_starts==playbacks&&!fixture::overlap,
+          "FT handoff changed power, transmitted or overlapped captures");
+}
+void ft4_calibration_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    const std::array<std::string_view,3> messages{
+        "CQ K1ABC EM10","CQ W1XYZ FN31","CQ K7XYZ EM12"};
+    for(unsigned i=0;i<messages.size();++i)
+        fixture::ft_cal_ft4_frames[i]=legacy::ftx_baseband(legacy::Mode::ft4,messages[i]);
+    const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    const auto original_frequency=radio->frequency,original_mode=radio->mode;
+    matrix_ui::SatelliteHardware hardware;
+    hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    hardware.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    hardware.playback=[](auto const&) {return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    legacy_ui::Controller ctrl([]{return true;},{},std::move(hardware));
+    ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
+    check(ctrl.field(F::legacy_rig).selected=="manual",
+          "FT4 scan fixture must exercise default Manual radio control");
+    fixture::ft_cal_scan_ft4=false;
+    fixture::ft_cal_scan_stream=true;
+    check(ctrl.enabled(C::legacy_ft_cal_scan),"Receive-only FT scan was unavailable from Manual control");
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"acquiring the IC-7100 for a default-start FT scan",[&] {
+        return ctrl.scanning()&&fixture::inputs==1&&ctrl.radio_dial()=="14074000";
+    },20s);
+    check(ctrl.field(F::legacy_rig).selected=="manual"&&
+          !ctrl.enabled(C::legacy_transmit),
+          "FT scan altered the configured radio mode or enabled transmission");
+    // Wait for the first tuned slot and for the adaptive scan to move to the
+    // neighboring terrestrial FT4 channel. The deterministic input generator
+    // switches waveform family only after the physical dial is verified.
+    until(ctrl,"finishing the quiet FT8 check and visiting terrestrial FT4",[&] {
+        return ctrl.radio_dial()=="14080000";
+    },75s);
+    fixture::ft_cal_scan_ft4=true;
+    until(ctrl,"accumulating FT4 timing consensus across two slots",[&] {
+        const auto& rows=ctrl.field(F::legacy_time_choices).records;
+        return std::ranges::count_if(rows,[](const auto& row) {
+            return !row.cells.empty()&&row.cells.front().text.starts_with("[x] FT4");
+        })>=3;
+    },40s);
+    check(ctrl.field(F::legacy_rig).selected=="manual"&&ctrl.scanning()&&
+          !ctrl.enabled(C::legacy_transmit),
+          "FT4 scan lost Manual selection, stopped unexpectedly, or allowed transmit");
+    {std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered,"FT4 calibration scan keyed the radio");}
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"stopping the FT4 scan and restoring the IC-7100",[&] {
+        if(ctrl.scanning())return false;
+        std::lock_guard lock(radio->mutex);
+        return radio->frequency==original_frequency&&radio->mode==original_mode;
+    },15s);
+    check(!ctrl.field(F::legacy_time_choices).records.empty()&&
+          ctrl.field(F::legacy_rig).selected=="manual",
+          "Stopping the FT4 scan discarded timing results or changed radio selection");
+    {std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered,"FT4 scan cleanup keyed the radio");}
+    fixture::ft_cal_scan_ft4=false;
+    fixture::ft_cal_scan_stream=false;
+    ctrl.close();until(ctrl,"releasing the FT4 scan receiver",[&] {return ctrl.ready_to_close();});
 }
 void local_reference_scan() {
     using namespace datapump;using namespace gui;
@@ -3621,6 +3758,16 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--ft-cal-scan") {
             ft_calibration_scan();
             std::cout<<"Legacy FT calibration scan checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--ft4-scan-run") {
+            ft4_calibration_scan();
+            std::cout<<"Legacy terrestrial FT4 scan checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--ft-pass-scan") {
+            ft_pass_scan();
+            std::cout<<"Legacy FT pass preemption and handoff checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {

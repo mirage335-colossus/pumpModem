@@ -1,5 +1,6 @@
 #pragma once
 #include "../oscillator_access.hpp"
+#include "ft_region.hpp"
 #include "../ui_contract.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/monitor.hpp"
@@ -28,6 +29,7 @@ class FtSurvey {
         std::int64_t slot;
         std::uint64_t dial;
         unsigned relay;
+        bool ft4=false;
         double value,error;
     };
     struct Row {
@@ -40,7 +42,9 @@ class FtSurvey {
         const Frame& last() const {return frames[n-1];}
         Frame median() const {
             auto sorted=frames;
-            std::sort(sorted.begin(),sorted.begin()+n,[](auto& a,auto& b){return a.value<b.value;});
+            for(unsigned i=1;i<n;++i)
+                for(unsigned j=i;j&&sorted[j].value<sorted[j-1].value;--j)
+                    std::swap(sorted[j],sorted[j-1]);
             auto m=sorted[n/2];
             if(n%2==0)m.value=(m.value+sorted[n/2-1].value)*.5;
             // Repeating one sender never averages down its oscillator error.
@@ -204,7 +208,7 @@ public:
             for(unsigned i=0;i<size_;++i) {
                 const auto& r=rows_[i];const auto m=r.median();
                 ui::Record row;row.id="ft-"+std::to_string(r.id);
-                row.cells.push_back({std::string(r.selected?"[x] ":"[ ] ")+(m.relay?"FT4":"FT8")+" · "+
+                row.cells.push_back({std::string(r.selected?"[x] ":"[ ] ")+(m.ft4?"FT4":"FT8")+" · "+
                     number(m.value)+(audio_?" ppm":" ms")+" · #"+std::to_string(r.station),5,0,-5,17,12,
                     r.selected?ui::TextTone::positive:ui::TextTone::normal});
                 row.cells.push_back({(m.relay?"NORAD "+std::to_string(m.relay):std::to_string(m.dial)+" Hz")+
@@ -224,7 +228,8 @@ public:
     };
     List time{false},frequency{true};
     std::string source;
-    void clear() {time.clear();frequency.clear();source.clear();}
+    FtRegion region;
+    void clear() {time.clear();frequency.clear();region.clear();source.clear();}
     bool expire(Time now,Anchor pair) {
         const bool t=time.expire(now,pair);
         return frequency.expire(now,pair)||t;
@@ -233,12 +238,14 @@ public:
                  double applied_ppm,Time now,Anchor pair,std::optional<double> downlink_km_s={}) {
         using namespace std::chrono;
         const bool sat=row.satellite_norad!=0;
-        const auto mode=sat?legacy::Mode::ft4:legacy::Mode::ft8;
+        if(!row.profile||(*row.profile!=legacy::Mode::ft4&&*row.profile!=legacy::Mode::ft8)||
+           (sat&&*row.profile!=legacy::Mode::ft4))return false;
+        const auto mode=*row.profile;
         if(serial.empty()||d.observation||d.config.historical_search||d.config.mode!=mode||
-           row.profile!=mode||!d.ft_calibration||!d.ft_start_utc||pair.wall_us<=0||
+           !d.ft_calibration||!d.ft_start_utc||pair.wall_us<=0||
            (sat&&(!downlink_km_s||!std::isfinite(*downlink_km_s)||std::abs(*downlink_km_s)>9)))return false;
         const auto& fit=*d.ft_calibration;
-        const double symbol=sat?384.:1280.;
+        const double symbol=mode==legacy::Mode::ft4?384.:1280.;
         const auto duration=legacy::ftx_waveform_samples(mode);
         if(!fit.station_id||fit.station_id>=(1u<<28)||!std::isfinite(fit.timing_error_samples)||
            fit.timing_error_samples<=0||fit.timing_error_samples>symbol||d.sample_end<duration||
@@ -248,7 +255,7 @@ public:
         const auto start=*d.ft_start_utc+microseconds(std::llround(fine*125.));
         const auto age=microseconds(pair.wall_us)-duration_cast<microseconds>(start.time_since_epoch());
         // The channel may decode a valid frame before its final symbols.
-        if(age<milliseconds(sat?4000:11000)||age>seconds(45))return false;
+        if(age<milliseconds(mode==legacy::Mode::ft4?4000:11000)||age>seconds(45))return false;
         const auto estimate=start-legacy::FtSlot::offset(mode);
         const auto boundary=legacy::FtSlot::boundary_at(mode,estimate+legacy::FtSlot::period(mode)/2);
         const auto delta=round<microseconds>(boundary-estimate).count();
@@ -256,7 +263,9 @@ public:
         if(serial!=source) {clear();source=serial;}
         Frame f{{delta,pair.observed-age,pair.wall_us-age.count()},now-age,
                 duration_cast<milliseconds>(boundary.time_since_epoch()).count(),row.dial_hz,
-                unsigned(row.satellite_norad),delta*.001,std::max(sat?50.:25.,fit.timing_error_samples/8.)};
+                unsigned(row.satellite_norad),mode==legacy::Mode::ft4,delta*.001,
+                std::max(sat?50.:25.,fit.timing_error_samples/8.)};
+        if(!sat&&fit.grid4)region.observe(fit.station_id,fit.grid4,row.dial_hz,f.slot,now);
         bool added=time.add(fit.station_id,f);
         // The RX resampler has already removed the applied calibration. Undo
         // that transform exactly once. Relay Doppler translation moves the

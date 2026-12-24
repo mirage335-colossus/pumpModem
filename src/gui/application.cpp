@@ -625,6 +625,8 @@ void Application::activate(ui::Command command) {
         if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
            command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
+        if(command==ui::Command::legacy_ft_cal_scan&&!impl_->legacy_controller.scanning())
+            impl_->legacy_controller.set_scan_station(impl_->matrix_controller.scan_station());
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         if(command==ui::Command::legacy_apply_calibration||command==ui::Command::legacy_reset_calibration||
            command==ui::Command::legacy_sat_listen)impl_->station.check_oscillators();

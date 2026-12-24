@@ -4,6 +4,7 @@
 #include "../satellite_scale.hpp"
 #include "../satellite_timeline.hpp"
 #include "../ui_contract.hpp"
+#include "../scan_station.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/frequencies.hpp"
@@ -54,8 +55,11 @@ public:
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
     void show_screensaver(bool value,std::optional<satellite::Site> station={});
     void poll_screensaver();
+    double observation_utc() const;
     bool visible() const { return visible_; }
-    bool tracking() const { return tracking_&&!observing_&&!screensaver_; }
+    bool tracking() const {
+        return (tracking_||(scan_&&ft_station_))&&!observing_&&!screensaver_;
+    }
     void external_operator(bool external) {
         if(external_operator_==external)return;
         external_operator_=external;invalidate();
@@ -95,7 +99,13 @@ public:
     void preset(const legacy::Frequency&);
     // Looking ahead only loads local predictions. A chosen scan window
     // borrows the panel's settings until the scan relinquishes this owner.
-    bool scan_ready() const {return tracking()&&!dirty_;}
+    bool scan_ready() const {return ft_station_? !observing_&&!screensaver_:tracking()&&!dirty_;}
+    // An explicit World map FT scan borrows tracking only on its RX visits.
+    // Its position is separate from drafts, saved fits and the TX station.
+    void begin_ft_scan(std::optional<ScanStation> matrix);
+    void end_ft_scan();
+    void ft_region(std::optional<ScanStation>,bool corroborated=false);
+    std::string ft_station_label() const;
     bool scan_available(const legacy::Frequency&,double utc);
     // FT4 calibration accepts only a live, well-predicted direct LEO frame.
     // FT8 and arbitrary audio carriers cannot bind a transmitter to RF.
@@ -136,6 +146,18 @@ private:
     BeaconRecovery recovery_;
     static constexpr satellite::Site default_site{30.503322,-97.801092};
     satellite::Site site_=default_site;
+    std::chrono::steady_clock::time_point site_chosen_{};
+    bool location_edited_=false;
+    std::optional<ScanStation> ft_station_;
+    ScanStation ft_configured_{};
+    bool ft_estimated_=false,ft_conflict_=false;
+    enum class Origin { fallback,saved,legacy,matrix };
+    Origin ft_origin_=Origin::fallback;
+    satellite::Site tracking_site() const {return ft_station_?ft_station_->site:site_;}
+    bool local_fit() const {
+        return !ft_station_||(ft_station_->site==site_&&ft_station_->radius_miles==predictions_.radius_miles);
+    }
+    satellite::Adjustment tracking_fit(int norad,double utc) const;
     std::map<int,satellite::Orbit> orbits_;
     SatelliteMap map_;
     SatelliteTimeline map_time_;

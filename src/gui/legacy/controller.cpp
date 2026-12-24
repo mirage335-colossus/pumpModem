@@ -3,6 +3,8 @@
 #include "traffic.hpp"
 #include "ft_slots.hpp"
 #include "ft_calibration.hpp"
+#include "ft_activity.hpp"
+#include "ft_scan.hpp"
 #include "ft_reply.hpp"
 #include "radio.hpp"
 #include "satellite_panel.hpp"
@@ -113,9 +115,11 @@ struct Controller::Impl {
         Time next{},started{};
         std::optional<Time> receiving;
         std::uint64_t segment=0;
-        std::vector<std::size_t> ft_entries;
-        bool ft_activity=false,ft_pass=false;
-        bool ft() const {return !ft_entries.empty();}
+        std::optional<FtScan> search;
+        Time next_pass_check{};
+        double audio_utc=0;
+        unsigned ft_hits=0;
+        bool ft() const {return search.has_value();}
         bool map() const {return timing()||ft();}
         std::vector<std::size_t> time_entries;
         bool timing() const {return !time_entries.empty();}
@@ -146,12 +150,13 @@ struct Controller::Impl {
     std::string calibration_status;
     Ft8Cue ft8_cue;
     FtSurvey ft_survey;
+    std::optional<ScanStation> matrix_station;
     bool ft_panel() const {return map_panel==C::legacy_map_ft_time||map_panel==C::legacy_map_ft_frequency;}
     bool ft_measurement() const {
-        if(!scan||!scan->entry)return false;
+        if(!scan||!scan->entry||(scan->ft()&&scan->search->probing()))return false;
         const auto& row=legacy::frequencies()[*scan->entry];
         return row.satellite_norad?row.profile==Mode::ft4&&f(F::legacy_ft_satellites).checked:
-                                   row.profile==Mode::ft8;
+                                   row.profile&&legacy::is_ft(*row.profile);
     }
     bool ft_applicable() const {
         const auto r=ft_survey.frequency.result();
@@ -858,6 +863,12 @@ struct Controller::Impl {
         f(F::legacy_frequency_choices).enabled=!guide;
         if(ft_panel()&&!clock.held()&&!clock.busy()) {
             auto text=ft_survey.time.preview();
+            if(const auto area=ft_survey.region.estimate(scan_clock())) {
+                text+=area->local?"\nVHF area ~":"\nHF senders ~";
+                text+=std::to_string(std::lround(area->site.latitude_deg))+"°, "+
+                    std::to_string(std::lround(area->site.longitude_deg))+"° · "+
+                    std::to_string(area->senders)+" stations";
+            }
             if(out!=text) {out=std::move(text);++revision;}
             clock_update=Waterfall::Clock::now()+std::chrono::milliseconds(500);
             return;
@@ -1084,10 +1095,12 @@ struct Controller::Impl {
                 rate=satellites.ft_range_rate(row,utc);
                 if(!rate)continue;
             }
-            added|=ft_survey.observe(hit,row,capture_source,scan->survey.value_or(ReceiverCorrection{}).sample_ppm,
-                                     scan_clock(),pair,rate);
+            if(ft_survey.observe(hit,row,capture_source,scan->survey.value_or(ReceiverCorrection{}).sample_ppm,
+                                 scan_clock(),pair,rate)) {
+                added=true;
+                ++scan->ft_hits;
+            }
         }
-        if(added)scan->ft_activity=true;
         if(added&&ft_panel()) {time_rows();frequency_rows();time_readout();}
     }
     void poll_monitor() {
@@ -1185,29 +1198,8 @@ struct Controller::Impl {
             correction_text(false);
             if(!ft_panel())map_panel=C::legacy_map_ft_time;
             time_rows();frequency_rows();time_readout();
-            const auto rows=legacy::frequencies();
-            for(std::size_t i=0;i<rows.size();++i)
-                if(!rows[i].satellite_norad&&rows[i].profile==Mode::ft8)scan->ft_entries.push_back(i);
-            // Try common calling channels before special-event and DX dials.
-            const auto order=[](auto hz) {
-                constexpr std::array<unsigned,10> first{14074000,7074000,21074000,10136000,28074000,
-                    18100000,3573000,24915000,50313000,1840000};
-                return std::ranges::find(first,hz)-first.begin();
-            };
-            std::stable_sort(scan->ft_entries.begin(),scan->ft_entries.end(),[&](auto a,auto b) {
-                return order(rows[a].dial_hz)<order(rows[b].dial_hz);
-            });
-            if(f(F::legacy_ft_satellites).checked) {
-                // Reconsider fleeting passes between terrestrial visits.
-                std::vector<std::size_t> interleaved;
-                for(auto hf:scan->ft_entries) {
-                    for(std::size_t i=0;i<rows.size();++i)
-                        if(rows[i].satellite_norad&&rows[i].profile==Mode::ft4&&rows[i].satellite_norad!=43700)
-                            interleaved.push_back(i);
-                    interleaved.push_back(hf);
-                }
-                scan->ft_entries=std::move(interleaved);
-            }
+            scan->search.emplace(f(F::legacy_ft_satellites).checked);
+            if(scan->search->satellites())satellites.begin_ft_scan(matrix_station);
         }
         if(time) {
             const auto site=satellites.time_site();
@@ -1260,6 +1252,7 @@ struct Controller::Impl {
         const bool time=scan->timing();
         const bool ft=scan->ft();
         if(ft) {
+            satellites.end_ft_scan();
             scan_status("FT scan stopped · "+std::to_string(ft_survey.time.count())+" timing · "+
                 std::to_string(ft_survey.frequency.count())+" baseband · review selections");
         }
@@ -1293,6 +1286,26 @@ struct Controller::Impl {
             f(F::legacy_status).text=f(F::legacy_scan_status).text;
             if(time||ft)f(F::legacy_time_scan_status).text="Check PTT and radio restoration";
         }
+    }
+    // Only an explicitly enabled scan may borrow the satellite receiver.
+    // Never transfer an inferred location between physical receivers.
+    std::optional<std::size_t> ft_pass(double utc,Scan::Time now) {
+        if(!scan->search->satellites())return {};
+        if(!satellites.visible()) {
+            std::optional<ScanStation> hint;
+            bool corroborated=false;
+            if(!scan->serial.empty()&&scan->serial==ft_survey.source) {
+                const auto region=ft_survey.region.estimate(now);
+                if(region&&region->local) {
+                    hint=ScanStation{region->site,region->radius_miles};
+                    corroborated=region->corroborated;
+                }
+            }
+            satellites.ft_region(hint,corroborated);
+        }
+        return scan->search->satellite(now,[&](std::size_t i) {
+            return satellites.ft_calibration_available(legacy::frequencies()[i],utc);
+        });
     }
     // No capture can be reused across dials. Wait for the old worker before
     // handing a pinned physical radio from one tuning owner to the other.
@@ -1332,31 +1345,49 @@ struct Controller::Impl {
             clock.invalidate_latest();time_readout();changed_settings();
             return true;
         }
-        const auto& queue=state.timing()?state.time_entries:state.ft()?state.ft_entries:radio.scan_entries();
+        const auto& queue=state.timing()?state.time_entries:radio.scan_entries();
+        const auto candidates=state.ft()?state.search->size():queue.size();
         const bool time_only=state.timing()&&(state.dwell.quick()||state.repeat)&&
             state.goal.wait_for_time&&frequency_refs.agreed_since(state.goal.first_frequency);
-        for(std::size_t n=0;n<queue.size();++n) {
+        for(std::size_t n=0;n<candidates;++n) {
             if(state.timing()&&!state.revisit&&state.cursor>=queue.size())break;
             state.rechecking=state.revisit.has_value();
-            const auto index=state.rechecking?*state.revisit:queue[state.cursor++];
-            state.revisit.reset();
-            if(!state.timing())state.cursor%=queue.size();
+            std::size_t index;
+            if(state.ft()) {
+                auto next=ft_pass(utc,now);
+                if(next)state.search->interrupt();
+                else next=state.search->next_dial(now,utc);
+                if(!next)break;
+                index=*next;
+            } else {
+                index=state.rechecking?*state.revisit:queue[state.cursor++];
+                state.revisit.reset();
+                if(!state.timing())state.cursor%=queue.size();
+            }
             const auto& row=legacy::frequencies()[index];
             if(time_only&&!calendar_preset(row.time_preset))continue;
             if(state.timing())state.priority[index]=5; // no audio or no tuning
             if(row.satellite_norad) {
-                if(state.ft()?!satellites.ft_calibration_available(row,utc):!satellites.scan_available(row,utc))continue;
+                if(!state.ft()&&!satellites.scan_available(row,utc))continue;
+                if(!satellites.scan_pin(state.serial)) {
+                    if(state.ft())state.search->finish(index,now,0,true);
+                    continue;
+                }
                 console_rig.show(false);
-                if(!satellites.scan_pin(state.serial))continue;
                 satellites.show(true);
-                if(!satellites.scan_prepare(row))continue;
-                state.ft_pass=true;
+                if(!satellites.scan_prepare(row)) {
+                    if(state.ft())state.search->finish(index,now,0,true);
+                    continue;
+                }
             } else {
                 satellites.show(false);
                 console_rig.show(true);
-                if(!console_rig.scan_prepare(row,state.serial))continue;
+                if(!console_rig.scan_prepare(row,state.serial)) {
+                    if(state.ft())state.search->finish(index,now,0,true);
+                    continue;
+                }
             }
-            state.entry=index;state.started=now;state.survey.reset();
+            state.entry=index;state.started=now;state.survey.reset();state.ft_hits=0;
             // WSPR has no chat profile. Its decoder runs independently in
             // the wideband monitor along with the FT4 and FT8 receivers.
             settings.config.mode=row.profile.value_or(Mode::bpsk31);
@@ -1374,7 +1405,8 @@ struct Controller::Impl {
             return false;
         }
         satellites.show(false);console_rig.show(false);
-        scan_status(satellites.scan_ready()?"Waiting for a visible satellite or usable receive preset…":
+        if(state.ft())scan_status("Waiting for paired IC-7100 USB · retrying");
+        else scan_status(satellites.scan_ready()?"Waiting for a visible satellite or usable receive preset…":
                                              "Satellite tracking stopped or edits pending · check Satellite setup");
         state.next=now+std::chrono::seconds(2);
         return false;
@@ -1427,9 +1459,26 @@ struct Controller::Impl {
         const bool tuned=sat?satellites.scan_tuned(row):console_rig.scan_tuned();
         const bool ptt=sat?satellites.scan_ptt():console_rig.scan_ptt();
         if(state.serial.empty())state.serial=sat?satellites.scan_serial():console_rig.scan_serial();
+        const auto advance=[&](std::string status) {
+            session.cancel();state.entry.reset();state.receiving.reset();
+            radio.scan_highlight(SIZE_MAX);scan_status(std::move(status));
+            return false;
+        };
+        if(state.ft()&&!sat&&!ptt&&state.search->satellites()&&now>=state.next_pass_check) {
+            state.next_pass_check=now+std::chrono::seconds(1);
+            if(ft_pass(utc,now)) {
+                // A pass may rise during a long terrestrial slot. Never
+                // carry a partial waveform into the new receiver segment.
+                if(state.ft_hits)state.search->finish(index,now,state.ft_hits);
+                state.search->interrupt();
+                return advance("Acquiring satellite FT4…");
+            }
+        }
         const bool quick=state.timing()&&state.dwell.quick();
         const auto label=state.timing()?(state.rechecking?"Recheck ":state.repeat?"Retry ":"")+std::to_string(state.cursor)+"/"+std::to_string(state.time_entries.size())+
             " · "+std::to_string(time_rf(row)/1000)+" kHz · ":std::string(row.label)+" · ";
+        if(state.ft()&&!ptt&&state.search->return_due(now,utc))
+            return advance("Returning for the next FT slot…");
         if(!tuned||!snapshot.listening||reconfigure||!snapshot.sample_end||!session.active()) {
             state.receiving.reset();radio.scan_highlight(SIZE_MAX);
             if(ptt)state.started=now;
@@ -1441,9 +1490,15 @@ struct Controller::Impl {
         } else {
             if(!state.receiving||state.segment!=snapshot.audio_segment) {
                 state.receiving=now;state.segment=snapshot.audio_segment;
-                state.ft_activity=false;
+                state.ft_hits=0;state.audio_utc=utc;
                 if(state.timing())state.dwell=TimeDwell::target(f(F::legacy_time_precision).selected,state.repeat||state.rechecking);
                 radio.scan_highlight(index);
+                if(state.ft()&&!sat) {
+                    auto& search=*state.search;
+                    search.tuned(std::chrono::duration<double>(now-state.started).count());
+                    if(search.reserve(index,now,utc,double(snapshot.sample_end)/legacy::sample_rate))
+                        return advance("Checking other dials before the next FT slot…");
+                }
             }
             state.started=now;
             const auto duration=std::chrono::duration<double>(now-*state.receiving).count();
@@ -1484,26 +1539,42 @@ struct Controller::Impl {
                 if(dwell.screening()&&dwell.screen_complete)++state.quiet;
                 state.priority[index]=dwell.priority();
                 ++state.completed;
+            } else if(state.ft()&&state.search->probing()) {
+                if(snapshot.recent_samples.size()>=4096&&capture_source==state.serial&&!state.serial.empty()) {
+                    state.search->sampled(index,now,ft_activity(snapshot.recent_samples));
+                    return advance("Surveying FT activity between slots…");
+                }
+                if(duration>=1.)return advance("Ending short FT check…");
+                scan_status(label+"Activity check · 0.5 s · RX only");
+                return true;
             } else {
-                // A full slot can be lost to the initial retune. Leave room
-                // for two more complete slots and the final decoder hop.
-                const auto ft_limit=state.ft_activity?(sat?24.5:47.):(sat?17.:32.);
-                const auto left=(state.ft()?ft_limit:RadioPanel::scan_dwell(row)+2.)-duration;
+                const auto left=(state.ft()?state.search->listen_seconds(index,state.audio_utc,state.ft_hits>0):
+                                             RadioPanel::scan_dwell(row)+2.)-duration;
                 if(left>0) {
-                    scan_status(label+"Listening · "+std::to_string(int(std::ceil(left)))+" s · "+
-                                (state.ft()?std::to_string(ft_survey.time.count())+" timing · "+
-                                    std::to_string(ft_survey.frequency.count())+" baseband · RX only"+
-                                    (f(F::legacy_ft_satellites).checked&&!state.ft_pass?" · no eligible FT4 yet":""):
-                                    f(F::legacy_ft_status).text));
+                    auto status=label+(state.ft()?"":"Listening · ")+std::to_string(int(std::ceil(left)))+" s · ";
+                    if(state.ft()) {
+                        status+=std::to_string(ft_survey.time.result().count)+" time / "+
+                            std::to_string(ft_survey.frequency.result().count)+" baseband selected";
+                        if(state.search->satellites())
+                            status+=std::string(sat?" · ":" · watching passes · ")+satellites.ft_station_label();
+                        else status+=" · RX only";
+                    } else status+=f(F::legacy_ft_status).text;
+                    scan_status(std::move(status));
                     return true;
                 }
             }
             // A single continuously available channel needs no periodic gap.
             if(!state.map()&&radio.scan_entries().size()==1) {state.receiving=now;return true;}
         }
-        session.cancel();state.entry.reset();state.receiving.reset();
-        radio.scan_highlight(SIZE_MAX);scan_status("Advancing receive scan…");
-        return false;
+        if(state.ft()) {
+            if(state.receiving)state.search->completed(index,now,state.audio_utc,state.ft_hits);
+            else state.search->finish(index,now,0,true);
+            if(sat&&state.receiving&&ft_pass(utc,now)==index) {
+                state.receiving=now;state.audio_utc=utc;state.ft_hits=0;
+                return true;
+            }
+        }
+        return advance("Advancing receive scan…");
     }
     bool simplex() const {return controlled()||simulation.selected();}
     void satellite_profile(bool reset_data=false) {
@@ -1731,6 +1802,9 @@ bool Controller::tune_scale(const ScalePoint& point) {
     p.changed_settings();
     return true;
 }
+void Controller::set_scan_station(std::optional<ScanStation> station) {
+    if(!impl_->scan)impl_->matrix_station=station;
+}
 void Controller::console_page(bool visible) {impl_->console=visible;}
 void Controller::radio_page(bool visible,bool time_page) {
     auto& p=*impl_;
@@ -1951,7 +2025,8 @@ void Controller::poll() {
     if(p.stations.publish())++p.revision;
     p.overlay();
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
-    const auto utc=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto utc=p.scan&&p.scan->ft()?p.satellites.observation_utc():
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     if(p.scan&&!p.prepare_scan(utc))return;
     if(p.pending_tx&&(p.controlled()||p.pending_tx->slot)) {
         const bool jumped=p.pending_tx->slot&&
@@ -2815,7 +2890,7 @@ std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
     if(command==C::legacy_map_ft_time)return p.map_panel==command?"[FT time]":"FT time";
     if(command==C::legacy_map_ft_frequency)return p.map_panel==command?"[FT frequency]":"FT frequency";
-    if(command==C::legacy_ft_cal_scan)return p.scan&&p.scan->ft()?"Stop FT scan":"Scan FT8";
+    if(command==C::legacy_ft_cal_scan)return p.scan&&p.scan->ft()?"Stop FT scan":"Scan FT8/FT4";
     if(command==C::legacy_map_reports)return p.map_panel==command?"[Reports]":"Reports";
     if(command==C::legacy_map_time)return p.map_panel==command?"[Time]":"Time";
     if(command==C::legacy_map_frequency)return p.map_panel==command?"[Frequency]":"Frequency";

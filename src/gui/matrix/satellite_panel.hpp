@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../scan_station.hpp"
 #include "../satellite_timeline.hpp"
 #include "../satellite_scale.hpp"
 #include "ic7100_hardware.hpp"
@@ -87,6 +88,10 @@ public:
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
     bool geo_only() const;
+    std::optional<ScanStation> scan_station() const {
+        if(!site_chosen_||!predictions_.site)return {};
+        return ScanStation{*predictions_.site,predictions_.radius_miles,*site_chosen_};
+    }
     bool queue_live(double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats={},bool prefer_current=false);
     const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
     const SatelliteTransfer* live_transfer() const {
@@ -252,6 +257,7 @@ private:
     unsigned excellent_=60;
     satellite::Predictions predictions_;
     satellite::Predictions prediction_baseline_;
+    std::optional<std::chrono::steady_clock::time_point> site_chosen_;
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;
     std::optional<double> custom_offset_,channel_,accepted_channel_;
@@ -315,7 +321,7 @@ private:
     satellite::ReferenceDwell dwell_;
     SatelliteAcquisition acquisition_;
     bool dirty_=true,initialized_=false,monitoring_=false;
-    bool height_edited_=false;
+    bool height_edited_=false,location_edited_=false;
     bool native_mixer_=false,drive_eligible_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
     // One lease belongs to one physical playback, including failed preflight.

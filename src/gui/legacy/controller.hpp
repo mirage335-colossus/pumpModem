@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../scan_station.hpp"
 #include "../oscillator_access.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../bitmap.hpp"
@@ -45,6 +46,7 @@ public:
     void radio_page(bool,bool time_page=false);
     void set_ft_intensive(bool);
     void satellite_page(bool);
+    void set_scan_station(std::optional<ScanStation>);
     void set_station_gain(const std::string&);
     bool sos_alert() const;
     void practice_page(bool);

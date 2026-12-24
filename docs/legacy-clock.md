@@ -326,18 +326,20 @@ precise. Only explicit Time presets enable broadcast time decoding.
 
 ## FT time and FT frequency
 
-In **Legacy Modem → World map**, click **Scan FT8**. The receive-only
-IC-7100 scan cycles through terrestrial FT8 presets starting at 14.074 MHz
-and keeps collecting until you stop it or leave World map. **Satellite
-FT4** is off by default. Check it before scanning to look for eligible
-passes before each terrestrial visit. Allow about 32 seconds for a quiet
-FT8 dial or 17 seconds for FT4. A usable decode extends the visit to
-47 or 24.5 seconds respectively for a second slot. The ordinary **Frequencies** scan can
-also contribute live observations on matching presets. The two FT panels
-keep their own selections, separate from broadcast and local references.
-You can inspect either panel while the scan runs. Stop scanning to apply a
-correction. No received message can request a retune, reply, clock write
-or calibration change.
+Open **Legacy Modem → World map** with **Satellite Tuning** on **Auto**.
+Check **Satellite FT4** if you want to prioritize usable passes, then click
+**Scan FT8/FT4**. Terrestrial FT8 and FT4 are always included. No Console
+profile, frequency list, active tracking session or manual radio change is
+needed. The scan temporarily uses a paired IC-7100 and its USB input, even
+from Manual. A forced tuning owner must release control first. Stop with
+the same button or leave World map to restore the previous setup.
+
+The scan only receives. Decoded activity affects the order of local
+presets. A message cannot specify a tuning command, request a reply,
+set the clock or change the calibration. The ordinary **Frequencies** scan
+can also contribute live observations on matching presets. Review the two
+FT panels independently of broadcast and local references. Stop scanning
+before applying a correction.
 
 * **FT time** estimates the correction to the nearest slot. Positive
   means advance the local clock. Review the selected rows, choose **Hold
@@ -398,8 +400,45 @@ senders and two slots, must exceed the estimated error and must improve
 on an active calibration. The result can be useful when the receiver
 clock is substantially off. Small errors may remain unresolved.
 
-Only direct LEO FT4 presets with tracking enabled and station edits
-applied qualify. The scanner checks visibility and modeled downlink
+### Which frequencies get listening time
+
+The first terrestrial full visits are normally 14.074 MHz FT8 and 14.080
+MHz FT4. Discovery rotates through the entire terrestrial preset list.
+At least every other full visit advances that rotation. The intervening
+visits favor recent successful decodes, with a ten-minute expiry and
+progressively less weight after unsuccessful visits. Each full visit
+allows a complete scheduled waveform plus decoder time. A useful decode
+earns another slot to hear stations on the other parity. Even channels
+that sounded empty keep getting full visits for weak signals. If two
+quiet visits would start on the same parity, the second stays for the
+opposite slot too. A short check, interrupted visit or failed tune
+cannot satisfy that obligation.
+
+If the receiver missed the start of a burst, it can check up to six other
+dials before returning for the next start. It allows for a sender up to
+one second late, measures radio and audio setup time, budgets for both
+retunes and keeps 0.9 s in reserve. A slow radio can leave no room for
+extra checks, especially on FT4. A wall-clock jump ends the excursion.
+The scan does not depart again if the return itself misses a start.
+
+Each short look uses 512 ms of fresh audio. Narrow peaks in at least three
+of four 128 ms spectra from 300 to 2900 Hz can raise a dial's priority
+for up to two minutes. The peaks must move by at least two FFT bins
+within a 78 Hz neighborhood. This reduces the influence of steady tones.
+Other signals can produce the same peaks. These checks confer
+no timing, calibration or location evidence. They leave the full-visit
+rotation intact. Decoder state and partial audio never cross a retune.
+
+**Satellite FT4** takes priority over both kinds of terrestrial visit.
+While listening on Earth the scan checks for eligible passes once a
+second. It stays on a lone eligible satellite across slots, rotates
+overlapping passes after full listening intervals and resumes terrestrial
+listening when none qualifies. A failed tune gets a short cooldown.
+Physical PTT pauses advancement. The scan never enables split or sets
+transmit power for a satellite. Ordinary tracking can remain stopped and
+pending station edits stay unapplied.
+
+Only direct LEO FT4 presets qualify. The scanner checks visibility and modeled downlink
 Doppler uncertainty at both ends of a 7.5 s interval, including a 250 Hz
 maximum uncertainty screen. Elements must be no more than seven days old
 and no more than a day in the future, or older elements must have a
@@ -408,14 +447,49 @@ check at the observed transmission before admission. This screening
 cannot establish satellite identity, relay stability or actual accuracy.
 It does not download orbital elements.
 
+### Location used for FT passes
+
+The scan uses the most recently applied **local** Matrix or Legacy
+satellite station. A remote destination, draft edit or preview does not
+move the receiver. Without a session choice it loads the shared saved
+station, falling back to Cedar Park, TX. The progress line identifies the
+source and radius. A different site or radius cannot reuse the original
+station's local Doppler fit. Changes to the search area happen between
+captures and never change a stored station or a transmission plan.
+
+The optional geographic estimate is experimental. A [Maidenhead
+locator](https://www.arrl.org/grid-squares) describes the sender. A
+receiver can hear a distant cluster across an [HF skip
+zone](https://www.sws.bom.gov.au/Educational/5/2/2). **FT time** can
+show an HF sender region for a unique majority of at least 12 stations
+within 1800 km of a common reported grid, spanning six grids, three
+bands and three slots. It is advisory only. Relayed grids do not locate
+the receiver.
+
+For direct terrestrial signals from 144 MHz to below 1 GHz, a majority of
+at least five senders within 250 km of a common grid, across three grids
+and two slots, can replace the unconfirmed default for this scan. The
+estimated radius is at least 200 miles. It can be too uncertain to pass
+the Doppler check. Narrowing a user-specified area also requires at least
+eight senders, three quarters of the votes, three slots, at least three
+senders on each of two bands and full containment inside that area.
+A disjoint corroborated estimate prompts a location check and leaves
+the operator's choice in force. Propagation anomalies and incorrect
+reports remain possible. These thresholds are engineering heuristics.
+The scanner retains bounded numeric observations for up to 64 senders,
+one vote per sender, for 15 minutes on the same receiver.
+
 ### FT scan checks
 
 The native paced scan test uses a simulated CI-V radio and three concurrent
 FT8 callers, each with a different chosen audio frequency and a relative
 clock error of +17, +18 or +19 ppm. It checks selection across two slots,
 prohibits keying, restores the dial on Stop, and recovers the +18 ppm mean
-to within 2 ppm after an explicit Apply. Separate waveform tests cover
-FT4 drift and the slot-only fallback. The RS-44 geometry check uses the
+to within 2 ppm after an explicit Apply. A second paced check starts
+in Manual, passes a quiet FT8 channel and obtains agreement on terrestrial
+FT4. A virtual pass checks preemption and return to terrestrial audio.
+Separate waveform tests cover FT4 drift and the slot-only fallback.
+The RS-44 geometry check uses the
 built-in orbit at its epoch, a receiver under the spacecraft and a second
 look half an orbit later. These tests exercise controlled conditions.
 
@@ -432,6 +506,17 @@ clock. The results below are relative slot estimates for those recordings.
 | 3.573 MHz repeat | 8 | 8 | 7 | −99 ms |
 | 7.074 MHz repeat | 55 | 44 | 0 | No unique majority |
 | 10.131 and 432.174 MHz backgrounds | 0 | 0 | 0 | None |
+
+The short activity check uses the same recordings in non-overlapping
+512 ms blocks. An earlier check based on a single noise floor and
+persistent peaks flagged 94 of 124 background blocks despite passing
+synthetic noise tests. With a local noise estimate and a requirement
+that peaks move, the check flagged 0 of 124 background blocks and
+311 of 372 blocks from the four busy recordings. The [background
+study](../_ref/satellite/Astra-6.3/hf-background.md) describes the
+uneven spectrum and interfering carrier. These blocks share propagation
+and equipment conditions. The counts measure scheduling hints on these
+files only. They do not estimate weak-signal decode rates.
 
 The receiver identified 86 frames across the six recordings. Only two
 yielded a finer phase fit. None met the baseband frequency screen. Strong
@@ -452,7 +537,7 @@ checks. It does not establish absolute clock accuracy, successful on-air
 frequency calibration or the accuracy of the current predictions.
 
 Run the paced and retained-input checks with
-`ctest --test-dir build/dev -R '^gui_legacy_ft_cal_(scan|replay)$' --output-on-failure`.
+`ctest --test-dir build/dev -R '^gui_legacy_ft(4)?_(cal_(scan|replay)|pass_scan)$' --output-on-failure`.
 The replay needs the source-tree recordings and a little-endian host.
 The tests do not require radio access, time-setting privileges or a network.
 

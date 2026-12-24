@@ -6,6 +6,7 @@
 #include "legacy/frequency_choices.hpp"
 #include "legacy/reference_sweep.hpp"
 #include "legacy/controller.hpp"
+#include "legacy/ft_scan.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "legacy_pcsk_fixture.hpp"
 #include <algorithm>
@@ -869,12 +870,170 @@ void formatting_and_poll() {
     valid_layout(job.preview());
     gui::legacy_ui::ClockJob unavailable;require(!unavailable.can_sync(),"Default review has an unsolicited platform setter");
 }
+void ft_scan_policy() {
+    using gui::legacy_ui::FtScan;
+    using Mode=legacy::Mode;
+    const auto rows=legacy::frequencies();
+    const auto find=[&](unsigned hz,Mode mode) {
+        for(std::size_t i=0;i<rows.size();++i)
+            if(rows[i].dial_hz==hz&&rows[i].profile==mode&&!rows[i].satellite_norad)return i;
+        throw std::runtime_error("Expected terrestrial FT preset is missing");
+    };
+    FtScan scan(false);
+    const auto ft8_20=find(14074000,Mode::ft8),ft4_20=find(14080000,Mode::ft4);
+    auto now=steady_clock::time_point(seconds(1234));
+    require(!scan.satellites()&&scan.size()>20,"Terrestrial scan omitted supported FT presets");
+    auto first=scan.terrestrial(now);
+    require(first==ft8_20,"FT8 20 m is not the first terrestrial discovery preset");
+    scan.finish(*first,now,1);
+    auto second=scan.terrestrial(now);
+    require(second==ft4_20,"FT4 20 m was not paired immediately after FT8");
+    scan.finish(*second,now,0);
+    auto third=scan.terrestrial(now);
+    require(third==ft8_20,"Recent useful activity did not revisit its FT8 dial");
+    scan.finish(*third,now,1);
+    const auto fourth=scan.terrestrial(now);
+    require(fourth==find(7074000,Mode::ft8),"Busy FT8 visit stopped discovery");
+    scan.finish(*fourth,now,0);
+    require(scan.terrestrial(now+minutes(10))==find(7047500,Mode::ft4),
+            "Stale FT8 activity kept preempting discovery");
+
+    // At UTC 2 s the current FT8 start was 1.5 s ago. Use the gap for
+    // other dials without taking a rotation slot or losing the next start.
+    FtScan gaps(false);
+    require(gaps.next_dial(now,2.)==ft8_20,"Missing full-visit anchor");
+    require(!gaps.reserve(ft8_20,now,1.,.1)&&!gaps.reserve(ft8_20,now,14.,.1)&&
+            !gaps.reserve(ft8_20,now,2.,1.),"Survey interrupted a possible full frame or late handback");
+    require(gaps.reserve(ft8_20,now,2.,.1),"Large FT8 gap was wasted");
+    std::optional<std::size_t> heard;
+    for(int i=0;i<7;++i) {
+        const auto t=now+seconds(i*2);
+        const auto dial=gaps.next_dial(t,2.+2*i);
+        require(bool(dial),"No dial while surveying");
+        if(!gaps.probing()) {
+            require(*dial==ft8_20&&i>=2&&i<=5,"Did not return in time for the reserved FT8 start");
+            require(!gaps.reserve(*dial,t,2.,.1),"Slow return created an endless loop of missed slots");
+            gaps.finish(*dial,t,0);
+            break;
+        }
+        require(*dial!=ft8_20&&!rows[*dial].satellite_norad&&dial!=heard,
+                "Quick look reused its anchor, a relay, or a recently checked preset");
+        gaps.sampled(*dial,t,!heard);
+        if(!heard)heard=dial;
+    }
+    require(!gaps.probing()&&heard&&gaps.next_dial(now+seconds(16),18.)==heard,
+            "The promising short look did not earn a full-slot revisit");
+    FtScan gap4(false);
+    require(gap4.reserve(ft4_20,now,2.,.1)&&gap4.return_due(now+seconds(5),7.)&&
+            gap4.return_due(now,4.),"Short FT4 gap ignored the deadline or a clock jump");
+    gap4.interrupt();
+    gap4.tuned(3.);
+    require(!gap4.probing()&&!gap4.reserve(ft4_20,now,2.,.1),
+            "A slow receiver attempted an unsafe FT4 round trip");
+
+    FtScan coverage(false);
+    std::vector<bool> seen(rows.size());
+    now=steady_clock::time_point(seconds(2000));
+    for(std::size_t n=0;n<coverage.size()*2+2;++n) {
+        const auto next=coverage.terrestrial(now);
+        require(next.has_value(),"Terrestrial scan stalled before covering its preset list");
+        seen[*next]=true;
+        coverage.finish(*next,now,*next==ft8_20?7:1);
+    }
+    for(std::size_t i=0;i<rows.size();++i)
+        if(!rows[i].satellite_norad&&rows[i].profile&&legacy::is_ft(*rows[i].profile))
+            require(seen[i],"Adaptive activity revisits starved a terrestrial FT preset");
+
+    const auto dwell_check=[&](Mode mode,double utc,bool active) {
+        const double period=legacy::FtSlot::period(mode).count()*.001;
+        const double offset=legacy::FtSlot::offset(mode).count()*.001;
+        const double expected=std::ceil((utc+.1-offset)/period)*period+offset-utc+
+            double(legacy::ftx_waveform_samples(mode))/legacy::sample_rate+
+            (mode==Mode::ft4?1.4:2.)+(active?period:0.);
+        require(std::abs(FtScan::dwell(mode,utc,active)-expected)<1e-9,
+                "Dwell did not include a complete UTC waveform slot");
+    };
+    for(const auto mode:{Mode::ft4,Mode::ft8}) {
+        const double phase=legacy::FtSlot::offset(mode).count()*.001;
+        const double period=legacy::FtSlot::period(mode).count()*.001;
+        dwell_check(mode,phase-.01,false);
+        dwell_check(mode,phase+.01,false);
+        const double quiet=FtScan::dwell(mode,phase+.01,false);
+        const double active=FtScan::dwell(mode,phase+.01,true);
+        require(std::abs((active-quiet)-period)<1e-9,
+                "A productive dial did not receive one additional complete slot");
+        require(FtScan::dwell(mode,phase-.2,false)<FtScan::dwell(mode,phase+.2,false),
+                "Dwell failed to bridge a UTC slot boundary");
+
+        const auto i=mode==Mode::ft8?ft8_20:ft4_20;
+        FtScan parity(false);
+        const double start=phase+.01;
+        parity.completed(i,now,start,0);
+        parity.sampled(i,now,false);
+        parity.interrupt();
+        parity.finish(i,now,0,true);
+        require(std::abs(parity.listen_seconds(i,start+2*period,false)-active)<1e-9&&
+                std::abs(parity.listen_seconds(i,start+period,false)-quiet)<1e-9,
+                "A quiet, interrupted or failed visit stranded senders on the other parity");
+        parity.completed(i,now,start+2*period,0);
+        require(std::abs(parity.listen_seconds(i,start+4*period,false)-quiet)<1e-9,
+                "A completed pair kept imposing extra slots on a quiet dial");
+    }
+
+    // Exercise two whole quiet rotations including each band's different
+    // period. A stable setup delay must never lock a quiet dial to one side.
+    for(double delay:{.1,1.25,3.}) {
+        FtScan sweep(false);
+        std::vector<unsigned> covered(rows.size());
+        double utc=1801000000.;
+        for(std::size_t n=0;n<2*sweep.size();++n) {
+            const auto i=*sweep.terrestrial(now);
+            utc+=delay;
+            const auto mode=*rows[i].profile;
+            const double period=legacy::FtSlot::period(mode).count()*.001;
+            const double offset=legacy::FtSlot::offset(mode).count()*.001;
+            const auto slot=static_cast<long long>(std::ceil((utc+.1-offset)/period));
+            const double seconds=sweep.listen_seconds(i,utc,false);
+            covered[i]|=1u<<(slot%2);
+            if(seconds>FtScan::dwell(mode,utc,false)+.5*period)covered[i]|=3;
+            sweep.completed(i,now,utc,0);
+            utc+=seconds;
+        }
+        for(std::size_t i=0;i<rows.size();++i)
+            if(!rows[i].satellite_norad&&rows[i].profile&&legacy::is_ft(*rows[i].profile))
+                require(covered[i]==3,"A weak station could be missed every sweep on one parity");
+    }
+
+    FtScan disabled(false),enabled(true);
+    require(!disabled.satellites()&&enabled.satellites(),"Satellite FT4 opt-in did not gate relay search");
+    std::array<std::size_t,2> relay{};unsigned nr=0;
+    for(std::size_t i=0;i<rows.size()&&nr<relay.size();++i)
+        if(rows[i].satellite_norad&&rows[i].profile==Mode::ft4&&rows[i].satellite_norad!=43700)
+            relay[nr++]=i;
+    require(nr==relay.size(),"Could not find two satellite FT4 presets for policy check");
+    auto pick=enabled.satellite(now,[&](std::size_t i){return i==relay[0]||i==relay[1];});
+    require(pick&&*pick==relay[0],"First simultaneous satellite pass was not selected");
+    enabled.finish(*pick,now,0);
+    pick=enabled.satellite(now,[&](std::size_t i){return i==relay[0]||i==relay[1];});
+    require(pick&&*pick==relay[1],"Overlapping satellite passes did not rotate to the other preset");
+    enabled.finish(*pick,now,0,true);
+    pick=enabled.satellite(now,[&](std::size_t i){return i==relay[0]||i==relay[1];});
+    require(pick&&*pick==relay[0],"A failed radio preparation blocked an overlapping pass");
+    enabled.finish(*pick,now,0);
+    pick=enabled.satellite(now,[&](std::size_t i){return i==relay[0]||i==relay[1];});
+    require(pick&&*pick==relay[0],"Satellite fairness did not return to the first equal-age pass");
+    enabled.finish(*pick,now,0,true);
+    require(!enabled.satellite(now+seconds(29),[&](std::size_t i){return i==relay[0];}),
+            "Failed radio preparation cooldown was ignored");
+    pick=enabled.satellite(now+seconds(31),[&](std::size_t i){return i==relay[0];});
+    require(pick.has_value(),"Failed radio preparation remained blocked after its cooldown");
+}
 }
 int main() {
     try {
         consensus_choices();relative_consensus_choices();projected_time_review();frequency_choices();local_reference_sweep();frequency_defaults();ats_calibration();
         cross_checked_wwv_shift();coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
-        quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
+        quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();ft_scan_policy();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

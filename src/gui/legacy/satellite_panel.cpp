@@ -1,5 +1,6 @@
 #include "satellite_panel.hpp"
 #include "ft_calibration_quality.hpp"
+#include "ft_region.hpp"
 #include "../satellite_power.hpp"
 #include "../satellite_ft.hpp"
 #include "datapump/satellite/station_time.hpp"
@@ -416,6 +417,7 @@ bool SatellitePanel::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::
     if(right) {
         const auto point=map_.location(x,y,w,h,expanded);
         if(!point)return false;
+        location_edited_=true;
         f(F::legacy_sat_latitude).text=fixed(point->latitude_deg,6);
         f(F::legacy_sat_longitude).text=fixed(point->longitude_deg,6);
         apply();
@@ -444,9 +446,11 @@ void SatellitePanel::reload() {
     // Follow an updated shared station when the operator has no local edit.
     const bool using_saved_site=previous.site?previous.site==site_:
         (site_.latitude_deg==default_site.latitude_deg&&site_.longitude_deg==default_site.longitude_deg);
-    if(!initialized_||(!screensaver_&&!dirty_&&using_saved_site&&old.site==site_&&
+    if(!initialized_||(!screensaver_&&!dirty_&&site_chosen_==std::chrono::steady_clock::time_point{}&&
+                       using_saved_site&&old.site==site_&&
                        previous.site!=predictions_.site)) {
         initialized_=true;
+        site_chosen_={};
         site_=predictions_.site.value_or(default_site);
         if(!predictions_.site)site_.altitude_m=terrain_height_m(site_.latitude_deg,site_.longitude_deg)+geoid_undulation_m(site_);
         f(F::legacy_sat_latitude).text=fixed(site_.latitude_deg,6);
@@ -521,7 +525,7 @@ void SatellitePanel::show(bool value,bool observe) {
     observing_=observe;
     if(entering) {
         map_time_.follow();map_now_=0;map_positions_.clear();
-        reload();
+        if(!ft_station_)reload();
     }
     if(value) {
         invalidate();
@@ -562,10 +566,13 @@ void SatellitePanel::show_screensaver(bool value,std::optional<Site> station) {
         setup_visibility();
     }
 }
+double SatellitePanel::observation_utc() const {
+    return hardware_.satellite_clock?hardware_.satellite_clock():
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 void SatellitePanel::poll_screensaver() {
     if(!screensaver_||!visible_)return;
-    const double utc=hardware_.satellite_clock?hardware_.satellite_clock():
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const double utc=observation_utc();
     if(!std::isfinite(utc)||utc<=0||(map_now_==utc&&map_.fresh(map_.revision())))return;
     map_now_=utc;
     map_minimum_=std::stod(f(F::legacy_sat_minimum).selected);
@@ -800,6 +807,8 @@ void SatellitePanel::apply() {
         geo_={*receive,*transmit,gain,duplex};
     }
     if(port_!=port) {release();serial_.clear();port_=port;}
+    if(location_edited_)site_chosen_=std::chrono::steady_clock::now();
+    location_edited_=false;
     if(std::abs(site_.latitude_deg-*lat)>1e-6||std::abs(site_.longitude_deg-*lon)>1e-6) {
         references_.clear();
         site_={*lat,*lon};
@@ -816,6 +825,7 @@ bool SatellitePanel::edit(F field,std::string_view value) {
                    (field<F::legacy_sat_qo_rx_lo||field>F::legacy_sat_qo_gain)&&
                    (field<F::legacy_sat_latitude||field>F::legacy_sat_offset)))return false;
     f(field).text=value;
+    if(field==F::legacy_sat_latitude||field==F::legacy_sat_longitude)location_edited_=true;
     if(field==F::legacy_sat_offset) {offset_source_=OffsetSource::field;show_offset();}
     dirty_=true;error_="Pending edits · click Apply";invalidate();return true;
 }
@@ -842,6 +852,54 @@ void SatellitePanel::preset(const legacy::Frequency& entry) {
         setup_visibility();
     }
 }
+void SatellitePanel::begin_ft_scan(std::optional<ScanStation> matrix) {
+    if(visible_||screensaver_||observing_)return;
+    reload();
+    ft_configured_=ScanStation{site_,predictions_.radius_miles,site_chosen_};
+    ft_origin_=site_chosen_!=std::chrono::steady_clock::time_point{}?Origin::legacy:
+        baseline_.site?Origin::saved:Origin::fallback;
+    if(matrix&&matrix->chosen>site_chosen_) {
+        ft_configured_=*matrix;ft_origin_=Origin::matrix;
+    }
+    ft_station_=ft_configured_;
+    ft_estimated_=ft_conflict_=false;
+}
+void SatellitePanel::end_ft_scan() {
+    if(!ft_station_)return;
+    ft_station_.reset();ft_origin_=Origin::fallback;
+    invalidate();
+}
+void SatellitePanel::ft_region(std::optional<ScanStation> hint,bool corroborated) {
+    // Switch positions only between captures. Even a compact cluster cannot
+    // disprove a known site. Narrow a declared area only when the *entire*
+    // multi-band estimate fits inside it. Nothing here updates the saved site.
+    if(!ft_station_||scan_)return;
+    ft_estimated_=ft_conflict_=false;
+    ft_station_=ft_configured_;
+    if(!hint)return;
+    if(ft_origin_!=Origin::fallback) {
+        if(!corroborated)return;
+        const double miles=FtRegion::distance_km(hint->site,ft_configured_.site)/1.609344;
+        ft_conflict_=miles>ft_configured_.radius_miles+hint->radius_miles;
+        if(miles+hint->radius_miles>=ft_configured_.radius_miles)return;
+    }
+    ft_estimated_=true;ft_station_=hint;
+}
+std::string SatellitePanel::ft_station_label() const {
+    if(!ft_station_)return {};
+    const auto name=ft_estimated_?"VHF estimate":ft_origin_==Origin::legacy?"Legacy":
+        ft_origin_==Origin::matrix?"Matrix":ft_origin_==Origin::saved?"Saved":"Default";
+    const auto site=ft_station_->site;
+    return std::string(name)+" "+fixed(site.latitude_deg,2)+","+fixed(site.longitude_deg,2)+
+        " ±"+std::to_string(ft_station_->radius_miles)+" mi"+(ft_conflict_?" · check location":"");
+}
+Adjustment SatellitePanel::tracking_fit(int norad,double utc) const {
+    if(local_fit()) {
+        const auto it=predictions_.adjustments.find(norad);
+        if(it!=predictions_.adjustments.end()&&it->second.current(utc))return it->second;
+    }
+    return {};
+}
 bool SatellitePanel::scan_pin(std::string_view paired) {
     if(screensaver_)return false;
     if(paired.empty())return true;
@@ -857,9 +915,7 @@ bool SatellitePanel::scan_available(const legacy::Frequency& entry,double utc) {
     const auto& m=catalog()[*index];
     const auto orbit=orbits_.find(m.norad);
     if(orbit==orbits_.end())return false;
-    const auto it=predictions_.adjustments.find(m.norad);
-    const auto p=adjusted_position(orbit->second,utc,site_,
-        it!=predictions_.adjustments.end()&&it->second.current(utc)?it->second:Adjustment{});
+    const auto p=adjusted_position(orbit->second,utc,tracking_site(),tracking_fit(m.norad,utc));
     if(!p||p->elevation_deg<std::stod(f(F::legacy_sat_minimum).selected)||
        (m.norad==7530&&sunlight_fraction(*p,utc)==0))return false;
     const auto op=*entry.profile==Profile::ft4?"ft4":"ft8";
@@ -877,7 +933,7 @@ bool SatellitePanel::ft_calibration_available(const legacy::Frequency& entry,dou
     const auto orbit=orbits_.find(mode.norad);
     const auto elements=predictions_.elements.find(mode.norad);
     if(orbit==orbits_.end()||elements==predictions_.elements.end())return false;
-    const auto fit=predictions_.adjustments.find(mode.norad);
+    const auto fit=local_fit()?predictions_.adjustments.find(mode.norad):predictions_.adjustments.end();
     constexpr double ft4_seconds=7.5;
     const bool measured=fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&
         fit->second.current(utc+ft4_seconds);
@@ -897,14 +953,14 @@ bool SatellitePanel::ft_calibration_available(const legacy::Frequency& entry,dou
     std::array<double,2> doppler_errors{};
     unsigned endpoint=0;
     for(double t:{utc,utc+ft4_seconds}) {
-        const auto p=adjusted_position(orbit->second,t,site_,adjustment);
+        const auto p=adjusted_position(orbit->second,t,tracking_site(),adjustment);
         if(!p||p->elevation_deg<minimum||
            (mode.norad==7530&&sunlight_fraction(*p,t)==0))return false;
         elevations[endpoint]=p->elevation_deg;
         // Reject an extrapolated carrier trajectory whose line-of-sight
         // velocity error exceeds the conservative initial FT4 search window.
-        const auto uncertainty=pass_uncertainty(orbit->second,site_,t,std::nullopt,
-            minimum,predictions_.radius_miles,adjustment,spread);
+        const auto uncertainty=pass_uncertainty(orbit->second,tracking_site(),t,std::nullopt,
+            minimum,ft_station_?ft_station_->radius_miles:predictions_.radius_miles,adjustment,spread);
         if(!uncertainty.rate_km_s)return false;
         doppler_errors[endpoint++]=mode.downlink_hz/299792.458 * *uncertainty.rate_km_s;
     }
@@ -918,11 +974,8 @@ std::optional<double> SatellitePanel::ft_range_rate(const legacy::Frequency& ent
     const auto& mode=catalog()[*index];
     const auto orbit=orbits_.find(mode.norad);
     if(orbit==orbits_.end())return {};
-    const auto it=predictions_.adjustments.find(mode.norad);
-    const auto adjustment=it!=predictions_.adjustments.end()&&it->second.current(utc)?
-        it->second:Adjustment{};
     // Use the middle of the 105-symbol burst for duration stretch.
-    const auto p=adjusted_position(orbit->second,utc+2.52,site_,adjustment);
+    const auto p=adjusted_position(orbit->second,utc+2.52,tracking_site(),tracking_fit(mode.norad,utc));
     return p?std::optional<double>{p->range_rate_km_s}:std::nullopt;
 }
 bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
@@ -933,6 +986,7 @@ bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
        requested_profile()==entry.profile&&!offset_)return true;
     if(!scan_)scan_=ScanRestore{f(F::legacy_sat_operation).selected,f(F::legacy_sat_target).selected,
                                f(F::legacy_sat_list).selected,f(F::legacy_sat_offset).text,offset_,offset_source_};
+    if(ft_station_) {offset_.reset();offset_source_=OffsetSource::field;}
     preset(entry);
     return true;
 }
@@ -1188,7 +1242,7 @@ FrequencyTrim SatellitePanel::calibration(std::size_t index,double utc,double q)
     auto trim=trims_.get(m);
     const auto it=references_.find(index);
     const bool calibrated=offset_source_==OffsetSource::scale;
-    if((!offset_||calibrated)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
+    if(local_fit()&&(!offset_||calibrated)&&!trim.rx_hz&&predictions_.radius_miles<=5&&it!=references_.end())
         if(const auto b=relay_receive_bias(it->second.track,m.norad,m.beacon_hz,utc))
             trim.rx_hz=*b/q;
     // A selected channel fixes the nominal pair but retains the measured
@@ -1221,9 +1275,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         std::optional<Position> p;
         const auto orbit=orbits_.find(m.norad);
         if(orbit!=orbits_.end()) {
-            const auto fit=predictions_.adjustments.find(m.norad);
-            p=adjusted_position(orbit->second,utc,site_,
-                fit!=predictions_.adjustments.end()&&fit->second.current(utc)?fit->second:Adjustment{});
+            p=adjusted_position(orbit->second,utc,tracking_site(),tracking_fit(m.norad,utc));
         }
         const bool automatic=wanted=="auto";
         const bool geo_idle=m.geostationary()&&id!=wanted;
@@ -1337,10 +1389,9 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             // The auxiliary FT path removes *steps* around this trajectory.
             const auto& mode=catalog()[index];
             const auto& orbit=orbits_.at(mode.norad);
-            const auto it=predictions_.adjustments.find(mode.norad);
-            const auto fit=it!=predictions_.adjustments.end()&&it->second.current(utc)?it->second:Adjustment{};
-            const auto before=adjusted_position(orbit,utc-.5,site_,fit);
-            const auto after=adjusted_position(orbit,utc+.5,site_,fit);
+            const auto fit=tracking_fit(mode.norad,utc);
+            const auto before=adjusted_position(orbit,utc-.5,tracking_site(),fit);
+            const auto after=adjusted_position(orbit,utc+.5,tracking_site(),fit);
             const double rf=op=="beacon"?
                 (offset_?mode.selected_beacon_hz():follow_beacon_hz(mode,utc)):mode.downlink_hz;
             if(before&&after)dial_rate=-rf*(after->range_rate_km_s-before->range_rate_km_s)/299792.458;
@@ -1351,8 +1402,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
     // Cache the same instant and positions that were painted. The radio
     // advances several times per frame and must never drive a preview seek.
     const auto selected=pinned?pinned:best;
-    if(!forecast_||utc>=forecast_->refresh||!map_.fresh(map_.revision())||
-       map_selected_!=selected||utc<map_now_||utc-map_now_>=1.) {
+    if(!ft_station_&&(!forecast_||utc>=forecast_->refresh||!map_.fresh(map_.revision())||
+       map_selected_!=selected||utc<map_now_||utc-map_now_>=1.)) {
         map_now_=utc;map_minimum_=minimum;map_positions_=std::move(positions);map_selected_=selected;
         const bool previewing=map_time_.selection().has_value();
         map_time_.update(utc,utc);
@@ -1365,7 +1416,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         render_map();
     }
 
-    annotate_satellites();
+    if(!ft_station_)annotate_satellites();
     auto& status=f(F::legacy_sat_status).text;
     if(best) {
         const auto& m=catalog()[*best];
@@ -1478,7 +1529,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         zero_po=best&&history_->zero_po_target==best&&history_->serial==usb_.serial;
     }
     if(observing_)status+="\nMap only · Matrix controls tuning";
-    else if(!tracking_)status+="\nTracking stopped"+(release_result_?" · "+release_note(*release_result_):std::string{});
+    else if(!tracking())status+="\nTracking stopped"+(release_result_?" · "+release_note(*release_result_):std::string{});
     else if(!usb_)status+="\n"+usb_.error;
     else {
         const auto& monitor=*hardware_.monitor;

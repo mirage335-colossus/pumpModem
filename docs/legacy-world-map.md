@@ -15,10 +15,14 @@ permits. Resizing the window preserves the 2:1 projection.
 * **Frequency** shows the carrier and audio references, calibration estimates
   and controls to apply or reset receive calibration.
 * **FT time** and **FT frequency** review accumulated slot timing and
-  baseband clock estimates. Choose **Scan FT8** below the filters. Enable
-  **Satellite FT4** first to include passes with sufficiently current
-  predictions. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
-  for the selection rules, limitations and manual application steps.
+  baseband clock estimates. Leave **Satellite Tuning** on **Auto**.
+  To include satellite passes, check **Satellite FT4**. Click **Scan
+  FT8/FT4**. The scan borrows the paired IC-7100 and USB audio even from
+  Manual control. It uses your applied satellite station and tracks
+  eligible passes temporarily. Between passes it checks terrestrial
+  presets, including quick activity checks when a slot has already
+  started. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
+  for location estimates, selection rules and manual application.
 
 Switching panels preserves the current scan, checked rows and held time.
 The broadcast time controls and shared progress display stay at the

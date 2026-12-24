@@ -26,6 +26,9 @@ struct FtxCalibration {
     double start_samples=0,timing_error_samples=0;
     double sample_ppm=0,sample_error_ppm=0;
     double carrier_hz=0,drift_hz_s=0;
+    // One-based FT Maidenhead 4-character index (1..32400). Zero means the
+    // standard message did not carry a grid. No decoded text is stored.
+    std::uint16_t grid4=0;
 };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;

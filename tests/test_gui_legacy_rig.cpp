@@ -1,8 +1,16 @@
 #include "../src/gui/legacy/console_rig.hpp"
+#include "../src/gui/legacy/ft_region.hpp"
+#include "../src/gui/legacy/ft_activity.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <iostream>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 using namespace datapump;
 using namespace datapump::gui;
@@ -12,6 +20,111 @@ using F=ui::Field;
 using Fake=satellite::fixture::FakeRadio;
 using Bytes=Fake::Bytes;
 void check(bool ok,const std::string& what) {if(!ok)throw std::runtime_error(what);}
+std::uint16_t grid4(unsigned lon_field,unsigned lat_field,unsigned lon_square,unsigned lat_square) {
+    return static_cast<std::uint16_t>((((lon_field*18+lat_field)*10+lon_square)*10+lat_square)+1);
+}
+void region_exercise() {
+    using namespace std::chrono;
+    legacy_ui::FtRegion region;
+    const auto now=steady_clock::time_point{}+hours(1);
+    // Nearby EM10/11/20/21 reports with one remote FN42 outlier. Each
+    // sender contributes two independently timed frames, but remains one vote.
+    for(unsigned slot=1;slot<=2;++slot)for(unsigned i=0;i<5;++i) {
+        const auto gl=grid4(4,12,i%2,i/2);
+        region.observe(100+i,gl,144174000,15000*slot,now+seconds(slot-1));
+    }
+    region.observe(999,grid4(6,13,4,2),144174000,30000,now+seconds(1));
+    auto estimate=region.estimate(now+seconds(2));
+    check(estimate&&estimate->local&&!estimate->corroborated&&estimate->senders==5&&estimate->radius_miles>=200&&
+          std::abs(estimate->site.latitude_deg-31.5)<2&&
+          std::abs(estimate->site.longitude_deg+97.)<3,
+          "Diverse nearby VHF reports did not yield a conservative local search region");
+    for(unsigned i=0;i<4;++i)
+        region.observe(600+i,grid4(4,12,i%2,i/2),432174000,45000,now+seconds(2));
+    estimate=region.estimate(now+seconds(3));
+    check(estimate&&estimate->corroborated,"Independent local reports on 2 m and 70 cm did not corroborate");
+    for(unsigned i=0;i<5;++i)
+        region.observe(100+i,grid4(4,12,i%2,i/2),144174000,60000,now+minutes(14));
+    check(!region.estimate(now+minutes(15)+seconds(4)),"One new slot renewed stale slot diversity");
+    region.clear();
+    for(unsigned i=0;i<5;++i)
+        region.observe(200+i,grid4(4,12,i%2,i/2),144174000,15000,now);
+    check(!region.estimate(now+seconds(1)),"One FT slot established a local region");
+    region.observe(200,grid4(4,12,0,0),144174000,15000,now+seconds(1));
+    check(!region.estimate(now+seconds(2)),"Repeated sender/slot supplied independent VHF region evidence");
+    region.clear();
+    for(unsigned slot=1;slot<=3;++slot)for(unsigned i=0;i<12;++i) {
+        const auto gl=grid4(4,12,i%4,i/4%3);
+        const std::uint64_t dial=i%3==0?3573000:i%3==1?7074000:14074000;
+        region.observe(300+i,gl,dial,15000*slot,now+seconds(slot-1));
+    }
+    estimate=region.estimate(now+seconds(2));
+    check(estimate&&!estimate->local&&estimate->radius_miles>=1000,
+          "HF propagation-shaped station reports were promoted to a local site");
+    check(!region.estimate(now+minutes(16)),"Expired FT reports remained a location estimate");
+    region.clear();
+    for(unsigned i=0;i<12;++i)
+        region.observe(100+i,grid4(4,12,i%4,i/4),14074000,15000*(1+i%3),now);
+    region.observe(400,grid4(9,9,0,0),7074000,15000,now);
+    region.observe(401,grid4(16,4,0,0),3573000,15000,now);
+    check(!region.estimate(now),"Remote HF outliers supplied missing band diversity");
+    region.clear();
+    region.observe(1,0,144174000,15000,now);
+    region.observe(2,32401,144174000,30000,now);
+    region.observe(3,grid4(4,12,0,0),14074000,45000,now);
+    check(!region.estimate(now+seconds(1)),"Invalid or unsupported FT grid entered location evidence");
+    region.clear();
+    // Longitudes across the dateline average through the short arc.
+    for(unsigned slot=1;slot<=2;++slot)for(unsigned i=0;i<5;++i) {
+        const auto gl=grid4(i%2?17:0,9,i%2?9:0,i/2);
+        region.observe(500+i,gl,144174000,15000*slot,now+seconds(slot-1));
+    }
+    estimate=region.estimate(now+seconds(2));
+    check(estimate&&std::abs(estimate->site.longitude_deg)>160,
+          "Longitude wrap produced a region across the world");
+}
+void ft_activity_exercise() {
+    constexpr unsigned rate=8000;
+    std::mt19937 generator(0x41f7u);
+    std::uniform_real_distribution<float> noise(-.025f,.025f);
+    const auto background=[&] {
+        std::vector<float> pcm(4096);
+        for(auto& sample:pcm)sample=noise(generator);
+        return pcm;
+    };
+    auto quiet=background();
+    unsigned extra_visits=0;
+    for(unsigned i=0;i<256;++i)extra_visits+=legacy_ui::ft_activity(background());
+    std::cout<<"FT activity hints on synthetic noise: "<<extra_visits<<"/256\n";
+    check(extra_visits<=2,"Too many activity hints on synthetic noise");
+    check(!legacy_ui::ft_activity(quiet),"Broadband noise was treated as FT activity");
+    check(!legacy_ui::ft_activity(std::span<const float>(quiet).first(4095)),
+          "Short history was treated as a complete quick activity survey");
+    const auto fsk=[&](unsigned symbol_samples,unsigned tones,double spacing) {
+        auto pcm=background();
+        double phase=0;
+        for(std::size_t i=0;i<pcm.size();++i) {
+            const auto symbol=static_cast<unsigned>(i/symbol_samples);
+            const double hz=900.+spacing*((symbol*5+symbol/3)%tones);
+            pcm[i]+=.010f*static_cast<float>(std::sin(phase));
+            phase=std::remainder(phase+2*std::numbers::pi*hz/rate,2*std::numbers::pi);
+        }
+        return pcm;
+    };
+    auto ft4=fsk(384,4,double(rate)/384);
+    auto ft8=fsk(1280,8,6.25);
+    check(legacy_ui::ft_activity(ft4),"Weak changing FT4 tones were missed by the activity screen");
+    check(legacy_ui::ft_activity(ft8),"Weak FT8 tones were missed by the activity screen");
+    check(!legacy_ui::ft_activity(fsk(1280,1,0.)),"Stationary carrier got preferential FT visits");
+    auto transient=background();
+    for(unsigned i=0;i<1024;++i)transient[1400+i]+=.5f*static_cast<float>(
+        std::sin(2*std::numbers::pi*1120.*i/rate));
+    check(!legacy_ui::ft_activity(transient),"One brief narrowband transient looked like persistent FT activity");
+    auto impulse=background();impulse[2190]=1000.f;
+    check(!legacy_ui::ft_activity(impulse),"One corrupt sample created persistent FT activity");
+    auto invalid=background();invalid[1059]=std::numeric_limits<float>::quiet_NaN();
+    check(!legacy_ui::ft_activity(invalid),"Nonfinite audio entered the activity decision");
+}
 void exercise() {
     auto unit=std::make_shared<Fake>();
     const auto original_power=unit->power;
@@ -327,6 +440,6 @@ void scan_exercise() {
 }
 }
 int main() {
-    try {exercise();scan_exercise();std::cout<<"Legacy fixed radio checks passed\n";}
+    try {ft_activity_exercise();region_exercise();exercise();scan_exercise();std::cout<<"Legacy fixed radio checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

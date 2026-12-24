@@ -1,0 +1,187 @@
+#pragma once
+
+#include "datapump/satellite/orbit.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <optional>
+
+namespace datapump::gui::legacy_ui {
+
+// A deliberately coarse listening-site prior from standard FT grid fields.
+// The locator is the transmitting station's claim. HF propagation cannot
+// turn a heard-station centroid into the receiver's location, so HF results
+// are advisory only. Closely clustered terrestrial VHF/UHF reports can
+// support a broad local search region, still with a large uncertainty radius.
+class FtRegion {
+    using Time=std::chrono::steady_clock::time_point;
+    static constexpr std::size_t capacity=64;
+    static constexpr auto lifetime=std::chrono::minutes(15);
+    struct Row {
+        std::uint32_t station=0;
+        std::uint16_t grid=0;
+        std::uint64_t dial=0;
+        std::int64_t slot=0;
+        Time measured{};
+        struct Slot {std::int64_t id;Time measured;};
+        std::array<Slot,5> slots{};
+        unsigned nslots=0;
+    };
+    std::array<Row,capacity> rows_{};
+    unsigned size_=0;
+
+    static std::optional<satellite::Site> center(std::uint16_t grid) noexcept {
+        if(grid<1||grid>32400)return {};
+        unsigned n=grid-1;
+        const unsigned sq_lat=n%10;n/=10;
+        const unsigned sq_lon=n%10;n/=10;
+        const unsigned field_lat=n%18;n/=18;
+        const unsigned field_lon=n%18;
+        return satellite::Site{-90.+field_lat*10.+sq_lat+.5,
+            -180.+field_lon*20.+sq_lon*2.+1.,0};
+    }
+public:
+    static double distance_km(satellite::Site a,satellite::Site b) noexcept {
+        constexpr double earth=6371.0088,rad=std::numbers::pi/180.;
+        const double p1=a.latitude_deg*rad,p2=b.latitude_deg*rad;
+        const double dp=(b.latitude_deg-a.latitude_deg)*rad;
+        double dl=(b.longitude_deg-a.longitude_deg)*rad;
+        if(dl>std::numbers::pi)dl-=2*std::numbers::pi;
+        if(dl< -std::numbers::pi)dl+=2*std::numbers::pi;
+        const double h=std::sin(dp/2)*std::sin(dp/2)+
+            std::cos(p1)*std::cos(p2)*std::sin(dl/2)*std::sin(dl/2);
+        return 2*earth*std::asin(std::sqrt(std::clamp(h,0.,1.)));
+    }
+private:
+    void expire(Time now) noexcept {
+        for(unsigned i=0;i<size_;) {
+            if(now<rows_[i].measured||now-rows_[i].measured>=lifetime) {
+                std::move(rows_.begin()+i+1,rows_.begin()+size_,rows_.begin()+i);--size_;
+            } else ++i;
+        }
+    }
+public:
+    struct Estimate {
+        satellite::Site site;
+        unsigned radius_miles=0;
+        bool local=false;
+        unsigned senders=0;
+        bool corroborated=false;
+    };
+    void clear() noexcept {size_=0;}
+    void observe(std::uint32_t station,std::uint16_t grid4,std::uint64_t dial_hz,
+                 std::int64_t slot_ms,Time now) noexcept {
+        if(!station||station>=(1u<<28)||!center(grid4)||slot_ms<=0||now==Time{})return;
+        const bool vhf=dial_hz>=144000000ULL&&dial_hz<1000000000ULL;
+        const bool hf=dial_hz>=1800000ULL&&dial_hz<30000000ULL;
+        if(!vhf&&!hf)return;
+        expire(now);
+        auto end=rows_.begin()+size_;
+        auto it=std::find_if(rows_.begin(),end,[&](const auto& r){return r.station==station;});
+        if(it==end) {
+            if(size_==capacity) {
+                it=std::min_element(rows_.begin(),end,[](const auto& a,const auto& b) {
+                    return a.measured<b.measured;
+                });
+            } else it=rows_.begin()+size_++;
+            *it=Row{};it->station=station;
+        }
+        auto& row=*it;
+        if(row.nslots&&slot_ms<=row.slot)return;
+        if(row.nslots&&((row.grid!=grid4)||
+           ((row.dial>=144000000ULL)!=(dial_hz>=144000000ULL)))) {
+            row.nslots=0;
+        }
+        row.grid=grid4;row.dial=dial_hz;row.slot=slot_ms;row.measured=now;
+        if(row.nslots==row.slots.size()) {
+            std::move(row.slots.begin()+1,row.slots.end(),row.slots.begin());--row.nslots;
+        }
+        row.slots[row.nslots++]={slot_ms,now};
+    }
+    std::optional<Estimate> estimate(Time now) const noexcept {
+        if(now==Time{})return {};
+        std::array<const Row*,capacity> vhf{},hf{};
+        unsigned nv=0,nh=0;
+        for(unsigned i=0;i<size_;++i) {
+            const auto& r=rows_[i];
+            if(now<r.measured||now-r.measured>=lifetime||r.nslots<1)continue;
+            if(r.dial>=144000000ULL&&r.dial<1000000000ULL)vhf[nv++]=&r;
+            else if(r.dial>=1800000ULL&&r.dial<30000000ULL)hf[nh++]=&r;
+        }
+        auto cluster=[&](const auto& candidates,unsigned count,double reach,unsigned min_senders,
+                         unsigned min_grids,unsigned min_slots,bool local)->std::optional<Estimate> {
+            if(count<min_senders)return {};
+            unsigned best=0;
+            std::optional<satellite::Site> best_origin;
+            double best_spread=std::numeric_limits<double>::infinity();
+            bool ambiguous=false;
+            for(unsigned i=0;i<count;++i) {
+                unsigned n=0;
+                const auto origin=*center(candidates[i]->grid);
+                double spread=0;
+                for(unsigned j=0;j<count;++j)
+                    if(const double distance=distance_km(origin,*center(candidates[j]->grid));distance<=reach) {
+                        ++n;spread+=distance;
+                    }
+                if(n>best||(n==best&&spread<best_spread)) {
+                    if(n>best)ambiguous=false;
+                    else if(best_origin&&distance_km(origin,*best_origin)>reach)ambiguous=true;
+                    best=n;best_origin=origin;best_spread=spread;
+                } else if(n==best&&best_origin&&distance_km(origin,*best_origin)>reach)ambiguous=true;
+            }
+            if(best<min_senders||best*2<=count||!best_origin||ambiguous)return {};
+            std::array<const Row*,capacity> core{};unsigned n=0;
+            for(unsigned i=0;i<count;++i)
+                if(distance_km(*best_origin,*center(candidates[i]->grid))<=reach)
+                    core[n++]=candidates[i];
+            std::array<std::uint16_t,capacity> grids{};unsigned ng=0;
+            std::array<std::int64_t,capacity*5> slots{};unsigned ns=0;
+            std::array<unsigned,10> bands{};
+            double x=0,y=0,z=0,max_km=0;
+            for(unsigned i=0;i<n;++i) {
+                const auto p=*center(core[i]->grid);constexpr double rad=std::numbers::pi/180.;
+                const auto lat=p.latitude_deg*rad,lon=p.longitude_deg*rad;
+                x+=std::cos(lat)*std::cos(lon);y+=std::cos(lat)*std::sin(lon);z+=std::sin(lat);
+                if(std::find(grids.begin(),grids.begin()+ng,core[i]->grid)==grids.begin()+ng)grids[ng++]=core[i]->grid;
+                const auto mhz=core[i]->dial/1000000;
+                const unsigned band=local?(mhz<200?0:mhz<300?1:2):
+                    mhz<2?0:mhz<4?1:mhz<6?2:mhz<9?3:mhz<13?4:mhz<16?5:
+                    mhz<20?6:mhz<23?7:mhz<27?8:9;
+                ++bands[band];
+                for(unsigned j=0;j<core[i]->nslots;++j) {
+                    const auto& slot=core[i]->slots[j];
+                    if(now>=slot.measured&&now-slot.measured<lifetime&&
+                       std::find(slots.begin(),slots.begin()+ns,slot.id)==slots.begin()+ns)
+                        slots[ns++]=slot.id;
+                }
+            }
+            if(ng<min_grids||ns<min_slots)return {};
+            // Only bands heard *inside* this cluster count. A remote DX
+            // opening cannot corroborate a concentration on another band.
+            if(!local&&std::count_if(bands.begin(),bands.end(),[](unsigned k){return k>0;})<3)return {};
+            satellite::Site site{std::atan2(z,std::hypot(x,y))*180/std::numbers::pi,
+                std::atan2(y,x)*180/std::numbers::pi,0};
+            for(unsigned i=0;i<n;++i)max_km=std::max(max_km,distance_km(site,*center(core[i]->grid)));
+            // Grid centers represent boxes approximately 110 km across in
+            // mid-latitudes. Include that extent, propagation reach and a
+            // deliberately coarse minimum radius.
+            const auto miles=std::ceil((max_km+80.)/1.609344);
+            const unsigned radius=static_cast<unsigned>(std::clamp(miles,local?200.:1000.,5000.));
+            const bool corroborated=local&&n>=8&&ns>=3&&n*4>=count*3&&
+                std::count_if(bands.begin(),bands.end(),[](unsigned k){return k>=3;})>=2;
+            return Estimate{site,radius,local,n,corroborated};
+        };
+        if(auto v=cluster(vhf,nv,250.,5,3,2,true))return v;
+        // HF heard-station geography is only a propagation-shaped advisory.
+        // Requiring substantial sender, grid, slot and band diversity keeps
+        // a single DX opening from looking like a receiver position.
+        return cluster(hf,nh,1800.,12,6,3,false);
+    }
+};
+
+} // namespace datapump::gui::legacy_ui

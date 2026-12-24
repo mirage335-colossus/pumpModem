@@ -4,6 +4,7 @@
 #include "../src/gui/legacy/ft_reply.hpp"
 #include "../src/gui/legacy/radio.hpp"
 #include "../src/gui/legacy/ft_calibration.hpp"
+#include "../src/gui/legacy/ft_activity.hpp"
 #include "datapump/modem.hpp"
 #include "datapump/resampler.hpp"
 #include "../src/gui/control_layout.hpp"
@@ -319,6 +320,25 @@ void ft_calibration_survey() {
     check(satellite_survey.expire(steady+minutes(16),pair)&&
           satellite_survey.frequency.count()==0&&satellite_survey.time.count()==0,
           "Stale FT frequency or timing evidence remained selected");
+    // Terrestrial FT4 contributes timing and baseband measurements with its
+    // own 7.5 s slot epoch and 5.04 s waveform age. It has no relay Doppler
+    // requirement, while satellite FT4 above still requires one.
+    FtSurvey terrestrial_ft4;
+    legacy::Detection terrestrial;
+    terrestrial.config.mode=M::ft4;terrestrial.config.carrier_hz=2200;
+    terrestrial.sample_end=40320;
+    const auto ft4_boundary=legacy::FtSlot::boundary_at(M::ft4,wall);
+    terrestrial.ft_start_utc=ft4_boundary+legacy::FtSlot::offset(M::ft4)+100ms;
+    terrestrial.ft_calibration=legacy::FtxCalibration{711,0,40,2.,.5,2200.,.01};
+    const legacy::Frequency terrestrial_row{"FT4","terrestrial test",14080000,"USB",1500,M::ft4,""};
+    check(terrestrial_ft4.observe(terrestrial,terrestrial_row,"radio-one",0.,steady,pair)&&
+          terrestrial_ft4.time.count()==1,
+          "Terrestrial FT4 did not contribute a 7.5 s slot timing observation");
+    ui::FieldState terrestrial_rows;
+    terrestrial_ft4.time.publish(terrestrial_rows);
+    check(terrestrial_rows.records.size()==1&&
+          terrestrial_rows.records.front().cells.front().text.find("FT4")!=std::string::npos,
+          "Terrestrial FT4 timing was mislabeled in the review list");
     survey.clear();
     for(unsigned i=0;i<5;++i)make_frame(401+i,1,i==0?-180.:i==4?180.:0.,i==0?-12.:i==4?12.:0.);
     check(!survey.time.result().count&&!survey.frequency.result().count,
@@ -359,6 +379,15 @@ void ft_capture_review(const std::filesystem::path& root) {
         check(bytes==(input.active?48:32)*8000*4,"Retained FT test input missing or truncated");
         std::vector<float> pcm(bytes/4);
         check(bool(file.seekg(0).read(reinterpret_cast<char*>(pcm.data()),bytes)),"FT recording read failed");
+        unsigned hints=0;
+        const auto looks=pcm.size()/4096;
+        for(std::size_t i=0;i<looks;++i)
+            hints+=ft_activity(std::span(pcm).subspan(i*4096,4096));
+        std::cout<<input.file<<" short activity hints "<<hints<<"/"<<looks<<"\n";
+        // The two non-decoding recordings include colored background
+        // noise and a persistent interfering line. The screen need only
+        // guide scheduling, and must not monopolize the radio on either.
+        check(input.active?hints*2>looks:hints*10<looks,"Activity scheduling lost discrimination in IC-7100 replay");
         const auto origin=sys_days{year{2026}/12/22}+input.utc;
         const legacy::Frequency row{"FT8","fixture",input.dial,"USB",1500,M::ft8,""};
         FtSurvey review;

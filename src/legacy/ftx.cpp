@@ -187,6 +187,7 @@ struct Decoded {
     double drift=0;
     std::int64_t start=0;
     bool standard_grid=false;
+    std::uint16_t grid4=0;
 };
 struct Remembered {std::array<std::uint8_t,10> payload;double frequency;std::int64_t start;};
 bool same(const Decoded& a,const Decoded& b,double frequency_tolerance) {
@@ -516,6 +517,7 @@ private:
                         }
                     }
                     measurement->station_id=call;
+                    measurement->grid4=decoded.grid4;
                 }
             }
             calibration_(config,decoded.text,decoded.start,decoded.standard_grid,measurement);
@@ -552,6 +554,12 @@ private:
                 result.text=text.data();if(result.text.empty())return;
                 result.standard_grid=ftx_message_get_type(&result.message)==FTX_MESSAGE_TYPE_STANDARD &&
                     offsets.types[2]==FTX_FIELD_GRID && offsets.offsets[2]>=0;
+                if(result.standard_grid) {
+                    const auto raw=static_cast<unsigned>(((result.message.payload[7]&0x1fu)<<10)|
+                        (result.message.payload[8]<<2)|(result.message.payload[9]>>6));
+                    if(raw<32400)result.grid4=static_cast<std::uint16_t>(raw+1);
+                    else result.standard_grid=false;
+                }
             }
             if(std::none_of(decoded.begin(),decoded.end(),[&](const auto& old){return same(old,result,.8*sample_rate/g_.period);}))decoded.push_back(std::move(result));
         };

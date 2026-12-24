@@ -1385,6 +1385,73 @@ void test_globe_scan() {
     }
     panel.show(false);
 }
+void test_ft_scan_context() {
+    const auto* rs=legacy::satellite_frequency(44909,legacy::Mode::ft4);
+    check(rs,"Missing RS-44 FT4 scan preset");
+    const auto e=builtin_elements().at(44909);
+    const Orbit orbit(e.line1,e.line2);
+    const auto utc=orbit.epoch_utc();
+    const auto p=orbit.at(utc,{});
+    check(p.has_value(),"RS-44 scan context orbit");
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    matrix_ui::SatelliteHardware hw{monitor,[](auto,auto) {
+        return matrix_ui::Ic7100Usb{"/dev/ttyUSB8","hw:CARD=SCAN,DEV=0","paired","1",{}};
+    },[](auto const&){return matrix_ui::Ic7100Playback{"fixture",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    panel.toggle_tracking();
+    panel.edit(F::legacy_sat_offset,"345");
+    panel.show(false);
+    check(!panel.tracking()&&!panel.scan_ready(),"Expected a stopped tracker with a pending offset");
+    const auto original_operation=field(F::legacy_sat_operation).selected;
+    const auto original_target=field(F::legacy_sat_target).selected;
+    const auto original_offset=field(F::legacy_sat_offset).text;
+    const auto chosen=std::chrono::steady_clock::now();
+    panel.begin_ft_scan(ScanStation{{p->latitude_deg,p->longitude_deg,0},5,chosen});
+    check(panel.scan_ready()&&panel.ft_station_label().starts_with("Matrix ")&&
+          panel.ft_station_label().find("±5 mi")!=std::string::npos,
+          "One-click FT scan did not accept the selected Matrix station");
+    panel.ft_region(ScanStation{{-30,120,0},200,chosen+std::chrono::seconds(1)});
+    check(panel.ft_station_label().starts_with("Matrix ")&&
+          panel.ft_station_label().find("±5 mi")!=std::string::npos,
+          "Received station reports replaced an explicitly selected Matrix site");
+    panel.show(true);
+    check(panel.ft_calibration_available(*rs,utc)&&panel.scan_prepare(*rs),
+          "FT scan could not borrow receive tracking with normal tracking stopped");
+    legacy::Config config{legacy::Mode::ft4,1500};
+    for(int i=0;i<100&&!panel.scan_tuned(*rs);++i) {
+        panel.poll(utc+i*.26,config,false);
+        std::this_thread::sleep_for(10ms);
+    }
+    check(panel.scan_tuned(*rs)&&!panel.scan_ptt()&&!panel.can_send(),
+          "FT scan failed to tune the selected satellite in receive-only mode");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(!radio->split&&!radio->key_entered&&!radio->frequency[0].empty(),
+              "FT scan keyed or split the radio");
+    }
+    panel.show(false);
+    check(!panel.scan_tuned(*rs)&&field(F::legacy_sat_operation).selected==original_operation&&
+          field(F::legacy_sat_target).selected==original_target&&
+          field(F::legacy_sat_offset).text==original_offset,
+          "Leaving the FT scan failed to restore the operator satellite configuration");
+    panel.end_ft_scan();
+    check(!panel.tracking()&&!panel.scan_ready(),"FT scan re-enabled ordinary satellite tracking");
+    panel.begin_ft_scan(ScanStation{{30,-97,0},500,chosen});
+    panel.ft_region(ScanStation{{30,-97,0},200});
+    check(panel.ft_station_label().starts_with("Matrix "),"Single-band estimate displaced configured area");
+    panel.ft_region(ScanStation{{31,-97,0},200},true);
+    check(panel.ft_station_label().starts_with("VHF estimate "),"Corroborated local evidence did not narrow a wide area");
+    panel.ft_region(ScanStation{{0,10,0},200},true);
+    check(panel.ft_station_label().starts_with("Matrix ")&&panel.ft_station_label().ends_with("check location"),
+          "Incompatible location did not preserve operator site and flag conflict");
+    panel.ft_region({});
+    check(panel.ft_station_label().ends_with("±500 mi"),"Old estimates survived region expiry");
+    panel.end_ft_scan();
+}
 void test_ft_radio_hold() {
     auto radio=std::make_shared<fixture::FakeRadio>();
     auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
@@ -1888,7 +1955,7 @@ int main(int argc,char** argv) {
 #endif
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
-        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();
+        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
         test_ft_radio_hold();test_station();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);

@@ -3356,7 +3356,7 @@ void legacy_correction_copy() {
     capture_panel("legacy-world-ft-time");
     click_button("FT frequency");
     capture_panel("legacy-world-ft-frequency");
-    require(find_button(*window,"Scan FT8",true)&&find_button(*window,"Satellite FT4",true),
+    require(find_button(*window,"Scan FT8/FT4",true)&&find_button(*window,"Satellite FT4",true),
             "FT scan controls were not visible on the world map");
 }
 void clipboard_shortcuts() {

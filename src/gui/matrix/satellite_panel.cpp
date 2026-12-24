@@ -487,6 +487,7 @@ void SatellitePanel::initialize() {
     // A snapshot from an older release may predate a new catalog member.
     predictions_.elements.merge(builtin_elements());
     prediction_baseline_=predictions_;
+    site_chosen_.reset(); // Legacy reloads the current saved station at scan start.
     field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
     if(predictions_.site)set_site(*predictions_.site);
     else for(const auto& place:satellite_places)if(place.name=="Cedar Park TX") {
@@ -964,6 +965,7 @@ void SatellitePanel::set_radius(unsigned miles) {
         reset_receiver(false);
     }
     predictions_.radius_miles=miles;
+    site_chosen_=std::chrono::steady_clock::now();
     field(F::satellite_radius).selected=std::to_string(miles);
     release();
     error(miles?"Station radius "+std::to_string(miles)+" mi · center unchanged.":
@@ -971,6 +973,7 @@ void SatellitePanel::set_radius(unsigned miles) {
 }
 void SatellitePanel::edit_position(F f,std::string text) {
     if(f!=F::satellite_latitude&&f!=F::satellite_longitude&&f!=F::satellite_altitude)return;
+    location_edited_=true;
     field(f).text=std::move(text);
     auto& height=field(F::satellite_altitude).text;
     if(f==F::satellite_altitude) {
@@ -1044,7 +1047,7 @@ void SatellitePanel::set_site(Site site) {
     field(F::satellite_latitude).text=number(site.latitude_deg,7);
     field(F::satellite_longitude).text=number(site.longitude_deg,7);
     field(F::satellite_altitude).text=number(site.altitude_m-geoid_undulation_m(site),2);
-    height_edited_=false;
+    height_edited_=location_edited_=false;
 }
 void SatellitePanel::error(std::string message) {
     notice_=std::move(message);
@@ -1171,6 +1174,8 @@ bool SatellitePanel::activate(C command) {
             if(rx!=rx_lo_)restart_survey();
             if(rx!=rx_lo_||tx!=tx_lo_)accepted_channel_.reset();
             rx_lo_=rx;tx_lo_=tx;
+            if(location_edited_||!predictions_.site||!same_coordinates(*predictions_.site,site))
+                site_chosen_=std::chrono::steady_clock::now();
             set_site(site);
             // Applying new coordinates or a calibration must not copy a
             // temporary bar offset to every other satellite.
@@ -1206,6 +1211,7 @@ bool SatellitePanel::activate(C command) {
             predictions_=std::move(loaded);
             predictions_.elements.merge(builtin_elements());
             prediction_baseline_=predictions_;
+            site_chosen_.reset(); // Legacy reloads the current saved station at scan start.
             field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
             if(predictions_.site)set_site(*predictions_.site);
             else for(const auto& place:satellite_places)if(place.name=="Cedar Park TX") {
