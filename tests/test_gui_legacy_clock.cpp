@@ -1006,6 +1006,13 @@ void ft_scan_policy() {
 
     FtScan disabled(false),enabled(true);
     require(!disabled.satellites()&&enabled.satellites(),"Satellite FT4 opt-in did not gate relay search");
+    FtScan location(true);
+    for(const auto expected:{ft8_20,ft4_20,find(144174000,Mode::ft8),
+                             find(432174000,Mode::ft8),find(144170000,Mode::ft4)}) {
+        const auto visit=location.terrestrial(now);
+        require(visit==expected,"Local bands were too far apart in satellite FT discovery");
+        location.completed(*visit,now,1000.,0);
+    }
     std::array<std::size_t,2> relay{};unsigned nr=0;
     for(std::size_t i=0;i<rows.size()&&nr<relay.size();++i)
         if(rows[i].satellite_norad&&rows[i].profile==Mode::ft4&&rows[i].satellite_norad!=43700)

@@ -27,10 +27,15 @@ struct PassUncertainty {
     std::optional<double> start_seconds, rate_km_s;
     enum Source { elements, corrected, measured, mixed } source=elements;
 };
+// The FT receive scan can bound a coarse estimated area using the actual
+// projected velocity and a terrain allowance. Other callers keep their
+// existing common-height, conservative LEO speed assumption.
+enum class AreaVelocity { conservative, projected_terrain };
 // The downlink reference is culmination, or now for continuous visibility
 // and the no-pass fallback. Multiply rate by the mode RF / c to obtain Hz.
 PassUncertainty pass_uncertainty(const Orbit&,Site,double now,std::optional<Pass>,
-    double minimum,unsigned radius_miles,Adjustment={},std::optional<Recovery::Spread> = {});
+    double minimum,unsigned radius_miles,Adjustment={},std::optional<Recovery::Spread> = {},
+    AreaVelocity = AreaVelocity::conservative);
 
 // Forecast up to seven days from from_utc. Results are sorted by start time.
 // Evaluate on a coarse time grid, refine crossings and local maxima. A very

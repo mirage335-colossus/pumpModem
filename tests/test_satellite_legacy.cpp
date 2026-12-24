@@ -1,4 +1,6 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
+#include "../src/gui/legacy/ft_region.hpp"
+#include "../src/gui/legacy/ft_scan.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/satellite/beacon_history.hpp"
@@ -1410,14 +1412,52 @@ void test_ft_scan_context() {
     const auto original_target=field(F::legacy_sat_target).selected;
     const auto original_offset=field(F::legacy_sat_offset).text;
     const auto chosen=std::chrono::steady_clock::now();
-    panel.begin_ft_scan(ScanStation{{p->latitude_deg,p->longitude_deg,0},5,chosen});
+    const ScanStation station{{p->latitude_deg,p->longitude_deg,0},5,chosen};
+    legacy_ui::SatellitePanel::FtMap view;
+    panel.update_ft_map(view,utc,station,{},nullptr,chosen);
+    check(view.targets==6&&view.receiver.site==station.site&&view.caption.find("RS-44")!=std::string::npos&&
+          !panel.visible()&&!panel.scan_ready()&&!panel.tracking()&&panel.ft_station_label().empty(),
+          "Preview must use direct FT4 spacecraft once each and leave stopped tracking alone");
+    const auto verify_pins=[&](double time) {
+        constexpr unsigned w=3600,h=1824;
+        const auto rect=legacy_ui::map_viewport(w,h);
+        // Test actual projected positions, including a below-horizon
+        // spacecraft. A full catalog or two AO-7 pins cannot fit this set.
+        for(int id:{44909,43803,39444,44881,7530,24278}) {
+            const auto tle=builtin_elements().at(id);
+            const auto pos=Orbit(tle.line1,tle.line2).at(time,station.site);
+            check(pos.has_value(),"Missing test orbit");
+            const auto x=std::lround(rect.x+(rect.width-1)*(pos->longitude_deg+180)/360.);
+            const auto y=std::lround(rect.y+(rect.height-1)*(90-pos->latitude_deg)/180.);
+            const auto hit=view.sky.target(x,y,w,h);
+            check(hit&&catalog()[*hit].norad==id,"Misplaced or missing FT4 map pin "+std::to_string(id));
+        }
+    };
+    verify_pins(utc);
+    const auto x=legacy::frequencies();
+    const auto rs_index=std::size_t(std::ranges::find_if(x,[](const auto& r){
+        return r.satellite_norad==44909&&r.profile==legacy::Mode::ft4;
+    })-x.begin());
+    check(rs_index<x.size(),"Missing RS-44 FT4 survey index");
+    legacy_ui::FtScan search(true);
+    search.finish(rs_index,chosen,0,true);
+    panel.update_ft_map(view,utc+1,station,{},&search,chosen+1s);
+    check(view.targets==6&&view.caption.find("RS-44")==std::string::npos,
+          "Map advertised a timing attempt during a failed tune cooldown");
+    panel.update_ft_map(view,utc+32,station,{},&search,chosen+32s);
+    check(view.caption.find("RS-44")!=std::string::npos,"Expired cooldown hid a usable target");
+    verify_pins(utc+32);
+    panel.begin_ft_scan(station);
     check(panel.scan_ready()&&panel.ft_station_label().starts_with("Matrix ")&&
           panel.ft_station_label().find("±5 mi")!=std::string::npos,
           "One-click FT scan did not accept the selected Matrix station");
     panel.ft_region(ScanStation{{-30,120,0},200,chosen+std::chrono::seconds(1)});
     check(panel.ft_station_label().starts_with("Matrix ")&&
           panel.ft_station_label().find("±5 mi")!=std::string::npos,
-          "Received station reports replaced an explicitly selected Matrix site");
+          "Uncorroborated reports replaced an explicitly selected Matrix site");
+    panel.ft_region(ScanStation{{p->latitude_deg,p->longitude_deg,0},200},true);
+    check(panel.ft_station_label().starts_with("Matrix "),
+          "A compatible but much broader estimate displaced a precise site");
     panel.show(true);
     check(panel.ft_calibration_available(*rs,utc)&&panel.scan_prepare(*rs),
           "FT scan could not borrow receive tracking with normal tracking stopped");
@@ -1428,6 +1468,9 @@ void test_ft_scan_context() {
     }
     check(panel.scan_tuned(*rs)&&!panel.scan_ptt()&&!panel.can_send(),
           "FT scan failed to tune the selected satellite in receive-only mode");
+    panel.ft_region(ScanStation{{-30,120,0},200},true);
+    check(panel.ft_station_label().starts_with("Matrix ")&&panel.scan_tuned(*rs),
+          "A location change interrupted an active satellite capture");
     {
         std::lock_guard lock(radio->mutex);
         check(!radio->split&&!radio->key_entered&&!radio->frequency[0].empty(),
@@ -1444,13 +1487,58 @@ void test_ft_scan_context() {
     panel.ft_region(ScanStation{{30,-97,0},200});
     check(panel.ft_station_label().starts_with("Matrix "),"Single-band estimate displaced configured area");
     panel.ft_region(ScanStation{{31,-97,0},200},true);
-    check(panel.ft_station_label().starts_with("VHF estimate "),"Corroborated local evidence did not narrow a wide area");
+    check(panel.ft_station_label().starts_with("VHF estimate refines Matrix "),"Corroborated local evidence did not narrow a wide area");
+    panel.ft_region(ScanStation{{36,-97,0},200},true);
+    check(panel.ft_station_label().starts_with("VHF estimate refines Matrix 36.00,"),
+          "A partially overlapping but narrower area had to fit completely inside the declaration");
     panel.ft_region(ScanStation{{0,10,0},200},true);
-    check(panel.ft_station_label().starts_with("Matrix ")&&panel.ft_station_label().ends_with("check location"),
-          "Incompatible location did not preserve operator site and flag conflict");
+    check(panel.ft_station_label().starts_with("VHF estimate overrides Matrix 0.00,10.00"),
+          "Disjoint corroborated location left the inaccurate site active");
     panel.ft_region({});
     check(panel.ft_station_label().ends_with("±500 mi"),"Old estimates survived region expiry");
     panel.end_ft_scan();
+
+    // A wrong, nominally precise station on the other side of the Earth.
+    // Use real grid clustering, actual SGP4 geometry and the 250 Hz gate.
+    const auto saved=panel.applied_site();
+    const ScanStation wrong{{-31,82.5,0},5,chosen};
+    panel.begin_ft_scan(wrong);
+    const double window=utc+43755;
+    check(!panel.scan_available(*rs,window),"The wrong station could already see RS-44");
+    panel.update_ft_map(view,window,station,{},nullptr,chosen);
+    check(view.receiver.site==wrong.site&&view.caption.find("RS-44")==std::string::npos,
+          "Active scan preview ignored the chosen out-of-range station");
+    legacy_ui::FtRegion area;
+    for(unsigned i=0;i<8;++i) {
+        // EM00, EM01, EM10 and EM11, centered near 31 N, 97.5 W.
+        const unsigned grid=(4*18+12)*100+(i<2?0:10)+i%2+1;
+        const unsigned slot=1+(i>=3)+(i>=5);
+        area.observe(200+i,grid,i<5?144174000:432174000,15000*slot,chosen+15s*slot);
+    }
+    const auto estimate=area.estimate(chosen+46s);
+    check(estimate&&estimate->corroborated&&estimate->radius_miles==200,
+          "Multi-band grid evidence did not qualify");
+    panel.ft_region(ScanStation{estimate->site,estimate->radius_miles},estimate->corroborated);
+    check(panel.ft_station_label().starts_with("VHF estimate overrides Matrix ")&&
+          panel.ft_station_label().ends_with("±200 mi")&&panel.ft_calibration_available(*rs,window),
+          "Wrong five-mile declaration or full-speed bound blocked the estimated RS-44 pass");
+    panel.update_ft_map(view,window,wrong,{},nullptr,chosen+46s);
+    check(view.receiver.site==estimate->site&&view.receiver.radius_miles==200&&
+          view.caption.find("RS-44")!=std::string::npos,
+          "World map disagreed with the effective receive site or the FT4 pass gate");
+    const auto rate=panel.ft_range_rate(*rs,window);
+    const auto midpoint=orbit.at(window+2.52,estimate->site);
+    check(rate&&midpoint&&std::abs(*rate-midpoint->range_rate_km_s)<1.e-8,
+          "The FT frequency correction used a different station from pass selection");
+    check(!panel.ft_calibration_available(*rs,window-500),
+          "A broad received region bypassed the Doppler uncertainty screen near culmination");
+    panel.update_ft_map(view,window-500,wrong,{},nullptr,chosen+47s);
+    check(view.caption.find("RS-44")==std::string::npos,"Map ignored the Doppler uncertainty gate");
+    panel.ft_region({});
+    check(!panel.scan_available(*rs,window)&&panel.ft_station_label().starts_with("Matrix "),
+          "Expiring the evidence did not restore the original scan location");
+    panel.end_ft_scan();
+    check(panel.applied_site()==saved,"Received geography changed the ordinary station");
 }
 void test_ft_radio_hold() {
     auto radio=std::make_shared<fixture::FakeRadio>();

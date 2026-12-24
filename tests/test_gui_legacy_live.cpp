@@ -1609,8 +1609,8 @@ void ft_pass_scan() {
     hw.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Fixture playback",false};};
     // Move the simulated sky in and out of a qualified pass while the
     // terrestrial dwell clock advances by just one second.
-    double offset=std::floor(epoch/15.)*15.+2.-epoch-30.*86400;
-    const auto origin=std::chrono::steady_clock::now();
+    double offset=0;
+    auto origin=std::chrono::steady_clock::now();
     hw.satellite_clock=[&]{return epoch+offset+std::chrono::duration<double>(
         std::chrono::steady_clock::now()-origin).count();};
     auto now=origin;
@@ -1619,7 +1619,30 @@ void ft_pass_scan() {
     });
     ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
     ctrl.set_scan_station(ScanStation{{overhead->latitude_deg,overhead->longitude_deg,0},5,now});
+    const auto render=[](const BitmapSource& map) {
+        BitmapImage image(640,340);
+        map.paint(full_bitmap_request(640,340,false,true),
+            [&](unsigned x,unsigned y,PixelBlock b){image.blit(x,y,b);});
+        return image.pixels();
+    };
+    const auto plain=render(ctrl.map_bitmap());
+    const auto first=ctrl.map_revision();
     ctrl.toggle(F::legacy_ft_satellites,true);
+    const auto preview=ctrl.map_bitmap();
+    const auto preview_pixels=render(preview);
+    check(ctrl.map_revision()>first&&!ctrl.scanning()&&!ctrl.using_device()&&
+          ctrl.map_caption().find("RS-44")!=std::string::npos&&
+          ctrl.map_caption().find("RX ")==std::string::npos&&preview_pixels!=plain,
+          "Checking Satellite FT4 failed to preview an eligible orbit without acquiring the radio");
+    ctrl.toggle(F::legacy_ft_satellites,false);
+    check(render(ctrl.map_bitmap())==plain&&render(preview)==preview_pixels&&
+          ctrl.map_caption().find("RS-44")==std::string::npos,
+          "Disabling Satellite FT4 leaked the sky or mutated an earlier map frame");
+    offset=std::floor(epoch/15.)*15.+2.-epoch-30.*86400;
+    origin=std::chrono::steady_clock::now();
+    ctrl.toggle(F::legacy_ft_satellites,true);
+    check(ctrl.map_caption().find("no usable predictions")!=std::string::npos&&
+          render(ctrl.map_bitmap())==plain,"Future-dated elements left false targets on the World map");
     const auto status=[&]() -> const auto& {return ctrl.field(F::legacy_time_scan_status).text;};
     const auto playbacks=fixture::playback_starts.load();
     fixture::ft_cal_scan_stream=true;
@@ -1645,10 +1668,14 @@ void ft_pass_scan() {
                ctrl.radio_dial().starts_with("435")&&fixture::inputs==1;
     });
     check(ctrl.scanning()&&!ctrl.enabled(C::legacy_transmit),"FT4 scan enabled satellite transmission");
+    check(ctrl.map_caption().find("RX RS-44")!=std::string::npos&&render(ctrl.map_bitmap())!=plain,
+          "The World map did not follow the verified satellite audio handoff");
     offset=30.*86400;now+=25s;
     until(ctrl,"resuming the terrestrial search when predictions no longer qualify",[&] {
         return status().find("watching passes")!=std::string::npos&&ctrl.radio_dial()=="14080000";
     });
+    check(ctrl.map_caption().find("no usable predictions")!=std::string::npos&&
+          render(ctrl.map_bitmap())==plain,"A stale satellite remained highlighted after handoff");
     ctrl.activate(C::legacy_ft_cal_scan);
     until(ctrl,"restoring after terrestrial to satellite to terrestrial handoff",[&] {
         std::lock_guard lock(radio->mutex);
@@ -2084,9 +2111,20 @@ void cross_modem_clear_spots() {
     const auto viewport=legacy_ui::map_viewport(map_width,map_height);
     const auto marker_x=static_cast<unsigned>(std::lround(viewport.x+(-71.+180.)*(viewport.width-1)/360.));
     const auto marker_y=static_cast<unsigned>(std::lround(viewport.y+(90.-42.5)*(viewport.height-1)/180.));
+    const auto earlier=app.bitmap(*map_control,map_width,map_height);
+    app.toggle(F::legacy_ft_satellites,true);
     const auto rendered=app.bitmap(*map_control,map_width,map_height);
+    check(rendered.revision>earlier.revision&&rendered.title.find("FT4")!=std::string::npos&&
+          app.field(F::legacy_map_list).records.size()==1,
+          "World map satellite toggle failed to retain the station report and refresh the map");
+    app.bitmap_pointer(*map_control,marker_x,marker_y,map_width,map_height,true,earlier.revision);
+    check(!app.overlay(),"World map accepted a stale display revision");
     app.bitmap_pointer(*map_control,marker_x,marker_y,map_width,map_height,true,rendered.revision);
-    check(app.overlay()&&app.overlay_key({ui::Key::escape}),"Could not exit the expanded report map");
+    const auto overlay=app.overlay();
+    check(bool(overlay),"Could not expand the report map");
+    const auto expanded=std::ranges::find(overlay->controls,ui::Bitmap::legacy_map,&ui::Control::bitmap);
+    check(expanded!=overlay->controls.end()&&app.bitmap(*expanded).caption.find("FT4")!=std::string::npos&&
+          app.overlay_key({ui::Key::escape}),"Expanded World map lost the FT4 preview or could not exit");
     const auto reports_tab=std::ranges::find_if(ui::console_screen(),[](const auto& item) {
         return item.page==ui::Page::legacy_map&&item.command==C::legacy_map_reports;
     });

@@ -99,3 +99,29 @@ An estimator need not immediately replace the orbit propagator. A practical cand
 6. For the actual modem, replay independently recorded or simulated residuals through its acquisition and tracking under the same channel conditions. Measure false alarms, missed words and acquisition time separately from orbit error. Forecast accuracy alone cannot establish reception or service availability. Any transmission study also needs appropriate authorization and coexistence assessment.
 
 The decision criterion is application dependent. Compare residual distributions with the modem's measured search and tracking envelope, then propagate remaining uncertainty into the receiver search. If a time-shift model fails, test whether adding a frequency term or updating the orbit solves the observed residual before introducing a large force-model pipeline. If identity or validity is uncertain, indicate that the predicted pass is unqualified and avoid automatic transmission based on it.
+
+## Doppler across an estimated receive area
+
+A terrestrial FT grid belongs to a sender. The [scan location rule](../../../docs/legacy-clock.md#location-used-for-ft-passes) treats a compact group of VHF/UHF senders as evidence for a coarse receiver area. It cannot establish a precise receiver position. This calculation asks a separate question. **If** the receiver lies in the proposed area, how much can its instantaneous modeled downlink Doppler differ from the center prediction?
+
+For the receiver scan, a bound proportional to the entire spacecraft speed can discard all useful windows on a particular day. Even resolving only the component transverse to the line of sight allows the observer to move hundreds of kilometers vertically. At low elevations the terrain constraint can matter more than the angular width of the area.
+
+### Stationary observer calculation
+
+Work in Earth-fixed coordinates and kilometers. Let the vector to the spacecraft from the center be `r u` with `u` a unit vector. A receiver displaced by `d` sees direction `u' = (r u − d)/|r u − d|`. Resolve spacecraft velocity `v` into radial speed `a = v·u` and transverse velocity `w = v − a u`. Let `n` be the geodetic vertical at the center. Set `N = w·n` and `H = sqrt(|w|² − N²)`.
+
+For a mean-Earth surface arc `s`, use `L = 1.007 s`, `D = L + 11` and `Z = 11 + L²/(2 × 6334)`. The receiver and center heights may each range from −1 through +10 km. On WGS‑84 the normal-coordinate scale at constant height is at most `6410 / 6371.0088` times the mean-Earth arc. The normal turns by at most path length divided by 6334 km. Integrating that angle bounds the sag relative to the original tangent plane. Adding the height difference gives `|d| ≤ D` and `|d·n| ≤ Z`.
+
+For `D < r`, the transverse contribution is at most `(H D + |N| Z)/(r−D)`. Also `u·(u'−u) = −|u'−u|²/2`. Along the straight segment of observer displacement, the derivative of the unit direction has norm at most `1/(r−D)`. Thus the [implemented rate bound](../../../src/satellite/region.cpp) is
+
+```
+|v·(u'−u)| ≤ (H D + |N| Z)/(r−D) + |a| D²/(2 (r−D)²).
+```
+
+Twice the actual Earth-fixed speed is always an upper bound and also covers `D ≥ r`. Missing velocity projections, a fitted nonzero phase rate and unsupported center heights cannot authorize this scan calculation. The [pass calculation](../../../src/satellite/passes.cpp) adds the center rate change at each of the existing two along-track perturbations and keeps the worse result. Multiplying by downlink Hz divided by 299792.458 gives Hz. The scanner checks both endpoints of the 7.5 s interval against 250 Hz. This conditional bound on station displacement does not turn two orbit perturbations into a confidence interval, guarantee visibility for the entire disk, or cover receiver motion, oscillator errors or ionospheric effects.
+
+### Reproducible comparison
+
+The [pass test](../../../tests/test_satellite_passes.cpp) uses a stationary center at 31.001° N, 97.5° W, ellipsoid height zero and 200 miles of uncertainty. It checks UTC-aligned FT4 intervals beginning 452 ms into the slot during the first 24 hours after each [fixture epoch](../../../tests/satellite_fixture_elements.cpp), with a 5° center elevation threshold. For RS-44 the number of qualifying intervals changed from 0 to 15 and for JO-97 from 0 to 3. Many intervals still fail near high elevation. These counts measure geometric opportunities only. They say nothing about relay availability, traffic, decoding success or whether the inferred area contains the listener.
+
+The [region test](../../../tests/test_satellite_region.cpp) compares disk samples, including different heights, polar sites and longitude wrap, against the projected bound. The [Legacy test](../../../tests/test_satellite_legacy.cpp) starts with a wrong five-mile declaration, constructs a two-band estimate from four grids, verifies an RS-44 window and the frequency-scale correction at the new site, and rejects a high-uncertainty interval on the same pass. Ordinary tracking and transmit planning keep their existing models.

@@ -625,8 +625,6 @@ void Application::activate(ui::Command command) {
         if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
            command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
-        if(command==ui::Command::legacy_ft_cal_scan&&!impl_->legacy_controller.scanning())
-            impl_->legacy_controller.set_scan_station(impl_->matrix_controller.scan_station());
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         if(command==ui::Command::legacy_apply_calibration||command==ui::Command::legacy_reset_calibration||
            command==ui::Command::legacy_sat_listen)impl_->station.check_oscillators();
@@ -1263,6 +1261,8 @@ void Application::select_page(ui::Page page) {
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
                 if(impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
+                if(page==ui::Page::legacy_map)
+                    impl_->legacy_controller.set_scan_station(impl_->matrix_controller.scan_station());
                 impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio,page==ui::Page::legacy_map);
                 impl_->legacy_controller.console_page(legacy_live(page));
             }
@@ -1409,8 +1409,9 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         if(control.bitmap==ui::Bitmap::legacy_map) {
             BitmapPresentation view;view.source=impl_->legacy_controller.map_bitmap();
             view.revision=impl_->legacy_controller.map_revision();
-            view.title=control.label;
-            if(!control.surface)view.caption=impl_->legacy_controller.map_caption();
+            const bool ft=field(ui::Field::legacy_ft_satellites).checked;
+            view.title=ft?"FT4 satellites and received QTH locations":control.label;
+            if(!control.surface||ft)view.caption=impl_->legacy_controller.map_caption();
             return view;
         }
         BitmapPresentation view;view.source=impl_->legacy_controller.bitmap(height,detached);view.revision=impl_->legacy_controller.bitmap_revision();

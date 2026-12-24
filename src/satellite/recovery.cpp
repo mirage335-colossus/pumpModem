@@ -279,6 +279,7 @@ std::optional<Position> adjusted_position(const Orbit& orbit, double utc, Site s
     // This finite difference includes the rate of the empirical correction.
     // Do not use the unadjusted instantaneous speed for a regional bound.
     p->fixed_speed_km_s = -1;
+    p->fixed_up_km_s = std::numeric_limits<double>::quiet_NaN();
     return p;
 }
 

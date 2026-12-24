@@ -141,8 +141,8 @@ std::optional<std::size_t> SatelliteMap::target(unsigned x,unsigned y,unsigned w
 std::optional<Site> SatelliteMap::location(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded) const {
     return matrix_ui::satellite_site(x,y,w,h,expanded,view_,pins_);
 }
-BitmapSource SatelliteMap::bitmap(bool expanded) const {
-    return matrix_ui::satellite_map(pins_,site_,5,reports_,expanded,{},view_,utc_);
+BitmapSource SatelliteMap::bitmap(bool expanded,unsigned radius_miles) const {
+    return matrix_ui::satellite_map(pins_,site_,radius_miles,reports_,expanded,{},view_,utc_);
 }
 std::string SatelliteMap::caption() const {
     const auto camera=view_.globe?"3D · altitude "+std::to_string(view_.exaggeration)+"× · ":std::string{};

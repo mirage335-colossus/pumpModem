@@ -449,7 +449,7 @@ It does not download orbital elements.
 
 ### Location used for FT passes
 
-The scan uses the most recently applied **local** Matrix or Legacy
+The scan starts with the most recently applied **local** Matrix or Legacy
 satellite station. A remote destination, draft edit or preview does not
 move the receiver. Without a session choice it loads the shared saved
 station, falling back to Cedar Park, TX. The progress line identifies the
@@ -466,18 +466,36 @@ within 1800 km of a common reported grid, spanning six grids, three
 bands and three slots. It is advisory only. Relayed grids do not locate
 the receiver.
 
-For direct terrestrial signals from 144 MHz to below 1 GHz, a majority of
+With **Satellite FT4** enabled, the first two terrestrial discovery visits
+are followed by 2 m FT8, 70 cm FT8 and 2 m FT4. This gives the scanner
+an early chance to check your position. For direct terrestrial signals
+from 144 MHz to below 1 GHz, a majority of
 at least five senders within 250 km of a common grid, across three grids
 and two slots, can replace the unconfirmed default for this scan. The
-estimated radius is at least 200 miles. It can be too uncertain to pass
-the Doppler check. Narrowing a user-specified area also requires at least
-eight senders, three quarters of the votes, three slots, at least three
-senders on each of two bands and full containment inside that area.
-A disjoint corroborated estimate prompts a location check and leaves
-the operator's choice in force. Propagation anomalies and incorrect
-reports remain possible. These thresholds are engineering heuristics.
-The scanner retains bounded numeric observations for up to 64 senders,
-one vote per sender, for 15 minutes on the same receiver.
+estimated radius is at least 200 miles. To supersede an applied or saved
+station, the cluster must also include at least eight senders, three
+quarters of the local votes, three slots and at least three senders on
+each of two bands.
+
+* **VHF estimate overrides** means the two areas do not overlap. The
+  scanner uses the received estimate even if the original station was
+  entered with a five-mile radius.
+* **VHF estimate refines** means the areas overlap and the received
+  estimate has a smaller radius. Partial overlap is sufficient. If the
+  declared area is equally precise or narrower, it stays in use.
+
+The active center and radius drive pass selection, tuning and Doppler
+correction. The scanner uses the [projected velocity across the estimated
+area](../_ref/satellite/Astra-6.3/orbit-forecasts.md#doppler-across-an-estimated-receive-area)
+to check the same 250 Hz limit. A broad area can still exclude a pass,
+especially near culmination. The estimate is a search aid. Unusual
+propagation and incorrect grids can mislead it.
+
+The scanner keeps one vote per sender for 15 minutes on the same
+receiver. Up to 64 senders share a fixed pool so a burst of HF traffic
+cannot evict all local evidence. When support expires, is cleared or
+becomes ambiguous, the next location check returns to the original
+declaration. The scan never writes the inferred location to disk.
 
 ### FT scan checks
 

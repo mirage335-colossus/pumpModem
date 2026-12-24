@@ -32,7 +32,7 @@ public:
     bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     std::optional<std::size_t> target(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false);
     std::optional<satellite::Site> location(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false) const;
-    BitmapSource bitmap(bool expanded=false) const;
+    BitmapSource bitmap(bool expanded=false,unsigned radius_miles=5) const;
     std::string caption() const;
 private:
     std::vector<matrix_ui::MapSatellite> pins_;

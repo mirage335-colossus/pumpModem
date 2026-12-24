@@ -43,6 +43,17 @@ void region_exercise() {
         region.observe(600+i,grid4(4,12,i%2,i/2),432174000,45000,now+seconds(2));
     estimate=region.estimate(now+seconds(3));
     check(estimate&&estimate->corroborated,"Independent local reports on 2 m and 70 cm did not corroborate");
+    // One crowded HF channel should not evict every VHF/UHF vote before
+    // the scan can use them together to recover from a mistaken location.
+    for(unsigned i=0;i<100;++i)
+        region.observe(2000+i,grid4(8,10,1,2),14074000,60000,now+seconds(4));
+    estimate=region.estimate(now+seconds(5));
+    check(estimate&&estimate->corroborated&&estimate->senders==9,
+          "Busy HF traffic erased recent local geographic evidence");
+    for(unsigned i=0;i<4;++i)
+        region.observe(3000+i,grid4(6,13,3,2),432174000,75000,now+seconds(6));
+    estimate=region.estimate(now+seconds(7));
+    check(estimate&&!estimate->corroborated,"Competing local reports failed to withdraw corroboration");
     for(unsigned i=0;i<5;++i)
         region.observe(100+i,grid4(4,12,i%2,i/2),144174000,60000,now+minutes(14));
     check(!region.estimate(now+minutes(15)+seconds(4)),"One new slot renewed stale slot diversity");

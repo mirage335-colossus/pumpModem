@@ -151,6 +151,29 @@ struct Controller::Impl {
     Ft8Cue ft8_cue;
     FtSurvey ft_survey;
     std::optional<ScanStation> matrix_station;
+    std::optional<SatellitePanel::FtMap> ft_map;
+    std::uint64_t ft_map_revision=0;
+    void update_ft_map(bool reset=false) {
+        const bool show=time_page&&f(F::legacy_ft_satellites).checked;
+        if(!show&&!ft_map)return;
+        if(!show)ft_map.reset();
+        else {
+            const auto utc=satellites.observation_utc();
+            const auto* search=scan&&scan->ft()?&*scan->search:nullptr;
+            std::optional<std::size_t> listening;
+            if(search&&scan->entry&&scan->receiving&&snapshot.listening&&
+               satellites.scan_tuned(legacy::frequencies()[*scan->entry]))listening=scan->entry;
+            // Do not sample all the orbits at audio poll frequency. A
+            // receiver handoff, site reload or clock step can redraw early.
+            if(reset)ft_map.reset();
+            if(ft_map&&ft_map->listening==listening&&utc>=ft_map->utc&&utc-ft_map->utc<1.)return;
+            if(!ft_map)ft_map.emplace();
+            const auto empty=ft_map->targets==0&&!ft_map->caption.empty();
+            satellites.update_ft_map(*ft_map,utc,matrix_station,listening,search,scan_clock());
+            if(empty&&!ft_map->targets)return;
+        }
+        ++ft_map_revision;++revision;
+    }
     bool ft_panel() const {return map_panel==C::legacy_map_ft_time||map_panel==C::legacy_map_ft_frequency;}
     bool ft_measurement() const {
         if(!scan||!scan->entry||(scan->ft()&&scan->search->probing()))return false;
@@ -1199,7 +1222,10 @@ struct Controller::Impl {
             if(!ft_panel())map_panel=C::legacy_map_ft_time;
             time_rows();frequency_rows();time_readout();
             scan->search.emplace(f(F::legacy_ft_satellites).checked);
-            if(scan->search->satellites())satellites.begin_ft_scan(matrix_station);
+            if(scan->search->satellites()) {
+                satellites.begin_ft_scan(matrix_station);
+                update_ft_map(true);
+            }
         }
         if(time) {
             const auto site=satellites.time_site();
@@ -1278,6 +1304,7 @@ struct Controller::Impl {
         }
         if(scan->slot=="even"||scan->slot=="odd")f(F::legacy_ft_slot).selected=scan->slot;
         valid=scan->valid;scan.reset();
+        if(ft)update_ft_map(true);
         radio.scan_highlight(SIZE_MAX);
         retune();changed_settings();scan_summary();
         const bool satellite_warning=satellites.take_scan_warning();
@@ -1803,7 +1830,10 @@ bool Controller::tune_scale(const ScalePoint& point) {
     return true;
 }
 void Controller::set_scan_station(std::optional<ScanStation> station) {
-    if(!impl_->scan)impl_->matrix_station=station;
+    if(!impl_->scan) {
+        impl_->matrix_station=station;
+        impl_->update_ft_map(true);
+    }
 }
 void Controller::console_page(bool visible) {impl_->console=visible;}
 void Controller::radio_page(bool visible,bool time_page) {
@@ -1818,6 +1848,7 @@ void Controller::radio_page(bool visible,bool time_page) {
             "°, "+std::to_string(site.longitude_deg).substr(0,7)+"° · RX only";
         ++p.revision;
     }
+    p.update_ft_map();
 }
 void Controller::satellite_page(bool visible) {
     auto& p=*impl_;
@@ -2027,7 +2058,7 @@ void Controller::poll() {
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
     const auto utc=p.scan&&p.scan->ft()?p.satellites.observation_utc():
         std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-    if(p.scan&&!p.prepare_scan(utc))return;
+    if(p.scan&&!p.prepare_scan(utc)) {p.update_ft_map();return;}
     if(p.pending_tx&&(p.controlled()||p.pending_tx->slot)) {
         const bool jumped=p.pending_tx->slot&&
             !p.pending_tx->slot->clock_valid(std::chrono::system_clock::now(),Waterfall::Clock::now());
@@ -2057,7 +2088,9 @@ void Controller::poll() {
         p.tx_time();
         if(previous!=p.f(F::legacy_duration).text)++p.revision;
     }
-    if(p.scan&&(!p.controlled()||!p.advance_scan(utc)))return;
+    const bool waiting=p.scan&&(!p.controlled()||!p.advance_scan(utc));
+    p.update_ft_map();
+    if(waiting)return;
     if(p.guide&&!p.valid)p.stop_guide();
     if(p.closing||p.borrowed()||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
     // Keep the receiver and its continuous FT observation intact until the
@@ -2435,7 +2468,7 @@ void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(p.closing||!p.f(field).enabled||p.f(field).checked==value)return;
     if(field==F::legacy_ft_satellites) {
-        if(p.time_page&&!p.scan&&!p.ats()) {p.f(field).checked=value;++p.revision;}
+        if(p.time_page&&!p.scan&&!p.ats()) {p.f(field).checked=value;p.update_ft_map();}
         return;
     }
     if(field==F::legacy_ten_mhz_reference) {
@@ -3022,7 +3055,13 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned w,unsigned h,std
         p.satellite_profile();p.changed_settings();
     }
 }
-BitmapSource Controller::map_bitmap() const {return impl_->stations.bitmap();}
+BitmapSource Controller::map_bitmap() const {
+    const auto& p=*impl_;
+    if(!p.ft_map||!p.ft_map->targets)return p.stations.bitmap();
+    const auto points=p.stations.points();
+    return world_map_reports(p.ft_map->sky.bitmap(false,p.ft_map->receiver.radius_miles),
+                             {points.begin(),points.end()});
+}
 bool Controller::has_map_spots() const {return !impl_->stations.empty();}
 void Controller::clear_map_spots() {
     auto& p=*impl_;
@@ -3031,8 +3070,14 @@ void Controller::clear_map_spots() {
     p.satellites.map_reports(p.stations.points(),p.stations.revision());
     ++p.revision;
 }
-std::uint64_t Controller::map_revision() const {return impl_->stations.revision();}
-std::string Controller::map_caption() const {return impl_->stations.caption();}
+std::uint64_t Controller::map_revision() const {return impl_->stations.revision()+impl_->ft_map_revision;}
+std::string Controller::map_caption() const {
+    if(!impl_->ft_map)return impl_->stations.caption();
+    const auto count=impl_->stations.points().size();
+    if(!count&&!impl_->blocked)return impl_->ft_map->caption;
+    return impl_->ft_map->caption+" · "+(impl_->blocked?"signed only · ":"")+
+           std::to_string(count)+(count==1?" report":" reports");
+}
 bool Controller::map_slot_visible(ui::Slot slot) const {
     // Only presentation changes here. Acquisition and the user's checked
     // rows, held time and copy snapshots belong to the whole World map page.
@@ -3052,7 +3097,8 @@ bool Controller::map_slot_visible(ui::Slot slot) const {
 }
 void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision) {
     auto& p=*impl_;
-    if(!p.closing&&p.selected&&p.stations.click(x,y,width,height,revision)&&p.stations.publish()) {
+    if(!p.closing&&p.selected&&revision==map_revision()&&
+       p.stations.click(x,y,width,height,p.stations.revision())&&p.stations.publish()) {
         const bool was_ft=p.ft_panel();
         p.map_panel=C::legacy_map_reports;
         if(was_ft) {p.correction_text(false);p.time_rows();p.frequency_rows();p.time_readout();}

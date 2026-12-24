@@ -433,7 +433,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_map_ft_frequency,"FT frequency",Slot::legacy_map_ft_frequency,Page::legacy_map,
             "Review frequency corrections estimated from live FT8, FT4 and eligible satellite FT4 receptions."),
         placed(Kind::toggle,Field::legacy_ft_satellites,"Satellite FT4",Slot::legacy_ft_satellites,Page::legacy_map,
-            "Give eligible FT4 passes priority using your satellite station. Temporarily tracks during this receive-only scan."),
+            "Preview FT4 targets and prioritize their passes during Scan FT8/FT4. Strong local grid evidence on two bands can override your station for this receive-only scan."),
         action(Command::legacy_ft_cal_scan,"Scan FT8/FT4",Slot::legacy_ft_cal_scan,Page::legacy_map,
             "Uses IC-7100 USB input. Checks other dials between slots and revisits active channels. Satellite FT4 prioritizes passes. Receive only."),
         placed(Kind::toggle,Field::legacy_ten_mhz_reference,"10 MHz ref",Slot::legacy_ten_mhz_reference,Page::legacy_map,
@@ -482,7 +482,7 @@ const std::vector<Control>& screen() {
             "Receive only. ATS Mini V4 uses your audio input. Keep the BFO unchanged and confirm each USB dial once settled. To stop early choose Stop guide under Time scan."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=c.wide_bitmap=c.hide_label=true;
-            c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),
+            c.help="Click to expand. Select a dot to inspect its report. With Satellite FT4, bright rings show eligible passes and cyan highlights the receiver's current target.";return c;}(),
         placed(Kind::list,Field::legacy_map_list,"Received location reports",Slot::legacy_map_list,Page::legacy_map,
             "Select a report to highlight its location on the map."),
         [] {auto c=placed(Kind::text,Field::legacy_map_detail,"Selected report",Slot::legacy_map_detail,Page::legacy_map);

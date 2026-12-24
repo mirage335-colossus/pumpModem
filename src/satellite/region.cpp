@@ -108,6 +108,36 @@ RegionBounds region_bounds(const Position& center, double radius_miles) {
     return {speed * unit_change, elevation};
 }
 
+double projected_rate_error_km_s(const Position& p, double radius_miles) {
+    constexpr double inf=std::numeric_limits<double>::infinity();
+    const double speed=p.fixed_speed_km_s, radial=p.range_rate_km_s;
+    if(!std::isfinite(speed)||speed<0||!std::isfinite(radial)||
+       !std::isfinite(p.fixed_up_km_s)||!std::isfinite(p.elevation_deg)||
+       std::abs(p.elevation_deg)>90||!std::isfinite(p.range_km)||p.range_km<=0||
+       !std::isfinite(radius_miles)||radius_miles<0)return inf;
+
+    // Resolve velocity perpendicular to the sight line into geodetic
+    // vertical and horizontal components at the center of the area.
+    const double up=p.fixed_up_km_s-radial*std::sin(p.elevation_deg*rad);
+    const double horizontal2=speed*speed-radial*radial-up*up;
+    if(horizontal2< -1e-10||std::abs(p.fixed_up_km_s)>speed+1e-10)return inf;
+    const double horizontal=std::sqrt(std::max(0.,horizontal2));
+
+    // At fixed height the normal-arc scale is at most 6410/6371.0088
+    // and the minimum curvature radius exceeds 6334 km. Bound the
+    // vertical sag of that arc, then allow for unequal station heights.
+    const double arc=1.007*radius_miles*mile_km;
+    const double d=arc+11., vertical=arc*arc/(2*6334.)+11.;
+    const double nearest=p.range_km-d;
+    if(nearest<=0)return 2*speed;
+    // Changing the sight unit vector u by du changes its projection
+    // along u by -|du|²/2. Its transverse part is the transverse station
+    // displacement divided by the new range. Keep both contributions.
+    const double change=d/nearest;
+    return std::min(2*speed,(horizontal*d+std::abs(up)*vertical)/nearest+
+                            .5*std::abs(radial)*change*change);
+}
+
 bool same_region_click(Site previous, Site candidate, unsigned width, unsigned height) {
     if (!coordinates(previous.latitude_deg, previous.longitude_deg) ||
         !coordinates(candidate.latitude_deg, candidate.longitude_deg) || width < 2 || height < 2)

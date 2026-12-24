@@ -22,6 +22,12 @@ struct RegionBounds {
 // Invalid inputs return infinity. Convert km/s to Hz with frequency/c.
 RegionBounds region_bounds(const Position& center, double radius_miles);
 
+// Instantaneous radial-velocity change for a stationary receive area with
+// uncertain height (-1 to +10 km, including the center). The radius is an
+// arc on the mean-radius Earth. Requires the actual Earth-fixed velocity
+// projections from Orbit::at. Returns infinity if those are unavailable.
+double projected_rate_error_km_s(const Position& center, double radius_miles);
+
 // Pessimistic virtual downlink for a circular reception area. The radius
 // follows the map's mean-Earth great circle on geodetic normals. For a
 // nonzero radius, range and elevation bound every stationary WGS-84 site

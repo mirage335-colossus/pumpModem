@@ -240,9 +240,11 @@ std::optional<std::size_t> map_hit(std::span<const MapPoint> points,unsigned x,u
     return best;
 }
 
-BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
+namespace {
+BitmapSource map_snapshot(std::vector<MapPoint> points,bool expanded,std::optional<BitmapSource> background) {
     if(points.size()>max_points)points.resize(max_points);
-    return BitmapSource([points=std::move(points),expanded](const BitmapRequest& request,const BitmapSink& sink,bool preference) {
+    return BitmapSource([points=std::move(points),expanded,background=std::move(background)](
+            const BitmapRequest& request,const BitmapSink& sink,bool preference) {
         const auto& d=request.damage;
         if(!request.width||!request.height||!d.width||!d.height||
            d.x>=request.width||d.y>=request.height)return;
@@ -255,37 +257,11 @@ BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
         const auto rect=layout(request.width,request.height,expanded);
         const auto pins=markers(points,rect);
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
-        std::vector<float> coverage(width);
         std::vector<Color> colors(width);
-        CoastSweep coast;
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
-        for(unsigned y=d.y;y<d.y+height;++y) {
-            std::fill(coverage.begin(),coverage.end(),0);
+        const auto finish_row=[&](unsigned y) {
             const bool in_row=rect.w&&y>=rect.y&&y<rect.y+rect.h;
-            double lat=0;
-            if(in_row) {
-                lat=90.-180.*(static_cast<double>(y)-rect.y)/(rect.h-1);
-                for(const double offset:{-.25,.25})
-                    coast.accumulate(lat-180.*offset/(rect.h-1),rect,d.x,width,coverage);
-            }
             std::fill(row.begin(),row.end(),0);
-            for(unsigned i=0;i<width;++i) {
-                const unsigned x=d.x+i;
-                Color pixel=backdrop;
-                if(in_row&&x>=rect.x&&x<rect.x+rect.w) {
-                    const double lon=-180.+360.*(static_cast<double>(x)-rect.x)/(rect.w-1);
-                    const double pole=std::abs(lat)/90.;
-                    pixel=blend({28,53,70},{21,39,55},pole*.75);
-                    const auto land_color=blend({81,112,91},{97,121,107},pole);
-                    pixel=blend(pixel,land_color,coverage[i]);
-                    const double grid=std::min(grid_distance(lon,30.,(rect.w-1)/360.),
-                                               grid_distance(lat,30.,(rect.h-1)/180.));
-                    if(grid<.65)pixel=blend(pixel,{151,173,183},(.65-grid)*.35);
-                    if(x==rect.x||x+1==rect.x+rect.w||y==rect.y||y+1==rect.y+rect.h)
-                        pixel=blend(pixel,{116,143,160},.55);
-                }
-                colors[i]=pixel;
-            }
             // Work only on the small boxes intersecting this row.
             for(const auto& p:pins) {
                 if(std::abs(static_cast<double>(y)-p.y)>11)continue;
@@ -319,7 +295,62 @@ BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
                 }
             }
             sink(d.x,y,{width,1,row.size(),format,row.data()});
+        };
+        if(background) {
+            // Composite after sunlight, tracks and labels. Keep only the
+            // current damage row and convert for the host after drawing pins.
+            auto base=request;
+            base.monochrome=false;base.supports_rgb24=true;
+            background->paint(base,[&](unsigned x,unsigned y,PixelBlock block) {
+                validate_pixel_block(block);
+                if(x!=d.x||y<d.y||y>=d.y+height||block.format!=PixelFormat::rgb24||
+                   block.width!=width||block.height!=1)
+                    throw std::invalid_argument("World map background must supply RGB damage rows");
+                for(unsigned i=0;i<width;++i)
+                    colors[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
+                finish_row(y);
+            });
+            return;
+        }
+        std::vector<float> coverage(width);
+        CoastSweep coast;
+        for(unsigned y=d.y;y<d.y+height;++y) {
+            std::fill(coverage.begin(),coverage.end(),0);
+            const bool in_row=rect.w&&y>=rect.y&&y<rect.y+rect.h;
+            double lat=0;
+            if(in_row) {
+                lat=90.-180.*(static_cast<double>(y)-rect.y)/(rect.h-1);
+                for(const double offset:{-.25,.25})
+                    coast.accumulate(lat-180.*offset/(rect.h-1),rect,d.x,width,coverage);
+            }
+            for(unsigned i=0;i<width;++i) {
+                const unsigned x=d.x+i;
+                Color pixel=backdrop;
+                if(in_row&&x>=rect.x&&x<rect.x+rect.w) {
+                    const double lon=-180.+360.*(static_cast<double>(x)-rect.x)/(rect.w-1);
+                    const double pole=std::abs(lat)/90.;
+                    pixel=blend({28,53,70},{21,39,55},pole*.75);
+                    const auto land_color=blend({81,112,91},{97,121,107},pole);
+                    pixel=blend(pixel,land_color,coverage[i]);
+                    const double grid=std::min(grid_distance(lon,30.,(rect.w-1)/360.),
+                                               grid_distance(lat,30.,(rect.h-1)/180.));
+                    if(grid<.65)pixel=blend(pixel,{151,173,183},(.65-grid)*.35);
+                    if(x==rect.x||x+1==rect.x+rect.w||y==rect.y||y+1==rect.y+rect.h)
+                        pixel=blend(pixel,{116,143,160},.55);
+                }
+                colors[i]=pixel;
+            }
+            finish_row(y);
         }
     });
+}
+}
+
+BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
+    return map_snapshot(std::move(points),expanded,{});
+}
+BitmapSource world_map_reports(BitmapSource background,std::vector<MapPoint> points) {
+    if(points.empty())return background;
+    return map_snapshot(std::move(points),false,std::move(background));
 }
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <limits>
 #include <optional>
 #include <string_view>
 
@@ -24,6 +25,8 @@ struct Position {
     // Earth-fixed speed used to bound the change in projected velocity
     // across stationary observing sites. Negative means unavailable.
     double fixed_speed_km_s=-1;
+    // Same velocity projected on the observing site's geodetic vertical.
+    double fixed_up_km_s=std::numeric_limits<double>::quiet_NaN();
 };
 
 // Immutable initialized elements. Each evaluation uses its own mutable SGP4

@@ -148,7 +148,8 @@ std::vector<Pass> predict_passes(const Orbit& orbit,Site site,double from,double
 }
 
 PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::optional<Pass> pass,
-        double minimum,unsigned radius,Adjustment fit,std::optional<Recovery::Spread> spread) {
+        double minimum,unsigned radius,Adjustment fit,std::optional<Recovery::Spread> spread,
+        AreaVelocity area) {
     PassUncertainty result;
     if(!valid_site(site)||!std::isfinite(now)||!std::isfinite(minimum))return result;
     if(!fit.current(now))fit={};
@@ -177,11 +178,16 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
         alternate.shift_seconds+=sign*seconds;
         auto q=adjusted_position(orbit,t,site,alternate);
         if(!q)return result;
-        // Use the same conservative speed allowance for LEO with and
-        // without a fitted phase rate. Keep the actual low speed for GEO.
-        if(orbit.period_seconds()<7200.*2)q->fixed_speed_km_s=-1;
-        rate=std::max(rate,std::abs(q->range_rate_km_s-p->range_rate_km_s)+
-                              region_bounds(*q,radius).rate_error_km_s);
+        double regional;
+        if(area==AreaVelocity::projected_terrain) {
+            if(site.altitude_m< -1000||site.altitude_m>10000)return result;
+            regional=projected_rate_error_km_s(*q,radius);
+        } else {
+            // Keep the actual low speed for GEO.
+            if(orbit.period_seconds()<7200.*2)q->fixed_speed_km_s=-1;
+            regional=region_bounds(*q,radius).rate_error_km_s;
+        }
+        rate=std::max(rate,std::abs(q->range_rate_km_s-p->range_rate_km_s)+regional);
     }
     // A rate error changes the line-of-sight speed even at the anchor.
     if(peak!=Adjustment{}&&spread)rate+=spread->rate/phase_seconds(orbit,p->altitude_km,0);

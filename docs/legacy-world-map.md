@@ -18,8 +18,10 @@ permits. Resizing the window preserves the 2:1 projection.
   baseband clock estimates. Leave **Satellite Tuning** on **Auto**.
   To include satellite passes, check **Satellite FT4**. Click **Scan
   FT8/FT4**. The scan borrows the paired IC-7100 and USB audio even from
-  Manual control. It uses your applied satellite station and tracks
-  eligible passes temporarily. Between passes it checks terrestrial
+  Manual control. Your satellite station is a starting point. A strong
+  local estimate from multiple bands can override a conflicting location
+  or narrow a rough one for this scan. The progress line shows the
+  location in use. Between passes the scanner checks terrestrial
   presets, including quick activity checks when a slot has already
   started. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
   for location estimates, selection rules and manual application.
@@ -27,6 +29,32 @@ permits. Resizing the window preserves the 2:1 projection.
 Switching panels preserves the current scan, checked rows and held time.
 The broadcast time controls and shared progress display stay at the
 bottom. Stop an FT scan with the same button that started it.
+
+## Satellite FT4 preview
+
+Check **Satellite FT4** to see the timing scanner's targets on the World
+map and its expanded view. You can preview passes before clicking **Scan
+FT8/FT4**. The preview leaves radio tuning and audio unchanged. Uncheck
+the box to return to the plain report map.
+
+* A plus marks a spacecraft with a usable local prediction and a direct
+  FT4 receive preset. AO-7 has two search dials and one marker. Paths
+  show future motion. Rings show geometric visibility at the Legacy
+  minimum elevation. Actual relay service and reception can vary.
+* A faint ring marks a potential target. Brighter rings indicate which
+  passes currently qualify for a timing attempt. The caption names them.
+  A cyan ring and **RX** identify the satellite the scanner is listening
+  to after tuning and audio acquisition. This does not confirm a decode.
+* The white diamond and distance label follow the scan's receive location
+  and uncertainty radius. During a scan this can include a temporary
+  [estimate from local reports](legacy-clock.md#location-used-for-ft-passes).
+  Location report dots remain selectable above the tracks. Clicking the
+  map never selects a new radio target.
+
+If no predictions qualify, the caption suggests checking the local
+elements and clock. The [FT timing checks](legacy-clock.md#ft-time-and-ft-frequency)
+include prediction age, visibility through a full frame, and Doppler
+uncertainty. The map and scanner both work offline.
 
 ## Location reports
 

@@ -5,6 +5,7 @@
 #include "../src/gui/legacy/radio.hpp"
 #include "../src/gui/legacy/ft_calibration.hpp"
 #include "../src/gui/legacy/ft_activity.hpp"
+#include "../src/gui/matrix/satellite_map.hpp"
 #include "datapump/modem.hpp"
 #include "datapump/resampler.hpp"
 #include "../src/gui/control_layout.hpp"
@@ -24,6 +25,42 @@ namespace {
 using F=ui::Field;
 using M=legacy::Mode;
 void check(bool value,const char* reason) {if(!value)throw std::runtime_error(reason);}
+void reports_over_satellites() {
+    // Put both an active spacecraft and the receiver behind report markers.
+    constexpr unsigned w=385,h=205;
+    const auto sky=matrix_ui::satellite_map({{"RS-44",0,0,1200,true,true,-1,{{0,0},{30,85}},.4}},
+                                            satellite::Site{0,60},5);
+    std::vector<MapPoint> points{{0,0,false,true},{0,0,true,false},{0,60,true,false}};
+    const auto overlay=world_map_reports(sky,points);
+    check(map_hit(points,192,102,w,h)==0&&map_hit(points,252,102,w,h)==2,
+          "Flat map hit and selected report no longer match the projected centers");
+    points.clear();
+    for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1}) {
+        auto req=full_bitmap_request(w,h,format==PixelFormat::mono1,true);
+        const auto paint=[&](const BitmapSource& source,BitmapImage& out) {
+            source.paint(req,[&](unsigned x,unsigned y,PixelBlock b) {
+                check(b.format==format,"World map overlay ignored display preference");
+                out.blit(x,y,b);
+            },format!=PixelFormat::gray8);
+        };
+        BitmapImage full(w,h),tile(w,h),base(w,h);
+        paint(overlay,full);paint(sky,base);
+        check(full.pixels()!=base.pixels(),"Satellite artwork obscured all reports");
+        if(format==PixelFormat::rgb24) {
+            const auto color=[&](unsigned x,unsigned char r,unsigned char g,unsigned char b) {
+                const auto* p=full.pixels().data()+3*(102*w+x);
+                return p[0]==r&&p[1]==g&&p[2]==b;
+            };
+            check(color(192,213,94,0)&&color(252,0,114,178),
+                  "World map lost unsigned selection priority or authenticated color");
+        }
+        // Unaligned splits cross the marker and its selection ring.
+        for(const auto damage:{PixelRect{0,0,193,h},PixelRect{193,0,w-193,107},PixelRect{193,107,w-193,h-107}}) {
+            req.damage=damage;paint(overlay,tile);
+        }
+        check(full.pixels()==tile.pixels(),"Tiled repaint changed satellite or report pixels");
+    }
+}
 void reports() {
     Stations::Fields fields;
     Stations map(fields);
@@ -716,6 +753,6 @@ int main(int argc,char** argv) {
     try {
         if(argc==3&&std::string_view(argv[1])=="--ft-captures"){ft_capture_review(argv[2]);return 0;}
         check(argc==1,"Expected --ft-captures directory");
-        reports();streams();satellite_ft_transcript();ft8_time_cue();ft_calibration_survey();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
+        reports();reports_over_satellites();streams();satellite_ft_transcript();ft8_time_cue();ft_calibration_survey();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

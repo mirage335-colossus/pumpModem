@@ -3301,6 +3301,22 @@ void legacy_correction_copy() {
         }
     };
     capture_panel("legacy-world-reports");
+    const auto& controls=ui::console_screen();
+    const auto world=std::ranges::find(controls,ui::Bitmap::legacy_map,&ui::Control::bitmap);
+    require(world!=controls.end(),"Missing World map");
+    const auto plain=app.application.bitmap(*world);
+    click_button("Satellite FT4");
+    const auto preview=app.application.bitmap(*world);
+    require(preview.revision>plain.revision&&preview.caption.find("FT4")!=std::string::npos&&
+            app.application.field(F::legacy_ft_satellites).checked&&
+            app.application.field(F::legacy_rig).selected=="manual",
+            "Satellite FT4 did not preview the scan from Manual control");
+    capture_panel("legacy-world-satellites");
+    click_button("Satellite FT4");
+    const auto restored=app.application.bitmap(*world);
+    require(restored.revision>preview.revision&&restored.caption==plain.caption&&
+            !app.application.field(F::legacy_ft_satellites).checked,
+            "Disabling Satellite FT4 did not restore the report map");
     click_button("Time");
     capture_panel("legacy-world-time");
     copy_list("Copy time list",times);

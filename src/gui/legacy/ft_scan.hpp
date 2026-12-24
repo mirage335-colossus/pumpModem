@@ -72,20 +72,34 @@ class FtScan {
         return std::max(decoded,hint)*std::min(4u,count_-a.visit+1);
     }
 public:
+    // The World map previews exactly the same direct receive presets.
+    static bool satellite_preset(const legacy::Frequency& row) {
+        return row.satellite_norad&&row.satellite_norad!=43700&&row.profile==Mode::ft4;
+    }
+    bool available(std::size_t index,Time now) const {return now>=activity_[index].retry;}
     explicit FtScan(bool satellites) {
         const auto rows=legacy::frequencies();
         for(std::size_t i=0;i<rows.size();++i) {
             const auto& r=rows[i];
             if(!r.profile||!legacy::is_ft(*r.profile))continue;
             if(!r.satellite_norad)land_.push_back(i);
-            else if(satellites&&*r.profile==Mode::ft4&&r.satellite_norad!=43700)space_.push_back(i);
+            else if(satellites&&satellite_preset(r))space_.push_back(i);
         }
         // Pair common FT8 and FT4 dials early. Later rounds still cover
         // regional, contest and seldom-used presets even on a very busy band.
         constexpr std::array<unsigned,20> first{14074000,14080000,7074000,7047500,
             21074000,21140000,10136000,10140000,28074000,28180000,3573000,3575000,
             18100000,18104000,24915000,24919000,144174000,144170000,50313000,50318000};
-        const auto rank=[&](auto i){return std::ranges::find(first,rows[i].dial_hz)-first.begin();};
+        constexpr std::array<unsigned,3> local{144174000,432174000,144170000};
+        const auto rank=[&](auto i)->std::size_t {
+            const auto hz=rows[i].dial_hz;
+            const std::size_t n=std::ranges::find(first,hz)-first.begin();
+            // Check both local bands together while their grid reports
+            // are fresh, even if one HF frequency is very busy.
+            if(!satellites||n<2)return n;
+            const auto pos=std::ranges::find(local,hz);
+            return pos==local.end()?n+local.size():2+(pos-local.begin());
+        };
         std::stable_sort(land_.begin(),land_.end(),[&](auto a,auto b){return rank(a)<rank(b);});
     }
     bool satellites() const {return !space_.empty();}
@@ -166,7 +180,7 @@ public:
         // Rotate simultaneous passes, including AO-7's two search dials.
         // Keep a lone eligible satellite continuously without an audio gap.
         std::optional<std::size_t> best;
-        for(auto i:space_)if(now>=activity_[i].retry&&eligible(i)&&
+        for(auto i:space_)if(available(i,now)&&eligible(i)&&
             (!best||activity_[i].visit<activity_[*best].visit))best=i;
         return best;
     }

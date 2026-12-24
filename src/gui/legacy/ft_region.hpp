@@ -85,8 +85,14 @@ public:
         auto it=std::find_if(rows_.begin(),end,[&](const auto& r){return r.station==station;});
         if(it==end) {
             if(size_==capacity) {
-                it=std::min_element(rows_.begin(),end,[](const auto& a,const auto& b) {
-                    return a.measured<b.measured;
+                // One crowded HF slot must not erase the local evidence
+                // between 2 m and 70 cm visits. Share the fixed pool when
+                // both populations are present, oldest first within a class.
+                const auto local=[](const Row& r){return r.dial>=144000000ULL;};
+                const auto n=std::count_if(rows_.begin(),end,local);
+                const bool evict_local=n>capacity/2||(n==capacity/2&&vhf);
+                it=std::min_element(rows_.begin(),end,[&](const auto& a,const auto& b) {
+                    return local(a)!=local(b)?local(a)==evict_local:a.measured<b.measured;
                 });
             } else it=rows_.begin()+size_++;
             *it=Row{};it->station=station;

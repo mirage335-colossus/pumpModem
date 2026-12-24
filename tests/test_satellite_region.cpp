@@ -44,23 +44,26 @@ Site reception_site(Site origin,double angle,double bearing,double altitude_m) {
 
 void reception_containment() {
     const auto elements=builtin_elements();
-    for(const int id:{44909,7530,43700}) {
+    for(const int id:{44909,43803,7530,43700}) {
         const auto& e=elements.at(id);
         const Orbit orbit(e.line1,e.line2);
         const double t=orbit.epoch_utc();
         const auto overhead=orbit.at(t,{});
         check(overhead.has_value(),"missing satellite position");
         for(const Site center:{Site{overhead->latitude_deg,overhead->longitude_deg,0},
-                               Site{30.5,-97.8,200},Site{0,179.9,0},Site{89.8,-179.9,0}}) {
+                               Site{30.5,-97.8,200},Site{0,179.9,0},Site{89.8,-179.9,10000},
+                               Site{-89.8,50,-1000}}) {
             for(const double dt:{0.,300.,1800.}) {
                 const auto point=orbit.at(t+dt,center);
                 check(point.has_value(),"missing center position");
                 const auto same=reception_bound(*point,center,0);
                 check(same&&same->range_km==point->range_km&&
                       same->elevation_deg==point->elevation_deg,"point changed");
-                for(const unsigned radius:{5u,50u,500u,5000u}) {
+                for(const unsigned radius:{5u,50u,200u,500u,5000u}) {
                     const auto bound=reception_bound(*point,center,radius);
                     check(bound.has_value(),"missing regional bound");
+                    const auto rate=projected_rate_error_km_s(*point,radius);
+                    check(std::isfinite(rate),"Missing projected regional velocity bound");
                     for(const double fraction:{0.,.5,1.})for(int bearing=0;bearing<360;bearing+=45)
                         for(const double altitude:{-1000.,0.,10000.}) {
                             const auto site=reception_site(center,
@@ -70,6 +73,8 @@ void reception_containment() {
                                   "reception range bound violated");
                             check(actual->elevation_deg>=bound->elevation_deg-1e-6,
                                   "reception elevation bound violated");
+                            check(std::abs(actual->range_rate_km_s-point->range_rate_km_s)<=rate+1e-9,
+                                  "Projected velocity bound missed an observer in the disk");
                         }
                 }
             }
@@ -77,6 +82,12 @@ void reception_containment() {
     }
     Position p{};
     p.latitude_deg=0;p.longitude_deg=0;p.altitude_km=600;p.range_km=600;p.elevation_deg=90;
+    check(std::isinf(projected_rate_error_km_s(p,200)),"Unknown velocity accepted");
+    p.fixed_speed_km_s=7;p.fixed_up_km_s=0;
+    check(std::isinf(projected_rate_error_km_s(p,-1))&&projected_rate_error_km_s(p,500)==14,
+          "Invalid or near-zero minimum range produced a narrow Doppler bound");
+    p.fixed_up_km_s=8;
+    check(std::isinf(projected_rate_error_km_s(p,200)),"Inconsistent vertical projection accepted");
     check(reception_bound(p,{0,0,0},5).has_value(),"valid receiver");
     check(!reception_bound(p,{0,0,10001},5)&&!reception_bound(p,{91,0,0},5),
           "unsupported receiver accepted");

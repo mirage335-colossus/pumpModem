@@ -24,7 +24,7 @@ inline OverlayDefinition world_map_overlay_definition() {
     Control map{Kind::bitmap};
     map.bitmap=Bitmap::legacy_map;map.scope=ScreenScope::legacy;
     map.label="Received QTH locations";map.pointer_coordinates=true;
-    map.bitmap_caption=BitmapCaption::overlay_error;
+    map.bitmap_caption=BitmapCaption::compact;
     map.help="Select a location marker to inspect its report and restore the map, or press Escape.";
     map.instance=1;
     view.controls.push_back(map);

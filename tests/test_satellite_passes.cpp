@@ -1,5 +1,6 @@
 #include "datapump/satellite/passes.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -52,6 +53,39 @@ void leo() {
     const auto after=predict_passes(o,site,expiry,7200,ending);
     check(!after.empty()&&std::abs(after[0].peak_utc-excellent->peak_utc)<.1,
           "expired correction changed the next local peak");
+}
+void estimated_receiver() {
+    // First day after each fixed fixture epoch. Count geometrically usable
+    // FT4 intervals only, independent of traffic and relay operation.
+    constexpr Site site{31.001,-97.5,0};
+    for(const auto& m:catalog()) {
+        if(m.norad!=44909&&m.norad!=43803)continue;
+        const auto o=orbit(m.norad);
+        const double t=o.epoch_utc();
+        const auto passes=predict_passes(o,site,t,86400);
+        const auto slots=[&](AreaVelocity model) {
+            unsigned n=0;
+            for(const auto& p:passes) {
+                const double start=std::ceil((std::max(t,p.start_utc)-.452)/7.5)*7.5+.452;
+                for(double slot=start;slot+7.5<=std::min(t+86400,p.end_utc);slot+=7.5) {
+                    const auto fits=[&](double utc) {
+                        const auto u=pass_uncertainty(o,site,utc,{},5,200,{}, {},model);
+                        return u.rate_km_s&&*u.rate_km_s*m.downlink_hz/299792.458<=250.;
+                    };
+                    if(fits(slot)&&fits(slot+7.5))++n;
+                }
+            }
+            return n;
+        };
+        const auto before=slots(AreaVelocity::conservative),after=slots(AreaVelocity::projected_terrain);
+        std::cout<<m.name<<" qualifying regional FT4 intervals "<<before<<" -> "<<after<<'\n';
+        check(!before&&after>0,"No useful FT4 windows recovered for a 200-mile estimate");
+        const auto invalid=[&](Site s,Adjustment a) {
+            return !pass_uncertainty(o,s,t,{},5,200,a,{},AreaVelocity::projected_terrain).rate_km_s;
+        };
+        check(invalid({31.,-97.,10001},{})&&invalid(site,{0,.001,t}),
+              "Unsupported height or time-warped velocity qualified a projected bound");
+    }
 }
 void reception_region() {
     const auto o=orbit(44909);
@@ -157,6 +191,7 @@ void uncertainty() {
 int main() {
     try {
         leo();
+        estimated_receiver();
         reception_region();
         geo();
         uncertainty();

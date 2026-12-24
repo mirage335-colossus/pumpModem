@@ -17,6 +17,9 @@ std::optional<MapPoint> map_location(unsigned x,unsigned y,unsigned width,unsign
 
 // A bounded, immutable map snapshot. Coordinates are decimal degrees.
 BitmapSource world_map(std::vector<MapPoint> points,bool expanded=false);
+// Draw reports above a flat, unstretched map that supplies RGB damage rows.
+// Keep the same report hit positions, signature colors and selection rings.
+BitmapSource world_map_reports(BitmapSource background,std::vector<MapPoint> points);
 // Uses the same pixel layout and marker radius as world_map.
 std::optional<std::size_t> map_hit(std::span<const MapPoint> points,
     unsigned x,unsigned y,unsigned width,unsigned height);

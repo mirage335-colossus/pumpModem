@@ -16,6 +16,8 @@
 
 namespace datapump::gui::legacy_ui {
 
+class FtScan;
+
 // Explicit low-side frequency converters, never inherited from another
 // page or supplied by a received message. RX can operate independently.
 struct GeoConverters {
@@ -106,6 +108,19 @@ public:
     void end_ft_scan();
     void ft_region(std::optional<ScanStation>,bool corroborated=false);
     std::string ft_station_label() const;
+    // A separate flat projection for World map. Never borrows the radio,
+    // moves the Satellite tab's camera or changes its selected target.
+    struct FtMap {
+        SatelliteMap sky;
+        ScanStation receiver;
+        std::string caption;
+        double utc=0;
+        std::optional<std::size_t> listening;
+        unsigned targets=0;
+    };
+    void update_ft_map(FtMap&,double utc,std::optional<ScanStation> matrix,
+                       std::optional<std::size_t> listening,const FtScan*,
+                       std::chrono::steady_clock::time_point now);
     bool scan_available(const legacy::Frequency&,double utc);
     // FT4 calibration accepts only a live, well-predicted direct LEO frame.
     // FT8 and arbitrary audio carriers cannot bind a transmitter to RF.
@@ -153,9 +168,15 @@ private:
     bool ft_estimated_=false,ft_conflict_=false;
     enum class Origin { fallback,saved,legacy,matrix };
     Origin ft_origin_=Origin::fallback;
+    ScanStation configured_station(std::optional<ScanStation> matrix) const;
+    std::optional<SatelliteMap::Location> ft_candidate(const legacy::Frequency&,double,
+                                                     const ScanStation&,bool estimated) const;
     satellite::Site tracking_site() const {return ft_station_?ft_station_->site:site_;}
+    bool local_fit(const ScanStation& station,bool estimated) const {
+        return !estimated&&station.site==site_&&station.radius_miles==predictions_.radius_miles;
+    }
     bool local_fit() const {
-        return !ft_station_||(ft_station_->site==site_&&ft_station_->radius_miles==predictions_.radius_miles);
+        return !ft_station_||local_fit(*ft_station_,ft_estimated_);
     }
     satellite::Adjustment tracking_fit(int norad,double utc) const;
     std::map<int,satellite::Orbit> orbits_;
