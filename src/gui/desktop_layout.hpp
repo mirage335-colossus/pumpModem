@@ -135,7 +135,7 @@ enum class Slot {
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
     transceiver_scale, transceiver_gain, legacy_ft_slot,
-    legacy_map_reports, legacy_map_time, legacy_map_frequency,
+    legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -294,7 +294,9 @@ private:
         out[Slot::legacy_time_precision]={x,scan,precision,field_height};x+=precision+gap;
         if(developer)out[Slot::legacy_oscillator_prior]={x,scan,150,field_height};
         out[Slot::legacy_time_scan]={width-margin-183,scan,183,action_height};
-        out[Slot::legacy_time_scan_status]={margin,progress,full,field_height};
+        constexpr int reference=128;
+        out[Slot::legacy_ten_mhz_reference]={margin,progress,reference,field_height};
+        out[Slot::legacy_time_scan_status]={margin+reference+gap,progress,full-reference-gap,field_height};
 
         // Compare the usable 2:1 map in both arrangements. The bitmap frame
         // loses 8 px horizontally and 30 vertically to its border and caption.

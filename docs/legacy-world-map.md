@@ -90,6 +90,13 @@ and press **Scan time · IC-7100**.
 * **Standard** and **Fine** visit every dial in scope and seek both RF
   agreement and corroborated time readings including a full UTC date.
 
+If the IC-7100 receives a known local GPSDO or atomic standard, check
+**10 MHz ref** before scanning. Review the result in **Frequency**.
+The [local reference sweep](legacy-clock.md#local-10-mhz-reference)
+measures both oscillators. The receiver cannot verify the source of a
+steady tone. Leave this off for ordinary WWV reception. Use **Quick +
+time** for a separate broadcast timing cue.
+
 **The scan repeats until its goals are met or you stop it.** Each
 frequency gets a limited visit. Retries favor signals that showed
 modulation or a carrier and revisit quiet dials as well. A weak or

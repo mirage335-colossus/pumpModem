@@ -215,6 +215,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
                              Slot::legacy_time_scan_scope,Slot::legacy_oscillator_prior,Slot::legacy_time_precision,Slot::legacy_time_scan_status,Slot::legacy_time_scan,
+                             Slot::legacy_ten_mhz_reference,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
                              Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
@@ -350,6 +351,7 @@ void legacy_compact_geometry() {
               "Time and Frequency panels should share readable lists, previews and actions");
         const auto picker=layout[Slot::legacy_time_preset],scope=layout[Slot::legacy_time_scan_scope],
             prior=layout[Slot::legacy_oscillator_prior],precision=layout[Slot::legacy_time_precision],
+            reference=layout[Slot::legacy_ten_mhz_reference],
             progress=layout[Slot::legacy_time_scan_status],scan_time=layout[Slot::legacy_time_scan];
         const auto with_label=[](Rect r,int h){return Rect{r.x,r.y-h,r.w,r.h+h};};
         const std::array items{map,with_label(review,label_height),with_label(choices,23),select_text,copy,hold,sync};
@@ -361,7 +363,8 @@ void legacy_compact_geometry() {
         for(const auto button:{copy,hold,sync})check(button.w>=160&&button.h>=compact_action_height,
              "Correction action caption does not fit");
         check(picker.w>=220&&left(picker,scope)&&left(scope,precision)&&left(precision,prior)&&
-              left(prior,scan_time)&&above(scan_time,progress)&&progress.w==size.w-2*margin&&
+              left(prior,scan_time)&&above(scan_time,progress)&&above(picker,reference)&&
+              reference.w>=110&&left(reference,progress)&&progress.w>=700&&progress.x+progress.w==size.w-margin&&
               above(detail,picker.label_above())&&above(reports,picker.label_above()),
               "World map scan and report controls overlap");
         const auto tabs=std::array{Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,

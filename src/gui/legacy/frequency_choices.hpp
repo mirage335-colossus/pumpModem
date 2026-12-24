@@ -2,6 +2,7 @@
 #include "../ui_contract.hpp"
 #include "../oscillator_access.hpp"
 #include "rf_cross_check.hpp"
+#include "reference_sweep.hpp"
 #include "ats_calibration.hpp"
 #include "datapump/legacy/frequency_fit.hpp"
 #include "datapump/legacy/frequencies.hpp"
@@ -61,6 +62,11 @@ private:
     std::uint64_t ats_last_hz_=0,ats_visit_=0;
     AtsCalibration ats_fit_{},ats_applied_{};
     unsigned separate_audio_=0;
+    // The five positions of one local standard never become five RF votes.
+    std::optional<ReferenceSweep::Measurement> local_;
+    std::uint64_t local_id_=0;
+    bool local_selected_=false,local_prior_=false;
+    void forget_local() {local_.reset();local_id_=0;local_selected_=local_prior_=false;}
     struct ShiftOnly {
         double estimate;
         legacy::detail::ShiftRange range;
@@ -343,6 +349,45 @@ private:
         if(audio&&!separate_audio_)ats_fit_.spacing_limited=false;
         return ats_fit_.mask|separate_audio_;
     }
+    std::optional<ReferenceSweep::Estimate> local_solution() const {
+        if(!local_selected_||!local_)return {};
+        const auto mask=selection();
+        if(!mask) {
+            if(local_prior_)return local_->solve(ReferenceSweep::Scale{sample_,sample_error_});
+            return local_->solve();
+        }
+        const auto a=plan(mask);
+        if(!a.valid||!a.anchored||a.beats||!a.scales||!plausible(a))return {};
+        return local_->solve(ReferenceSweep::Scale{a.sample,a.scale_error});
+    }
+    bool local_audio_step() const {
+        const auto fit=local_solution();
+        return fit&&fit->audio&&std::abs(fit->audio->ppm-applied(source_).sample_ppm)>fit->audio->error;
+    }
+    bool local_rf_step() const {
+        const auto fit=local_solution();
+        return fit&&std::abs(fit->shift-applied(source_).shift_ppm)>fit->shift_error;
+    }
+    // Applying a newer confirmation can renew a previous calibration
+    // without chasing jitter. Keep the oldest contributing observation,
+    // including the age of an audio scale borrowed from an earlier scan.
+    struct LocalUpdate {
+        TimePoint measured;
+        bool audio,rf;
+    };
+    std::optional<LocalUpdate> local_update() const {
+        const auto fit=local_solution();
+        if(!fit)return {};
+        const auto scale_time=local_prior_&&!selection()?sample_measured_:plan().measured;
+        const auto oldest=std::min(local_->measured,scale_time.value_or(local_->measured));
+        const auto confirms=[&](const auto& prior) {
+            return source_==applied_source_&&prior&&*prior<oldest;
+        };
+        const bool audio=fit->audio&&(local_audio_step()||confirms(sample_measured_));
+        const bool rf=local_rf_step()||confirms(shift_measured_);
+        if(!audio&&!rf)return {};
+        return LocalUpdate{oldest,audio,rf};
+    }
     void suggest() {
         shift_only_.reset();rf_check_.reset();separate_audio_=0;
         if(manual_) {
@@ -352,6 +397,25 @@ private:
         const auto pool=recent(scan_start_);
         if(ats_) {
             const auto mask=ats_review(pool);
+            for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
+            return;
+        }
+        if(local_) {
+            local_selected_=true;
+            unsigned audio=0;
+            for(std::size_t i=0;i<size_;++i) {
+                const auto& e=entries_[i];
+                if((pool&(1u<<i))&&e.stable&&e.direct()&&std::abs(*e.sample)<=sample_limit_)
+                    audio|=1u<<i;
+            }
+            auto mask=scale_group(audio);
+            if(mask) {
+                const auto a=plan(mask);
+                // A less precise or inconsistent broadcast scale may still
+                // be reviewed manually. It cannot drag the local estimate.
+                if(!a.anchored||!a.valid||(local_->audio&&a.scale_error>=local_->audio->error)||
+                   !local_->solve(ReferenceSweep::Scale{a.sample,a.scale_error}))mask=0;
+            }
             for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
             return;
         }
@@ -401,6 +465,17 @@ private:
         return empty;
     }
 public:
+    bool reference(const ReferenceSweep::Measurement& value,std::string_view source) {
+        if(source.empty()||manual_||!value.solve())return false;
+        profile(false,source);
+        sample_limit_=OscillatorAccess::local_ppm(ic7100.baseband);
+        shift_limit_=OscillatorAccess::local_ppm(ic7100.shift);
+        local_=value;local_id_=++serial_;
+        local_prior_=!value.audio&&source==applied_source_&&OscillatorAccess::recent(sample_measured_,value.measured)&&
+            value.solve(ReferenceSweep::Scale{sample_,sample_error_}).has_value();
+        suggest();return true;
+    }
+    bool has_reference() const {return local_.has_value();}
     bool identify(unsigned hz,std::uint64_t segment,int us,TimePoint now,std::string_view source) {
         if((!quick_&&!ats_)||manual_||std::abs(double(us))>=500000)return false;
         // A ten-second cue can precede the first usable RF line. Bind
@@ -415,14 +490,15 @@ public:
     }
     bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0,
                  std::uint64_t segment=0,TimePoint now=std::chrono::steady_clock::now(),
-                 std::string_view source={},const RadioClass* radio=nullptr) {
+                 std::string_view source={},const RadioClass* radio=nullptr,
+                 std::optional<ReceiverCorrection> captured_with={}) {
         if(!status.live||f.group!="Time"||f.dial_hz<10000||f.dial_hz>30000000||
            !legacy::detail::time_preset_enabled(f.time_preset))return false;
         const bool usb=f.radio_mode=="USB"&&f.audio_hz==1000;
         const bool ats=radio&&std::string_view(radio->id)==ats_mini.id;
         // ATS calibration visits use uncorrected input, including a
         // recheck after Apply. Only these six USB settings admit a wide beat.
-        const auto correction=ats?ReceiverCorrection{}:applied(source);
+        const auto correction=ats?ReceiverCorrection{}:captured_with.value_or(applied(source));
         Entry e;
         e.wwv_usb=usb&&f.time_preset==legacy::TimePreset::wwv_usb;
         e.rf=f.dial_hz+(usb?1000:0);
@@ -547,9 +623,13 @@ public:
     // old votes inside each row, even when a new visit refreshed its ID.
     // Leave the operator's stored corrections and manual review alone.
     bool expire_scan(TimePoint now) {
-        if(manual_&&!ats_)return false;
+        const bool expired=local_&&!OscillatorAccess::recent(local_->measured,now);
+        const bool prior_expired=local_prior_&&!OscillatorAccess::recent(sample_measured_,now);
+        if(prior_expired)local_prior_=false;
+        if(expired)forget_local();
+        if(manual_&&!ats_)return expired||prior_expired;
         const auto cutoff=ats_?now-AtsCalibration::lifetime+TimePoint::duration{1}:now-OscillatorAccess::lifetime;
-        bool changed=false;
+        bool changed=expired||prior_expired;
         for(auto& w:witnesses_)if(w.hz&&w.measured<cutoff) {
             w={};changed=true;
         }
@@ -572,13 +652,13 @@ public:
         return changed;
     }
     void begin_scan(bool quick=false) {
-        witnesses_={};quick_=quick;
+        forget_local();witnesses_={};quick_=quick;
         scan_start_=serial_;manual_=false;
         suggest();
     }
     void finish_scan() {
         suggest();quick_=false;
-        if(ats_||manual_||selection())return;
+        if(local_selected_||ats_||manual_||selection())return;
         const auto pool=recent(scan_start_);
         shift_only_=coarse_shift(pool);
         if(shift_only_)
@@ -586,7 +666,7 @@ public:
     }
     bool ats_checked() const {return ats_&&ats_fit_.checked;}
     bool ats_rf() const {return ats_&&ats_fit_.mask;}
-    bool cross_checked() const {return rf_check_.has_value()||ats_checked();}
+    bool cross_checked() const {return local_selected_||rf_check_.has_value()||ats_checked();}
     bool rf_limited() const {return rf_check_&&rf_check_->rf_limited;}
     bool audio_step() const {
         if(!separate_audio_)return false;
@@ -605,24 +685,37 @@ public:
         return 0;
     }
     bool shift_only() const {
+        if(local_selected_)return local_rf_step()&&!local_audio_step();
         if(ats_)return ats_rf()&&!audio_step()&&!ats_checked();
         return shift_only_.has_value()||(rf_check_&&!rf_limited()&&!audio_step());
     }
     bool audio_only() const {
+        if(local_selected_)return !local_rf_step()&&local_audio_step();
         if(ats_)return !ats_rf()&&audio_step();
         if(rf_limited())return audio_step();
         if(shift_only_||rf_check_)return false;
         const auto p=plan();
         return p.valid&&p.scales&&!p.beats;
     }
-    unsigned checked() const {return std::popcount(selection());}
+    unsigned checked() const {return std::popcount(selection())+unsigned(local_selected_);}
     ReceiverCorrection applied(std::string_view source) const {
         if(source!=applied_source_)return {};
         return {sample_,shift_,ats_applied_.low,ats_applied_.high};
     }
+    // Center later time-station captures with the local fit. This is
+    // transient scan processing only. Freeze the transform per capture
+    // so new observations can be mapped back to raw coordinates exactly.
+    ReceiverCorrection for_survey(std::string_view source) const {
+        auto correction=applied(source);
+        if(source==source_&&!manual_)if(const auto fit=local_solution()) {
+            if(fit->audio&&local_audio_step())correction.sample_ppm=fit->audio->ppm;
+            if(local_rf_step())correction.shift_ppm=fit->shift;
+        }
+        return correction;
+    }
     void configure(legacy::Settings& settings,std::string_view dial,std::string_view mode,
-                   std::string_view source={}) const {
-        const auto correction=applied(source);
+                   std::string_view source={},std::optional<ReceiverCorrection> survey={}) const {
+        const auto correction=survey.value_or(applied(source));
         settings.rx_sample_ppm=correction.sample_ppm;
         settings.rx_shift_hz=0;
         if(dial.empty()||correction.shift_ppm==0)return;
@@ -631,10 +724,17 @@ public:
         settings.rx_shift_hz=ec==std::errc{}&&end==dial.data()+dial.size()?correction.translation(double(hz),mode):0.;
     }
     bool toggle(std::string_view id) {
+        if(local_&&id==std::to_string(local_id_)) {
+            manual_=true;local_selected_=!local_selected_;
+            if(local_selected_)for(std::size_t i=0;i<size_;++i)
+                if(entries_[i].beat)entries_[i].selected=false;
+            return true;
+        }
         for(std::size_t i=0;i<size_;++i)if(id==std::to_string(entries_[i].id)) {
             shift_only_.reset();rf_check_.reset();separate_audio_=0;
             manual_=true;
             entries_[i].selected=!entries_[i].selected;
+            if(entries_[i].selected&&entries_[i].beat)local_selected_=false;
             if(ats_)ats_review(selection()&recent(scan_start_));
             return true;
         }
@@ -642,6 +742,10 @@ public:
     }
     std::uint64_t generation() const {return serial_;}
     bool has_scale_since(std::uint64_t start) const {
+        if(!manual_&&local_selected_&&local_id_>start) {
+            const auto fit=local_solution();
+            return fit&&fit->audio;
+        }
         if(manual_||shift_only_)return false;
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
@@ -651,6 +755,7 @@ public:
     }
     bool agreed_since(std::uint64_t start) const {
         if(manual_||shift_only_)return false;
+        if(local_selected_)return local_id_>start&&has_scale_since(start);
         if(ats_)return start<=scan_start_&&ats_checked()&&(separate_audio_||ats_fit_.spacing_limited);
         if(rf_check_)return start<=scan_start_&&(selection()&recent(start))==selection()&&
             (!rf_limited()||separate_audio_||rf_check_->spacing_limited);
@@ -666,7 +771,7 @@ public:
         clear();ats_=ats;source_=source;
     }
     void clear() {
-        ats_last_hz_=ats_visit_=0;
+        forget_local();ats_last_hz_=ats_visit_=0;
         size_=0;manual_=false;scan_start_=serial_;shift_only_.reset();rf_check_.reset();
         witnesses_={};separate_audio_=0;ats_fit_={};
     }
@@ -674,7 +779,7 @@ public:
     bool active() const {return sample_measured_.has_value()||shift_measured_.has_value();}
 private:
     void reset_applied() {
-        ats_applied_={};applied_ats_=false;
+        ats_applied_={};applied_ats_=local_prior_=false;
         sample_=shift_=sample_error_=shift_error_=0;
         sample_measured_.reset();shift_measured_.reset();applied_source_.clear();
     }
@@ -699,6 +804,7 @@ public:
         if(OscillatorAccess::recent(shift_measured_,now))access.improve(false,shift_error_);
     }
     bool can_apply() const {
+        if(local_selected_)return local_update().has_value();
         if(ats_)return audio_step()||(ats_rf()&&applied(source_).shift_ppm!=ats_fit_.shift)||
             (ats_checked()&&(!ats_applied_.checked||applied_source_!=source_||
                 ats_applied_.measured!=ats_fit_.measured||ats_applied_.low!=ats_fit_.low||
@@ -710,6 +816,25 @@ public:
         return shift_only_?applied(source_).shift_ppm!=shift_only_->estimate:plan().valid;
     }
     bool apply() {
+        if(local_selected_) {
+            const auto fit=local_solution();
+            const auto update=local_update();
+            if(!fit||!update)return false;
+            const bool audio_step=local_audio_step(),rf_step=local_rf_step();
+            if(applied_source_!=source_)reset_applied();
+            applied_source_=source_;
+            if(update->audio) {
+                if(audio_step)sample_=fit->audio->ppm;
+                sample_error_=fit->audio->error+std::abs(sample_-fit->audio->ppm);
+                sample_measured_=update->measured;
+            }
+            if(update->rf) {
+                if(rf_step)shift_=fit->shift;
+                shift_error_=fit->shift_error+std::abs(shift_-fit->shift);
+                shift_measured_=update->measured;
+            }
+            return true;
+        }
         if(ats_) {
             if(!can_apply())return false;
             const bool audio=audio_step();
@@ -784,6 +909,17 @@ public:
         const auto p=plan();
         std::string text=active()?"Stored for receiver · RF "+(shift_measured_?number(shift_):"off")+
             " · baseband "+(sample_measured_?number(sample_):"off")+"\n":"No calibration applied.\n";
+        if(local_selected_) {
+            const auto fit=local_solution();
+            if(!fit)return text+"10 MHz · incompatible audio selection.\nReview the checked references.";
+            text+="10 MHz · RF "+number(fit->shift)+" ±"+number(fit->shift_error).substr(1)+" ppm";
+            if(!fit->audio)return text+"\nRF only · still need audio spacing.";
+            text+="\nBaseband "+number(fit->audio->ppm)+" ±"+number(fit->audio->error).substr(1)+" ppm";
+            return text+(!can_apply()?"\nCurrent settings within measured bounds.":
+                !local_audio_step()&&!local_rf_step()?"\nApply to renew unchanged calibration.":
+                selection()?"\nUsing WWV modulation for baseband.":
+                local_prior_?"\nUsing recent baseband calibration.":"\nOne local source · check reference lock.");
+        }
         if(ats_) {
             if(ats_rf()) {
                 text+="ATS RF "+number(ats_fit_.shift)+" ppm · bound ±"+number(ats_fit_.error).substr(1)+" ppm\n";
@@ -863,6 +999,16 @@ public:
     }
     void publish(ui::FieldState& field) const {
         field.records.clear();field.selected.clear();
+        if(local_) {
+            ui::Record r;
+            r.id=std::to_string(local_id_);
+            r.cells.push_back({std::string(local_selected_?"[x] ":"[ ] ")+"10 MHz local ref · "+
+                std::to_string(local_->seconds)+" s USB"+(local_->high_observed?"":" · 2 beats"),5,0,-5,17,12,
+                local_selected_?ui::TextTone::positive:ui::TextTone::normal});
+            r.cells.push_back({number(local_->center)+" Hz at 1500 Hz · "+
+                (local_->audio?"audio "+number(local_->audio->ppm)+" ppm":"RF only"),5,17,-5,16,11,ui::TextTone::muted});
+            field.records.push_back(std::move(r));
+        }
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
             ui::Record r;

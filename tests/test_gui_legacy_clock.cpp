@@ -4,6 +4,7 @@
 #include "legacy/time_scan.hpp"
 #include "legacy/ats_guide.hpp"
 #include "legacy/frequency_choices.hpp"
+#include "legacy/reference_sweep.hpp"
 #include "legacy/controller.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "legacy_pcsk_fixture.hpp"
@@ -245,6 +246,169 @@ void frequency_choices() {
     c.clear();c.reset();
     choose(2499000,155505);choose(4999000,111989);choose(9999000,173123);
     require(!c.can_apply(),"Unstable survey fit accepted");
+}
+void local_reference_sweep() {
+    using gui::legacy_ui::FrequencyChoices;
+    using gui::legacy_ui::ReferenceSweep;
+    using namespace std::chrono;
+    using Clock=steady_clock;
+    const auto make=[](double rf_ppm,double sample_ppm,double drift_hz=0.) {
+        ReferenceSweep sweep;
+        const auto origin=Clock::time_point(seconds(1000));
+        sweep.first=origin;
+        for(unsigned i=0;i<ReferenceSweep::beats.size();++i) {
+            const double t=std::array{1.,9.,20.,32.,46.}[i];
+            const unsigned nominal=ReferenceSweep::beats[i];
+            const double dial=ReferenceSweep::rf-nominal;
+            const double ideal=(nominal-dial*rf_ppm*1e-6)/(1+sample_ppm*1e-6);
+            const double offset=ideal-nominal+drift_hz*(t-20.);
+            sweep.advance(ReferenceSweep::Point{offset,.0002,t},8);
+        }
+        return sweep;
+    };
+    const auto solve=[](const ReferenceSweep& s) {
+        const auto m=s.result();return m?m->solve():std::nullopt;
+    };
+    const auto nominal=make(.12,-6.);
+    const auto result=solve(nominal);
+    require(result&&result->audio&&std::abs(result->shift-.12)<.001&&
+            std::abs(result->audio->ppm+6.)<.01,
+            "A trusted 10 MHz reference failed to distinguish RF shift and baseband signs");
+    const auto reversed=make(-.18,8.);
+    const auto other=solve(reversed);
+    require(other&&other->audio&&std::abs(other->shift+.18)<.001&&
+            std::abs(other->audio->ppm-8.)<.01,
+            "The 10 MHz joint estimator changed sign on a second offset combination");
+    const auto drifting=solve(make(.10,-4.,.00005));
+    require(drifting&&drifting->audio&&std::abs(drifting->shift-.10)<.01&&
+            std::abs(drifting->audio->ppm+4.)<.05,
+            "Small linear drift over unequal dwell times biased the balanced sweep");
+
+    ReferenceSweep damaged;
+    damaged.first=Clock::time_point(seconds(2000));
+    for(unsigned i=0;i<ReferenceSweep::beats.size();++i) {
+        const double t=double(i)*8+1;
+        const auto n=ReferenceSweep::beats[i];
+        const auto d=ReferenceSweep::rf-n;
+        const double ideal=(n-d*.12e-6)/(1-6e-6);
+        const double bad=i==4?.06:0.;
+        damaged.advance(ReferenceSweep::Point{ideal-n+bad,.0002,t},8);
+    }
+    require(!damaged.result(),"A contradictory revisit was fitted as oscillator accuracy");
+    ReferenceSweep incomplete;
+    incomplete.first=Clock::time_point(seconds(3000));
+    for(unsigned i=0;i<ReferenceSweep::beats.size();++i) {
+        const auto n=ReferenceSweep::beats[i];
+        const auto d=ReferenceSweep::rf-n;
+        const double ideal=(n-d*.12e-6)/(1-6e-6);
+        incomplete.advance(i==2?std::optional<ReferenceSweep::Point>{}:
+            std::optional{ReferenceSweep::Point{ideal-n,.0002,double(i)*8+1}},8);
+    }
+    const auto narrow=solve(incomplete);
+    require(narrow&&narrow->audio&&std::abs(narrow->audio->ppm+6)<.01&&
+            narrow->audio->error>result->audio->error&&std::abs(narrow->shift-.12)<.001,
+            "Two repeated clean beat positions could not recover both clocks with a wider bound");
+    auto conflicting=incomplete;
+    conflicting.points[3]->offset_hz+=.01;
+    require(!solve(conflicting),"A missing high beat bypassed return-drift checks");
+    ReferenceSweep quiet;
+    quiet.advance(nominal.points[0],8);
+    quiet.advance({});
+    require(quiet.finished()&&!solve(quiet),"Missing required beat caused futile retunes");
+    ReferenceSweep outside;
+    for(unsigned i=0;i<ReferenceSweep::beats.size();++i) {
+        auto point=*nominal.points[i];
+        if(i==2)point.offset_hz=8.;
+        outside.advance(point,8);
+    }
+    require(!solve(outside),"An out-of-model high beat was treated as absent");
+    for(auto& point:incomplete.points)if(point)point->error_hz=.003;
+    require(incomplete.result()&&!incomplete.result()->audio,
+            "Imprecise beat spacing fabricated a baseband estimate");
+
+    auto clock_only=make(.12,-6.);
+    const auto measurement=clock_only.result();
+    require(measurement.has_value(),"Reference estimator rejected a clean numeric fixture");
+    FrequencyChoices choices;
+    choices.begin_scan(true);
+    const auto first=choices.generation();
+    require(choices.reference(*measurement,"IC-7100:fixture")&&choices.agreed_since(first)&&
+            choices.has_scale_since(first)&&choices.checked()==1&&choices.can_apply(),
+            "One coherent, multi-position source did not form one reviewable calibration");
+    gui::ui::FieldState rows;
+    choices.publish(rows);
+    require(rows.records.size()==1&&rows.records.front().cells.front().text.find("10 MHz")!=std::string::npos,
+            "One physical 10 MHz source was counted as several independent references");
+    legacy::Settings applied;
+    choices.configure(applied,"10000000","USB","IC-7100:fixture");
+    const auto survey=choices.for_survey("IC-7100:fixture");
+    require(applied.rx_sample_ppm==0&&applied.rx_shift_hz==0&&
+            std::abs(survey.shift_ppm-.12)<.001&&std::abs(survey.sample_ppm+6)<.01&&
+            choices.for_survey("another").shift_ppm==0,
+            "A scan-only correction leaked into ordinary reception or across receivers");
+    legacy::TimeProgress residual;residual.live=true;residual.seconds=45;
+    residual.sample_ppb=0;residual.sample_uncertainty_ppb=300;residual.carrier={0,0,40};
+    require(choices.observe({"Time","",4999000,"USB",1000,{},"",legacy::TimePreset::wwv_usb},
+        residual,1307,17,measurement->measured+seconds(55),"IC-7100:fixture",&gui::ic7100,survey)&&
+        choices.checked()==2&&choices.agreed_since(first),
+        "Scan residuals were not converted back to raw oscillator coordinates");
+    require(choices.apply(),"A useful local reference could not be applied");
+    choices.configure(applied,"10000000","USB","IC-7100:fixture");
+    require(std::abs(applied.rx_sample_ppm+6.)<.01&&std::abs(applied.rx_shift_hz-1.2)<.001,
+            "The local reference applied the wrong correction sign or magnitude");
+    require(!choices.can_apply()&&!choices.apply(),
+            "The same local reference could be applied repeatedly without a new correction");
+    choices.begin_scan(true);
+    const auto generation=choices.generation();
+    require(choices.reference(*measurement,"IC-7100:fixture")&&choices.has_scale_since(generation),
+            "A new local reference did not compare with the applied correction");
+    require(!choices.can_apply(),"A measurement already inside uncertainty was treated as an improvement");
+    const auto stored=choices.applied("IC-7100:fixture");
+    auto confirmation=*measurement;
+    confirmation.measured+=minutes(10);
+    confirmation.audio->ppm+=.05;
+    confirmation.center+=.0001;
+    choices.begin_scan(true);
+    require(choices.reference(confirmation,"IC-7100:fixture")&&choices.can_apply()&&
+            choices.apply()&&!choices.can_apply()&&choices.sample_ppm()==stored.sample_ppm&&
+            choices.shift_ppm()==stored.shift_ppm&&choices.sample_measured()==confirmation.measured&&
+            choices.shift_measured()==confirmation.measured,
+            "Fresh confirmation failed to renew both measurements without chasing jitter");
+
+    gui::legacy_ui::TimeChoices times;
+    gui::legacy_ui::TimeScanGoal timed{times.generation(),0,true,false};
+    require(!timed.done(choices,times),"A pure carrier supplied the required time correction");
+    const auto now=gui::legacy_ui::TimeChoices::local_pair();
+    const legacy::TimePhase cue{1000,1,now.observed,now.wall_us};
+    require(times.phase(cue,5000000)&&timed.done(choices,times),
+            "A separate live time cue could not complete Quick + time");
+    require(!choices.expire_scan(measurement->measured+minutes(31))&&choices.has_reference()&&
+            choices.expire_scan(confirmation.measured+minutes(31))&&!choices.has_reference(),
+            "An old 10 MHz observation remained eligible after calibration lifetime");
+    FrequencyChoices partial;
+    partial.begin_scan(true);
+    require(partial.reference(*incomplete.result(),"fixture")&&partial.shift_only()&&
+            !partial.agreed_since(0),"Missing high edge ended a joint scan");
+    legacy::TimeProgress spacing;spacing.live=true;spacing.seconds=45;
+    spacing.sample_ppb=-6000;spacing.sample_uncertainty_ppb=1000;
+    require(partial.observe({"Time","",5000000,"AM",100,{},"",legacy::TimePreset::wwv},
+            spacing,1307,47,incomplete.first+seconds(65),"fixture",&gui::ic7100)&&
+            partial.checked()==2&&partial.agreed_since(0)&&partial.apply()&&
+            std::abs(partial.shift_ppm()-.12)<.00001&&std::abs(partial.sample_ppm()+6)<.01,
+            "WWV spacing did not resolve the RF-only local observation");
+    require(partial.applied("different radio").shift_ppm==0,
+            "Reference correction leaked across radio serials");
+    auto masked=*incomplete.result();
+    masked.measured+=minutes(2);
+    partial.begin_scan(true);
+    require(partial.reference(masked,"fixture")&&partial.agreed_since(0)&&!partial.can_apply(),
+            "An unexpired, matching baseband correction was not reused");
+    require(partial.expire_scan(incomplete.first+minutes(31))&&partial.has_reference()&&
+            !partial.agreed_since(0),"A new observation renewed an old baseband measurement");
+    FrequencyChoices unidentified;
+    unidentified.begin_scan(true);
+    require(!unidentified.reference(*measurement,"")&&!unidentified.has_reference(),
+            "An undeclared local frequency source entered the reference pool");
 }
 #include "test_gui_frequency_choices.inc"
 #include "test_gui_ats_calibration.inc"
@@ -696,7 +860,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        consensus_choices();relative_consensus_choices();projected_time_review();frequency_choices();frequency_defaults();ats_calibration();
+        consensus_choices();relative_consensus_choices();projected_time_review();frequency_choices();local_reference_sweep();frequency_defaults();ats_calibration();
         cross_checked_wwv_shift();coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";

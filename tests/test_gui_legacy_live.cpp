@@ -71,10 +71,15 @@ std::string device,capture_device,playback_device;
 // Simulated manual ALL/USB receiver. The controller receives only ordinary
 // live-paced audio. Neither RF nor the injected errors reach its estimators.
 std::atomic<unsigned> ats_rf=0;
-void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop) {
+// Local 10 MHz frequency-reference fixture. A separate thread follows the
+// mocked radio VFO while this source emits the corresponding USB beat.
+std::atomic<std::uint64_t> reference_dial_hz=0;
+void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop,
+               double shift_ppm=12.,double sample_ppm=30.,
+               const std::function<bool()>& keep_going=[]{return true;}) {
     using namespace std::chrono;
     constexpr double tau=2*std::numbers::pi;
-    const double beat=1000.-(rf-1000.)*12e-6;
+    const double beat=1000.-(rf-1000.)*shift_ppm*1e-6;
     const auto start=steady_clock::now();
     // Align the simulated WWV envelope with the same second boundary on
     // each retune, independently of when the capture thread starts.
@@ -83,7 +88,7 @@ void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback&
     std::size_t i=0;
     while(!stop.stop_requested()) {
         for(auto& x:block) {
-            const double t=origin+double(i++)/(rate*1.000030);
+            const double t=origin+double(i++)/(rate*(1.+sample_ppm*1e-6));
             const auto second=static_cast<unsigned>(t);
             const double within=t-second;
             const double end=second%10==9?.8:second%3==0?.5:.2;
@@ -92,7 +97,7 @@ void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback&
                     std::cos(tau*beat*t+.7));
         }
         std::this_thread::sleep_until(start+duration<double>(double(i)/rate));
-        if(!consume(block))break;
+        if(!consume(block)||!keep_going())break;
     }
 }
 }
@@ -105,10 +110,29 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     if(const auto rf=fixture::ats_rf.load()) {
         fixture::ats_input(rf,rate,consume,stop);--fixture::inputs;return;
     }
+    double reference_phase=0;
+    const auto first_reference=std::chrono::steady_clock::now();
+    unsigned reference_samples=0;
     while(!stop.stop_requested()) {
         std::vector<float> block;
         const int loopback=fixture::suite_loopback.load();
-        if(loopback) {
+        if(const auto dial=fixture::reference_dial_hz.load();dial>=9997000&&dial<=9999500) {
+            block.resize(400);
+            // Model a local 10 MHz source through independent RF and sample
+            // clock errors. The generated input follows each physical VFO
+            // readback rather than the controller's requested dial.
+            const double tone=(10000000.-double(dial)*(1.+.12e-6))/(1.-6e-6);
+            const double step=2*std::numbers::pi*tone/rate;
+            for(auto& x:block) {
+                x=float(.45*std::cos(reference_phase));
+                reference_phase=std::remainder(reference_phase+step,2*std::numbers::pi);
+            }
+            reference_samples+=block.size();
+            std::this_thread::sleep_until(first_reference+std::chrono::duration<double>(double(reference_samples)/rate));
+        } else if(fixture::reference_dial_hz.load()==2499000) {
+            fixture::ats_input(2500000,rate,consume,stop,.12,-6,
+                []{return fixture::reference_dial_hz.load()==2499000;});
+        } else if(loopback) {
             block.resize(400);
             // Consume the contiguous stream as a device would. Scheduling
             // jitter may delay a block, but cannot skip samples inside a mark.
@@ -134,6 +158,7 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
         // message samples before the browser reaches the line delimiter.
         // The waterfall test checks live capture, including the bounded
         // monitor queue. Pace its short excerpt at the microphone rate.
+        if(reference_samples)continue;
         if(loopback||fixture::suite_capture)std::this_thread::sleep_for(std::chrono::duration<double>(double(block.size())/rate));
         else std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
     }
@@ -1424,6 +1449,141 @@ void time_radio_profiles() {
     ctrl.close();until(ctrl,"restoring time receiver settings",[&]{return ctrl.ready_to_close();});
     std::lock_guard lock(radio->mutex);
     check(radio->receive_dsp==original&&!radio->key_entered,"Time receiver failed to restore or keyed");
+}
+void local_reference_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    const auto make_radio=[] {
+        return std::make_shared<satellite::fixture::FakeRadio>();
+    };
+    const auto dial_hz=[](const auto& radio) {
+        std::lock_guard lock(radio->mutex);
+        std::uint64_t hz=0,scale=1;
+        for(auto b:radio->frequency[0]) {hz+=((b>>4)*10+(b&15))*scale;scale*=100;}
+        return hz;
+    };
+    const auto run=[&](bool reference_present,bool quick_time=false) {
+        const auto radio=make_radio();
+        const auto original_frequency=radio->frequency,original_mode=radio->mode;
+        matrix_ui::SatelliteHardware hardware;
+        hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+            return std::make_unique<satellite::fixture::LocalRadio>(radio);
+        });
+        hardware.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+        hardware.playback=[](auto const&) {return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+        legacy_ui::Controller ctrl([]{return true;},{},std::move(hardware));
+        ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
+        ctrl.select(F::legacy_rig,"usb");
+        ctrl.select(F::legacy_time_scan_scope,"hf");
+        ctrl.select(F::legacy_time_precision,quick_time?"quick-time":"quick");
+        check(!ctrl.field(F::legacy_ten_mhz_reference).checked,"10 MHz bypassed operator opt-in");
+        ctrl.toggle(F::legacy_ten_mhz_reference,true);
+        check(ctrl.field(F::legacy_ten_mhz_reference).checked,
+              "Could not enable the local 10 MHz reference");
+        fixture::reference_dial_hz=0;
+        std::mutex seen_mutex;
+        std::vector<std::uint64_t> seen;
+        std::jthread follow([&](std::stop_token stop) {
+            std::uint64_t previous=0;
+            while(!stop.stop_requested()) {
+                const auto rf=dial_hz(radio);
+                if(rf!=previous) {
+                    previous=rf;
+                    if(rf>=9997000&&rf<=9999500) {
+                        std::lock_guard lock(seen_mutex);seen.push_back(rf);
+                    }
+                }
+                fixture::reference_dial_hz=reference_present?rf:0;
+                std::this_thread::sleep_for(1ms);
+            }
+        });
+        const auto started=std::chrono::steady_clock::now();
+        ctrl.activate(C::legacy_time_scan);
+        check(!ctrl.field(F::legacy_ten_mhz_reference).enabled,"Reference setting can change during a scan");
+        if(reference_present) {
+            if(quick_time)until(ctrl,"handing the local reference result to WWV",[&] {
+                return ctrl.scanning()&&dial_hz(radio)==2499000&&
+                    ctrl.field(F::legacy_time_scan_status).text.find("Listening")!=std::string::npos;
+            },55s);
+            else until(ctrl,"acquiring the local 10 MHz tones",[&] {
+                return !ctrl.scanning()&&ctrl.field(F::legacy_time_scan_status).text.find("Frequency ready")!=std::string::npos;
+            },45s);
+            const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+            std::cout<<"Paced 10 MHz sweep "<<elapsed<<" s\n";
+            if(quick_time)check(elapsed>=21&&elapsed<45,
+                                "Strong reference dwell did not use the short balanced sweep");
+            else check(elapsed>=21&&elapsed<40,"Strong reference dwell did not use the short balanced sweep");
+            {
+                std::lock_guard lock(seen_mutex);
+                for(auto rf:{9998500ull,9999500ull,9997500ull})
+                    check(std::ranges::find(seen,rf)!=seen.end(),
+                          "10 MHz scan did not visit all three audio positions");
+                check(std::ranges::count(seen,9998500ull)>=2&&
+                      std::ranges::count(seen,9999500ull)>=2,
+                      "10 MHz scan did not revisit center and lower audio for drift cross-check");
+            }
+            const auto& rows=ctrl.field(F::legacy_frequency_choices).records;
+            check(std::ranges::any_of(rows,[](const auto& row) {
+                    return std::ranges::any_of(row.cells,[](const auto& cell) {
+                        return cell.text.find("10 MHz")!=std::string::npos;
+                    });
+                  })&&ctrl.field(F::legacy_frequency_review).text.find("10 MHz")!=std::string::npos,
+                  "A qualified 10 MHz estimate was not shown in frequency review");
+            if(quick_time) {
+                check(!ctrl.enabled(C::legacy_apply_calibration)&&
+                      ctrl.receiver_correction(ctrl.radio_serial()).shift_ppm==0&&
+                      ctrl.receiver_correction(ctrl.radio_serial()).sample_ppm==0,
+                      "Quick + time applied a temporary reference before the scan finished");
+                until(ctrl,"receiving the first WWV time cue",[&] {
+                    return !ctrl.scanning()&&!ctrl.field(F::legacy_time_choices).records.empty()&&
+                        ctrl.field(F::legacy_time_scan_status).text.find("phase only")!=std::string::npos;
+                },75s);
+                const auto& time_rows=ctrl.field(F::legacy_time_choices).records;
+                check(std::ranges::any_of(time_rows,[](const auto& row) {
+                    return std::ranges::any_of(row.cells,[](const auto& cell) {
+                        return cell.text.find("WWV")!=std::string::npos;
+                    });
+                }),"Quick + time did not retain a WWV timing cue");
+            }
+            bool keyed=false;
+            {std::lock_guard lock(radio->mutex);keyed=radio->key_entered;}
+            if(!quick_time)check(ctrl.field(F::legacy_time_choices).records.empty()&&
+                  ctrl.field(F::legacy_time_scan_status).text.find("0 time")!=std::string::npos&&
+                  !keyed,"A pure 10 MHz carrier produced a clock cue or PTT");
+            else check(!ctrl.field(F::legacy_time_choices).records.empty()&&!keyed,
+                  "WWV did not produce the requested phase cue or the scan keyed PTT");
+            const auto before=ctrl.receiver_correction(ctrl.radio_serial());
+            check(ctrl.enabled(C::legacy_apply_calibration),"Qualified reference could not be applied");
+            ctrl.activate(C::legacy_apply_calibration);
+            const auto after=ctrl.receiver_correction(ctrl.radio_serial());
+            check(before.shift_ppm==0&&before.sample_ppm==0&&
+                  std::abs(after.shift_ppm-.12)<.001&&std::abs(after.sample_ppm+6)<.1,
+                  "Explicit Apply did not recover both injected oscillator errors");
+        } else {
+            until(ctrl,"skipping a missing local reference and reaching WWV",[&] {
+                return ctrl.scanning()&&dial_hz(radio)==2499000&&
+                    ctrl.field(F::legacy_time_scan_status).text.find("Listening")!=std::string::npos;
+            },20s);
+            ctrl.activate(C::legacy_time_scan);
+            until(ctrl,"stopping after a quiet reference check",[&] {
+                if(ctrl.scanning())return false;
+                std::lock_guard lock(radio->mutex);
+                return radio->frequency==original_frequency&&radio->mode==original_mode;
+            });
+            bool keyed=false;
+            {std::lock_guard lock(radio->mutex);keyed=radio->key_entered;}
+            check(ctrl.field(F::legacy_frequency_choices).records.empty()&&
+                  !ctrl.enabled(C::legacy_apply_calibration)&&!keyed,
+                  "A missing 10 MHz tone fabricated calibration or keyed PTT");
+        }
+        follow.request_stop();follow.join();
+        fixture::reference_dial_hz=0;
+        ctrl.close();
+        until(ctrl,"closing local 10 MHz reference receiver",[&] {return ctrl.ready_to_close();});
+    };
+    run(true);run(true,true);run(false);
+    fixture::reference_dial_hz=0;
 }
 void satellite_modem_handoff() {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -3315,6 +3475,11 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--time-scan") {
             legacy_scan_audio(true);
             std::cout<<"Legacy time scan stop and selection checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--reference-scan") {
+            local_reference_scan();
+            std::cout<<"Legacy local 10 MHz reference scan checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {

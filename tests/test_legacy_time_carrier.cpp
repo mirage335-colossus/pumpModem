@@ -1,4 +1,5 @@
 #include "datapump/legacy/time_carrier.hpp"
+#include "datapump/legacy/reference_tone.hpp"
 #include "datapump/legacy/time_scale.hpp"
 #include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/wwv_spacing.hpp"
@@ -15,6 +16,7 @@
 #include <vector>
 
 using datapump::legacy::detail::TimeCarrier;
+using datapump::legacy::detail::ReferenceTone;
 namespace {
 constexpr double pi=std::numbers::pi;
 constexpr unsigned rate=8000;
@@ -217,6 +219,87 @@ void longer_observation() {
     const double error=std::abs(late->offset_microhz*1e-6+.01347);
     require(error<.0005,"long coherent frequency estimate");
 }
+std::vector<float> reference_signal(unsigned nominal,double offset,double amplitude,
+                                    unsigned seconds,double noise=0.,double second_offset=0.,
+                                    double second_amplitude=0.) {
+    std::vector<float> pcm(seconds*rate);
+    std::mt19937 rng(82011+nominal);
+    std::normal_distribution<double> gaussian(0.,noise?noise:1.);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const double t=double(i)/rate;
+        // Model a radio settling from another beat for the first 250 ms.
+        const double first=2*pi*(nominal*t+(t<.25?8.*t:2.+offset*(t-.25)));
+        double x=amplitude*std::cos(first);
+        if(second_amplitude)x+=second_amplitude*std::cos(2*pi*(nominal+second_offset)*t+.4);
+        if(noise)x+=gaussian(rng);
+        pcm[i]=static_cast<float>(x);
+    }
+    return pcm;
+}
+void reference_tones() {
+    for(const auto nominal:{500u,1500u,2500u}) {
+        ReferenceTone c(nominal);
+        auto pcm=reference_signal(nominal,nominal==1500?-.137:nominal==2500?.083:.211,
+                                  .32,9,.004);
+        for(unsigned i=0;i<4*rate;++i) {
+            c.push(std::span(pcm).subspan(i,1));
+            require(!c.reading(),"Reference tone ignored the retune settling period");
+        }
+        c.push(std::span(pcm).subspan(4*rate,rate/4));
+        const double expected=nominal==1500?-.137:nominal==2500?.083:.211;
+        require(c.reading()&&c.reading()->seconds>=4&&
+                std::abs(c.reading()->offset_microhz*1e-6-expected)<.003,
+                "Reference did not qualify at four post-settle seconds");
+        for(std::size_t i=4*rate+rate/4;i<pcm.size();i+=317)
+            c.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,pcm.size()-i)));
+        const auto r=c.reading();
+        require(r&&r->seconds>=4,"Reference tone did not qualify after four clean seconds");
+        require(std::abs(r->offset_microhz*1e-6-expected)<.003,
+                "Reference tone frequency estimate");
+        require(c.uncertainty_hz()>0&&c.uncertainty_hz()<.01,
+                "Reference tone uncertainty is not conservative and useful");
+    }
+    for(const double amplitude:{.28,.006}) {
+        ReferenceTone off_grid(1500);
+        auto pcm=reference_signal(1500,.125,amplitude,11,amplitude*.05);
+        off_grid.push(std::span(pcm).first(8*rate+rate/4));
+        require(off_grid.reading()&&std::abs(off_grid.reading()->offset_microhz-125000)<500,
+                "A longer coherent fit nulled an off-grid reference");
+        off_grid.push(std::span(pcm).subspan(8*rate+rate/4));
+        require(off_grid.reading()&&std::abs(off_grid.reading()->offset_microhz-125000)<500,
+                "A quiet 10 MHz tone did not improve with longer observation");
+    }
+    ReferenceTone invalid(1000);
+    invalid.push(reference_signal(1000,0,.3,8));
+    require(!invalid.reading(),"Unsupported reference audio position accepted");
+    ReferenceTone absent(500);
+    absent.push(std::vector<float>(rate+rate/4,0.f));
+    require(absent.quiet()&&!absent.reading(),"Absent reference did not become quiet");
+    ReferenceTone weak(500);
+    weak.push(reference_signal(500,.2,.0002,3,.0001));
+    require(!weak.quiet()&&!weak.reading(),"Weak reference audio was prematurely called quiet");
+    ReferenceTone spur(500);
+    spur.push(reference_signal(500,100,.3,6));
+    require(!spur.quiet()&&!spur.reading(),"100 Hz spur aliased or was mistaken for silence");
+    ReferenceTone dominant(500);
+    dominant.push(reference_signal(500,.113,.30,9,.002,4.,.12));
+    require(dominant.reading()&&std::abs(dominant.reading()->offset_microhz*1e-6-.113)<.005,
+            "Strong reference was lost beside a weaker nearby carrier");
+    ReferenceTone ambiguous(500);
+    ambiguous.push(reference_signal(500,.113,.30,9,0.,4.,.25));
+    require(!ambiguous.reading(),"Comparable nearby reference tones were not marked ambiguous");
+    ReferenceTone clipped(500);
+    auto bad=reference_signal(500,.1,.3,6);
+    std::fill(bad.end()-rate,bad.end(),1.f);
+    clipped.push(bad);
+    require(!clipped.reading(),"Clipped reference input was accepted");
+    ReferenceTone interrupted(500);
+    interrupted.push(reference_signal(500,.1,.3,5));
+    require(interrupted.reading().has_value(),"Reference setup for invalidation");
+    std::vector<float> nan(rate,std::numeric_limits<float>::quiet_NaN());
+    interrupted.push(nan);
+    require(!interrupted.reading(),"Nonfinite input retained a stale reference");
+}
 std::vector<float> wwv_usb(double ppm,bool lower=true,bool upper=true,bool carrier=true,
                            bool drift=false,bool varying=false,unsigned seconds=14) {
     std::vector<float> pcm(seconds*rate);
@@ -297,7 +380,7 @@ int main() {
         tone(1000,12.345,.9,.2,.02);
         tone(1000,-4.712,-.4,.03,.10,false,.2);
         tone(1000,2.317,2.1,.08,.035,true);
-        alignment();sample_scale();absent();loss();changing_path();refinement();longer_observation();wwv_spacing();
+        alignment();sample_scale();absent();loss();changing_path();refinement();longer_observation();wwv_spacing();reference_tones();
         std::cout<<"time carrier checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

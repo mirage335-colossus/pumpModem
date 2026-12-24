@@ -202,7 +202,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
 }
 }
 bool owns(Field field) {
-    return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
+    return field==Field::legacy_ten_mhz_reference||(field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_template_grid&&field<=Field::legacy_template_context)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
@@ -427,6 +427,8 @@ const std::vector<Control>& screen() {
             "Review clock corrections. Switching panels leaves the radio and scan alone."),
         action(Command::legacy_map_frequency,"Frequency",Slot::legacy_map_frequency,Page::legacy_map,
             "Review frequency references and receive oscillator calibration."),
+        placed(Kind::toggle,Field::legacy_ten_mhz_reference,"10 MHz ref",Slot::legacy_ten_mhz_reference,Page::legacy_map,
+            "Use the strongest stable 10 MHz tone from a local GPSDO or atomic reference to improve RF shift calibration. IC-7100 retunes around 10 MHz can separate shift and baseband error. This tone supplies no time correction."),
         placed(Kind::toggle,Field::legacy_correction_text,"Select text",Slot::legacy_correction_text,Page::legacy_map,
             "Freeze both correction lists for copying. Reception continues. Uncheck to review live selections and apply corrections."),
         placed(Kind::choice,Field::legacy_time_preset,"Time signal",Slot::legacy_time_preset,Page::legacy_map,

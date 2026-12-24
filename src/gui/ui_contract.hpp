@@ -113,7 +113,7 @@ enum class Field {
     transceiver_rf_shift, transceiver_baseband, transceiver_shift, transceiver_tuning,
     transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain,
     legacy_template_grid, legacy_template_other, legacy_template_cq, legacy_template_73, legacy_template_context,
-    satellite_relay_gaps, satellite_queued_message, count
+    satellite_relay_gaps, satellite_queued_message, legacy_ten_mhz_reference, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

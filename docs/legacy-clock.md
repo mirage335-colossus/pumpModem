@@ -91,7 +91,95 @@ after tuning is acknowledged and fresh audio arrives. A capture break
 restarts that visit's timer. Physical PTT pauses scanning. **There is
 no overall timeout.** If the signals never qualify, scanning can
 continue indefinitely. Use **Stop time scan** to release the radio
-and review partial evidence. Scanning never applies a correction.
+and review partial evidence. Scanning leaves stored calibration and the
+system clock unchanged.
+
+### Local 10 MHz reference
+
+Check **10 MHz ref** at the bottom left of **World map** before starting
+**Scan time · IC-7100** if a locked GPS-disciplined oscillator (GPSDO) or
+atomic standard supplies a dominant, unmodulated 10 MHz signal at the
+receiver. The box starts off. It also works when a scan borrows the IC-7100
+from Manual. The manual ATS guide cannot perform these retunes.
+
+The checkbox declares the source. A receiver cannot identify a clock by
+signal strength. A sufficiently stable WWV carrier, another generator or
+a spur following the dial could masquerade as your standard. Verify that
+the reference is locked and dominates the channel without clipping.
+Leave the box clear when using the 10 MHz time broadcast itself.
+
+1. **Quick** tries the local reference first. Open **Frequency** to see
+   one checked reference, the proposed RF and baseband errors and their
+   estimated bounds. A complete result needs no other broadcast.
+2. **Quick + time** also waits for an independent timing cue. **Standard**
+   and **Fine** retain their full survey and dated time requirements.
+   With the checkbox enabled, the broadcast queue omits 10 MHz so that
+   the same source cannot vote again. A missing or inconsistent standard
+   leaves the ordinary broadcast estimates available. Review the
+   **10 MHz unconfirmed** indication before relying on those estimates.
+3. **Apply calibration** accepts the useful receiver changes. If one clock
+   is already within the estimated error, only the other clock needs a
+   change. If both are within their bounds, the scan can finish with no
+   change to apply. For an existing calibration, **Apply calibration**
+   can renew a fresh confirmation without adjusting the stored values.
+   Its bound includes the difference from the retained correction.
+   Reusing an earlier scale does not renew its age. Time review and
+   **Sync system clock** remain separate.
+
+The IC-7100 uses receive-only USB-D. The [sweep](../src/gui/legacy/reference_sweep.hpp)
+checks the commanded dial using the existing CI-V path and starts a
+fresh, uncompensated capture for every visit.
+
+| USB dial (MHz) | Expected beat (Hz) | Visit |
+| ---: | ---: | --- |
+| 9.998500 | 1,500 | First and last |
+| 9.999500 | 500 | Second and fourth |
+| 9.997500 | 2,500 | Middle |
+
+Let `a` be expected audio in Hz, `D = 10,000,000 − a` the dial, and
+`r` and `b` the fractional RF and sample clock errors. The measured beat
+is `m = (a − D × r) / (1 + b)`. The slope of `m − a` across the audio
+positions measures `(r − b) / (1 + b)`. The central beat then separates
+the two errors. A 6 ppm scale error makes only about 12 mHz difference
+across 2 kHz. The return visits let the fit interpolate to a common
+instant even when retunes take unequal times. It checks the two measured
+drifts and the center against both edges. It never counts the retunes
+as independent sources.
+
+The [tone estimator](../include/datapump/legacy/reference_tone.hpp) skips
+250 ms after each retune, searches ±25 Hz for the strongest coherent
+line and checks for competing peaks, phase instability and clipping.
+The first fit needs four seconds of clean audio. Five clean visits
+therefore need at least 21.25 seconds of input plus radio and device
+handoffs. This is an implementation budget, not a theoretical accuracy
+limit. An empty input can release a visit after 1.25 seconds. For a
+usable line, the per-visit error targets are 1 mHz for Quick, 0.5 mHz
+for Standard and 0.25 mHz for Fine. A visit can use up to ten seconds
+after settling. Fits retain a 0.2 mHz floor, propagate residual error
+and allow for measured inter-visit drift. The baseband bound includes
+a 0.25 ppm floor. If the filter cuts off the 2,500 Hz beat, the two
+repeated positions can still resolve both clocks with a wider bound
+and no third-point check for curvature. A conflicting third point
+fails the fit. Poorly resolved spacing can still constrain RF over
+the declared audio clock range. Compatible, recent baseband calibration
+on that receiver or a separate WWV modulation measurement can then
+supply the missing scale.
+
+During a longer scan, a qualified local estimate temporarily centers
+subsequent broadcast audio. The scanner records the exact transform for
+each capture and converts residual observations back to receiver
+coordinates. A better compatible WWV modulation estimate can refine the
+scale. HF carrier offsets cannot pull the selected local standard.
+A pure tone supplies no date, second boundary or absolute phase of UTC.
+
+These bounds describe repeatability under a linear tuning model.
+A fixed IF or BFO bias can look like RF error, and nonlinear tuning
+steps or a changing source can bias the slope. Single-band measurements
+cannot prove accuracy across other bands or GPSDO stability of the radio.
+See [Lombardi on short GPSDO measurements](https://tf.nist.gov/general/pdf/2683.pdf)
+and [NIST SP 250-67 on broadcast beat measurements and propagation](https://www.nist.gov/system/files/documents/calibrations/sp250-67.pdf#page=146).
+The current checks use generated tones and simulated CI-V and USB
+capture. A physical standard and receiver still need verification.
 
 ### How the short scans decide when to move on
 
