@@ -61,7 +61,11 @@ The spectral figures are relative audio-bin prominence from Hann-windowed one-se
 
 The first below-range CI-V rejection left the original VFO snapshot unavailable. The radio was parked at 440.000 MHz FM with tone squelch. Readback verified receive with split and VOX off before release. The updated direct-control guard rejects built-in Time presets below the [IC-7100's 30 kHz lower limit](https://icomamerica.com/uploads/support/catalog/download/IC-7100_USA.pdf#page=4) before attempting tuning. VLF users can still select a matching preset with manual radio control and feed audio from a suitable external receiver or converter.
 
-The four longer raw recordings in `local-evidence/time-air/` are temporary regression material for unresolved fading and time-code identification. Keep them locally until comparable independent captures or deterministic regression tests supersede their purpose, then remove the redundant audio and temporary diagnostic outputs. The recorded data and accelerated replays remain historical and cannot authorize a system clock write.
+Git preserves the [four complete USB recordings](../tests/fixtures/legacy/ic7100-time/README.md)
+from the longer checks, including the original fades and the two cases without a dated fix.
+The native `legacy_time_recordings` test replays them offline. The fixture guide gives
+the sample format, checksums, dial settings and replay instructions. A historical
+replay cannot authorize a system clock write.
 
 ## Quick screening on the recordings
 

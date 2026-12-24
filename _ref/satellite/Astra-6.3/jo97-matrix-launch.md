@@ -130,14 +130,14 @@ AB3PI was established.** The operator supplied the text. The test
 does not support estimating transponder gain or changing RF output
 from the absence of a decode.
 
-The local investigation files in `local-evidence/jo97-dec23/` retain
-the receiver audio, timestamps, tuning, replay inputs and two
-38-second listening WAVs for comparison with any independent RF or
-timing record of this attempt. The WAVs start at approximately
-16:41:16 UTC and translate the nominal downlink to 1,850 Hz for
-listening. They contain neither injected signals nor interference
-reduction. Retire the temporary replay files once the transmission and
-receiver timing investigation is closed.
+The [archived JO-97 recordings](measurements/jo97-matrix-20261223/README.md)
+keep both complete receiver streams and their timing and tuning tables.
+They cover the pre-pass controls and the scheduled transmission, so
+another receiver can be checked against the same interference and
+alternative timing assumptions. The two 38-second listening WAVs were
+reproduced from these files without injected signals or interference
+reduction. Retire the temporary replay products when the timing
+investigation closes.
 
 ## Software checks
 

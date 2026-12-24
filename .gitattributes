@@ -4,3 +4,11 @@ third_party/xz/** -text
 # Windows dependency identities must match across native and Linux checkouts.
 tools/windows-base.py text eol=lf
 third_party/build-support/windows-base.json text eol=lf
+# Preserve signed PCM samples verbatim, including on Windows.
+tests/fixtures/legacy/ic7100-time/*.s16le binary
+tests/fixtures/legacy/ic7100-time/SHA256SUMS text eol=lf
+# Preserve the SDR packet streams and checksummed timing records on checkout.
+_ref/satellite/Astra-6.3/measurements/*-matrix-*/*.adpcm binary
+_ref/satellite/Astra-6.3/measurements/*-matrix-*/*.s16 binary
+_ref/satellite/Astra-6.3/measurements/*-matrix-*/*.tsv text eol=lf
+_ref/satellite/Astra-6.3/measurements/*-matrix-*/SHA256SUMS text eol=lf

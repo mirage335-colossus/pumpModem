@@ -71,14 +71,14 @@ The ratio is relative to the recorded bandwidth and gain, not a calibrated
 link measurement or a sensitivity threshold.
 
 The receiver closed at 16:25:28 UTC, after predicted loss of sight at
-both ends. The local recording in `local-evidence/sdr-dec23-1608/`
-keeps the original ADPCM, timing and tuning logs, predicted downlink
-and a listening WAV centered at 1,850 Hz for review of the unresolved
-manual attempt. Retire the local replay material once the operator's
-timing and transmission review is complete. The WAV starts at about
-16:09:36 UTC and has no injected signal. Conversion assumes 230 ms
-audio latency and 120 ms command latency. Packet arrival times alone
-cannot verify either latency or continuous reception at the antenna.
+both ends. The [archived KD5OH recording](measurements/rs44-matrix-20261223/README.md)
+keeps the original ADPCM, packet times, requested dials and predicted
+downlink for the control, scheduled openings and manual attempt. The
+listening replay starts at about 16:09:36 UTC and has no injected
+signal. Conversion assumes 230 ms audio latency and 120 ms command
+latency. Packet arrival times alone cannot verify either latency or
+continuous reception at the antenna. Retire temporary replay products
+when the operator's timing and transmission review is complete.
 
 ## Why an acknowledged radio can miss an opening
 

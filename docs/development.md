@@ -360,6 +360,17 @@ only when a specific current question requires the underlying data and the
 summary cannot answer it; document why. Apply this rule to ignored local files,
 remote instances and volumes as well as tracked material.
 
+Preserve useful radio recordings as versioned test fixtures or research
+measurements before cleaning temporary storage. Keep the original sample
+stream and any timing and tuning data needed to replay it. Record the
+receiver, format, provenance, checksums, expected observations and limits
+of the evidence. Weak signals and failed decodes can provide essential
+controls. Verify the files from the committed Git tree. An ignored capture,
+an external link or a table of results alone cannot reproduce a receiver test.
+See the [IC-7100 recordings](../tests/fixtures/legacy/ic7100-time/README.md).
+Keep duplicate working copies, generated conversions and unrelated logs
+out of the fixture set.
+
 Maintain one canonical implementation for each supported path. Remove obsolete
 implementations and their obsolete tests, standalone copies, build wiring and
 executable code inside evidence bundles rather than moving them into archives.

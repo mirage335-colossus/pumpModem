@@ -3,7 +3,8 @@
 [Wikimedia attribution and licenses](WIKIMEDIA.md) cover the QPSK31,
 multi-station Morse and Winnipeg WG beacon recordings.
 See also [Olivia and Contestia recordings](mfsk-fixtures.md),
-[PSK fixtures](PSK-fixtures.md) and [FT recordings](ft-fixtures.md).
+[PSK fixtures](PSK-fixtures.md), [FT recordings](ft-fixtures.md)
+and [IC-7100 time-signal recordings](ic7100-time/README.md).
 
 ## Hand-sending practice excerpt
 
