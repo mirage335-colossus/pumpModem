@@ -86,7 +86,7 @@ struct Application::Impl {
             return legacy_controller.release_audio()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
             return !fast_controller.using_device()&&!matrix_controller.using_device()&&controller.can_start_audio();
-        },fast_ui::system_clock_control().set,hardware),matrix_controller([this] {
+        },fast_ui::system_clock_control().set,hardware,hardware.elapsed_clock),matrix_controller([this] {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
            hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
@@ -437,6 +437,13 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     edit(declaration,found->id);
 }
 void Application::select(ui::Field field,std::string id) {
+    if(field==ui::Field::legacy_oscillator_prior&&(!impl_->developer_mode.checked||page()!=ui::Page::legacy_map))return;
+    if(field==ui::Field::fast_sim_baseband_oscillator||field==ui::Field::matrix_link_baseband||
+       field==ui::Field::fast_sim_shift_oscillator||field==ui::Field::matrix_link_shift_oscillator) {
+        const auto base=field==ui::Field::fast_sim_baseband_oscillator||field==ui::Field::matrix_link_baseband;
+        const auto& options=this->field(base?ui::Field::transceiver_baseband:ui::Field::transceiver_shift).options;
+        if(!std::ranges::any_of(options,[&](const auto& opt){return opt.enabled&&opt.id==id;}))return;
+    }
     if(field==ui::Field::satellite_gain||field==ui::Field::legacy_sat_gain)field=ui::Field::transceiver_gain;
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->screensaver()&&field!=ui::Field::fast_mode) {
@@ -517,6 +524,7 @@ void Application::select(ui::Field field,std::string id) {
     } else if(legacy_ui::owns(field)) {
         if(impl_->legacy_selected()) {
             impl_->legacy_controller.select(field,std::move(id));
+            if(field==ui::Field::legacy_oscillator_prior||field==ui::Field::legacy_rig)impl_->station.check_oscillators();
             if(field==ui::Field::legacy_frequencies||field==ui::Field::legacy_shift_oscillator||
                field==ui::Field::legacy_time_preset)
                 impl_->station.legacy_preset();
@@ -589,6 +597,7 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing()||impl_->screensaver())return;
+    if(command==ui::Command::matrix_run_operation||command==ui::Command::matrix_start)impl_->station.check_oscillators();
     // The top-bar action clears map observations across this instance.
     // Keep each modem's other receive history local to its own action.
     if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
@@ -612,6 +621,8 @@ void Application::activate(ui::Command command) {
         if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
+        if(command==ui::Command::legacy_apply_calibration||command==ui::Command::legacy_reset_calibration||
+           command==ui::Command::legacy_sat_listen)impl_->station.check_oscillators();
         return;
     }
     if(command==ui::Command::dismiss_overlay) {dismiss_overlay();return;}
@@ -1003,7 +1014,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::text&&!state.display_text.empty()) {
         if(declaration.field==ui::Field::matrix_signal_detail)view.label=state.display_text;
-        else if(declaration.field==ui::Field::matrix_message_bits)
+        else if(declaration.field==ui::Field::matrix_message_bits||declaration.field==ui::Field::legacy_frequency_review)
             view.label+=" · "+state.display_text;
     }
     if(declaration.kind==ui::Kind::text&&

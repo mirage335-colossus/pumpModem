@@ -36,6 +36,10 @@ struct TimeProgress {
     TimeNotice notice{};
     detail::CarrierReading carrier{}; // zero seconds = no coherent estimate
     std::optional<std::int32_t> sample_ppb{};
+    // Conservative diagnostic envelope in ppb for the sample-clock estimate.
+    // Zero means unavailable. UINT16_MAX means the bound exceeded this wire
+    // representation. This is a residual-based screen, not calibration metrology.
+    std::uint16_t sample_uncertainty_ppb=0;
     bool live=false;
     // Initial half-second screen. This flag is never a timing reference.
     std::optional<bool> activity{};

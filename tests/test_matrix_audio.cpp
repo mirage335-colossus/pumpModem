@@ -55,6 +55,7 @@ struct CaptureFixtureSegment {
     std::size_t first_frame;
     std::optional<datapump::matrix::UtcTime> utc;
     bool discontinuity = false;
+    double source_step = 1.;
 };
 std::vector<CaptureFixtureSegment> capture_segments;
 double playback_passband = 24000;
@@ -308,8 +309,8 @@ void capture(std::uint32_t logical_rate, const std::string& device,
         if (segment) {
             if (segment->utc) {
                 const auto seconds = std::chrono::duration<long double>(segment->utc->time_since_epoch()).count() +
-                    static_cast<long double>(cursor - segment->first_frame) / rate;
-                options.capture_timing({seconds, .0005, 1. / rate, TimingQuality::bounded});
+                    static_cast<long double>(cursor - segment->first_frame) / (rate * segment->source_step);
+                options.capture_timing({seconds, .0005, 1. / (rate * segment->source_step), TimingQuality::bounded});
             } else if (segment->discontinuity && cursor == segment->first_frame) {
                 // A notification must clear even an unconsumed prior stamp.
                 options.capture_timing({8756.L, .0005, 1. / rate, TimingQuality::bounded});
@@ -363,6 +364,81 @@ void require_passive_capture_observer() {
     if(!overflow||boundaries!=std::vector<std::uint32_t>{rate,0})
         throw Error("Matrix passive observer changed capture-overflow failure or missed closure");
     captured.clear();
+}
+void require_calibrated_capture() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile;
+    const auto key = Crypto::amateur();
+    Search search;
+    search.compute = Compute::cpu;
+    search.workers = 1;
+    search.keep_detector = search.spread = false;
+    const auto listen_to = [&](ReceiveCalibration calibration, const audio::ReceiveTuning& tuning,
+                               const Observe& observe, const audio::CaptureMonitor& raw) {
+        listen(profile, key, search, "fixture", {}, {}, {}, observe, raw, false, tuning,
+               audio::ChannelMode::left_mono, calibration);
+    };
+    const auto before = captures_started.load();
+    for (const auto invalid : {ReceiveCalibration{201, 0}, ReceiveCalibration{0, -2001},
+                               ReceiveCalibration{0, std::numeric_limits<double>::quiet_NaN()}}) {
+        try {
+            listen_to(invalid, {}, {}, {});
+            throw std::runtime_error("Matrix accepted an invalid calibration");
+        } catch (const Error& error) {
+            if (std::string_view(error.what()) != "Invalid Matrix receive calibration") throw;
+        }
+    }
+    if (captures_started.load() != before) throw std::runtime_error("Invalid calibration opened audio");
+    try {
+        listen_to({0, 1500}, {}, {}, {});
+        throw std::runtime_error("Matrix accepted a calibration shifting the input through DC");
+    } catch (const Error& error) {
+        if (!std::string_view(error.what()).starts_with("Selected audio device cannot pass")) throw;
+    }
+    // Independent physical-time tone, first at a fixed dial, then with a
+    // dated Doppler ramp and a generation change that resets both resamplers.
+    constexpr double offset = 347.25, amplitude = .2, tau = 2 * std::numbers::pi;
+    constexpr auto epoch = 12345;
+    for (const bool tracked : {false, true}) {
+        const double ppm = tracked ? -180. : 200., shift = tracked ? -67. : 53.;
+        const double step = 1. + ppm / 1.e6, slope = tracked ? 125. : 0.;
+        audio::ReceiveTuning tuning;
+        if (tracked) {
+            capture_segments = {{0, UtcTime{std::chrono::seconds{epoch}}, false, step}};
+            tuning = [=](double utc) -> std::optional<audio::TuningSegment> {
+                const double elapsed = utc - epoch;
+                const bool early = elapsed < .39;
+                return audio::TuningSegment{slope * elapsed, slope, epoch + (early ? .39 : 1.), early ? 1u : 2u};
+            };
+        }
+        captured.resize(4 * rate / 5);
+        for (std::size_t i = 0; i < captured.size(); ++i) {
+            const double t = i / (rate * step);
+            const double cycles = t * (profile.receive_audio_center_hz() + offset - shift + .5 * slope * t);
+            captured[i] = static_cast<float>(amplitude * std::cos(tau * cycles));
+        }
+        std::vector<float> raw;
+        std::vector<CaptureRow> rows;
+        listen_to({ppm, shift}, tuning, [&](CaptureRow row) { rows.push_back(std::move(row)); },
+            [&](std::span<const float> samples, std::uint32_t) { raw.insert(raw.end(), samples.begin(), samples.end()); });
+        if (raw != captured || rows.size() < 4 ||
+            std::ranges::count(rows, true, &CaptureRow::gap_before) != (tracked ? 1 : 0))
+            throw std::runtime_error("Matrix calibration altered native PCM or lost its IQ segment boundary");
+        for (const auto& row : rows) {
+            // Relative phase is observable even after the retune reset.
+            const auto first = row.iq[64];
+            if (std::abs(std::abs(first) - amplitude) > .001)
+                throw std::runtime_error("Matrix calibration lost the received tone");
+            for (std::size_t i = 65; i < row.sample_count; ++i) {
+                const double phase = tau * offset * (i - 64) / profile.iq_rate_hz();
+                if (std::abs(row.iq[i] - first * Sample(std::polar(1., phase))) > .001f)
+                    throw std::runtime_error("Matrix did not recover the calibrated frequency and IQ clock");
+            }
+        }
+        captured.clear();
+        capture_segments.clear();
+    }
 }
 void require_capture_overflow_report() {
     using namespace datapump::matrix;
@@ -2935,6 +3011,7 @@ int main(int argc, char* argv[]) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--capture-observer") {
             require_passive_capture_observer();
+            require_calibrated_capture();
             std::cout << "Matrix passive capture observer passed.\n";
             return 0;
         }
@@ -3029,6 +3106,7 @@ int main(int argc, char* argv[]) {
             "--vhf-aurora-audio|--sub9-audio|--noise]");
         require_hf_fsk_spectrum();
         require_passive_capture_observer();
+        require_calibrated_capture();
         require_capture_overflow_report();
         require_wide_if_conversion();
         require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);

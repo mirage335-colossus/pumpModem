@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../oscillator_access.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
@@ -27,6 +28,9 @@ public:
     bool operator_audio_tx() const;
     std::string radio_dial() const;
     std::string radio_mode() const;
+    std::string_view radio_serial() const;
+    OscillatorAccess oscillator_access(std::string_view serial) const;
+    ReceiverCorrection receiver_correction(std::string_view serial) const;
     bool transmitting() const;
     bool scanning() const;
     bool satellite_tracking() const;

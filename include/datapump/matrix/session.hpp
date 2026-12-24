@@ -378,6 +378,16 @@ std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&, 
 Processing simulate(const Profile&, const Crypto&, const Search&, std::span<const std::uint16_t>,
                     const Simulation&, const Update&, std::stop_token = {}, const Observe& = {},
                     const ObserveTone& = {}, const Observe& = {});
+// Receive-only corrections for the selected radio and capture device. A
+// faster sample clock consumes more input per IQ sample. Positive shift adds
+// to the measured audio frequency (reverse the RF sign for lower sideband).
+struct ReceiveCalibration {
+    double sample_ppm = 0;
+    double shift_hz = 0;
+    double source_step() const { return 1. + sample_ppm * 1.e-6; }
+    double raw_hz(double corrected_hz) const { return (corrected_hz - shift_hz) / source_step(); }
+};
+
 // Blocking session calls, intended for a native background worker.
 // exclusive_audio selects the raw hardware route for a paired USB radio.
 // Console capture retains its shared policy. Playback already opens the
@@ -389,7 +399,8 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {},
             const audio::CaptureMonitor& = {}, bool exclusive_audio = false,
             const audio::ReceiveTuning& tuning = {},
-            audio::ChannelMode channels = audio::ChannelMode::left_mono);
+            audio::ChannelMode channels = audio::ChannelMode::left_mono,
+            ReceiveCalibration calibration = {});
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

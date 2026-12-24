@@ -158,10 +158,12 @@ precise. Only explicit Time presets enable broadcast time decoding.
 The separate frequency list offers measured audio scale and USB carrier
 observations. Use one radio and one audio device throughout. Verify the
 references before accepting them. Select **Apply calibration** to compensate
-Legacy live receive audio. **Reset calibration** restores both values to
-zero. The applied pair survives Clear received, tuning changes and audio
-restarts in the same process. Closing the application discards it. A device
-change may invalidate it, so reset before using different hardware.
+Legacy live receive audio and Matrix live FSK on the paired radio.
+**Reset calibration** restores both values to zero and clears any prior
+declaration. The applied pair survives Clear received, tuning changes and
+audio restarts in the same process. Closing the application discards it.
+Direct control matches the radio serial, while manual Legacy audio uses
+the configured device name. Reset if different hardware reuses that name.
 
 The measurements are oscillator error estimates in parts per million.
 Positive baseband means a fast sampling clock. Positive shift means a high
@@ -169,13 +171,65 @@ local oscillator. Data Pump compensates sample rate first, then translates
 the sideband in the appropriate direction, upward for USB and downward for
 LSB. It leaves AM and FM untranslated. Unknown dials and translations
 outside ±2 kHz also omit RF translation. The correction applies to
-Legacy-owned receive PCM before its decoders and observers. It changes no
-transmitter, physical oscillator, CI-V dial, Matrix or Fast audio, or system
-clock. A borrowed capture retains its owner's processing. At zero, the
-original audio bypasses both correction stages. A new capture timestamp
+Legacy-owned receive PCM before its decoders and observers. A new capture timestamp
 anchors the input sample position at the corrected rate. Output time
 advances at 8 kHz, subtracting the translation filter's 64-sample delay
 where active. This avoids applying the same ppm twice to elapsed time.
+
+Matrix applies the paired calibration as live audio enters the FSK
+receiver, using the capture sample rate and sideband mixer. Its raw PCM
+observer still sees the original audio. A borrowed capture is processed
+only once. At zero the ordinary signal path is unchanged. Applying the
+correction leaves Fast audio, transmit audio, the radio dial, physical
+oscillators and system clock alone.
+
+### Oscillator declarations
+
+The station row allows a wider search for a less stable peer. Under
+direct IC-7100 control the native limits are **Free-run** for baseband
+and **IC-7100** for shift. An RF reference by itself cannot qualify
+the audio clock. The registry uses the combined allowance for two ends,
+so a local ±0.5 ppm class corresponds to a 1 ppm pair. **Off** assumes
+zero error and stays unavailable under direct control.
+
+Only classes in the **Radio control** menu can qualify. The IC-7100 is
+currently the sole supported hardware class, so even an excellent
+measurement on that radio leaves the same two limits in place.
+**Apply calibration** still corrects measured offsets. A less stable
+radio added later could qualify for the IC-7100 limits. Choose a tighter
+model only if the peer supports it too. A clock sync or a small correction by itself
+provides no accuracy evidence. The two clocks qualify separately.
+
+* Two USB beats alone can determine a correction exactly. For tighter
+  declarations the fit needs at least two beats and a third reference.
+  The estimate uses twice the fit's sensitivity to beat errors times
+  the largest of 5 mHz, carrier RMS and retained carrier scatter.
+* With at least two WWV audio scales, the audio check uses the largest
+  retained scatter plus phase-fit uncertainty and disagreement with
+  the final estimate. A single scale can weaken the joint grade.
+* The scan uses a provisional 0.1 ppm minimum uncertainty. These are
+  engineering screens for a receiver search, without a confidence or
+  holdover guarantee. Shared propagation can make several readings agree
+  even when biased. See [NIST SP 250-67](https://www.nist.gov/system/files/documents/calibrations/sp250-67.pdf#page=145).
+  Routine scans cannot establish the much tighter GPSDO model or prove
+  that two oscillators share a reference.
+
+In **Developer mode**, open **Legacy Modem → World map → Prior calibration**
+to declare independently established accuracy. Choose **IC-7100** for
+the same Free-run baseband and IC-7100 shift limits that selecting that
+radio loads. **No declaration** withdraws the claim. This control leaves
+the numerical corrections alone. ATS Mini V4 remains a wider RF allowance
+for a peer. Neither ATS nor GPSDO is currently a selectable hardware
+class or a prior calibration.
+
+The review heading shows the remaining minutes. Permission lasts up to
+30 minutes from the oldest contributing observation or from declaring
+prior calibration. Applying the same readings again cannot renew them.
+This provisional limit includes suspend time on Linux. Retuning, warm-up
+and temperature changes can invalidate a calibration sooner. On expiry
+an unsupported choice returns to the native model when station controls
+are free. A wider peer allowance survives. The measured ppm corrections
+remain in memory until reset or exit, even when marked stale.
 
 ### What the scan proposes
 

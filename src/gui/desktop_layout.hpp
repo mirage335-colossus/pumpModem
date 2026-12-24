@@ -109,7 +109,7 @@ enum class Slot {
     legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_time_choices, legacy_hold_time, legacy_sync_clock,
-    legacy_time_scan_scope, legacy_time_precision, legacy_time_scan_status,
+    legacy_time_scan_scope, legacy_oscillator_prior, legacy_time_precision, legacy_time_scan_status,
     legacy_frequency_review, legacy_frequency_choices, legacy_apply_calibration, legacy_reset_calibration, legacy_time_scan,
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_keyer, legacy_practice_reverse, legacy_practice_guide,
@@ -172,7 +172,7 @@ struct DesktopLayout {
         auto& out = *this;
         // Lay out the modem pages in their own coordinate space. Translate
         // populated slots once, including the Matrix controls in the tab strip.
-        layout_pages(width,height-transceiver_row_height,matrix_developer_mode);
+        layout_pages(width,height-transceiver_row_height,matrix_developer_mode,developer_controls);
         for(auto& rect:slots)if(rect!=Rect{})rect.y+=transceiver_row_height;
         out[Slot::header] = {margin, 10, 145, 32};
         out[Slot::fast_mode] = {169, 12, 175, 28};
@@ -259,7 +259,7 @@ struct DesktopLayout {
     }
 private:
     static constexpr int legacy_gap=10;
-    void layout_pages(int width,int height,bool matrix_developer_mode) {
+    void layout_pages(int width,int height,bool matrix_developer_mode,bool developer_controls) {
         auto& out=*this;
         constexpr int page_top=fast_page_top-transceiver_row_height;
         constexpr int tabs_y = 227, page_y = 259;
@@ -931,9 +931,17 @@ private:
         out[Slot::legacy_frequency_choices]={width-margin-200-choice_w,265,choice_w,82};
         out[Slot::legacy_apply_calibration]={width-margin-183,266,183,action_height};
         out[Slot::legacy_reset_calibration]={width-margin-183,309,183,action_height};
-        out[Slot::legacy_time_scan_scope]={margin,368,142,field_height};
-        out[Slot::legacy_time_precision]={margin+150,368,183,field_height};
-        out[Slot::legacy_time_scan_status]={margin+341,368,legacy_width-534,field_height};
+        if(developer_controls) {
+            out[Slot::legacy_time_scan_scope]={margin,368,130,field_height};
+            out[Slot::legacy_oscillator_prior]={margin+138,368,150,field_height};
+            out[Slot::legacy_time_precision]={margin+296,368,140,field_height};
+            out[Slot::legacy_time_scan_status]={margin+444,368,legacy_width-637,field_height};
+        } else {
+            out[Slot::legacy_time_scan_scope]={margin,368,142,field_height};
+            out[Slot::legacy_oscillator_prior]={};
+            out[Slot::legacy_time_precision]={margin+150,368,183,field_height};
+            out[Slot::legacy_time_scan_status]={margin+341,368,legacy_width-534,field_height};
+        }
         out[Slot::legacy_time_scan]={width-margin-183,367,183,action_height};
         constexpr int map_y=418;
         const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));

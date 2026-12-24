@@ -1,5 +1,6 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "../oscillator_access.hpp"
 #include "frequency_history.hpp"
 #include "datapump/legacy/frequency_fit.hpp"
 #include "datapump/legacy/frequencies.hpp"
@@ -21,6 +22,9 @@ namespace datapump::gui::legacy_ui {
 // Measurements always use the original, uncompensated receiver coordinates.
 // Selecting the same reading twice must never compound an earlier correction.
 class FrequencyChoices {
+public:
+    using TimePoint=std::chrono::steady_clock::time_point;
+private:
     using Beat=legacy::detail::Beat;
     using AudioScale=legacy::detail::AudioScale;
     static constexpr auto capacity=legacy::detail::frequency_reference_limit;
@@ -32,18 +36,25 @@ class FrequencyChoices {
         unsigned seconds=0;
         double km=0;
         bool selected=false,stable=false;
+        TimePoint measured{};
+        double uncertainty=0;
         FrequencyHistory history;
     };
     std::array<Entry,capacity> entries_{};
     std::size_t size_=0;
     std::uint64_t serial_=0,scan_start_=0;
     double sample_=0,shift_=0;
+    double sample_error_=0,shift_error_=0;
+    std::string source_,applied_source_;
+    std::optional<TimePoint> sample_measured_,shift_measured_;
     bool manual_=false;
     struct Plan {
         double sample=0,shift=0;
         unsigned scales=0,beats=0,pairs=0;
         double rms=0;
         bool valid=false;
+        std::optional<TimePoint> measured;
+        double sample_sensitivity=0,shift_sensitivity=0;
     };
     unsigned selection() const {
         unsigned mask=0;
@@ -62,6 +73,7 @@ class FrequencyChoices {
             const auto& e=entries_[i];
             if(!(mask&(1u<<i)))continue;
             if(!e.stable)return {};
+            if(!p.measured||e.measured<*p.measured)p.measured=e.measured;
             // Retain distant corroboration. A longer lock gets no further
             // leverage after 30 s, since propagation errors can persist.
             const double weight=std::min(1.,e.seconds/30.)*(e.km>nearest+3000?.25:1.);
@@ -77,7 +89,10 @@ class FrequencyChoices {
             p.sample/=weights;
             for(unsigned i=0;i<p.scales;++i)
                 if(std::abs(audio[i].sample_ppm-p.sample)>25.)return p;
-            if(!p.beats) {p.shift=shift_;p.valid=true;return p;}
+            if(!p.beats) {
+                p.shift=source_==applied_source_?shift_:0;p.valid=true;
+                return p;
+            }
         }
         const std::span<const Beat> carriers(beats.data(),p.beats);
         const auto fit=legacy::detail::fit_frequencies(carriers,{audio.data(),p.scales});
@@ -89,6 +104,7 @@ class FrequencyChoices {
         }
         p.sample=fit->sample_ppm;p.shift=fit->shift_ppm;
         p.rms=fit->rms_hz;p.pairs=fit->pairs;p.valid=true;
+        p.sample_sensitivity=fit->sample_ppm_per_hz;p.shift_sensitivity=fit->shift_ppm_per_hz;
         return p;
     }
     Plan plan() const {return plan(selection());}
@@ -190,31 +206,27 @@ class FrequencyChoices {
         std::snprintf(text,sizeof text,"%+.4f",x);
         return text;
     }
-    double translation(double dial,std::string_view mode) const {
-        const double hz=shift_*1e-6*dial;
-        if(std::abs(hz)>2000)return 0;
-        if(mode=="USB"||mode=="USB-D")return hz;
-        if(mode=="LSB"||mode=="LSB-D")return -hz;
-        return 0;
-    }
 public:
     bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0,
-                 std::uint64_t segment=0) {
+                 std::uint64_t segment=0,TimePoint now=std::chrono::steady_clock::now(),
+                 std::string_view source={}) {
         if(!status.live||f.group!="Time"||f.dial_hz<10000||f.dial_hz>30000000||
            !legacy::detail::time_preset_enabled(f.time_preset))return false;
         const bool usb=f.radio_mode=="USB"&&f.audio_hz==1000;
+        const auto correction=applied(source);
         Entry e;
         e.rf=f.dial_hz+(usb?1000:0);
+        e.measured=now;
         if(std::isfinite(km)&&km>0&&km<=20100)e.km=km;
         if(status.sample_ppb&&std::abs(double(*status.sample_ppb))<=200000&&
            ((f.time_preset==legacy::TimePreset::wwv&&f.radio_mode=="AM")||
             (f.time_preset==legacy::TimePreset::wwv_usb&&usb))) {
-            const double scale=sample_+*status.sample_ppb*.001*(1+sample_*1e-6);
+            const double scale=correction.sample_ppm+*status.sample_ppb*.001*(1+correction.sample_ppm*1e-6);
             if(std::abs(scale)<=200)e.sample=scale;
         }
         const auto c=status.carrier;
         if(usb&&c.seconds>=8&&c.seconds<=60&&std::abs(double(c.offset_microhz))<=25e6) {
-            const double raw=(1000+c.offset_microhz*1e-6-translation(f.dial_hz,"USB"))/(1+sample_*1e-6);
+            const double raw=(1000+c.offset_microhz*1e-6-correction.translation(f.dial_hz,"USB"))/(1+correction.sample_ppm*1e-6);
             // RBU's nominal carrier is 200 kHz / 3. Its catalog dial is
             // rounded to integer Hz, so the expected beat is 999 2/3 Hz.
             const double nominal=f.time_preset==legacy::TimePreset::rbu&&f.dial_hz==65667?
@@ -224,10 +236,15 @@ public:
         }
         // Review scale and beat separately. A stable subcarrier can be
         // useful even if the RF carrier itself is biased by propagation.
+        // A different receiver starts a separate set of candidates. Keep
+        // the previous applied correction parked for its original device.
+        if(!e.sample&&!e.beat)return false;
+        if(source!=source_) {clear();source_=source;}
         bool changed=false;
         if(e.sample) {
-            Entry audio;audio.rf=e.rf;audio.sample=e.sample;audio.km=e.km;
+            Entry audio;audio.rf=e.rf;audio.sample=e.sample;audio.km=e.km;audio.measured=now;
             audio.seconds=30; // Minimum accepted WWV phase window.
+            audio.uncertainty=status.sample_uncertainty_ppb?status.sample_uncertainty_ppb*.001:50.;
             changed=store(audio,status.seconds,segment);
         }
         if(e.beat) {
@@ -254,11 +271,12 @@ private:
             at=0;
         }
         const auto value=e.beat?e.beat->observed_hz:*e.sample;
-        if(!e.history.add(value,e.seconds,segment,seconds))return false;
+        if(!e.history.add(value,e.seconds,segment,seconds,e.measured,e.uncertainty))return false;
         const auto summary=e.history.summarize(e.beat?.015:10.);
         if(e.beat)e.beat->observed_hz=summary.value;
         else e.sample=summary.value;
-        e.seconds=summary.seconds;e.stable=summary.stable;
+        e.seconds=summary.seconds;e.stable=summary.stable;e.measured=summary.measured.value_or(e.measured);
+        e.uncertainty=summary.spread+summary.uncertainty;
         e.id=++serial_;entries_[at]=e;
         return true;
     }
@@ -267,13 +285,18 @@ public:
         scan_start_=serial_;
         suggest();
     }
-    void configure(legacy::Settings& settings,std::string_view dial,std::string_view mode) const {
-        settings.rx_sample_ppm=sample_;
+    ReceiverCorrection applied(std::string_view source) const {
+        return source==applied_source_?ReceiverCorrection{sample_,shift_}:ReceiverCorrection{};
+    }
+    void configure(legacy::Settings& settings,std::string_view dial,std::string_view mode,
+                   std::string_view source={}) const {
+        const auto correction=applied(source);
+        settings.rx_sample_ppm=correction.sample_ppm;
         settings.rx_shift_hz=0;
-        if(dial.empty()||shift_==0)return;
+        if(dial.empty()||correction.shift_ppm==0)return;
         std::uint64_t hz=0;
         auto [end,ec]=std::from_chars(dial.data(),dial.data()+dial.size(),hz);
-        settings.rx_shift_hz=ec==std::errc{}&&end==dial.data()+dial.size()?translation(double(hz),mode):0.;
+        settings.rx_shift_hz=ec==std::errc{}&&end==dial.data()+dial.size()?correction.translation(double(hz),mode):0.;
     }
     bool toggle(std::string_view id) {
         for(std::size_t i=0;i<size_;++i)if(id==std::to_string(entries_[i].id)) {
@@ -292,13 +315,46 @@ public:
         return p.valid&&p.beats>=2&&(p.beats>=3||p.scales>0);
     }
     void clear() {size_=0;manual_=false;scan_start_=0;}
-    bool active() const {return sample_!=0||shift_!=0;}
-    void reset() {sample_=shift_=0;}
+    bool active() const {return sample_measured_.has_value()||shift_measured_.has_value();}
+    void reset() {
+        sample_=shift_=sample_error_=shift_error_=0;
+        sample_measured_.reset();shift_measured_.reset();applied_source_.clear();
+    }
+    double sample_ppm() const {return sample_;}
+    double shift_ppm() const {return shift_;}
+    std::optional<TimePoint> sample_measured() const {return sample_measured_;}
+    std::optional<TimePoint> shift_measured() const {return shift_measured_;}
+    void allow(OscillatorAccess& access,std::string_view source,TimePoint now) const {
+        if(applied_source_!=source)return;
+        if(OscillatorAccess::recent(sample_measured_,now))access.improve(true,sample_error_);
+        if(OscillatorAccess::recent(shift_measured_,now))access.improve(false,shift_error_);
+    }
     bool can_apply() const {return plan().valid;}
     bool apply() {
         const auto p=plan();
-        if(!p.valid)return false;
-        sample_=p.sample;shift_=p.shift;return true;
+        if(!p.valid||!p.measured)return false;
+        if(applied_source_!=source_)reset();
+        applied_source_=source_;
+        sample_=p.sample;sample_measured_=p.measured;
+        // Correction and permission are separate. Two points determine
+        // a line exactly and give no independent check of its accuracy.
+        double beat_error=std::max(.005,p.rms),scale_error=0;
+        for(std::size_t i=0;i<size_;++i)if(entries_[i].selected) {
+            const auto& e=entries_[i];
+            if(e.sample)scale_error=std::max(scale_error,e.uncertainty+std::abs(*e.sample-p.sample));
+            else beat_error=std::max(beat_error,e.uncertainty);
+        }
+        // Engineering allowances, not confidence intervals. The propagation
+        // floor remains even for a perfect fit to the same transmitter.
+        const bool checked=p.beats>=2&&p.beats+p.scales>=3;
+        sample_error_=checked?std::max(.1,2*p.sample_sensitivity*beat_error):0;
+        if(p.scales>=2)sample_error_=std::max(.1,scale_error);
+        else if(p.scales&&checked)sample_error_=std::max(sample_error_,scale_error);
+        if(p.beats) {
+            shift_=p.shift;shift_measured_=p.measured;
+            shift_error_=checked?std::max(.1,2*p.shift_sensitivity*beat_error):0;
+        }
+        return true;
     }
     std::string preview() const {
         const auto p=plan();

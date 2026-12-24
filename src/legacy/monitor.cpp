@@ -232,7 +232,10 @@ struct RadioSignals {
         if(calibration)value.carrier=calibration->reading().value_or(detail::CarrierReading{});
         value.live=live;
         if(screen)value.activity=screen->active();
-        if(scale&&elapsed-last_hla_tick>=70.)value.sample_ppb=scale->sample_ppb();
+        if(scale&&elapsed-last_hla_tick>=70.) {
+            value.sample_ppb=scale->sample_ppb();
+            value.sample_uncertainty_ppb=scale->uncertainty_ppb();
+        }
         if(elapsed-last_audio>1.)value.notice.evidence=TimeIndicator::silent;
         else if(elapsed<activity_until)value.notice=activity;
         else if(wwvb_phase&&wwvb_phase->awaiting_confirmation())value.notice.evidence=TimeIndicator::wwvb_pending;

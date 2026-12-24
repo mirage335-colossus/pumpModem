@@ -47,11 +47,16 @@ actions. Use **Radio control** and **Radio mode** to select manual or
 direct tuning and a sideband or mode. **RF shift (Hz)** accepts bare
 hertz or a frequency with units. **Baseband osc.** and **Shift osc.**
 describe oscillator uncertainty for the modem models. These are distinct
-from Legacy's named **Dial presets**. Selecting **IC-7100 USB** loads
-the free-running crystal baseband and IC-7100 RF model. A Matrix satellite
-plan supplies its own models. Keep both selectors visible during manual
-tuning. An active tracker supplies its own dial and mode. Check the radio's
-readback before using PTT.
+from Legacy's named **Dial presets**. Selecting **IC-7100 USB** sets
+**Free-run** at baseband and **IC-7100** at RF. The radio's RF rating
+does not specify the USB sampling clock. The menus still allow wider
+error allowances for a less stable peer. Tighter choices remain visible
+in grey. A [recent calibration](legacy-clock.md#oscillator-declarations)
+can qualify only for classes offered by Radio control. The IC-7100
+already sets the tightest available hardware limits.
+Manual control leaves the model choices unrestricted. A Matrix satellite
+plan supplies its own models. An active tracker supplies its own dial and
+mode. Check the radio's readback before using PTT.
 
 **Audio device** sets the ordinary modem input, monitor source and playback
 path. **Developer mode** reveals **Channels**. The selection survives hiding

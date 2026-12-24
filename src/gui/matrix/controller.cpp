@@ -2,6 +2,7 @@
 #include "datapump/capture_observer.hpp"
 
 #include "../audio_controls.hpp"
+#include "../oscillator_access.hpp"
 #include "../fhss_profile.hpp"
 #include "../launch_command.hpp"
 #include "../plot_render.hpp"
@@ -843,6 +844,7 @@ struct Controller::Impl {
     std::optional<double> satellite_carrier;
     SatelliteCalibrationBinding satellite_calibration;
     std::optional<std::string> station_device;
+    std::function<datapump::matrix::ReceiveCalibration()> receive_calibration;
     audio::ChannelMode station_channels=audio::ChannelMode::left_mono;
     bool external_satellite=false,station_can_play=true;
     static constexpr auto station_rx_only="USB TX unavailable · microphone or receive-only mode";
@@ -4173,6 +4175,14 @@ std::string Controller::radio_mode() const {
     if(!impl_->on_satellite)return {};
     return impl_->fields[index(Field::satellite_rig)].selected=="auto"?"usb-d":"usb";
 }
+std::string_view Controller::radio_serial() const {
+    const auto& usb=impl_->satellites.usb();
+    if(impl_->direct_usb()&&usb&&*usb)return usb->serial;
+    return {};
+}
+void Controller::set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()> fn) {
+    impl_->receive_calibration=std::move(fn);
+}
 void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play) {
     auto& p=*impl_;
     const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite;
@@ -4427,16 +4437,16 @@ void Controller::update_satellite(bool visible) {
         // manual control there, without publishing a fictitious link margin.
         if(request->loss) {
             next.path_loss_db=request->loss;next.noise_dbm_hz=-174.;
-            next.baseband_oscillator="crystal";
+            next.baseband_oscillator=ic7100.baseband;
         } else {
             next.path_loss_db=p.before_satellite->link.path_loss_db;
             next.noise_dbm_hz=p.before_satellite->link.noise_dbm_hz;
-            next.baseband_oscillator=p.before_satellite->link.baseband_oscillator;
+            next.baseband_oscillator=p.direct_usb()?ic7100.baseband:p.before_satellite->link.baseband_oscillator;
         }
         next.reserve_db=request->margin;
         next.shift_hz=*desired-satellite_audio_hz(*desired);
         next.carrier=launch_command::MatrixCarrier{*desired};
-        next.spread="hf-best";next.shift_oscillator="ic-7100";
+        next.spread="hf-best";next.shift_oscillator=ic7100.shift;
         next.waveform="auto";next.carrier_motion=launch_command::MatrixCarrierMotion{};
         next.doppler.reset();next.fhss.reset();next.fhss_list.reset();next.fhss_dwell.reset();
         next.fhss_lower.reset();next.fhss_upper.reset();
@@ -6372,7 +6382,9 @@ void Controller::activate_impl(Command command,bool scheduled) {
         courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet,
             impl_->satellites.tx_audio_offsets()};
     }
-    auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
+    const auto calibration=!transmit&&exclusive_audio&&source=="live"&&impl_->receive_calibration?
+        impl_->receive_calibration():datapump::matrix::ReceiveCalibration{};
+    auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,calibration,
         exclusive_audio,channels,stream=impl_->capture_stream(),
         tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},
         courtesy=std::move(courtesy),
@@ -6470,7 +6482,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },stream,exclusive_audio,tuning,channels);
+                },stream,exclusive_audio,tuning,channels,calibration);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};

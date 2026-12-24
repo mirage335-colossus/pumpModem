@@ -21,6 +21,9 @@ struct AudioScale {
 struct FrequencyFit {
     double sample_ppm, shift_ppm, rms_hz;
     unsigned pairs;
+    // Sensitivity of each fitted coordinate to a unit beat error. These
+    // describe the geometry, not a bound on propagation or thermal drift.
+    double sample_ppm_per_hz,shift_ppm_per_hz;
 };
 
 // Positive errors mean a fast ADC and a high radio LO, respectively.
@@ -85,6 +88,6 @@ inline std::optional<FrequencyFit> fit_frequencies(std::span<const Beat> beats,
     // must be compatible, and audio rows cannot dilute RF scatter.
     const double rms=std::sqrt(sum/beats.size());
     if(rms>3*noise)return {};
-    return FrequencyFit{sample,shift,rms,pairs};
+    return FrequencyFit{sample,shift,rms,pairs,1e6*std::sqrt(dd/total),1e6*std::sqrt(nn/total)};
 }
 } // namespace datapump::legacy::detail

@@ -118,3 +118,106 @@ void frequency_defaults() {
     require(repeat(60,30000)&&repeat(120,-130000)&&audio(5000000,30000)&&
             !checked()&&!c.can_apply(),"An unstable scale row supplied a deciding vote");
 }
+
+void frequency_calibration_age() {
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    using Clock=std::chrono::steady_clock;
+    FrequencyChoices c;
+    const auto t0=Clock::time_point{}+std::chrono::hours(1);
+    const auto t1=t0+std::chrono::minutes(10);
+    const auto t2=t1+std::chrono::minutes(10);
+    auto audio=[&](unsigned hz,unsigned second,int ppb,Clock::time_point at) {
+        legacy::TimeProgress s;s.live=true;s.seconds=second;s.sample_ppb=ppb;
+        return c.observe({"Time","",hz,"AM",100,{},"",T::wwv},s,0,1,at);
+    };
+    require(audio(2500000,60,0,t0)&&audio(5000000,60,0,t0)&&c.can_apply()&&c.apply()&&c.active(),
+            "A valid zero correction was not recorded as an applied calibration");
+    require(c.sample_measured()==t0&&!c.shift_measured(),
+            "Audio-only calibration did not timestamp only the baseband correction");
+
+    require(audio(2500000,120,0,t1)&&audio(5000000,120,0,t1)&&c.can_apply()&&c.apply()&&
+            c.sample_measured()==t0,
+            "Reapplying repeated retained evidence refreshed its original age");
+    c.clear();
+    require(c.active()&&c.sample_measured()==t0&&!c.shift_measured(),
+            "Clearing observations erased applied calibration age");
+    require(audio(2500000,60,1000,t1)&&audio(5000000,60,1000,t1)&&c.can_apply()&&c.apply()&&
+            c.sample_measured()==t1,
+            "Fresh calibration after clear did not receive its actual observation time");
+    c.reset();
+    require(!c.active()&&!c.sample_measured()&&!c.shift_measured()&&c.sample_ppm()==0&&c.shift_ppm()==0,
+            "Reset retained calibration timestamps");
+    c.clear();
+
+    auto carrier=[&](unsigned dial,Clock::time_point at,unsigned second=60) {
+        const double nominal=1000.;
+        // The next pass through the corrected PCM sees zero residual.
+        const double observed=c.active()?nominal:(nominal-dial*.25e-6)/(1+30e-6);
+        legacy::TimeProgress s;s.live=true;s.seconds=second;
+        s.carrier={int(std::lround((observed-1000)*1e6)),0,30};
+        return c.observe({"Time","",dial,"USB",1000,{},"",T::wwv_usb},s,0,2,at);
+    };
+    require(carrier(2499000,t0)&&carrier(4999000,t0)&&carrier(9999000,t0)&&c.apply()&&
+            c.sample_measured()==t0&&c.shift_measured()==t0,
+            "Carrier fit did not timestamp both oscillator corrections");
+    require(carrier(2499000,t1,120)&&carrier(4999000,t1,120)&&carrier(9999000,t1,120)&&c.apply()&&
+            c.sample_measured()==t0&&c.shift_measured()==t0,
+            "Reapplying repeated RF references refreshed the oldest inlier time");
+    c.clear();
+    require(audio(2500000,60,1000,t2)&&audio(5000000,60,1000,t2)&&c.can_apply()&&c.apply()&&
+            c.shift_measured()==t0&&c.sample_measured()==t2,
+            "Later audio-only calibration refreshed the RF correction age");
+}
+
+void calibration_limits() {
+    using gui::OscillatorAccess;
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    const auto t0=steady_clock::time_point{}+hours(1);
+    constexpr gui::RadioClass less_stable{"test","test","test","test","crystal","cb-ssb"};
+    const auto station=[&](const FrequencyChoices& c,std::string_view serial,auto now) {
+        OscillatorAccess access{less_stable};
+        c.allow(access,serial,now);
+        return access;
+    };
+    OscillatorAccess declared{less_stable};
+    require(!declared.permits(false,"ic-7100"),"Test radio already had the better RF model");
+    declared.declare("ic-7100");
+    require(declared.permits(false,"ic-7100")&&declared.permits(true,"crystal")&&
+            !declared.permits(true,"gpsdo-xo")&&!declared.permits(false,"gpsdo-tcxo"),
+            "Prior did not match the IC-7100 radio defaults");
+    gui::legacy_ui::FrequencyHistory history;
+    unsigned minute=0;
+    for(const auto value:{-.46,0.,0.,.46,.46})history.add(value,30,1,60*++minute,t0);
+    require(std::abs(history.summarize(10).spread-.552)<1e-8,
+            "Scatter failed to bound all retained measurements about the weighted mean");
+    FrequencyChoices audio;
+    legacy::TimeProgress s;s.live=true;s.seconds=60;s.sample_ppb=12000;s.sample_uncertainty_ppb=30;
+    for(unsigned rf:{2500000,5000000})
+        require(audio.observe({"Time","",rf,"AM",100,{},"",T::wwv},s,0,1,t0,"A"),"Missing scale");
+    require(audio.apply()&&!station(audio,"A",t0).permits(false,"ic-7100")&&
+            !station(audio,"A",t0).permits(true,"gpsdo-xo")&&audio.applied("B").sample_ppm==0&&
+            audio.applied("A").sample_ppm==12,"Audio-only calibration crossed radios or unlocked RF");
+    FrequencyChoices c;
+    auto beat=[&](unsigned dial,std::string_view source,auto now) {
+        legacy::TimeProgress s;s.live=true;s.seconds=60;
+        s.carrier={int(std::lround(-double(dial)*.25)),0,60};
+        return c.observe({"Time","",dial,"USB",1000,{},"",T::wwv_usb},s,0,1,now,source);
+    };
+    require(beat(2499000,"A",t0)&&beat(4999000,"A",t0)&&beat(9999000,"A",t0+minutes(2))&&
+            !station(c,"A",t0+minutes(2)).permits(false,"ic-7100")&&c.apply(),
+            "Well-separated corroborated carriers failed");
+    const auto fit=station(c,"A",t0+minutes(3));
+    require(fit.permits(false,"ic-7100")&&!fit.permits(false,"gpsdo-xo")&&
+            !fit.permits(true,"gpsdo-xo")&&!station(c,"B",t0+minutes(3)).permits(false,"ic-7100")&&
+            c.apply()&&
+            !station(c,"A",t0+minutes(30)).permits(false,"ic-7100"),
+            "RF grade did not follow fitted geometry and oldest measurement");
+    require(beat(9999000,"B",t0+minutes(4))&&!c.can_apply()&&c.applied("A").shift_ppm>.24,
+            "Mixed two different radios' evidence or discarded an applied fit during a new survey");
+    OscillatorAccess precise{less_stable};
+    precise.improve(false,.00005);
+    require(precise.permits(false,"ic-7100")&&!precise.permits(false,"gpsdo-ocxo")&&
+            !precise.permits(false,"baseband-clock"),"Measured precision exceeded supported radio classes");
+}

@@ -424,18 +424,21 @@ const std::vector<Control>& screen() {
             "Freeze this observation for review. The estimate advances with elapsed time."),
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
             "Apply the reviewed correction to this computer. This requires system clock permission."),
-        [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"Legacy RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
-            "Weighted fit of carrier pairs and WWV modulation. Pairs may share a frequency. Apply corrects Legacy receive audio until reset or exit.");
+        [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
+            "Weighted fit of carrier pairs and WWV modulation. Pairs may share a frequency. Apply corrects Legacy receive audio and paired Matrix live FSK receive until reset or exit.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
             "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No stable references yet";return c;}(),
         action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
-            "Replace the indicated Legacy receive corrections with the selected estimates. Restarts capture."),
+            "Apply the selected estimates to Legacy RX and paired Matrix live FSK RX. Restarts capture. Precision is limited to supported radio classes."),
         action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,
-            "Return both Legacy receive corrections to zero and restart capture."),
+            "Clear prior accuracy and both receive corrections. Restarts capture."),
         placed(Kind::choice,Field::legacy_time_scan_scope,"Time scan",Slot::legacy_time_scan_scope,Page::legacy_map,
             "Receive-only scan with the IC-7100. Regional favors nearby time services. All covers supported time dials. HF USB scans the WWV frequencies."),
+        [] {auto c=placed(Kind::choice,Field::legacy_oscillator_prior,"Prior calibration",Slot::legacy_oscillator_prior,Page::legacy_map,
+            "Declare radio-equivalent accuracy for 30 minutes. IC-7100 means Free-run baseband and IC-7100 RF. A declaration leaves receive corrections unchanged.");
+            c.developer_only=true;return c;}(),
         placed(Kind::choice,Field::legacy_time_precision,"Precision target",Slot::legacy_time_precision,Page::legacy_map,
             "Quick tests 0.5 s of audio, then revisits weak settings once if agreement is insufficient. Standard and Fine listen through fades."),
         [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress · IC-7100",Slot::legacy_time_scan_status,Page::legacy_map,

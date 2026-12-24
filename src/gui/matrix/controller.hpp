@@ -12,6 +12,7 @@
 #include <string_view>
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
+namespace datapump::matrix { struct ReceiveCalibration; }
 namespace datapump::gui { struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
 
 namespace datapump::gui::matrix_ui {
@@ -51,6 +52,10 @@ public:
     bool tune_scale(const ScalePoint&);
     std::string radio_dial() const;
     std::string radio_mode() const;
+    std::string_view radio_serial() const;
+    // Sample a paired station's correction once on the GUI thread, when
+    // starting the live receiver. The capture worker owns its copy.
+    void set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()>);
     // Console can borrow another controller's radio without taking over
     // tuning. Empty PCM reserves the route until pairing succeeds.
     void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true);

@@ -75,8 +75,11 @@ The scanner checks agreeing references as they arrive. Review the
 suggested shift and baseband errors, the number of comparisons and the
 scatter. Click a row to include or exclude it manually.
 **Hold average** reviews the selected offsets. **Apply calibration**
-independently applies the frequency estimates to Legacy reception until
-reset or exit. See [scan targets and calibration](legacy-clock.md#scan-and-review-several-references)
+applies the frequency estimates to Legacy reception and paired Matrix
+live FSK reception until reset or exit. The [oscillator menu limits](legacy-clock.md#oscillator-declarations)
+expire separately. Developer mode adds **Prior calibration** beside
+the scan settings for a recent independent calibration.
+See [scan targets and calibration](legacy-clock.md#scan-and-review-several-references)
 for listening times, the station location, selection criteria and limits.
 
 For a single reading, choose **Hold latest time** and review the correction again. Choose

@@ -21,6 +21,7 @@
 #include "datapump/runtime.hpp"
 #include <charconv>
 #include <cmath>
+#include <ctime>
 #include <deque>
 #include "plots.hpp"
 #include "practice_display.hpp"
@@ -34,6 +35,16 @@ namespace datapump::gui::legacy_ui {
 static_assert(Waterfall::wheel_rows==ui::legacy_waterfall_wheel_rows);
 using F=ui::Field;using C=ui::Command;
 namespace {
+// A system-time correction must never renew a calibration. Include laptop
+// suspend where the operating system supplies a suspend-aware clock.
+OscillatorAccess::Time elapsed_time() {
+#if defined(__linux__) && defined(CLOCK_BOOTTIME)
+    timespec ts{};
+    if(clock_gettime(CLOCK_BOOTTIME,&ts)==0)
+        return OscillatorAccess::Time{std::chrono::seconds(ts.tv_sec)+std::chrono::nanoseconds(ts.tv_nsec)};
+#endif
+    return std::chrono::steady_clock::now();
+}
 using Mode=legacy::Mode;
 using Keyer=legacy::MorseKeyer;
 constexpr char follow_audio[]="follow-audio";
@@ -110,6 +121,9 @@ struct Controller::Impl {
     ClockJob clock;
     TimeChoices choices;
     FrequencyChoices frequency_refs;
+    std::string capture_source,prior_serial;
+    std::optional<OscillatorAccess::Time> declared;
+    std::string calibration_status;
     Ft8Cue ft8_cue;
     std::uint64_t capture_segment=0;
     PracticeDisplay exercise;
@@ -272,7 +286,7 @@ struct Controller::Impl {
     }
     Impl(std::function<bool()> acquire,ClockSetter set_clock,matrix_ui::SatelliteHardware hardware,ScanClock now)
         :satellites(fields,hardware),console_rig(fields,std::move(hardware)),
-         scan_clock(now?std::move(now):ScanClock{std::chrono::steady_clock::now}),
+         scan_clock(now?std::move(now):ScanClock{elapsed_time}),
          clock(std::move(set_clock)),acquire_audio(std::move(acquire)) {
         scan_summary();
         f(F::legacy_labels).visible=false;
@@ -322,6 +336,10 @@ struct Controller::Impl {
         f(F::legacy_time_precision).options={{"quick","Quick · adaptive"},{"standard","Standard · ≤5 min"},{"fine","Fine · ≤9 min"}};
         f(F::legacy_time_precision).selected="quick";
         f(F::legacy_time_scan_status).text="One pass · receive only";
+        auto& prior=f(F::legacy_oscillator_prior);
+        prior.options={{"auto","No declaration"}};
+        for(const auto& radio:radio_classes)prior.options.push_back({radio.id,radio.name});
+        prior.selected="auto";
         time_readout();frequency_rows();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
         verification_status();
@@ -667,10 +685,39 @@ struct Controller::Impl {
         default:return text+"\nKeep the receiver tuned through consecutive complete frames.";
         }
     }
+    void revoke_prior() {
+        declared.reset();prior_serial.clear();
+        f(F::legacy_oscillator_prior).selected="auto";
+    }
+    void calibration_readout(bool force=false) {
+        const auto now=scan_clock();
+        auto remaining=[&](auto when) {
+            if(!OscillatorAccess::recent(when,now))return std::string("stale");
+            return std::to_string(std::chrono::ceil<std::chrono::minutes>(
+                OscillatorAccess::lifetime-(now-*when)).count())+"m";
+        };
+        if(declared) {
+            const auto serial=console_rig.scan_serial();
+            if(prior_serial.empty())prior_serial=serial;
+            if(!OscillatorAccess::recent(declared,now)||(!serial.empty()&&serial!=prior_serial))revoke_prior();
+        }
+        std::string status;
+        if(declared)status="Prior "+f(F::legacy_oscillator_prior).selected+" "+remaining(declared);
+        if(frequency_refs.active()) {
+            if(!status.empty())status+=" · ";
+            status+="BB "+remaining(frequency_refs.sample_measured());
+            if(frequency_refs.shift_measured())status+=" RF "+remaining(frequency_refs.shift_measured());
+        }
+        if(!force&&calibration_status==status)return;
+        calibration_status=std::move(status);
+        auto& review=f(F::legacy_frequency_review);
+        review.display_text=calibration_status;
+        review.text=frequency_refs.preview();
+        ++revision;
+    }
     void frequency_rows() {
         frequency_refs.publish(f(F::legacy_frequency_choices));
-        f(F::legacy_frequency_review).text=frequency_refs.preview();
-        ++revision;
+        calibration_readout(true);
     }
     void time_rows() {
         choices.publish(f(F::legacy_time_choices));
@@ -719,6 +766,7 @@ struct Controller::Impl {
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit&&!observing();
         f(F::legacy_time_scan_scope).enabled=f(F::legacy_time_precision).enabled=edit&&!borrowed()&&!satellites.visible();
+        f(F::legacy_oscillator_prior).enabled=edit&&!borrowed()&&!satellites.visible()&&f(F::legacy_rig).selected=="usb";
         f(F::legacy_time_preset).enabled=edit&&!observing()&&!satellites.visible();
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
         f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
@@ -1093,6 +1141,22 @@ std::string Controller::radio_mode() const {
     const auto& p=*impl_;
     return p.satellites.visible()?p.satellites.radio_mode():p.console_rig.radio_mode();
 }
+std::string_view Controller::radio_serial() const {
+    const auto& p=*impl_;
+    return p.satellites.visible()?p.satellites.scan_serial():p.console_rig.scan_serial();
+}
+OscillatorAccess Controller::oscillator_access(std::string_view serial) const {
+    const auto& p=*impl_;
+    const auto now=p.scan_clock();
+    OscillatorAccess access;
+    if(!serial.empty())p.frequency_refs.allow(access,serial,now);
+    if(OscillatorAccess::recent(p.declared,now)&&(p.prior_serial.empty()||serial==p.prior_serial))
+        access.declare(p.f(F::legacy_oscillator_prior).selected);
+    return access;
+}
+ReceiverCorrection Controller::receiver_correction(std::string_view serial) const {
+    return serial.empty()?ReceiverCorrection{}:impl_->frequency_refs.applied(serial);
+}
 bool Controller::transmitting() const {
     const auto& p=*impl_;
     return p.pending_tx||p.snapshot.transmitting||p.cancelling||p.radio_output;
@@ -1293,6 +1357,7 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::poll() {
     auto& p=*impl_;
+    if(p.declared||p.frequency_refs.active())p.calibration_readout();
     if(p.suspended&&!p.closing) {
         // Drain already admitted jobs without reopening capture, scanning
         // directories or admitting another verification from received text.
@@ -1346,7 +1411,8 @@ void Controller::poll() {
             }
             if(row&&!observed.loss&&observed.time_status&&p.time_status&&
                !p.suite_running&&!p.practicing&&!p.observing()&&!p.satellites.visible()&&
-               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),observed.capture_segment))p.frequency_rows();
+               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),
+                                        observed.capture_segment,p.scan_clock(),p.capture_source))p.frequency_rows();
             if(observed.time) {
                 p.clock.receive(*observed.time);
                 if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
@@ -1494,8 +1560,10 @@ void Controller::poll() {
             }
             return;
         }
-        if(!simplex&&!p.suite_running&&!p.practicing)
-            p.frequency_refs.configure(settings,radio_dial(),radio_mode());
+        if(!simplex&&!p.suite_running&&!p.practicing) {
+            p.capture_source=p.controlled()?std::string(radio_serial()):"manual:"+settings.device;
+            p.frequency_refs.configure(settings,radio_dial(),radio_mode(),p.capture_source);
+        }
         p.session.configure(settings);p.reconfigure=false;p.failed=false;p.satellite_wait.clear();
         if(simplex) {
             const auto& submitted=*p.pending_tx;
@@ -1607,6 +1675,19 @@ void Controller::select(F field,std::string value) {
     dismiss_distress();
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}
     if(p.closing||p.suite_running||!p.f(field).enabled)return;
+    if(field==F::legacy_oscillator_prior) {
+        auto& prior=p.f(field);
+        if(!p.time_page||!p.selected||p.borrowed()||p.scan||transmitting()||
+           std::ranges::find(prior.options,value,&ui::Option::id)==prior.options.end())return;
+        p.revoke_prior();
+        if(value!="auto") {
+            prior.selected=std::move(value);
+            p.prior_serial=p.console_rig.scan_serial();
+            p.declared=p.scan_clock();
+        }
+        p.calibration_readout(true);
+        return;
+    }
     if(field==F::legacy_time_scan_scope||field==F::legacy_time_precision) {
         if(std::ranges::any_of(p.f(field).options,[&](const auto& o){return value==o.id;})) {
             p.f(field).selected=std::move(value);++p.revision;
@@ -1647,6 +1728,7 @@ void Controller::select(F field,std::string value) {
     }
     if(field==F::legacy_rig) {
         if(p.console_rig.select(value)) {
+            if(value=="manual") {p.revoke_prior();p.calibration_readout(true);}
             p.radio_tx_error.clear();p.changed_settings();
         }
         return;
@@ -1858,7 +1940,7 @@ void Controller::activate(C command) {
             ++p.revision;return;
         }
         if(command==C::legacy_apply_calibration||command==C::legacy_reset_calibration) {
-            if(command==C::legacy_reset_calibration)p.frequency_refs.reset();
+            if(command==C::legacy_reset_calibration) {p.frequency_refs.reset();p.revoke_prior();}
             else if(!p.frequency_refs.apply())return;
             p.frequency_rows();p.retune();p.changed_settings();return;
         }
@@ -2083,7 +2165,7 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_apply_calibration||command==C::legacy_reset_calibration)
         return !p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling&&!p.suite_running&&
                !p.practicing&&!p.borrowed()&&
-               (command==C::legacy_apply_calibration?p.frequency_refs.can_apply():p.frequency_refs.active());
+               (command==C::legacy_apply_calibration?p.frequency_refs.can_apply():p.frequency_refs.active()||p.declared);
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.choices.selected()||p.clock.can_hold());
     if(command==C::legacy_sync_clock)return p.clock.can_sync()&&!p.pending_tx&&!p.snapshot.transmitting;
     if(command==C::legacy_fill_practice||command==C::legacy_sending_check) {

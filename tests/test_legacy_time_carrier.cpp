@@ -106,6 +106,7 @@ void sample_scale() {
                 scale.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,pcm.size()-i)));
             auto result=scale.sample_ppb();
             require(result&&std::abs(*result-ppm*1000)<1000,"Sample scale incorrect");
+            require(scale.uncertainty_ppb()>0,"Sample-scale uncertainty was not bounded");
         }
         for(auto pcm:{scale_signal(usb,0.,false),scale_signal(usb,250.),
                       scale_signal(usb,0.,true,true)}) {
@@ -115,10 +116,11 @@ void sample_scale() {
         auto pcm=scale_signal(usb,30.);
         TimeScale scale(usb);scale.push(pcm);
         require(scale.sample_ppb().has_value(),"Scale before fade");
+        require(scale.uncertainty_ppb()>0,"Qualified scale has no uncertainty estimate");
         scale.push(std::vector<float>(5*rate,0.f));
-        require(!scale.sample_ppb(),"Stale scale after fade");
+        require(!scale.sample_ppb()&&!scale.uncertainty_ppb(),"Stale scale after fade");
         scale.push(std::vector<float>(rate,std::numeric_limits<float>::quiet_NaN()));
-        require(!scale.sample_ppb(),"Nonfinite scale retained");
+        require(!scale.sample_ppb()&&!scale.uncertainty_ppb(),"Nonfinite scale retained");
     }
 }
 void absent() {

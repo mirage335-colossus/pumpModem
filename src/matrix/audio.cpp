@@ -451,8 +451,11 @@ struct IngressReview {
 class CaptureDating {
 public:
     std::optional<CaptureDate> observe(std::size_t frames, const std::optional<audio::TimePrediction>& timing,
-                                       bool refresh_tuning = false) {
-        constexpr double nominal_step = 1. / audio_sample_rate;
+                                       bool refresh_tuning, double source_step) {
+        // Device timestamps already describe the physical input clock. Only
+        // the ingress fallback needs an estimate of raw seconds per frame.
+        const double input_rate = audio_sample_rate * source_step;
+        const double nominal_step = 1. / input_rate;
         constexpr auto wall_step = std::chrono::milliseconds(250);
         constexpr auto provider_hold_frames = 2 * audio_sample_rate;
         // A sparse refresh keeps the affine UTC estimate nearby over long
@@ -500,8 +503,8 @@ public:
                 // Date the first frame at producer ingress, allowing for this
                 // chunk's duration. Unknown device buffering remains in the estimate.
                 const auto seconds = std::chrono::duration<long double>(clock.wall.time_since_epoch()).count() -
-                    static_cast<long double>(frames) / audio_sample_rate;
-                const auto nominal_seconds = static_cast<long double>(frame_) / audio_sample_rate;
+                    static_cast<long double>(frames) / input_rate;
+                const auto nominal_seconds = static_cast<long double>(frame_) / input_rate;
                 const auto phase = seconds - nominal_seconds;
                 if (!ingress_review_ || clock_step) {
                     ingress_review_.emplace(IngressReview{phase, phase, frame_, clock.steady});
@@ -803,8 +806,14 @@ private:
 
 class IqResamplers {
 public:
-    IqResamplers(std::uint32_t from, std::uint32_t to, audio::ResamplingBand band = audio::ResamplingBand::standard)
-        : real_(from, to, false, band), imag_(from, to, false, band) {}
+    IqResamplers(std::uint32_t from, std::uint32_t to, audio::ResamplingBand band = audio::ResamplingBand::standard,
+                 double sample_ppm = 0)
+        : real_(from, to, sample_ppm != 0, band), imag_(from, to, sample_ppm != 0, band) {
+        if (sample_ppm != 0) {
+            real_.initialize_timing(0, sample_ppm * 1.e-6);
+            imag_.initialize_timing(0, sample_ppm * 1.e-6);
+        }
+    }
 
     double passband_hz() const noexcept { return real_.passband_hz(); }
 
@@ -841,13 +850,15 @@ class CaptureConverter {
     std::optional<IqResamplers> interpolation_;
     std::uint32_t interpolation_clock_scale_;
     std::optional<double> mix_phase_;
+    ReceiveCalibration calibration_;
 
 public:
-    explicit CaptureConverter(const Profile& profile)
+    explicit CaptureConverter(const Profile& profile, ReceiveCalibration calibration = {})
         : input_(audio_sample_rate, profile.sub9() ? sub9_intermediate_rate :
                  profile.wide_audio_capture() || profile.iq_rate() == sample_rate ? profile.iq_rate() : baseband_rate,
-                 profile.wide_audio_capture() ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard),
-          interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1) {
+                 profile.wide_audio_capture() ? audio::ResamplingBand::wide_audio : audio::ResamplingBand::standard,
+                 calibration.sample_ppm),
+          interpolation_clock_scale_(profile.sub9() ? sub9_clock_scale : 1), calibration_(calibration) {
         // The second stage selects the exact 1:75 ratio. Express both of its
         // rates in units of 1/25 Hz to reuse the integer-rate kernel.
         if (profile.sub9())
@@ -860,8 +871,9 @@ public:
     }
 
     double passband_hz() const noexcept {
-        return interpolation_ ? std::min(input_.passband_hz(),
-            interpolation_->passband_hz() / interpolation_clock_scale_) : input_.passband_hz();
+        const auto first_band = input_.passband_hz() * std::min(1., calibration_.source_step());
+        return interpolation_ ? std::min(first_band,
+            interpolation_->passband_hz() / interpolation_clock_scale_) : first_band;
     }
 
     template<class Consume>
@@ -869,6 +881,10 @@ public:
                  const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false,
                  double rate_hz_s = 0) {
         std::vector<float> real(input.size()), imag(input.size());
+        // The mixer precedes the clock correction. Express the requested
+        // audio center and the quadratic phase term in raw input frames.
+        center_hz = calibration_.raw_hz(center_hz);
+        rate_hz_s /= calibration_.source_step() * calibration_.source_step();
         double phase = continuous_phase && mix_phase_ ? *mix_phase_ :
             detail::audio_carrier_phase(center_hz, input_frame);
         const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
@@ -1056,8 +1072,12 @@ private:
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
-            bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels) {
+            bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels,
+            ReceiveCalibration calibration) {
     profile.validate();
+    if (!std::isfinite(calibration.sample_ppm) || std::abs(calibration.sample_ppm) > 200 ||
+        !std::isfinite(calibration.shift_hz) || std::abs(calibration.shift_hz) > 2000)
+        throw Error("Invalid Matrix receive calibration");
     auto search = requested;
     search.validate(profile.iq_rate());
     if (search.helper_assistance && profile.receive_audio_center_hz() != grid_center_hz)
@@ -1074,7 +1094,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::atomic<bool> ended{false};
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
-    CaptureConverter converter(profile);
+    CaptureConverter converter(profile, calibration);
     std::optional<detail::PilotTuner> pilot_tuner;
     if (detail::PilotTuner::eligible(profile, search))
         pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
@@ -1156,7 +1176,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     execution::Thread converter_worker([&] {
         try {
             const auto pcm_per_iq = static_cast<long double>(audio_sample_rate) * profile.iq_sample_period_ns() /
-                1'000'000'000;
+                1'000'000'000 * calibration.source_step();
             std::uint64_t next_iq = 0;
             std::uint64_t dated_pcm = 0;
             std::optional<CaptureDate> date;
@@ -1174,7 +1194,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 gap.discontinuity = true;
                 if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
                     throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
-                converter = CaptureConverter(profile);
+                converter = CaptureConverter(profile, calibration);
                 if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
                 next_iq = 0;
                 date.reset();
@@ -1261,9 +1281,9 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                             count = static_cast<std::size_t>(std::min<long double>(count, std::max(1.L, frames)));
                             const double center = center_frequency + segment->offset_hz;
                             const double last_center = center + segment->rate_hz_s * (count - 1) * step;
-                            valid = std::isfinite(center) && std::isfinite(last_center) &&
-                                center > 0 && center < audio_sample_rate / 2. &&
-                                last_center > 0 && last_center < audio_sample_rate / 2.;
+                            const double raw = calibration.raw_hz(center), last_raw = calibration.raw_hz(last_center);
+                            valid = raw > 0 && raw < audio_sample_rate / 2. &&
+                                last_raw > 0 && last_raw < audio_sample_rate / 2.;
                         }
                         if (!valid) {
                             break_tuning();
@@ -1347,7 +1367,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             [&](std::span<const float> samples) {
                 if (stop.stop_requested()) return false;
                 const auto date = (use_utc || tuning) ?
-                    dating.observe(samples.size(), std::exchange(next_timing, std::nullopt), bool(tuning)) : std::nullopt;
+                    dating.observe(samples.size(), std::exchange(next_timing, std::nullopt), bool(tuning),
+                                   calibration.source_step()) : std::nullopt;
                 return queue.put(samples, date, capture_may_block.load(), stop);
             }, stop,
             [&](const audio::StreamFormat& format) {
@@ -1367,8 +1388,9 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
                 const auto required_high = search.helper_assistance
                     ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
-                if (required_low < 175 || !(format.usable_passband_hz >= required_high) ||
-                    (profile.wide_eme_capture && !(required_high < format.hardware_rate / 2.)))
+                const auto raw_high = calibration.raw_hz(required_high);
+                if (calibration.raw_hz(required_low) < 175 || !(format.usable_passband_hz >= raw_high) ||
+                    (profile.wide_eme_capture && !(raw_high < format.hardware_rate / 2.)))
                     throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);

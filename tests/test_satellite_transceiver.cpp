@@ -162,6 +162,69 @@ void preset(const matrix_ui::SatelliteHardware& hardware) {
     app.close();
     poll_until(app,[&]{return app.finished();},"Preset application did not close");
 }
+void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
+    auto now=std::chrono::steady_clock::time_point{}+1h;
+    hardware.elapsed_clock=[&]{return now;};
+    Application app({.simulation=true},std::move(hardware));
+    app.start();
+    constexpr auto base=F::transceiver_baseband,rf=F::transceiver_shift;
+    const auto& prior=declaration([](const auto& c){return c.field==F::legacy_oscillator_prior;});
+    const auto allowed=[&](F id,std::string_view model) {
+        const auto& choices=app.field(id).options;
+        const auto it=std::ranges::find(choices,model,&ui::Option::id);
+        check(it!=choices.end(),"Missing oscillator choice "+std::string(model));
+        return it->enabled;
+    };
+    check(allowed(base,"off")&&allowed(rf,"gpsdo-ocxo")&&allowed(rf,"baseband-clock"),
+          "Manual station inherited a hardware limit");
+    app.select(base,"gpsdo-xo");
+    app.select(rf,"cb-ssb");
+    app.select(F::transceiver_radio,"usb");
+    check(app.field(base).selected=="crystal"&&app.field(rf).selected=="ic-7100"&&
+          !allowed(base,"off")&&!allowed(base,"gpsdo-xo")&&allowed(rf,"crystal")&&
+          allowed(rf,"cb-ssb")&&allowed(rf,"ic-7100")&&!allowed(rf,"baseband-clock")&&
+          !allowed(rf,"gpsdo-tcxo"),"Hardware selection did not load and limit both clocks");
+    app.select(rf,"cb-ssb");
+    app.select(rf,"gpsdo-ocxo");
+    app.select(F::matrix_link_shift_oscillator,"off");
+    app.tick();
+    check(app.field(rf).selected=="cb-ssb","Direct selection bypassed a grey option or lost peer allowance");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);
+    check(!app.control(prior).visible,"Prior calibration leaked outside Developer mode");
+    app.select(prior.field,"ic-7100");
+    check(app.field(prior.field).selected=="auto","A hidden prior control changed the hardware model");
+    app.toggle(F::developer_mode,true);
+    check(app.control(prior).visible&&app.control(prior).enabled&&app.field(prior.field).options.size()==2,
+          "Developer choices differ from available hardware classes");
+    app.select(prior,"gpsdo-shared");
+    check(app.field(prior.field).selected=="auto","Unsupported class was declared");
+    app.select(prior,"ic-7100");
+    check(app.field(prior.field).selected=="ic-7100"&&app.field(base).selected=="crystal"&&
+          !allowed(base,"gpsdo-xo")&&!allowed(rf,"baseband-clock")&&!allowed(rf,"gpsdo-tcxo")&&
+          app.field(rf).selected=="cb-ssb","Prior exceeded IC-7100 accuracy or replaced a wider model");
+    now+=30min-1s;
+    app.tick();
+    check(app.field(prior.field).selected=="ic-7100","Valid prior expired early");
+    app.toggle(F::developer_mode,false);
+    app.select(F::fast_mode,"fast");
+    now+=1s;
+    app.tick();
+    check(app.field(base).selected=="crystal"&&app.field(rf).selected=="cb-ssb"&&
+          !allowed(rf,"gpsdo-ocxo"),"Unexpected hardware models after modem handoff");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);app.toggle(F::developer_mode,true);
+    app.tick();
+    check(app.field(prior.field).selected=="auto","Expired declaration still displayed");
+    app.select(prior,"ic-7100");
+    app.activate(C::legacy_reset_calibration);
+    check(app.field(prior.field).selected=="auto"&&app.field(rf).selected=="cb-ssb",
+          "Reset retained the prior or dropped a looser model");
+    app.select(F::transceiver_radio,"manual");
+    check(allowed(base,"off")&&allowed(rf,"gpsdo-xo"),"Manual lost access to the full menu");
+    app.close();
+    poll_until(app,[&]{return app.finished();},"Oscillator fixture did not close");
+}
 void settings(Application& app) {
     check_header(app,false);
     check(!app.control(row(F::transceiver_channels)).visible,"Channels exposed outside Developer mode");
@@ -545,6 +608,7 @@ int main() {
         hardware.satellite_clock=[&] {return wall;};
         screensaver(hardware);
         preset(hardware);
+        oscillator_limits(hardware);
         Application app({.simulation=true},std::move(hardware));
         app.start();
         settings(app);

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <limits>
 #include <span>
 
 namespace datapump::legacy::detail {
@@ -30,13 +31,14 @@ class TimeScale {
     C accumulated_{};
     bool valid_=true;
     std::optional<int> estimate_;
+    std::uint16_t uncertainty_ppb_=0;
 
     C at(unsigned i) const noexcept {
         return bins_[(write_+capacity-count_+i)%capacity];
     }
     void clear() noexcept {
         block_count_=write_=count_=0;
-        accumulated_={};estimate_.reset();
+        accumulated_={};estimate_.reset();uncertainty_ppb_=0;
     }
     struct Line {double slope=0.,intercept=0.,rms=0.;};
     struct Point {double t,phase,weight;};
@@ -131,6 +133,18 @@ class TimeScale {
         const double ppb=-df/(100.+df)*1e9;
         if(!std::isfinite(ppb)||std::abs(ppb)>200000.)return;
         estimate_=static_cast<int>(std::llround(ppb));
+        // A practical screening bound, not a confidence interval. Add the
+        // first/last half-window slope disagreement, the full-fit phase
+        // residual converted across the observed time span, and one ppb for
+        // reported integer quantization. HF propagation and receiver errors
+        // can be correlated across this whole observation and are not covered.
+        const double span=points[used-1].t-points[0].t;
+        const double split_ppb=std::abs(first->slope-last->slope)*1e9/(tau*scale*100.);
+        const double residual_ppb=all->rms*1e9/(tau*scale*100.*span);
+        const double bound=std::ceil(split_ppb+residual_ppb+1.);
+        uncertainty_ppb_=bound>=std::numeric_limits<std::uint16_t>::max()?
+            std::numeric_limits<std::uint16_t>::max():
+            static_cast<std::uint16_t>(std::max(1.,bound));
     }
     void process() noexcept {
         if(usb_)carrier_.push(input_);
@@ -176,6 +190,7 @@ public:
         }
     }
     std::optional<int> sample_ppb() const noexcept {return estimate_;}
+    std::uint16_t uncertainty_ppb() const noexcept {return estimate_?uncertainty_ppb_:0;}
 };
 
 } // namespace datapump::legacy::detail

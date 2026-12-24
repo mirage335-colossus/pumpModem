@@ -213,7 +213,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
-                             Slot::legacy_time_scan_scope,Slot::legacy_time_precision,Slot::legacy_time_scan_status,Slot::legacy_time_scan,
+                             Slot::legacy_time_scan_scope,Slot::legacy_oscillator_prior,Slot::legacy_time_precision,Slot::legacy_time_scan_status,Slot::legacy_time_scan,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
                              Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
@@ -339,9 +339,11 @@ void legacy_compact_geometry() {
         check(freq.label_above().y>=review.y+review.h&&measures.x>freq.x+freq.w&&measures.x+measures.w<apply.x&&
               apply.y+apply.h<reset.y&&reset.y+reset.h<=map.label_above().y&&freq.y+freq.h<=map.label_above().y,
               "Frequency calibration overlaps adjacent controls");
-        const auto scope=layout[Slot::legacy_time_scan_scope],precision=layout[Slot::legacy_time_precision],
+        const auto scope=layout[Slot::legacy_time_scan_scope],prior=layout[Slot::legacy_oscillator_prior],
+            precision=layout[Slot::legacy_time_precision],
             progress=layout[Slot::legacy_time_scan_status],scan_time=layout[Slot::legacy_time_scan];
-        check(scope.label_above().y>=freq.y+freq.h&&scope.x+scope.w<precision.x&&
+        check(scope.label_above().y>=freq.y+freq.h&&scope.x+scope.w<prior.x&&
+              prior.x+prior.w<precision.x&&
               precision.x+precision.w<progress.x&&progress.w>200&&progress.x+progress.w<scan_time.x&&
               scan_time.y+scan_time.h<=map.label_above().y,"Time scan controls overlap");
         const auto contestia=layout[Slot::legacy_map_contestia];
@@ -401,6 +403,12 @@ void legacy_compact_geometry() {
               start.w>=160&&add.y==group.y&&group.y==remove.y&&remove.y==scan_clear.y&&scan_clear.y==start.y&&
               start.y+start.h<scan_status.y&&scan_status.y+scan_status.h<rf_detail.label_above().y&&rf_detail.h>=90,
               "Legacy scan actions must fit below their lists without obscuring status or radio details");
+        const DesktopLayout baseline(size.w,size.h,false,false,false,false,false);
+        check(baseline[Slot::legacy_oscillator_prior]==Rect{}&&
+              baseline[Slot::legacy_time_precision].x==margin+150&&
+              baseline[Slot::legacy_time_scan_status].x==margin+341&&
+              baseline[Slot::legacy_time_scan_status].w==size.w-2*margin-534,
+              "Hidden developer calibration control must return its space to the ordinary time scan row");
     }
 }
 void fast_responsive_geometry() {

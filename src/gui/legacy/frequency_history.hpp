@@ -1,8 +1,10 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace datapump::gui::legacy_ui {
 
@@ -10,12 +12,23 @@ namespace datapump::gui::legacy_ui {
 // from overlapping fits of up to 60 seconds. Neither extra polls nor another
 // visit to this RF frequency may create an additional vote.
 class FrequencyHistory {
-    struct Reading {double value;unsigned seconds;};
+public:
+    using TimePoint=std::chrono::steady_clock::time_point;
+    struct Summary {
+        double value=0;
+        unsigned seconds=0;
+        bool stable=false;
+        std::optional<TimePoint> measured;
+        double spread=0,uncertainty=0;
+    };
+private:
+    struct Reading {double value;unsigned seconds;TimePoint measured;double uncertainty;};
     std::array<Reading,24> readings_{};
     unsigned count_=0;
     std::uint64_t segment_=0,minute_=0;
 public:
-    bool add(double value,unsigned seconds,std::uint64_t segment,std::uint64_t elapsed) {
+    bool add(double value,unsigned seconds,std::uint64_t segment,std::uint64_t elapsed,
+             TimePoint measured=std::chrono::steady_clock::now(),double uncertainty=0) {
         const auto minute=elapsed?(elapsed-1)/60:0;
         if(!count_||segment!=segment_||minute!=minute_) {
             if(count_==readings_.size()) {
@@ -25,16 +38,11 @@ public:
             ++count_;segment_=segment;minute_=minute;
         } else {
             const auto& last=readings_[count_-1];
-            if(last.seconds>seconds||(last.seconds==seconds&&last.value==value))return false;
+            if(last.seconds>seconds||(last.seconds==seconds&&last.value==value&&last.uncertainty==uncertainty))return false;
         }
-        readings_[count_-1]={value,seconds};
+        readings_[count_-1]={value,seconds,measured,uncertainty};
         return true;
     }
-    struct Summary {
-        double value=0;
-        unsigned seconds=0;
-        bool stable=false;
-    };
     Summary summarize(double tolerance) const {
         if(!count_)return {};
         auto sorted=readings_;
@@ -42,17 +50,21 @@ public:
         const double median=.5*(sorted[count_/2].value+sorted[(count_-1)/2].value);
         Summary s;
         unsigned kept=0;
-        double weight=0;
+        double weight=0,low=median,high=median;
         for(unsigned i=0;i<count_;++i) {
             const auto r=sorted[i];
             if(std::abs(r.value-median)>tolerance)continue;
             const auto w=std::min(r.seconds,30u);
             s.value+=w*r.value;weight+=w;
             s.seconds=std::max(s.seconds,r.seconds);
+            low=std::min(low,r.value);high=std::max(high,r.value);
+            s.uncertainty=std::max(s.uncertainty,r.uncertainty);
+            if(!s.measured||r.measured<*s.measured)s.measured=r.measured;
             ++kept;
         }
         s.stable=2*kept>count_;
         s.value=weight?s.value/weight:median;
+        s.spread=std::max(s.value-low,high-s.value);
         return s;
     }
 };

@@ -13,6 +13,8 @@ struct SatelliteHardware {
     bool native_mixer=false;
     // Tests may supply the observation clock along with the paired endpoints.
     std::function<double()> satellite_clock;
+    // Independent of simulated UTC and system clock adjustments.
+    std::function<std::chrono::steady_clock::time_point()> elapsed_clock;
 
     void use_local_defaults() {
         if(!discover)discover=[](std::string_view port,std::string_view serial) {

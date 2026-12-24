@@ -412,9 +412,17 @@ void scheduled_playback() {
     wait([&]{return !session.transmitting()&&session.listening();},"Scheduled TX did not release back to RX");
     wall+=2.;
     session.poll(true);
-    check(output_attempts==before+2&&session.enabled(C::satellite_schedule)&&
-          report().find("Scheduled TX playback complete")!=std::string::npos,
-          "Live pass retried or lost playback outcome");
+    check(output_attempts==before+2,"Successful live pass retried playback");
+    check(report().find("Scheduled TX playback complete")!=std::string::npos,
+          "Live pass lost playback outcome");
+    // Successful playback consumes the draft. A new contact needs a new
+    // message, even though the radio is already listening again.
+    check(!session.station_armed()&&!session.enabled(C::satellite_schedule)&&
+          session.field(F::matrix_message_text).text.empty()&&
+          !session.field(F::satellite_queued_message).visible,
+          "Successful live pass left its sent message available for rescheduling");
+    session.edit(F::matrix_message_text,"e");
+    check(session.enabled(C::satellite_schedule),"A fresh draft did not enable scheduling");
 
     // Use the same live controller with fake PCM and a manually equipped
     // GEO station. Only the primary action may arm the current opening.

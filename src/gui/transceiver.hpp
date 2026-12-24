@@ -1,6 +1,7 @@
 #pragma once
 #include "ui_contract.hpp"
 #include "satellite_scale.hpp"
+#include "oscillator_access.hpp"
 #include <array>
 #include <optional>
 #include <string>
@@ -46,6 +47,7 @@ private:
     bool legacy_satellite() const;
     bool locked() const;
     bool direct() const;
+    OscillatorAccess oscillator_access() const;
     void reconcile();
     void set_dial(const std::string&);
 public:
@@ -58,6 +60,7 @@ public:
     bool satellite() const {return matrix_satellite()||legacy_satellite();}
     std::optional<std::string> radio_audio() const;
     void route_audio();
+    void check_oscillators();
     const ui::FieldState& field(F id) const;
     void select(F id,const std::string& value);
     void edit(F id,const std::string& value);

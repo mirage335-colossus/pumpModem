@@ -531,7 +531,9 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
+        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
+        frequency_calibration_age();calibration_limits();
+        time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }
