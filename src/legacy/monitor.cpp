@@ -4,6 +4,7 @@
 #include "datapump/legacy/time_rf_support.hpp"
 #include "datapump/legacy/time_activity.hpp"
 #include "datapump/legacy/time_scale.hpp"
+#include "datapump/legacy/wwv_spacing.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/tones.hpp"
@@ -89,6 +90,8 @@ struct RadioSignals {
     std::unique_ptr<detail::TimeCarrier> calibration;
     std::unique_ptr<detail::TimeRfSupport> rf_support;
     std::unique_ptr<detail::TimeScale> scale;
+    std::unique_ptr<detail::WwvSpacing> spacing;
+    bool wwv_cue=false;
     std::unique_ptr<detail::TimeActivity> screen;
     detail::TimeAlignment alignment;
     std::optional<TimePhase> phase;
@@ -143,7 +146,10 @@ struct RadioSignals {
             calibration=std::make_unique<detail::TimeCarrier>(hz);
             screen=std::make_unique<detail::TimeActivity>(hz);
         }
-        if(preset==TimePreset::wwv_usb)rf_support=std::make_unique<detail::TimeRfSupport>();
+        if(preset==TimePreset::wwv_usb) {
+            rf_support=std::make_unique<detail::TimeRfSupport>();
+            spacing=std::make_unique<detail::WwvSpacing>();
+        }
         if(preset==TimePreset::wwv||preset==TimePreset::wwv_usb)
             scale=std::make_unique<detail::TimeScale>(preset==TimePreset::wwv_usb);
         // WWV and HLA can share a frequency. Keep the 1800 Hz HLA tick
@@ -183,6 +189,7 @@ struct RadioSignals {
                  const auto offset=std::llround(std::remainder(double(delta),double(width)));
                  if(std::abs(offset)*2>=width)return;
                  phase=TimePhase{static_cast<std::int32_t>(offset),static_cast<std::uint16_t>(period),end,wall};
+                 wwv_cue=true;
              });
         if(envelope())lf.emplace(reference(),1000.,channel(selection));
         if(preset==TimePreset::bpc)bpc.emplace(reference());
@@ -216,6 +223,7 @@ struct RadioSignals {
         if(calibration)calibration->push(pcm);
         if(rf_support)rf_support->push(pcm);
         if(scale)scale->push(pcm);
+        if(spacing)spacing->push(pcm);
         if(ticks)ticks->push(pcm);
         if(wwv)wwv->push(pcm);
         if(lf)lf->push(pcm);
@@ -242,12 +250,21 @@ struct RadioSignals {
                 value.line_millihz=std::lround(line->offset_microhz*.001);
                 value.line_error_millihz=(line->uncertainty_microhz+999)/1000;
                 value.line_seconds=line->seconds;
+                value.line_variable=line->variable;
             }
         }
         if(scale&&elapsed-last_hla_tick>=70.) {
             value.modulation=scale->pulses();
             value.sample_ppb=scale->sample_ppb();
             value.sample_uncertainty_ppb=scale->uncertainty_ppb();
+            if(spacing&&wwv_cue&&live) {
+                value.spacing_variable=spacing->variable();
+                if(spacing->sample_ppb()&&(!value.sample_ppb||value.sample_uncertainty_ppb>10000)) {
+                    value.sample_ppb=spacing->sample_ppb();
+                    value.sample_uncertainty_ppb=spacing->uncertainty_ppb();
+                    value.tone_scale=true;
+                }
+            }
         }
         if(elapsed-last_audio>1.)value.notice.evidence=TimeIndicator::silent;
         else if(elapsed<activity_until)value.notice=activity;

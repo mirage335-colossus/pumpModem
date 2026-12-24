@@ -65,8 +65,8 @@ cadence check. The broadcast has no Legacy signature.
 For routine calibration, keep **Regional**, choose a **Precision target**
 and press **Scan time · IC-7100**.
 
-* **Quick** is the default. It looks for a cross-checked RF shift
-  calibration. An audio-clock estimate alone keeps the scan running.
+* **Quick** is the default. It checks whether RF needs an adjustment.
+  An audio-clock estimate alone keeps the scan running.
 * **Quick + time** also needs one reviewable broadcast time cue.
   A fractional-second cue is enough. It assumes the nearest second
   and cannot correct an error of whole seconds.
@@ -81,6 +81,18 @@ unavailable signal can leave the radio scanning indefinitely.
 **Frequency ready · phase only** means you can review the oscillator
 estimates and a correction relative to the nearest cycle. **Frequency
 ready · no time cue** means only the oscillator estimates are ready.
+
+**Reference limited · unchanged** means the scanner found matching WWV
+timing markers on different bands, the current RF setting fits the
+observations and the received signals vary too much to justify a change.
+Alternatively, a direct audio measurement can agree with the current
+setting within its uncertainty while the RF range also includes the
+current setting. The checked rows show which observations supported that decision.
+**Apply** stays disabled. **Audio ready · RF unchanged** means you can
+review an independent baseband estimate and use **Apply audio only**.
+Neither outcome renews an old RF calibration. A time correction can
+still be reviewed separately. These are judgments about this observation
+window. Better signals later may resolve smaller errors.
 
 **Stop time scan** leaves the suggested rows checked for review. At the
 end of either short scan, a lone time correction within five seconds can

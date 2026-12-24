@@ -94,12 +94,12 @@ Both short scans prioritize USB. If the nearest preset is the shared
 60 kHz service, they try nearby WWV USB outlets through 10 MHz first
 when listed within 4,000 km. These dials offer more RF leverage and can
 also give a second boundary. The shortlist retains the LF service.
-Automatic completion requires a
-plausible, cross-checked **RF shift** estimate. The usual evidence is
+Automatic completion requires a cross-check of the **RF shift**. The usual evidence is
 three agreeing carriers on distinct frequencies or two plus a compatible
 WWV audio scale. Both Quick modes also support a
 [cross-checked RF estimate](#short-scan-rf-cross-check) when separating
-the clocks would be unreliable. A well-supported estimate close to zero counts.
+the clocks would be unreliable. They can also finish with
+[evidence for keeping the current settings](#when-to-leave-the-clocks-unchanged).
 Audio alone, a two-point line through unverified carriers and a coarse
 RF suggestion at Stop cannot finish a scan.
 
@@ -107,7 +107,9 @@ RF suggestion at Stop cannot finish a scan.
   releases the dial. Activity without a coherent carrier or code gets
   about 10 seconds on most dials. On WWV USB the first sweep can move
   on after three stable updates, normally at 10 seconds. It allows
-  16 seconds for intermittent lines while looking for RF. Other stable
+  16 seconds for intermittent lines while looking for RF. A recovering
+  5–7 second lock or a late carrier still awaiting the requested time
+  cue can extend that visit through second 19. Other stable
   beats can qualify in 17 seconds. The ordinary visit limit is 25 seconds.
 * Every retry round ranks modulation and code markers ahead of bare
   carriers, other activity and quiet settings. Each setting remains
@@ -118,6 +120,10 @@ RF suggestion at Stop cannot finish a scan.
 * Promising WWV USB modulation can get 50 seconds for an audio scale.
   WWV AM gets up to 32 seconds. A repeating envelope helps schedule
   listening. It cannot supply a calibration or a clock reading.
+  If the RF cross-check already supports the current setting and a
+  band lacks evidence about audio stability, Quick can extend that
+  visit or recheck that band once before completing the first sweep.
+  The remaining queue is preserved.
 * **Quick** can finish on frequency agreement alone. **Quick + time**
   also needs a fresh clock correction eligible for automatic review.
   It can use a [fractional-second cue](#partial-time) at the nearest
@@ -330,11 +336,13 @@ not reset a correction already applied. Clock evidence retains its
 separate one-hour limit and wall-clock discontinuity checks.
 
 **Direct WWV measurement.** A clear measurement of the keyed 100 Hz
-modulation gives the audio clock its own reference. Automatic selection
+modulation or the spacing of standard-tone sidebands gives the audio
+clock its own reference. Automatic selection
 prefers a phase fit whose reported error allowance plus retained scatter
 is at most 10 ppm. Within a minute, a later fit that loses this quality
 cannot displace an earlier qualifying one. One such estimate is enough
-for **Apply audio only**. Its preview says **single source**. Applying it
+for **Apply audio only** when it resolves a change. The stand-alone
+scale preview identifies a single source. Applying it
 preserves any existing RF adjustment and its age. Quick keeps looking for
 RF evidence until it has agreement or the operator stops the scan.
 
@@ -390,8 +398,11 @@ and reach at least 5 MHz. The following provide corroboration.
 * A pair can qualify with separate repeat visits on both dials, or
   with a WWV second cue and a matching spectral measurement on each
   of the same two captures. For the latter the phases must agree
-  within 50 ms modulo one second and the two individual RF estimates
-  at zero audio error must be within 0.025 ppm.
+  within 50 ms modulo one second. The two individual RF estimates
+  at zero audio error must agree within 0.025 ppm, or there must be
+  a common RF setting keeping both residuals within ±0.15 Hz across
+  the **entire** allowed audio range. The latter check accommodates
+  the larger fractional effect of a given number of Hz at 2.5 MHz.
 * With only two coherent frequencies a higher, distinct frequency of
   at least 10 MHz can independently check the estimate. The
   [fading-line detector](../include/datapump/legacy/time_rf_support.hpp)
@@ -414,8 +425,9 @@ uses ±0.25 Hz per beat. The respective interval widths must be at most
 0.081 and 0.121 ppm, and the second interval must fit the radio model.
 A higher supporting line intersects the second interval using at least
 ±0.25 Hz or its own larger allowance plus the audio uncertainty.
-The two matching WWV cue case uses the first interval midpoint, including
-when zero is plausible. Otherwise the proposed change is limited to
+The starting estimate is the first interval midpoint or the midpoint
+of the all-audio intersection when that alternative was needed.
+Even with matching timing cues, any proposed change is limited to
 1.5 times the distance to the nearest edge of the second interval and
 must reach 0.005 ppm. This reduces the modeled error at both edges.
 A small step can therefore be quite different from the estimated center.
@@ -426,6 +438,47 @@ The RF calculation cannot infer an audio correction or unlock a
 tighter oscillator class. A separately qualified direct WWV scale
 can still be offered with it. See the
 [parked receiver results](legacy-time-survey.md#quick-scan-under-fading).
+
+### When to leave the clocks unchanged
+
+Quick checks the **currently applied** RF correction for this receiver,
+including zero on an uncalibrated radio. If two matching, spectrally
+supported WWV cues corroborate an RF range containing that setting,
+the operator can still review a separately qualified WWV audio scale.
+When the current audio setting lies within that scale's uncertainty,
+the cross-check leaves it unchanged too.
+In the absence of such a scale, stopping with both settings unchanged
+requires positive evidence of variability on two distinct bands.
+
+* For each band the median peak location must change by more than
+  15 mHz between halves, or the upper quartile of absolute departures
+  from the median must exceed 15 mHz. This uses actual one-second
+  peak estimates before the 150 mHz uncertainty floor.
+* The [sideband detector](../include/datapump/legacy/wwv_spacing.hpp)
+  must also see inconsistent spacing. It checks disjoint intervals for
+  apparent slopes beyond +50 and −50 ppm with more than 0.10 radians
+  of residual phase RMS. When a standard tone is present it takes
+  priority. Variation in the keyed code can also corroborate a standard
+  tone with that residual and a half-window slope difference over 20 ppm.
+  A missing tone or an unidentified carrier supplies no such evidence.
+
+For a fading lower band only, a 5–7 second lock within 75 mHz of its
+10–16 second spectral estimate can corroborate a **hold**. Both bands
+still need timing cues and spectral checks within their respective
+captures. The higher band needs a full lock, at least 5 MHz and at least
+2.5 MHz separation. The lower line has to match the higher band's RF
+estimate within 0.15 Hz. Both must fit the current setting within the
+path and audio allowances. The higher band alone supplies the displayed
+range. The lower one never votes for a frequency adjustment.
+
+**Reference limited** describes the resolution of this short observation.
+It cannot demonstrate oscillator stability in isolation. A common path
+bias can imitate an RF error, and selective fading or receiver noise can
+disturb the sideband phases. The thresholds are engineering choices.
+Silence, insufficient independent evidence and unresolved disagreements
+leave the scan running. No hold changes a correction, renews its age or
+unlocks an oscillator class. **Quick + time** still requires a reviewable
+time cue. See the [quiet-site trials](legacy-time-survey.md#quiet-site-quick-scans).
 
 ### RF-only review
 
@@ -486,6 +539,18 @@ uses the keyed 100 Hz modulation in AM or the phase difference of the
 two translated sidebands in USB. It checks pulse structure and phase
 consistency over 30–60 seconds. The [NIST broadcast reference](https://www.nist.gov/calibrations/upload/sp250-67.pdf#page=55)
 describes this modulation.
+
+On WWV USB, after a live WWV timing cue, a second estimator can also
+use the [standard audio tones](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/wwv-and-wwvh-digital-time-code)
+at 440, 500 and 600 Hz. A 1 kHz beat places the sidebands at 1000 ±
+the tone frequency. Their phase difference cancels common carrier
+rotation. Half-second groups of 50 ms Hann projections must cover at
+least nine seconds within a 10–12 second window. The whole and both
+half fits must each have at most 0.08 radians RMS residual. The error
+allowance adds the half-slope disagreement, twice the residual divided
+by the baseline (both converted to ppm) and a 1 ppm floor. An allowance
+over 10 ppm fails this fast route. The longer qualified 100 Hz scale
+takes precedence. All estimates on one RF share one audio vote.
 
 With qualified direct measurements the scanner first averages the selected
 audio scales using the row weights below. It holds that fractional error

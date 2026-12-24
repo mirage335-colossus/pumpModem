@@ -114,6 +114,8 @@ struct Controller::Impl {
         std::string slot;
         unsigned completed=0,quiet=0;
         bool repeat=false;
+        bool revisited=false,rechecking=false;
+        std::optional<std::size_t> revisit;
         TimeScanGoal goal;
         // Indexed by the fixed local catalog. Reorder one bounded queue
         // in place so no frequency is permanently dropped on a miss.
@@ -1029,12 +1031,14 @@ struct Controller::Impl {
             time_rows();frequency_rows();
             const auto cue=scan->goal.cue(choices);
             const bool ready=scan->goal.done(frequency_refs,choices);
-            const auto outcome=!finished||!ready?
+            const std::string outcome=!finished||!ready?
                 (frequency_refs.shift_only()?"Stopped · RF only":
                  frequency_refs.audio_only()?"Stopped · audio only":"Stopped"):
-                cue==TimeChoices::Cue::none?"Frequency ready · no time cue":
-                cue==TimeChoices::Cue::phase?"Frequency ready · phase only":"Frequency ready · date found";
-            f(F::legacy_time_scan_status).text=std::string(outcome)+" · "+
+                std::string(frequency_refs.rf_limited()?
+                    (frequency_refs.audio_only()?"Audio ready · RF unchanged":"Reference limited · unchanged"):
+                    "Frequency ready")+(cue==TimeChoices::Cue::none?" · no time cue":
+                cue==TimeChoices::Cue::phase?" · phase only":" · date found");
+            f(F::legacy_time_scan_status).text=outcome+" · "+
                 std::to_string(choices.checked())+" time / "+std::to_string(frequency_refs.checked())+
                 " freq checked · "+std::to_string(scan->completed)+" visits · "+std::to_string(scan->quiet)+" quiet";
         }
@@ -1064,7 +1068,7 @@ struct Controller::Impl {
         if(state.timing()&&(state.dwell.quick()||covered)&&state.goal.done(frequency_refs,choices)) {
             stop_scan(true);return false;
         }
-        if(state.timing()&&state.cursor==state.time_entries.size()) {
+        if(state.timing()&&!state.revisit&&state.cursor==state.time_entries.size()) {
             // Always retain the full scope. A quiet dial can recover and an
             // earlier success can age out while we seek the other correction.
             std::stable_sort(state.time_entries.begin(),state.time_entries.end(),
@@ -1075,8 +1079,10 @@ struct Controller::Impl {
         const bool time_only=state.timing()&&(state.dwell.quick()||state.repeat)&&
             state.goal.wait_for_time&&frequency_refs.agreed_since(state.goal.first_frequency);
         for(std::size_t n=0;n<queue.size();++n) {
-            if(state.timing()&&state.cursor>=queue.size())break;
-            const auto index=queue[state.cursor++];
+            if(state.timing()&&!state.revisit&&state.cursor>=queue.size())break;
+            state.rechecking=state.revisit.has_value();
+            const auto index=state.rechecking?*state.revisit:queue[state.cursor++];
+            state.revisit.reset();
             if(!state.timing())state.cursor%=queue.size();
             const auto& row=legacy::frequencies()[index];
             if(time_only&&!calendar_preset(row.time_preset))continue;
@@ -1125,7 +1131,7 @@ struct Controller::Impl {
         const bool ptt=sat?satellites.scan_ptt():console_rig.scan_ptt();
         if(state.serial.empty())state.serial=sat?satellites.scan_serial():console_rig.scan_serial();
         const bool quick=state.timing()&&state.dwell.quick();
-        const auto label=state.timing()?(state.repeat?"Retry ":"")+std::to_string(state.cursor)+"/"+std::to_string(state.time_entries.size())+
+        const auto label=state.timing()?(state.rechecking?"Recheck ":state.repeat?"Retry ":"")+std::to_string(state.cursor)+"/"+std::to_string(state.time_entries.size())+
             " · "+std::to_string(time_rf(row)/1000)+" kHz · ":std::string(row.label)+" · ";
         if(!tuned||!snapshot.listening||reconfigure||!snapshot.sample_end||!session.active()) {
             state.receiving.reset();radio.scan_highlight(SIZE_MAX);
@@ -1138,7 +1144,7 @@ struct Controller::Impl {
         } else {
             if(!state.receiving||state.segment!=snapshot.audio_segment) {
                 state.receiving=now;state.segment=snapshot.audio_segment;
-                if(state.timing())state.dwell=TimeDwell::target(f(F::legacy_time_precision).selected,state.repeat);
+                if(state.timing())state.dwell=TimeDwell::target(f(F::legacy_time_precision).selected,state.repeat||state.rechecking);
                 radio.scan_highlight(index);
             }
             state.started=now;
@@ -1146,6 +1152,19 @@ struct Controller::Impl {
             if(state.timing()) {
                 const auto aim=state.goal.aim(choices,frequency_refs);
                 const bool frequency_needed=!frequency_refs.agreed_since(state.goal.first_frequency);
+                if(quick&&frequency_needed&&!state.repeat&&!state.revisited&&aim==QuickAim::scale) {
+                    const auto hz=frequency_refs.missing_spacing();
+                    if(hz==time_rf(row)) {
+                        state.dwell.retry=true;
+                        state.revisited=true;
+                    } else if(hz) {
+                        for(auto j:state.time_entries) {
+                            const auto& candidate=legacy::frequencies()[j];
+                            if(candidate.time_preset!=legacy::TimePreset::wwv_usb||time_rf(candidate)!=hz)continue;
+                            state.revisit=j;state.revisited=true;break;
+                        }
+                    }
+                }
                 const auto& dwell=state.dwell;
                 const bool done=quick&&state.goal.done(frequency_refs,choices)&&
                     (frequency_refs.cross_checked()||dwell.cue_seen||dwell.stable>=3);

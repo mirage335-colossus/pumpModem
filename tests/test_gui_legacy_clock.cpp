@@ -230,6 +230,13 @@ void quick_progress_and_stop() {
             "Transient activity bypassed the fading-line check");
     quick.observe(progress(16,true));
     require(quick.ready(16,T::wwv_usb),"Transient activity took a whole time-code window");
+    quick.observe(progress(16,true,7));
+    require(!quick.ready(16,T::wwv_usb),"Late WWV lock cut off just before admission");
+    quick.observe(progress(17,true,8));
+    require(quick.ready(17,T::wwv_usb)&&!quick.ready(17,T::wwv_usb,QuickAim::time),
+            "Late WWV carrier lost its bounded timing opportunity");
+    quick.observe(progress(19,true,7));
+    require(quick.ready(19,T::wwv_usb,QuickAim::time),"Intermittent WWV lock extended the visit indefinitely");
     quick=TimeDwell::target("quick");
     for(unsigned i=8;i<=17;++i)quick.observe(progress(i,true,i));
     require(!quick.ready(16,T::lf60)&&quick.ready(17,T::lf60)&&quick.ready(17,T::wwv_usb),

@@ -43,7 +43,10 @@ struct TimeProgress {
     bool live=false;
     // Initial half-second screen. This flag is never a timing reference.
     std::optional<bool> activity{};
-    bool modulation=false; // Repeated pulse envelope, for scan scheduling only.
+    bool modulation:1=false; // Repeated pulse envelope, for scan scheduling only.
+    bool tone_scale:1=false; // 10–12 s standard tone instead of the long code fit.
+    bool spacing_variable:1=false; // Differential phase swings, never a correction.
+    bool line_variable:1=false; // Measured RF variation exceeds the joint fit tolerance.
     // A fading WWV line can independently check the direction and scale
     // of a proposed RF shift. Never reinterpret it as a phase lock.
     std::int16_t line_millihz=0;

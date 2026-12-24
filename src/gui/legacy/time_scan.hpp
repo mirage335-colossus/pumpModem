@@ -93,7 +93,7 @@ struct TimeDwell {
         if(id=="fine")return {365,540,4,10,.005};
         return {245,300,2,50,.010};
     }
-    unsigned count=0,stable=0;
+    unsigned count=0,stable=0,latest_lock=0;
     std::optional<legacy::TimeFix> last;
     std::optional<int> beat;
     std::uint64_t last_s=0;
@@ -127,6 +127,7 @@ struct TimeDwell {
             if(*indicator==legacy::TimeIndicator::silent&&s.seconds>=1)screen_complete=true;
         } else code=true;
         carrier_seen|=s.carrier.seconds>=4;
+        latest_lock=s.carrier.seconds;
         scale_seen|=s.sample_ppb.has_value();
         code|=scale_seen||s.modulation;
         signal|=code||carrier_seen;
@@ -179,6 +180,12 @@ struct TimeDwell {
         const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
         if(screening())return screen_complete&&(retry?heard(8):elapsed>=.5);
         if(timing_window(preset,aim))return false;
+        // Do not retune one second before a recovering carrier can
+        // qualify. Give an actual late 5–7 s lock up to three more
+        // seconds and, for Quick + time, one more cue opportunity.
+        if(!retry&&preset==legacy::TimePreset::wwv_usb&&need_frequency&&
+           heard(16)&&!heard(19)&&((latest_lock>=5&&latest_lock<8)||
+             (aim==QuickAim::time&&latest_lock>=8&&!cue_seen)))return false;
         // First sweep: two seconds of consistent estimates after the
         // eight-second lock are enough to look for independent evidence.
         // Let weak, fading lines reach the noncoherent support window.

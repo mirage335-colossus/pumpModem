@@ -18,6 +18,10 @@ struct RfCrossCheck {
         TimePoint measured{};
         std::uint64_t segment=0;
         std::optional<int> phase_us;
+        bool variable=false;
+        bool line_variable=false;
+        unsigned short_seconds=0;
+        double short_offset=0;
     };
     struct Row {
         unsigned bit,hz;
@@ -27,7 +31,7 @@ struct RfCrossCheck {
     struct Result {
         unsigned selected=0,witness=0;
         double shift=0,witness_offset=0,witness_error=0;
-        bool phase_pair=false;
+        bool phase_pair=false,rf_limited=false,spacing_limited=false;
         legacy::detail::ShiftRange range{};
         TimePoint measured{};
     };
@@ -42,7 +46,41 @@ struct RfCrossCheck {
 
     std::optional<Result> resolve(const std::array<Witness,capacity>& witnesses,
                                   double audio_limit,double rf_limit,double current) const {
-        if(count<2||audio_limit<=0||audio_limit>50)return {};
+        if(!count||audio_limit<=0||audio_limit>50)return {};
+        // A fading lower dial can confirm that the *present* setting
+        // is consistent with both paths. It cannot determine a step.
+        // Keep the entire interval from the longer anchor alone.
+        if(count==1) {
+            const auto& a=rows[0];
+            if(!a.lock.stable||!a.lock.measured||a.lock.seconds<8||a.hz<5000000)return {};
+            const Witness* anchor=nullptr;
+            const Witness* other=nullptr;
+            for(const auto& w:witnesses)if(w.hz&&w.phase_us&&w.error>0&&w.error<=.25) {
+                if(w.hz==a.hz&&w.segment==a.segment)anchor=&w;
+                else if(w.hz!=a.hz) {
+                    if(other)return {};
+                    other=&w;
+                }
+            }
+            if(!anchor||!other||other->hz+2500000>a.hz||other->short_seconds<5||
+               std::abs(other->short_offset-other->offset)>.075||
+               std::abs(a.lock.value-1000-anchor->offset)>anchor->error||
+               std::abs(std::remainder(double(*anchor->phase_us)-*other->phase_us,1e6))>50000)return {};
+            const double dial=a.hz-1000.,radius=.25+.001025*audio_limit;
+            const double center=1000-a.lock.value;
+            if(std::abs(center-current*dial*1e-6)>radius||
+               std::abs(other->offset+current*(other->hz-1000.)*1e-6)>radius||
+               std::abs(other->offset+center*(other->hz-1000.)/dial)>.15)return {};
+            Result r;
+            r.range={(center-radius)*1e6/dial,(center+radius)*1e6/dial};
+            if(r.range.low_ppm< -rf_limit||r.range.high_ppm>rf_limit)return {};
+            r.rf_limited=true;
+            r.spacing_limited=anchor->variable&&other->variable&&anchor->line_variable&&other->line_variable;
+            r.selected=a.bit;r.shift=current;
+            r.witness=other->hz;r.witness_offset=other->offset;r.witness_error=other->error;
+            r.measured=std::min({*a.lock.measured,anchor->measured,other->measured});
+            return r;
+        }
         std::optional<Result> best;
         int votes=0;
         bool tie=false;
@@ -55,7 +93,7 @@ struct RfCrossCheck {
             unsigned used=0,high=0,low=30000000,confirmed=0,repeated=0;
             Result r;
             std::optional<int> phase;
-            unsigned identified=0;
+            unsigned identified=0,variable=0;
             double smallest=1e6,largest=-1e6;
             r.measured=TimePoint::max();
             for(unsigned i=0;i<count;++i)if(mask&(1u<<i)) {
@@ -72,6 +110,7 @@ struct RfCrossCheck {
                     if(!phase)phase=w.phase_us;
                     if(std::abs(std::remainder(double(*phase)-*w.phase_us,1e6))<=50000) {
                         ++identified;
+                        variable+=w.variable&&w.line_variable;
                         const double ppm=(1000.-s.value)*1e6/(hz-1000);
                         smallest=std::min(smallest,ppm);largest=std::max(largest,ppm);
                         r.measured=std::min(r.measured,w.measured);
@@ -86,11 +125,26 @@ struct RfCrossCheck {
             auto stress=legacy::detail::shift_range(group,.25,audio_limit);
             if(!fit||!stress||stress->low_ppm< -rf_limit||stress->high_ppm>rf_limit||
                fit->high_ppm-fit->low_ppm>.081||stress->high_ppm-stress->low_ppm>.121)continue;
-            const double center=(fit->low_ppm+fit->high_ppm)/2;
-            // Two identified WWV channels can corroborate even a small
-            // correction. Their individual RF estimates must agree to
-            // 0.025 ppm without using an extrapolated audio intercept.
+            double center=(fit->low_ppm+fit->high_ppm)/2;
+            // A fixed ppm test over-penalizes the low bands. For two
+            // identified signals also test the RF settings that keep
+            // BOTH beat residuals within 0.15 Hz for EVERY permitted
+            // audio clock. This is an intersection over clocks, unlike
+            // shift_range (one possible shared clock suffices there).
             r.phase_pair=n==2&&identified==2&&largest-smallest<=.025;
+            if(n==2&&identified==2&&!r.phase_pair) {
+                auto robust=*fit;
+                for(const auto& b:group) {
+                    const double hz=b.nominal_hz-b.observed_hz;
+                    const double room=.15-b.observed_hz*audio_limit*1e-6;
+                    robust.low_ppm=std::max(robust.low_ppm,(hz-room)*1e6/b.dial_hz);
+                    robust.high_ppm=std::min(robust.high_ppm,(hz+room)*1e6/b.dial_hz);
+                }
+                if(robust.low_ppm<=robust.high_ppm) {
+                    center=(robust.low_ppm+robust.high_ppm)/2;
+                    r.phase_pair=true;
+                }
+            }
             // Otherwise require independent repeat visits to BOTH
             // or corroboration by a distinct, higher-leverage fading line.
             // Check all eligible witnesses. A split cannot settle a pair.
@@ -120,16 +174,18 @@ struct RfCrossCheck {
                 if(support*2<=total)continue;
             }
             if(n>=3&&confirmed<2)continue;
-            // For unverified lines back off if we could overcorrect near the
-            // closest stress endpoint. Even there the error must shrink.
+            // Even matching second markers cannot exclude a common path
+            // error. Avoid a step if the active setting is still plausible.
             const double edge=std::clamp(current,stress->low_ppm,stress->high_ppm);
             const double limit=current+1.5*(edge-current);
-            r.shift=r.phase_pair?center:std::clamp(center,std::min(current,limit),std::max(current,limit));
+            r.shift=std::clamp(center,std::min(current,limit),std::max(current,limit));
+            r.rf_limited=(r.phase_pair||(n>=3&&identified>=2))&&edge==current;
+            r.spacing_limited=r.rf_limited&&variable>=2;
             r.range=*stress;
             if(n==votes)tie=true;
             else {best=r;votes=n;tie=false;}
         }
-        if(!best||tie||(!best->phase_pair&&std::abs(best->shift-current)<.005))return {};
+        if(!best||tie||(!best->rf_limited&&std::abs(best->shift-current)<.005))return {};
         return best;
     }
 };

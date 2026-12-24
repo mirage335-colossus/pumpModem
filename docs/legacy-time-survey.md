@@ -407,3 +407,88 @@ or 1 Hz at 10 MHz, from the first-order ratio of speed to the speed of
 light. A sustained common Doppler bias can look like an oscillator error.
 Even at rest, [HF path variation](https://tf.nist.gov/general/pdf/3205.pdf)
 can exceed the model. Repeat while stationary if the results matter.
+
+### Quiet-site Quick scans
+
+On December 24, 2026 the parked Cedar Park IC-7100 and its built-in
+USB codec were exercised through the native Legacy scan controller.
+The temporary local driver polled the same fields and commands as the
+GUI and recorded audio for offline diagnosis. The system clock setter
+was disabled, correction actions were locked and no transmitter was
+keyed. Times include tuning and scan teardown. The different trials
+saw different propagation. They are individual examples, not a
+controlled speedup or a probability of success.
+
+The operator's initial screenshot had timing at both 2.5 and 5 MHz
+(−33.378 and −37.944 ms). Its 5 MHz reading was unstable. Neither the
+unidentified 60 kHz line nor the remaining 2.5 MHz beat could establish
+two oscillator errors. Two baseline runs were stopped at 145.48 and
+142.49 seconds with no frequency agreement. In the latter, by 26.27 s
+there had already been two timing cues and 10 s carrier fits of +0.1525
+and +0.0666 Hz. Their difference in fractional estimates exceeded the
+old 0.025 ppm screen despite small absolute residuals.
+
+An intermediate implementation suggested −0.0473 and −0.0600 ppm
+after 76.74 and 76.81 s. **Both modeled ranges included zero.**
+Matching second markers did not resolve that ambiguity. This motivated
+the [current hold rule](legacy-clock.md#when-to-leave-the-clocks-unchanged).
+An early version waiting for two full locks was stopped after 100.48 s.
+One first visit had reached only a seven-second lock. A subsequent trial
+finished in 94.08 s with −17.410 ms phase and no frequency change.
+Later trials added an explicit RF scatter check and an early recheck
+of missing WWV modulation evidence.
+
+| Start CST | Regional mode | Elapsed | Result | Nearest-second proposal |
+| --- | --- | ---: | --- | ---: |
+| 00:41:01 | Quick + time | 76.33 s | Reference limited, 7 visits, RF interval −0.1117 to +0.0083 ppm | −18.456 ms |
+| 00:43:28 | Quick | 26.61 s | Reference limited, 2 visits, RF interval −0.1116 to +0.0084 ppm | −20.580 ms |
+| 00:44:09 | Quick + time | 120.74 s | Driver stopped, unstable 2.5 MHz, no frequency result | −11.067 ms, single source |
+| 00:46:52 | Quick + time | 126.37 s | RF proposal −0.0358 ppm, 8 visits, RF interval −0.1439 to −0.0238 ppm | −4.500 ms |
+
+The 26.61 s run measured +0.2489 Hz at 2.5 MHz and +0.2579 Hz at
+5 MHz. Both bands showed RF and sideband variability. The two markers
+differed by 10.096 ms. With one radio and these two ten-second screens,
+20 s of received audio is the earliest possible two-band hold, before
+retuning, filter settling, fading and processing. It is specific to
+these tests and decision rules. No whole seconds, propagation delay or
+absolute clock accuracy were established. The subsequent incomplete
+trial included a capture restart. Driver time limits are external to Data
+Pump. Missing evidence keeps the application scanning.
+
+The last trial included the extra allowance of up to three seconds for
+a late five-to-seven-second lock. The first 5 MHz visit had no lock
+remaining at second 16. The eventual proposal followed retries, with
++0.2328 and +0.4192 Hz at 2.5 and 5 MHz. Their cues differed by 7.251 ms.
+The proposed shift is a limited step from zero toward the modeled RF
+interval. Path errors exceeding the model could reverse the benefit.
+None of these live trials provided a qualified new audio correction.
+Afterward a regression with just 50 ms of signal every half second
+exposed a zero-energy block counting toward spacing coverage. Requiring
+carrier-bearing blocks and distributed sideband energy rejected this
+fixture. The affected detector still found varying spacing on both
+initial bands of the 26.61 s capture in replay.
+
+**Independent audio evidence.** On a native replay starting 159 s into
+the earlier 2.5 MHz recording, the new standard-tone detector returned
+−5.669 ppm with a 2.614 ppm engineering allowance after 10 s, alongside
+a WWV phase cue. At 12 s it returned −6.121 ±3.644 ppm. From the start
+of the same recording the keyed-code estimate first appeared around
+45 s at −6.53 ppm. In that replay, seconds 10–16 showed neither
+RF nor sideband variation above the screening thresholds. Sideband
+variation appeared at second 17, with no corresponding RF variation.
+Spacing scatter alone would have been a poor reason to stop before
+the longer fit. These are overlapping methods on one recording.
+This favorable section was selected retrospectively. No equally good
+fast tone fit appeared in the earlier 5 or 10 MHz replays. Direct spacing
+is preferable to extrapolating a sample rate from two skywave carriers
+when it qualifies. The common phase cancels, while differential path
+variation remains. The [NIST study](https://tf.nist.gov/general/pdf/3205.pdf)
+documents the limitations of HF frequency transfer.
+
+**Rejected shortcut.** Five ten-second checks of the unidentified
+60 kHz line at nominal beats of 1000, 2300, 500, 2300 and 1000 Hz gave
++0.013585, +0.068617, −0.048442, +0.067769 and +0.013368 Hz.
+Returning to the same dial was repeatable, yet the first two adjacent
+ranges relative to 1000 Hz implied about −42 and −124 ppm for the
+same sample clock. That method was excluded. USB delivery times against
+a possibly slewing host clock also supplied no independent standard.

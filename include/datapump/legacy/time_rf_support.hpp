@@ -18,6 +18,7 @@ struct RfSupport {
     std::int32_t offset_microhz;
     std::uint16_t seconds;
     unsigned uncertainty_microhz;
+    bool variable=false;
 };
 
 class TimeRfSupport {
@@ -113,7 +114,8 @@ class TimeRfSupport {
         const double allowance=std::max({.15,drift+.05,spread+.05});
         return RfSupport{static_cast<std::int32_t>(std::lround(center*1e6)),
                          static_cast<std::uint16_t>(count_),
-                         static_cast<unsigned>(std::lround(allowance*1e6))};
+                         static_cast<unsigned>(std::lround(allowance*1e6)),
+                         drift>.015||spread>.015};
     }
 public:
     TimeRfSupport() noexcept {

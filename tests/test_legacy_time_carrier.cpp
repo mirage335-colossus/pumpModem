@@ -1,6 +1,7 @@
 #include "datapump/legacy/time_carrier.hpp"
 #include "datapump/legacy/time_scale.hpp"
 #include "datapump/legacy/time_admission.hpp"
+#include "datapump/legacy/wwv_spacing.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -10,6 +11,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using datapump::legacy::detail::TimeCarrier;
@@ -215,6 +217,73 @@ void longer_observation() {
     const double error=std::abs(late->offset_microhz*1e-6+.01347);
     require(error<.0005,"long coherent frequency estimate");
 }
+std::vector<float> wwv_usb(double ppm,bool lower=true,bool upper=true,bool carrier=true,
+                           bool drift=false,bool varying=false,unsigned seconds=14) {
+    std::vector<float> pcm(seconds*rate);
+    std::mt19937 rng(19473);
+    std::normal_distribution<double> noise(0.,.002);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const double t=double(i)/(rate*(1.+ppm*1e-6));
+        // A common beat offset shifts all three USB components together.
+        const double common_phase=2*pi*(.72*t+(drift?.65*9./(2*pi)*(1-std::cos(2*pi*t/9.)):0.));
+        const double modulation_phase=2*pi*(varying?100:drift?600:500)*t;
+        const double wobble=varying?1.2*std::sin(2*pi*t/4.):0.;
+        double x=0.;
+        if(carrier)x+=.62*std::cos(2*pi*1000*t+common_phase);
+        if(lower)x+=.16*std::cos(2*pi*1000*t+common_phase-modulation_phase+wobble);
+        if(upper)x+=.16*std::cos(2*pi*1000*t+common_phase+modulation_phase-wobble);
+        pcm[i]=static_cast<float>(x+noise(rng));
+    }
+    return pcm;
+}
+void wwv_spacing() {
+    using datapump::legacy::detail::WwvSpacing;
+    for(const auto [ppm,drift]:{std::pair{-6.,false},std::pair{30.,true}}) {
+        auto pcm=wwv_usb(ppm,true,true,true,drift);
+        WwvSpacing spacing;
+        for(std::size_t i=0;i<9*rate;i+=317) {
+            spacing.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,9*rate-i)));
+            require(!spacing.sample_ppb(),"WWV spacing recommended before ten seconds");
+        }
+        for(std::size_t i=9*rate;i<pcm.size();i+=419)
+            spacing.push(std::span(pcm).subspan(i,std::min<std::size_t>(419,pcm.size()-i)));
+        const auto estimate=spacing.sample_ppb();
+        require(estimate.has_value(),"WWV spacing did not qualify a clean USB signal");
+        require(std::abs(*estimate-static_cast<int>(ppm*1000))<=1000,
+                "WWV sideband spacing sample estimate outside one ppm");
+        require(spacing.uncertainty_ppb()>0&&spacing.uncertainty_ppb()<=10000,
+                "WWV sideband spacing uncertainty was not useful");
+        require(!spacing.variable(),"stationary WWV spacing reported variable");
+    }
+    for(auto pcm:{wwv_usb(30.,false,true,true),wwv_usb(30.,false,false,true),
+                  wwv_usb(30.,true,true,false),std::vector<float>(14*rate,0.f)}) {
+        WwvSpacing spacing;spacing.push(pcm);
+        require(!spacing.sample_ppb()&&!spacing.variable(),"incomplete or absent WWV spacing counted");
+    }
+    auto transient=wwv_usb(30.,true,true,true,false,false,3);
+    transient.resize(14*rate,0.f);
+    WwvSpacing short_signal;short_signal.push(transient);
+    require(!short_signal.sample_ppb()&&!short_signal.variable(),"transient WWV signal counted");
+    auto invalid=wwv_usb(30.);
+    WwvSpacing nonfinite;
+    nonfinite.push(std::span(invalid).first(10*rate));
+    std::vector<float> bad(rate,std::numeric_limits<float>::infinity());
+    nonfinite.push(bad);
+    require(!nonfinite.sample_ppb()&&!nonfinite.variable(),"nonfinite WWV block retained evidence");
+
+    auto changing=wwv_usb(30.,true,true,true,false,true);
+    WwvSpacing variable;variable.push(changing);
+    require(variable.variable(),"nonstationary WWV sideband phase was not reported variable");
+    require(!variable.sample_ppb(),"variable WWV spacing recommended sample scale");
+    for(unsigned i=0;i<changing.size();++i)if(i%(rate/2)>=rate/20)changing[i]=0;
+    WwvSpacing sparse;sparse.push(changing);
+    require(!sparse.variable()&&!sparse.sample_ppb(),"Isolated bursts counted as sustained variation");
+    std::mt19937 rng(324);
+    std::normal_distribution<double> quiet(0.,1e-5);
+    for(auto& x:changing)x+=static_cast<float>(quiet(rng));
+    WwvSpacing noisy;noisy.push(changing);
+    require(!noisy.variable()&&!noisy.sample_ppb(),"Quiet gaps padded brief bursts into a phase track");
+}
 }
 #include "test_legacy_time_rf_support.inc"
 int main() {
@@ -227,7 +296,7 @@ int main() {
         tone(1000,12.345,.9,.2,.02);
         tone(1000,-4.712,-.4,.03,.10,false,.2);
         tone(1000,2.317,2.1,.08,.035,true);
-        alignment();sample_scale();absent();loss();changing_path();refinement();longer_observation();
+        alignment();sample_scale();absent();loss();changing_path();refinement();longer_observation();wwv_spacing();
         std::cout<<"time carrier checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

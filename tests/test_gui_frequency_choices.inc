@@ -451,12 +451,17 @@ void cross_checked_wwv_shift() {
     auto beat=[&](unsigned rf,int offset,unsigned seconds,unsigned visit,int line=0,int error=0) {
         legacy::TimeProgress s;s.live=true;s.seconds=std::max(12u,seconds);
         s.carrier={offset,0,static_cast<std::uint16_t>(seconds)};
-        if(error) {s.line_millihz=line;s.line_error_millihz=error;s.line_seconds=12;}
+        if(error) {s.line_millihz=line;s.line_error_millihz=error;s.line_seconds=12;s.line_variable=true;}
         return c.observe({"Time","",rf-1000,"USB",1000,{},"",T::wwv_usb},s,1307,visit,
                          start+std::chrono::seconds(visit),"A",&gui::ic7100);
     };
     auto identify=[&](unsigned rf,int us,unsigned visit) {
         return c.identify(rf,visit,us,start+seconds(visit),"A");
+    };
+    auto varying=[&](unsigned rf,unsigned visit) {
+        legacy::TimeProgress s;s.live=true;s.seconds=10;s.spacing_variable=true;
+        return c.observe({"Time","",rf-1000,"USB",1000,{},"",T::wwv_usb},s,1307,visit,
+                         start+seconds(visit),"A",&gui::ic7100);
     };
     c.begin_scan(true);
     // Two coherent beats with the same severe intercept problem seen in
@@ -483,11 +488,14 @@ void cross_checked_wwv_shift() {
             "Disagreeing phase cues treated as matching");
     require(identify(5000000,-38760,3)&&!c.checked(),"Time cue crossed capture epochs");
     require(beat(5000000,0,0,2,-243,153)&&identify(5000000,-38760,2)&&
-            c.checked()==2&&c.agreed_since(0)&&c.shift_only()&&!c.active(),
-            "Identified, agreeing WWV pair lost its small RF shift");
+            c.checked()==2&&!c.agreed_since(0)&&c.rf_limited()&&!c.can_apply()&&!c.active(),
+            "An unresolved RF bias produced a step or assumed baseband success");
+    require(varying(2500000,1)&&!c.agreed_since(0)&&varying(5000000,2)&&c.agreed_since(0),
+            "Both time-identified bands must independently show variable sideband spacing");
     c.finish_scan();
-    require(c.apply()&&c.shift_ppm()>.02&&c.shift_ppm()<.04&&!c.sample_measured(),
-            "A small supported RF shift disappeared on review");
+    require(!c.apply()&&!c.shift_measured()&&!c.sample_measured()&&
+            c.preview().find("Reference limited")!=std::string::npos,
+            "Reference-limited evidence created or refreshed a calibration");
     c.reset();
     const auto previous=c.generation();
     c.begin_scan(true);
@@ -507,7 +515,7 @@ void cross_checked_wwv_shift() {
     require(beat(10000000,200000,12,6)&&!c.agreed_since(0),"A newer shift was ignored");
     const auto before_clear=c.generation();
     c.begin_scan(true);c.clear();
-    require(beat(2500000,-92200,16,1,-97,150)&&beat(5000000,-142500,10,2,-243,153)&&
+    require(beat(2500000,-320000,16,1,-327,150)&&beat(5000000,-600000,10,2,-643,153)&&
             identify(2500000,-36061,1)&&identify(5000000,-38760,2)&&c.agreed_since(before_clear),
             "Clear during a later scan blocked fresh confirmed measurements");
 
@@ -515,6 +523,36 @@ void cross_checked_wwv_shift() {
             "A single high-band outlier displaced a verified majority");
     require(beat(15000000,2200000,12,4)&&!c.agreed_since(before_clear)&&!c.checked(),
             "An equally large contrary group failed to suspend the suggestion");
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,-320000,16,1,-327,150)&&beat(5000000,-600000,10,2,-643,153)&&
+            identify(2500000,-36061,1)&&identify(5000000,-38760,2)&&c.shift_only()&&
+            c.apply()&&c.shift_ppm()>.08&&c.shift_ppm()<.13&&!c.sample_measured(),
+            "A resolvable RF correction was lost");
+    c.reset();
+    c.clear();c.begin_scan(true);
+    require(identify(2500000,-44444,1)&&beat(2500000,152500,10,1,157,150)&&
+            varying(2500000,1)&&beat(5000000,66600,10,2,82,150)&&varying(5000000,2)&&
+            identify(5000000,-53516,2)&&c.rf_limited()&&c.agreed_since(0)&&!c.can_apply(),
+            "Low-band path spread was mistaken for a resolvable clock offset");
+    require(c.expire_scan(start+minutes(31))&&!c.agreed_since(0)&&!c.rf_limited(),
+            "Stale variability finished a scan");
+    // A shorter lower-band lock can only corroborate no change.
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,163000,7,1,178,160)&&identify(2500000,-8561,1)&&
+            beat(5000000,167300,10,2,201,201)&&identify(5000000,-28131,2)&&
+            varying(5000000,2)&&c.missing_spacing()==2500000&&!c.agreed_since(0)&&
+            varying(2500000,1)&&c.agreed_since(0)&&!c.can_apply()&&c.checked()==1,
+            "Short lock voted as a full fit or could not corroborate a hold");
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,430000,7,1,420,160)&&identify(2500000,-8561,1)&&
+            beat(5000000,790000,10,2,801,201)&&identify(5000000,-28131,2)&&
+            varying(5000000,2)&&varying(2500000,1)&&!c.agreed_since(0)&&!c.can_apply(),
+            "Short lock justified moving the RF correction");
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,0,16,1,0,150)&&beat(5000000,0,16,2,0,150)&&
+            identify(2500000,1000,1)&&identify(5000000,1000,2)&&
+            beat(10000000,0,16,3)&&c.agreed_since(0)&&c.checked()==3,
+            "Unresolved pair displaced an independent three-frequency agreement");
 
     // Rounded live observations, Cedar Park, Dec 23. Both accepted
     // sweeps required a third fading line, with no baseband inference.
@@ -549,7 +587,15 @@ void cross_checked_wwv_shift() {
     scale.sample_ppb=5000;scale.sample_uncertainty_ppb=4000;
     require(c.observe({"Time","",2500000,"AM",100,{},"",T::wwv},scale,1307,3,start+seconds(3),"A",&gui::ic7100)
             &&c.cross_checked()&&c.can_apply()&&c.apply()&&c.sample_ppm()==5&&c.shift_ppm()==0&&
-            !c.can_apply(),"An already aligned radio prevented review of the new audio estimate");
+            !c.can_apply()&&!c.shift_measured(),"Audio review manufactured a new RF calibration");
+    const auto old=c.sample_measured();
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,45000,12,4,45,150)&&beat(5000000,0,12,5,0,150)&&
+            identify(2500000,-28500,4)&&identify(5000000,-30200,5),"Repeat RF evidence missing");
+    scale.seconds=10;scale.tone_scale=true;scale.sample_ppb=700;scale.sample_uncertainty_ppb=2000;
+    require(c.observe({"Time","",2499000,"USB",1000,{},"",T::wwv_usb},scale,1307,4,start+seconds(6),"A",&gui::ic7100)
+            &&c.rf_limited()&&c.agreed_since(0)&&!c.can_apply()&&!c.apply()&&c.sample_measured()==old&&
+            c.sample_ppm()==5&&!c.shift_measured(),"Audio within its error allowance renewed the calibration");
 
     FrequencyHistory h;
     for(unsigned i=1;i<=5;++i)h.add(999.+i%2,10,i,10,start+seconds(i));

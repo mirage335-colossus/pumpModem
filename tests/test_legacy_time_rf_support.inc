@@ -14,7 +14,7 @@ void test_rf_support() {
         if(i<9)require(!support.reading(),"RF support acquired too early");
     }
     auto r=support.reading();
-    require(r&&r->seconds==16&&std::abs(r->offset_microhz+1200000)<60000&&
+    require(r&&r->variable&&r->seconds==16&&std::abs(r->offset_microhz+1200000)<60000&&
             r->uncertainty_microhz>=150000&&r->uncertainty_microhz<=400000,
             "Independent one-second RF support lost the carrier through fades");
     support.push(std::vector<float>(rate,0.f));
@@ -23,7 +23,8 @@ void test_rf_support() {
     support.push(signal(1000,-1.2,0.,.1,.01,9));
     require(!support.reading(),"Nonfinite RF support carried across a discontinuity");
     support.push(signal(1000,-1.2,0.,.1,.01,1));
-    require(support.reading().has_value(),"RF support failed to reacquire");
+    require(support.reading()&&!support.reading()->variable,
+            "RF support failed to reacquire or mistook its error floor for observed scatter");
     for(double offset:{1.5,75.,-120.,1002.,-999.}) {
         TimeRfSupport off;
         off.push(signal(1000,offset,0.,offset==1.5?.001:.18,.1,16));
