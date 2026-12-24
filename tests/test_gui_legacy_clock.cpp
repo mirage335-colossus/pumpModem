@@ -209,6 +209,7 @@ void frequency_choices() {
     require(!c.can_apply(),"Unstable survey fit accepted");
 }
 #include "test_gui_frequency_choices.inc"
+#include "test_gui_frequency_age.inc"
 #include "test_gui_quick_timing.inc"
 void quick_progress_and_stop() {
     using namespace gui::legacy_ui;
@@ -350,7 +351,7 @@ void time_scan_checks() {
     require(choices.cue_since(0)==TimeChoices::Cue::dated&&choices.cue_since(choices.generation())==TimeChoices::Cue::none,
             "Old clocks incorrectly satisfied a fresh scan");
     require(choices.preview().starts_with("+15.000 ms"),"Farther observations overrode coherent local clocks");
-    TimeScanGoal goal{0,0,f.steady(),true};
+    TimeScanGoal goal{0,0,true};
     FrequencyChoices refs;
     require(goal.aim(choices,refs)!=QuickAim::time&&!goal.done(refs,choices),"Clock agreement alone incorrectly ended frequency search");
     for(unsigned dial:{2499000,4999000,9999000}) {
@@ -360,7 +361,7 @@ void time_scan_checks() {
     }
     require(goal.done(refs,choices),
             "Fresh agreeing clock and frequency references still launched deep scan");
-    const TimeScanGoal fresh{choices.generation(),refs.generation(),f.steady(),true};
+    const TimeScanGoal fresh{choices.generation(),refs.generation(),true};
     require(fresh.aim(choices,refs)==QuickAim::time&&!fresh.done(refs,choices),"Fresh scan used stale evidence");
 }
 void manual_choices() {
@@ -649,7 +650,7 @@ void formatting_and_poll() {
 int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
-        coarse_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();quick_timing();quick_budget();
+        coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

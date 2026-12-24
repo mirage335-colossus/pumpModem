@@ -437,7 +437,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
             "Apply the reviewed correction to this computer. This requires system clock permission."),
         [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
-            "A qualified WWV modulation measurement sets the audio rate independently of RF. A coarse RF-only range assumes path errors within ±0.5 Hz and can be exceeded.");
+            "A qualified WWV modulation measurement sets the audio rate independently of RF. On Stop, two carriers may support a partial RF step. The RF-only range assumes path errors within ±0.5 Hz and can be exceeded.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
             "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
@@ -455,12 +455,12 @@ const std::vector<Control>& screen() {
             "Declare radio-equivalent accuracy for 30 minutes. IC-7100 means Free-run baseband and IC-7100 RF. A declaration leaves receive corrections unchanged.");
             c.developer_only=true;return c;}(),
         placed(Kind::choice,Field::legacy_time_precision,"Precision target",Slot::legacy_time_precision,Page::legacy_map,
-            "Quick prioritizes frequency calibration (2 min total). Quick + time also waits for one time cue, even fractional seconds (4 min total). Standard and Fine visit every dial."),
+            "Quick seeks a frequency cross-check. Quick + time also needs a usable time cue, even fractional seconds. Standard and Fine survey all dials and seek dated agreement. Scans retry until ready or stopped."),
         [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress · IC-7100",Slot::legacy_time_scan_status,Page::legacy_map,
             "Stop keeps suggestions from this scan. A new scan restarts automatic selection. Review the checked rows before applying corrections.");
             c.read_only=true;return c;}(),
         action(Command::legacy_time_scan,"Scan time · IC-7100",Slot::legacy_time_scan,Page::legacy_map,
-            "Scan once in receive mode. Pauses for PTT. Stop or wait for completion to review and apply corrections."),
+            "Receive only. Pauses for PTT. Retries until the requested corrections are ready. Stop to review partial results."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
             c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),

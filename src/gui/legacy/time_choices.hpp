@@ -193,6 +193,21 @@ public:
         }
         return cue;
     }
+    // Only count a cue that automatic review could actually offer at Stop.
+    // A split, an unchecked large step or a manual override is not success.
+    Cue reviewable_since(std::uint64_t start,bool quick) const {
+        if(manual_||frozen_||cue_since(start)==Cue::none)return Cue::none;
+        auto review=*this;
+        review.consensus(quick);
+        Cue cue=Cue::none;
+        for(std::size_t i=0;i<review.size_;++i) {
+            const auto& e=review.entries_[i];
+            if(!e.selected||e.id<=std::max(start,scan_start_)||!e.frequency_hz)continue;
+            if(!e.period)return Cue::dated;
+            if(e.relative&&quick)cue=Cue::phase;
+        }
+        return cue;
+    }
     // A new explicit scan requests a fresh recommendation. Keep old rows
     // available for review without letting a previous manual override, or a
     // previous calendar on the same dial, suppress this sweep's evidence.

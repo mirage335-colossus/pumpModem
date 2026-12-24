@@ -25,20 +25,26 @@ public:
         double spread=0,uncertainty=0;
     };
 private:
-    struct Reading {double value;unsigned seconds;TimePoint measured;double uncertainty;};
+    struct Reading {
+        double value;
+        unsigned seconds;
+        TimePoint measured;
+        double uncertainty;
+        std::uint64_t segment,minute;
+    };
     std::array<Reading,24> readings_{};
     unsigned count_=0;
-    std::uint64_t segment_=0,minute_=0;
 public:
+    bool empty() const {return count_==0;}
     bool add(double value,unsigned seconds,std::uint64_t segment,std::uint64_t elapsed,
              TimePoint measured=std::chrono::steady_clock::now(),double uncertainty=0) {
         const auto minute=elapsed?(elapsed-1)/60:0;
-        if(!count_||segment!=segment_||minute!=minute_) {
+        if(!count_||segment!=readings_[count_-1].segment||minute!=readings_[count_-1].minute) {
             if(count_==readings_.size()) {
                 std::move(readings_.begin()+1,readings_.end(),readings_.begin());
                 --count_;
             }
-            ++count_;segment_=segment;minute_=minute;
+            ++count_;
         } else {
             const auto& last=readings_[count_-1];
             // Scale updates overlap. Don't let a fade at the end of the
@@ -47,7 +53,17 @@ public:
                 return false;
             if(last.seconds>seconds||(last.seconds==seconds&&last.value==value&&last.uncertainty==uncertainty))return false;
         }
-        readings_[count_-1]={value,seconds,measured,uncertainty};
+        readings_[count_-1]={value,seconds,measured,uncertainty,segment,minute};
+        return true;
+    }
+    // Drop old representatives before a fresh scan evaluates consensus. Keep
+    // the bucket identity with each reading so the next update can still
+    // replace the latest retained minute when only part of history survives.
+    bool expire(TimePoint cutoff) {
+        const auto end=std::remove_if(readings_.begin(),readings_.begin()+count_,
+            [cutoff](const auto& r){return r.measured<cutoff;});
+        if(end==readings_.begin()+count_)return false;
+        count_=static_cast<unsigned>(end-readings_.begin());
         return true;
     }
     Summary summarize(double tolerance) const {

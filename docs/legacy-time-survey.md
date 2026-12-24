@@ -281,8 +281,9 @@ with a 4.549 ppm engineering allowance. The two Regional replays
 stopped with agreeing carrier measurements. The unidentified 60 kHz
 line and possible common propagation errors limit the RF conclusion.
 The last replay covered 2.5, 5 and 10 MHz. It still wanted RF evidence
-when the available recordings ended. A live scan could continue on
-other dials within the remaining budget.
+when the available recordings ended. This replay used the earlier
+time budget. The current scanner continues across rounds while the RF
+check is missing.
 
 A separate full-length replay of the three HF recordings fed one-second
 progress updates from the native carrier and scale estimators to the
@@ -292,3 +293,52 @@ unchecked. This differs slightly from the last individual phase fit of
 −5.849 ppm. The results demonstrate selection on these recordings.
 They cannot establish absolute oscillator accuracy or the probability
 of a successful scan elsewhere. No correction was applied.
+
+### Two-carrier WWV retry
+
+A later IC-7100 Quick scan retained a 10 s fit at 10 MHz (−1.2029 Hz)
+and a 30 s fit at 2.5 MHz (−0.1941 Hz). The display showed −141.9975 ppm
+inferred baseband error. These are rounded offsets from the operator,
+with no recording of that exact sweep. The two-point fit has no third
+measurement to check it. A shift of just 0.1 Hz in a 1 kHz beat is
+100 ppm of that beat. Extrapolating such a line to zero RF can give
+a very misleading sample-clock estimate.
+
+A receive-only repeat in Cedar Park used the same IC-7100 USB codec
+and 1 kHz nominal beat on December 23, 2026. The first capture attempt
+produced no samples. Explicitly starting the ALSA input stream gave
+both captures below. CI-V verified USB-D and the dial before and after
+each capture. Radio release reported success. No transmission, clock
+adjustment or calibration was requested from the hardware.
+
+| Start CST | Station preset | Audio | First 8 s fit | Longest fit | Beat offset | USB vs monotonic | USB vs raw |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 22:53:16 | 2.5 MHz | 65 s | 33 s | 17 s | −0.217310 Hz | −5.29 ppm | +2.80 ppm |
+| 22:54:22 | 10 MHz | 40 s | 25 s | 10 s | −1.218046 Hz | −5.00 ppm | +3.09 ppm |
+
+The USB comparison used the frame-count method above. The native
+carrier fit inferred **−116.12 ppm** for the audio clock from the
+two longest fits. Neither signal supplied a qualified WWV modulation
+scale. Both USB comparisons again argue against applying the inferred
+audio error. Receiver error, path variation and station identification
+remain unresolved. The two host clocks are related and cannot establish
+absolute accuracy.
+
+For a scheduling check, each excerpt was replayed from its start through
+the native 48 to 8 kHz resampler, carrier and WWV scale estimators.
+Both initial half-second activity screens were positive. With only
+those indicators and one-second progress updates, a first visit left
+each frequency at 10 s. The revised weak revisit retained the 2.5 MHz
+signal through 45 s and the available 39 whole seconds of the 10 MHz
+excerpt. It recovered both fits. This reuses the same samples to compare
+visit policies. It does not model a later propagation path or test the
+full calendar decoder.
+
+Neither pair qualifies for automatic completion. **Stop time scan**
+can offer a [partial RF step](legacy-clock.md#rf-only-review) from
+zero of **+0.0503 ppm** for the operator's rounded inputs and
+**+0.0518 ppm** for the new recordings. For the latter, the conditional
+RF interval is +0.0518 to +0.1918 ppm. Those steps depend on the
+assumed error allowances. They do not measure the true RF offset.
+The [regression cases](../tests/test_gui_frequency_choices.inc)
+preserve the numerical inputs. No correction was applied.

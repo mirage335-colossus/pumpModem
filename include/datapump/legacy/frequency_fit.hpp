@@ -47,11 +47,13 @@ struct ShiftRange { double low_ppm,high_ppm; };
 // ppm must lie in [1e6*(N-F ± e)/F] - (D/F)*b at RF error b in ppm.
 // One a must work for every beat. Each lower edge must be below every
 // upper edge, including those from the supported sample-clock range.
-inline std::optional<ShiftRange> shift_range(std::span<const Beat> beats,double tolerance_hz) noexcept {
-    if(beats.size()<2||beats.size()>frequency_reference_limit||!(tolerance_hz>0.&&tolerance_hz<=.5))return {};
+inline std::optional<ShiftRange> shift_range(std::span<const Beat> beats,double tolerance_hz,
+                                             double sample_limit_ppm=200.) noexcept {
+    if(beats.size()<2||beats.size()>frequency_reference_limit||!(tolerance_hz>0.&&tolerance_hz<=.5)||
+       !(sample_limit_ppm>0.&&sample_limit_ppm<=200.))return {};
     struct Band {double lo,hi,k;};
     std::array<Band,frequency_reference_limit+1> bands{};
-    bands[0]={-200.,200.,0.};
+    bands[0]={-sample_limit_ppm,sample_limit_ppm,0.};
     unsigned n=1;
     bool distinct=false;
     for(const auto& b:beats) {

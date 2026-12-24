@@ -771,7 +771,7 @@ void legacy_scan_audio(bool check_calibration=false) {
     });
     check(ctrl.field(F::legacy_profile).selected=="ft4"&&ctrl.field(F::legacy_dial).text=="435612000"&&
           ctrl.field(F::legacy_text).text=="UNSENT","Leaving the scan changed the operator configuration");
-    // The map owns a separate, single-pass time scan. Advance only the
+    // The map owns a separate, receive-only time scan. Advance only the
     // injected dwell clock, leaving the USB and CI-V handovers asynchronous.
     const auto queue_ids=[&] {
         std::vector<std::string> result;
@@ -813,7 +813,7 @@ void legacy_scan_audio(bool check_calibration=false) {
         seconds+=1;ctrl.poll();
     }
     // Real silence should reach the weaker second look after six brief
-    // screens. A poll jump then exhausts the whole budget during the retry.
+    // screens. Advance beyond the former deadline and exhaust another round.
     until(ctrl,"rechecking quiet time references",[&]{
         return listening()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Retry ")&&
                std::ranges::find(deeper,dial())!=deeper.end();
@@ -821,15 +821,25 @@ void legacy_scan_audio(bool check_calibration=false) {
     const auto retry_dial=dial();
     seconds+=1;ctrl.poll();
     check(listening()&&dial()==retry_dial,"Retry reused the short screening deadline");
-    seconds+=113;ctrl.poll();
+    auto last_dial=retry_dial;
+    for(unsigned i=0;i<deeper.size();++i) {
+        seconds+=250;ctrl.poll();
+        until(ctrl,"continuing a quiet scan beyond the first retry",[&] {
+            return listening()&&dial()!=last_dial&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Retry ");
+        });
+        last_dial=dial();
+    }
+    check(ctrl.scanning()&&last_dial==retry_dial&&!ctrl.enabled(C::legacy_apply_calibration),
+          "A silent retry exhausted the search or enabled a calibration");
+    ctrl.activate(C::legacy_time_scan);
     const auto restored=[&] {
         std::lock_guard lock(radio->mutex);
         return radio->frequency==original_freq&&radio->mode==original_mode&&
                ctrl.field(F::legacy_time_precision).enabled;
     };
-    until(ctrl,"finishing a single HF time scan",restored);
-    check(!ctrl.scanning()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Quick · no frequency consensus"),
-          "Expired Quick budget restarted or claimed a completed calibration");
+    until(ctrl,"stopping repeated HF time scans",restored);
+    check(!ctrl.scanning()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Stopped"),
+          "Stop claimed a completed calibration or left the scan running");
     fixture::suite_capture=false;
     replace_input({});
     if(check_calibration) {
@@ -841,7 +851,7 @@ void legacy_scan_audio(bool check_calibration=false) {
         for(std::size_t i=0;i<tone.size();++i)
             tone[i]=.15f*std::cos(2*std::numbers::pi*1000.02*i/legacy::sample_rate);
         fixture::suite_capture=true;
-        replace_input(std::move(tone));
+        replace_input(tone);
         const auto& references=ctrl.field(F::legacy_frequency_choices).records;
         const auto checked=[&] {
             return std::ranges::count_if(references,[](const auto& row) {
@@ -864,8 +874,19 @@ void legacy_scan_audio(bool check_calibration=false) {
         until(ctrl,"stopping during a manually reviewed time reference",restored);
         check(!ctrl.scanning()&&checked()==1&&!ctrl.enabled(C::legacy_apply_calibration),
               "Early Stop lost a deliberate check or made one carrier sufficient");
+        // Conditions improve only after the first complete, empty sweep.
+        // The unsuccessful round must not need a second Start, and the
+        // manual selection from the earlier scan must not count as a vote.
+        replace_input(std::vector<float>(3*legacy::sample_rate));
         ctrl.activate(C::legacy_time_scan);
+        for(const auto hz:deeper) {
+            until(ctrl,"scanning an empty band before recovery",[&]{return listening()&&dial()==hz;});
+            seconds+=26;ctrl.poll();
+        }
+        replace_input(std::move(tone));
         reference(2500000,previous);
+        check(ctrl.field(F::legacy_time_scan_status).text.starts_with("Retry ")&&!checked(),
+              "No fresh retry after a complete quiet pass");
         const auto& copy=ctrl.field(F::legacy_frequency_snapshot);
         const auto first_text=references.front().cells[0].text+"\n"+references.front().cells[1].text;
         const auto verify_copy=[&](const std::string& expected) {
@@ -880,14 +901,14 @@ void legacy_scan_audio(bool check_calibration=false) {
         ctrl.toggle(F::legacy_correction_text,true);
         check(copy.visible&&copy.enabled&&copy.text==first_text&&!ctrl.field(F::legacy_frequency_choices).visible,
               "Copy view omitted the current carrier or exposed the live checklist");
-        seconds+=33;ctrl.poll();
+        seconds+=46;ctrl.poll();
         reference(5000000);
         verify_copy(first_text);
         ctrl.activate(C::legacy_copy_frequency);
         verify_copy(first_text);
-        seconds+=26;ctrl.poll();
+        seconds+=46;ctrl.poll();
         reference(10000000);
-        seconds+=26;ctrl.poll();
+        seconds+=46;ctrl.poll();
         until(ctrl,"automatically finishing on three carriers without a date",restored);
         check(ctrl.field(F::legacy_time_scan_status).text.starts_with("Frequency ready · no time cue"),
               "Quick waited for a date after meeting the frequency goal");
@@ -928,10 +949,12 @@ void legacy_scan_audio(bool check_calibration=false) {
         reference(15000000);
         check(!checked()&&!ctrl.enabled(C::legacy_apply_calibration),"Coarse fit ended the scan early");
         seconds+=120;ctrl.poll();
+        check(ctrl.scanning(),"A timed-out partial RF estimate bypassed automatic cross-checks");
+        ctrl.activate(C::legacy_time_scan);
         until(ctrl,"restoring the radio before RF-only review",restored);
         check(references.size()==3&&checked()==3&&ctrl.enabled(C::legacy_apply_calibration)&&
               ctrl.command_label(C::legacy_apply_calibration)=="Apply RF only"&&
-              ctrl.field(F::legacy_time_scan_status).text.starts_with("RF only")&&
+              ctrl.field(F::legacy_time_scan_status).text.starts_with("Stopped · RF only")&&
               ctrl.field(F::legacy_frequency_review).text.starts_with("No calibration applied")&&
               !ctrl.enabled(C::legacy_reset_calibration),"RF-only suggestion missing or applied without review");
         ctrl.activate(C::legacy_apply_calibration);
@@ -972,7 +995,7 @@ void legacy_scan_audio(bool check_calibration=false) {
         replace_input(std::move(carrier));
         seconds+=26;ctrl.poll();
         until(ctrl,"measuring the next USB carrier after one date",[&] {
-            return listening()&&dial()==76500&&ctrl.field(F::legacy_time_scan_status).text.find("date found")!=std::string::npos;
+            return listening()&&dial()==76500&&ctrl.field(F::legacy_time_scan_status).text.find("time needs cross-check")!=std::string::npos;
         });
         reference(77500);
         check(!clocks.empty()&&clocks.front().id==date_id&&!ctrl.enabled(C::legacy_sync_clock)&&

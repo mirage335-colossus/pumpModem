@@ -188,6 +188,82 @@ void coarse_wwv_shift() {
             "RF-only calibration replaced or refreshed a previously applied audio fit");
 }
 
+void partial_wwv_shift() {
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    const auto start=steady_clock::time_point{}+hours(2);
+    const auto add=[&](FrequencyChoices& c,unsigned rf,int offset,unsigned duration,
+                       T preset=T::wwv_usb) {
+        legacy::TimeProgress s;s.live=true;s.seconds=duration;
+        s.carrier={offset,0,static_cast<std::uint16_t>(duration)};
+        return c.observe({"Time","",rf-1000,"USB",1000,{},"",preset},s,1307,rf,
+                         start+seconds(rf/1000000),"radio",&gui::ic7100);
+    };
+    const auto verify=[&](unsigned dial10,int beat10,unsigned seconds10,unsigned dial2,int beat2,
+                          unsigned seconds2,double expected) {
+        FrequencyChoices c;c.begin_scan();
+        require(add(c,dial10,beat10,seconds10)&&add(c,dial2,beat2,seconds2),
+                "Two-carrier fixture did not retain both beats");
+        require(!c.checked()&&!c.can_apply()&&!c.agreed_since(0),
+                "Two carriers claimed complete calibration before Stop");
+        c.finish_scan();
+        require(c.shift_only()&&c.checked()==2&&c.can_apply()&&!c.agreed_since(0)&&
+                c.preview().find("2-carrier partial")!=std::string::npos&&
+                c.preview().find("Suggested RF only")!=std::string::npos,
+                "Plausible two-carrier result was not offered as a partial RF review");
+        require(c.shift_ppm()==0&&c.apply()&&
+                std::abs(c.shift_ppm()-expected)<.00005&&!c.sample_measured()&&
+                c.applied("radio").sample_ppm==0,
+                "Partial result did not preserve an RF-only limited correction");
+        gui::OscillatorAccess access{{"test","test","test","test","crystal","cb-ssb"}};
+        c.allow(access,"radio",start+minutes(1));
+        require(!access.permits(false,"ic-7100"),"Partial RF step upgraded oscillator access");
+    };
+
+    // Operator screenshot, with a short/high-frequency point and a long
+    // low-frequency point. The estimate remains a deliberate incomplete step.
+    verify(10000000,-1202900,10,2500000,-194100,30,.0503);
+    // A fresh receive-only capture also points to a bounded positive RF step.
+    verify(10000000,-1218046,10,2500000,-217310,17,.0518);
+
+    FrequencyChoices c;c.begin_scan();
+    require(add(c,10000000,-1202900,15)&&add(c,2500000,-194100,15),"Short pair fixture failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply(),"Short carrier locks enabled a partial step");
+    c.clear();c.begin_scan();
+    require(add(c,10000000,-1202900,30)&&add(c,2500000,194100,30),"Opposing pair fixture failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply(),"Opposing carriers were averaged into a step");
+    c.clear();c.begin_scan();
+    require(add(c,10000000,-1202900,30)&&add(c,6000000,-194100,30),"Narrow pair fixture failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply(),"Closely spaced carriers enabled a partial step");
+    c.clear();c.begin_scan();
+    require(add(c,10000000,-1202900,30)&&add(c,2500000,-194100,30,T::wwv),
+            "Non-WWV fixture failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply(),"Non-WWV beat counted toward partial WWV step");
+
+    c.clear();c.begin_scan();
+    require(add(c,10000000,-1202900,10)&&add(c,2500000,-194100,30),"No-op fixture failed");
+    c.finish_scan();require(c.shift_only()&&c.apply(),"First partial step failed");
+    const auto applied=c.shift_ppm();
+    c.begin_scan();require(add(c,10000000,-1202900+int(std::lround(applied*9999000)),10)&&
+                           add(c,2500000,-194100+int(std::lround(applied*2499000)),30),
+                           "Repeated partial fixture failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply(),"Repeated evidence reapplied an unchanged correction");
+
+    c.reset();c.clear();c.begin_scan();
+    require(add(c,10000000,-1202900,10)&&add(c,2500000,-194100,30),"Manual exclusion fixture failed");
+    gui::ui::FieldState rows;c.publish(rows);
+    require(c.toggle(rows.records.front().id),"Two-carrier manual exclusion failed");
+    c.finish_scan();require(!c.shift_only()&&!c.can_apply()&&c.checked()==1,
+                            "Manual review was overwritten by the partial fallback");
+
+    c.clear();c.begin_scan();
+    require(add(c,10000000,1202900,10)&&add(c,2500000,194100,30),"Negative-sign fixture failed");
+    c.finish_scan();require(c.shift_only()&&c.can_apply()&&c.shift_ppm()==0,
+                            "Negative-sign partial correction was applied before operator review");
+    require(c.apply()&&c.shift_ppm()<-.05&&c.shift_ppm()>-.08,
+            "Negative-sign evidence did not produce a bounded correction");
+}
+
 void direct_wwv_scale() {
     using gui::legacy_ui::FrequencyChoices;
     using T=legacy::TimePreset;

@@ -65,19 +65,22 @@ cadence check. The broadcast has no Legacy signature.
 For routine calibration, keep **Regional**, choose a **Precision target**
 and press **Scan time · IC-7100**.
 
-* **Quick** is the default. It spends up to two minutes checking frequency
-  references. It can finish with a useful calibration and no time reading.
-* **Quick + time** waits for the same frequency check and one broadcast
-  time cue, with up to four minutes for both. A fractional-second cue is
-  enough. It assumes the nearest second and cannot correct an error of
-  whole seconds.
-* **Standard** and **Fine** visit the full scope. Use them for weaker
-  signals, a complete UTC date or comparison of several time readings.
+* **Quick** is the default. It looks for a cross-checked RF shift
+  calibration. An audio-clock estimate alone keeps the scan running.
+* **Quick + time** also needs one reviewable broadcast time cue.
+  A fractional-second cue is enough. It assumes the nearest second
+  and cannot correct an error of whole seconds.
+* **Standard** and **Fine** visit every dial in scope and seek both RF
+  agreement and corroborated time readings including a full UTC date.
+
+**The scan repeats until its goals are met or you stop it.** Each
+frequency gets a limited visit. Retries favor signals that showed
+modulation or a carrier and revisit quiet dials as well. A weak or
+unavailable signal can leave the radio scanning indefinitely.
 
 **Frequency ready · phase only** means you can review the oscillator
 estimates and a correction relative to the nearest cycle. **Frequency
 ready · no time cue** means only the oscillator estimates are ready.
-Either short scan can run out of time or stations before finding both.
 
 **Stop time scan** leaves the suggested rows checked for review. At the
 end of either short scan, a lone time correction within five seconds can
@@ -103,8 +106,9 @@ See [frequency selection](legacy-clock.md#what-the-scan-proposes).
 **No calibration applied** describes the receiver settings. It says
 nothing about how accurately the receiver is tuned. When the scan can
 estimate RF error but cannot separate both clocks reliably, it may
-offer **Apply RF only**. The displayed range depends on the assumed
-HF path errors. Check the [RF-only limits](legacy-clock.md#rf-only-review)
+offer **Apply RF only** on Stop. A two-carrier proposal is a partial
+step. The displayed range depends on the assumed HF path errors.
+Check the [RF-only limits](legacy-clock.md#rf-only-review)
 before using it. The baseband correction stays unchanged. A scan
 started from Manual restores Manual after measuring the radio. The
 correction follows that radio when you select it again.

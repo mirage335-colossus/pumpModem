@@ -63,27 +63,22 @@ inline std::vector<std::size_t> time_queue(std::string_view scope,double lat,dou
 
 enum class QuickAim { carrier,scale,time };
 
-// Each Quick mode has one budget across all dials, retries and retunes. Do not
-// charge the operator for holding PTT or use adjusted wall-clock time.
+// A deadline belongs to one visit. Only fresh evidence can finish a scan.
+// Preserve both kinds of evidence while searching for the missing one.
 struct TimeScanGoal {
-    using Time=std::chrono::steady_clock::time_point;
     std::uint64_t first_clock=0,first_frequency=0;
-    Time updated{};
-    bool wait_for_time=false;
-    Time::duration remaining=std::chrono::minutes(wait_for_time?4:2);
-    void advance(Time now,bool paused=false) {
-        if(!paused&&now>updated)remaining-=std::min(remaining,now-updated);
-        updated=now;
+    bool wait_for_time=false,full_survey=false;
+
+    TimeChoices::Cue cue(const TimeChoices& clocks) const {
+        return clocks.reviewable_since(first_clock,!full_survey);
     }
-    bool expired() const {return remaining==Time::duration::zero();}
     QuickAim aim(const TimeChoices& clocks,const FrequencyChoices& frequencies) const {
-        if(wait_for_time&&clocks.cue_since(first_clock)==TimeChoices::Cue::none)
-            return QuickAim::time;
+        if(wait_for_time&&cue(clocks)==TimeChoices::Cue::none)return QuickAim::time;
         return frequencies.has_scale_since(first_frequency)?QuickAim::carrier:QuickAim::scale;
     }
     bool done(const FrequencyChoices& frequencies,const TimeChoices& clocks) const {
-        return expired()||(aim(clocks,frequencies)!=QuickAim::time&&
-                           frequencies.agreed_since(first_frequency));
+        return frequencies.agreed_since(first_frequency)&&
+               (!wait_for_time||cue(clocks)!=TimeChoices::Cue::none);
     }
 };
 
@@ -145,21 +140,14 @@ struct TimeDwell {
         ++stable;
     }
     bool timing_window(legacy::TimePreset preset,QuickAim aim) const {
-        if(!quick()||aim!=QuickAim::time||!calendar_preset(preset))return false;
+        // More frames on this same dial cannot break a split across RFs.
+        if(!quick()||cue_seen||aim!=QuickAim::time||!calendar_preset(preset))return false;
         // Prefer evidence of actual modulation. Weak WWV may yield a
         // folded phase without a clean carrier or an early envelope.
         return code||(retry&&signal&&preset==legacy::TimePreset::wwv_usb);
     }
     bool scale_window(legacy::TimePreset preset,QuickAim aim) const {
         return quick()&&aim==QuickAim::scale&&code&&preset==legacy::TimePreset::wwv_usb;
-    }
-    bool revisit(legacy::TimePreset preset,QuickAim aim,bool need_frequency) const {
-        if(!settled())return true;
-        if(aim==QuickAim::time&&preset==legacy::TimePreset::wwv_usb&&!cue_seen)return true;
-        // While no qualified direct scale exists, revisit WWV USB even if
-        // the ordinary carrier is already stable. The modulation can appear
-        // on a later pass through a fade or a quiet interval.
-        return aim==QuickAim::scale&&preset==legacy::TimePreset::wwv_usb&&need_frequency;
     }
     unsigned limit(legacy::TimePreset preset,QuickAim aim) const {
         if(!quick())return maximum;
@@ -170,6 +158,9 @@ struct TimeDwell {
             return 190;
         }
         if(scale_window(preset,aim))return 50;
+        // On weak WWV revisits an intermittent lock can first reach the
+        // eight-second fit threshold well after the ordinary 25 s visit.
+        if(retry&&preset==legacy::TimePreset::wwv_usb&&carrier_seen&&!settled())return 45;
         if(preset==legacy::TimePreset::wwv)return 32; // AM audio scale starts at 30 s.
         return maximum;
     }
@@ -177,7 +168,12 @@ struct TimeDwell {
     bool ready(double elapsed,legacy::TimePreset preset=legacy::TimePreset::automatic,
                QuickAim aim=QuickAim::carrier,bool need_frequency=true) const {
         if(elapsed>=limit(preset,aim))return true;
-        if(!quick())return elapsed>=minimum&&qualified();
+        if(!quick()) {
+            // A full survey already covered these dials. Spend the longer
+            // refresh windows on actual signals while rechecking quiet ones.
+            if(retry&&screening()&&screen_complete&&elapsed>=8&&last_s>=8)return true;
+            return elapsed>=minimum&&qualified();
+        }
         // A delayed GUI poll cannot substitute for actual audio. The
         // half-second result comes from the detector's first 4,000 samples.
         const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
@@ -186,7 +182,7 @@ struct TimeDwell {
         if(retry&&need_frequency&&preset==legacy::TimePreset::wwv_usb&&
            aim==QuickAim::scale&&carrier_seen&&!code)return false;
         if(!need_frequency&&(scale_seen||cue_seen))return true;
-        if(!carrier_seen&&!code)return heard(10);
+        if(!carrier_seen&&!code)return heard(retry&&preset==legacy::TimePreset::wwv_usb?22:10);
         // Stay through the bounded WWV scale window until the scan goal can
         // confirm a sufficiently qualified estimate. A low quality fit is a
         // reason to keep listening, since additional phase can improve it.

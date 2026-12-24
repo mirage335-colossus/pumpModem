@@ -57,6 +57,7 @@ private:
         double estimate;
         legacy::detail::ShiftRange range;
         TimePoint measured;
+        bool partial=false;
         bool improves(double current) const {
             // Absolute RF error must shrink at both ends, hence everywhere
             // in the interval, relative to the current correction.
@@ -255,7 +256,7 @@ private:
     // row to manufacture this fallback, or end a scan early on its strength.
     std::optional<ShiftOnly> coarse_shift(unsigned pool) const {
         std::array<Beat,capacity> beats{};
-        unsigned count=0,wwv=0;
+        unsigned count=0,wwv=0,longest=0;
         double low=30e6,high=0;
         auto oldest=TimePoint::max();
         for(std::size_t i=0;i<size_;++i)if(pool&(1u<<i)) {
@@ -263,23 +264,41 @@ private:
             if(!e.stable||!e.beat)return {};
             oldest=std::min(oldest,e.measured);
             beats[count++]=*e.beat;
+            longest=std::max(longest,e.seconds);
             if(e.wwv_usb) {
                 ++wwv;
                 low=std::min(low,e.beat->dial_hz);
                 high=std::max(high,e.beat->dial_hz);
             }
         }
-        if(wwv<3||high-low<5e6)return {};
+        const bool partial=count==2;
+        // A pair needs two WWV USB beats and at least one lock lasting
+        // twice the eight-second admission threshold. Never drop a third
+        // observation to meet the weaker evidence requirement.
+        if(high-low<5e6||(partial?(wwv!=2||longest<16):wwv<3))return {};
         const std::span<const Beat> rows(beats.data(),count);
-        // Conditional engineering allowances in Hz, not measured confidence
-        // limits. Stress the proposed midpoint against a wider path error.
-        const auto fit=legacy::detail::shift_range(rows,.15);
+        // Require a common in-class solution for two carriers. Stress the
+        // step over the full supported audio range, including model error.
+        const auto fit=legacy::detail::shift_range(rows,.15,partial?sample_limit_:200.);
         if(!fit)return {};
         const auto stress=legacy::detail::shift_range(rows,.50);
         if(!stress||stress->low_ppm<=-20.||stress->high_ppm>=20.)return {};
-        const auto estimate=(fit->low_ppm+fit->high_ppm)*.5;
-        const ShiftOnly result{estimate,*stress,oldest};
-        if(std::abs(estimate)>shift_limit_||!result.improves(applied(source_).shift_ppm))return {};
+        const double current=applied(source_).shift_ppm;
+        const auto estimate=partial?std::clamp(current,stress->low_ppm,stress->high_ppm):
+                                    (fit->low_ppm+fit->high_ppm)*.5;
+        if(partial) {
+            if(stress->low_ppm<=-shift_limit_||stress->high_ppm>=shift_limit_)return {};
+            if(std::abs(estimate-current)<.0001)return {}; // below one displayed step
+            // Move no farther than either beat supports on its own at
+            // both ends of the declared capture-clock range.
+            for(const auto& b:rows)for(const double sample:{-sample_limit_,sample_limit_}) {
+                const double ideal=1e6*(b.nominal_hz-b.observed_hz*(1.+sample*1e-6))/b.dial_hz;
+                if(!std::isfinite(ideal)||estimate!=std::clamp(estimate,
+                        std::min(current,ideal),std::max(current,ideal)))return {};
+            }
+        }
+        const ShiftOnly result{estimate,*stress,oldest,partial};
+        if(std::abs(estimate)>shift_limit_||!result.improves(current))return {};
         return result;
     }
     void suggest() {
@@ -362,15 +381,37 @@ private:
         }
         const auto value=e.beat?e.beat->observed_hz:*e.sample;
         if(!e.history.add(value,e.seconds,segment,seconds,e.measured,e.uncertainty))return false;
+        summarize(e);
+        e.id=++serial_;entries_[at]=e;
+        return true;
+    }
+    static void summarize(Entry& e) {
         const auto summary=e.history.summarize(e.beat?.015:scale_tolerance);
         if(e.beat)e.beat->observed_hz=summary.value;
         else e.sample=summary.value;
         e.seconds=summary.seconds;e.stable=summary.stable;e.measured=summary.measured.value_or(e.measured);
         e.uncertainty=summary.spread+summary.uncertainty;
-        e.id=++serial_;entries_[at]=e;
-        return true;
     }
 public:
+    // Retries can run much longer than one calibration lifetime. Retire
+    // old votes inside each row, even when a new visit refreshed its ID.
+    // Leave the operator's stored corrections and manual review alone.
+    bool expire_scan(TimePoint now) {
+        if(manual_)return false;
+        bool changed=false;
+        for(std::size_t i=0;i<size_;) {
+            auto& e=entries_[i];
+            if(e.id<=scan_start_||!e.history.expire(now-OscillatorAccess::lifetime)) {
+                ++i;continue;
+            }
+            changed=true;
+            if(!e.history.empty()) {summarize(e);++i;continue;}
+            std::move(entries_.begin()+i+1,entries_.begin()+size_,entries_.begin()+i);
+            --size_;
+        }
+        if(changed)suggest();
+        return changed;
+    }
     void begin_scan() {
         scan_start_=serial_;manual_=false;
         suggest();
@@ -435,7 +476,7 @@ public:
     void reset() {
         sample_=shift_=sample_error_=shift_error_=0;
         sample_measured_.reset();shift_measured_.reset();applied_source_.clear();
-        if(shift_only_&&!shift_only_->improves(0.))suggest();
+        if(shift_only_&&(shift_only_->partial||!shift_only_->improves(0.)))finish_scan();
     }
     double sample_ppm() const {return sample_;}
     double shift_ppm() const {return shift_;}
@@ -452,9 +493,10 @@ public:
     bool apply() {
         if(shift_only_) {
             if(!can_apply())return false;
+            const auto proposal=*shift_only_;
             if(applied_source_!=source_)reset();
             applied_source_=source_;
-            shift_=shift_only_->estimate;shift_measured_=shift_only_->measured;
+            shift_=proposal.estimate;shift_measured_=proposal.measured;
             shift_error_=0; // No oscillator declaration upgrade from a coarse fit.
             return true;
         }
@@ -497,7 +539,8 @@ public:
             const auto& s=*shift_only_;
             return text+(can_apply()?"Suggested RF only ":"Applied RF only ")+number(s.estimate)+" · baseband unchanged\n"+
                 "RF range "+number(s.range.low_ppm)+" to "+number(s.range.high_ppm)+" ppm at ±0.5 Hz\n"+
-                "Coarse estimate · verify HF propagation and sources.";
+                (s.partial?"2-carrier partial · manual apply · verify path error.":
+                           "Coarse estimate · verify HF propagation and sources.");
         }
         if(!p.valid) {
             if(!manual_&&size_) {

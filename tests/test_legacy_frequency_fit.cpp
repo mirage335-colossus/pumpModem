@@ -99,6 +99,8 @@ void shift_range_checks() {
     const std::array pair{Beat{9999000,1000.,1000.-1.2656},Beat{14999000,1000.,1000.-1.7928}};
     require(!fit_frequencies(pair)&&!shift_range(pair,.001),
             "WWV pair silently clamped to the audio clock limit");
+    require(!shift_range(pair,.15,0.)&&!shift_range(pair,.15,201.),
+            "Invalid local sample-clock allowance accepted");
     // The 2.5 MHz reading was lost. Exercise two synthetic possibilities.
     std::array rows{pair[0],pair[1],Beat{2499000,1000.,999.7}};
     const auto range=shift_range(rows,.15);
