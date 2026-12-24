@@ -102,6 +102,51 @@ void consensus_choices() {
     require(c.expire({0,f.steady()+hours(2),f.wall*1000+7200000000LL})&&!c.selected(),
             "Expired correction remained selected");
 }
+void relative_consensus_choices() {
+    Fake f;
+    gui::legacy_ui::TimeChoices c;
+    gui::ui::FieldState rows;
+    const auto date=[&](unsigned hz,std::int64_t us) {
+        return c.calendar({legacy::TimeSource::wwvb_am,f.wall.load(),f.steady(),true},
+                          {0,f.steady(),f.wall.load()*1000-us},hz,800);
+    };
+    const auto phase=[&](unsigned hz,std::int32_t us,std::uint16_t period=1) {
+        return c.phase({us,period,f.steady(),f.wall.load()*1000},hz,800);
+    };
+    const auto selected=[&] {
+        std::array<legacy::TimeCorrection,16> out{};
+        return c.selection(out).size();
+    };
+
+    require(phase(2500000,12000)&&phase(5000000,25000)&&selected()==2&&!c.agreed_since(0)&&
+            c.preview().find("nearest cycle")!=std::string::npos,
+            "Matching live relative signals did not default to the shared correction");
+    c.clear();
+    require(phase(2500000,12000,1)&&phase(2500000,13000,60)&&phase(5000000,15000,1)&&
+            selected()==2,"Multiple periods at one RF counted as separate votes");
+    c.clear();
+    require(date(2500000,17000)&&phase(5000000,45000)&&selected()==2,
+            "One matching dated correction did not join a relative majority");
+    c.clear();
+    require(date(2500000,500000)&&phase(5000000,15000)&&phase(10000000,20000)&&
+            selected()==0,"A conflicting full calendar did not block relative auto-selection");
+    c.clear();
+    require(phase(2500000,12000)&&phase(5000000,12000)&&phase(10000000,300000)&&
+            phase(15000000,300000)&&selected()==0,"Tied relative clusters were auto-selected");
+    c.clear();
+    require(date(2500000,10000)&&date(5000000,20000)&&date(10000000,700000)&&
+            phase(15000000,25000)&&selected()==3,
+            "Dated strict majority did not take precedence over a phase outlier");
+    c.clear();
+    require(date(60000,0)&&date(5000000,90000)&&phase(10000000,140000)&&
+            selected()==2&&c.preview().starts_with("+45.000 ms"),
+            "Chained partial estimate widened the full 100 ms window");
+    c.clear();
+    require(phase(2500000,10000)&&phase(5000000,12000),"Could not build manual test rows");
+    c.publish(rows);
+    require(c.toggle(rows.records.front().id)&&selected()==1&&phase(10000000,11000)&&selected()==1,
+            "New evidence overrode an operator's manual selection");
+}
 void frequency_choices() {
     using gui::legacy_ui::FrequencyChoices;
     using T=legacy::TimePreset;
@@ -486,7 +531,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        consensus_choices();frequency_choices();frequency_defaults();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
+        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

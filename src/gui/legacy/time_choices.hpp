@@ -3,6 +3,7 @@
 #include "datapump/legacy/monitor.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -24,51 +25,70 @@ class TimeChoices {
         bool selected=false;
         std::uint64_t frequency_hz=0;
         unsigned km=0;
+        // True only for a decoder's live relative phase observation. The
+        // nearest-cycle alternative derived from a dated calendar is a
+        // speculative display choice and must not enter automatic consensus.
+        bool relative=false;
     };
     std::array<Entry,16> entries_{};
     std::size_t size_=0;
     std::uint64_t serial_=0;
     bool manual_=false,frozen_=false;
-    // Use the newest full calendar per distinct RF frequency. Require a
-    // strict majority in a 100 ms window. Repeated frames, a second mode
-    // on the same carrier and relative phase cannot manufacture a quorum.
+    // Each RF gets a single vote. A dated reading wins over relative
+    // phase, then prefer the longest resolved cycle on that frequency.
+    // Never extend the range of a cluster by chaining short differences.
     void consensus() {
         if(manual_||frozen_)return;
         std::array<std::size_t,16> ids{};
-        unsigned count=0;
+        std::size_t count=0;
         for(std::size_t i=0;i<size_;++i) {
             auto& e=entries_[i];e.selected=false;
-            if(e.period||!e.frequency_hz)continue;
-            bool known=false;
-            for(unsigned j=0;j<count;++j)known|=entries_[ids[j]].frequency_hz==e.frequency_hz;
-            if(!known)ids[count++]=i;
+            if(!e.frequency_hz||(e.period&&!e.relative))continue;
+            std::size_t at=0;
+            while(at<count&&entries_[ids[at]].frequency_hz!=e.frequency_hz)++at;
+            if(at==count)ids[count++]=i;
+            else {
+                const auto old=entries_[ids[at]].period;
+                if(old&&(!e.period||e.period>old))ids[at]=i;
+            }
         }
         if(count<2)return;
-        // A distant path may share the same RF service and can have
-        // substantial extra delay. When there are enough regional peers,
-        // leave farther measurements for explicit review.
-        unsigned nearest=21000,regional=0;
-        for(unsigned i=0;i<count;++i)nearest=std::min(nearest,entries_[ids[i]].km);
-        for(unsigned i=0;i<count;++i)
-            if(entries_[ids[i]].km<=nearest+3000)++regional;
-        if(regional>=2) {
-            const auto end=std::remove_if(ids.begin(),ids.begin()+count,[&](auto i) {
-                return entries_[i].km>nearest+3000;
-            });
-            count=static_cast<unsigned>(end-ids.begin());
+        unsigned dated=0,all=0;
+        for(std::size_t j=0;j<count;++j) {
+            const auto bit=1u<<ids[j];all|=bit;
+            if(!entries_[ids[j]].period)dated|=bit;
         }
-        const auto value=[&](std::size_t i){return entries_[i].correction.delta_us;};
-        std::sort(ids.begin(),ids.begin()+count,[&](auto i,auto j){return value(i)<value(j);});
-        unsigned best=0,first=0;
-        bool tied=false;
-        for(unsigned i=0;i<count;++i) {
-            unsigned end=i+1;
-            while(end<count&&value(ids[end])-value(ids[i])<=100000)++end;
-            if(end-i>best){first=i;best=end-i;tied=false;}
-            else if(end-i==best)tied=true;
-        }
-        if(!tied&&best>count/2)
-            for(unsigned i=first;i<first+best;++i)entries_[ids[i]].selected=true;
+        const auto nearby=[&](unsigned mask) {
+            unsigned nearest=21000,local=0;
+            for(std::size_t i=0;i<size_;++i)if(mask&(1u<<i))
+                nearest=std::min(nearest,entries_[i].km);
+            for(std::size_t i=0;i<size_;++i)if((mask&(1u<<i))&&entries_[i].km<=nearest+3000)
+                local|=1u<<i;
+            return std::popcount(local)>=2?local:mask;
+        };
+        // A required set keeps a dated consensus intact when looking
+        // for compatible partial cues. No single phase cue can outvote it.
+        const auto majority=[&](unsigned pool,unsigned required) {
+            unsigned best=0;
+            bool tied=false;
+            for(std::size_t i=0;i<size_;++i)if(pool&(1u<<i)) {
+                unsigned group=0;
+                for(std::size_t j=0;j<size_;++j)if(pool&(1u<<j)) {
+                    const auto delta=entries_[j].correction.delta_us-entries_[i].correction.delta_us;
+                    if(delta>=0&&delta<=100000)group|=1u<<j;
+                }
+                if((group&required)!=required)continue;
+                if(std::popcount(group)>std::popcount(best)){best=group;tied=false;}
+                else if(group!=best&&std::popcount(group)==std::popcount(best))tied=true;
+            }
+            const auto n=std::popcount(best);
+            return !tied&&n>=2&&2*n>std::popcount(pool)?best:0u;
+        };
+        const auto full=majority(nearby(dated),0);
+        if(!full&&std::popcount(dated)>=2)return; // unresolved calendar split
+        const auto combined=majority(nearby(all),full?full:dated);
+        const auto mask=combined?combined:full;
+        for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
     }
 
     static std::string amount(std::int64_t us) {
@@ -85,12 +105,14 @@ class TimeChoices {
         default:return std::string(legacy::time_source_name(item.source));
         }
     }
-    bool append(Value value,legacy::TimeSource source,unsigned period,std::uint64_t hz=0,double km=0) {
+    bool append(Value value,legacy::TimeSource source,unsigned period,std::uint64_t hz=0,double km=0,
+                bool relative=false) {
         // Newest first. Even at capacity, never replace a checked row.
         auto at=size_;
         if(hz)for(std::size_t i=0;i<size_;++i) {
             const auto& old=entries_[i];
-            if(old.frequency_hz==hz&&old.period==period&&(!old.selected||(!manual_&&!frozen_))) {
+            if(old.frequency_hz==hz&&old.period==period&&old.relative==relative&&
+               (!old.selected||(!manual_&&!frozen_))) {
                 at=i;break;
             }
         }
@@ -101,7 +123,7 @@ class TimeChoices {
         } else if(at==size_)++size_;
         std::move_backward(entries_.begin(),entries_.begin()+at,entries_.begin()+at+1);
         entries_[0]={value,++serial_,source,static_cast<std::uint16_t>(period),false,hz,
-                     km>=0&&km<21000?static_cast<unsigned>(std::round(km)):0};
+                     km>=0&&km<21000?static_cast<unsigned>(std::round(km)):0,relative};
         consensus();
         return true;
     }
@@ -131,10 +153,10 @@ public:
         }
         return append(v,fix.source,0,hz,km);
     }
-    bool phase(const legacy::TimePhase& cue,std::uint64_t hz=0) {
+    bool phase(const legacy::TimePhase& cue,std::uint64_t hz=0,double km=0) {
         const auto p=cue.period_s;
         if((p!=1&&p!=60&&p!=3600)||std::abs(std::int64_t(cue.correction_us))>=500000LL*p)return false;
-        return append({cue.correction_us,cue.captured,cue.wall_us},legacy::TimeSource::wwv,p,hz);
+        return append({cue.correction_us,cue.captured,cue.wall_us},legacy::TimeSource::wwv,p,hz,km,true);
     }
     bool ft8(int us,Value now=local_pair()) {
         if(us < -1000000||us>1000000)return false;

@@ -1,15 +1,18 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "frequency_history.hpp"
 #include "datapump/legacy/frequency_fit.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/time_observation.hpp"
+#include "datapump/legacy/time_admission.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -19,22 +22,26 @@ namespace datapump::gui::legacy_ui {
 // Selecting the same reading twice must never compound an earlier correction.
 class FrequencyChoices {
     using Beat=legacy::detail::Beat;
+    using AudioScale=legacy::detail::AudioScale;
+    static constexpr auto capacity=legacy::detail::frequency_reference_limit;
+    static_assert(capacity<=std::numeric_limits<unsigned>::digits);
     struct Entry {
         std::uint64_t id=0,rf=0;
         std::optional<Beat> beat;
         std::optional<double> sample;
         unsigned seconds=0;
         double km=0;
-        bool selected=false;
+        bool selected=false,stable=false;
+        FrequencyHistory history;
     };
-    std::array<Entry,16> entries_{};
+    std::array<Entry,capacity> entries_{};
     std::size_t size_=0;
-    std::uint64_t serial_=0;
+    std::uint64_t serial_=0,scan_start_=0;
     double sample_=0,shift_=0;
     bool manual_=false;
     struct Plan {
         double sample=0,shift=0;
-        unsigned scales=0,beats=0;
+        unsigned scales=0,beats=0,pairs=0;
         double rms=0;
         bool valid=false;
     };
@@ -45,52 +52,49 @@ class FrequencyChoices {
     }
     Plan plan(unsigned mask) const {
         Plan p;
-        std::array<Beat,16> beats{};
+        std::array<Beat,capacity> beats{};
+        std::array<AudioScale,capacity> audio{};
+        double nearest=21000;
+        for(std::size_t i=0;i<size_;++i)
+            if((mask&(1u<<i))&&entries_[i].km>0)nearest=std::min(nearest,entries_[i].km);
+        double weights=0.;
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
             if(!(mask&(1u<<i)))continue;
-            if(e.sample){p.sample+=*e.sample;++p.scales;}
-            if(e.beat)beats[p.beats++]=*e.beat;
-        }
-        if(!p.scales) {
-            const auto fit=legacy::detail::fit_frequencies({beats.data(),p.beats});
-            if(!fit)return p;
-            p.sample=fit->sample_ppm;p.shift=fit->shift_ppm;p.rms=fit->rms_hz;
-        } else {
-            p.sample/=p.scales;
-            for(std::size_t i=0;i<size_;++i) {
-                const auto& e=entries_[i];
-                if((mask&(1u<<i))&&e.sample&&std::abs(*e.sample-p.sample)>25)return p;
-            }
-            // With independent audio scale measurements each USB carrier
-            // gives its own fractional RF error. AM supplies no RF beat.
-            for(unsigned i=0;i<p.beats;++i) {
-                const auto b=beats[i];
-                p.shift+=(b.nominal_hz-b.observed_hz*(1+p.sample*1e-6))*1e6/b.dial_hz;
-            }
-            p.shift=p.beats?p.shift/p.beats:shift_;
-            for(unsigned i=0;i<p.beats;++i) {
-                const auto b=beats[i];
-                const auto error=b.observed_hz*(1+p.sample*1e-6)+b.dial_hz*p.shift*1e-6-b.nominal_hz;
-                if(std::abs(error)>.030)return p;
-                p.rms+=error*error;
-            }
-            if(p.beats) {
-                p.rms=std::sqrt(p.rms/p.beats);
-                if(p.rms>.015)return p;
-                // A well-separated set of selected beats can check the
-                // independent subcarrier estimate without using it in the fit.
-                if(auto check=legacy::detail::fit_frequencies({beats.data(),p.beats});
-                   check&&std::abs(check->sample_ppm-p.sample)>25.)return p;
+            if(!e.stable)return {};
+            // Retain distant corroboration. A longer lock gets no further
+            // leverage after 30 s, since propagation errors can persist.
+            const double weight=std::min(1.,e.seconds/30.)*(e.km>nearest+3000?.25:1.);
+            if(e.sample) {
+                audio[p.scales++]={*e.sample,weight};
+                p.sample+=weight * *e.sample;weights+=weight;
+            } else if(e.beat) {
+                beats[p.beats]=*e.beat;
+                beats[p.beats++].weight=weight;
             }
         }
-        p.valid=std::abs(p.shift)<=20&&std::abs(p.sample)<=200;
+        if(p.scales) {
+            p.sample/=weights;
+            for(unsigned i=0;i<p.scales;++i)
+                if(std::abs(audio[i].sample_ppm-p.sample)>25.)return p;
+            if(!p.beats) {p.shift=shift_;p.valid=true;return p;}
+        }
+        const std::span<const Beat> carriers(beats.data(),p.beats);
+        const auto fit=legacy::detail::fit_frequencies(carriers,{audio.data(),p.scales});
+        if(!fit)return p;
+        // Compare separate estimates before accepting their compromise.
+        if(p.scales&&p.beats>=2) {
+            const auto check=legacy::detail::fit_frequencies(carriers);
+            if(check&&std::abs(check->sample_ppm-p.sample)>25.)return p;
+        }
+        p.sample=fit->sample_ppm;p.shift=fit->shift_ppm;
+        p.rms=fit->rms_hz;p.pairs=fit->pairs;p.valid=true;
         return p;
     }
     Plan plan() const {return plan(selection());}
 
-    // Each RF frequency contributes at most one row per method. Do not let
-    // a tie, repeated updates or two points fitting a line establish agreement.
+    // One vote per RF per method. Pair counts describe the calculation,
+    // never the amount of independent corroboration.
     struct Majority {
         unsigned mask=0;
         bool tied=false;
@@ -103,61 +107,83 @@ class FrequencyChoices {
             return !tied&&n>=minimum&&2*n>std::popcount(pool)?mask:0;
         }
     };
-    // Distance is only a preference within an already consistent group.
-    // It must not rescue a tie or spoil the geometry of a carrier fit.
-    unsigned nearby(unsigned mask,int minimum,unsigned base=0) const {
-        double nearest=0;
-        for(std::size_t i=0;i<size_;++i)if(mask&(1u<<i)) {
-            const auto km=entries_[i].km;
-            if(km>0&&(!nearest||km<nearest))nearest=km;
-        }
-        unsigned close=0;
-        for(std::size_t i=0;i<size_;++i)if(mask&(1u<<i)) {
-            const auto km=entries_[i].km;
-            if(km>0&&km<=nearest+3000)close|=1u<<i;
-        }
-        return std::popcount(close)>=minimum&&plan(close|base).valid?close:mask;
-    }
-    unsigned defaults() const {
-        unsigned audio=0,carriers=0;
+    unsigned scale_group(unsigned audio) const {
         Majority scales;
-        for(std::size_t i=0;i<size_;++i) {
-            if(entries_[i].beat) {carriers|=1u<<i;continue;}
-            audio|=1u<<i;
+        for(std::size_t i=0;i<size_;++i)if(audio&(1u<<i)) {
             const double low=*entries_[i].sample;
             unsigned group=0;
-            for(std::size_t j=0;j<size_;++j) {
-                const auto s=entries_[j].sample;
-                if(s&&*s>=low&&*s<=low+10.)group|=1u<<j;
+            for(std::size_t j=0;j<size_;++j)if(audio&(1u<<j)) {
+                const auto s=*entries_[j].sample;
+                if(s>=low&&s<=low+10.)group|=1u<<j;
             }
             scales.consider(group);
         }
-        const unsigned agreed=nearby(scales.accepted(audio,2),2);
-        if(!agreed&&std::popcount(audio)>1)return 0;
-        // Independent audio agreement fixes one unknown. Otherwise use
-        // pairs only to propose a line and require a third carrier to agree.
+        return scales.accepted(audio,1);
+    }
+    unsigned carrier_group(unsigned carriers,unsigned scale_rows) const {
+        const int minimum=scale_rows?2:3;
         Majority rf;
-        const int minimum=agreed?2:3;
         const auto propose=[&](unsigned seed) {
             const auto model=plan(seed);
-            if(!model.valid)return;
+            if(!model.valid||!model.beats)return;
             unsigned group=0;
-            for(std::size_t i=0;i<size_;++i)if(auto b=entries_[i].beat) {
-                const double residual=b->observed_hz*(1+model.sample*1e-6)
-                                     +b->dial_hz*model.shift*1e-6-b->nominal_hz;
+            for(std::size_t i=0;i<size_;++i)if(carriers&(1u<<i)) {
+                const auto& b=*entries_[i].beat;
+                const double residual=b.observed_hz*(1+model.sample*1e-6)
+                                     +b.dial_hz*model.shift*1e-6-b.nominal_hz;
                 if(std::abs(residual)<=.015)group|=1u<<i;
             }
-            if(std::popcount(group)>=minimum&&plan(agreed|group).valid)rf.consider(group);
+            if(std::popcount(group)<minimum||!plan(group|scale_rows).valid)return;
+            // A single WWV scale can check two separated beats, but
+            // cannot substitute for their missing frequency separation.
+            if(std::popcount(scale_rows)==1) {
+                const auto check=plan(group);
+                if(!check.valid||std::abs(check.sample-plan(scale_rows).sample)>10.)return;
+            }
+            rf.consider(group);
         };
-        for(std::size_t i=0;i<size_;++i)if(entries_[i].beat) {
-            if(agreed)propose(agreed|(1u<<i));
-            else for(std::size_t j=0;j<i;++j)if(entries_[j].beat)propose((1u<<i)|(1u<<j));
+        // Try all carriers together, each carrier pair and each WWV/beat
+        // combination. A poor seed must not preclude a better consensus.
+        propose(carriers|scale_rows);
+        for(std::size_t i=0;i<size_;++i)if(carriers&(1u<<i)) {
+            if(std::popcount(scale_rows)>1)propose(scale_rows|(1u<<i));
+            for(std::size_t j=0;j<size_;++j) {
+                const unsigned bit=1u<<j;
+                if((j<i&&(bit&carriers))||(bit&scale_rows))propose((1u<<i)|bit);
+            }
         }
-        const auto group=nearby(rf.accepted(carriers,minimum),minimum,agreed);
-        // A lone subcarrier does not establish consensus. Where available,
-        // require it to corroborate a three-carrier model before suggesting it.
-        if(!agreed&&audio)return group&&plan(audio|group).valid?audio|group:0;
-        return agreed|group;
+        return rf.accepted(carriers,minimum);
+    }
+    unsigned defaults(unsigned pool) const {
+        unsigned audio=0,carriers=0;
+        for(std::size_t i=0;i<size_;++i)if((pool&(1u<<i))&&entries_[i].stable)
+            (entries_[i].beat?carriers:audio)|=1u<<i;
+        unsigned scales=scale_group(audio);
+        if(!scales&&audio) {
+            // Split scale votes can be resolved by a separate, already
+            // corroborated carrier fit. Never use one pair to break a tie.
+            const auto independent=carrier_group(carriers,0);
+            if(!independent)return 0;
+            const auto check=plan(independent);
+            unsigned compatible=0;
+            for(std::size_t i=0;i<size_;++i)if((audio&(1u<<i))&&
+               std::abs(*entries_[i].sample-check.sample)<=10.)compatible|=1u<<i;
+            scales=scale_group(compatible);
+            if(!scales)return 0;
+        }
+        const auto group=carrier_group(carriers,scales);
+        if(group)return group|scales;
+        return std::popcount(scales)>=2?scales:0;
+    }
+    unsigned recent(std::uint64_t start) const {
+        unsigned mask=0;
+        for(std::size_t i=0;i<size_;++i)if(entries_[i].id>start)mask|=1u<<i;
+        return mask;
+    }
+    void suggest() {
+        if(manual_)return;
+        const auto mask=defaults(recent(scan_start_));
+        for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
     }
     static std::string number(double x) {
         char text[32];
@@ -172,13 +198,17 @@ class FrequencyChoices {
         return 0;
     }
 public:
-    bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0) {
-        if(!status.live||f.group!="Time"||!f.dial_hz||f.dial_hz>30000000)return false;
+    bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0,
+                 std::uint64_t segment=0) {
+        if(!status.live||f.group!="Time"||f.dial_hz<10000||f.dial_hz>30000000||
+           !legacy::detail::time_preset_enabled(f.time_preset))return false;
         const bool usb=f.radio_mode=="USB"&&f.audio_hz==1000;
         Entry e;
         e.rf=f.dial_hz+(usb?1000:0);
         if(std::isfinite(km)&&km>0&&km<=20100)e.km=km;
-        if(status.sample_ppb&&(f.time_preset==legacy::TimePreset::wwv||f.time_preset==legacy::TimePreset::wwv_usb)) {
+        if(status.sample_ppb&&std::abs(double(*status.sample_ppb))<=200000&&
+           ((f.time_preset==legacy::TimePreset::wwv&&f.radio_mode=="AM")||
+            (f.time_preset==legacy::TimePreset::wwv_usb&&usb))) {
             const double scale=sample_+*status.sample_ppb*.001*(1+sample_*1e-6);
             if(std::abs(scale)<=200)e.sample=scale;
         }
@@ -197,41 +227,46 @@ public:
         bool changed=false;
         if(e.sample) {
             Entry audio;audio.rf=e.rf;audio.sample=e.sample;audio.km=e.km;
-            changed=store(audio,status.seconds);
+            audio.seconds=30; // Minimum accepted WWV phase window.
+            changed=store(audio,status.seconds,segment);
         }
         if(e.beat) {
             e.sample.reset();
-            changed=store(e,status.seconds)||changed;
+            changed=store(e,status.seconds,segment)||changed;
         }
-        if(changed&&!manual_) {
-            const auto mask=defaults();
-            for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
-        }
+        if(changed)suggest();
         return changed;
     }
 private:
-    bool store(Entry e,std::uint64_t seconds) {
-        // One best reading per RF and method. Manual selections are
-        // immutable, including when the receiver retunes.
-        for(std::size_t i=0;i<size_;++i) {
-            auto& old=entries_[i];
-            if(old.rf!=e.rf||old.beat.has_value()!=e.beat.has_value())continue;
-            if(manual_&&old.selected)return false;
-            if(e.seconds<old.seconds||(e.seconds==old.seconds&&seconds%30!=0))return false;
-            if(old.seconds==e.seconds&&old.sample==e.sample&&old.km==e.km&&
-               (!e.beat||old.beat->observed_hz==e.beat->observed_hz))return false;
-            e.id=++serial_;old=e;return true;
+    bool store(Entry e,std::uint64_t seconds,std::uint64_t segment) {
+        std::size_t at=0;
+        while(at<size_&&(entries_[at].rf!=e.rf||bool(entries_[at].beat)!=bool(e.beat)))++at;
+        if(at<size_) {
+            if(manual_&&entries_[at].selected)return false;
+            if(entries_[at].id>scan_start_)e.history=entries_[at].history;
+        } else {
+            if(at==entries_.size()) {
+                while(at&&manual_&&entries_[at-1].selected)--at;
+                if(!at)return false;
+                --at;
+            } else ++size_;
+            std::move_backward(entries_.begin(),entries_.begin()+at,entries_.begin()+at+1);
+            at=0;
         }
-        auto at=size_;
-        if(at==entries_.size()) {
-            while(at&&manual_&&entries_[at-1].selected)--at;
-            if(!at)return false;
-            --at;
-        } else ++size_;
-        std::move_backward(entries_.begin(),entries_.begin()+at,entries_.begin()+at+1);
-        e.id=++serial_;entries_[0]=e;return true;
+        const auto value=e.beat?e.beat->observed_hz:*e.sample;
+        if(!e.history.add(value,e.seconds,segment,seconds))return false;
+        const auto summary=e.history.summarize(e.beat?.015:10.);
+        if(e.beat)e.beat->observed_hz=summary.value;
+        else e.sample=summary.value;
+        e.seconds=summary.seconds;e.stable=summary.stable;
+        e.id=++serial_;entries_[at]=e;
+        return true;
     }
 public:
+    void begin_scan() {
+        scan_start_=serial_;
+        suggest();
+    }
     void configure(legacy::Settings& settings,std::string_view dial,std::string_view mode) const {
         settings.rx_sample_ppm=sample_;
         settings.rx_shift_hz=0;
@@ -251,13 +286,12 @@ public:
     std::uint64_t generation() const {return serial_;}
     bool agreed_since(std::uint64_t start) const {
         if(manual_)return false;
-        unsigned mask=0;
-        for(std::size_t i=0;i<size_;++i)
-            if(entries_[i].id>start&&entries_[i].selected)mask|=1u<<i;
+        const auto mask=selection()&recent(start);
+        if(!mask||defaults(recent(start))!=mask)return false;
         const auto p=plan(mask);
-        return p.valid&&(p.beats>=3||(p.scales>=2&&p.beats>=2));
+        return p.valid&&p.beats>=2&&(p.beats>=3||p.scales>0);
     }
-    void clear() {size_=0;manual_=false;}
+    void clear() {size_=0;manual_=false;scan_start_=0;}
     bool active() const {return sample_!=0||shift_!=0;}
     void reset() {sample_=shift_=0;}
     bool can_apply() const {return plan().valid;}
@@ -270,14 +304,32 @@ public:
         const auto p=plan();
         std::string text="Active · shift "+number(shift_)+" · baseband "+number(sample_)+"\n";
         if(!p.valid) {
-            if(!p.scales&&p.beats<2)return text+"Select two separated USB frequencies\nor one WWV baseband estimate.\nUse the same radio and audio device.";
+            if(!manual_&&size_) {
+                const auto fresh=recent(scan_start_);
+                const auto n=std::popcount(fresh);
+                if(!n)return text+"Waiting for fresh references from this scan.";
+                if(n==1)return text+"1 reference · waiting for corroboration.\n"
+                    "A steady carrier alone gives no time code.";
+                if(n==2) {
+                    const auto pair=plan(fresh);
+                    if(pair.valid&&pair.beats)return text+"Provisional · shift "+number(pair.shift)+
+                        " · baseband "+number(pair.sample)+"\n1 pair · needs a third reference.\n"
+                        "Auto checks readings when they agree.";
+                }
+                return text+std::to_string(n)+" references · no clear agreement.\n"
+                    "Review readings or wait for more signals.";
+            }
+            if(!selection()||(!p.scales&&p.beats==1))return text+
+                "Select two separated USB frequencies\nor one WWV baseband estimate.\nUse the same radio and audio device.";
             return text+"Unstable fit or conflicting estimates.\nCheck signals and frequency separation.";
         }
         text+=manual_?"Selected":"Suggested";
         text+=" · shift "+(p.beats?number(p.shift):"unchanged")+" · baseband "+number(p.sample)+"\n";
-        if(!p.scales)return text+"USB fit · "+std::to_string(p.beats)+" carriers\n"+
-            (p.beats==2?"Two points · no consistency check":"Residual RMS "+number(p.rms*1000)+" mHz · verify source");
-        return text+"Mean · "+std::to_string(p.scales)+" audio · "+std::to_string(p.beats)+" RF\nSession only · receive audio";
+        text+=std::to_string(p.beats)+" RF · "+std::to_string(p.scales)+" WWV scales · "+
+              std::to_string(p.pairs)+" pairs\n";
+        if(!p.beats)return text+"Audio only · RF shift unchanged";
+        if(p.pairs==1)return text+"Two points · no consistency check";
+        return text+"RF residual RMS "+number(p.rms*1000)+" mHz · verify sources";
     }
     void publish(ui::FieldState& field) const {
         field.records.clear();field.selected.clear();
@@ -291,7 +343,9 @@ public:
                 e.selected?ui::TextTone::positive:ui::TextTone::normal});
             std::string line=e.beat?number(e.beat->observed_hz-e.beat->nominal_hz)+" Hz · ":"";
             line+=e.sample?"audio "+number(*e.sample)+" ppm":"unverified carrier";
-            if(e.km)line+=" · "+std::to_string(std::lround(e.km))+" km";
+            if(!e.stable)line+=" · unstable";
+            else if(e.id<=scan_start_)line+=" · earlier";
+            else if(e.km)line+=" · "+std::to_string(std::lround(e.km))+" km";
             r.cells.push_back({line,5,17,-5,16,11,ui::TextTone::muted});
             field.records.push_back(std::move(r));
         }

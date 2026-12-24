@@ -1,61 +1,90 @@
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <span>
 
 namespace datapump::legacy::detail {
 
-// USB only. Undo any active receive correction before combining observations.
+// A distinct RF may supply both a USB beat and a WWV modulation scale.
+// This bound covers the whole preset catalog, including converter-only VLF.
+inline constexpr unsigned frequency_reference_limit=32;
 struct Beat {
     double dial_hz, nominal_hz, observed_hz;
+    double weight=1.;
+};
+struct AudioScale {
+    double sample_ppm;
+    double weight=1.;
 };
 struct FrequencyFit {
     double sample_ppm, shift_ppm, rms_hz;
+    unsigned pairs;
 };
 
 // Positive errors mean a fast ADC and a high radio LO, respectively.
-// observed = (nominal - dial * shift) / (1 + sample).
-// This assumes both errors stay constant across the selected measurements.
-// With exactly two independent beats the fit cannot detect a bad reference.
-inline std::optional<FrequencyFit> fit_frequencies(std::span<const Beat> beats) noexcept {
-    if(beats.size()<2||beats.size()>16)return {};
-    // Regress (observed - nominal) / nominal against dial / nominal.
-    // Weight by nominal^2 to minimize *Hz* residuals including every selection.
-    double weight=0.,sx=0.,sy=0.;
-    for(auto [d,n,f]:beats) {
-        if(!std::isfinite(d)||!std::isfinite(n)||!std::isfinite(f)||
-           d<10000||d>30000000||n<100||n>3500||std::abs(f-n)>25.)return {};
-        weight+=n*n;
-        sx+=d*n;
-        sy+=(f-n)*n;
+// observed = (nominal - dial * shift) / (1 + sample). Fit the linear
+// coordinates intercept = -sample/(1+sample), slope = -shift/(1+sample).
+// Each pair's weight is its squared determinant times both row weights.
+// This is exactly weighted least squares on the original observations.
+// Shared pairs never supply extra independent votes or degrees of freedom.
+inline std::optional<FrequencyFit> fit_frequencies(std::span<const Beat> beats,
+                                                   std::span<const AudioScale> scales={}) noexcept {
+    if(beats.empty()||beats.size()>frequency_reference_limit||
+       scales.size()>frequency_reference_limit-beats.size())return {};
+    std::array<Beat,frequency_reference_limit> rows{};
+    unsigned count=0;
+    for(const auto& b:beats) {
+        if(!std::isfinite(b.dial_hz)||!std::isfinite(b.nominal_hz)||!std::isfinite(b.observed_hz)||
+           b.dial_hz<10000||b.dial_hz>30000000||b.nominal_hz<100||b.nominal_hz>3500||
+           std::abs(b.observed_hz-b.nominal_hz)>25.)return {};
+        rows[count++]=b;
     }
-    const double x=sx/weight,y=sy/weight;
-    double xx=0.,xy=0.;
-    for(auto [d,n,f]:beats) {
-        const double dx=d-n*x;
-        xx+=dx*dx;
-        xy+=dx*(f-n-n*y);
+    // Express a scale measurement as a 1 kHz beat with no RF error.
+    // Equal weight corresponds to roughly 5 ppm audio or 5 mHz carrier.
+    for(const auto& s:scales) {
+        if(!std::isfinite(s.sample_ppm)||std::abs(s.sample_ppm)>200.)return {};
+        rows[count++]={0.,1000.,1000./(1.+s.sample_ppm*1e-6),s.weight};
     }
-    // Reject weak separation before fitting. The engineering screen uses
-    // 5 mHz independent errors to limit noise amplification in the slope
-    // and intercept. It is not a bound on actual oscillator or path errors.
+    double nn=0.,dd=0.,total=0.,offset=0.,gradient=0.;
+    unsigned pairs=0;
+    for(unsigned i=0;i<count;++i) {
+        const auto [d,n,f,w]=rows[i];
+        if(!(w>0.&&w<=1.))return {};
+        nn+=w*n*n;
+        dd+=w*d*d;
+        for(unsigned j=0;j<i;++j) {
+            const auto [dj,nj,fj,wj]=rows[j];
+            const double det=n*dj-nj*d;
+            if(det==0.)continue;
+            // Cancel the division by det before accumulating. A close
+            // pair contributes little without forming a huge point estimate.
+            const double factor=w*wj*det;
+            total+=factor*det;
+            offset+=factor*((f-n)*dj-(fj-nj)*d);
+            gradient+=factor*(n*(fj-nj)-nj*(f-n));
+            ++pairs;
+        }
+    }
+    // Engineering geometry screen, not a measured confidence interval.
     constexpr double noise=.005;
-    if(xx<=0.||noise/std::sqrt(xx)>2e-6||
-       noise*std::sqrt(1./weight+x*x/xx)>50e-6)return {};
-    const double slope=xy/xx,intercept=y-slope*x;
-    const double scale=1.+intercept;
-    if(scale<=0.)return {};
+    if(!(total>0.)||noise*std::sqrt(nn/total)>2e-6||noise*std::sqrt(dd/total)>50e-6)return {};
+    const double slope=gradient/total,intercept=offset/total,scale=1.+intercept;
+    if(!(scale>0.))return {};
     const double sample=-1e6*intercept/scale,shift=-1e6*slope/scale;
-    if(std::abs(sample)>200.||std::abs(shift)>20.)return {};
+    if(!std::isfinite(sample)||!std::isfinite(shift)||std::abs(sample)>200.||std::abs(shift)>20.)return {};
+    for(const auto& s:scales)if(std::abs(sample-s.sample_ppm)>25.)return {};
     double sum=0.;
-    for(auto [d,n,f]:beats) {
-        const double error=f-(n*scale+d*slope);
+    for(const auto& b:beats) {
+        const double error=b.observed_hz-(b.nominal_hz*scale+b.dial_hz*slope);
         if(std::abs(error)>6*noise)return {};
         sum+=error*error;
     }
+    // Keep these checks unweighted. Even a low-weight selected reference
+    // must be compatible, and audio rows cannot dilute RF scatter.
     const double rms=std::sqrt(sum/beats.size());
     if(rms>3*noise)return {};
-    return FrequencyFit{sample,shift,rms};
+    return FrequencyFit{sample,shift,rms,pairs};
 }
 } // namespace datapump::legacy::detail

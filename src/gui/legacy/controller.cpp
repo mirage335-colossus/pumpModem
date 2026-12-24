@@ -809,6 +809,7 @@ struct Controller::Impl {
             const auto site=satellites.time_site();
             scan->time_entries=time_queue(f(F::legacy_time_scan_scope).selected,site.latitude_deg,site.longitude_deg);
             if(!scan->timing()) {scan.reset();return;}
+            frequency_refs.begin_scan();frequency_rows();
             scan->goal={choices.generation(),frequency_refs.generation()};
             scan->dwell=TimeDwell::target(f(F::legacy_time_precision).selected);
         }
@@ -1345,13 +1346,13 @@ void Controller::poll() {
             }
             if(row&&!observed.loss&&observed.time_status&&p.time_status&&
                !p.suite_running&&!p.practicing&&!p.observing()&&!p.satellites.visible()&&
-               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown)))p.frequency_rows();
+               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),observed.capture_segment))p.frequency_rows();
             if(observed.time) {
                 p.clock.receive(*observed.time);
                 if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
             }
             if(!observed.loss&&observed.time_phase)
-                added=p.choices.phase(*observed.time_phase,hz)||added;
+                added=p.choices.phase(*observed.time_phase,hz,distance(legacy::TimeSource::wwv))||added;
             // FT8 is a phase cue only. Keep replay, acquisition tests and
             // simulated input out of the operator's clock choices.
             if(!p.suite_running&&!p.practicing&&observed.sample_origin&&

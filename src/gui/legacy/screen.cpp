@@ -418,17 +418,17 @@ const std::vector<Control>& screen() {
             "Positive advances the system clock. Audio phase is relative to capture start. Propagation and receiver delays remain unknown. Only hold verified live input.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_time_choices,"Corrections · click to include",Slot::legacy_time_choices,Page::legacy_map,
-            "Matching calendars from distinct frequencies start checked. Click any row to take over selection. Phase estimates assume the nearest cycle. With no selections, Hold uses the latest full reading.");
+            "Agreeing time readings from distinct frequencies start checked. Check the nearest cycle for phase estimates. Click any row for manual selection.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No live corrections yet";return c;}(),
         action(Command::legacy_hold_time,"Hold latest time",Slot::legacy_hold_time,Page::legacy_map,
             "Freeze this observation for review. The estimate advances with elapsed time."),
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
             "Apply the reviewed correction to this computer. This requires system clock permission."),
         [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"Legacy RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
-            "Estimated oscillator errors in parts per million. Apply compensates Legacy receive audio until reset or exit. No hardware or transmit adjustment.");
+            "Weighted fit of carrier pairs and WWV modulation. Pairs may share a frequency. Apply corrects Legacy receive audio until reset or exit.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
-            "Choose stable USB carriers on separate frequencies with the same radio and audio device, or a measured WWV audio scale. Confirm station identity and exclude interference or fading.");
+            "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No stable references yet";return c;}(),
         action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
             "Replace the indicated Legacy receive corrections with the selected estimates. Restarts capture."),

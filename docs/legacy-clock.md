@@ -92,9 +92,12 @@ two-oscillator proposal, the scan finishes. Otherwise it revisits
 quiet or inconclusive settings once at Standard depth and can finish
 early when both goals are met. Agreement means at least two full UTC
 readings on different carriers within the time tolerance, plus
-at least three consistent USB carriers or two agreeing audio scales and
-two consistent USB carriers. Older selections cannot count as new
-observations. The active scan can always be stopped.
+a corroborated estimate of both oscillator errors. This normally takes
+three agreeing USB carriers, or two carriers with corroborating WWV
+modulation. A single modulation reading must agree with an independently
+usable carrier pair. Two agreeing modulation readings can also support a
+pair too close in frequency to determine both errors alone. Earlier rows
+cannot count as new observations. The active scan can always be stopped.
 
 For weak signals, suspected spoofing or a deliberate cross-check, choose
 **Standard** or **Fine** from the start. These visit all settings in
@@ -110,8 +113,8 @@ shorter comparison or stop to review before early readings expire.
 
 The time list retains up to 16 numeric corrections. It initially checks
 the largest untied strict majority within 100 ms, requiring at least two
-distinct RF frequencies. Only the most recent full calendar on each
-frequency votes. With at least two regional readings, those more than
+distinct RF frequencies. Each frequency supplies at most one vote,
+preferably its latest full calendar. With two regional readings, those more than
 3,000 km farther away than the nearest reference are left for manual
 review. Distance is a heuristic for propagation conditions. Many outlets
 can share a reference clock. Vote counts do not establish independence,
@@ -131,9 +134,18 @@ separately. A change in selection never initiates a clock write.
 
 ### Partial time
 
-Relative estimates are initially unchecked. The WWV detector can supply
-the nearest second, minute or hour when the date is unresolved. The FT8
-cue uses three to five distinct recent live slots with corrections within
+The WWV detector can supply the nearest second, minute or hour when the
+date is unresolved. A single phase observation stays unchecked. Live WWV
+phase readings from distinct frequencies can be checked together when
+their actual signed corrections agree within 100 ms. A dated reading
+takes priority on the same frequency. A phase estimate can supplement
+a dated consensus, or corroborate a single matching dated reading.
+Ambiguous splits and conflicting dates require review. Phase readings
+cannot satisfy the scan's requirement for two full calendars. Always
+check the assumed cycle before holding the average. FT8 and the nearest
+hour alternatives derived from a conflicting calendar remain manual.
+
+The FT8 cue uses three to five distinct recent live slots with corrections within
 one second of the expected starts and no more than 250 ms total spread.
 The median slot offset assumes the nearest 15-second cycle. It is affected
 by the transmitting clock and path. FT4, archived searches, an isolated
@@ -165,38 +177,83 @@ anchors the input sample position at the corrected rate. Output time
 advances at 8 kHz, subtracting the translation filter's 64-sample delay
 where active. This avoids applying the same ppm twice to elapsed time.
 
+### What the scan proposes
+
+A steady carrier is enough to start measuring frequency. Decoding its
+date or second markers may take longer or fail altogether. For example,
+the [60 kHz survey](legacy-time-survey.md) found a strong tone but no
+reliable code. A single carrier also leaves two oscillator errors unknown.
+Two separated beats can give a **Provisional** result. Neither row is
+automatically checked until corroboration arrives. You can still select
+them manually. Check station identity and use the same receiver and
+audio device throughout.
+
+The [frequency list](../src/gui/legacy/frequency_choices.hpp) has 32
+fixed slots, enough for the full catalog. Each RF frequency gets at most
+one USB carrier and one WWV audio-scale entry. AM and USB observations
+of the same modulation share a vote. A new scan starts fresh automatic
+comparisons. Earlier rows remain available for manual review. Clicking
+a row takes over selection and freezes checked readings. **Clear received**
+restores automatic selection and discards observations, keeping the
+active corrections.
+
+The [history](../src/gui/legacy/frequency_history.hpp) retains up to 24
+minute summaries per entry. It keeps the longest eligible fit each
+minute of capture, taking the latest on ties. A fresh capture starts
+a separate summary. The mean uses readings within 15 mHz of the carrier
+median or 10 ppm of the modulation median, requiring more than half to
+agree. Repeated display updates of one overlapping fit cannot manufacture
+support from multiple frequencies.
+
+The automatic selection considers each carrier pair, each candidate
+WWV scale against each beat, and the joint fit. The largest untied
+carrier group must contain a strict majority of usable carriers and
+agree with a candidate to within 15 mHz. Three agreeing carriers can
+support a proposal by themselves. Two require corroboration as described
+in [scan and review](#scan-and-review-several-references). A single
+WWV scale must agree with the carrier-only audio estimate within 10 ppm.
+Two or more scales in an untied majority spanning at most 10 ppm can
+suggest audio calibration alone. A corroborated carrier group can
+resolve a split between competing scale estimates. A lone pair cannot.
+Audio-only calibration leaves the active RF correction unchanged.
+
+### How the measurements combine
+
 For nominal USB beat `N`, dial `D`, fractional audio error `a` and fractional
-RF error `b`, the measured raw beat is `(N − D b)/(1 + a)`. The
-[cross-frequency fit](../include/datapump/legacy/frequency_fit.hpp) solves
-for both errors from separated dials without requiring a multi-tone
-station. Re-observation reverses existing corrections first. One carrier
-alone cannot identify both unknowns. Two points determine both unknowns
-but provide no residual check. A third frequency provides a useful test.
-The fit rejects poor separation, more than 15 mHz RMS or 30 mHz worst
-residual, and solutions outside ±200 ppm audio or ±20 ppm RF. Geometry
-screening assumes 5 mHz per beat. These are engineering filters, not
-guarantees about the radio or the ionosphere.
+RF error `b`, the raw beat is `F = (N − D b)/(1 + a)`. Re-observation
+reverses existing corrections first. The [WWV estimator](../include/datapump/legacy/time_scale.hpp)
+uses the keyed 100 Hz modulation in AM or the phase difference of the
+two translated sidebands in USB. It checks pulse structure and phase
+consistency over 30–60 seconds. The [NIST broadcast reference](https://www.nist.gov/calibrations/upload/sp250-67.pdf#page=55)
+describes this modulation. Each scale observation contributes a constraint
+equivalent to a 1 kHz reference with zero RF term.
 
-The [independent scale measurement](../include/datapump/legacy/time_scale.hpp)
-uses the keyed 100 Hz WWV modulation in AM or the phase difference between
-the two translated sidebands in USB. It checks pulse structure and phase
-consistency over 30–60 seconds. With independently selected scales,
-Data Pump averages them and uses the selected USB beats to estimate mean
-fractional RF error. Audio-only selection preserves the current shift
-correction. Disagreement can disable Apply. Click to exclude questionable
-readings and check that the remaining observations still constrain the fit.
+The [joint estimator](../include/datapump/legacy/frequency_fit.hpp)
+fits `F − N = N x + D y` with `x = −a/(1+a)` and `y = −b/(1+a)`.
+It combines every selected pair with weight
+`w_i w_j (N_i D_j − N_j D_i)²` in those linear coordinates before
+converting back to ppm. Nearly identical dial geometry carries little
+weight. Two scales alone supply no RF information. This two-column
+determinant identity produces the same result as
+[weighted least squares](https://www.itl.nist.gov/div898/handbook/pmd/section1/pmd143.htm)
+on the original rows. See also [Dereziński and Warmuth](https://arxiv.org/abs/1705.06908)
+on determinant-weighted subsets. Data Pump enumerates the pairs directly.
+For example, four carriers and three scales give six carrier pairs and
+twelve carrier–scale comparisons. The displayed 18 pairs still come
+from only seven observations, possibly from fewer transmitter sites.
 
-The [default selection](../src/gui/legacy/frequency_choices.hpp) looks
-for an untied majority across distinct frequencies. Two independent
-audio estimates within 10 ppm can support an audio correction. Adding
-two consistent RF beats can then estimate shift. Without that audio
-consensus at least three consistent carriers are required, and a lone
-independent scale must also agree when available. Closer paths get
-preference where the fit remains usable. A manually selected pair can
-still be reviewed. No observations change the receiver until Apply.
-A steady tone could be interference. See the
-[Cedar Park survey](legacy-time-survey.md#comparing-frequency-references)
-for a pair that gives a precise-looking but unreliable answer.
+Row weight increases with coherent duration up to 30 seconds. References
+more than 3,000 km beyond the nearest selected site receive a quarter
+weight. These are practical preferences. The geometry screen assumes
+5 mHz per full-weight beat and approximately 5 ppm per WWV scale.
+The fit rejects insufficient separation, more than 15 mHz RMS or
+30 mHz worst carrier residual, conflicting scale estimates and errors
+outside ±200 ppm audio or ±20 ppm RF. The RF checks remain unweighted
+so neither low weight nor extra modulation rows can hide an incompatible
+carrier. Residual RMS measures agreement, not physical accuracy. Fading,
+propagation and common station errors remain possible. See the
+[Cedar Park comparison](legacy-time-survey.md#comparing-frequency-references)
+for a precise-looking pair contradicted by other evidence.
 
 ## Numeric boundary for radio time
 

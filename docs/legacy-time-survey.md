@@ -101,3 +101,28 @@ answers substantially. The unidentified LF tone, varying propagation,
 fading and non-simultaneous reception leave hardware error unresolved.
 These measurements justify the [consistency checks](legacy-clock.md#session-frequency-calibration)
 and manual review. No correction was applied.
+
+### Incremental frequency review
+
+The four retained 48 kHz mono recordings also exercised the
+[automatic selection](legacy-clock.md#what-the-scan-proposes). An offline
+C++ check fed each recording through the native resampler, carrier and
+WWV phase estimators. It supplied their numeric progress during the
+recording to the frequency list, using a separate capture segment per
+recording. The check simulated live admission only at the list input.
+It used no radio control, system clock setter or hardware calibration.
+
+| Nominal RF | Combined carrier offset | Longest retained fit | WWV audio error |
+| --- | ---: | ---: | ---: |
+| 60 kHz | +15.6 mHz | 60 s | — |
+| 2.5 MHz | +154.2 mHz | 60 s | −5.859 ppm |
+| 5 MHz | +110.1 mHz | 10 s | — |
+| 10 MHz | +164.1 mHz | 39 s | — |
+
+These values combine eligible minute windows. The earlier table used a
+single longest lock. Sampling only at the end of each capture lost the
+intermittent 5 MHz carrier altogether. Incremental processing retained
+all five measurements but found no clear agreement and left them
+unchecked. This result is useful evidence against assuming a steady
+tone alone is a reliable calibration. It does not identify which path,
+oscillator or transmitter caused the disagreement.
