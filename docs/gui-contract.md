@@ -453,7 +453,11 @@ The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.
 The [World map](legacy-world-map.md) shares one received-report history,
 filter state and selection across adapters. A marker click refers to the
-painted map revision. The report list also reaches overlapping markers.
+painted map revision and opens **Reports** for that marker. The report
+list also reaches overlapping markers. **Reports**, **Time** and
+**Frequency** share one panel, placed beside or below the map according
+to which arrangement gives the 2:1 projection more room. Changing panels
+preserves scan progress, tuning, held time and correction selections.
 No adapter needs a map tile service or access to the user's location.
 
 ### Matrix operation

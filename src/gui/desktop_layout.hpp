@@ -135,6 +135,7 @@ enum class Slot {
     transceiver_radio, transceiver_mode, transceiver_device, transceiver_channels, transceiver_rf_shift,
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
     transceiver_scale, transceiver_gain, legacy_ft_slot,
+    legacy_map_reports, legacy_map_time, legacy_map_frequency,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -259,6 +260,96 @@ struct DesktopLayout {
     }
 private:
     static constexpr int legacy_gap=10;
+    void layout_world_map(int width,int height,bool developer) {
+        auto& out=*this;
+        const int full=width-2*margin;
+        constexpr int gap=6,toolbar=95,top=132;
+        // Keep the filters above the map and all three views one click away.
+        const int tabs=std::clamp(full/3,320,444);
+        const int filters=full-tabs-legacy_gap;
+        int x=margin;
+        const int extra=filters-5*gap-480;
+        for(const auto& [slot,minimum]:std::initializer_list<std::pair<Slot,int>>{
+                {Slot::legacy_map_ft,91},{Slot::legacy_map_psk,55},{Slot::legacy_map_olivia,76},
+                {Slot::legacy_map_contestia,95},{Slot::legacy_map_morse,69},{Slot::legacy_map_clear,94}}) {
+            const int w=minimum+extra/6;
+            out[slot]={x,toolbar,w,action_height};x+=w+gap;
+        }
+        x=width-margin-tabs;
+        const int third=(tabs-4)/3;
+        out[Slot::legacy_map_reports]={x,toolbar,third,action_height};
+        out[Slot::legacy_map_time]={x+third+2,toolbar,third,action_height};
+        out[Slot::legacy_map_frequency]={x+2*third+4,toolbar,tabs-2*third-4,action_height};
+
+        // The common scan controls, including Stop, never change panels.
+        const int progress=height-margin-field_height;
+        const int scan=progress-gap-action_height;
+        const int prior=developer?150+gap:0;
+        const int spare=full-183-3*gap-130-140-220-prior;
+        const int scope=130+spare/5,precision=140+spare/5;
+        const int picker=full-183-3*gap-scope-precision-prior;
+        out[Slot::legacy_time_preset]={margin,scan,picker,field_height};
+        x=margin+picker+gap;
+        out[Slot::legacy_time_scan_scope]={x,scan,scope,field_height};x+=scope+gap;
+        out[Slot::legacy_time_precision]={x,scan,precision,field_height};x+=precision+gap;
+        if(developer)out[Slot::legacy_oscillator_prior]={x,scan,150,field_height};
+        out[Slot::legacy_time_scan]={width-margin-183,scan,183,action_height};
+        out[Slot::legacy_time_scan_status]={margin,progress,full,field_height};
+
+        // Compare the usable 2:1 map in both arrangements. The bitmap frame
+        // loses 8 px horizontally and 30 vertically to its border and caption.
+        // The projection reserves another 12 px on each side.
+        constexpr int chrome=2*(30+24)-(8+24);
+        constexpr int labels=26,minimum_tray=114,minimum_side=396;
+        const int bottom=scan-label_height-gap;
+        const int available=bottom-top;
+        const int beside=std::min(full-legacy_gap-minimum_side,2*available-chrome);
+        const int above=std::min(full,2*(available-labels-minimum_tray)-chrome);
+        const bool side=beside>above;
+        const int w=std::max(2,std::max(beside,above)/2*2),h=(w+chrome)/2;
+        out[Slot::legacy_map]={side?margin:margin+(full-w)/2,side?top+(available-h)/2:top,w,h};
+        const int left=side?margin+w+legacy_gap:margin;
+        const int panel_w=width-margin-left;
+        const int y=top+labels+(side?0:h);
+        const int panel_h=bottom-y;
+        // Each pair of correction views uses the same list and action
+        // positions. Snapshots occupy the exact slot of their live list.
+        if(side) {
+            const int detail=std::clamp(panel_h/4,106,160);
+            out[Slot::legacy_map_list]={left,y,panel_w,panel_h-detail-labels};
+            out[Slot::legacy_map_detail]={left,bottom-detail,panel_w,detail};
+            constexpr int review=106;
+            out[Slot::legacy_time_review]={left,y,panel_w,review};
+            const int actions=bottom-2*action_height-gap;
+            const int list_y=y+review+labels;
+            out[Slot::legacy_time_choices]={left,list_y,panel_w,actions-gap-list_y};
+            const int half=(panel_w-gap)/2;
+            out[Slot::legacy_correction_text]={left,actions,half,action_height};
+            out[Slot::legacy_copy_time]={left+half+gap,actions,panel_w-half-gap,action_height};
+            out[Slot::legacy_hold_time]={left,bottom-action_height,half,action_height};
+            out[Slot::legacy_sync_clock]={left+half+gap,bottom-action_height,panel_w-half-gap,action_height};
+        } else {
+            const int reports=(full-legacy_gap)*52/100;
+            out[Slot::legacy_map_list]={left,y,reports,panel_h};
+            out[Slot::legacy_map_detail]={left+reports+legacy_gap,y,full-reports-legacy_gap,panel_h};
+            constexpr int buttons=174;
+            const int columns=full-buttons-2*legacy_gap;
+            const int review=columns/2;
+            out[Slot::legacy_time_review]={left,y,review,panel_h};
+            out[Slot::legacy_time_choices]={left+review+legacy_gap,y,columns-review,panel_h};
+            const int step=std::min(action_height+gap,panel_h/4);
+            int button_y=y;
+            for(auto slot:{Slot::legacy_correction_text,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock}) {
+                out[slot]={width-margin-buttons,button_y,buttons,step-3};
+                button_y+=step;
+            }
+        }
+        out[Slot::legacy_frequency_review]=out[Slot::legacy_time_review];
+        out[Slot::legacy_frequency_choices]=out[Slot::legacy_time_choices];
+        out[Slot::legacy_copy_frequency]=out[Slot::legacy_copy_time];
+        out[Slot::legacy_apply_calibration]=out[Slot::legacy_hold_time];
+        out[Slot::legacy_reset_calibration]=out[Slot::legacy_sync_clock];
+    }
     void layout_pages(int width,int height,bool matrix_developer_mode,bool developer_controls) {
         auto& out=*this;
         constexpr int page_top=fast_page_top-transceiver_row_height;
@@ -912,55 +1003,7 @@ private:
         out[Slot::legacy_approve_key]={margin,height-80,160,action_height};
         out[Slot::legacy_reject_key]={margin+170,height-80,160,action_height};
         out[Slot::legacy_key_duration]={margin+346,height-80,legacy_width-346,action_height};
-        // Keep the world projection at its natural 2:1 aspect. The reports
-        // and selected report share the remaining space below the map.
-        const int time_picker_width=std::min(300,std::max(220,legacy_width/4));
-        const int source_width=legacy_width-time_picker_width-7*top_gap;
-        const auto source=[&](int nominal){return nominal*source_width/600;};
-        legacy_row(112,{{Slot::legacy_map_ft,source(93)},{Slot::legacy_map_psk,source(59)},
-            {Slot::legacy_map_olivia,source(77)},{Slot::legacy_map_contestia,source(102)},
-            {Slot::legacy_map_morse,source(71)},{Slot::legacy_map_clear,source(84)},
-            {Slot::legacy_correction_text,source(114)},{Slot::legacy_time_preset,time_picker_width}},top_gap);
-        out[Slot::legacy_map_clear].h=action_height;
-        const int choice_w=std::clamp(legacy_width/3,267,395);
-        out[Slot::legacy_time_review]={margin,163,legacy_width-210-choice_w,82};
-        out[Slot::legacy_time_choices]={width-margin-200-choice_w,163,choice_w,82};
-        out[Slot::legacy_frequency_review]={margin,265,legacy_width-210-choice_w,82};
-        out[Slot::legacy_frequency_choices]={width-margin-200-choice_w,265,choice_w,82};
-        const auto correction_actions=[&](Slot list,Slot copy,Slot first,Slot second) {
-            const auto area=out[list];
-            constexpr int gap=2;
-            const int h=(area.h-2*gap)/3;
-            int y=area.y;
-            for(const auto slot:{copy,first,second}) {
-                out[slot]={width-margin-183,y,183,h};
-                y+=h+gap;
-            }
-        };
-        correction_actions(Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock);
-        correction_actions(Slot::legacy_frequency_choices,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration);
-        if(developer_controls) {
-            out[Slot::legacy_time_scan_scope]={margin,368,130,field_height};
-            out[Slot::legacy_oscillator_prior]={margin+138,368,150,field_height};
-            out[Slot::legacy_time_precision]={margin+296,368,140,field_height};
-            out[Slot::legacy_time_scan_status]={margin+444,368,legacy_width-637,field_height};
-        } else {
-            out[Slot::legacy_time_scan_scope]={margin,368,142,field_height};
-            out[Slot::legacy_oscillator_prior]={};
-            out[Slot::legacy_time_precision]={margin+150,368,183,field_height};
-            out[Slot::legacy_time_scan_status]={margin+341,368,legacy_width-534,field_height};
-        }
-        out[Slot::legacy_time_scan]={width-margin-183,367,183,action_height};
-        constexpr int map_y=418;
-        const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));
-        const int map_w=map_h*2;
-        out[Slot::legacy_map]={(width-map_w)/2,map_y,map_w,map_h};
-        const int report_y=map_y+map_h+label_height+10;
-        const int report_h=std::max(1,height-margin-report_y);
-        const int list_w=(legacy_width-legacy_gap)*52/100;
-        out[Slot::legacy_map_list]={margin,report_y,list_w,report_h};
-        out[Slot::legacy_map_detail]={margin+list_w+legacy_gap,report_y,
-            legacy_width-list_w-legacy_gap,report_h};
+        layout_world_map(width,height,developer_controls);
         constexpr int group_width=190;
         legacy_row(112,{{Slot::legacy_frequency_group,group_width},
                         {Slot::legacy_shift_oscillator,legacy_width-group_width-legacy_gap}});

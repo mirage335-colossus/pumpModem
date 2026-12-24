@@ -266,6 +266,7 @@ void select_legacy_without_audio(Application& app) {
 }
 void correction_selection() {
     using F=ui::Field;
+    using C=ui::Command;
     Launch launch;launch.smoke=true;Application app(launch);
     select_legacy_without_audio(app);app.navigate(ui::Page::legacy_map);
     // Supply already formatted rows at the presentation boundary, without
@@ -274,6 +275,7 @@ void correction_selection() {
         {"1",{{"[x] WWV · +10 ms"},{"01:23:45 · 5000000 Hz"}}}};
     const_cast<ui::FieldState&>(app.field(F::legacy_frequency_choices)).records={
         {"2",{{"[ ] 60000 Hz"},{"+0.0100 Hz · unverified carrier"}}}};
+    app.activate(C::legacy_map_time);
     app.toggle(F::legacy_correction_text,true);
     framebuffer::Session session(app,false);session.resize({1244,1012,{8,18}});session.tick();
     surface::Event copy;copy.ctrl=true;copy.text="c";
@@ -285,6 +287,8 @@ void correction_selection() {
         session.complete_host_service({requests.front().id,false,{},{}});
     };
     for(const auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
+        app.activate(field==F::legacy_time_snapshot?C::legacy_map_time:C::legacy_map_frequency);
+        session.tick();
         const auto text=app.field(field).text;
         const auto& items=session.scene().primitives;
         const auto line=std::find_if(items.begin(),items.end(),[&](const auto& p) {
@@ -302,7 +306,7 @@ void correction_selection() {
     app.toggle(F::legacy_correction_text,false);app.toggle(F::legacy_correction_text,true);
     require(session.take_host_services().empty(),"Clipboard exported an expired snapshot");
     // A queued whole-list copy also belongs to this World map view.
-    using C=ui::Command;
+    app.activate(C::legacy_map_time);
     app.activate(C::legacy_copy_time);
     const auto request=app.take_services();
     require(request.size()==1&&request.front().valid&&*request.front().valid&&
@@ -310,6 +314,7 @@ void correction_selection() {
     app.navigate(ui::Page::console);
     require(!*request.front().valid,"Leaving the map retained a pending correction copy");
     app.navigate(ui::Page::legacy_map);
+    app.activate(C::legacy_map_frequency);
     app.activate(C::legacy_copy_frequency);
     const auto live=app.take_services();
     require(live.size()==1&&live.front().valid&&*live.front().valid,"Could not copy again on returning to the map");

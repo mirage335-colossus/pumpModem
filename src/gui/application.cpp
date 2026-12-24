@@ -967,6 +967,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(impl_->station.satellite()&&(declaration.field==ui::Field::matrix_fhss||
        declaration.field==ui::Field::matrix_fhss_dwell))view.enabled=false;
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
+    if(declaration.page==ui::Page::legacy_map&&!impl_->legacy_controller.map_slot_visible(declaration.slot))
+        view.visible=false;
     if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
         view.visible=field(ui::Field::satellite_import).visible;
     if(declaration.command==ui::Command::legacy_sat_save)

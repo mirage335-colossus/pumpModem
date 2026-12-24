@@ -3248,7 +3248,7 @@ void legacy_correction_copy() {
     // Supply formatted records at the shared presentation boundary, without a radio.
     auto& times=const_cast<ui::FieldState&>(app.application.field(F::legacy_time_choices));
     auto& frequencies=const_cast<ui::FieldState&>(app.application.field(F::legacy_frequency_choices));
-    times.records={{"1",{{"[x] WWV · -40.309 ms"},{"00:47:44 · 2500000 Hz"}}},
+    times.records={{"1",{{"[x] WWV · 1 s  -40.309 ms · lag 125 ms"},{"00:47:44.123 · 2500000 Hz · nearest cycle"}}},
                    {"2",{{"[ ] WWV · +12.000 ms"},{"00:51:00 · 5000000 Hz"}}},
                    {"3",{{"[x] WWV · -39.900 ms"},{"00:53:00 · 10000000 Hz"}}},
                    {"4",{{"[x] WWV · -39.877 ms"},{"00:55:00 · 15000000 Hz"}}}};
@@ -3256,6 +3256,12 @@ void legacy_correction_copy() {
                          {"2",{{"[x] 2500000 Hz · 45 s USB"},{"+0.2050 Hz · 1307 km"}}},
                          {"3",{{"[x] 5000000 Hz · 30 s USB"},{"+0.4050 Hz · 1307 km"}}},
                          {"4",{{"[x] 10000000 Hz · 25 s USB"},{"+0.8050 Hz · 1307 km"}}}};
+    // Match the two-line record format used by both live checklists.
+    for(auto* list:{&times,&frequencies})for(auto& row:list->records) {
+        auto& cells=row.cells;
+        cells[0]={cells[0].text,5,0,-5,17,12,cells[0].text.starts_with("[x]")?ui::TextTone::positive:ui::TextTone::normal};
+        cells[1]={cells[1].text,5,17,-5,16,11,ui::TextTone::muted};
+    }
     auto* window=application_window();require(window,"Missing Legacy correction fixture window");
     window->wait_for_expose();
     const auto refresh=[] {
@@ -3287,12 +3293,30 @@ void legacy_correction_copy() {
                 expected.find("[ ]")!=std::string::npos&&expected.find("[x]")!=std::string::npos,
                 "One-click copy must include unchecked and offscreen rows and leave the list live");
     };
+    const auto capture_panel=[&](const char* name) {
+        if(!std::getenv("DATAPUMP_FAST_LAYOUT_CAPTURE_DIR"))return;
+        for(const auto& [width,height]:{std::pair{880,636},std::pair{1920,1080},std::pair{1040,796}}) {
+            window->size(width,height);refresh();
+            capture_fast_layout(*window,name);
+        }
+    };
+    capture_panel("legacy-world-reports");
+    click_button("Time");
+    capture_panel("legacy-world-time");
     copy_list("Copy time list",times);
+    click_button("Frequency");
+    capture_panel("legacy-world-frequency");
     copy_list("Copy frequencies",frequencies);
+    click_button("Time");
     click_button("Select text");
     require(app.application.field(F::legacy_correction_text).checked,"Select text did not switch to copyable rows");
     for(auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
+        if(field==F::legacy_frequency_snapshot)click_button("Frequency");
         const auto& controls=ui::console_screen();
+        const auto other=field==F::legacy_time_snapshot?F::legacy_frequency_snapshot:F::legacy_time_snapshot;
+        const auto inactive=std::ranges::find(controls,other,&ui::Control::field);
+        require(inactive!=controls.end()&&!app.application.control(*inactive).visible,
+                "Inactive correction snapshot must stay hidden");
         const auto control=std::ranges::find(controls,field,&ui::Control::field);
         require(control!=controls.end(),"Missing correction snapshot declaration");
         auto* heading=find_label(*window,app.application.control(*control).label,true);

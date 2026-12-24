@@ -172,7 +172,8 @@ enum class Command {
     legacy_sat_apply, legacy_sat_save, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
     satellite_show_calibration, satellite_reset_calibration, satellite_follow,
-    legacy_use_cq, legacy_use_73
+    legacy_use_cq, legacy_use_73,
+    legacy_map_reports, legacy_map_time, legacy_map_frequency
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

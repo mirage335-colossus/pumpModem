@@ -104,6 +104,7 @@ public:
     void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool,bool expanded=false);
     void satellite_drag(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool motion,bool expanded);
     BitmapSource map_bitmap() const;
+    bool map_slot_visible(ui::Slot) const;
     void clear_map_spots();
     bool has_map_spots() const;
     std::uint64_t map_revision() const;

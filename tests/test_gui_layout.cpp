@@ -210,6 +210,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
+                             Slot::legacy_map_reports,Slot::legacy_map_time,Slot::legacy_map_frequency,Slot::legacy_correction_text,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
@@ -323,48 +324,52 @@ void legacy_compact_geometry() {
               "Legacy trust controls must preserve list, notice, and confirmation space");
         const auto map=layout[Slot::legacy_map],reports=layout[Slot::legacy_map_list],
             detail=layout[Slot::legacy_map_detail],clear=layout[Slot::legacy_map_clear];
-        check(map.w==2*map.h&&map.y>=clear.y+clear.h+label_height&&
-              map.y+map.h<=reports.label_above().y&&reports.y==detail.y&&
-              reports.x+reports.w<detail.x&&reports.h>=100&&detail.h==reports.h&&
+        const auto above=[](Rect a,Rect b){return a.y+a.h<=b.y;};
+        const auto left=[](Rect a,Rect b){return a.x+a.w<b.x;};
+        const auto separate=[&](Rect a,Rect b){return above(a,b)||above(b,a)||left(a,b)||left(b,a);};
+        Control world{Kind::bitmap,Field::count,Command::none,Bitmap::legacy_map};
+        const auto pixels=control_content_layout(world,{},map).widget;
+        // Account for the renderer's 12px inset as well as the plot caption.
+        check(pixels.w-24==2*(pixels.h-24)&&map.w>=size.w/2&&map.h>=size.h/3&&
+              above(clear,map)&&reports.h>=106&&detail.h>=100&&
+              (left(map,reports)?(above(reports,detail.label_above())&&reports.x==detail.x):
+                (above(map,reports.label_above(23))&&reports.y==detail.y&&left(reports,detail)))&&
               detail.x+detail.w==size.w-margin,
-              "Legacy map must preserve world aspect and readable, separate report controls");
-        const auto review=layout[Slot::legacy_time_review],hold=layout[Slot::legacy_hold_time],sync=layout[Slot::legacy_sync_clock];
-        const auto choices=layout[Slot::legacy_time_choices];
-        check(choices.x>review.x+review.w&&choices.x+choices.w<hold.x&&choices.y==review.y&&
-              choices.w>=260&&choices.h==review.h,"Time correction choices overlap");
-        check(review.x+review.w<hold.x&&hold.y+hold.h<sync.y&&sync.y+sync.h<=map.label_above().y&&
-              review.y+review.h<=map.label_above().y,"Time preview overlaps controls or map");
-        const auto freq=layout[Slot::legacy_frequency_review],measures=layout[Slot::legacy_frequency_choices],
-            apply=layout[Slot::legacy_apply_calibration],reset=layout[Slot::legacy_reset_calibration];
-        check(freq.label_above().y>=review.y+review.h&&measures.x>freq.x+freq.w&&measures.x+measures.w<apply.x&&
-              apply.y+apply.h<reset.y&&reset.y+reset.h<=map.label_above().y&&freq.y+freq.h<=map.label_above().y,
-              "Frequency calibration overlaps adjacent controls");
-        const auto correction_stack=[](Rect list,Rect copy,Rect first,Rect second) {
-            return copy.x>list.x+list.w&&copy.x==first.x&&copy.x==second.x&&
-                   copy.w>=160&&copy.w==first.w&&copy.w==second.w&&
-                   copy.h>=compact_action_height&&copy.h==first.h&&copy.h==second.h&&
-                   copy.y>=list.y&&copy.y+copy.h<first.y&&first.y+first.h<second.y&&
-                   second.y+second.h<=list.y+list.h;
-        };
-        check(correction_stack(choices,layout[Slot::legacy_copy_time],hold,sync)&&
-              correction_stack(measures,layout[Slot::legacy_copy_frequency],apply,reset),
-              "Copy and correction actions must fit beside their respective lists without overlap");
-        const auto scope=layout[Slot::legacy_time_scan_scope],prior=layout[Slot::legacy_oscillator_prior],
-            precision=layout[Slot::legacy_time_precision],
+              "World map must use the larger projection and keep both report panes accessible");
+        if(size.w==legacy_default_width)check(map.w>=700&&reports.y>map.y+map.h,
+              "The default window should fit the larger map above the reports");
+        if(size.w==1920)check(map.w>=1400&&left(map,reports),
+              "A wide map should use the full height beside a right panel");
+        const auto review=layout[Slot::legacy_time_review],choices=layout[Slot::legacy_time_choices],
+            hold=layout[Slot::legacy_hold_time],sync=layout[Slot::legacy_sync_clock],
+            copy=layout[Slot::legacy_copy_time],select_text=layout[Slot::legacy_correction_text];
+        check(review==layout[Slot::legacy_frequency_review]&&choices==layout[Slot::legacy_frequency_choices]&&
+              copy==layout[Slot::legacy_copy_frequency]&&hold==layout[Slot::legacy_apply_calibration]&&
+              sync==layout[Slot::legacy_reset_calibration]&&choices.w>=320&&choices.h>=108&&
+              review.w>=320&&review.h>=100&&select_text.w>=110,
+              "Time and Frequency panels should share readable lists, previews and actions");
+        const auto picker=layout[Slot::legacy_time_preset],scope=layout[Slot::legacy_time_scan_scope],
+            prior=layout[Slot::legacy_oscillator_prior],precision=layout[Slot::legacy_time_precision],
             progress=layout[Slot::legacy_time_scan_status],scan_time=layout[Slot::legacy_time_scan];
-        check(scope.label_above().y>=freq.y+freq.h&&scope.x+scope.w<prior.x&&
-              prior.x+prior.w<precision.x&&
-              precision.x+precision.w<progress.x&&progress.w>200&&progress.x+progress.w<scan_time.x&&
-              scan_time.y+scan_time.h<=map.label_above().y,"Time scan controls overlap");
-        const auto contestia=layout[Slot::legacy_map_contestia];
-        check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
-              contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
-              "Legacy map source controls overlap");
-        const auto time_picker=layout[Slot::legacy_time_preset],select_text=layout[Slot::legacy_correction_text];
-        check(select_text.x>=clear.x+clear.w&&select_text.w>=110&&select_text.y==clear.y&&
-              time_picker.x>=select_text.x+select_text.w&&time_picker.x+time_picker.w<=size.w-margin&&
-              time_picker.w>=220&&time_picker.y==clear.y&&time_picker.y+time_picker.h<review.label_above().y,
-              "Legacy time picker must fit beside the map controls");
+        const auto with_label=[](Rect r,int h){return Rect{r.x,r.y-h,r.w,r.h+h};};
+        const std::array items{map,with_label(review,label_height),with_label(choices,23),select_text,copy,hold,sync};
+        for(std::size_t i=0;i<items.size();++i) {
+            check(above(clear,items[i])&&above(items[i],picker.label_above()),"Map panel overlaps header or scan");
+            for(std::size_t j=i+1;j<items.size();++j)
+                check(separate(items[i],items[j]),"World map or calibration controls overlap");
+        }
+        for(const auto button:{copy,hold,sync})check(button.w>=160&&button.h>=compact_action_height,
+             "Correction action caption does not fit");
+        check(picker.w>=220&&left(picker,scope)&&left(scope,precision)&&left(precision,prior)&&
+              left(prior,scan_time)&&above(scan_time,progress)&&progress.w==size.w-2*margin&&
+              above(detail,picker.label_above())&&above(reports,picker.label_above()),
+              "World map scan and report controls overlap");
+        const auto tabs=std::array{Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,
+            Slot::legacy_map_contestia,Slot::legacy_map_morse,Slot::legacy_map_clear,Slot::legacy_map_reports,
+            Slot::legacy_map_time,Slot::legacy_map_frequency};
+        for(std::size_t i=1;i<tabs.size();++i)
+            check(left(layout[tabs[i-1]],layout[tabs[i]])&&layout[tabs[i]].y==clear.y,
+                  "World map filters and panels must share one row without overlap");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
             ft_slot=layout[Slot::legacy_ft_slot],send=layout[Slot::legacy_send_key];
         check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&
@@ -416,9 +421,10 @@ void legacy_compact_geometry() {
               "Legacy scan actions must fit below their lists without obscuring status or radio details");
         const DesktopLayout baseline(size.w,size.h,false,false,false,false,false);
         check(baseline[Slot::legacy_oscillator_prior]==Rect{}&&
-              baseline[Slot::legacy_time_precision].x==margin+150&&
-              baseline[Slot::legacy_time_scan_status].x==margin+341&&
-              baseline[Slot::legacy_time_scan_status].w==size.w-2*margin-534,
+              baseline[Slot::legacy_time_preset].w>picker.w&&
+              baseline[Slot::legacy_time_precision].w>precision.w&&
+              left(baseline[Slot::legacy_time_precision],scan_time)&&
+              baseline[Slot::legacy_time_scan_status]==progress&&baseline[Slot::legacy_map]==map,
               "Hidden developer calibration control must return its space to the ordinary time scan row");
     }
 }

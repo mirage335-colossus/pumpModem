@@ -94,6 +94,7 @@ struct Controller::Impl {
     legacy::Monitor monitor;
     RadioPanel radio{fields};
     bool radio_page=false,time_page=false;
+    C map_panel=C::legacy_map_reports;
     enum class Role { normal, matrix_observer, external_console, external_satellite };
     Role role=Role::normal;
     bool satellite_view=false;
@@ -2211,6 +2212,10 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command>=C::legacy_map_reports&&command<=C::legacy_map_frequency) {
+            if(p.map_panel!=command) {p.map_panel=command;++p.revision;}
+            return;
+        }
         if(command==C::legacy_copy_time||command==C::legacy_copy_frequency) {
             const bool time=command==C::legacy_copy_time;
             auto text=p.f(F::legacy_correction_text).checked?
@@ -2471,6 +2476,8 @@ void Controller::queue_transmission() {
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
     if(p.closing)return false;
+    if(command>=C::legacy_map_reports&&command<=C::legacy_map_frequency)
+        return p.time_page&&p.selected;
     if(command==C::legacy_copy_time||command==C::legacy_copy_frequency) {
         if(!p.time_page||!p.selected||(p.copy_action!=C::none&&
            p.copy_feedback_until==std::chrono::steady_clock::time_point{}))return false;
@@ -2577,6 +2584,9 @@ bool Controller::enabled(C command) const {
 }
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
+    if(command==C::legacy_map_reports)return p.map_panel==command?"[Reports]":"Reports";
+    if(command==C::legacy_map_time)return p.map_panel==command?"[Time]":"Time";
+    if(command==C::legacy_map_frequency)return p.map_panel==command?"[Frequency]":"Frequency";
     if(command!=C::none&&command==p.copy_action&&p.copy_feedback_until!=std::chrono::steady_clock::time_point{})
         return p.copy_failed?"Copy failed":command==C::legacy_copy_time?"Time list copied":"Frequencies copied";
     if(command==C::legacy_time_scan) {
@@ -2714,9 +2724,29 @@ void Controller::clear_map_spots() {
 }
 std::uint64_t Controller::map_revision() const {return impl_->stations.revision();}
 std::string Controller::map_caption() const {return impl_->stations.caption();}
+bool Controller::map_slot_visible(ui::Slot slot) const {
+    // Only presentation changes here. Acquisition and the user's checked
+    // rows, held time and copy snapshots belong to the whole World map page.
+    using S=ui::Slot;
+    switch(slot) {
+    case S::legacy_map_list:case S::legacy_map_detail:
+        return impl_->map_panel==C::legacy_map_reports;
+    case S::legacy_time_review:case S::legacy_time_choices:case S::legacy_copy_time:
+    case S::legacy_hold_time:case S::legacy_sync_clock:
+        return impl_->map_panel==C::legacy_map_time;
+    case S::legacy_frequency_review:case S::legacy_frequency_choices:case S::legacy_copy_frequency:
+    case S::legacy_apply_calibration:case S::legacy_reset_calibration:
+        return impl_->map_panel==C::legacy_map_frequency;
+    case S::legacy_correction_text:return impl_->map_panel!=C::legacy_map_reports;
+    default:return true;
+    }
+}
 void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision) {
     auto& p=*impl_;
-    if(!p.closing&&p.selected&&p.stations.click(x,y,width,height,revision)&&p.stations.publish())++p.revision;
+    if(!p.closing&&p.selected&&p.stations.click(x,y,width,height,revision)&&p.stations.publish()) {
+        p.map_panel=C::legacy_map_reports;
+        ++p.revision;
+    }
 }
 BitmapSource Controller::bitmap(unsigned height,bool detached) const {
     auto& p=*impl_;

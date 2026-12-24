@@ -703,25 +703,74 @@ void radio_and_keying() {
           control(F::legacy_frequency_choices).list_row_height>=33&&
           control(F::legacy_time_choices).list_row_height>=33,
           "World map lacks automatic reference controls");
+    const auto map_tab=[&](C command) -> const ui::Control& {
+        for(const auto& item:ui::console_screen())
+            if(item.page==P::legacy_map&&item.command==command)return item;
+        throw std::runtime_error("Missing World map subtab");
+    };
+    const auto visible=[&](F field){return app.control(control(field)).visible;};
+    const auto command_visible=[&](C command){return app.control(map_tab(command)).visible;};
+    const auto bitmap_visible=[&] {
+        const auto item=std::ranges::find(ui::console_screen(),ui::Bitmap::legacy_map,&ui::Control::bitmap);
+        return item!=ui::console_screen().end()&&app.control(*item).visible;
+    };
+    check(app.control(map_tab(C::legacy_map_reports)).label=="[Reports]"&&visible(F::legacy_map_list)&&
+          visible(F::legacy_map_detail)&&!visible(F::legacy_time_review)&&
+          !visible(F::legacy_frequency_review)&&visible(F::legacy_map_ft)&&
+          command_visible(C::legacy_map_clear)&&visible(F::legacy_time_preset)&&
+          visible(F::legacy_time_scan_status)&&command_visible(C::legacy_time_scan)&&
+          command_visible(C::legacy_map_time)&&command_visible(C::legacy_map_frequency),
+          "Reports should open by default while map filters and scan controls stay available");
+    const auto time_rows_before=app.field(F::legacy_time_choices).records.size();
+    const auto frequency_rows_before=app.field(F::legacy_frequency_choices).records.size();
+    app.activate(C::legacy_map_time);
+    check(app.control(map_tab(C::legacy_map_time)).label=="[Time]"&&visible(F::legacy_time_review)&&
+          visible(F::legacy_time_choices)&&command_visible(C::legacy_copy_time)&&
+          command_visible(C::legacy_hold_time)&&command_visible(C::legacy_sync_clock)&&
+          !visible(F::legacy_frequency_review)&&!command_visible(C::legacy_copy_frequency)&&
+          !visible(F::legacy_map_list)&&bitmap_visible()&&visible(F::legacy_map_ft)&&
+          command_visible(C::legacy_time_scan)&&app.field(F::legacy_time_choices).records.size()==time_rows_before,
+          "Time subtab must show time controls without disrupting shared map or scan state");
+    app.activate(C::legacy_map_frequency);
+    check(app.control(map_tab(C::legacy_map_frequency)).label=="[Frequency]"&&visible(F::legacy_frequency_review)&&
+          visible(F::legacy_frequency_choices)&&command_visible(C::legacy_copy_frequency)&&
+          command_visible(C::legacy_apply_calibration)&&command_visible(C::legacy_reset_calibration)&&
+          !visible(F::legacy_time_review)&&!command_visible(C::legacy_copy_time)&&
+          bitmap_visible()&&command_visible(C::legacy_time_scan)&&
+          app.field(F::legacy_frequency_choices).records.size()==frequency_rows_before,
+          "Frequency subtab must show frequency controls without disrupting scan state");
+    app.activate(C::legacy_map_reports);
+    check(visible(F::legacy_map_list)&&visible(F::legacy_map_detail)&&
+          app.field(F::legacy_time_choices).records.size()==time_rows_before&&
+          app.field(F::legacy_frequency_choices).records.size()==frequency_rows_before,
+          "Switching World map subtabs lost hidden correction observations");
     for(auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
         const auto& c=control(field);
         check(c.kind==ui::Kind::text&&c.read_only&&c.multiline&&c.scrollable&&c.copy_selection&&
               !app.control(c).visible,"Correction diagnostics must start hidden and support read-only copying");
     }
+    app.activate(C::legacy_map_time);
     app.toggle(F::legacy_correction_text,true);
-    check(app.control(control(F::legacy_time_snapshot)).visible&&
-          app.control(control(F::legacy_frequency_snapshot)).visible&&
-          !app.control(control(F::legacy_time_choices)).visible&&
+    check(visible(F::legacy_time_snapshot)&&!visible(F::legacy_frequency_snapshot)&&
+          !visible(F::legacy_time_choices)&&
           !app.control(control(F::legacy_frequency_choices)).visible,
-          "Select text did not replace both checklists in place");
+          "Select text should show a frozen list only in the active subtab");
+    app.activate(C::legacy_map_frequency);
+    check(!visible(F::legacy_time_snapshot)&&visible(F::legacy_frequency_snapshot)&&
+          !visible(F::legacy_frequency_choices)&&!visible(F::legacy_time_choices),
+          "Frozen frequency snapshot was not isolated to its subtab");
     app.activate(C::legacy_clear_received);
     check(!app.field(F::legacy_correction_text).checked&&app.field(F::legacy_time_snapshot).text.empty()&&
           app.field(F::legacy_frequency_snapshot).text.empty(),"Clear retained correction diagnostics");
+    app.activate(C::legacy_map_frequency);
     app.toggle(F::legacy_correction_text,true);
     app.select_page(P::console);
     app.select_page(P::legacy_map);
-    check(!app.field(F::legacy_correction_text).checked&&app.control(control(F::legacy_time_choices)).visible&&
-          app.control(control(F::legacy_frequency_choices)).visible,"Reopening World map retained a stale snapshot");
+    check(!app.field(F::legacy_correction_text).checked&&
+          app.control(map_tab(C::legacy_map_frequency)).label=="[Frequency]"&&
+          !visible(F::legacy_time_choices)&&visible(F::legacy_frequency_choices)&&
+          !visible(F::legacy_map_list),
+          "Reopening World map lost the selected subtab or retained a stale snapshot");
     app.select(F::legacy_time_precision,"quick-time");
     check(app.field(F::legacy_time_precision).selected=="quick-time","Quick + time selection ignored");
     app.select(F::legacy_time_precision,"fine");

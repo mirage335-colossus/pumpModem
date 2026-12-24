@@ -4,7 +4,23 @@ Choose **Legacy Modem → World map**. Reception continues on all Legacy tabs. T
 browser. It does not plot the transmit draft, request your position, send
 reports to a server or download map tiles.
 
-* The **FT8 / FT4**, **PSK**, **Olivia**, **Contestia** and **Morse** boxes start checked.
+The buttons at the upper right change the panel beside or below the map.
+The panel moves when you resize the window to give the 2:1 map more room.
+
+* **Reports** opens first. Select a row to highlight its marker. Choosing a
+  marker on the map also brings its report into view when you return from
+  the expanded map.
+* **Time** shows clock corrections and the controls to review and apply them.
+* **Frequency** shows the carrier and audio references, calibration estimates
+  and controls to apply or reset receive calibration.
+
+Switching panels preserves the current scan, checked rows and held time.
+The frequency preset, scan settings, progress and Stop button stay at the
+bottom of the page. The map filters stay at the top.
+
+## Location reports
+
+* The **FT8/FT4**, **PSK**, **Olivia**, **Contestia** and **Morse** boxes start checked.
   Uncheck a family to hide its retained reports and stop collecting new ones.
   Re-enable it to see earlier observations. **Clear map** removes the
   session's history, including hidden observations, from the World map
@@ -30,7 +46,8 @@ separate. The history ends when the application closes.
 
 ## Review a radio time correction
 
-Use **Time signal** above the map or select the same [time reference](legacy-frequencies.md#time-signals)
+Choose **Time** to see the decoder's progress. Use **Time signal** below
+the map or select the same [time reference](legacy-frequencies.md#time-signals)
 on **Frequencies**. With **IC-7100 USB**, Data Pump requests that dial
 and mode and listens on the radio's USB audio input. With **Manual**,
 tune the external receiver yourself. **Current dial** keeps the dial,
@@ -130,14 +147,15 @@ before using it. The baseband correction stays unchanged. A scan
 started from Manual restores Manual after measuring the radio. The
 correction follows that radio when you select it again.
 
-For diagnostics, click **Copy time list** or **Copy frequencies** beside
-the corresponding list. Each copies every row to the clipboard as plain
+For diagnostics, choose **Time → Copy time list** or **Frequency → Copy
+frequencies**. Each copies every row to the clipboard as plain
 text, including offscreen readings, details and the `[x]` or `[ ]` mark.
 Copying works during a scan and leaves the checkmarks, calibration and
 system clock alone. An empty list has its Copy button disabled.
 
-For part of a list, check **Select text** next to **Clear map**. Both
-lists become read-only snapshots. Drag across the text and press
+For part of a list, check **Select text** in either calibration panel.
+Both lists become read-only snapshots. Switch between **Time** and
+**Frequency** to view them. Drag across the text and press
 **Ctrl+C**. To copy the entire snapshot, use its Copy button or click
 inside it and press **Ctrl+A**, then **Ctrl+C**. On macOS use Command
 instead of Ctrl.

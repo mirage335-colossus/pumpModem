@@ -14,7 +14,8 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
     if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
        slot==Slot::gpu||slot==Slot::ft_intensive)
         c.purpose=ControlPurpose::operating_parameter;
-    c.open_upward=slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
+    c.open_upward=slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
+                  (page==Page::legacy_map&&kind==Kind::choice);
     return c;
 }
 Control action(Command command,const char* label,Slot slot,Page page=Page::console,const char* help="") {
@@ -210,6 +211,7 @@ bool owns(Field field) {
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||command==Command::legacy_use_cq||command==Command::legacy_use_73||
+        (command>=Command::legacy_map_reports&&command<=Command::legacy_map_frequency)||
         (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
         (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup)||
         (command>=Command::legacy_scan_add&&command<=Command::legacy_scan_start);
@@ -407,7 +409,7 @@ const std::vector<Control>& screen() {
         placed(Kind::label,Field::legacy_status,"",Slot::legacy_status,Page::legacy_trust),
         placed(Kind::label,Field::legacy_key_duration,"",Slot::legacy_key_duration,Page::legacy_trust,
             "Estimated airtime at the current chat modulation. Each public key has its own signature and framing."),
-        placed(Kind::toggle,Field::legacy_map_ft,"FT8 / FT4",Slot::legacy_map_ft,Page::legacy_map,
+        placed(Kind::toggle,Field::legacy_map_ft,"FT8/FT4",Slot::legacy_map_ft,Page::legacy_map,
             "Show received FT8 and FT4 location reports."),
         placed(Kind::toggle,Field::legacy_map_psk,"PSK",Slot::legacy_map_psk,Page::legacy_map,
             "Show received PSK location reports."),
@@ -419,6 +421,12 @@ const std::vector<Control>& screen() {
             "Show received Morse location reports."),
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
             "Clear the received location reports."),
+        action(Command::legacy_map_reports,"Reports",Slot::legacy_map_reports,Page::legacy_map,
+            "Show received locations and details for the selected marker."),
+        action(Command::legacy_map_time,"Time",Slot::legacy_map_time,Page::legacy_map,
+            "Review clock corrections. Switching panels leaves the radio and scan alone."),
+        action(Command::legacy_map_frequency,"Frequency",Slot::legacy_map_frequency,Page::legacy_map,
+            "Review frequency references and receive oscillator calibration."),
         placed(Kind::toggle,Field::legacy_correction_text,"Select text",Slot::legacy_correction_text,Page::legacy_map,
             "Freeze both correction lists for copying. Reception continues. Uncheck to review live selections and apply corrections."),
         placed(Kind::choice,Field::legacy_time_preset,"Time signal",Slot::legacy_time_preset,Page::legacy_map,
@@ -458,11 +466,11 @@ const std::vector<Control>& screen() {
             "Quick seeks a frequency cross-check. Quick + time also needs a usable time cue, even fractional seconds. Standard and Fine survey all dials and seek dated agreement. Scans retry until ready or stopped."),
         [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress",Slot::legacy_time_scan_status,Page::legacy_map,
             "Stop keeps suggestions from this scan. A new scan restarts automatic selection. Review the checked rows before applying corrections.");
-            c.read_only=true;return c;}(),
+            c.read_only=c.hide_label=true;return c;}(),
         action(Command::legacy_time_scan,"Scan time · IC-7100",Slot::legacy_time_scan,Page::legacy_map,
             "Receive only. ATS Mini V4 uses your audio input. Keep the BFO unchanged and confirm each USB dial once settled. To stop early choose Stop guide under Time scan."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
-            c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
+            c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=c.wide_bitmap=c.hide_label=true;
             c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),
         placed(Kind::list,Field::legacy_map_list,"Received location reports",Slot::legacy_map_list,Page::legacy_map,
             "Select a report to highlight its location on the map."),

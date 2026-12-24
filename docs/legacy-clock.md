@@ -57,7 +57,9 @@ The following automatic radio controls apply to the IC-7100.
 On **Legacy Modem → World map**, choose a scope and a precision target,
 then **Scan time · IC-7100**. The scan uses direct USB control and the
 paired codec for a receive-only scan. **Stop time scan** or leaving
-World map ends it early. Check the site shown above the map. Change it
+World map ends it early. The **Time** and **Frequency** panels show the
+two sets of results. Switching between them keeps the scan running.
+Check the site shown below the map before starting. Change it
 by applying the local station on Legacy Satellite. A saved station is
 used when available, otherwise the initial location is Cedar Park, Texas.
 

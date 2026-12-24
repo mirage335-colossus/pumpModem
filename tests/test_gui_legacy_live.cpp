@@ -2,6 +2,7 @@
 #include "application.hpp"
 #include "theme.hpp"
 #include "legacy/controller.hpp"
+#include "legacy/world_map.hpp"
 #include "legacy/morse_suite.hpp"
 #include "legacy/practice_display.hpp"
 #include "../src/gui/matrix/ic7100_hardware.hpp"
@@ -830,6 +831,12 @@ void legacy_scan_audio(bool check_calibration=false) {
             return listening()&&std::ranges::find(expected,dial())!=expected.end();
         });
         const auto current=dial();
+        if(i==0)for(auto panel:{C::legacy_map_time,C::legacy_map_frequency,C::legacy_map_reports}) {
+            ctrl.activate(panel);
+            check(ctrl.scanning()&&ctrl.enabled(C::legacy_time_scan)&&dial()==current&&
+                  ctrl.command_label(panel).starts_with("["),
+                  "Switching the World map panel interrupted an active time scan");
+        }
         const auto found=std::ranges::find(expected,current);
         check(found!=expected.end()&&!ctrl.enabled(C::legacy_transmit)&&
               !ctrl.enabled(C::legacy_sync_clock)&&!ctrl.enabled(C::legacy_scan_start),
@@ -1618,6 +1625,43 @@ void cross_modem_clear_spots() {
         app.field(F::legacy_transcript).text.find("FN42")!=std::string::npos;});
     check(app.field(F::legacy_map_detail).text.find("FN42")!=std::string::npos,
           "Legacy did not publish the received grid");
+    app.navigate(ui::Page::legacy_map);
+    const auto visible=[&](F field) {
+        const auto& controls=ui::console_screen();
+        const auto found=std::ranges::find(controls,field,&ui::Control::field);
+        return found!=controls.end()&&app.control(*found).visible;
+    };
+    check(visible(F::legacy_map_list)&&!visible(F::legacy_time_choices)&&
+          app.field(F::legacy_map_list).records.size()==1,
+          "Live reports should remain visible on the default Reports subtab");
+    app.activate(C::legacy_map_time);
+    check(visible(F::legacy_time_choices)&&!visible(F::legacy_map_list)&&
+          app.field(F::legacy_map_list).records.size()==1&&
+          app.field(F::legacy_transcript).text.find("FN42")!=std::string::npos,
+          "Opening Time hid or cleared a live report");
+    app.activate(C::legacy_map_frequency);
+    check(visible(F::legacy_frequency_choices)&&!visible(F::legacy_time_choices)&&
+          app.field(F::legacy_map_list).records.size()==1,
+          "Opening Frequency changed hidden time or report data");
+    const auto map_control=std::ranges::find(ui::console_screen(),ui::Bitmap::legacy_map,
+                                              &ui::Control::bitmap);
+    check(map_control!=ui::console_screen().end()&&app.control(*map_control).visible,
+          "The map disappeared while a correction subtab was open");
+    constexpr unsigned map_width=800,map_height=400;
+    const auto viewport=legacy_ui::map_viewport(map_width,map_height);
+    const auto marker_x=static_cast<unsigned>(std::lround(viewport.x+(-71.+180.)*(viewport.width-1)/360.));
+    const auto marker_y=static_cast<unsigned>(std::lround(viewport.y+(90.-42.5)*(viewport.height-1)/180.));
+    const auto rendered=app.bitmap(*map_control,map_width,map_height);
+    app.bitmap_pointer(*map_control,marker_x,marker_y,map_width,map_height,true,rendered.revision);
+    check(app.overlay()&&app.overlay_key({ui::Key::escape}),"Could not exit the expanded report map");
+    const auto reports_tab=std::ranges::find_if(ui::console_screen(),[](const auto& item) {
+        return item.page==ui::Page::legacy_map&&item.command==C::legacy_map_reports;
+    });
+    check(reports_tab!=ui::console_screen().end()&&app.control(*reports_tab).label=="[Reports]",
+          "Selecting a map marker did not open the Reports subtab");
+    check(visible(F::legacy_map_list)&&visible(F::legacy_map_detail)&&
+          app.field(F::legacy_map_list).records.size()==1,
+          "Returning to Reports lost the live map observation");
     app.select(F::fast_mode,"matrix");app.tick();
     const auto history=app.field(F::legacy_transcript).text;
     check(history.find("FN42")!=std::string::npos,"Switching modems lost Legacy history");
