@@ -14,6 +14,9 @@ namespace datapump::gui::legacy_ui {
 class FrequencyHistory {
 public:
     using TimePoint=std::chrono::steady_clock::time_point;
+    // Phase-fit error plus retained scatter must fit the same 10 ppm
+    // agreement window used between independent WWV scale estimates.
+    static constexpr double scale_tolerance=10.;
     struct Summary {
         double value=0;
         unsigned seconds=0;
@@ -38,6 +41,10 @@ public:
             ++count_;segment_=segment;minute_=minute;
         } else {
             const auto& last=readings_[count_-1];
+            // Scale updates overlap. Don't let a fade at the end of the
+            // minute replace a qualified phase fit with a poor one.
+            if(last.uncertainty>0&&last.uncertainty<=scale_tolerance&&uncertainty>scale_tolerance)
+                return false;
             if(last.seconds>seconds||(last.seconds==seconds&&last.value==value&&last.uncertainty==uncertainty))return false;
         }
         readings_[count_-1]={value,seconds,measured,uncertainty};

@@ -904,6 +904,44 @@ void legacy_scan_audio(bool check_calibration=false) {
               !ctrl.enabled(C::legacy_sync_clock)&&ctrl.field(F::legacy_time_choices).records.empty(),
               "Quick failed to propose three agreeing carriers, applied them or invented a clock correction");
 
+        // Two offsets from the reported WWV scan and one synthetic
+        // compatible 2.5 MHz reading. The 5 MHz dial is quiet.
+        const auto wwv=[&](double offset) {
+            std::vector<float> samples(15*legacy::sample_rate);
+            for(std::size_t i=0;i<samples.size();++i)
+                samples[i]=.15f*std::cos(2*std::numbers::pi*(1000.+offset)*i/legacy::sample_rate);
+            replace_input(std::move(samples));
+        };
+        ctrl.activate(C::legacy_clear_received);
+        wwv(-.3000);
+        ctrl.activate(C::legacy_time_scan);
+        reference(2500000);
+        replace_input(std::vector<float>(3*legacy::sample_rate));
+        seconds+=26;ctrl.poll();
+        until(ctrl,"screening a quiet 5 MHz dial",[&] {return listening()&&dial()==4999000;});
+        ++seconds;
+        until(ctrl,"moving past 5 MHz",[&] {return !listening()||dial()!=4999000;});
+        wwv(-1.2656);
+        reference(10000000);
+        wwv(-1.7928);
+        seconds+=26;ctrl.poll();
+        reference(15000000);
+        check(!checked()&&!ctrl.enabled(C::legacy_apply_calibration),"Coarse fit ended the scan early");
+        seconds+=120;ctrl.poll();
+        until(ctrl,"restoring the radio before RF-only review",restored);
+        check(references.size()==3&&checked()==3&&ctrl.enabled(C::legacy_apply_calibration)&&
+              ctrl.command_label(C::legacy_apply_calibration)=="Apply RF only"&&
+              ctrl.field(F::legacy_time_scan_status).text.starts_with("RF only")&&
+              ctrl.field(F::legacy_frequency_review).text.starts_with("No calibration applied")&&
+              !ctrl.enabled(C::legacy_reset_calibration),"RF-only suggestion missing or applied without review");
+        ctrl.activate(C::legacy_apply_calibration);
+        const auto correction=ctrl.receiver_correction("A");
+        check(correction.shift_ppm>.10&&correction.shift_ppm<.14&&correction.sample_ppm==0&&
+              ctrl.receiver_correction("B").shift_ppm==0&&ctrl.enabled(C::legacy_reset_calibration)&&
+              !ctrl.enabled(C::legacy_sync_clock),"RF-only correction affected timing, audio or another receiver");
+        ctrl.activate(C::legacy_reset_calibration);
+        check(ctrl.receiver_correction("A").shift_ppm==0,"RF-only correction survived Reset");
+
         // A Polish regional sweep starts at PCSK225, then DCF77. The two
         // three-second packets establish the minute even with a wrong host
         // date. Supply them only to the newly tuned 8 kHz capture.

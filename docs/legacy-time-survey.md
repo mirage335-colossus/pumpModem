@@ -127,6 +127,9 @@ unchecked. This result is useful evidence against assuming a steady
 tone alone is a reliable calibration. It does not identify which path,
 oscillator or transmitter caused the disagreement.
 
+The following checks describe earlier selection policies. For current
+behavior on these recordings, see [replay with a measured audio scale](#replay-with-a-measured-audio-scale).
+
 ### Earlier adaptive Quick scan replay
 
 The four long captures above also tested the Quick listening decisions
@@ -189,3 +192,103 @@ frequencies were included. Early completion can miss contradictory
 references as well as later decodes. These two captures demonstrate
 the stopping decisions and do not establish oscillator accuracy,
 station identity or typical scan duration.
+
+### Partial WWV scan
+
+An operator screenshot of Quick on **WWV USB** showed three unchecked
+references. Only two offsets were visible. The 10 MHz row had a 12 s
+fit at −1.2656 Hz and the 15 MHz row a 10 s fit at −1.7928 Hz.
+The 2.5 MHz offset was unavailable. Using the two visible rounded
+values and the actual USB dials of 9.999 and 14.999 MHz, the line
+through both points implies about +0.10546 ppm RF and +211.35 ppm
+audio. The latter exceeds the supported ±200 ppm. The pair alone
+cannot identify the cause of the three-row rejection, or distinguish
+propagation effects from receiver error.
+
+The [native fit checks](../tests/test_legacy_frequency_fit.cpp) and
+[selection tests](../tests/test_gui_frequency_choices.inc) exercise
+the visible pair with **synthetic** 2.5 MHz readings. For a 27 s
+third reading of −0.3000 Hz the [coarse calculation](legacy-clock.md#rf-only-review)
+suggested +0.1195 ppm RF with a conditional range of +0.0729 to
++0.1662 ppm. With +1.0000 Hz it withheld correction. The earlier
+three recorded HF offsets above also gave no coarse suggestion.
+None of these cases recovers the missing value or measures the
+operator's present oscillator error.
+
+### Parked IC-7100 cross-check
+
+On December 23, 2026 at about 22:01 CST in Cedar Park, the operator
+confirmed the vehicle was parked. Four receive-only USB-D captures used
+the radio's own 48 kHz mono USB codec, a 1 kHz nominal beat and direct
+ALSA hardware access. The radio reported successful restoration.
+
+| Preset, in order | Audio | Longest qualifying carrier fit | Offset | USB rate vs host monotonic | USB rate vs host raw |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2.5 MHz | 56 s | 33 s | −0.223382 Hz | −6.2 ppm | +2.8 ppm |
+| 10 MHz | 15 s | No 8 s fit | — | −4.3 ppm | +4.5 ppm |
+| 15 MHz | 15 s | 12 s | −1.809896 Hz | −7.6 ppm | +1.2 ppm |
+| 10 MHz | 15 s | 14 s | −1.320258 Hz | −5.8 ppm | +2.9 ppm |
+
+The [native fitter](../include/datapump/legacy/frequency_fit.hpp) rejected
+the last two carrier readings together at **+341.2 ppm** inferred audio
+error. Adding the 2.5 MHz reading with equal weights failed the scatter
+check. No new recording qualified for a WWV modulation-spacing estimate.
+The carrier offsets alone cannot verify which station was heard.
+
+The independent USB check counted frames read plus frames still available
+in ALSA. It compared their nominal duration with elapsed host time using
+one-second medians and the median rate over pairs separated by at least
+half the measured span. This bypasses both the HF carrier fit and its
+±200 ppm limit. Over 54 s the codec fell about 0.34 ms behind the host
+monotonic clock. At +211 ppm it would have gained 11.39 ms. The two
+host clocks share hardware and neither establishes absolute accuracy.
+As a **synthetic** check, dividing the elapsed timestamps by 1.000211
+changed the same monotonic estimate from −6.2 to +204.7 ppm. The USB
+measurement can therefore show an error beyond the carrier fit's limit.
+
+Reject the large inferred audio correction. The discrepancy recurred
+while parked, so vehicle motion is unnecessary to explain it. The
+measurements cannot isolate propagation, carrier identification or
+receiver drift, or establish what happened during the original scan.
+
+### Replay with a measured audio scale
+
+The [revised selection policy](legacy-clock.md#what-the-scan-proposes)
+was checked against both the recorded audio and the parked numerical
+observations. The original screenshot pair and the parked 10/15 MHz
+pair still fail the sample-rate limit. With the three actual parked
+carrier offsets, final review offers only a conditional RF correction
+of +0.1251 ppm, with a range of +0.0740 to +0.1673 ppm under the
+±0.5 Hz stress assumption. There was no qualifying WWV audio estimate
+in that capture. The [regression test](../tests/test_gui_frequency_choices.inc)
+also supplies a **synthetic** −6 ppm modulation estimate to check that
+the conflicting carriers cannot move or suppress a useful audio result.
+
+The native monitor, short-scan goals, dwell logic and correction lists
+were then exercised with the earlier recorded PCM in 100 ms blocks.
+Synthetic capture timestamps enabled the live decision paths in an
+isolated test. The table gives input audio duration, excluding radio
+tuning, polling delays and restoration.
+
+| Replay | Audio used | Suggested baseband | Suggested RF | Clock cue |
+| --- | ---: | ---: | ---: | --- |
+| Regional Quick, 60 kHz then 2.5 MHz | 62.2 s | −6.533 ppm | −0.0581 ppm | None |
+| Regional Quick + time, same dials | 79.2 s | −6.766 ppm | −0.0581 ppm | Fractional second |
+| WWV USB Quick, first three available recordings | 80.2 s | −6.533 ppm | Unchanged | None |
+
+The first qualified WWV measurement came 45.1 seconds into 2.5 MHz,
+with a 4.549 ppm engineering allowance. The two Regional replays
+stopped with agreeing carrier measurements. The unidentified 60 kHz
+line and possible common propagation errors limit the RF conclusion.
+The last replay covered 2.5, 5 and 10 MHz. It still wanted RF evidence
+when the available recordings ended. A live scan could continue on
+other dials within the remaining budget.
+
+A separate full-length replay of the three HF recordings fed one-second
+progress updates from the native carrier and scale estimators to the
+frequency list. The retained audio estimate was −5.859 ppm with a
+6.226 ppm allowance across retained windows. All three carriers stayed
+unchecked. This differs slightly from the last individual phase fit of
+−5.849 ppm. The results demonstrate selection on these recordings.
+They cannot establish absolute oscillator accuracy or the probability
+of a successful scan elsewhere. No correction was applied.

@@ -93,6 +93,22 @@ The scanner checks agreeing references as they arrive. Review the
 suggested shift and baseband errors, the number of comparisons and the
 scatter. Click a row to include or exclude it manually.
 
+**Apply audio only** means the scan can suggest a baseband correction
+while leaving RF unchanged. One clear WWV modulation measurement can
+supply this estimate. Check the **single source** label and the estimated
+uncertainty. The scan keeps looking for consistent RF carriers and gives
+later WWV signals a chance if an earlier measurement was inconclusive.
+See [frequency selection](legacy-clock.md#what-the-scan-proposes).
+
+**No calibration applied** describes the receiver settings. It says
+nothing about how accurately the receiver is tuned. When the scan can
+estimate RF error but cannot separate both clocks reliably, it may
+offer **Apply RF only**. The displayed range depends on the assumed
+HF path errors. Check the [RF-only limits](legacy-clock.md#rf-only-review)
+before using it. The baseband correction stays unchanged. A scan
+started from Manual restores Manual after measuring the radio. The
+correction follows that radio when you select it again.
+
 For diagnostics, click **Copy time list** or **Copy frequencies** beside
 the corresponding list. Each copies every row to the clipboard as plain
 text, including offscreen readings, details and the `[x]` or `[ ]` mark.

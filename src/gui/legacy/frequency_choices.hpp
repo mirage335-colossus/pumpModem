@@ -27,6 +27,7 @@ public:
 private:
     using Beat=legacy::detail::Beat;
     using AudioScale=legacy::detail::AudioScale;
+    static constexpr double scale_tolerance=FrequencyHistory::scale_tolerance;
     static constexpr auto capacity=legacy::detail::frequency_reference_limit;
     static_assert(capacity<=std::numeric_limits<unsigned>::digits);
     struct Entry {
@@ -35,10 +36,11 @@ private:
         std::optional<double> sample;
         unsigned seconds=0;
         double km=0;
-        bool selected=false,stable=false;
+        bool selected=false,stable=false,wwv_usb=false;
         TimePoint measured{};
         double uncertainty=0;
         FrequencyHistory history;
+        bool direct() const {return sample&&uncertainty>0&&uncertainty<=scale_tolerance;}
     };
     std::array<Entry,capacity> entries_{};
     std::size_t size_=0;
@@ -46,15 +48,33 @@ private:
     double sample_=0,shift_=0;
     double sample_error_=0,shift_error_=0;
     std::string source_,applied_source_;
+    // Recommendation limits only. Preserve the wider measurement and
+    // explicit review range for diagnosing actual hardware faults.
+    double sample_limit_=OscillatorAccess::local_ppm("crystal"),shift_limit_=20.;
     std::optional<TimePoint> sample_measured_,shift_measured_;
     bool manual_=false;
+    struct ShiftOnly {
+        double estimate;
+        legacy::detail::ShiftRange range;
+        TimePoint measured;
+        bool improves(double current) const {
+            // Absolute RF error must shrink at both ends, hence everywhere
+            // in the interval, relative to the current correction.
+            for(const double end:{range.low_ppm,range.high_ppm})
+                if(std::abs(estimate-end)>=std::abs(current-end))return false;
+            return true;
+        }
+    };
+    std::optional<ShiftOnly> shift_only_;
     struct Plan {
         double sample=0,shift=0;
         unsigned scales=0,beats=0,pairs=0;
         double rms=0;
-        bool valid=false;
+        bool valid=false,anchored=false;
         std::optional<TimePoint> measured;
-        double sample_sensitivity=0,shift_sensitivity=0;
+        double sample_sensitivity=0,shift_sensitivity=0,shift_scale_error=0;
+        double scale_error=0,beat_error=.005,max_scale=0;
+        legacy::detail::FitDiagnostic diagnostic;
     };
     unsigned selection() const {
         unsigned mask=0;
@@ -69,6 +89,7 @@ private:
         for(std::size_t i=0;i<size_;++i)
             if((mask&(1u<<i))&&entries_[i].km>0)nearest=std::min(nearest,entries_[i].km);
         double weights=0.;
+        bool direct=true;
         for(std::size_t i=0;i<size_;++i) {
             const auto& e=entries_[i];
             if(!(mask&(1u<<i)))continue;
@@ -78,36 +99,61 @@ private:
             // leverage after 30 s, since propagation errors can persist.
             const double weight=std::min(1.,e.seconds/30.)*(e.km>nearest+3000?.25:1.);
             if(e.sample) {
+                direct&=e.direct();
+                p.max_scale=std::max(p.max_scale,std::abs(*e.sample));
                 audio[p.scales++]={*e.sample,weight};
                 p.sample+=weight * *e.sample;weights+=weight;
             } else if(e.beat) {
+                p.beat_error=std::max(p.beat_error,e.uncertainty);
                 beats[p.beats]=*e.beat;
                 beats[p.beats++].weight=weight;
             }
         }
         if(p.scales) {
             p.sample/=weights;
+            p.anchored=direct;
+            for(std::size_t i=0;i<size_;++i)if((mask&(1u<<i))&&entries_[i].sample)
+                p.scale_error=std::max(p.scale_error,entries_[i].uncertainty+std::abs(*entries_[i].sample-p.sample));
             for(unsigned i=0;i<p.scales;++i)
-                if(std::abs(audio[i].sample_ppm-p.sample)>25.)return p;
+                if(std::abs(audio[i].sample_ppm-p.sample)>25.) {
+                    p.diagnostic.issue=legacy::detail::FitIssue::scale_conflict;return p;
+                }
             if(!p.beats) {
                 p.shift=source_==applied_source_?shift_:0;p.valid=true;
                 return p;
             }
         }
         const std::span<const Beat> carriers(beats.data(),p.beats);
-        const auto fit=legacy::detail::fit_frequencies(carriers,{audio.data(),p.scales});
+        // WWV's sideband separation cancels a common tuning offset. Once
+        // measured well, keep it fixed while checking the individual RF
+        // carriers. Their extrapolated intercept can be badly biased.
+        const auto fit=p.anchored?
+            legacy::detail::fit_with_scale(carriers,p.sample,p.scale_error,&p.diagnostic):
+            legacy::detail::fit_frequencies(carriers,{audio.data(),p.scales},&p.diagnostic);
         if(!fit)return p;
         // Compare separate estimates before accepting their compromise.
-        if(p.scales&&p.beats>=2) {
+        if(p.scales&&!p.anchored&&p.beats>=2) {
             const auto check=legacy::detail::fit_frequencies(carriers);
-            if(check&&std::abs(check->sample_ppm-p.sample)>25.)return p;
+            if(check&&std::abs(check->sample_ppm-p.sample)>25.) {
+                p.diagnostic.issue=legacy::detail::FitIssue::scale_conflict;return p;
+            }
         }
         p.sample=fit->sample_ppm;p.shift=fit->shift_ppm;
         p.rms=fit->rms_hz;p.pairs=fit->pairs;p.valid=true;
         p.sample_sensitivity=fit->sample_ppm_per_hz;p.shift_sensitivity=fit->shift_ppm_per_hz;
+        p.shift_scale_error=fit->shift_scale_error_ppm;
+        p.beat_error=std::max(p.beat_error,p.rms);
         return p;
     }
     Plan plan() const {return plan(selection());}
+    bool plausible(const Plan& p) const {
+        if(!p.valid||std::max(p.max_scale,std::abs(p.sample))>sample_limit_||
+           (p.beats&&std::abs(p.shift)>shift_limit_))
+            return false;
+        // Even a near-perfect line can have very little leverage on the
+        // audio intercept. Apply the same sensitivity screen as Apply.
+        return p.scales||2*p.sample_sensitivity*p.beat_error<=sample_limit_;
+    }
 
     // One vote per RF per method. Pair counts describe the calculation,
     // never the amount of independent corroboration.
@@ -130,7 +176,7 @@ private:
             unsigned group=0;
             for(std::size_t j=0;j<size_;++j)if(audio&(1u<<j)) {
                 const auto s=*entries_[j].sample;
-                if(s>=low&&s<=low+10.)group|=1u<<j;
+                if(s>=low&&s<=low+scale_tolerance)group|=1u<<j;
             }
             scales.consider(group);
         }
@@ -138,6 +184,7 @@ private:
     }
     unsigned carrier_group(unsigned carriers,unsigned scale_rows) const {
         const int minimum=scale_rows?2:3;
+        const auto scale=plan(scale_rows);
         Majority rf;
         const auto propose=[&](unsigned seed) {
             const auto model=plan(seed);
@@ -149,12 +196,12 @@ private:
                                      +b.dial_hz*model.shift*1e-6-b.nominal_hz;
                 if(std::abs(residual)<=.015)group|=1u<<i;
             }
-            if(std::popcount(group)<minimum||!plan(group|scale_rows).valid)return;
-            // A single WWV scale can check two separated beats, but
-            // cannot substitute for their missing frequency separation.
-            if(std::popcount(scale_rows)==1) {
+            if(std::popcount(group)<minimum||!plausible(plan(group|scale_rows)))return;
+            // Without a low-uncertainty phase measurement a single WWV
+            // scale still needs independent support from separated beats.
+            if(!scale.anchored&&std::popcount(scale_rows)==1) {
                 const auto check=plan(group);
-                if(!check.valid||std::abs(check.sample-plan(scale_rows).sample)>10.)return;
+                if(!plausible(check)||std::abs(check.sample-scale.sample)>scale_tolerance)return;
             }
             rf.consider(group);
         };
@@ -165,16 +212,23 @@ private:
             if(std::popcount(scale_rows)>1)propose(scale_rows|(1u<<i));
             for(std::size_t j=0;j<size_;++j) {
                 const unsigned bit=1u<<j;
-                if((j<i&&(bit&carriers))||(bit&scale_rows))propose((1u<<i)|bit);
+                if(j<i&&(bit&carriers))propose((1u<<i)|bit|(scale.anchored?scale_rows:0));
+                if(bit&scale_rows)propose((1u<<i)|bit);
             }
         }
         return rf.accepted(carriers,minimum);
     }
     unsigned defaults(unsigned pool) const {
-        unsigned audio=0,carriers=0;
-        for(std::size_t i=0;i<size_;++i)if((pool&(1u<<i))&&entries_[i].stable)
-            (entries_[i].beat?carriers:audio)|=1u<<i;
-        unsigned scales=scale_group(audio);
+        unsigned audio=0,carriers=0,direct=0;
+        for(std::size_t i=0;i<size_;++i)if((pool&(1u<<i))&&entries_[i].stable) {
+            const auto& e=entries_[i];
+            (e.beat?carriers:audio)|=1u<<i;
+            if(e.direct()&&std::abs(*e.sample)<=sample_limit_)direct|=1u<<i;
+        }
+        // Low-quality phase fits cannot outvote a clear modulation scale.
+        // A split between clear measurements needs another observation.
+        unsigned scales=scale_group(direct?direct:audio);
+        if(direct&&!scales)return 0;
         if(!scales&&audio) {
             // Split scale votes can be resolved by a separate, already
             // corroborated carrier fit. Never use one pair to break a tie.
@@ -183,20 +237,53 @@ private:
             const auto check=plan(independent);
             unsigned compatible=0;
             for(std::size_t i=0;i<size_;++i)if((audio&(1u<<i))&&
-               std::abs(*entries_[i].sample-check.sample)<=10.)compatible|=1u<<i;
+               std::abs(*entries_[i].sample-check.sample)<=scale_tolerance)compatible|=1u<<i;
             scales=scale_group(compatible);
             if(!scales)return 0;
         }
         const auto group=carrier_group(carriers,scales);
         if(group)return group|scales;
-        return std::popcount(scales)>=2?scales:0;
+        return (direct||std::popcount(scales)>=2)&&plausible(plan(scales))?scales:0;
     }
     unsigned recent(std::uint64_t start) const {
         unsigned mask=0;
         for(std::size_t i=0;i<size_;++i)if(entries_[i].id>start)mask|=1u<<i;
         return mask;
     }
+    // A short HF sweep can resolve a useful RF error without separating
+    // the baseband error from propagation. Never discard a conflicting
+    // row to manufacture this fallback, or end a scan early on its strength.
+    std::optional<ShiftOnly> coarse_shift(unsigned pool) const {
+        std::array<Beat,capacity> beats{};
+        unsigned count=0,wwv=0;
+        double low=30e6,high=0;
+        auto oldest=TimePoint::max();
+        for(std::size_t i=0;i<size_;++i)if(pool&(1u<<i)) {
+            const auto& e=entries_[i];
+            if(!e.stable||!e.beat)return {};
+            oldest=std::min(oldest,e.measured);
+            beats[count++]=*e.beat;
+            if(e.wwv_usb) {
+                ++wwv;
+                low=std::min(low,e.beat->dial_hz);
+                high=std::max(high,e.beat->dial_hz);
+            }
+        }
+        if(wwv<3||high-low<5e6)return {};
+        const std::span<const Beat> rows(beats.data(),count);
+        // Conditional engineering allowances in Hz, not measured confidence
+        // limits. Stress the proposed midpoint against a wider path error.
+        const auto fit=legacy::detail::shift_range(rows,.15);
+        if(!fit)return {};
+        const auto stress=legacy::detail::shift_range(rows,.50);
+        if(!stress||stress->low_ppm<=-20.||stress->high_ppm>=20.)return {};
+        const auto estimate=(fit->low_ppm+fit->high_ppm)*.5;
+        const ShiftOnly result{estimate,*stress,oldest};
+        if(std::abs(estimate)>shift_limit_||!result.improves(applied(source_).shift_ppm))return {};
+        return result;
+    }
     void suggest() {
+        shift_only_.reset();
         if(manual_)return;
         const auto mask=defaults(recent(scan_start_));
         for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
@@ -209,12 +296,13 @@ private:
 public:
     bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0,
                  std::uint64_t segment=0,TimePoint now=std::chrono::steady_clock::now(),
-                 std::string_view source={}) {
+                 std::string_view source={},const RadioClass* radio=nullptr) {
         if(!status.live||f.group!="Time"||f.dial_hz<10000||f.dial_hz>30000000||
            !legacy::detail::time_preset_enabled(f.time_preset))return false;
         const bool usb=f.radio_mode=="USB"&&f.audio_hz==1000;
         const auto correction=applied(source);
         Entry e;
+        e.wwv_usb=usb&&f.time_preset==legacy::TimePreset::wwv_usb;
         e.rf=f.dial_hz+(usb?1000:0);
         e.measured=now;
         if(std::isfinite(km)&&km>0&&km<=20100)e.km=km;
@@ -240,6 +328,8 @@ public:
         // the previous applied correction parked for its original device.
         if(!e.sample&&!e.beat)return false;
         if(source!=source_) {clear();source_=source;}
+        sample_limit_=OscillatorAccess::local_ppm(radio?radio->baseband:"crystal");
+        shift_limit_=radio?OscillatorAccess::local_ppm(radio->shift):20.;
         bool changed=false;
         if(e.sample) {
             Entry audio;audio.rf=e.rf;audio.sample=e.sample;audio.km=e.km;audio.measured=now;
@@ -272,7 +362,7 @@ private:
         }
         const auto value=e.beat?e.beat->observed_hz:*e.sample;
         if(!e.history.add(value,e.seconds,segment,seconds,e.measured,e.uncertainty))return false;
-        const auto summary=e.history.summarize(e.beat?.015:10.);
+        const auto summary=e.history.summarize(e.beat?.015:scale_tolerance);
         if(e.beat)e.beat->observed_hz=summary.value;
         else e.sample=summary.value;
         e.seconds=summary.seconds;e.stable=summary.stable;e.measured=summary.measured.value_or(e.measured);
@@ -285,7 +375,20 @@ public:
         scan_start_=serial_;manual_=false;
         suggest();
     }
-    void finish_scan() {suggest();}
+    void finish_scan() {
+        suggest();
+        if(manual_||selection())return;
+        const auto pool=recent(scan_start_);
+        shift_only_=coarse_shift(pool);
+        if(shift_only_)
+            for(std::size_t i=0;i<size_;++i)entries_[i].selected=(pool&(1u<<i))!=0;
+    }
+    bool shift_only() const {return shift_only_.has_value();}
+    bool audio_only() const {
+        if(shift_only_)return false;
+        const auto p=plan();
+        return p.valid&&p.scales&&!p.beats;
+    }
     unsigned checked() const {return std::popcount(selection());}
     ReceiverCorrection applied(std::string_view source) const {
         return source==applied_source_?ReceiverCorrection{sample_,shift_}:ReceiverCorrection{};
@@ -302,6 +405,7 @@ public:
     }
     bool toggle(std::string_view id) {
         for(std::size_t i=0;i<size_;++i)if(id==std::to_string(entries_[i].id)) {
+            shift_only_.reset();
             manual_=true;
             entries_[i].selected=!entries_[i].selected;
             return true;
@@ -309,20 +413,29 @@ public:
         return false;
     }
     std::uint64_t generation() const {return serial_;}
+    bool has_scale_since(std::uint64_t start) const {
+        if(manual_||shift_only_)return false;
+        for(std::size_t i=0;i<size_;++i) {
+            const auto& e=entries_[i];
+            if(e.id>start&&e.selected&&e.direct()&&std::abs(*e.sample)<=sample_limit_)return true;
+        }
+        return false;
+    }
     bool agreed_since(std::uint64_t start) const {
-        if(manual_)return false;
+        if(manual_||shift_only_)return false;
         const auto mask=selection()&recent(start);
         // Outside manual review, suggest() already computed the current
         // sweep's consensus. Avoid repeating the pair search on every tick.
         if(!mask||(start!=scan_start_&&defaults(recent(start))!=mask))return false;
         const auto p=plan(mask);
-        return p.valid&&p.beats>=2&&(p.beats>=3||p.scales>0);
+        return plausible(p)&&p.beats>=2&&(p.beats>=3||p.scales>0);
     }
-    void clear() {size_=0;manual_=false;scan_start_=0;}
+    void clear() {size_=0;manual_=false;scan_start_=0;shift_only_.reset();}
     bool active() const {return sample_measured_.has_value()||shift_measured_.has_value();}
     void reset() {
         sample_=shift_=sample_error_=shift_error_=0;
         sample_measured_.reset();shift_measured_.reset();applied_source_.clear();
+        if(shift_only_&&!shift_only_->improves(0.))suggest();
     }
     double sample_ppm() const {return sample_;}
     double shift_ppm() const {return shift_;}
@@ -333,8 +446,18 @@ public:
         if(OscillatorAccess::recent(sample_measured_,now))access.improve(true,sample_error_);
         if(OscillatorAccess::recent(shift_measured_,now))access.improve(false,shift_error_);
     }
-    bool can_apply() const {return plan().valid;}
+    bool can_apply() const {
+        return shift_only_?applied(source_).shift_ppm!=shift_only_->estimate:plan().valid;
+    }
     bool apply() {
+        if(shift_only_) {
+            if(!can_apply())return false;
+            if(applied_source_!=source_)reset();
+            applied_source_=source_;
+            shift_=shift_only_->estimate;shift_measured_=shift_only_->measured;
+            shift_error_=0; // No oscillator declaration upgrade from a coarse fit.
+            return true;
+        }
         const auto p=plan();
         if(!p.valid||!p.measured)return false;
         if(applied_source_!=source_)reset();
@@ -342,49 +465,77 @@ public:
         sample_=p.sample;sample_measured_=p.measured;
         // Correction and permission are separate. Two points determine
         // a line exactly and give no independent check of its accuracy.
-        double beat_error=std::max(.005,p.rms),scale_error=0;
-        for(std::size_t i=0;i<size_;++i)if(entries_[i].selected) {
-            const auto& e=entries_[i];
-            if(e.sample)scale_error=std::max(scale_error,e.uncertainty+std::abs(*e.sample-p.sample));
-            else beat_error=std::max(beat_error,e.uncertainty);
-        }
         // Engineering allowances, not confidence intervals. The propagation
         // floor remains even for a perfect fit to the same transmitter.
         const bool checked=p.beats>=2&&p.beats+p.scales>=3;
-        sample_error_=checked?std::max(.1,2*p.sample_sensitivity*beat_error):0;
-        if(p.scales>=2)sample_error_=std::max(.1,scale_error);
-        else if(p.scales&&checked)sample_error_=std::max(sample_error_,scale_error);
+        sample_error_=checked?std::max(.1,2*p.sample_sensitivity*p.beat_error):0;
+        if(p.scales>=2)sample_error_=std::max(.1,p.scale_error);
+        else if(p.scales&&checked)sample_error_=std::max(sample_error_,p.scale_error);
         if(p.beats) {
             shift_=p.shift;shift_measured_=p.measured;
-            shift_error_=checked?std::max(.1,2*p.shift_sensitivity*beat_error):0;
+            shift_error_=checked?std::max(.1,2*p.shift_sensitivity*p.beat_error+p.shift_scale_error):0;
         }
         return true;
     }
+    static std::string explanation(const Plan& p) {
+        using Issue=legacy::detail::FitIssue;
+        const auto v=p.diagnostic.value;
+        switch(p.diagnostic.issue) {
+        case Issue::geometry:return "Frequencies too close to separate both clocks.";
+        case Issue::sample_limit:return "Fit requires baseband "+number(v)+" ppm (limit ±200).";
+        case Issue::shift_limit:return "Fit requires RF "+number(v)+" ppm (limit ±20).";
+        case Issue::scale_conflict:return "WWV audio and carrier estimates conflict.";
+        case Issue::scatter:return "Carrier mismatch "+number(1000*v)+" mHz exceeds fit tolerance.";
+        default:return "No unique agreement across stable references.";
+        }
+    }
     std::string preview() const {
         const auto p=plan();
-        std::string text="Active · shift "+number(shift_)+" · baseband "+number(sample_)+"\n";
+        std::string text=active()?"Stored for receiver · RF "+(shift_measured_?number(shift_):"off")+
+            " · baseband "+(sample_measured_?number(sample_):"off")+"\n":"No calibration applied.\n";
+        if(shift_only_) {
+            const auto& s=*shift_only_;
+            return text+(can_apply()?"Suggested RF only ":"Applied RF only ")+number(s.estimate)+" · baseband unchanged\n"+
+                "RF range "+number(s.range.low_ppm)+" to "+number(s.range.high_ppm)+" ppm at ±0.5 Hz\n"+
+                "Coarse estimate · verify HF propagation and sources.";
+        }
         if(!p.valid) {
             if(!manual_&&size_) {
                 const auto fresh=recent(scan_start_);
                 const auto n=std::popcount(fresh);
                 if(!n)return text+"Waiting for fresh references from this scan.";
+                const auto all=plan(fresh);
+                if(all.valid&&!plausible(all)) {
+                    if(std::abs(all.sample)>sample_limit_)
+                        return text+"Baseband "+number(all.sample)+" ppm outside receiver model.\nCheck WWV modulation or another frequency.";
+                    if(all.max_scale>sample_limit_)return text+"WWV audio estimate outside receiver model.";
+                    if(all.beats&&std::abs(all.shift)>shift_limit_)
+                        return text+"RF "+number(all.shift)+" ppm outside receiver model.\nCheck tuning and station identity.";
+                    return text+"Carrier fit too sensitive to frequency error.\nTry a wider span or a WWV audio scale.";
+                }
                 if(n==1)return text+"1 reference · waiting for corroboration.\n"
                     "A steady carrier alone gives no time code.";
                 if(n==2) {
-                    const auto pair=plan(fresh);
-                    if(pair.valid&&pair.beats)return text+"Provisional · shift "+number(pair.shift)+
-                        " · baseband "+number(pair.sample)+"\n1 pair · needs a third reference.\n"
+                    if(all.valid&&all.beats)return text+"Provisional · shift "+number(all.shift)+
+                        " · baseband "+number(all.sample)+"\n1 pair · needs a third reference.\n"
                         "Auto checks readings when they agree.";
                 }
-                return text+std::to_string(n)+" references · no clear agreement.\n"
-                    "Review readings or wait for more signals.";
+                return text+std::to_string(n)+" references · "+explanation(all)+
+                    "\nTry Regional or a longer scan to cross-check.";
             }
             if(!selection()||(!p.scales&&p.beats==1))return text+
                 "Select two separated USB frequencies\nor one WWV baseband estimate.\nUse the same radio and audio device.";
-            return text+"Unstable fit or conflicting estimates.\nCheck signals and frequency separation.";
+            return text+explanation(p)+"\nCheck signals and frequency separation.";
         }
         text+=manual_?"Selected":"Suggested";
         text+=" · shift "+(p.beats?number(p.shift):"unchanged")+" · baseband "+number(p.sample)+"\n";
+        if(p.anchored) {
+            text+=std::to_string(p.scales)+" WWV scale"+(p.scales==1?" · single source":"s")+
+                " · estimated ±"+number(p.scale_error).substr(1)+" ppm\n";
+            if(!p.beats)return text+"Audio only · RF shift unchanged";
+            if(p.beats==1)return text+"One RF carrier · unconfirmed";
+            return text+std::to_string(p.beats)+" RF · residual RMS "+number(p.rms*1000)+" mHz";
+        }
         text+=std::to_string(p.beats)+" RF · "+std::to_string(p.scales)+" WWV scales · "+
               std::to_string(p.pairs)+" pairs\n";
         if(!p.beats)return text+"Audio only · RF shift unchanged";
@@ -405,6 +556,8 @@ public:
             line+=e.sample?"audio "+number(*e.sample)+" ppm":"unverified carrier";
             if(!e.stable)line+=" · unstable";
             else if(e.id<=scan_start_)line+=" · earlier";
+            else if(e.sample&&std::abs(*e.sample)>sample_limit_)line+=" · outside model";
+            else if(e.sample&&!e.direct())line+=" · needs cross-check";
             else if(e.km)line+=" · "+std::to_string(std::lround(e.km))+" km";
             r.cells.push_back({line,5,17,-5,16,11,ui::TextTone::muted});
             field.records.push_back(std::move(r));

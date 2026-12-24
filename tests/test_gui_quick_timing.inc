@@ -56,7 +56,7 @@ void quick_budget() {
     TimeChoices clocks;
     FrequencyChoices refs;
     TimeScanGoal goal{0,0,f.steady()};
-    require(goal.aim(clocks)==QuickAim::scale&&!goal.done(refs,clocks),"Fresh Quick scan skipped acquisition");
+    require(goal.aim(clocks,refs)==QuickAim::scale&&!goal.done(refs,clocks),"Fresh Quick scan skipped acquisition");
     goal.advance(f.steady()+seconds(20));
     goal.advance(f.steady()+seconds(220),true);
     require(goal.remaining==seconds(100),"Physical PTT consumed Quick listening time");
@@ -64,6 +64,57 @@ void quick_budget() {
     require(!goal.done(refs,clocks),"Budget expired early");
     goal.advance(f.steady()+seconds(320));
     require(goal.done(refs,clocks)&&goal.expired(),"Missing signals allowed Quick to run past the shared budget");
+
+    auto carrier_only=TimeDwell::target("quick",true);
+    legacy::TimeProgress unmodulated;unmodulated.live=true;unmodulated.seconds=8;
+    unmodulated.carrier={20000,0,8};
+    carrier_only.observe(unmodulated);
+    auto code_retry=TimeDwell::target("quick",true);
+    legacy::TimeProgress markers;markers.live=true;markers.seconds=8;
+    markers.notice.evidence=legacy::TimeIndicator::code_markers;
+    code_retry.observe(markers);
+    require(code_retry.priority()<carrier_only.priority()&&
+            code_retry.limit(legacy::TimePreset::wwv_usb,QuickAim::scale)==50&&
+            !code_retry.ready(17,legacy::TimePreset::wwv_usb,QuickAim::scale,true)&&
+            code_retry.ready(50,legacy::TimePreset::wwv_usb,QuickAim::scale,true),
+            "A WWV code retry lost its bounded audio-scale acquisition window");
+    auto late_modulation=TimeDwell::target("quick",true);
+    for(unsigned second=8;second<=17;++second) {
+        legacy::TimeProgress s;s.live=true;s.seconds=second;s.carrier={20000,0,static_cast<std::uint16_t>(second)};
+        late_modulation.observe(s);
+    }
+    require(late_modulation.settled()&&late_modulation.revisit(legacy::TimePreset::wwv_usb,
+            QuickAim::scale,true)&&
+            !late_modulation.ready(17,legacy::TimePreset::wwv_usb,QuickAim::scale,true)&&
+            late_modulation.ready(25,legacy::TimePreset::wwv_usb,QuickAim::scale,true),
+            "A settled retry carrier left before its bounded late-modulation check");
+    late_modulation.observe(markers);
+    require(late_modulation.revisit(legacy::TimePreset::wwv_usb,QuickAim::scale,true)&&
+            !late_modulation.revisit(legacy::TimePreset::wwv_usb,QuickAim::scale,false)&&
+            !late_modulation.revisit(legacy::TimePreset::wwv_usb,QuickAim::carrier,true),
+            "WWV revisit did not follow whether a qualified scale is still needed");
+    auto time_hunt=TimeDwell::target("quick",true);
+    require(time_hunt.revisit(legacy::TimePreset::wwv_usb,QuickAim::time,true),
+            "Quick + time stopped a revisit before finding its timing cue");
+
+    FrequencyChoices scales;
+    scales.begin_scan();
+    TimeScanGoal scale_goal{0,scales.generation(),f.steady(),false};
+    auto add_scale=[&](unsigned dial,int sample_ppm,unsigned uncertainty_ppm,unsigned second) {
+        legacy::TimeProgress s;s.live=true;s.seconds=second;
+        s.sample_ppb=sample_ppm*1000;s.sample_uncertainty_ppb=static_cast<std::uint16_t>(uncertainty_ppm*1000);
+        return scales.observe({"Time","",dial,"AM",100,{},"",legacy::TimePreset::wwv},s);
+    };
+    require(add_scale(2500000,45,45,45)&&scale_goal.aim(clocks,scales)==QuickAim::scale&&
+            add_scale(5000000,150,3,40)&&scale_goal.aim(clocks,scales)==QuickAim::scale,
+            "A poorly constrained or out-of-class scale stopped acquisition");
+    require(add_scale(10000000,-6,3,40)&&scale_goal.aim(clocks,scales)==QuickAim::carrier&&
+            !scale_goal.done(scales,clocks)&&scales.audio_only(),
+            "A qualified scale did not trigger the search for a reliable RF shift");
+    scales.begin_scan();
+    TimeScanGoal after_scale{0,scales.generation(),f.steady(),false};
+    require(after_scale.aim(clocks,scales)==QuickAim::scale,
+            "A previous scan's qualified scale ended a new scan prematurely");
 
     // Three steady USB carriers, no time modulation. Keep the ten-update
     // final carrier check, then release the radio without a calendar wait.
@@ -81,7 +132,7 @@ void quick_budget() {
             dwell.observe(s);
             refs.observe(row,s);
             require(elapsed<=65,"Unbounded carrier visit");
-        } while(!dwell.ready(elapsed,row.time_preset,goal.aim(clocks),!refs.agreed_since(0)));
+        } while(!dwell.ready(elapsed,row.time_preset,goal.aim(clocks,refs),!refs.agreed_since(0)));
         require(dwell.settled(),"Quick accepted a transient final beat");
         seconds_used+=elapsed;
         goal.advance(f.steady()+seconds(seconds_used));
@@ -89,7 +140,7 @@ void quick_budget() {
     }
     require(seconds_used==51&&refs.checked()==3&&!clocks.selected(),"Clear carriers took too long or implied a date");
     TimeScanGoal timed{0,0,f.steady(),true};
-    require(!timed.done(refs,clocks)&&timed.aim(clocks)==QuickAim::time,
+    require(!timed.done(refs,clocks)&&timed.aim(clocks,refs)==QuickAim::time,
             "Quick + time stopped on frequency alone");
     timed.advance(f.steady()+seconds(239));
     require(!timed.done(refs,clocks),"Quick + time lost its extra listening budget");

@@ -71,19 +71,19 @@ struct TimeScanGoal {
     Time updated{};
     bool wait_for_time=false;
     Time::duration remaining=std::chrono::minutes(wait_for_time?4:2);
-    bool tried_scale=false;
     void advance(Time now,bool paused=false) {
         if(!paused&&now>updated)remaining-=std::min(remaining,now-updated);
         updated=now;
     }
     bool expired() const {return remaining==Time::duration::zero();}
-    QuickAim aim(const TimeChoices& clocks) const {
+    QuickAim aim(const TimeChoices& clocks,const FrequencyChoices& frequencies) const {
         if(wait_for_time&&clocks.cue_since(first_clock)==TimeChoices::Cue::none)
             return QuickAim::time;
-        return tried_scale?QuickAim::carrier:QuickAim::scale;
+        return frequencies.has_scale_since(first_frequency)?QuickAim::carrier:QuickAim::scale;
     }
     bool done(const FrequencyChoices& frequencies,const TimeChoices& clocks) const {
-        return expired()||(aim(clocks)!=QuickAim::time&&frequencies.agreed_since(first_frequency));
+        return expired()||(aim(clocks,frequencies)!=QuickAim::time&&
+                           frequencies.agreed_since(first_frequency));
     }
 };
 
@@ -151,7 +151,15 @@ struct TimeDwell {
         return code||(retry&&signal&&preset==legacy::TimePreset::wwv_usb);
     }
     bool scale_window(legacy::TimePreset preset,QuickAim aim) const {
-        return quick()&&aim==QuickAim::scale&&!retry&&code&&preset==legacy::TimePreset::wwv_usb;
+        return quick()&&aim==QuickAim::scale&&code&&preset==legacy::TimePreset::wwv_usb;
+    }
+    bool revisit(legacy::TimePreset preset,QuickAim aim,bool need_frequency) const {
+        if(!settled())return true;
+        if(aim==QuickAim::time&&preset==legacy::TimePreset::wwv_usb&&!cue_seen)return true;
+        // While no qualified direct scale exists, revisit WWV USB even if
+        // the ordinary carrier is already stable. The modulation can appear
+        // on a later pass through a fade or a quiet interval.
+        return aim==QuickAim::scale&&preset==legacy::TimePreset::wwv_usb&&need_frequency;
     }
     unsigned limit(legacy::TimePreset preset,QuickAim aim) const {
         if(!quick())return maximum;
@@ -175,16 +183,25 @@ struct TimeDwell {
         const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
         if(screening())return screen_complete&&(retry?heard(8):elapsed>=.5);
         if(timing_window(preset,aim))return false;
+        if(retry&&need_frequency&&preset==legacy::TimePreset::wwv_usb&&
+           aim==QuickAim::scale&&carrier_seen&&!code)return false;
         if(!need_frequency&&(scale_seen||cue_seen))return true;
         if(!carrier_seen&&!code)return heard(10);
-        if(need_frequency&&scale_window(preset,aim)&&!scale_seen)return false;
+        // Stay through the bounded WWV scale window until the scan goal can
+        // confirm a sufficiently qualified estimate. A low quality fit is a
+        // reason to keep listening, since additional phase can improve it.
+        if(need_frequency&&scale_window(preset,aim))return false;
         if(preset==legacy::TimePreset::wwv)return scale_seen;
         return elapsed>=minimum&&settled();
     }
     unsigned priority() const {
-        if(carrier_seen)return 0;
+        // A repeating WWV envelope or code markers can produce information
+        // about the audio clock. An unmodulated carrier cannot.
+        // A failed scale estimate is only another sign of modulation.
+        // Its size or apparent strength cannot earn a higher priority.
         if(code)return 1;
-        return signal?2:3;
+        if(carrier_seen)return 2;
+        return signal?3:4;
     }
 };
 }

@@ -119,6 +119,150 @@ void frequency_defaults() {
             !checked()&&!c.can_apply(),"An unstable scale row supplied a deciding vote");
 }
 
+void coarse_wwv_shift() {
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    const auto start=steady_clock::time_point{}+hours(1);
+    const auto beat=[&](FrequencyChoices& c,unsigned rf,int offset,unsigned duration) {
+        legacy::TimeProgress s;s.live=true;s.seconds=duration;
+        s.carrier={offset,0,static_cast<std::uint16_t>(duration)};
+        require(c.observe({"Time","",rf-1000,"USB",1000,{},"",T::wwv_usb},s,1307,rf,
+                          start+seconds(rf/1000000),"radio"),"Missing WWV beat");
+    };
+    const auto pair=[&](FrequencyChoices& c) {
+        beat(c,10000000,-1265600,12);beat(c,15000000,-1792800,10);
+    };
+    // The reported 2.5 MHz value was unavailable. Exercise compatible and
+    // contradictory possibilities without treating either as a measurement.
+    FrequencyChoices c;
+    pair(c);c.finish_scan();
+    require(!c.checked()&&!c.can_apply()&&c.preview().find("limit ±200")!=std::string::npos&&
+            c.preview().find("No calibration applied")!=std::string::npos,
+            "Unusable pair presented as calibrated or failed without a reason");
+    beat(c,2500000,-300000,27);
+    require(!c.checked()&&!c.can_apply(),"Coarse estimate cut off a still-running scan");
+    c.finish_scan();
+    require(c.shift_only()&&c.checked()==3&&!c.agreed_since(0)&&c.can_apply()&&!c.active()&&
+            c.preview().find("Suggested RF only")!=std::string::npos,
+            "WWV RF evidence was lost or mistaken for a precise fit");
+    require(c.apply()&&c.shift_ppm()>.10&&c.shift_ppm()<.14&&!c.sample_measured()&&
+            c.shift_measured()==start+seconds(2)&&c.applied("other").shift_ppm==0&&
+            !c.can_apply()&&!c.apply(),"Coarse correction affected audio, age or another receiver");
+    gui::OscillatorAccess access{{"test","test","test","test","crystal","cb-ssb"}};
+    c.allow(access,"radio",start+minutes(1));
+    require(!access.permits(false,"ic-7100"),"Coarse RF correction tightened oscillator declarations");
+    legacy::Settings settings;
+    c.configure(settings,"10000000","USB-D","radio");
+    require(settings.rx_sample_ppm==0&&settings.rx_shift_hz>1.&&settings.rx_shift_hz<1.4,
+            "Wrong USB translation of RF-only estimate");
+    c.configure(settings,"10000000","LSB-D","radio");
+    require(settings.rx_shift_hz< -1.,"Wrong LSB translation of RF-only estimate");
+    c.begin_scan();c.finish_scan();
+    require(!c.shift_only()&&!c.checked()&&c.active(),"Stale RF-only proposal carried into another scan");
+    c.reset();c.clear();
+    pair(c);beat(c,2500000,1000000,27);c.finish_scan();
+    require(!c.checked()&&!c.can_apply(),"Contradictory 2.5 MHz reading ignored");
+    c.clear();
+    beat(c,2500000,155505,60);beat(c,5000000,111989,10);beat(c,10000000,173123,39);c.finish_scan();
+    require(!c.checked()&&!c.can_apply(),"Near-zero historical survey justified a coarse correction");
+    c.clear();
+    pair(c);beat(c,2500000,-300000,27);
+    gui::ui::FieldState list;c.publish(list);
+    require(c.toggle(list.records.front().id),"Manual selection failed");
+    c.finish_scan();
+    require(!c.shift_only()&&c.checked()==1&&!c.can_apply(),"Coarse proposal overrode manual review");
+    c.clear();
+    legacy::TimeProgress scale;scale.live=true;scale.seconds=60;scale.sample_ppb=12000;
+    for(unsigned rf:{2500000,5000000})
+        require(c.observe({"Time","",rf,"AM",100,{},"",T::wwv},scale,1307,1,start,"radio"),"Missing scale");
+    pair(c);beat(c,2500000,-300000,27);c.finish_scan();
+    require(!c.shift_only()&&c.agreed_since(0)&&c.checked()==4,
+            "Coarse RF displaced an independently checked full fit");
+    // A different third beat no longer agrees with the two audio scales.
+    // Preserve their independent audio-only suggestion.
+    beat(c,2500000,-400000,30);c.finish_scan();
+    require(!c.shift_only()&&c.apply()&&c.sample_ppm()==12&&!c.shift_measured(),
+            "An independent audio estimate was overwritten");
+    c.begin_scan();pair(c);beat(c,2500000,-300000,27);c.finish_scan();
+    require(c.shift_only()&&c.apply()&&c.sample_ppm()==12&&c.sample_measured()==start,
+            "RF-only calibration replaced or refreshed a previously applied audio fit");
+}
+
+void direct_wwv_scale() {
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    FrequencyChoices c;
+    const auto t0=steady_clock::time_point{}+hours(1);
+    auto scale=[&](unsigned rf,int ppm,unsigned uncertainty=3000) {
+        legacy::TimeProgress s;s.live=true;s.seconds=45;s.sample_ppb=ppm*1000;
+        s.sample_uncertainty_ppb=uncertainty;
+        return c.observe({"Time","",rf,"AM",100,{},"",T::wwv},s,1307,rf,t0,"radio",&gui::ic7100);
+    };
+    auto beat=[&](unsigned rf,int offset,unsigned seconds=30,const gui::RadioClass* profile=&gui::ic7100) {
+        legacy::TimeProgress s;s.live=true;s.seconds=seconds;
+        s.carrier={offset,0,static_cast<std::uint16_t>(seconds)};
+        return c.observe({"Time","",rf-1000,"USB",1000,{},"",T::wwv_usb},s,1307,rf,t0,"radio",profile);
+    };
+    auto tone=[&](unsigned rf,double sample,double shift) {
+        return int(std::lround(((1000-(rf-1000)*shift*1e-6)/(1+sample*1e-6)-1000)*1e6));
+    };
+    // Parked readings are measured. The added scale is hypothetical:
+    // the brief parked recording had no qualified modulation estimate.
+    require(beat(10000000,-1320258,14)&&beat(15000000,-1809896,12)&&
+            c.preview().find("+341.19")!=std::string::npos&&!c.can_apply(),
+            "Parked carrier pair became an audio correction");
+    require(beat(2500000,-223382,33)&&!c.checked()&&!c.agreed_since(0),
+            "Inconsistent parked carriers ended acquisition");
+    c.finish_scan();
+    require(c.shift_only()&&c.checked()==3&&c.preview().find("+0.1251")!=std::string::npos&&
+            !c.active()&&!c.agreed_since(0),"Parked readings lost conditional RF-only review");
+    require(scale(2500000,-6)&&c.checked()==1&&c.audio_only()&&c.has_scale_since(0)&&
+            !c.agreed_since(0)&&c.preview().find("single source")!=std::string::npos,
+            "Conflicting carriers vetoed an independent scale or supplied an RF correction");
+    require(!scale(2500000,35,45000)&&c.audio_only(),"A late poor fit replaced the good phase window");
+    c.finish_scan();
+    require(!c.active()&&c.apply()&&c.sample_ppm()==-6&&!c.shift_measured()&&
+            c.applied("other").sample_ppm==0,"Audio-only review changed RF or crossed receivers");
+    c.clear();c.reset();
+
+    // A plausible intercept also need not describe the audio clock.
+    for(auto rf:{10000000u,15000000u})require(beat(rf,tone(rf,40,.15)),"Failed to add HF beat");
+    require(scale(2500000,-6)&&c.agreed_since(0)&&c.checked()==3&&
+            beat(5000000,520000)&&c.checked()==3&&c.apply()&&c.sample_ppm()==-6&&
+            std::abs(c.shift_ppm()-.15)<.005,"A biased intercept or RF outlier moved the direct audio scale");
+    const auto prior_shift=c.shift_ppm();
+    c.begin_scan();
+    require(scale(2500000,17)&&c.audio_only()&&c.apply()&&c.shift_ppm()==prior_shift&&c.shift_measured()==t0,
+            "An audio-only update refreshed or overwrote stored RF");
+    c.clear();c.reset();
+    require(scale(2500000,-6)&&scale(5000000,26)&&!c.checked()&&!c.has_scale_since(0)&&
+            scale(10000000,-8)&&c.checked()==2&&c.audio_only()&&c.apply()&&c.sample_ppm()==-7,
+            "Split scale vote was accepted or could not recover a majority");
+    c.clear();c.reset();
+    require(scale(2500000,29,45000)&&scale(5000000,33,40000)&&scale(10000000,-8)&&
+            c.checked()==1&&c.apply()&&c.sample_ppm()==-8,
+            "Several weakly constrained RF paths overruled the measured modulation scale");
+    c.clear();c.reset();
+    require(scale(2500000,-5,0)&&!c.can_apply()&&scale(5000000,34,50000)&&!c.can_apply(),
+            "Uncertain or missing phase quality qualified on its own");
+    c.clear();
+    for(auto rf:{2500000u,5000000u,10000000u})
+        require(beat(rf,tone(rf,150,.1)),"Missing biased carrier");
+    require(!c.checked()&&!c.agreed_since(0)&&c.preview().find("outside receiver model")!=std::string::npos,
+            "Perfectly collinear carriers inferred an implausible audio clock");
+    c.finish_scan();
+    require(!c.can_apply()||c.shift_only(),"A coarse result admitted an implausible sample rate");
+    c.clear();
+    for(auto rf:{2500000u,5000000u,10000000u})
+        require(beat(rf,tone(rf,5,1.5)),"Missing shifted carrier");
+    c.finish_scan();
+    require(!c.can_apply()&&!c.checked(),"IC-7100 RF model exceeded by an automatic suggestion");
+    c.clear();
+    for(auto rf:{2500000u,5000000u,10000000u})
+        require(beat(rf,tone(rf,5,1.5),30,nullptr),"Missing manual receiver carrier");
+    require(c.agreed_since(0),"Manual receiver was constrained to the IC-7100 RF model");
+}
+
 void frequency_calibration_age() {
     using gui::legacy_ui::FrequencyChoices;
     using T=legacy::TimePreset;

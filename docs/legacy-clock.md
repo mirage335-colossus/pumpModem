@@ -101,9 +101,14 @@ audio scale. A lone strong carrier cannot separate the two errors.
   with an eight-second quiet check on retry.
 * Ten stable beat updates can finish a USB carrier check in 17 seconds.
   The ordinary visit limit is 25 seconds. Quick allows up to 50 seconds
-  on the first promising WWV USB signal to measure the audio scale.
-  The AM scale check allows 32 seconds. Detecting a repeating envelope helps
-  schedule listening. It cannot supply a calibration or a clock reading.
+  on a promising WWV USB signal to measure the audio scale. If the
+  measurement fails or is too uncertain, a later promising frequency
+  can still get that opportunity within the same total budget. When
+  revisiting dials, the scan favors modulation over a bare carrier.
+  A steady WWV USB carrier on retry gets up to 25 seconds to show
+  late modulation. The AM scale check allows 32 seconds. Detecting a
+  repeating envelope helps schedule listening. It cannot supply a
+  calibration or a clock reading.
 * **Quick** can finish as soon as the frequency check succeeds. A result
   of **Frequency ready · no time cue** still allows frequency review.
 * **Quick + time** also waits for one fresh broadcast time cue. A
@@ -300,17 +305,88 @@ median or 10 ppm of the modulation median, requiring more than half to
 agree. Repeated display updates of one overlapping fit cannot manufacture
 support from multiple frequencies.
 
-The automatic selection considers each carrier pair, each candidate
-WWV scale against each beat, and the joint fit. The largest untied
+**Direct WWV measurement.** A clear measurement of the keyed 100 Hz
+modulation gives the audio clock its own reference. Automatic selection
+prefers a phase fit whose reported error allowance plus retained scatter
+is at most 10 ppm. Within a minute, a later fit that loses this quality
+cannot displace an earlier qualifying one. One such estimate is enough
+for **Apply audio only**. Its preview says **single source**. Applying it
+preserves any existing RF adjustment and its age. Quick keeps looking for
+RF evidence until it has agreement or reaches its limit.
+
+When several qualifying frequencies are available, the largest untied
+group spanning at most 10 ppm must contain a strict majority of those
+frequencies. A split leaves the choice to the operator. Weaker estimates
+cannot outvote that group. Its weighted audio estimate stays fixed while
+the scanner checks the RF carriers. Even a plausible carrier-only result
+can give a biased audio estimate when extrapolated back to zero RF.
+
+**Carrier agreement.** Automatic selection considers carrier pairs,
+WWV scales against beats and the combined fit. The largest untied
 carrier group must contain a strict majority of usable carriers and
 agree with a candidate to within 15 mHz. Three agreeing carriers can
-support a proposal by themselves. Two require corroboration as described
-in [scan and review](#scan-and-review-several-references). A single
-WWV scale must agree with the carrier-only audio estimate within 10 ppm.
-Two or more scales in an untied majority spanning at most 10 ppm can
-suggest audio calibration alone. A corroborated carrier group can
-resolve a split between competing scale estimates. A lone pair cannot.
-Audio-only calibration leaves the active RF correction unchanged.
+support a proposal by themselves. With a qualified direct scale, two
+agreeing carriers can establish RF even when their separation makes
+the carrier-only audio estimate unreliable. A disagreement leaves
+the direct audio estimate available on its own.
+
+Without a qualified direct measurement, a single weaker WWV scale needs
+a separate carrier-only estimate agreeing within 10 ppm. Two or more
+weaker scales need their own untied majority for audio-only review.
+In this lower-quality group an independently corroborated carrier fit
+can help resolve a split. An isolated pair cannot do so.
+
+**Plausibility.** For automatic suggestions the IC-7100 limits are the
+local receiver model's ±50 ppm for audio and ±0.5 ppm for RF. Manual
+radio control uses the free-running audio allowance and the general
+±20 ppm RF range. A carrier-only audio estimate must also pass a
+sensitivity check against the audio allowance, using the same factor
+of two and beat errors as the oscillator declaration check. These
+limits guide recommendations. Readings remain visible for diagnosis
+and explicit review within the wider native fit limits. No estimate
+is clipped to a preferred value. See the
+[parked IC-7100 check](legacy-time-survey.md#parked-ic-7100-cross-check).
+
+### RF-only review
+
+**No calibration applied** means the operator has yet to apply a
+correction in this session, or has reset it. A stored correction is
+associated with its receiver. The IC-7100 scan can return to Manual
+while retaining suggestions for the paired radio. A failed joint fit can
+now report the reason, including an out-of-range inferred sample rate,
+insufficient frequency separation or carrier mismatch. The inferred
+value can include propagation error.
+
+At scan completion or Stop, if the ordinary automatic fit has no
+suggestion, Data Pump checks whether an RF adjustment alone could help.
+This requires at least three separate WWV USB frequencies spanning
+5 MHz or more. All current rows must be stable carrier estimates.
+Every such row constrains the result, including any LF measurements.
+A WWV audio-scale row, a conflicting carrier or manual row selection
+can prevent this fallback. It cannot stop acquisition early.
+
+The [RF calculation](../include/datapump/legacy/frequency_fit.hpp)
+allows one common unknown audio error within ±200 ppm. Each beat
+restricts the possible combinations of audio and RF error. The solver
+intersects all these constraints and projects the result onto the RF
+axis. It takes the midpoint for an assumed ±0.15 Hz error per beat,
+then repeats the calculation allowing ±0.5 Hz. It offers the adjustment
+only if it would reduce absolute RF error throughout that wider range
+relative to the current correction. A range reaching the supported RF
+limit is rejected. **Apply RF only** leaves any same-receiver baseband
+correction and its age intact and cannot unlock a tighter oscillator
+declaration. No scan applies an adjustment on its own.
+
+These allowances are engineering choices. The displayed interval is
+conditional on the model. HF propagation can exceed it, and several
+frequencies can share a bias. [Lombardi's WWV measurements](https://www.arrl.org/files/file/QST/This%20Month%20in%20QST/2023/03%20mar%2023/QST%202023-03%20Lombardi.pdf#page=4)
+show short-term skywave changes even with independently disciplined
+receivers. [Fernandes and colleagues](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/pdf#page=15)
+reported heavy-tailed daytime Doppler residuals on a different 10 MHz
+path. Neither study establishes a Cedar Park error bound. See the
+[partial three-frequency case](legacy-time-survey.md#partial-wwv-scan)
+for the distinction between a possible RF improvement and a measured
+sample-clock calibration.
 
 ### How the measurements combine
 
@@ -320,11 +396,22 @@ reverses existing corrections first. The [WWV estimator](../include/datapump/leg
 uses the keyed 100 Hz modulation in AM or the phase difference of the
 two translated sidebands in USB. It checks pulse structure and phase
 consistency over 30–60 seconds. The [NIST broadcast reference](https://www.nist.gov/calibrations/upload/sp250-67.pdf#page=55)
-describes this modulation. Each scale observation contributes a constraint
-equivalent to a 1 kHz reference with zero RF term.
+describes this modulation.
 
-The [joint estimator](../include/datapump/legacy/frequency_fit.hpp)
+With qualified direct measurements the scanner first averages the selected
+audio scales using the row weights below. It holds that fractional error
+`a` fixed and estimates `b = Σ w D (N − F (1 + a)) / Σ w D²`.
+The RF error allowance includes the audio error allowance multiplied
+by `|Σ w D F / Σ w D²|`. RF scatter is checked in observed beat Hz.
+The displayed audio allowance includes retained scatter, phase-fit
+uncertainty and disagreement with the chosen mean. The 10 ppm quality
+threshold is an engineering screen and supplies no guarantee of absolute
+frequency accuracy.
+
+Without a qualified direct scale, the [joint estimator](../include/datapump/legacy/frequency_fit.hpp)
 fits `F − N = N x + D y` with `x = −a/(1+a)` and `y = −b/(1+a)`.
+Each selected scale contributes a constraint equivalent to a 1 kHz
+reference with zero RF term.
 It combines every selected pair with weight
 `w_i w_j (N_i D_j − N_j D_i)²` in those linear coordinates before
 converting back to ppm. Nearly identical dial geometry carries little

@@ -713,8 +713,9 @@ struct Controller::Impl {
         if(declared)status="Prior "+f(F::legacy_oscillator_prior).selected+" "+remaining(declared);
         if(frequency_refs.active()) {
             if(!status.empty())status+=" · ";
-            status+="BB "+remaining(frequency_refs.sample_measured());
-            if(frequency_refs.shift_measured())status+=" RF "+remaining(frequency_refs.shift_measured());
+            if(frequency_refs.sample_measured())status+="BB "+remaining(frequency_refs.sample_measured());
+            if(frequency_refs.shift_measured())
+                status+=(frequency_refs.sample_measured()?" RF ":"RF ")+remaining(frequency_refs.shift_measured());
         }
         if(!force&&calibration_status==status)return;
         calibration_status=std::move(status);
@@ -935,7 +936,8 @@ struct Controller::Impl {
             if(row&&!observed.loss&&observed.time_status&&p.time_status&&
                !p.suite_running&&!p.practicing&&!p.observing()&&!p.satellites.visible()&&
                p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),
-                                        observed.capture_segment,p.scan_clock(),p.capture_source))p.frequency_rows();
+                                        observed.capture_segment,p.scan_clock(),p.capture_source,
+                                        p.controlled()?&ic7100:nullptr))p.frequency_rows();
             if(observed.time) {
                 p.clock.receive(*observed.time);
                 if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
@@ -1006,7 +1008,13 @@ struct Controller::Impl {
             time_rows();frequency_rows();
             const bool partial=quick&&!frequency_refs.agreed_since(scan->goal.first_frequency);
             const auto cue=choices.cue_since(scan->goal.first_clock);
-            const auto outcome=!finished?"Stopped":!quick?"Complete":
+            const auto outcome=!finished?"Stopped":frequency_refs.audio_only()?
+                (cue==TimeChoices::Cue::none?"Audio only · no time cue":
+                 cue==TimeChoices::Cue::phase?"Audio only · phase only":"Audio only · date found"):
+                frequency_refs.shift_only()?
+                (cue==TimeChoices::Cue::none?"RF only · no time cue":
+                 cue==TimeChoices::Cue::phase?"RF only · phase only":"RF only · date found"):
+                !quick?"Complete":
                 partial?(cue==TimeChoices::Cue::none?"Quick · no frequency consensus · no time cue":
                          cue==TimeChoices::Cue::phase?"Phase only · no frequency consensus":"Time found · no frequency consensus"):
                 cue==TimeChoices::Cue::none?"Frequency ready · no time cue":
@@ -1042,7 +1050,7 @@ struct Controller::Impl {
             if(!adaptive||state.repeat||state.revisit.empty()) {
                 stop_scan(true);return false;
             }
-            // Recheck unstable carriers before quiet settings. Preserve
+            // Recheck modulation before bare carriers and quiet settings. Preserve
             // regional order among otherwise equivalent observations.
             std::stable_sort(state.revisit.begin(),state.revisit.end(),[](auto a,auto b){
                 return a.priority<b.priority;
@@ -1122,7 +1130,7 @@ struct Controller::Impl {
             state.started=now;
             const auto duration=std::chrono::duration<double>(now-*state.receiving).count();
             if(state.timing()) {
-                const auto aim=state.goal.aim(choices);
+                const auto aim=state.goal.aim(choices,frequency_refs);
                 const bool frequency_needed=!quick||!frequency_refs.agreed_since(state.goal.first_frequency);
                 const auto& dwell=state.dwell;
                 if(!dwell.ready(duration,row.time_preset,aim,frequency_needed)) {
@@ -1140,10 +1148,7 @@ struct Controller::Impl {
                     return true;
                 }
                 if(dwell.screening()&&dwell.screen_complete)++state.quiet;
-                if(quick&&row.time_preset==legacy::TimePreset::wwv_usb&&dwell.code&&duration>=dwell.minimum)
-                    state.goal.tried_scale=true;
-                if(quick&&!state.repeat&&(!dwell.settled()||
-                   (aim==QuickAim::time&&row.time_preset==legacy::TimePreset::wwv_usb&&!dwell.code)))
+                if(quick&&!state.repeat&&dwell.revisit(row.time_preset,aim,frequency_needed))
                     state.revisit.push_back({index,dwell.priority()});
                 ++state.completed;
             } else {
@@ -2364,6 +2369,8 @@ std::string Controller::command_label(C command) const {
         return label+(right!=p.f(F::legacy_practice_reverse).checked?"Dash":"Dot");
     }
     if(command==C::legacy_hold_time&&p.clock.held())return "Release time";
+    if(command==C::legacy_apply_calibration&&p.frequency_refs.shift_only())return "Apply RF only";
+    if(command==C::legacy_apply_calibration&&p.frequency_refs.audio_only())return "Apply audio only";
     if(command==C::legacy_hold_time&&p.choices.selected())return p.choices.checked()==1?"Hold correction":"Hold average";
     if(command==C::legacy_transmit)return p.cancelling?"Cancelling…":p.pending_tx||p.snapshot.transmitting?"Cancel":
         p.simplex()?"Transmit":"Run loopback";

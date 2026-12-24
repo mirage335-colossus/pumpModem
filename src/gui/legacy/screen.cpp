@@ -437,7 +437,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
             "Apply the reviewed correction to this computer. This requires system clock permission."),
         [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
-            "Weighted fit of carrier pairs and WWV modulation. Pairs may share a frequency. Apply corrects Legacy receive audio and paired Matrix live FSK receive until reset or exit.");
+            "A qualified WWV modulation measurement sets the audio rate independently of RF. A coarse RF-only range assumes path errors within ±0.5 Hz and can be exceeded.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
             "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
@@ -446,7 +446,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_copy_frequency,"Copy frequencies",Slot::legacy_copy_frequency,Page::legacy_map,
             "Copy all frequency references with their inclusion marks. Select text freezes the list for copying part of it."),
         action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
-            "Apply the selected estimates to Legacy RX and paired Matrix live FSK RX. Restarts capture. Precision is limited to supported radio classes."),
+            "Apply to Legacy RX and paired Matrix FSK RX until reset or exit. Audio only preserves RF. RF only preserves audio. Restarts capture."),
         action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,
             "Clear prior accuracy and both receive corrections. Restarts capture."),
         placed(Kind::choice,Field::legacy_time_scan_scope,"Time scan",Slot::legacy_time_scan_scope,Page::legacy_map,

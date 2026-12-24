@@ -352,7 +352,7 @@ void time_scan_checks() {
     require(choices.preview().starts_with("+15.000 ms"),"Farther observations overrode coherent local clocks");
     TimeScanGoal goal{0,0,f.steady(),true};
     FrequencyChoices refs;
-    require(goal.aim(choices)!=QuickAim::time&&!goal.done(refs,choices),"Clock agreement alone incorrectly ended frequency search");
+    require(goal.aim(choices,refs)!=QuickAim::time&&!goal.done(refs,choices),"Clock agreement alone incorrectly ended frequency search");
     for(unsigned dial:{2499000,4999000,9999000}) {
         legacy::TimeProgress beat;beat.live=true;beat.seconds=60;
         beat.carrier={int(10000-dial/5),0,60};
@@ -361,7 +361,7 @@ void time_scan_checks() {
     require(goal.done(refs,choices),
             "Fresh agreeing clock and frequency references still launched deep scan");
     const TimeScanGoal fresh{choices.generation(),refs.generation(),f.steady(),true};
-    require(fresh.aim(choices)==QuickAim::time&&!fresh.done(refs,choices),"Fresh scan used stale evidence");
+    require(fresh.aim(choices,refs)==QuickAim::time&&!fresh.done(refs,choices),"Fresh scan used stale evidence");
 }
 void manual_choices() {
     using gui::legacy_ui::TimeChoices;
@@ -649,7 +649,7 @@ void formatting_and_poll() {
 int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
-        frequency_calibration_age();calibration_limits();quick_timing();quick_budget();
+        coarse_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();quick_timing();quick_budget();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
