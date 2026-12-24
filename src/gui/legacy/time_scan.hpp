@@ -7,11 +7,21 @@
 #include <array>
 #include <chrono>
 #include <string_view>
+#include <optional>
 #include <vector>
 
 namespace datapump::gui::legacy_ui {
 inline std::uint64_t time_rf(const legacy::Frequency& row) {
     return row.dial_hz+(row.radio_mode=="USB"?row.audio_hz:0);
+}
+
+inline bool calendar_preset(legacy::TimePreset preset) {
+    using T=legacy::TimePreset;
+    switch(preset) {
+    case T::wwv:case T::wwv_usb:case T::mikes:case T::lf60:case T::jjy:
+    case T::dcf:case T::bpc:case T::als:case T::pcsk:case T::rbu:return true;
+    default:return false;
+    }
 }
 
 // Only local catalog and station data enter the scan. Each physical setting
@@ -30,8 +40,7 @@ inline std::vector<std::size_t> time_queue(std::string_view scope,double lat,dou
         if(scope=="regional") {
             // Prefer off-carrier USB over filtered AM. Leave services
             // without a supported calendar to the all-dials survey.
-            if(f.time_preset==T::wwv||f.time_preset==T::hla||f.time_preset==T::bpm||
-               f.time_preset==T::lol||f.time_preset==T::rwm||f.time_preset==T::bpl)continue;
+            if(f.time_preset==T::wwv||!calendar_preset(f.time_preset))continue;
         }
         auto duplicate=std::find_if(result.begin(),result.end(),[&](auto j) {
             return f.radio_mode==catalog[j].radio_mode&&f.dial_hz==catalog[j].dial_hz;
@@ -70,8 +79,9 @@ struct TimeScanGoal {
 struct TimeDwell {
     unsigned minimum,maximum,frames;
     double time_ms,beat_hz;
-    static TimeDwell target(std::string_view id) {
-        if(id=="quick")return {180,210,1,100,.050};
+    bool retry=false;
+    static TimeDwell target(std::string_view id,bool deeper=false) {
+        if(id=="quick")return {20,deeper?300u:210u,1,100,.015,deeper};
         if(id=="fine")return {365,540,4,10,.005};
         return {245,300,2,50,.010};
     }
@@ -79,12 +89,14 @@ struct TimeDwell {
     std::optional<legacy::TimeFix> last;
     std::optional<int> beat;
     std::uint64_t last_s=0;
-    bool signal=false,screen_complete=false;
-    bool screening() const {return frames==1&&!signal;}
+    bool signal=false,screen_complete=false,code=false,carrier_seen=false,scale_seen=false;
+    bool quick() const {return frames==1;}
+    bool screening() const {return quick()&&!signal;}
+    void observe_phase() {signal=code=true;}
     bool qualified() const {return count>=frames&&stable>=10;}
     void observe(const legacy::TimeFix& fix) {
         if(!fix.live)return;
-        signal=true;
+        signal=code=true;
         const auto step=last?fix.utc_ms-last->utc_ms:0;
         if(!last||last->source!=fix.source||step<=0||step>60000||
            std::abs(std::chrono::duration<double,std::milli>(fix.observed-last->observed).count()-step)>time_ms)
@@ -97,15 +109,19 @@ struct TimeDwell {
             screen_complete=true;
             signal|=*s.activity;
         }
-        // Preserve weak candidates even when the carrier estimate has
-        // temporarily dropped out. Isolated spectrum power is insufficient.
+        // A narrow line alone is no reason to wait several minutes. Keep
+        // actual code and partial phase evidence across short fades.
         const auto& evidence=s.notice.evidence;
         if(const auto* lf=std::get_if<legacy::LfProgress>(&evidence))
-            signal|=lf->pulses>=3||lf->frames>0;
-        else if(const auto* indicator=std::get_if<legacy::TimeIndicator>(&evidence))
-            signal|=*indicator!=legacy::TimeIndicator::searching&&*indicator!=legacy::TimeIndicator::silent;
-        else signal=true;
-        signal|=s.carrier.seconds>=4||s.sample_ppb.has_value();
+            code|=lf->pulses>=3||lf->frames>0;
+        else if(const auto* indicator=std::get_if<legacy::TimeIndicator>(&evidence)) {
+            code|=*indicator!=legacy::TimeIndicator::searching&&*indicator!=legacy::TimeIndicator::silent;
+            if(*indicator==legacy::TimeIndicator::silent&&s.seconds>=1)screen_complete=true;
+        } else code=true;
+        carrier_seen|=s.carrier.seconds>=4;
+        scale_seen|=s.sample_ppb.has_value();
+        code|=scale_seen;
+        signal|=code||carrier_seen;
         if(s.seconds<=last_s)return;
         if(s.carrier.seconds<8||last_s+2<s.seconds) {stable=0;beat.reset();}
         last_s=s.seconds;
@@ -115,10 +131,43 @@ struct TimeDwell {
         }
         ++stable;
     }
-    bool ready(double elapsed) const {
-        // A slow poll or stale UI timer cannot stand in for actual audio.
-        if(screening()&&screen_complete&&elapsed>=.5)return true;
-        return elapsed>=maximum||(elapsed>=minimum&&qualified());
+    bool ready(double elapsed,legacy::TimePreset preset=legacy::TimePreset::automatic,
+               bool need_clock=true,bool need_frequency=true) const {
+        if(elapsed>=maximum)return true;
+        if(!quick())return elapsed>=minimum&&qualified();
+        // A delayed GUI poll cannot substitute for actual audio. The
+        // half-second result comes from the detector's first 4,000 samples.
+        const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
+        if(screening())return screen_complete&&(retry?heard(8):elapsed>=.5);
+        // A newly admitted eight-second beat can complete a fit but
+        // still be transient. Let the current carrier settle before leaving.
+        if(!need_clock&&!need_frequency&&(count||scale_seen))return true;
+
+        using T=legacy::TimePreset;
+        const bool wwv=preset==T::wwv||preset==T::wwv_usb;
+        const bool seek_date=need_clock&&calendar_preset(preset)&&!count;
+        // A first WWV phase can appear just after a minute. Other decoders
+        // can produce their first visible indication only at a frame edge.
+        if(seek_date) {
+            if(code)return false;
+            if(retry&&carrier_seen)return false;
+            if(wwv&&!heard(65))return false;
+        }
+        // In AM, a 100 Hz line alone is not an RF calibration. Give
+        // the sideband phase fit its 30–60 s acquisition window.
+        if(preset==T::wwv&&need_frequency&&!scale_seen&&!heard(65))return false;
+        if(count&&(!need_frequency||stable>=10||preset==T::wwv))return true;
+        if(heard(minimum)&&stable>=10)return true;
+        if(!carrier_seen&&!code)return heard(retry?60:10);
+        // Unstable or missing carrier. Keep a chance to measure the WWV
+        // audio scale, then try another dial instead of waiting for a date
+        // that is already known or cannot be provided on this service.
+        return heard(retry?90:wwv?65:45);
+    }
+    unsigned priority() const {
+        if(code&&!count)return 0;
+        if(carrier_seen||count)return 1;
+        return signal?2:3;
     }
 };
 }

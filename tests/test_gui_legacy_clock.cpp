@@ -209,6 +209,76 @@ void frequency_choices() {
     require(!c.can_apply(),"Unstable survey fit accepted");
 }
 #include "test_gui_frequency_choices.inc"
+void quick_progress_and_stop() {
+    using namespace gui::legacy_ui;
+    using T=legacy::TimePreset;
+    auto progress=[](unsigned seconds,bool active,unsigned coherent=0,int offset=20000) {
+        legacy::TimeProgress s;s.live=true;s.seconds=seconds;s.activity=active;
+        s.carrier={offset,0,static_cast<std::uint16_t>(coherent)};
+        return s;
+    };
+    auto deep=TimeDwell::target("quick",true);
+    deep.observe(progress(1,false));
+    require(!deep.ready(8,T::lf60),"Delayed poll substituted for eight seconds of audio");
+    deep.observe(progress(8,false));
+    require(deep.ready(8,T::lf60),"Weak revisit spent a full frame budget on silence");
+    auto quick=TimeDwell::target("quick");
+    quick.observe(progress(10,true));
+    require(quick.ready(10,T::lf60)&&!quick.ready(10,T::wwv_usb),
+            "A transient line blocked the scan or skipped WWV's first phase opportunity");
+    quick=TimeDwell::target("quick");
+    for(unsigned i=8;i<=20;++i)quick.observe(progress(i,true,i));
+    require(!quick.ready(19,T::lf60)&&quick.ready(20,T::lf60)&&
+            quick.ready(20,T::wwv_usb,false,true)&&!quick.ready(20,T::wwv_usb,true,true),
+            "Settled frequency-only source did not advance independently of the time goal");
+    quick.observe(progress(21,true,21,75000));
+    require(!quick.ready(21,T::lf60),"Early exit used an unstable carrier");
+    quick.observe_phase();
+    quick.observe(progress(65,true));
+    require(!quick.ready(65,T::wwv_usb)&&!quick.ready(196,T::wwv_usb)&&
+            quick.ready(210,T::wwv_usb),"WWV partial phase lost its date opportunity or timeout");
+    Fake f;
+    quick.observe(f.fix(0,legacy::TimeSource::wwv));
+    require(quick.ready(197,T::wwv_usb),"A weak dated WWV signal waited for the old dwell ceiling");
+    auto lf=TimeDwell::target("quick");
+    auto s=progress(20,true,20);
+    legacy::LfProgress pulses;pulses.pulses=4;s.notice.evidence=pulses;
+    lf.observe(s);
+    require(!lf.ready(120,T::lf60)&&lf.priority()<deep.priority(),
+            "LF pulse evidence lost the long dwell or revisit priority");
+    auto historical=progress(30,false);historical.live=false;
+    auto unobserved=TimeDwell::target("quick");
+    unobserved.observe(historical);
+    require(!unobserved.ready(30,T::lf60),"Historical audio decided the live dwell");
+    require(!TimeDwell::target("fine").ready(539,T::lf60,false,false)&&
+            !TimeDwell::target("standard").ready(230,T::wwv_usb,false,false),
+            "Quick ended a deliberate full sweep");
+
+    TimeChoices clocks;
+    const auto phase=[&](unsigned rf,int us) {
+        return clocks.phase({us,1,f.steady(),f.wall.load()*1000},rf,1000);
+    };
+    const auto now=legacy::TimeCorrection{0,f.steady(),f.wall.load()*1000};
+    gui::ui::FieldState rows;
+    require(phase(2500000,1000)&&phase(5000000,2000),"Could not seed an earlier comparison");
+    clocks.publish(rows);
+    require(clocks.toggle(rows.records[0].id),"Prior manual time selection failed");
+    clocks.begin_scan();
+    require(!clocks.selected()&&phase(2500000,110000)&&!clocks.selected(),
+            "A previous sweep supplied a vote");
+    require(phase(5000000,120000)&&phase(10000000,-300000),"Missing relative-time evidence");
+    clocks.finish_scan(now);
+    require(clocks.checked()==2&&!clocks.agreed_since(0)&&clocks.preview().starts_with("+115.000 ms"),
+            "Stop did not publish the fresh time consensus or credited phase as full UTC");
+    clocks.publish(rows);
+    require(clocks.toggle(rows.records.front().id),"Could not override proposed time cluster");
+    clocks.finish_scan(now);
+    require(clocks.checked()==3,"Stop ignored the operator's current selection");
+    clocks.begin_scan();
+    require(phase(5000000,1000)&&phase(2500000,-300000),"Cannot prepare a split vote");
+    clocks.finish_scan(now);
+    require(!clocks.selected(),"Stop accepted conflicting time evidence");
+}
 void time_scan_checks() {
     using namespace gui::legacy_ui;
     const auto all=time_queue("all",30.5,-97.8),hf=time_queue("hf",30.5,-97.8);
@@ -533,7 +603,7 @@ int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
         frequency_calibration_age();calibration_limits();
-        time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
+        quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

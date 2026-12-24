@@ -675,7 +675,7 @@ void satellite_navigation() {
     check(!mixers&&radio->commands.empty()&&fixture::playback_starts==playbacks,
           "Disconnected satellite tracking issued a radio command or tried to play audio");
 }
-void legacy_scan_audio() {
+void legacy_scan_audio(bool check_calibration=false) {
     using namespace datapump;using namespace gui;
     using F=ui::Field;using C=ui::Command;
     auto radio=std::make_shared<satellite::fixture::FakeRadio>();
@@ -809,8 +809,8 @@ void legacy_scan_audio() {
         }
         seconds+=225;ctrl.poll();
     }
-    // No usable clocks or oscillator solution. Expect one full fallback
-    // pass through the six inconclusive frequencies, even on quiet PCM.
+    // No usable clocks or oscillator solution. Each inconclusive dial gets
+    // one deeper visit. Its quiet check must last longer than the first pass.
     for(unsigned i=0;i<deeper.size();++i) {
         until(ctrl,"revisiting inconclusive time references",[&]{
             return listening()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Deep ")&&
@@ -818,9 +818,11 @@ void legacy_scan_audio() {
         });
         const auto current=dial();
         *std::ranges::find(deeper,current)=0;
-        seconds+=225;ctrl.poll();
+        seconds+=1;ctrl.poll();
         check(listening()&&dial()==current,"Deep pass reused the short screening deadline");
-        seconds+=80;ctrl.poll();
+        // Accelerated fixture audio may be rejected for live measurements.
+        // The maximum still has to release that dial without any estimate.
+        seconds+=300;ctrl.poll();
     }
     const auto restored=[&] {
         std::lock_guard lock(radio->mutex);
@@ -828,6 +830,53 @@ void legacy_scan_audio() {
                ctrl.field(F::legacy_time_precision).enabled;
     };
     until(ctrl,"finishing a single HF time scan",restored);
+    if(check_calibration) {
+        // Exercise the real monitor, radio handoff and GUI selection with
+        // live-paced audio. Only the dwell clock is advanced between dials.
+        // The same 1 kHz beat + 20 mHz represents a common sample clock
+        // offset on all three RFs. There is no modulated time code.
+        std::vector<float> tone(64*legacy::sample_rate);
+        for(std::size_t i=0;i<tone.size();++i)
+            tone[i]=.15f*std::cos(2*std::numbers::pi*1000.02*i/legacy::sample_rate);
+        fixture::suite_capture=true;
+        replace_input(std::move(tone));
+        const auto& references=ctrl.field(F::legacy_frequency_choices).records;
+        const auto checked=[&] {
+            return std::ranges::count_if(references,[](const auto& row) {
+                return row.cells.front().text.starts_with("[x]");
+            });
+        };
+        const auto reference=[&](std::uint64_t rf,std::string_view previous={}) {
+            until(ctrl,"collecting a live time-station carrier",[&] {
+                return listening()&&dial()==rf-1000&&std::ranges::any_of(references,[&](const auto& row){
+                    return row.id!=previous&&row.cells.front().text.find(std::to_string(rf)+" Hz")!=std::string::npos;
+                });
+            },15s);
+        };
+        ctrl.activate(C::legacy_time_scan);
+        reference(2500000);
+        check(references.size()==1&&!checked(),"A single beat was suggested for two oscillators");
+        const auto previous=references.front().id;
+        ctrl.select(F::legacy_frequency_choices,previous);
+        ctrl.activate(C::legacy_time_scan);
+        until(ctrl,"stopping during a manually reviewed time reference",restored);
+        check(!ctrl.scanning()&&checked()==1&&!ctrl.enabled(C::legacy_apply_calibration),
+              "Early Stop lost a deliberate check or made one carrier sufficient");
+        ctrl.activate(C::legacy_time_scan);
+        reference(2500000,previous);
+        seconds+=225;ctrl.poll();
+        reference(5000000);
+        seconds+=225;ctrl.poll();
+        reference(10000000);
+        ctrl.activate(C::legacy_time_scan);
+        until(ctrl,"restoring the radio with a fresh three-carrier consensus",restored);
+        check(!ctrl.scanning()&&references.size()==3&&checked()==3&&
+              ctrl.enabled(C::legacy_apply_calibration)&&!ctrl.enabled(C::legacy_reset_calibration)&&
+              !ctrl.enabled(C::legacy_sync_clock)&&ctrl.field(F::legacy_time_choices).records.empty(),
+              "Stop failed to propose three agreeing carriers, applied them or invented a clock correction");
+        fixture::suite_capture=false;
+        replace_input({});
+    }
     ctrl.activate(C::legacy_time_scan);
     until(ctrl,"restarting a time scan",listening);
     ctrl.radio_page(true);
@@ -2998,6 +3047,11 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--time-radio") {
             time_radio_profiles();
             std::cout<<"Legacy time radio profile checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--time-scan") {
+            legacy_scan_audio(true);
+            std::cout<<"Legacy time scan stop and selection checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {

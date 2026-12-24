@@ -282,9 +282,11 @@ private:
     }
 public:
     void begin_scan() {
-        scan_start_=serial_;
+        scan_start_=serial_;manual_=false;
         suggest();
     }
+    void finish_scan() {suggest();}
+    unsigned checked() const {return std::popcount(selection());}
     ReceiverCorrection applied(std::string_view source) const {
         return source==applied_source_?ReceiverCorrection{sample_,shift_}:ReceiverCorrection{};
     }
@@ -310,7 +312,9 @@ public:
     bool agreed_since(std::uint64_t start) const {
         if(manual_)return false;
         const auto mask=selection()&recent(start);
-        if(!mask||defaults(recent(start))!=mask)return false;
+        // Outside manual review, suggest() already computed the current
+        // sweep's consensus. Avoid repeating the pair search on every tick.
+        if(!mask||(start!=scan_start_&&defaults(recent(start))!=mask))return false;
         const auto p=plan(mask);
         return p.valid&&p.beats>=2&&(p.beats>=3||p.scales>0);
     }

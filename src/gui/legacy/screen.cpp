@@ -440,9 +440,9 @@ const std::vector<Control>& screen() {
             "Declare radio-equivalent accuracy for 30 minutes. IC-7100 means Free-run baseband and IC-7100 RF. A declaration leaves receive corrections unchanged.");
             c.developer_only=true;return c;}(),
         placed(Kind::choice,Field::legacy_time_precision,"Precision target",Slot::legacy_time_precision,Page::legacy_map,
-            "Quick tests 0.5 s of audio, then revisits weak settings once if agreement is insufficient. Standard and Fine listen through fades."),
+            "Quick skips quiet dials, moves on after stable estimates and gives developing codes more time. Standard and Fine visit every dial."),
         [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress · IC-7100",Slot::legacy_time_scan_status,Page::legacy_map,
-            "Uses the station applied in Legacy Satellite. Leaving World map stops the scan. Corrections require manual approval.");
+            "Stop keeps suggestions from this scan. A new scan restarts automatic selection. Review the checked rows before applying corrections.");
             c.read_only=true;return c;}(),
         action(Command::legacy_time_scan,"Scan time · IC-7100",Slot::legacy_time_scan,Page::legacy_map,
             "Scan once in receive mode. Pauses for PTT. Stop or wait for completion to review and apply corrections."),

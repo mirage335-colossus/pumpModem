@@ -115,7 +115,8 @@ struct Controller::Impl {
         unsigned completed=0,quiet=0;
         bool repeat=false;
         TimeScanGoal goal;
-        std::vector<std::size_t> revisit;
+        struct Retry {std::size_t index;unsigned priority;};
+        std::vector<Retry> revisit;
     };
     std::optional<Scan> scan;
     ClockJob clock;
@@ -849,6 +850,79 @@ struct Controller::Impl {
         scan_status(count?std::to_string(count)+" presets · receive only · leaving Frequencies stops scanning":
                           "Add a preset or group to scan the paired IC-7100 and its USB audio.");
     }
+    void poll_monitor() {
+        auto& p=*this;
+        auto observed=p.monitor.poll();
+        auto& ft=p.f(F::legacy_ft_status).text;
+        auto message=std::move(observed.ft_status);
+        if(message.empty()&&p.snapshot.listening&&p.snapshot.sample_end)message="FT4 + FT8 · listening";
+        if(ft!=message){ft=std::move(message);++p.revision;}
+        if(p.suite_running) {
+            if(p.simulation.selected())p.update_simulation();
+            else p.update_suite(observed);
+        }
+        if(p.capture_segment!=observed.capture_segment) {
+            p.capture_segment=observed.capture_segment;
+            p.time_status.reset();
+            p.clock.invalidate_latest();p.time_readout();
+        }
+        if(observed.segment==observed.capture_segment&&observed.time_status) {
+            p.time_status=observed.time_status;
+            if(!p.clock.has_reading())p.time_readout();
+        }
+        p.ft_replies.update(observed,p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&
+            !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,
+            p.f(F::legacy_callsign).text,std::chrono::system_clock::now());
+        p.reply_options();
+        if(observed.segment==observed.capture_segment) {
+            bool added=false;
+            const auto* row=p.time_station();
+            const auto hz=row&&row->group=="Time"?time_rf(*row):0;
+            auto distance=[&](legacy::TimeSource source) {
+                if(!hz)return 0.;
+                const auto site=p.satellites.time_site();
+                return legacy::detail::time_distance_km(row->time_preset,source,site.latitude_deg,site.longitude_deg,hz).value_or(0.);
+            };
+            if(p.scan&&p.scan->timing()&&p.scan->entry&&p.scan->receiving&&!observed.loss) {
+                if(observed.time_phase)p.scan->dwell.observe_phase();
+                if(observed.time)p.scan->dwell.observe(*observed.time);
+                if(observed.time_status)p.scan->dwell.observe(*observed.time_status);
+            }
+            if(row&&!observed.loss&&observed.time_status&&p.time_status&&
+               !p.suite_running&&!p.practicing&&!p.observing()&&!p.satellites.visible()&&
+               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),
+                                        observed.capture_segment,p.scan_clock(),p.capture_source))p.frequency_rows();
+            if(observed.time) {
+                p.clock.receive(*observed.time);
+                if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
+            }
+            if(!observed.loss&&observed.time_phase)
+                added=p.choices.phase(*observed.time_phase,hz,distance(legacy::TimeSource::wwv))||added;
+            // FT8 is a phase cue only. Keep replay, acquisition tests and
+            // simulated input out of the operator's clock choices.
+            if(!p.suite_running&&!p.practicing&&observed.sample_origin&&
+               std::abs(std::chrono::duration<double>(Waterfall::Clock::now()-*observed.sample_origin).count()-
+                        double(observed.sample_end)/legacy::sample_rate)<.5) {
+                if(auto offset=p.ft8_cue.update(observed))added=p.choices.ft8(*offset)||added;
+            } else p.ft8_cue.reset();
+            if(added)p.time_rows();
+            if(added||observed.time)p.time_readout();
+        }
+        if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
+        // A background Legacy listener still owns the input. Switch clocks
+        // only when observing another modem's capture.
+        const bool external=(!p.selected||p.borrowed())&&!p.snapshot.active;
+        const auto scan_label=p.scan&&p.scan->entry?legacy::frequencies()[*p.scan->entry].label:std::string_view{};
+        p.traffic.consume(observed,p.settings.config,p.snapshot.listening,
+                          external?std::nullopt:std::optional{p.snapshot.audio_segment},
+                          p.f(F::legacy_sos_notifications).checked,p.satellites.visible()||p.observing(),scan_label);
+        if(external&&p.waterfall.update(observed.recent_samples,observed.audio_revision,
+                observed.active,false,Waterfall::Clock::now(),{observed.segment,true},observed.sample_end)) {
+            p.history_state();++p.revision;
+        }
+        p.monitor_loss=observed.loss;
+        if(observed.status!=p.monitor_status) {p.monitor_status=std::move(observed.status);++p.revision;}
+    }
     void start_scan(bool time=false) {
         close_labels();
         scan.emplace(Scan{settings.config,valid,std::string(console_rig.scan_serial())});
@@ -857,6 +931,7 @@ struct Controller::Impl {
             const auto site=satellites.time_site();
             scan->time_entries=time_queue(f(F::legacy_time_scan_scope).selected,site.latitude_deg,site.longitude_deg);
             if(!scan->timing()) {scan.reset();return;}
+            choices.begin_scan();time_rows();time_readout();
             frequency_refs.begin_scan();frequency_rows();
             scan->goal={choices.generation(),frequency_refs.generation()};
             scan->dwell=TimeDwell::target(f(F::legacy_time_precision).selected);
@@ -872,8 +947,13 @@ struct Controller::Impl {
         settings.config=scan->original;
         settings.config.historical_search=f(F::legacy_historical_search).checked;
         const bool time=scan->timing();
-        if(time)f(F::legacy_time_scan_status).text=std::string(finished?"Complete":"Stopped")+" · "+
-            std::to_string(scan->completed)+"/"+std::to_string(scan->time_entries.size())+" · "+std::to_string(scan->quiet)+" quiet";
+        if(time) {
+            choices.finish_scan();frequency_refs.finish_scan();
+            time_rows();frequency_rows();
+            f(F::legacy_time_scan_status).text=std::string(finished?"Complete":"Stopped")+" · "+
+                std::to_string(choices.checked())+" time / "+std::to_string(frequency_refs.checked())+
+                " freq checked · "+std::to_string(scan->completed)+" finished · "+std::to_string(scan->quiet)+" quiet";
+        }
         if(scan->slot=="even"||scan->slot=="odd")f(F::legacy_ft_slot).selected=scan->slot;
         valid=scan->valid;scan.reset();
         radio.scan_highlight(SIZE_MAX);
@@ -898,16 +978,26 @@ struct Controller::Impl {
             if(!state.goal.revisit(state.repeat,!state.revisit.empty(),choices,frequency_refs)) {
                 stop_scan(true);return false;
             }
-            state.time_entries=std::move(state.revisit);
-            state.cursor=state.completed=0;state.repeat=true;
+            // Let promising code and carrier candidates resolve the missing
+            // goals before trying the quiet settings. Preserve regional order
+            // among otherwise equivalent observations.
+            std::stable_sort(state.revisit.begin(),state.revisit.end(),[](auto a,auto b){
+                return a.priority<b.priority;
+            });
+            state.time_entries.clear();
+            for(const auto& item:state.revisit)state.time_entries.push_back(item.index);
+            state.cursor=0;state.repeat=true;
         }
-        if(state.repeat&&state.goal.reached(choices,frequency_refs)) {stop_scan(true);return false;}
+        const bool adaptive=state.timing()&&state.dwell.quick();
+        if(adaptive&&state.goal.reached(choices,frequency_refs)) {stop_scan(true);return false;}
         const auto& queue=state.timing()?state.time_entries:radio.scan_entries();
         for(std::size_t n=0;n<queue.size();++n) {
             if(state.timing()&&state.cursor>=queue.size()){stop_scan(true);return false;}
             const auto index=queue[state.cursor++];
             if(!state.timing())state.cursor%=queue.size();
             const auto& row=legacy::frequencies()[index];
+            if(adaptive&&frequency_refs.agreed_since(state.goal.first_frequency)&&
+               !calendar_preset(row.time_preset))continue;
             if(row.satellite_norad) {
                 if(!satellites.scan_available(row,utc))continue;
                 console_rig.show(false);
@@ -958,20 +1048,26 @@ struct Controller::Impl {
         } else {
             if(!state.receiving||state.segment!=snapshot.audio_segment) {
                 state.receiving=now;state.segment=snapshot.audio_segment;
-                if(state.timing())state.dwell=TimeDwell::target(state.repeat?"standard":f(F::legacy_time_precision).selected);
+                if(state.timing())state.dwell=TimeDwell::target(f(F::legacy_time_precision).selected,state.repeat);
                 radio.scan_highlight(index);
             }
             state.started=now;
             const auto duration=std::chrono::duration<double>(now-*state.receiving).count();
             const auto left=(state.timing()?state.dwell.maximum:RadioPanel::scan_dwell(row)+2.)-duration;
             if(state.timing()) {
-                if(!state.dwell.ready(duration)) {
-                    scan_status(label+"Listening · "+(state.dwell.screening()?"check 0.5 s":
+                const bool clock_needed=!choices.agreed_since(state.goal.first_clock);
+                const bool frequency_needed=!frequency_refs.agreed_since(state.goal.first_frequency);
+                if(!state.dwell.ready(duration,row.time_preset,clock_needed,frequency_needed)) {
+                    const auto stage=state.dwell.screening()?(state.repeat?"weak check 8 s":"check 0.5 s"):
+                        !state.dwell.quick()?"":state.dwell.code&&clock_needed&&!state.dwell.count?
+                        "time code · ":"carrier · ";
+                    scan_status(label+"Listening · "+stage+(state.dwell.screening()?std::string{}:
                         "≤"+std::to_string(int(std::ceil(left)))+" s"));
                     return true;
                 }
-                if(state.dwell.screening())++state.quiet;
-                if(state.dwell.frames==1&&!state.dwell.qualified())state.revisit.push_back(index);
+                if(state.dwell.screening()&&state.dwell.screen_complete)++state.quiet;
+                if(state.dwell.quick()&&!state.repeat&&!state.dwell.qualified())
+                    state.revisit.push_back({index,state.dwell.priority()});
                 ++state.completed;
             } else if(left>0) {
                 scan_status(label+"Listening · "+std::to_string(int(std::ceil(left)))+" s · "+
@@ -1372,78 +1468,7 @@ void Controller::poll() {
     }
     const bool audio_active=p.session.active();
     if(audio_active||p.snapshot.active)p.observe();
-    if(!p.closing) {
-        auto observed=p.monitor.poll();
-        auto& ft=p.f(F::legacy_ft_status).text;
-        auto message=std::move(observed.ft_status);
-        if(message.empty()&&p.snapshot.listening&&p.snapshot.sample_end)message="FT4 + FT8 · listening";
-        if(ft!=message){ft=std::move(message);++p.revision;}
-        if(p.suite_running) {
-            if(p.simulation.selected())p.update_simulation();
-            else p.update_suite(observed);
-        }
-        if(p.capture_segment!=observed.capture_segment) {
-            p.capture_segment=observed.capture_segment;
-            p.time_status.reset();
-            p.clock.invalidate_latest();p.time_readout();
-        }
-        if(observed.segment==observed.capture_segment&&observed.time_status) {
-            p.time_status=observed.time_status;
-            if(!p.clock.has_reading())p.time_readout();
-        }
-        p.ft_replies.update(observed,p.satellite_ft()&&p.snapshot.listening&&!p.pending_tx&&
-            !p.snapshot.transmitting&&!p.hidden&&!p.blocked?std::optional{p.settings.config.mode}:std::nullopt,
-            p.f(F::legacy_callsign).text,std::chrono::system_clock::now());
-        p.reply_options();
-        if(observed.segment==observed.capture_segment) {
-            bool added=false;
-            const auto* row=p.time_station();
-            const auto hz=row&&row->group=="Time"?time_rf(*row):0;
-            auto distance=[&](legacy::TimeSource source) {
-                if(!hz)return 0.;
-                const auto site=p.satellites.time_site();
-                return legacy::detail::time_distance_km(row->time_preset,source,site.latitude_deg,site.longitude_deg,hz).value_or(0.);
-            };
-            if(p.scan&&p.scan->timing()&&p.scan->entry&&p.scan->receiving&&!observed.loss) {
-                if(observed.time_phase)p.scan->dwell.signal=true;
-                if(observed.time)p.scan->dwell.observe(*observed.time);
-                if(observed.time_status)p.scan->dwell.observe(*observed.time_status);
-            }
-            if(row&&!observed.loss&&observed.time_status&&p.time_status&&
-               !p.suite_running&&!p.practicing&&!p.observing()&&!p.satellites.visible()&&
-               p.frequency_refs.observe(*row,*p.time_status,distance(legacy::TimeSource::unknown),
-                                        observed.capture_segment,p.scan_clock(),p.capture_source))p.frequency_rows();
-            if(observed.time) {
-                p.clock.receive(*observed.time);
-                if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
-            }
-            if(!observed.loss&&observed.time_phase)
-                added=p.choices.phase(*observed.time_phase,hz,distance(legacy::TimeSource::wwv))||added;
-            // FT8 is a phase cue only. Keep replay, acquisition tests and
-            // simulated input out of the operator's clock choices.
-            if(!p.suite_running&&!p.practicing&&observed.sample_origin&&
-               std::abs(std::chrono::duration<double>(Waterfall::Clock::now()-*observed.sample_origin).count()-
-                        double(observed.sample_end)/legacy::sample_rate)<.5) {
-                if(auto offset=p.ft8_cue.update(observed))added=p.choices.ft8(*offset)||added;
-            } else p.ft8_cue.reset();
-            if(added)p.time_rows();
-            if(added||observed.time)p.time_readout();
-        }
-        if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
-        // A background Legacy listener still owns the input. Switch clocks
-        // only when observing another modem's capture.
-        const bool external=(!p.selected||p.borrowed())&&!p.snapshot.active;
-        const auto scan_label=p.scan&&p.scan->entry?legacy::frequencies()[*p.scan->entry].label:std::string_view{};
-        p.traffic.consume(observed,p.settings.config,p.snapshot.listening,
-                          external?std::nullopt:std::optional{p.snapshot.audio_segment},
-                          p.f(F::legacy_sos_notifications).checked,p.satellites.visible()||p.observing(),scan_label);
-        if(external&&p.waterfall.update(observed.recent_samples,observed.audio_revision,
-                observed.active,false,Waterfall::Clock::now(),{observed.segment,true},observed.sample_end)) {
-            p.history_state();++p.revision;
-        }
-        p.monitor_loss=observed.loss;
-        if(observed.status!=p.monitor_status) {p.monitor_status=std::move(observed.status);++p.revision;}
-    }
+    if(!p.closing)p.poll_monitor();
     const auto before=p.f(F::legacy_text).text.size();
     if(p.traffic.present(p.f(F::legacy_transcript),p.f(F::legacy_text),p.f(F::legacy_status),
                          p.f(F::legacy_receive_keys).checked))++p.revision;
@@ -1870,7 +1895,12 @@ void Controller::activate(C command) {
             return;
         }
         if(command==C::legacy_time_scan) {
-            if(p.scan)p.stop_scan();else p.start_scan(true);
+            if(p.scan) {
+                // Consume the latest published result on its original dial
+                // before retune invalidates it. Do not wait or start another.
+                if(p.scan->entry&&p.scan->receiving)p.poll_monitor();
+                p.stop_scan();
+            } else p.start_scan(true);
             return;
         }
         if(command==C::legacy_scan_start) {

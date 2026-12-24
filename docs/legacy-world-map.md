@@ -64,9 +64,14 @@ cadence check. The broadcast has no Legacy signature.
 
 For automatic comparisons, keep **Regional** and **Quick** and
 press **Scan time · IC-7100**. Quick checks half a second of audio
-per setting and stays on promising signals. With insufficient agreement
-it revisits weak or quiet frequencies at greater depth. Choose Standard
-or Fine to check the entire scope without fast skips.
+per setting. It moves on from settled carriers, waits for developing
+time codes and can finish as soon as both estimates agree across
+frequencies. If needed, it revisits promising signals before quiet
+frequencies. Choose Standard or Fine to check the entire scope.
+
+**Stop time scan** leaves the suggested rows checked for review. Your
+changes to the current scan's selections take precedence. Start another
+scan for fresh automatic choices. Neither action applies a correction.
 
 The two lists fill independently. A stable 60 kHz tone may appear under
 **Frequency references** while the receiver is still looking for time

@@ -126,3 +126,36 @@ all five measurements but found no clear agreement and left them
 unchecked. This result is useful evidence against assuming a steady
 tone alone is a reliable calibration. It does not identify which path,
 oscillator or transmitter caused the disagreement.
+
+### Adaptive Quick scan replay
+
+The four long captures above also tested the Quick listening decisions
+against the previous policy in `e12d3fdd`. Replay used the native
+[monitor](../src/legacy/monitor.cpp) at the original sample rate in
+100 ms blocks. Numeric progress, phase observations and decoded dates
+fed the [dwell and scan-goal logic](../src/gui/legacy/time_scan.hpp)
+in file timestamp order. The probe simulated live timing to exercise
+the decision layer. File start times have only whole-second resolution.
+They cannot recover an actual historical clock correction.
+
+| RF | Earlier first visit | Adaptive first visit | Evidence at adaptive exit |
+| --- | ---: | ---: | --- |
+| 60 kHz | ≥187.6 s | 20.1 s | Steady carrier, no pulse contrast |
+| 5 MHz | 210.1 s | 197.1 s | Full date despite a carrier fit of at most 10 s |
+| 2.5 MHz | 180.1 s | 152.1 s | Full date, carrier and WWV audio scale |
+| 10 MHz | ≥189.6 s | 65.1 s | Carrier and partial phase, two dates already available |
+
+The older policy was still waiting at the last available progress
+report on the first and last recordings. The total observed listening
+time fell from at least 767.4 s to 434.4 s, a reduction of at least
+43%. The comparison excludes tuning, USB startup and any second visits.
+It describes four recordings, not the expected duration of a whole scan.
+
+Both runs retained two selected dates under the synthetic timing.
+The five frequency rows lacked a consistent fit and stayed unchecked.
+The shorter visit at 60 kHz yielded a beat estimate within 0.2 mHz
+of the earlier final fit. At 10 MHz the longest retained coherent
+window fell from 39 to 30 seconds. The 5 MHz result shows why leaving
+every active frequency after a short carrier check would lose useful UTC
+evidence. A silent opening or a later fade can still hide a station.
+Use Standard or Fine when a complete survey matters.

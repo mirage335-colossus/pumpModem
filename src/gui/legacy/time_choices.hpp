@@ -32,7 +32,7 @@ class TimeChoices {
     };
     std::array<Entry,16> entries_{};
     std::size_t size_=0;
-    std::uint64_t serial_=0;
+    std::uint64_t serial_=0,scan_start_=0;
     bool manual_=false,frozen_=false;
     // Each RF gets a single vote. A dated reading wins over relative
     // phase, then prefer the longest resolved cycle on that frequency.
@@ -43,7 +43,7 @@ class TimeChoices {
         std::size_t count=0;
         for(std::size_t i=0;i<size_;++i) {
             auto& e=entries_[i];e.selected=false;
-            if(!e.frequency_hz||(e.period&&!e.relative))continue;
+            if(e.id<=scan_start_||!e.frequency_hz||(e.period&&!e.relative))continue;
             std::size_t at=0;
             while(at<count&&entries_[ids[at]].frequency_hz!=e.frequency_hz)++at;
             if(at==count)ids[count++]=i;
@@ -181,7 +181,21 @@ public:
         }
         return n>=2;
     }
-    void clear() {size_=0;manual_=false;}
+    // A new explicit scan requests a fresh recommendation. Keep old rows
+    // available for review without letting a previous manual override, or a
+    // previous calendar on the same dial, suppress this sweep's evidence.
+    void begin_scan() {
+        if(frozen_)return;
+        scan_start_=serial_;manual_=false;consensus();
+    }
+    void finish_scan(Value now=local_pair()) {
+        expire(now);
+        consensus(); // honors manual choices made during this scan
+    }
+    unsigned checked() const {
+        return std::count_if(entries_.begin(),entries_.begin()+size_,[](const auto& e){return e.selected;});
+    }
+    void clear() {size_=0;manual_=false;scan_start_=0;}
     void freeze(bool held) {
         frozen_=held;
         if(!held)consensus();
@@ -200,8 +214,7 @@ public:
         size_=kept;consensus();return true;
     }
     bool selected() const {
-        for(std::size_t i=0;i<size_;++i)if(entries_[i].selected)return true;
-        return false;
+        return checked()!=0;
     }
     std::span<const Value> selection(std::array<Value,16>& out) const {
         std::size_t n=0;
@@ -235,7 +248,7 @@ public:
             row.id=std::to_string(e.id);
             row.cells.push_back({std::string(e.selected?"[x] ":"[ ] ")+label(e)+"  "+amount(e.correction.delta_us),
                                  5,0,-5,17,12,e.selected?ui::TextTone::positive:ui::TextTone::normal});
-            row.cells.push_back({std::string(stamp)+" · "+(e.frequency_hz?std::to_string(e.frequency_hz)+" Hz · ":"")+
+            row.cells.push_back({std::string(stamp)+(e.id<=scan_start_?" · earlier · ":" · ")+(e.frequency_hz?std::to_string(e.frequency_hz)+" Hz · ":"")+
                                  (e.period?"nearest cycle":e.km?"~"+std::to_string(e.km)+" km":"dated"),
                                  5,17,-5,16,11,ui::TextTone::muted});
             field.records.push_back(std::move(row));
