@@ -22,7 +22,10 @@ public:
     // Two consecutive frames must agree. The sample marks the first frame
     // second, and day is one-based. HLA's historical use is documented as KST.
     using HlaTime=std::function<void(double,unsigned,unsigned,unsigned,std::uint64_t)>;
-    explicit WwvDecoder(Announce,Activity = {},bool enable_usb = true,HlaTime = {});
+    // Lower-confidence phase evidence only. Period in seconds (1, 60 or
+    // 3600), second within that period, and measured sample boundary.
+    using Phase=std::function<void(unsigned,unsigned,std::uint64_t)>;
+    explicit WwvDecoder(Announce,Activity = {},bool enable_usb = true,HlaTime = {},Phase = {});
     ~WwvDecoder();
     WwvDecoder(const WwvDecoder&)=delete;
     WwvDecoder& operator=(const WwvDecoder&)=delete;
@@ -30,6 +33,8 @@ public:
 private:
     struct Impl;
     struct Usb;
+    struct Matched;
+    std::unique_ptr<Matched> matched_;
     std::unique_ptr<Impl> impl_;
     std::unique_ptr<Impl> usb_lower_,usb_upper_;
     std::unique_ptr<Usb> usb_;

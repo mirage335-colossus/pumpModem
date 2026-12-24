@@ -108,7 +108,9 @@ enum class Slot {
     legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia,
     legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
-    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_hold_time, legacy_sync_clock,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_time_choices, legacy_hold_time, legacy_sync_clock,
+    legacy_time_scan_scope, legacy_time_precision, legacy_time_scan_status,
+    legacy_frequency_review, legacy_frequency_choices, legacy_apply_calibration, legacy_reset_calibration, legacy_time_scan,
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_keyer, legacy_practice_reverse, legacy_practice_guide,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
@@ -920,10 +922,20 @@ private:
             {Slot::legacy_map_morse,source(120)},{Slot::legacy_map_clear,source(120)},
             {Slot::legacy_time_preset,time_picker_width}});
         out[Slot::legacy_map_clear].h=action_height;
-        out[Slot::legacy_time_review]={margin,163,legacy_width-200,82};
+        const int choice_w=std::clamp(legacy_width/3,267,395);
+        out[Slot::legacy_time_review]={margin,163,legacy_width-210-choice_w,82};
+        out[Slot::legacy_time_choices]={width-margin-200-choice_w,163,choice_w,82};
         out[Slot::legacy_hold_time]={width-margin-183,164,183,action_height};
         out[Slot::legacy_sync_clock]={width-margin-183,207,183,action_height};
-        constexpr int map_y=271;
+        out[Slot::legacy_frequency_review]={margin,265,legacy_width-210-choice_w,82};
+        out[Slot::legacy_frequency_choices]={width-margin-200-choice_w,265,choice_w,82};
+        out[Slot::legacy_apply_calibration]={width-margin-183,266,183,action_height};
+        out[Slot::legacy_reset_calibration]={width-margin-183,309,183,action_height};
+        out[Slot::legacy_time_scan_scope]={margin,368,142,field_height};
+        out[Slot::legacy_time_precision]={margin+150,368,183,field_height};
+        out[Slot::legacy_time_scan_status]={margin+341,368,legacy_width-534,field_height};
+        out[Slot::legacy_time_scan]={width-margin-183,367,183,action_height};
+        constexpr int map_y=418;
         const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));
         const int map_w=map_h*2;
         out[Slot::legacy_map]={(width-map_w)/2,map_y,map_w,map_h};

@@ -154,16 +154,20 @@ struct LfTimeDecoder::Impl {
     double carrier;
     const bool mikes,wwvb,jjy_enabled,dcf_enabled;
     std::complex<double> phase=1.,step,sum{};
-    // A 10 ms coherent integration has a null at a 100 Hz tuning error.
-    // Integrate four shorter pieces, then combine them at several nearby
-    // audio frequencies. Select a stable frequency using accumulated power.
-    // This keeps the narrowband processing gain when a USB beat is off dial.
-    static constexpr unsigned pieces=4,frequencies=9,piece_samples=block/pieces;
-    std::array<std::complex<double>,pieces> pieces_iq{};
+    // Four 10 ms blocks form a 40 ms coherent integration. A narrow grid
+    // retains an off-dial carrier without admitting distant audio interferers.
+    // The short pieces let us recenter without a separate sample mixer per bin.
+    static constexpr unsigned pieces_per_block=8,history_blocks=4,
+        pieces=pieces_per_block*history_blocks,frequencies=49,piece_samples=block/pieces_per_block;
+    std::array<std::array<std::complex<double>,pieces_per_block>,history_blocks> pieces_iq{};
+    unsigned history_at=0,history_size=0;
     std::array<std::array<std::complex<double>,pieces>,frequencies> rotations{};
     std::array<double,frequencies> beat_hz{};
     std::array<double,frequencies> power{};
-    std::array<std::complex<double>,frequencies> prior{},correlation{};
+    std::array<std::complex<double>,frequencies> prior{},correlation{},independent_correlation{};
+    std::array<std::array<std::complex<double>,history_blocks>,frequencies> prior_independent{};
+    std::array<double,block> taper{};
+    std::complex<double> fast_sum{},fast_phase{1.,0.},fast_step{1.,0.};
     unsigned selected_frequency=frequencies/2;
     std::uint64_t count=0;
     unsigned accumulated=0;
@@ -171,6 +175,8 @@ struct LfTimeDecoder::Impl {
     struct Point {double amplitude=0;std::uint64_t center=0;bool valid=false;bool high=false;};
     std::array<Point,320> points{};
     std::uint64_t ticks=0;
+    std::array<double,3> envelope_history{};
+    unsigned envelope_at=0,envelope_size=0;
     Point previous{};
     bool initialized=false,high=false,pending_high=false;
     unsigned pending=0;
@@ -187,10 +193,12 @@ struct LfTimeDecoder::Impl {
         jjy_enabled(wwvb||channel==Channel::jjy40),dcf_enabled(channel==Channel::discover||channel==Channel::dcf77||mikes) {
         if(!std::isfinite(hz)||hz<100||hz>3500)throw std::invalid_argument("LF time beat carrier must be between 100 and 3500 Hz");
         step=std::polar(1.,-2*std::numbers::pi*hz/rate);
+        for(unsigned i=0;i<block;++i)
+            taper[i]=.5-.5*std::cos(2*std::numbers::pi*(i+.5)/block);
         for(unsigned f=0;f<frequencies;++f) {
             // At the edges of the supported audio range avoid negative
             // frequencies and the Nyquist image.
-            beat_hz[f]=std::clamp(hz+60.*(int(f)-int(frequencies/2)),50.,3950.);
+            beat_hz[f]=std::clamp(hz+10.*(int(f)-int(frequencies/2)),50.,3950.);
             const double offset=beat_hz[f]-hz;
             for(unsigned p=0;p<pieces;++p)
                 rotations[f][p]=std::polar(1.,-2*std::numbers::pi*offset*(p*piece_samples)/rate);
@@ -213,14 +221,44 @@ struct LfTimeDecoder::Impl {
         using State=LfProgress::State;
         if(ticks<100)return {};
         const auto i=selected_frequency;
-        if(power[i]<1e-14||std::abs(correlation[i])<.45*power[i])
+        if(power[i]<1e-14||std::abs(independent_correlation[i])<.45*power[i])
             return {State::no_beat};
         const auto phase_hz=carrier+std::arg(correlation[i])*(rate/block)/(2*std::numbers::pi);
         const auto hz=phase_hz+std::round((beat_hz[i]-phase_hz)/(rate/block))*(rate/block);
         LfProgress progress{State::no_contrast,static_cast<std::uint16_t>(std::lround(hz))};
         if(!initialized||invalid_ticks>=5)return progress;
+        // Raw threshold crossings can accumulate on noisy carriers. Only
+        // display pulse acquisition after several plausible, regularly spaced
+        // elements, independently of the stricter calendar confirmation.
+        const auto run=[&](const std::deque<Pulse>& pulses,bool jjy,bool irig_code) {
+            unsigned valid=0;
+            std::optional<std::uint64_t> next;
+            for(auto it=pulses.rbegin();it!=pulses.rend()&&valid<60;++it) {
+                if((irig_code?irig_width(it->width,jjy):dcf_width(it->width))<0)break;
+                if(next&&(*next<=it->start||!near(*next-it->start,second,400)))break;
+                if(!next&&count>it->start+2*second)break;
+                next=it->start;++valid;
+            }
+            return valid;
+        };
+        unsigned credible=0;
+        if(wwvb)credible=std::max(credible,run(negative,false,true));
+        if(jjy_enabled)credible=std::max(credible,run(positive,true,true));
+        if(dcf_enabled)credible=std::max(credible,run(negative,false,false));
+        if(mikes)credible=std::max(credible,run(positive,false,false));
+        if(wwvb&&msf.size()>=3) {
+            unsigned n=0;
+            std::optional<std::uint64_t> next;
+            for(auto it=msf.rbegin();it!=msf.rend()&&n<60;++it) {
+                if(it->a<0||it->b<0||(!next&&count>it->start+2*second)||
+                   (next&&(*next<=it->start||!near(*next-it->start,second,400))))break;
+                next=it->start;++n;
+            }
+            credible=std::max(credible,n);
+        }
+        if(credible<3)return progress;
         progress.state=State::pulses;
-        progress.pulses=static_cast<std::uint16_t>(std::min<std::size_t>(60,std::max({negative.size(),positive.size(),msf.size()})));
+        progress.pulses=static_cast<std::uint16_t>(credible);
         const Candidate* latest=nullptr;
         unsigned source=0;
         for(unsigned k=0;k<candidates.size();++k)
@@ -323,7 +361,7 @@ struct LfTimeDecoder::Impl {
         }
     }
     void envelope(double amplitude,bool good) {
-        Point p{amplitude,count-block/2,false,false};
+        Point p{amplitude,count-block*3/2,false,false};
         // Percentiles share one bounded envelope history across all formats.
         // Its lower tail includes DCF77's 100 ms reductions even across the
         // omitted second marker, while constant amplitude has no contrast.
@@ -371,29 +409,64 @@ struct LfTimeDecoder::Impl {
         for(const float input:pcm) {
             const bool good=std::isfinite(input);
             finite=finite&&good;
-            sum+=phase*static_cast<double>(good?input:0.f);
+            const double value=good?input:0.f;
+            sum+=phase*value;
+            fast_sum+=phase*fast_phase*(value*taper[accumulated]);
+            fast_phase*=fast_step;
             phase*=step;++count;
             ++accumulated;
             if(accumulated%piece_samples==0) {
-                pieces_iq[accumulated/piece_samples-1]=sum;
+                pieces_iq[history_at][accumulated/piece_samples-1]=sum;
                 sum={};
             }
             if(accumulated==block) {
+                history_size=std::min(history_size+1,history_blocks);
+                if(history_size<history_blocks) {
+                    history_at=(history_at+1)%history_blocks;
+                    accumulated=0;sum={};fast_sum={};fast_phase={1.,0.};finite=true;
+                    continue;
+                }
                 std::array<double,frequencies> amplitude{};
                 for(unsigned f=0;f<frequencies;++f) {
                     std::complex<double> combined{};
-                    for(unsigned p=0;p<pieces;++p)combined+=pieces_iq[p]*rotations[f][p];
-                    amplitude[f]=std::abs(combined)/block;
-                    power[f]+=.035*(amplitude[f]*amplitude[f]-power[f]);
-                    combined/=block;
+                    for(unsigned p=0;p<pieces;++p) {
+                        const auto row=(history_at+1+p/pieces_per_block)%history_blocks;
+                        combined+=pieces_iq[row][p%pieces_per_block]*rotations[f][p];
+                    }
+                    amplitude[f]=std::abs(combined)/(block*history_blocks);
+                    power[f]+=.005*(amplitude[f]*amplitude[f]-power[f]);
+                    combined/=(block*history_blocks);
                     correlation[f]+=.035*(combined*std::conj(prior[f])-correlation[f]);
                     prior[f]=combined;
+                    // Non-overlapping windows prevent the overlap itself from
+                    // making broadband noise look like a coherent carrier.
+                    auto& independent=prior_independent[f][history_at];
+                    independent_correlation[f]+=.005*(combined*std::conj(independent)-independent_correlation[f]);
+                    independent=combined;
                 }
-                const auto best=static_cast<unsigned>(std::max_element(power.begin(),power.end())-power.begin());
-                // Avoid switching between near-equal bins on noise.
-                if(power[best]>1.12*power[selected_frequency])selected_frequency=best;
-                envelope(amplitude[selected_frequency],finite);
-                accumulated=0;sum={};finite=true;
+                const auto strength=[&](unsigned f){return std::abs(independent_correlation[f]);};
+                unsigned best=0;
+                for(unsigned f=1;f<frequencies;++f)if(strength(f)>strength(best))best=f;
+                // Prefer repeatable carrier phase over a strong incoherent
+                // noise peak, and avoid switching between adjacent bins.
+                if(strength(best)>1.12*strength(selected_frequency))selected_frequency=best;
+                // Use a short tapered envelope estimate after acquisition.
+                // The long window selects the carrier, while this window
+                // preserves the 100 ms pulses and WWVB phase reversals.
+                // Smooth magnitudes, which remain positive across phase
+                // reversals. The three-block triangular filter suppresses
+                // isolated interference without erasing 100 ms code elements.
+                envelope_history[envelope_at]=2*std::abs(fast_sum)/block;
+                envelope_at=(envelope_at+1)%envelope_history.size();
+                envelope_size=std::min<unsigned>(envelope_size+1,envelope_history.size());
+                if(envelope_size==envelope_history.size()) {
+                    const auto latest=(envelope_at+2)%3, middle=(envelope_at+1)%3, oldest=envelope_at;
+                    envelope((envelope_history[oldest]+2*envelope_history[middle]+envelope_history[latest])/4,finite);
+                }
+                history_at=(history_at+1)%history_blocks;
+                accumulated=0;sum={};fast_sum={};fast_phase={1.,0.};
+                fast_step=std::polar(1.,-2*std::numbers::pi*(beat_hz[selected_frequency]-carrier)/rate);
+                finite=true;
                 const auto magnitude=std::abs(phase);
                 if(magnitude>0)phase/=magnitude;
             }

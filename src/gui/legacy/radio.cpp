@@ -264,8 +264,6 @@ std::string RadioPanel::frequency(double carrier) const {
 }
 legacy::TimePreset RadioPanel::time_preset() const {
     if(station_&&station_->time_preset!=legacy::TimePreset::automatic)return station_->time_preset;
-    const auto dial=value(field(F::legacy_dial).text);
-    if(dial&&*dial>=24996000&&*dial<=25004000)return legacy::TimePreset::ambiguous_dcf;
     return legacy::TimePreset::automatic;
 }
 void RadioPanel::describe(double carrier) {
@@ -281,8 +279,8 @@ void RadioPanel::describe(double carrier) {
         (rf.empty()?"Invalid RF frequency":rf);
     if(!in_range(*dial))out+="\nOutside nominal IC-7100 receive coverage. A separate receiver or converter is required.";
     if(station_)out+="\n"+std::string(station_->note);
-    if(time_preset()==legacy::TimePreset::ambiguous_dcf)
-        out+="\nFor a DCF-like UTC code at 25 MHz select a MIKES row. Manual tuning disables that time code.";
+    if(time_preset()==legacy::TimePreset::automatic)
+        out+="\nRadio time decoding is off. Select a Time preset to enable it.";
     if(reference)out+="\nReceive reference only. The chat mode and transmit carrier are unchanged.";
     else out+="\nCheck regional band plans and listen before transmitting.";
 }

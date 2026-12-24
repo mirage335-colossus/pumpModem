@@ -33,6 +33,15 @@ struct Detection {
     // when the start predates this segment or its UTC mapping became uncertain.
     std::optional<std::chrono::system_clock::time_point> ft_start_utc={};
 };
+// A measured phase has no year, date or absolute time authority. Only
+// paced capture supplies its local anchors and only an operator can choose it.
+struct TimePhase {
+    std::int32_t correction_us=0;
+    std::uint16_t period_s=0;
+    std::chrono::steady_clock::time_point captured{};
+    std::int64_t wall_us=0;
+};
+static_assert(std::is_trivially_copyable_v<TimePhase> && sizeof(TimePhase)<=32);
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
     // Already decoded text is delivered before a later capture gap. A changed
@@ -59,6 +68,7 @@ struct MonitorSnapshot {
     // A single consumable numeric reference for the current capture only.
     // No general text detection can supply or carry a clock adjustment.
     std::optional<TimeFix> time;
+    std::optional<TimePhase> time_phase;
     // Display-only timing evidence has no conversion to a clock reference.
     TimeLog time_log;
     std::optional<TimeProgress> time_status;

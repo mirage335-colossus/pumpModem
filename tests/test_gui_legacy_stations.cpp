@@ -154,6 +154,49 @@ void satellite_ft_transcript() {
           transcript.text.find("Local FT4 playback")!=std::string::npos,
           "FT timing labels bypassed unsigned-message controls or hid a local completion");
 }
+
+void ft8_time_cue() {
+    using namespace std::chrono;
+    using legacy::FtSlot;
+    const auto epoch=system_clock::time_point{seconds(1798070400)};
+    const auto hit=[&](unsigned slot,microseconds correction) {
+        legacy::Detection d{{M::ft8,1500}, "ignored"};
+        d.ft_start_utc=epoch+seconds(15*slot)+FtSlot::offset(M::ft8)-correction;
+        return d;
+    };
+    Ft8Cue cue;
+    legacy::MonitorSnapshot rx;
+    rx.active=true;rx.segment=rx.capture_segment=1;
+    auto poll=[&](unsigned slot) {
+        rx.sample_end+=120000;
+        return cue.update(rx,epoch+seconds(15*slot+13));
+    };
+    rx.detections={hit(0,120000us),hit(0,125000us)};
+    check(!poll(0),"Duplicate FT8 callers established a time cue");
+    rx.detections={hit(1,121000us)};
+    check(!poll(1),"Two FT8 slots established a time cue");
+    rx.detections={hit(2,119000us)};
+    check(poll(2)==120000,"FT8 cue correction sign or median changed");
+    check(!poll(2),"Repeated FT8 slot republished a time cue");
+    rx.segment=rx.capture_segment=2;
+    rx.detections.clear();
+    check(!poll(2),"Retuning retained old FT8 timing evidence");
+    rx.detections={hit(3,-240000us)};check(!poll(3),"New segment reused old evidence");
+    auto historical=hit(4,-240000us);historical.config.historical_search=true;
+    auto ft4=hit(4,-240000us);ft4.config.mode=M::ft4;
+    rx.detections={historical,ft4,hit(4,1200000us)};
+    check(!poll(4),"Historical, FT4 or ambiguous data supplied a cue");
+    rx.detections={hit(4,-240000us)};check(!poll(4),"Two new slots supplied a cue");
+    rx.detections={hit(5,-240000us)};
+    check(poll(5)==-240000,"Negative FT8 correction was lost");
+    rx.loss=true;rx.detections.clear();check(!poll(6),"Loss retained a time cue");
+    rx.loss=false;rx.detections={hit(6,-240000us)};
+    check(!poll(6),"Loss did not discard previous FT8 slots");
+    rx.detections={hit(7,400000us)};check(!poll(7),"Two slots supplied a cue after loss");
+    rx.detections={hit(8,-240000us)};check(!poll(8),"Inconsistent FT8 timings supplied a cue");
+    rx.detections={hit(0,-240000us)};
+    check(!poll(20),"Stale FT8 timing supplied a cue");
+}
 void satellite_reply_choices() {
     using namespace std::chrono;
     using legacy::FtSlot;
@@ -414,6 +457,6 @@ void scan_selection() {
 }
 }
 int main() {
-    try {reports();streams();satellite_ft_transcript();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
+    try {reports();streams();satellite_ft_transcript();ft8_time_cue();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

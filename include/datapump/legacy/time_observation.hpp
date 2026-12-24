@@ -1,10 +1,12 @@
 #pragma once
 #include "datapump/legacy/bpl.hpp"
+#include "datapump/legacy/time_calibration.hpp"
 #include "datapump/legacy/lf_time.hpp"
 #include "datapump/legacy/ticks.hpp"
 #include "datapump/legacy/wwvb_extended.hpp"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <variant>
@@ -32,9 +34,14 @@ struct TimeNotice {
 struct TimeProgress {
     std::uint64_t seconds=0;
     TimeNotice notice{};
+    detail::CarrierReading carrier{}; // zero seconds = no coherent estimate
+    std::optional<std::int32_t> sample_ppb{};
+    bool live=false;
+    // Initial half-second screen. This flag is never a timing reference.
+    std::optional<bool> activity{};
 };
 static_assert(std::is_trivially_copyable_v<TimeNotice> && sizeof(TimeNotice)<=32);
-static_assert(std::is_trivially_copyable_v<TimeProgress> && sizeof(TimeProgress)<=48);
+static_assert(std::is_trivially_copyable_v<TimeProgress> && sizeof(TimeProgress)<=64);
 
 // Keep at most the last sixteen display observations between polls, across
 // all capture segments. These never enter the chat queue or clock review.

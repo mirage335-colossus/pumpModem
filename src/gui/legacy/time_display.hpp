@@ -105,6 +105,14 @@ inline std::string time_notice_text(const legacy::TimeNotice& notice,bool compac
     }
     return {};
 }
+inline std::string carrier_text(const legacy::detail::CarrierReading& c) {
+    if(!c.seconds||c.seconds>60||c.offset_microhz < -25000000||c.offset_microhz>25000000||
+       c.phase_centideg < -18000||c.phase_centideg>18000)return {};
+    char text[94];
+    std::snprintf(text,sizeof text,"Audio offset %+.4f Hz · phase %+.1f° · %u s fit",
+                  c.offset_microhz*1e-6,c.phase_centideg*.01,unsigned(c.seconds));
+    return text;
+}
 inline std::string time_progress_text(const std::optional<legacy::TimeProgress>& progress) {
     if(!progress)return {};
     const auto label=time_notice_text(progress->notice,true);

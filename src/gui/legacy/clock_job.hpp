@@ -29,6 +29,9 @@ public:
     }
     bool can_hold() const {return !closing_&&!busy_&&review_.can_hold();}
     void hold() {editable();review_.hold();}
+    void hold_average(std::span<const legacy::TimeCorrection> selected) {
+        editable();review_.hold_average(selected);
+    }
     bool held() const {return review_.held();}
     bool has_reading() const {return review_.has_reading();}
     void release() {editable();review_.release();}

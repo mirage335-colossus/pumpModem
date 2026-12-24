@@ -896,8 +896,10 @@ A lost device cancels pending playback and retries reception. Switching
 to Satellite under **Auto** hands tuning to the tracker. Returning to Console
 reacquires the fixed dial if direct control is still selected.
 
-For time reception, use the preset and a path that passes the required
-audio. The LF decoders listen for a 1000 Hz beat, independently of the
+Broadcast time decoding starts only on an explicit Time preset, including a
+[World map time scan](legacy-clock.md#scan-and-review-several-references).
+A separate live FT8 cue can estimate relative slot timing. For time
+reception, use a path that passes the required audio. The LF decoders listen for a 1000 Hz beat, independently of the
 chat marker. The following observations share the existing capture
 stream. Click a receive-only label to inspect it without retuning chat.
 

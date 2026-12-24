@@ -50,6 +50,7 @@ public:
     void show(bool value,bool observe=false);
     // Use a dedicated panel and field storage for this display. No radio or
     // audio endpoint is opened by the screensaver path.
+    satellite::Site time_site() {if(!initialized_)reload();return site_;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
     void show_screensaver(bool value,std::optional<satellite::Site> station={});
     void poll_screensaver();

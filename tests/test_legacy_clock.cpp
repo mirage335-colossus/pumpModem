@@ -1,5 +1,6 @@
 #include "datapump/legacy/clock.hpp"
 #include <chrono>
+#include <array>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -149,6 +150,86 @@ void isolated_worker_snapshot() {
     review.release();
     require(review.has_reading(),"Worker discarded the GUI's newer observation");
 }
+void selected_average() {
+    Fake f;
+    std::int64_t target_us=0;
+    ClockReview review(f.access(false),[&](std::int64_t target,auto at,std::stop_token stop) {
+        require(!stop.stop_requested(),"Cancelled average invoked the setter");
+        target_us=target;++f.writes;
+        f.wall=target/1000+duration_cast<milliseconds>(f.steady-at).count();
+    });
+    const auto correction=[&](std::int64_t delta) {
+        return TimeCorrection{delta,f.steady,f.wall*1000};
+    };
+    std::array<TimeCorrection,2> chosen{correction(125250),correction(125751)};
+    f.advance(seconds(8));
+    review.hold_average(chosen);
+    require(review.held()&&review.can_sync()&&!f.writes,"Holding an average wrote the clock");
+    require(review.preview().starts_with("+125.501 ms | mean of 2 | held")&&
+            review.preview().find("UNCALIBRATED")!=std::string::npos,
+            "Mean precision or uncertainty missing from preview");
+    review.receive(f.fix(-7000));
+    auto worker=review.copy_for_sync();
+    f.advance(seconds(3));
+    const auto expected=f.wall*1000+125501;
+    worker.sync();review.finish_sync(worker);
+    require(f.writes==1&&target_us==expected,"Selected mean was not projected at microsecond precision");
+    require(!review.can_sync(),"Consumed average permitted another write");
+    rejects([&]{review.sync();},"already been applied");
+    review.release();
+    require(!review.held()&&review.can_hold(),"Average release lost the latest independent fix");
+    review.hold();
+    require(review.held()&&review.preview().find("WWV/WWVH")!=std::string::npos,
+            "Ordinary hold did not replace average");
+    rejects([&]{review.finish_sync(worker);},"no longer matches");
+}
+void average_rejections() {
+    Fake f;ClockReview review(f.access());
+    const TimeCorrection good{1000,f.steady,f.wall*1000};
+    std::array<TimeCorrection,17> many{};many.fill(good);
+    rejects([&]{review.hold_average({});},"1 to 16");
+    rejects([&]{review.hold_average(many);},"1 to 16");
+    auto bad=good;
+    const auto reject=[&](TimeCorrection value,std::string_view reason) {
+        rejects([&]{review.hold_average(std::span(&value,1));},reason);
+        require(!review.held()&&!f.writes,"Invalid correction changed held state");
+    };
+    bad.observed+=milliseconds(1);reject(bad,"future");
+    bad=good;bad.observed-=hours(1)+milliseconds(1);reject(bad,"one hour");
+    bad=good;bad.wall_us+=100000;reject(bad,"System clock changed");
+    bad=good;bad.delta_us=std::numeric_limits<std::int64_t>::max();reject(bad,"calendar");
+    bad=good;bad.wall_us=std::numeric_limits<std::int64_t>::min();reject(bad,"calendar");
+    bad=good;bad.delta_us=-good.wall_us-1;reject(bad,"calendar");
+    review.hold_average(std::span(&good,1));
+    f.advance(seconds(1));f.wall+=100;
+    require(!review.can_sync(),"Clock step after average hold allowed a write");
+    rejects([&]{review.sync();},"System clock changed");
+    require(!f.writes,"Clock step caused a write");
+    review.release();f.wall-=100;
+    review.hold_average(std::span(&good,1));
+    f.advance(hours(1));
+    require(!review.can_sync(),"Oldest selected correction expired but remained actionable");
+    rejects([&]{review.sync();},"one hour");
+    require(!f.writes,"Expired average caused a write");
+}
+void average_rounding_and_bounds() {
+    Fake f;std::int64_t target=0;
+    ClockReview review(f.access(false),[&](std::int64_t us,auto,std::stop_token) {
+        target=us;f.wall=us/1000;
+    });
+    const auto wall=f.wall*1000;
+    std::array<TimeCorrection,2> values{{{-1000,f.steady,wall},{-1001,f.steady,wall}}};
+    review.hold_average(values);
+    require(review.preview().starts_with("-1.001 ms"),"Negative half-microsecond rounding changed");
+    review.sync();require(target==wall-1001,"Negative mean was rounded incorrectly");
+    review.release();
+    // A failed attempt consumes the hold until the operator selects again.
+    ClockReview denied(f.access());f.deny=true;
+    TimeCorrection correction{0,f.steady,f.wall*1000};
+    denied.hold_average(std::span(&correction,1));
+    rejects([&]{denied.sync();},"permission denied");
+    require(!denied.can_sync(),"Failed average write permitted a retry without a fresh hold");
+}
 void platform_read_only() {
     // Exercise the default readers and platform selection without calling sync.
     ClockReview review;
@@ -166,6 +247,7 @@ int main() {
     try {
         preview_and_hold();intervening_steps();stale_and_historical();invalid_observations();
         write_failure_and_platform();large_correction();isolated_worker_snapshot();platform_read_only();
+        selected_average();average_rejections();average_rounding_and_bounds();
         std::cout<<"Legacy time preview, held projection and injected clock writes passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

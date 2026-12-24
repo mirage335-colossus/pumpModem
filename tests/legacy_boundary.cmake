@@ -22,7 +22,7 @@ foreach(source IN LISTS legacy_sources)
        OR (source MATCHES "/legacy/practice[.]cpp$" AND dependency STREQUAL "sending_check.hpp")
        OR (source MATCHES "/legacy/practice[.]cpp$" AND dependency STREQUAL "paddle_keyer.hpp")
        OR (source MATCHES "/legacy/fec[.]cpp$" AND dependency STREQUAL "datapump/stream_codec.hpp")
-       OR (source MATCHES "/legacy/monitor[.]cpp$" AND dependency STREQUAL "datapump/resampler.hpp"))
+       OR (source MATCHES "/legacy/(monitor[.]cpp|receive_calibration[.]hpp)$" AND dependency STREQUAL "datapump/resampler.hpp"))
       continue()
     endif()
     if(NOT dependency MATCHES "^datapump/legacy/[A-Za-z_]+\\.hpp$"

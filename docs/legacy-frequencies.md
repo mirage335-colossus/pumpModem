@@ -214,12 +214,14 @@ See the [evidence, paired uplinks and FM repeater notes](../_ref/satellite/Astra
 ## Time signals
 
 **World map → Time signal** and **Frequencies → Time** use the same catalog.
-An explicit selection limits calendar interpretation to the chosen service
-or, at 60 kHz, the three services sharing that preset. Select **Current dial**
-to resume general monitoring without changing the dial. Manual edits also
-clear the service selection. Use the named presets for the extra phase,
-USB sideband, BPL and HLA receivers. The ordinary text and FT receivers
-keep using the same capture. No time server or network lookup is involved.
+Select a named entry to enable broadcast time decoding for the chosen
+service or, at 60 kHz, the three services sharing that preset.
+**Current dial** turns these decoders off without changing the dial.
+Manual dial or sideband edits also clear the selection. Even entering
+the exact same dial frequency manually leaves time decoding off. The
+ordinary text and FT receivers keep using the same capture. A separate
+[FT8 timing cue](legacy-clock.md) can still come from live FT8 decodes.
+No time server or network lookup is involved.
 
 With IC-7100 USB control, time presets request receive-only AM or USB-D
 and borrow **AGC SLOW**. The radio retains its programmed time constants.
@@ -227,7 +229,9 @@ The controller checks the settings, opens the USB audio squelch gate, takes
 demodulated AF and disables blanking, noise reduction and notches. It restores
 borrowed settings on normal release. A USB-D chat profile can keep using the
 filter settings after releasing the time receiver's AGC selection. These
-settings were tested with a simulated radio. See the [CI-V command table](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=361)
+settings were tested with a simulated radio. The [IC-7100 reception
+survey](legacy-time-survey.md) covers all 29 distinct time dial and mode
+combinations and records the limitations of short observations. See the [CI-V command table](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=361)
 and [AGC speed settings](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=98).
 
 The [BIPM 2025 time-signals survey](https://webtai.bipm.org/ftp/pub/tai/annual-reports/bipm-annual-report/TIMESIGNALS/timesignals_2025.pdf)
@@ -292,7 +296,6 @@ their respective services.
   for a carrier beat at 1000 Hz. This choice controls calendar interpretation.
   DCF77 uses German civil time. Confusing the two can introduce a one- or
   two-hour error. Changing the dial or sideband clears the selection.
-  A manual dial within 4 kHz of 25 MHz withholds DCF-like fixes.
 * Canada's CHU formerly broadcast on 3330, 7850 and 14670 kHz.
   [NRC discontinued its shortwave time service on 22 June 2026](https://nrc.canada.ca/en/certifications-evaluations-standards/canadas-official-time/nrc-shortwave-station-broadcasts-chu).
   CHU is absent from the active list.
@@ -300,6 +303,9 @@ their respective services.
 The [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/IC-7100USA/?open=2)
 give a nominal 0.030–199.999 MHz and 400–470 MHz receiver range, with
 some bands not guaranteed. This is not a guarantee of sensitivity at LF.
+The direct controller declines Time presets below 30 kHz before requesting
+a retune. With an external VLF receiver or converter, choose manual radio
+control, select the preset and arrange the expected audio beat externally.
 USB audio must pass the beat frequency and its modulation. AM time codes
 at 100 Hz may be attenuated by the radio's audio filtering. A radio
 frequency setting alone cannot restore filtered-out components.

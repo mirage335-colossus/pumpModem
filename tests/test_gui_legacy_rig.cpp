@@ -55,6 +55,11 @@ void exercise() {
     check(owner.select("usb")&&owner.direct(),"manual to USB control");
     poll();
     check(!owner.can_send()&&!owner.configure(rx,false)&&!scans,"no old audio for an unset dial");
+    field(F::legacy_time_preset).selected="vlf";
+    dial="19500";owner.invalidate();poll();poll(.4);
+    check(!scans&&!owner.can_send()&&status.find("Below IC-7100")!=status.npos,
+          "A below-range time preset reached the radio");
+    field(F::legacy_time_preset).selected="auto";
     // The nominal VHF band edge is not a hardware limit on a modified radio.
     dial="143999999";owner.invalidate();poll();
     check(!scans&&!owner.can_send(),"incomplete input immediately tuned");
@@ -231,7 +236,52 @@ void scan_exercise() {
     };
     legacy::Frequency usb_entry{"FT8","test",14074000,"USB",1500,legacy::Mode::ft8,{}};
     legacy::Frequency lsb_entry{"FT4","test",7047500,"LSB",1500,legacy::Mode::ft4,{}};
+    const legacy::Frequency vlf{"Time","VLF",19500,"USB",1000,{},"",legacy::TimePreset::vlf};
+    const legacy::Frequency lf{"Time","60 kHz",59000,"USB",1000,{},"",legacy::TimePreset::lf60};
+    const legacy::Frequency am{"Time","5 MHz",5000000,"AM",100,{},"",legacy::TimePreset::wwv};
     legacy::Settings rx,tx;
+    check(!owner.scan_prepare(vlf,"station")&&!owner.direct()&&unit->commands.empty(),
+          "time scan touched the IC-7100 for a VLF preset");
+    check(owner.scan_prepare(lf,"station")&&!owner.scan_tuned(),"time scan did not start receive-only tuning");
+    until([&]{return owner.scan_tuned();});
+    check(owner.radio_dial()=="59000"&&owner.radio_mode()=="USB"&&owner.configure(rx,false)&&
+          rx.device==usb.pcm&&!owner.configure(tx,true)&&!owner.operator_audio_tx()&&
+          field(F::legacy_rig_status).text.find("USB-D RX only 59000")!=std::string::npos,
+          "LF scan did not pair receive-only USB-D");
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->mode[0]==Bytes{1,1,1}&&unit->receive_dsp[0x12]==3,
+              "time scan did not select slow AGC for USB-D");
+        unit->keyed=1;unit->held_ptt=true;
+    }
+    until([&]{return owner.scan_ptt();});
+    check(owner.scan_prepare(am,"station")&&!owner.scan_tuned(),"time scan reused audio across profiles");
+    poll();poll(.4);
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->keyed&&unit->mode[0]==Bytes{1,1,1},"time scan moved VFO under physical PTT");
+        unit->held_ptt=false;unit->keyed=0;
+    }
+    until([&]{return owner.scan_tuned();});
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->mode[0]==Bytes{2,0,1}&&unit->receive_dsp[0x12]==3&&unit->power==original_power&&
+              !unit->key_entered,"time scan omitted AM slow AGC or affected TX");
+    }
+    check(!owner.scan_prepare(vlf,"station")&&owner.radio_dial()=="5000000"&&
+          !owner.configure(tx,true),"unsupported time preset disturbed the active AM scan");
+    auto ordinary=lf;ordinary.group="FT8";ordinary.time_preset=legacy::TimePreset::automatic;
+    check(owner.scan_prepare(lf,"station"),"could not return to LF");
+    until([&]{return owner.scan_tuned();});
+    check(owner.scan_prepare(ordinary,"station")&&!owner.scan_tuned(),
+          "unchanged dial retained a previous time profile");
+    until([&]{return owner.scan_tuned();});
+    {
+        std::lock_guard hold(unit->mutex);
+        check(unit->receive_dsp[0x12]==1,"ordinary scan inherited a time receiver's AGC");
+    }
+    owner.scan_finish();
+    check(!owner.direct()&&!owner.take_scan_warning(),"time scan did not restore cleanly");
     check(owner.scan_prepare(usb_entry,"station")&&owner.direct(),"manual scan did not acquire direct control");
     until([&]{return owner.scan_tuned();});
     check(owner.scan_serial()=="station"&&owner.configure(rx,false)&&rx.device==usb.pcm&&

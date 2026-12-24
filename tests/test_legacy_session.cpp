@@ -1,4 +1,7 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/receive_calibration.hpp"
+#include <complex>
+#include <numbers>
 #include "datapump/audio.hpp"
 #include <algorithm>
 #include <atomic>
@@ -15,6 +18,10 @@ std::atomic<std::size_t> samples=0;
 std::atomic<double> last_gain=1.0;
 std::atomic<bool> last_exclusive=false;
 std::atomic<bool> signal_gap=false;
+std::atomic<bool> anchored_capture=false;
+std::atomic<double> anchor_ppm=0;
+std::chrono::steady_clock::time_point anchor_origin;
+int anchor_index=0;
 std::mutex pcm_mutex;
 std::vector<float> pcm;
 void clear_pcm(){std::lock_guard lock(pcm_mutex);pcm.clear();}
@@ -43,6 +50,27 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
     if(fixture::signal_gap.exchange(false)&&options.capture_discontinuity)options.capture_discontinuity();
+    if(fixture::anchored_capture&&options.request_capture_timing&&options.capture_timing) {
+        ++fixture::inputs;
+        struct Close {~Close(){--fixture::inputs;}} close;
+        if(format)format({rate,rate,3900,4096});
+        fixture::anchor_origin=std::chrono::steady_clock::now()-1s;
+        const auto wall=std::chrono::duration<long double>(
+            (std::chrono::system_clock::now()-1s).time_since_epoch()).count();
+        const std::size_t sizes[]={400,701,211,903,503};
+        std::size_t count=0;
+        for(int i=0;i<5&&!stop.stop_requested();++i) {
+            fixture::anchor_index=i;
+            TimePrediction stamp;stamp.quality=TimingQuality::estimated;
+            stamp.utc_seconds=wall+double(count)/(rate*(1+fixture::anchor_ppm.load()*1e-6))+(i>=2?.020:0.);
+            options.capture_timing(stamp);
+            std::vector<float> block(sizes[i]);
+            if(!consume(block))return;
+            count+=sizes[i];
+        }
+        while(!stop.stop_requested())std::this_thread::sleep_for(1ms);
+        return;
+    }
     if(options.request_capture_timing&&options.capture_timing) {
         capture(rate,device,[&](std::span<const float> pcm) {
             // This callback's first sample was captured 175 ms ago. A logical
@@ -230,8 +258,117 @@ void playback_interlock() {
             check(!fixture::samples&&beats==(test==lease_lost?1u:0u),"Legacy delivered audio without a valid lease");
     }
 }
+void receive_calibration_checks() {
+    using datapump::legacy::ReceiveCalibration;
+    constexpr double rate=8000, pi=std::numbers::pi;
+    std::vector<float> input(32000);
+    for(std::size_t i=0;i<input.size();++i)
+        input[i]=static_cast<float>(.7*std::cos(2*pi*1500*i/rate));
+    auto run=[&](double ppm,double shift,bool chunks) {
+        ReceiveCalibration c(ppm,shift);
+        std::vector<float> output;
+        const std::size_t sizes[]={1,37,400,19,1023,83,7};
+        for(std::size_t i=0,j=0;i<input.size();++j) {
+            auto n=std::min(chunks?sizes[j%7]:input.size(),input.size()-i);
+            auto v=c.process(std::span<const float>(input).subspan(i,n));
+            output.insert(output.end(),v.begin(),v.end());i+=n;
+        }
+        return output;
+    };
+    check(run(0,0,true)==input,"Zero receive calibration changed PCM");
+    for(const auto [ppm,shift]:{std::pair{200.,400.},std::pair{-200.,-500.}}) {
+        const auto a=run(ppm,shift,false),b=run(ppm,shift,true);
+        check(a.size()==b.size()&&!a.empty(),"Calibration chunk size changed sample count");
+        double difference=0;
+        for(std::size_t i=0;i<a.size();++i)difference=std::max(difference,std::abs(double(a[i])-b[i]));
+        check(difference<1e-5,"Calibration depends on capture chunk boundaries");
+        // Measure phase progression between separated windows to test the
+        // signed translation and the resampler's ppm direction together.
+        const double expected=1500*(1+ppm*1e-6)+shift;
+        auto measure=[&](std::size_t start) {
+            std::complex<double> z{};
+            for(std::size_t i=start;i<start+800;++i)
+                z+=double(a[i])*std::polar(1.,-2*pi*expected*i/rate);
+            return z;
+        };
+        const auto z1=measure(2000),z2=measure(10000);
+        check(std::abs(z1)>100&&std::abs(z2)>100,"Translated tone lost");
+        check(std::abs(std::arg(z2*std::conj(z1)))<.03,"Calibration frequency sign or rate wrong");
+        const auto reset=run(ppm,shift,true);
+        check(reset==b,"Fresh segment did not reset calibration state");
+    }
+    for(const auto [ppm,shift]:{std::pair{201.,0.},std::pair{0.,2001.}}) {
+        bool rejected=false;
+        try {ReceiveCalibration c(ppm,shift);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"Out-of-range receive calibration accepted");
+    }
+}
+void receive_calibration_timestamps() {
+    using namespace datapump::legacy;
+    for(const auto [ppm,shift]:{std::pair{200.,400.},std::pair{-200.,-500.},std::pair{0.,0.}}) {
+        Settings settings{{Mode::bpsk31,1500},"fixture",true};
+        settings.rx_sample_ppm=ppm;settings.rx_shift_hz=shift;
+        std::atomic<int> seen=0;
+        std::atomic<bool> bad=false;
+        std::uint64_t total=0;
+        settings.observer=[](std::span<const float>,std::uint32_t){};
+        settings.timed_observer=[&](std::span<const float> block,std::uint32_t rate,auto end) {
+            total+=block.size();
+            const auto delay=shift==0?0:ReceiveCalibration::delay_samples;
+            const auto expected=fixture::anchor_origin+
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>((double(total)-delay)/rate+
+                        (fixture::anchor_index>=2?.020:0.)));
+            if(std::chrono::abs(end-expected)>2ms)bad=true;
+            ++seen;
+        };
+        fixture::anchor_ppm=ppm;fixture::anchored_capture=true;
+        Session session;session.configure(settings);session.listen();
+        wait([&]{return seen.load()==5;});
+        session.cancel();wait([&]{return !session.active();});
+        fixture::anchored_capture=false;
+        check(!bad,"Calibrated receive timestamps drifted or ignored a capture anchor");
+    }
+}
+void receive_calibration_calendar_checks() {
+    using namespace datapump::legacy;
+    using Calendar=ReceiveCalibrationCalendar;
+    using Clock=Calendar::Clock;
+    auto duration=[](double s){return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s));};
+    const auto origin=Clock::time_point{}+duration(1000);
+    for(double ppm:{-200.,200.}) {
+        const auto input_samples=[&](double seconds) {
+            return static_cast<std::size_t>(std::llround(seconds*8000*(1+ppm*1e-6)));
+        };
+        const auto close=[&](Clock::time_point actual,Clock::time_point expected) {
+            return std::chrono::abs(actual-expected)<=1us;
+        };
+        Calendar calendar(ppm);
+        calendar.input(origin,input_samples(300),origin+duration(300));
+        const auto at300=calendar.output(300*8000,64);
+        check(close(at300,origin+duration(300-64./8000)),"300 s physical calendar drift");
+        // No anchor: hold the established mapping, even when callback
+        // arrival is late. A source-rate-scaled output clock would drift
+        // by 60 ms at 300 s and 108 ms at 540 s for these cases.
+        calendar.input({},input_samples(240),origin+duration(541));
+        const auto at540=calendar.output(240*8000,64);
+        check(close(at540,origin+duration(540-64./8000)),"540 s held calendar drift");
+        calendar.reset();
+        calendar.input(origin,input_samples(300),origin+duration(300));
+        (void)calendar.output(300*8000,64);
+        calendar.input(origin+duration(300.012),input_samples(240),origin+duration(540));
+        check(close(calendar.output(240*8000,64),origin+duration(540.012-64./8000)),
+              "Later physical anchor not applied");
+        calendar.reset();
+        calendar.input({},input_samples(300),origin+duration(300));
+        check(close(calendar.output(300*8000,0),origin+duration(300)),"Arrival fallback calendar drift");
+    }
+}
 int main() {
     try {
+        receive_calibration_checks();
+        receive_calibration_timestamps();
+        receive_calibration_calendar_checks();
         using namespace datapump::legacy;
         for(const auto config:{Config{Mode::bpsk31,0},Config{Mode::bpsk125,100},Config{Mode::olivia4_2000,900}}) {
             bool invalid=false;try{validate(config);}catch(const std::exception&){invalid=true;}

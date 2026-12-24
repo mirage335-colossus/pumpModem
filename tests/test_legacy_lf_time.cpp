@@ -270,6 +270,37 @@ void bad_inputs() {
         require(failed,"Invalid LF audio frequency accepted");
     }
 }
+void adjacent_interference() {
+    const auto date=epoch(2026,12,18,23,57);
+    auto signal=audio(Station::wwvb,date,4,{.hz=1003.7,.noise=.01,.phase_code=true});
+    // A much stronger, off-channel audio signal can dominate the broadband
+    // waterfall without being the time carrier. The decoder must retain the
+    // narrow beat and its pulse widths, including phase reversals.
+    for(std::size_t i=0;i<signal.size();++i) {
+        const double t=static_cast<double>(i)/8000.;
+        signal[i]+=static_cast<float>(.8*std::cos(2*std::numbers::pi*559*t)+
+                                     .15*std::cos(2*std::numbers::pi*573.4*t));
+    }
+    const auto events=receive(signal,1000,Channel::shared60);
+    require(!events.empty(),"Adjacent interference obscured a valid WWVB carrier");
+    for(const auto& event:events)
+        require(event.name==TimeSource::wwvb_am&&
+            std::llabs(event.utc-(date+static_cast<std::int64_t>(event.sample)/8))<=12,
+            "Adjacent interference produced an incorrect WWVB timestamp");
+    std::vector<float> carrier(10*8000);
+    for(std::size_t i=0;i<carrier.size();++i) {
+        const double t=static_cast<double>(i)/8000.;
+        carrier[i]=static_cast<float>(.1*std::cos(2*std::numbers::pi*1000.016*t)+
+                                     .8*std::cos(2*std::numbers::pi*559*t));
+    }
+    LfTimeDecoder decoder({},1000,Channel::shared60);
+    decoder.push(carrier);
+    const auto status=decoder.status();
+    require(status.state==LfProgress::State::no_contrast&&status.beat_hz==1000,
+            "An adjacent signal hid the steady beat or invented time pulses");
+    require(receive(carrier,1000,Channel::shared60).empty(),
+            "Unmodulated carrier and adjacent interference supplied time");
+}
 void wwvb_announcements() {
     // Preserve the reviewer's PCM-level counterexample. A legal year digit
     // can be damaged repeatedly while all framing and clock fields agree.
@@ -341,7 +372,7 @@ void mikes_frames() {
 }
 }
 int main() {
-    try {successful_frames();detuned_frames();preset_isolation();shallow_modulation();calendar_cases();bad_inputs();wwvb_announcements();mikes_frames();std::cout<<"LF time pulse, calendar, continuity and negative controls passed\n";}
+    try {successful_frames();detuned_frames();preset_isolation();shallow_modulation();calendar_cases();bad_inputs();adjacent_interference();wwvb_announcements();mikes_frames();std::cout<<"LF time pulse, calendar, continuity and negative controls passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     return 0;
 }

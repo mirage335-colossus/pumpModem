@@ -57,8 +57,9 @@ ConsoleRig::ConsoleRig(std::span<ui::FieldState> fields,matrix_ui::SatelliteHard
 ConsoleRig::~ConsoleRig() {release();}
 bool ConsoleRig::direct() const {return visible_&&(scanning_||f(F::legacy_rig).selected=="usb");}
 bool ConsoleRig::time_selected() const {
+    if(scanning_)return scan_time_;
     const auto& selected=f(F::legacy_time_preset).selected;
-    return !scanning_&&!selected.empty()&&selected!="auto";
+    return !selected.empty()&&selected!="auto";
 }
 void ConsoleRig::refresh(bool editable) {f(F::legacy_rig).enabled=editable;}
 void ConsoleRig::show(bool value) {
@@ -98,7 +99,11 @@ satellite::RadioRelease ConsoleRig::release(bool restore) {
     return result;
 }
 bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view serial) {
-    if(!visible_||!entry.dial_hz||!fixed_plan(std::to_string(entry.dial_hz),entry.radio_mode))return false;
+    // The scan owns its preset independently of the saved Console dial.
+    // Skip unsupported VLF entries before any radio or lease change.
+    const bool time=entry.group=="Time";
+    if(time&&(entry.dial_hz<30000||(entry.radio_mode!="USB"&&entry.radio_mode!="AM")))return false;
+    if(!visible_||!entry.dial_hz||!fixed_plan(std::to_string(entry.dial_hz),entry.radio_mode,time))return false;
     // Copy the caller's view before assigning serial_, which may own it.
     const std::string pin(serial);
     if((usb_&&!pin.empty()&&usb_.serial!=pin)||
@@ -106,8 +111,8 @@ bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view se
     const auto dial=std::to_string(entry.dial_hz);
     const std::string side(entry.radio_mode);
     if(!pin.empty())serial_=pin;
-    if(!scanning_||scan_dial_!=dial||scan_sideband_!=side) {
-        scanning_=true;
+    if(!scanning_||scan_dial_!=dial||scan_sideband_!=side||scan_time_!=time) {
+        scanning_=true;scan_time_=time;
         scan_dial_=dial;scan_sideband_=side;
         disarm();edited_=true;
         f(F::legacy_rig_status).text="Preparing receive scan…";
@@ -117,7 +122,7 @@ bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view se
 void ConsoleRig::scan_finish() {
     if(!scanning_)return;
     const auto result=release();
-    scanning_=false;scan_dial_.clear();scan_sideband_.clear();
+    scanning_=scan_time_=false;scan_dial_.clear();scan_sideband_.clear();
     f(F::legacy_rig_status).text=result==satellite::RadioRelease::unknown?
         "Radio state unknown · check settings and PTT":direct()?"Checking IC-7100…":"";
 }
@@ -164,6 +169,14 @@ bool ConsoleRig::poll(double utc,bool sending) {
     if(!plan) {
         if(requested_)release();
         status="Set RF Shift to a positive dial in whole Hz";
+        return changed||was_ready;
+    }
+    // Below-range CI-V commands can leave a lease unable to restore
+    // the original VFO. Only the built-in IC-7100 Time presets use this
+    // check. External receivers, converters and manual dials remain usable.
+    if(time_&&plan->rx_dial_hz<30000) {
+        if(requested_)release();
+        status="Below IC-7100 receive range · use a VLF receiver or converter";
         return changed||was_ready;
     }
     if(scanning_) {

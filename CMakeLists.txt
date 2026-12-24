@@ -406,7 +406,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
   foreach(component psk olivia session simulation morse sos morse_channels browser discovery fec auth ftx monitor
-          duration frequencies practice tones lowfer ticks clock wwv lf_time wwvb_phase wwvb_extended
+          duration frequencies practice tones lowfer ticks clock time_activity time_carrier frequency_fit time_geography wwv lf_time wwvb_phase wwvb_extended
           dcf_phase bpl bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
     target_link_libraries(test_legacy_${component} PRIVATE datapump_legacy)

@@ -609,7 +609,7 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(legacy_ui::owns(command)) {
-        if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_use_cq||
+        if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         return;
@@ -1120,7 +1120,8 @@ bool Application::enabled(ui::Command command) const {
        field(ui::Field::matrix_editor_mode).selected=="bits")return false;
     if(command==ui::Command::legacy_sat_full_map)
         return !closing()&&impl_->legacy_selected()&&page()==ui::Page::legacy_satellite&&!impl_->overlay;
-    if(command==ui::Command::legacy_scan_start&&(launch.simulation_only||launch.smoke))return false;
+    if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_time_scan)&&
+       (launch.simulation_only||launch.smoke))return false;
     if((command==ui::Command::legacy_use_cq||command==ui::Command::legacy_use_73)&&
        page()!=ui::Page::legacy_templates)return false;
     if(command==ui::Command::satellite_full_map)
@@ -1240,7 +1241,7 @@ void Application::select_page(ui::Page page) {
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
-                impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio);
+                impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio,page==ui::Page::legacy_map);
                 impl_->legacy_controller.console_page(legacy_live(page));
             }
             if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);

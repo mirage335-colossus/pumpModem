@@ -2,6 +2,7 @@
 #include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -106,6 +107,7 @@ std::mutex mutex;
 std::condition_variable changed;
 bool hold=false,entered=false,release=false,emit=true,large=false,fail=false;
 std::atomic<bool> scripted_ft=false;
+std::atomic<bool> ordinary_ft=false;
 std::atomic<bool> shifted_history_test=false;
 std::atomic<unsigned> history_gpu_starts=0,history_gpu_switches=0;
 std::atomic<std::size_t> shifted_history_pcm=0;
@@ -122,7 +124,7 @@ void reset() {
     std::lock_guard lock(mutex);hold=entered=release=large=fail=scripted_ft=false;emit=true;
     pushes=ft_pushes=gpu_switches=history_gpu_starts=history_gpu_switches=0;
     shifted_history_test=false;shifted_history_pcm=0;
-    ft_start=0;samples=live_ft_pcm=history_ft_pcm=0;received.clear();dsp_thread={};
+    ordinary_ft=false;ft_start=0;samples=live_ft_pcm=history_ft_pcm=0;received.clear();dsp_thread={};
 }
 }
 namespace datapump::legacy {
@@ -155,7 +157,7 @@ FtxBrowser::FtxBrowser(bool historical,GridCallback grid,bool refine,bool gpu):i
     // Non-satellite monitors also use this callback to distinguish encoded
     // grid fields from grid-like free text. Only the scripted satellite
     // stream requires the additional live refinement bank.
-    if(fixture::scripted_ft)fixture::check(historical||refine,"Satellite live search lost fine refinement");
+    if(fixture::scripted_ft&&!fixture::ordinary_ft)fixture::check(historical||refine,"Satellite live search lost fine refinement");
     impl_->historical=historical;impl_->grid=std::move(grid);impl_->gpu=gpu;
     if(historical&&gpu)++fixture::history_gpu_starts;
     ++fixture::fts;
@@ -174,7 +176,7 @@ void FtxBrowser::push(std::span<const float> pcm) {
         fixture::shifted_history_pcm+=pcm.size();
     }
     if(fixture::scripted_ft&&impl_->grid)
-        impl_->grid({Mode::ft4,1200+100.*pcm.front()},"CQ K1ABC FN42",fixture::ft_start.load(),true);
+        impl_->grid({fixture::ordinary_ft?Mode::ft8:Mode::ft4,1200+100.*pcm.front()},"CQ K1ABC FN42",fixture::ft_start.load(),true);
     (impl_->historical?fixture::history_ft_pcm:fixture::live_ft_pcm)+=pcm.size();
     ++fixture::ft_pushes;
 }
@@ -270,6 +272,42 @@ void satellite_ft_timestamps() {
           std::chrono::abs(*replay.detections.front().ft_start_utc-utc)<30ms,
           "Historical FT was dated at replay instead of capture");
     close(history);
+}
+void ordinary_ft_timestamps() {
+    fixture::reset();fixture::emit=false;fixture::scripted_ft=true;fixture::ordinary_ft=true;
+    Monitor monitor;monitor.configure(true,1,false);
+    const auto observe=monitor.timed_observer();
+    const auto origin=std::chrono::steady_clock::now()-1h;
+    const auto utc=std::chrono::system_clock::now()-1h;
+    observe({},sample_rate,origin);
+    monitor.poll();
+    std::vector<float> block(400);
+    const auto send=[&](unsigned n,auto timestamp) {
+        observe(block,sample_rate,timestamp);
+        if(n==1)monitor.poll(); // Start the lazy DSP worker after admitting audio.
+        until([&]{return fixture::ft_pushes>=n;});
+        return monitor.poll();
+    };
+    fixture::ft_start=-100;
+    const auto early=send(1,origin+50ms);
+    check(early.detections.size()==1&&!early.detections.front().ft_start_utc,
+          "Ordinary FT before capture was assigned a UTC start");
+    fixture::ft_start=200;
+    const auto live=send(2,origin+100ms);
+    check(live.detections.size()==1&&live.detections.front().config.mode==Mode::ft8&&
+          live.detections.front().sample_end==101120+200&&
+          live.detections.front().ft_start_utc&&
+          std::chrono::abs(*live.detections.front().ft_start_utc-(utc+25ms))<30ms,
+          "Ordinary FT8 lost its original sample clock or message");
+    fixture::ft_start=600;
+    const auto jump=send(3,origin+2s);
+    check(jump.detections.size()==1&&!jump.detections.front().ft_start_utc,
+          "Ordinary FT retained a UTC reference across a clock jump");
+    fixture::ft_start=1000;
+    const auto later=send(4,origin+200ms);
+    check(later.detections.size()==1&&!later.detections.front().ft_start_utc,
+          "Ordinary FT restored a discontinuous UTC reference");
+    close(monitor);
 }
 void satellite_shifted_history() {
     fixture::reset();fixture::emit=false;
@@ -481,6 +519,7 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
     auto pcm=audio(frames,Sound{.skip=58.5,.other_tones=true},rate);
     pcm.resize(pcm.size()+rate); // Drain detector lookahead before reading results.
     Monitor monitor;monitor.configure(true,1,false);
+    monitor.retune(TimePreset::wwv);
     const auto observe=monitor.timed_observer();
     const auto epoch=steady_clock::now()-15min;
     constexpr std::int64_t calendar=1797575400000; // 2026-12-18 06:30 UTC
@@ -553,6 +592,41 @@ void broadcast_times() {
     broadcast_time(44100,7339,120ms);
     broadcast_time(48000,22117,0ms);
 }
+void time_requires_preset() {
+    fixture::reset();fixture::emit=false;
+    Monitor monitor;monitor.configure(true,1,false);
+    std::vector<float> pcm(2*sample_rate);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const double t=double(i)/sample_rate;
+        pcm[i]=static_cast<float>((std::fmod(t,1.)<.2?.3:.09)*
+                                  std::sin(2*std::numbers::pi*100*t));
+    }
+    for(const auto preset:{TimePreset::automatic,TimePreset::ambiguous_dcf,static_cast<TimePreset>(999),
+                           TimePreset::wwv,TimePreset::automatic}) {
+        monitor.retune(preset);
+        const auto observe=monitor.observer();
+        observe({},sample_rate);
+        const auto segment=monitor.poll().capture_segment;
+        observe(pcm,sample_rate);
+        MonitorSnapshot state;
+        bool time_evidence=false,progress=false;
+        until([&]{
+            state=monitor.poll();
+            time_evidence|=state.time.has_value()||state.time_status.has_value()||
+                           !state.time_log.entries().empty();
+            progress|=state.time_status.has_value();
+            return state.capture_segment==segment&&state.sample_end>=pcm.size();
+        });
+        const bool audio=std::ranges::any_of(state.recent_samples,[](float x){return std::abs(x)>1e-4f;});
+        if(state.segment!=segment||state.loss||!audio||
+           (preset==TimePreset::wwv?!progress:time_evidence))
+            throw std::runtime_error("Unselected time decoder state: segment "+
+                std::to_string(segment)+"/"+std::to_string(state.segment)+"/"+
+                std::to_string(state.capture_segment)+" loss="+std::to_string(state.loss)+
+                " evidence="+std::to_string(time_evidence)+" audio="+std::to_string(audio));
+    }
+    close(monitor);
+}
 void numeric_time_boundary() {
     using S=TimeSource;
     using P=TimePreset;
@@ -565,6 +639,16 @@ void numeric_time_boundary() {
     const auto accept=[&](P preset,S source,std::int64_t utc,std::uint64_t sample=std::uint64_t(120)*sample_rate) {
         return capture.accept(preset,source,utc,sample).has_value();
     };
+    for(unsigned id=0;id<=static_cast<unsigned>(S::pcsk);++id) {
+        const auto source=static_cast<S>(id);
+        const auto utc=minute+(source==S::wwv?59000:0);
+        check(!accept(P::automatic,source,utc)&&!accept(P::ambiguous_dcf,source,utc)&&
+              !accept(static_cast<P>(999),source,utc),
+              "Unselected time decoding admitted a numeric reference");
+    }
+    check(!detail::time_preset_enabled(P::automatic)&&!detail::time_preset_enabled(P::ambiguous_dcf)&&
+          !detail::time_preset_enabled(static_cast<P>(999))&&detail::time_preset_enabled(P::wwv),
+          "Time decoding was enabled without an explicit preset");
     for(const auto& [preset,source]:std::array{
         std::pair{P::wwv,S::wwv},std::pair{P::wwv_usb,S::wwv},
         std::pair{P::lf60,S::wwvb_am},std::pair{P::lf60,S::wwvb_pm},
@@ -706,6 +790,7 @@ int main() {
         run("satellite FT history",satellite_history_boundaries);
         run("satellite corrected FT boundaries",satellite_corrected_boundaries);
         run("satellite FT timestamps",satellite_ft_timestamps);
+        run("ordinary FT timestamps",ordinary_ft_timestamps);
         run("satellite corrected FT history",satellite_shifted_history);
         run("gap deliveries",published_text_survives_gap);
         run("clear deliveries",clear_deliveries);
@@ -714,6 +799,7 @@ int main() {
         run("clean end drain",clean_end_drains_admitted_pcm);
         run("resampling",resampled_audio);
         run("time boundary",numeric_time_boundary);
+        run("time preset gating",time_requires_preset);
         run("broadcast time",broadcast_times);
         run("input bounds",gaps_and_bounds);
         run("capture discontinuity",in_stream_gap_latches_loss);

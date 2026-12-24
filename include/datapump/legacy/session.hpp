@@ -90,6 +90,10 @@ struct Settings {
     // Absolute FT tone-zero audio frequencies, uniformly spaced over the
     // waveform from first sample to exclusive end. Direct-radio FT only.
     std::vector<double> ft_tone_hz{};
+    // Receive-only calibration. Positive ppm consumes ADC samples faster;
+    // positive shift raises audio frequencies. Zero is an exact bypass.
+    double rx_sample_ppm=0;
+    double rx_shift_hz=0;
 };
 struct TextEvent {
     std::uint64_t serial=0;

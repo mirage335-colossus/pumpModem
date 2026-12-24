@@ -1,0 +1,103 @@
+# Legacy time reception survey
+
+The receive-only survey on 23 December 2026 in Cedar Park, Texas, spanned midnight on 23–24 December UTC. It used the IC-7100's USB CODEC at 48 kHz and the native 8 kHz resampler and decoders. No transmission or system clock adjustment was made. The time codes are unauthenticated. A carrier or a recognizable tick alone cannot establish UTC.
+
+## Coverage
+
+The catalog contains 63 labels sharing 29 distinct dial and mode combinations. Shared frequencies were measured once. The table lists every combination by catalog survey ID. The short checks were approximately 12 seconds each, with longer checks described below. The five VLF combinations were rejected by CI-V before audio capture. Their labels refer to multiple BIPM tick stations sharing those settings.
+
+| ID | Preset labels or services | Dial and mode | Observation |
+| --- | --- | --- | --- |
+| 1 | WWV/WWVH, BPM | 2,500,000 Hz AM | Weak 100 Hz energy, no complete frame in short check |
+| 2 | WWV/WWVH | 2,499,000 Hz USB-D | Paired 900/1100 Hz sidebands, later decoded |
+| 3 | WWV/WWVH, BPM, HLA | 5,000,000 Hz AM | Weak 100 Hz energy, no complete frame in short check |
+| 4 | WWV/WWVH | 4,999,000 Hz USB-D | Strong paired sidebands, later decoded |
+| 5 | WWV/WWVH, BPM, LOL | 10,000,000 Hz AM | No convincing 100 Hz component in short check |
+| 6 | WWV/WWVH | 9,999,000 Hz USB-D | Paired sidebands, no full UTC in longer check |
+| 7 | WWV/WWVH, BPM, LOL | 15,000,000 Hz AM | No convincing 100 Hz component in short check |
+| 8 | WWV/WWVH | 14,999,000 Hz USB-D | Weaker sidebands and competing energy |
+| 9 | WWV | 20,000,000 Hz AM | Weak 100 Hz energy, source unconfirmed |
+| 10 | WWV | 19,999,000 Hz USB-D | Weak, uneven sideband evidence |
+| 11 | WWV, MIKES | 25,000,000 Hz AM | 1 kHz peak present, no station identification |
+| 12 | WWV, MIKES | 24,999,000 Hz USB-D | Weak 1 kHz peak, no station identification |
+| 13 | ALS162 | 161,000 Hz USB-D | Dominant 3 kHz audio feature, no validated time |
+| 14 | BPC | 67,500 Hz USB-D | 500 Hz audio feature, no validated time |
+| 15 | BPL | 99,000 Hz USB-D | 1 kHz peak, no validated time |
+| 16 | RBU | 65,667 Hz USB-D | No convincing nominal beat |
+| 17 | RTZ | 49,000 Hz USB-D | Weak nominal beat, no validated time |
+| 18 | PCSK225 | 224,000 Hz USB-D | No convincing nominal beat |
+| 19 | RWM | 4,995,000 Hz USB-D | No convincing nominal beat |
+| 20 | RWM | 9,995,000 Hz USB-D | No convincing nominal beat |
+| 21 | RWM | 14,995,000 Hz USB-D | No convincing nominal beat |
+| 22 | RAB-99, RJH-63/69/77/86/90 | 19,500 Hz USB-D | CI-V rejected below receiver range |
+| 23 | Same VLF services | 22,000 Hz USB-D | CI-V rejected below receiver range |
+| 24 | Same VLF services | 24,000 Hz USB-D | CI-V rejected below receiver range |
+| 25 | Same VLF services | 24,100 Hz USB-D | CI-V rejected below receiver range |
+| 26 | Same VLF services | 24,500 Hz USB-D | CI-V rejected below receiver range |
+| 27 | JJY 40 kHz | 39,000 Hz USB-D | Weak 1 kHz line, no validated time |
+| 28 | WWVB / MSF / JJY 60 kHz | 59,000 Hz USB-D | Steady 1 kHz line, no pulse or phase code established |
+| 29 | DCF77 | 76,500 Hz USB-D | No convincing nominal beat |
+
+An RF setting shared by multiple services cannot establish which service was received. Several checks were outside the scheduled broadcast intervals or too short to cover a full frame. These observations cannot establish an outage, a station's transmitter condition, or reception sensitivity in calibrated RF units.
+
+## Longer recordings
+
+| Setting | Audio length | Outcome |
+| --- | --- | --- |
+| 5 MHz, USB-D at 4,999,000 Hz | 224 s | The revised direct decoder recovered WWV/WWVH format at 2026-12-23 23:57:59 UTC, approximately 195.13 s into the recording. The full monitor replay also emitted one historical fix. |
+| 2.5 MHz, USB-D at 2,499,000 Hz | 210 s | The revised direct decoder recovered WWV/WWVH format at 2026-12-24 00:00:59 UTC, approximately 150.2 s into the recording. The full monitor replay emitted one historical fix across UTC midnight. |
+| 10 MHz, USB-D at 9,999,000 Hz | 190 s | Repeatable second boundaries in the direct decoder. No full UTC fix in either replay. |
+| 60 kHz, USB-D at 59,000 Hz | 188 s | A stable 1 kHz line was visible. The revised LF detector reported a beat without pulse contrast and emitted no fix. |
+
+The original direct decoder recovered no complete UTC fix on the three longer HF recordings. The revised [WWV/WWVH detector](legacy-wwv.md#timing-and-validation) combines both translated sidebands, folds the repeated edge and integrates short intervals separately through fades. The same four recordings also passed through the full native Legacy monitor. It returned two historical fixes in total and none on 10 MHz or 60 kHz. These replays cannot authorize a clock change. They demonstrate recovery on particular inputs and provide no estimate of the likelihood of receiving other paths.
+
+At 5 MHz the first pair of individually plausible minutes disagreed on the hour. The direct decoder retained only a time within the hour at 135.13 s. The next pair advanced consistently and produced the dated result. At 10 MHz, the direct decoder found second boundaries at 60.11, 90.10, 120.10, 150.10 and 180.10 s relative to capture start. These are overlapping observations on a 10 ms grid. Their agreement cannot establish the second number, the computer's absolute clock error or sub-millisecond accuracy.
+
+At 60 kHz the best coherent audio line was approximately 0.016 Hz above the nominal beat and accounted for about 99.7% of the one-second phasor power. The folded envelope showed no clear WWVB-style pulse reductions or phase reversals. This is consistent with a steady tone and does not identify WWVB, MSF or JJY. The wider audio also contained a strong feature near 559 Hz. A small beat offset includes receiver and propagation effects and cannot independently calibrate the transmitter.
+
+## Measurement and radio state
+
+The spectral figures are relative audio-bin prominence from Hann-windowed one-second FFTs with half-second overlap, comparing the strongest bin within 6 Hz of the nominal frequency against nearby bins 15–46 Hz away. They are not receiver SNR, RF power or a calibrated sensitivity measurement. AGC, filtering, antenna response, fading and interference affect them. The 900 and 1100 Hz components of the HF USB recordings are translated AM sidebands when the dial is 1 kHz below the carrier. AM capture can attenuate the 100 Hz component through the radio's audio filtering.
+
+The first below-range CI-V rejection left the original VFO snapshot unavailable. The radio was parked at 440.000 MHz FM with tone squelch. Readback verified receive with split and VOX off before release. The updated direct-control guard rejects built-in Time presets below the [IC-7100's 30 kHz lower limit](https://icomamerica.com/uploads/support/catalog/download/IC-7100_USA.pdf#page=4) before attempting tuning. VLF users can still select a matching preset with manual radio control and feed audio from a suitable external receiver or converter.
+
+The four longer raw recordings in `local-evidence/time-air/` are temporary regression material for unresolved fading and time-code identification. Keep them locally until comparable independent captures or deterministic regression tests supersede their purpose, then remove the redundant audio and temporary diagnostic outputs. The recorded data and accelerated replays remain historical and cannot authorize a system clock write.
+
+## Quick screening on the recordings
+
+The [half-second screen](../include/datapump/legacy/time_activity.hpp)
+found candidates in every tested window starting five seconds apart on
+the four long recordings. Counts were 42/42 at 2.5 MHz, 45/45 at 5 MHz,
+38/38 at 10 MHz and 38/38 on the 60 kHz setting. The native probe
+resampled each snippet from the original 48 kHz capture. The 5 MHz
+signal survived the screen even though longer coherent carrier locks
+were intermittent. The unexplained 60 kHz line also passed. This
+tests whether the scanner would stay for the decoder. It measures
+neither time-code validity nor an independent detection probability.
+
+## Comparing frequency references
+
+For each longer recording, native 8 kHz replay measured the offset
+from a nominal 1,000 Hz USB beat. The table uses the longest coherent
+integration at least eight seconds long, choosing the last on ties.
+
+| RF | Integration | End in recording | Offset |
+| --- | ---: | ---: | ---: |
+| 60 kHz | 60 s | 188 s | +0.015542 Hz |
+| 2.5 MHz | 60 s | 210 s | +0.155505 Hz |
+| 5 MHz | 10 s | 18 s | +0.111989 Hz |
+| 10 MHz | 39 s | 169 s | +0.173123 Hz |
+
+Displayed digits allow reproducing the calculation. At 5 MHz, eligible
+windows varied from −0.105 to +0.122 Hz. Fitting the 2.5 and 10 MHz
+observations alone gives −149.6 ppm audio and −0.00235 ppm RF with no
+residual degrees of freedom. The independently measured 2.5 MHz sideband
+spacing intermittently suggested about −7 to −4 ppm audio, including
+−5.849 ppm at the end. No such scale passed at 5 or 10 MHz. The three
+HF carriers together gave 22.9 mHz RMS residual. The additional 60 kHz
+line raised the four-frequency fit to 40.1 mHz. Both exceed the adopted
+15 mHz screening threshold. Different integration intervals changed the
+answers substantially. The unidentified LF tone, varying propagation,
+fading and non-simultaneous reception leave hardware error unresolved.
+These measurements justify the [consistency checks](legacy-clock.md#session-frequency-calibration)
+and manual review. No correction was applied.

@@ -1,5 +1,6 @@
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/fec.hpp"
+#include "datapump/legacy/receive_calibration.hpp"
 #include <chrono>
 #include <cmath>
 #include "datapump/execution.hpp"
@@ -12,6 +13,7 @@
 #include <thread>
 #include <utility>
 namespace datapump::legacy {
+static_assert(sample_rate==8000,"Legacy receive calibration requires 8 kHz PCM");
 namespace {
 audio::Options options_for(const Settings& s) {
     audio::Options options;options.transmit_gain=s.transmit_gain;options.exclusive=s.exclusive;
@@ -21,6 +23,7 @@ audio::Options options_for(const Settings& s) {
 }
 void check(const Settings& s) {
     validate(s.config);audio::validate_options(options_for(s));
+    ReceiveCalibration::validate(s.rx_sample_ppm,s.rx_shift_hz);
     validate_ft_tones(s.config,s.ft_tone_hz);
     if(!s.ft_tone_hz.empty()&&(!s.ft_slot||!s.playback_ready))
         throw std::invalid_argument("FT tone path requires a direct-radio FT slot");
@@ -114,6 +117,8 @@ struct Session::Impl {
         execution::Task capture([&](std::stop_token capture_stop) {
             try {
                 auto options=options_for(s);
+                auto calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
+                ReceiveCalibrationCalendar calendar(s.rx_sample_ppm);
                 std::optional<audio::TimePrediction> stamp;
                 if(s.observer&&s.timed_observer) {
                     options.request_capture_timing=true;
@@ -121,6 +126,8 @@ struct Session::Impl {
                 }
                 options.capture_discontinuity=[&] {
                     stamp.reset();
+                    calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
+                    calendar.reset();
                     if(s.observer)s.observer({},sample_rate);
                     std::lock_guard lock(queue_mutex);
                     if(queue.empty()||!queue.back().empty())queue.emplace_back();
@@ -128,23 +135,34 @@ struct Session::Impl {
                 };
                 audio::capture(sample_rate,s.device,[&](std::span<const float> block) {
                     if(block.empty())return !stop.stop_requested();
-                    // Timestamp the observer at capture, before queueing the
-                    // tuned receiver's work. Both paths still see each gap.
-                    if(s.observer&&s.timed_observer) {
-                        using namespace std::chrono;
-                        auto end=steady_clock::now();
-                        if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
-                            // Provider UTC is for the *first* logical sample.
-                            // Translate once to steady time. A discontinuous
-                            // or unusable date falls back to callback arrival.
-                            const auto wall=duration<long double>(system_clock::now().time_since_epoch()).count();
-                            const auto offset=stamp->utc_seconds-wall+static_cast<long double>(block.size())/sample_rate;
-                            if(std::isfinite(offset)&&offset>=-2&&offset<=.01L)
-                                end+=duration_cast<steady_clock::duration>(duration<long double>(offset));
+                    // Calibrate once, before either receive consumer sees PCM.
+                    // The zero setting retains the original capture path.
+                    using namespace std::chrono;
+                    auto end=steady_clock::now();
+                    std::optional<steady_clock::time_point> input_anchor;
+                    if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
+                        const auto wall=duration<long double>(system_clock::now().time_since_epoch()).count();
+                        // The provider dates the first input sample directly.
+                        const auto first_offset=stamp->utc_seconds-wall;
+                        const auto end_offset=first_offset+static_cast<long double>(block.size())/sample_rate;
+                        if(std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
+                            input_anchor=end+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
+                            end+=duration_cast<steady_clock::duration>(duration<long double>(end_offset));
                         }
-                        stamp.reset();
-                        s.timed_observer(block,sample_rate,end);
-                    } else if(s.observer)s.observer(block,sample_rate);
+                    }
+                    stamp.reset();
+                    std::vector<float> corrected;
+                    if(calibration->active()) {
+                        calendar.input(input_anchor,block.size(),end);
+                        corrected=calibration->process(block);
+                        block=corrected;
+                        // The analytic filter delays the nominal physical
+                        // output calendar by 64 samples when enabled.
+                        end=calendar.output(block.size(),calibration->delay());
+                        if(block.empty())return !stop.stop_requested();
+                    }
+                    if(s.observer&&s.timed_observer)s.timed_observer(block,sample_rate,end);
+                    else if(s.observer)s.observer(block,sample_rate);
                     std::lock_guard lock(queue_mutex);
                     if(block.size()>sample_rate-queued_samples) {overrun=true;changed.notify_all();return false;}
                     queue.emplace_back(block.begin(),block.end());queued_samples+=block.size();changed.notify_all();

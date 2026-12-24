@@ -413,14 +413,36 @@ const std::vector<Control>& screen() {
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
             "Clear the received location reports."),
         placed(Kind::choice,Field::legacy_time_preset,"Time signal",Slot::legacy_time_preset,Page::legacy_map,
-            "Select a time reference to tune the radio for reception. Current dial keeps the existing tuning."),
+            "Select a time reference to tune the radio for reception. Current dial keeps tuning and turns off broadcast time decoding."),
         [] {auto c=placed(Kind::text,Field::legacy_time_review,"Radio time correction (unauthenticated)",Slot::legacy_time_review,Page::legacy_map,
-            "Positive advances the system clock. Radio propagation, receiver and capture latency can bias the estimate. Only hold verified live input.");
+            "Positive advances the system clock. Audio phase is relative to capture start. Propagation and receiver delays remain unknown. Only hold verified live input.");
             c.multiline=true;c.read_only=true;return c;}(),
+        [] {auto c=placed(Kind::list,Field::legacy_time_choices,"Corrections · click to include",Slot::legacy_time_choices,Page::legacy_map,
+            "Matching calendars from distinct frequencies start checked. Click any row to take over selection. Phase estimates assume the nearest cycle. With no selections, Hold uses the latest full reading.");
+            c.list_row_height=36;c.scrollable=true;c.empty_text="No live corrections yet";return c;}(),
         action(Command::legacy_hold_time,"Hold latest time",Slot::legacy_hold_time,Page::legacy_map,
             "Freeze this observation for review. The estimate advances with elapsed time."),
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
             "Apply the reviewed correction to this computer. This requires system clock permission."),
+        [] {auto c=placed(Kind::text,Field::legacy_frequency_review,"Legacy RX calibration · ppm",Slot::legacy_frequency_review,Page::legacy_map,
+            "Estimated oscillator errors in parts per million. Apply compensates Legacy receive audio until reset or exit. No hardware or transmit adjustment.");
+            c.multiline=true;c.read_only=true;return c;}(),
+        [] {auto c=placed(Kind::list,Field::legacy_frequency_choices,"Frequency references · click to include",Slot::legacy_frequency_choices,Page::legacy_map,
+            "Choose stable USB carriers on separate frequencies with the same radio and audio device, or a measured WWV audio scale. Confirm station identity and exclude interference or fading.");
+            c.list_row_height=36;c.scrollable=true;c.empty_text="No stable references yet";return c;}(),
+        action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
+            "Replace the indicated Legacy receive corrections with the selected estimates. Restarts capture."),
+        action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,
+            "Return both Legacy receive corrections to zero and restart capture."),
+        placed(Kind::choice,Field::legacy_time_scan_scope,"Time scan",Slot::legacy_time_scan_scope,Page::legacy_map,
+            "Receive-only scan with the IC-7100. Regional favors nearby time services. All covers supported time dials. HF USB scans the WWV frequencies."),
+        placed(Kind::choice,Field::legacy_time_precision,"Precision target",Slot::legacy_time_precision,Page::legacy_map,
+            "Quick tests 0.5 s of audio, then revisits weak settings once if agreement is insufficient. Standard and Fine listen through fades."),
+        [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress · IC-7100",Slot::legacy_time_scan_status,Page::legacy_map,
+            "Uses the station applied in Legacy Satellite. Leaving World map stops the scan. Corrections require manual approval.");
+            c.read_only=true;return c;}(),
+        action(Command::legacy_time_scan,"Scan time · IC-7100",Slot::legacy_time_scan,Page::legacy_map,
+            "Scan once in receive mode. Pauses for PTT. Stop or wait for completion to review and apply corrections."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
             c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),

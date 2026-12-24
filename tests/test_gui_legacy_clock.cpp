@@ -1,4 +1,7 @@
 #include "legacy/clock_job.hpp"
+#include "legacy/time_choices.hpp"
+#include "legacy/time_scan.hpp"
+#include "legacy/frequency_choices.hpp"
 #include "legacy/controller.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "legacy_pcsk_fixture.hpp"
@@ -71,6 +74,195 @@ void valid_layout(const std::string& text) {
     }
     require(lines<=4,"Time preview exceeds four lines");
 }
+void consensus_choices() {
+    Fake f;
+    gui::legacy_ui::TimeChoices c;
+    std::array<legacy::TimeCorrection,16> out{};
+    const auto date=[&](unsigned hz,std::int64_t us) {
+        return c.calendar({legacy::TimeSource::wwvb_am,f.wall,f.steady(),true},
+                          {0,f.steady(),f.wall*1000-us},hz);
+    };
+    require(date(60000,10000)&&date(60000,20000)&&c.selection(out).empty(),
+            "One carrier manufactured agreement");
+    require(date(5000000,30000)&&date(2500000,700000)&&c.selection(out).size()==2&&
+            c.preview().starts_with("+25.000 ms"),"Wrong consensus or included an outlier");
+    c.freeze(true);date(10000000,710000);
+    require(c.selection(out).size()==2,"Hold changed the checked rows");
+    c.freeze(false);
+    require(!c.selected(),"Tied carrier groups produced a default selection");
+    gui::ui::FieldState rows;
+    c.publish(rows);require(c.toggle(rows.records.front().id),"Could not override defaults");
+    date(20000000,26000);
+    require(c.selection(out).size()==1&&out[0].delta_us==710000,"New fixes overrode manual selection");
+    c.clear();
+    require(date(60000,86400025000LL),"Dated disagreement rejected");
+    c.publish(rows);
+    require(rows.records.size()==2&&!c.selected()&&c.toggle(rows.records.back().id)&&
+            c.selection(out).size()==1&&out[0].delta_us==25000,"Lost the within-hour correction");
+    require(c.expire({0,f.steady()+hours(2),f.wall*1000+7200000000LL})&&!c.selected(),
+            "Expired correction remained selected");
+}
+void frequency_choices() {
+    using gui::legacy_ui::FrequencyChoices;
+    using T=legacy::TimePreset;
+    FrequencyChoices c;
+    legacy::Settings settings;
+    gui::ui::FieldState rows;
+    const auto usb=[](unsigned dial) {
+        return legacy::Frequency{"Time","",dial,"USB",1000,{},"",T::wwv_usb};
+    };
+    const auto progress=[](int microhz) {
+        legacy::TimeProgress s;s.seconds=60;s.live=true;
+        s.carrier={microhz,0,60};return s;
+    };
+    auto bad=progress(10);bad.live=false;
+    require(!c.observe(usb(2499000),bad)&&!c.observe(usb(2499000),progress(26000000)),
+            "Historical or unbounded beat offered");
+    const auto choose=[&](unsigned dial,int microhz) {
+        require(c.observe(usb(dial),progress(microhz)),"Missing frequency estimate");
+        c.publish(rows);
+        require(c.toggle(rows.records.front().id),"Could not select carrier");
+    };
+    const auto error=[](double dial) {
+        return int(std::lround(((1000-dial*.25e-6)/(1+30e-6)-1000)*1e6));
+    };
+    choose(2499000,error(2499000));
+    require(!c.apply()&&!c.active(),"One carrier calibrated two oscillators");
+    choose(9999000,error(9999000));
+    require(!c.active()&&c.preview().find("no consistency check")!=std::string::npos&&c.apply(),
+            "Two USB carriers did not yield an explicit fit");
+    c.configure(settings,"10000000","USB-D");
+    require(std::abs(settings.rx_sample_ppm-30)<.002&&std::abs(settings.rx_shift_hz-2.5)<.00001,
+            "Applied receiver calibration has wrong scale or sign");
+    c.clear();
+    c.configure(settings,"5000000","LSB");
+    require(c.active()&&std::abs(settings.rx_shift_hz+1.25)<.00001,"Clear or retune lost calibration");
+    choose(2499000,0);choose(9999000,0);
+    require(c.apply(),"Re-measurement with active correction failed");
+    c.configure(settings,"10000000","USB");
+    require(std::abs(settings.rx_sample_ppm-30)<.002&&std::abs(settings.rx_shift_hz-2.5)<.00001,
+            "Re-measurement compounded or erased calibration");
+    c.configure(settings,"10000000","AM");
+    require(!settings.rx_shift_hz&&settings.rx_sample_ppm>29,"AM invented a radio correction");
+    c.reset();c.configure(settings,"10000000","USB");
+    require(!c.active()&&!settings.rx_sample_ppm&&!settings.rx_shift_hz,"Reset did not bypass both stages");
+    c.clear();
+    choose(2499000,155505);choose(9999000,173123);
+    auto independent=progress(155505);independent.sample_ppb=-5849;
+    require(c.observe(usb(2499000),independent),"Lost separate subcarrier evidence");
+    c.publish(rows);
+    require(c.toggle(rows.records.front().id)&&!c.can_apply(),"Conflicting independent scale accepted");
+    c.clear();
+    require(c.observe(usb(2499000),independent),"Missing audio scale");
+    c.publish(rows);
+    require(rows.records.size()==2&&c.toggle(rows.records.back().id)&&c.apply(),"Audio-only estimate unavailable");
+    c.configure(settings,"2499000","USB");
+    require(std::abs(settings.rx_sample_ppm+5.849)<1e-5&&!settings.rx_shift_hz,
+            "Audio-only estimate invented a radio correction");
+    c.clear();c.reset();
+    choose(2499000,155505);choose(4999000,111989);choose(9999000,173123);
+    require(!c.can_apply(),"Unstable survey fit accepted");
+}
+#include "test_gui_frequency_choices.inc"
+void time_scan_checks() {
+    using namespace gui::legacy_ui;
+    const auto all=time_queue("all",30.5,-97.8),hf=time_queue("hf",30.5,-97.8);
+    const auto local=time_queue("regional",30.5,-97.8);
+    require(all.size()==24&&hf.size()==6&&local.size()==6,"Unexpected Time scan size");
+    require(std::ranges::any_of(local,[](auto i){return legacy::frequencies()[i].time_preset==legacy::TimePreset::lf60;}),
+            "Regional HF duplicates displaced the nearby LF reference");
+    for(auto i:all) {
+        const auto& row=legacy::frequencies()[i];
+        require(row.dial_hz>=30000&&row.group=="Time","Unsupported preset in time sweep");
+        for(auto j:all)if(i!=j) {
+            const auto& other=legacy::frequencies()[j];
+            require(row.dial_hz!=other.dial_hz||row.radio_mode!=other.radio_mode,"Duplicate scan setting");
+        }
+    }
+    const auto japan=time_queue("regional",37.4,140.85);
+    require(!japan.empty()&&legacy::frequencies()[japan.front()].time_preset==legacy::TimePreset::jjy,
+            "Geographic priority ignored the station");
+    auto quick=TimeDwell::target("quick");
+    legacy::TimeProgress quiet;quiet.live=true;quick.observe(quiet);
+    require(!quick.ready(100),"Wall time alone ended screening");
+    quiet.activity=false;quick.observe(quiet);
+    require(!quick.ready(.49)&&quick.ready(.5),"Half-second screening skipped too early or too late");
+    quick=TimeDwell::target("quick");quiet.activity=true;quick.observe(quiet);
+    require(!quick.ready(1),"Weak narrowband activity skipped");
+    quiet.activity=false;quiet.seconds=20;
+    quick=TimeDwell::target("quick");
+    quiet.carrier.seconds=4;quick.observe(quiet);
+    require(!quick.ready(20)&&!quick.ready(175),"Quick discarded a coherent signal");
+    quick=TimeDwell::target("quick");
+    quiet.carrier.seconds=0;quiet.notice.evidence=legacy::TimeIndicator::code_markers;
+    quick.observe(quiet);require(!quick.ready(20),"Quick discarded weak code markers");
+    auto dwell=TimeDwell::target("standard");
+    require(!dwell.ready(299)&&dwell.ready(300),"Unqualified reference ended scan early or never timed out");
+    Fake f;
+    for(unsigned i=0;i<2;++i) {
+        dwell.observe(f.fix(0,legacy::TimeSource::wwvb_am));f.advance(seconds(60));
+    }
+    legacy::TimeProgress progress;progress.live=true;progress.carrier.seconds=60;
+    for(unsigned i=1;i<=10;++i){progress.seconds=i;dwell.observe(progress);}
+    require(!dwell.ready(244)&&dwell.ready(245),"Consistent references did not satisfy dwell target");
+    progress.seconds=11;progress.carrier.offset_microhz=100000;dwell.observe(progress);
+    require(!dwell.ready(245),"Unstable carrier incorrectly met the target");
+    TimeChoices choices;
+    for(auto [hz,us,km]:std::array<std::array<int,3>,5>{{
+        {60000,10000,1250},{5000000,20000,1250},{40000,300000,9750},{77500,310000,9900},{162000,320000,10100}}})
+        choices.calendar({legacy::TimeSource::wwvb_am,f.wall,f.steady(),true},
+                         {0,f.steady(),f.wall*1000-us},hz,km);
+    require(choices.agreed_since(0)&&!choices.agreed_since(choices.generation()),
+            "Old clocks incorrectly satisfied a fresh scan");
+    require(choices.preview().starts_with("+15.000 ms"),"Farther observations overrode coherent local clocks");
+    TimeScanGoal goal;
+    FrequencyChoices refs;
+    require(goal.revisit(false,true,choices,refs),"Clock agreement alone incorrectly ended frequency search");
+    for(unsigned dial:{2499000,4999000,9999000}) {
+        legacy::TimeProgress beat;beat.live=true;beat.seconds=60;
+        beat.carrier={int(10000-dial/5),0,60};
+        refs.observe({"Time","",dial,"USB",1000,{},"",legacy::TimePreset::wwv_usb},beat);
+    }
+    require(goal.reached(choices,refs)&&!goal.revisit(false,true,choices,refs),
+            "Fresh agreeing clock and frequency references still launched deep scan");
+    const TimeScanGoal fresh{choices.generation(),refs.generation()};
+    require(fresh.revisit(false,true,choices,refs)&&!fresh.revisit(true,true,choices,refs)&&
+            !fresh.revisit(false,false,choices,refs),"Retry used stale evidence, repeated or lacked candidates");
+}
+void manual_choices() {
+    using gui::legacy_ui::TimeChoices;
+    Fake f;
+    TimeChoices choices;
+    gui::ui::FieldState list;
+    const legacy::TimeCorrection pair{0,f.steady(),f.wall*1000};
+    // No historical calibration, malformed phase, out-of-range or auto
+    // selection can enter the set of accepted corrections.
+    auto bad=f.fix();bad.live=false;
+    require(!choices.calendar(bad,pair)&&!choices.phase({500000,1})&&
+            !choices.phase({1,2})&&!choices.ft8(1000001,pair),"Untrusted clock choice accepted");
+    require(choices.phase({25000,3600,f.steady(),pair.wall_us})&&choices.ft8(-5000,pair),
+            "Missing eligible phase choices");
+    choices.publish(list);
+    require(list.records.size()==2&&!choices.selected()&&!choices.toggle("made up"),
+            "New corrections changed the manual set");
+    const auto first=list.records[0].id,second=list.records[1].id;
+    require(choices.toggle(first)&&choices.toggle(second)&&choices.preview().starts_with("+10.000 ms"),
+            "Selected corrections did not preview their signed average");
+    require(choices.toggle(first)&&choices.preview().starts_with("+25.000 ms")&&choices.toggle(first),
+            "Deselecting a correction did not update the average");
+    for(int i=0;i<32;++i)choices.ft8(i,pair);
+    choices.publish(list);
+    std::array<legacy::TimeCorrection,16> out{};
+    require(list.records.size()==16&&choices.selection(out).size()==2,"History replaced an accepted correction");
+    gui::legacy_ui::ClockJob job(f.access(),f.setter());
+    job.hold_average(choices.selection(out));
+    require(job.held()&&job.can_sync()&&job.preview().starts_with("+10.000 ms")&&!f.entered,
+            "Manual average was not frozen before explicit sync");
+    choices.clear();
+    job.sync();wait([&]{return f.entered.load();});f.allow();wait([&]{job.poll();return !job.busy();});
+    require(f.writes==1&&f.written==1800000000010LL&&!job.can_sync(),"Average setter did not apply exactly once");
+    job.release();job.close();
+}
 void delayed_service_and_latest() {
     Fake f;gui::legacy_ui::ClockJob job(f.access(),f.setter());
     require(job.poll()&&!job.poll(),"Unchanged time review caused repeat revisions");
@@ -139,6 +331,12 @@ void monitor_to_clock_controls() {
         throw std::runtime_error("Injected permission failure");
     });
     controller.selected(true);
+    const auto rows=legacy::frequencies();
+    const auto row=std::find_if(rows.begin(),rows.end(),[](const auto& r){
+        return r.time_preset==legacy::TimePreset::pcsk;
+    });
+    require(row!=rows.end(),"Missing PCSK time preset");
+    controller.select(F::legacy_time_preset,std::to_string(1+(row-rows.begin())));
     const auto capture=controller.observer();
     const auto pcm=pcsk_fixture::signal(1000,1.871,std::numbers::pi/5,false,false,false,false,2);
     const auto start=steady_clock::now();
@@ -155,6 +353,13 @@ void monitor_to_clock_controls() {
     const auto& preview=controller.field(F::legacy_time_review).text;
     require((preview.starts_with("+")||preview.starts_with("-"))&&preview.find(" ms | PCSK225")!=preview.npos&&
             preview.find("UNCALIBRATED")!=preview.npos,"Missing signed PCSK clock preview");
+    const auto& choices=controller.field(F::legacy_time_choices).records;
+    require(!choices.empty(),"Live calendar did not produce a correction choice");
+    const auto id=choices.front().id;
+    controller.select(F::legacy_time_choices,id);
+    require(preview.find("mean of 1")!=preview.npos&&!attempts,"Selecting a correction changed the clock");
+    controller.select(F::legacy_time_choices,id);
+    require(preview.find("PCSK225")!=preview.npos,"Deselection did not restore the latest reading");
     controller.activate(C::legacy_sync_clock);
     require(!controller.enabled(C::legacy_sync_clock)&&attempts==0,"Received time bypassed Hold");
     controller.activate(C::legacy_hold_time);
@@ -250,13 +455,17 @@ void world_map_time_preset() {
     wait([&]{controller.poll();return preview.find("2026-12-18")!=preview.npos;});
     require(preview.find("WWVB AM")!=preview.npos,"World map omitted the received UTC source");
     require(preview.find("historical input")!=preview.npos,"Accelerated input was marked as live");
+    require(controller.field(F::legacy_time_choices).records.empty(),"Historical data offered for clock averaging");
+    require(controller.field(F::legacy_frequency_choices).records.empty()&&
+            !controller.enabled(C::legacy_apply_calibration)&&!controller.enabled(C::legacy_reset_calibration),
+            "Historical replay offered frequency correction");
     require(controller.enabled(C::legacy_hold_time),"Decoded historical time could not be reviewed");
     controller.activate(C::legacy_hold_time);
     require(!controller.enabled(C::legacy_sync_clock)&&writes==0,"Decoded audio changed the clock");
     controller.activate(C::legacy_hold_time);
     controller.select(F::legacy_time_preset,"auto");
     controller.poll();
-    require(!controller.enabled(C::legacy_hold_time)&&preview.find("Waiting")!=preview.npos,
+    require(!controller.enabled(C::legacy_hold_time)&&preview.find("Broadcast time off")!=preview.npos,
             "Retuning retained a stale time fix");
     capture({},0);
     controller.close();wait([&]{controller.poll();return controller.ready_to_close();});
@@ -277,7 +486,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
+        consensus_choices();frequency_choices();frequency_defaults();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

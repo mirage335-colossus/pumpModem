@@ -11,6 +11,7 @@ namespace {
 // 9999-12-31T23:59:59.999Z. A finite calendar range prevents arithmetic or
 // platform conversion overflow without restricting the size of a correction.
 constexpr std::int64_t last_utc_ms=253402300799999LL;
+constexpr std::int64_t last_utc_us=last_utc_ms*1000+999;
 std::string received_utc(std::int64_t utc_ms) {
     using namespace std::chrono;
     const sys_seconds time{seconds{utc_ms/1000}};
@@ -28,6 +29,19 @@ long double milliseconds(ClockReview::Clock::time_point value) {
 }
 long double elapsed_ms(ClockReview::Clock::time_point newer,ClockReview::Clock::time_point older) {
     return milliseconds(newer)-milliseconds(older);
+}
+long double elapsed_us(ClockReview::Clock::time_point newer,ClockReview::Clock::time_point older) {
+    using namespace std::chrono;
+    return duration<long double,std::micro>(newer.time_since_epoch()).count()-
+           duration<long double,std::micro>(older.time_since_epoch()).count();
+}
+std::int64_t project_us(std::int64_t target,ClockReview::Clock::time_point at,
+                        ClockReview::Clock::time_point origin) {
+    const auto elapsed=elapsed_us(at,origin);
+    const auto result=static_cast<long double>(target)+elapsed;
+    if(!std::isfinite(result)||elapsed<0||result<0||result>last_utc_us)
+        throw std::runtime_error("Projected time exceeds the supported calendar range");
+    return static_cast<std::int64_t>(std::llround(result));
 }
 std::int64_t projected(const TimeFix& fix,ClockReview::Clock::time_point at) {
     const long double result=fix.utc_ms+elapsed_ms(at,fix.observed);
@@ -134,9 +148,9 @@ void ClockReview::receive(TimeFix fix) {
     catch(...) {rejected_=Rejection::clock;}
     if(rejected_==Rejection::none)latest_=fix;
     else latest_.reset();
-    if(!held_)status_.clear();
+    if(!held())status_.clear();
 }
-void ClockReview::invalidate_latest() {latest_.reset();rejected_=Rejection::none;if(!held_)status_.clear();}
+void ClockReview::invalidate_latest() {latest_.reset();rejected_=Rejection::none;if(!held())status_.clear();}
 bool ClockReview::can_hold() const {
     if(!latest_)return false;
     try {return problem(*latest_,now()).empty();}catch(...) {return false;}
@@ -146,15 +160,66 @@ void ClockReview::hold() {
         "No decoded time is available to hold":rejection_text(rejected_));
     const auto reading=now();
     if(const auto issue=problem(*latest_,reading);!issue.empty())throw std::runtime_error(issue);
-    held_=latest_;held_at_=reading;applied_=write_started_=false;status_.clear();
+    held_=latest_;average_.reset();held_at_=reading;applied_=write_started_=false;status_.clear();
 }
-void ClockReview::release() {held_.reset();held_at_.reset();applied_=write_started_=false;status_.clear();}
+void ClockReview::hold_average(std::span<const TimeCorrection> entries) {
+    if(entries.empty()||entries.size()>16)
+        throw std::runtime_error("Select 1 to 16 live corrections to average");
+    const auto reading=now();
+    if(reading.wall<0||reading.wall>last_utc_ms)
+        throw std::runtime_error("System clock is outside the supported calendar range");
+    std::int64_t sum=0;
+    auto oldest=reading.steady;
+    for(const auto& entry:entries) {
+        const auto age=elapsed_us(reading.steady,entry.observed);
+        if(age<0)throw std::runtime_error("Time observation has a future steady-clock reference");
+        if(age>std::chrono::duration<long double,std::micro>(maximum_age).count())
+            throw std::runtime_error("Time observation is more than one hour old");
+        // Bound each operand before adding. Sixteen values of this size fit
+        // in int64_t, as do the individual wall and correction sums.
+        if(entry.wall_us<0||entry.wall_us>last_utc_us||
+           entry.delta_us < -last_utc_us||entry.delta_us>last_utc_us||
+           entry.wall_us+entry.delta_us<0||entry.wall_us+entry.delta_us>last_utc_us||
+           static_cast<long double>(entry.wall_us+entry.delta_us)+age>last_utc_us)
+            throw std::runtime_error("Projected time exceeds the supported calendar range");
+        const auto wall_change=static_cast<long double>(reading.wall)*1000-entry.wall_us;
+        if(std::abs(wall_change-age)>clock_step_tolerance_ms*1000+reading.spread_ms*1000+1000)
+            throw std::runtime_error("System clock changed before Hold. Select fresh corrections");
+        sum+=entry.delta_us;
+        oldest=std::min(oldest,entry.observed);
+    }
+    const auto count=static_cast<std::int64_t>(entries.size());
+    // Round once to the nearest microsecond, with ties away from zero.
+    auto mean=sum/count;
+    const auto remainder=sum%count;
+    if(std::abs(remainder)*2>=count)mean+=remainder<0?-1:1;
+    const auto target=reading.wall*1000+mean;
+    if(target<0||target>last_utc_us)
+        throw std::runtime_error("Projected time exceeds the supported calendar range");
+    average_=Average{mean,target,static_cast<unsigned>(count),oldest};
+    held_.reset();held_at_=reading;applied_=write_started_=false;status_.clear();
+}
+void ClockReview::release() {held_.reset();average_.reset();held_at_.reset();applied_=write_started_=false;status_.clear();}
+std::string ClockReview::average_problem(const Reading& reading) const {
+    if(!average_||!held_at_)return "Hold selected corrections before syncing";
+    const auto age=elapsed_us(reading.steady,average_->oldest);
+    if(age<0)return "Time observation has a future steady-clock reference";
+    if(age>std::chrono::duration<long double,std::micro>(maximum_age).count())
+        return "Time observation is more than one hour old";
+    try {project_us(average_->target_us,reading.steady,held_at_->steady);}
+    catch(const std::exception& error) {return error.what();}
+    return {};
+}
 std::string ClockReview::sync_problem(const Reading& reading) const {
-    if(!held_||!held_at_)return "Hold a decoded time before syncing";
+    if(!held()||!held_at_)return "Hold a decoded time before syncing";
     if(applied_)return "This held time has already been applied. Hold again to review another adjustment";
     if(write_started_)return "Clock application was attempted. Hold again to retry";
-    if(const auto issue=problem(*held_,reading);!issue.empty())return issue;
-    if(!held_->live)return "Historical time can be inspected but cannot set the system clock";
+    if(average_) {
+        if(const auto issue=average_problem(reading);!issue.empty())return issue;
+    } else {
+        if(const auto issue=problem(*held_,reading);!issue.empty())return issue;
+        if(!held_->live)return "Historical time can be inspected but cannot set the system clock";
+    }
     if(!setter_)return "System clock synchronization is unavailable on this platform";
     const auto steady_delta=elapsed_ms(reading.steady,held_at_->steady);
     const auto wall_delta=static_cast<long double>(reading.wall)-held_at_->wall;
@@ -167,6 +232,26 @@ bool ClockReview::can_sync() const {
     try {return sync_problem(now()).empty();}catch(...) {return false;}
 }
 std::string ClockReview::preview(std::string_view activity) const {
+    if(average_) {
+        try {
+            const auto reading=now();
+            if(const auto issue=average_problem(reading);!issue.empty())return issue;
+            std::string banner(activity);
+            if(banner.empty()&&!write_started_)banner=sync_problem(reading);
+            if(banner.empty())banner=status_;
+            auto lines=banner_lines(banner);
+            const auto target=project_us(average_->target_us,reading.steady,held_at_->steady);
+            const auto correction=static_cast<long double>(target)-static_cast<long double>(reading.wall)*1000;
+            char label[96];
+            std::snprintf(label,sizeof label,"%+.3f ms | mean of %u | %s",
+                static_cast<double>(correction/1000),average_->count,applied_?"applied":"held");
+            lines.emplace_back(label);
+            lines.emplace_back("UNCALIBRATED receive path");
+            std::string result;
+            for(const auto& line:lines) {if(!result.empty())result+='\n';result+=shorten(line,68);}
+            return result;
+        }catch(const std::exception& error) {return error.what();}
+    }
     const auto& fix=held_?held_:latest_;
     if(!fix)return rejected_==Rejection::none?"Waiting for a valid time signal":rejection_text(rejected_);
     try {
@@ -209,14 +294,17 @@ void ClockReview::sync(std::stop_token stop) {
         auto reading=now();
         if(stop.stop_requested())throw std::runtime_error("System clock synchronization cancelled");
         if(const auto issue=sync_problem(reading);!issue.empty())throw std::runtime_error(issue);
-        const auto target=projected(*held_,reading.steady);
+        const auto target=average_?project_us(average_->target_us,reading.steady,held_at_->steady):
+                                   projected(*held_,reading.steady)*1000;
         write_started_=true;
-        setter_(target*1000,reading.steady,stop);
+        setter_(target,reading.steady,stop);
         // A successful setter has already affected global state. Consume this
         // hold even if independent readback cannot confirm the requested value.
         applied_=true;
         reading=now();
-        const auto expected=projected(*held_,reading.steady);
+        const auto expected=average_?static_cast<long double>(
+            project_us(average_->target_us,reading.steady,held_at_->steady))/1000:
+            static_cast<long double>(projected(*held_,reading.steady));
         if(std::abs(static_cast<long double>(reading.wall)-expected)>
            clock_step_tolerance_ms+reading.spread_ms)
             throw std::runtime_error("System clock was updated, but readback differs from the requested time by more than 50 ms");
@@ -225,7 +313,14 @@ void ClockReview::sync(std::stop_token stop) {
     catch(...) {status_="System clock service failed";throw std::runtime_error(status_);}
 }
 void ClockReview::finish_sync(const ClockReview& attempt) {
-    if(!held_||!attempt.held_||held_->source!=attempt.held_->source||
+    if(average_||attempt.average_) {
+        if(!average_||!attempt.average_||!held_at_||!attempt.held_at_||
+           average_->target_us!=attempt.average_->target_us||
+           average_->delta_us!=attempt.average_->delta_us||
+           average_->count!=attempt.average_->count||average_->oldest!=attempt.average_->oldest||
+           held_at_->steady!=attempt.held_at_->steady||held_at_->wall!=attempt.held_at_->wall)
+            throw std::runtime_error("Clock application result no longer matches the held average");
+    } else if(!held_||!attempt.held_||held_->source!=attempt.held_->source||
        held_->utc_ms!=attempt.held_->utc_ms||held_->observed!=attempt.held_->observed||
        held_->live!=attempt.held_->live||held_->uncertainty_ms!=attempt.held_->uncertainty_ms)
         throw std::runtime_error("Clock application result no longer matches the held time");

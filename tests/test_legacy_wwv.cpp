@@ -107,6 +107,55 @@ void interruptions_and_noise() {
         check(decode(audio(ordinary(),wrong)).empty(),"WWV accepted time-like keying on an unrelated subcarrier");
     }
 }
+void folded_clock() {
+    // Strong gain changes defeat a six-second peak reference. The USB
+    // carrier still provides a phase reference during the low intervals.
+    auto pcm=audio(ordinary(),Sound{.skip=.233});
+    std::mt19937 rng(4711);
+    std::normal_distribution<float> noise(0,.008f);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        const double t=double(i)/rate;
+        const double gain=std::fmod(t+.233,4.)<2?.20:1.;
+        pcm[i]=static_cast<float>(gain*(.62+pcm[i])*std::cos(2*std::numbers::pi*1002.75*t+.21))+noise(rng);
+    }
+    unsigned fixes=0,seconds=0;
+    WwvDecoder d([&](double,TimeSource source,std::int64_t utc,std::uint64_t sample){
+        check(source==TimeSource::wwv,"Wrong time source for fitted code");
+        const double edge=(utc-1797575400000LL)/1000.-.233;
+        check(std::abs(double(sample)/rate-edge)<.016,"Fitted USB clock edge drifted");
+        ++fixes;
+    },{},true,{},[&](unsigned period,unsigned second,std::uint64_t sample){
+        check(period==1&&second==0&&sample<pcm.size(),"Unexpected partial phase");
+        ++seconds;
+    });
+    for(std::size_t i=0;i<pcm.size();i+=389)
+        d.push(std::span(pcm).subspan(i,std::min<std::size_t>(389,pcm.size()-i)));
+    check(fixes&&seconds,"No time recovered under periodic gain changes");
+
+    // An hour or date conflict preserves the minute of the hour. If the
+    // minute conflicts as well, only the second in the minute is known.
+    auto conflict=ordinary();
+    conflict[2]=frame(26,353,7,32);
+    conflict[3]=frame(26,353,7,43);
+    unsigned hour=0,minute=0;
+    WwvDecoder disagree([](double,TimeSource,std::int64_t,std::uint64_t) {
+        throw std::runtime_error("Inconsistent calendars became a UTC fix");
+    },{},false,{},[&](unsigned period,unsigned second,std::uint64_t) {
+        if(period==3600&&second==32*60+59)++hour;
+        else if(period==60&&second==59)++minute;
+        else check(period==1&&second==0,"Impossible clock phase");
+    });
+    auto signal=audio(conflict);
+    signal.resize(signal.size()+rate);
+    disagree.push(signal);
+    check(hour==1&&minute==1,"Lost useful phase when civil time disagreed");
+    std::normal_distribution<float> hiss(0,.12f);
+    for(auto& x:signal)x=hiss(rng);
+    WwvDecoder reject({}, {},false,{},[](unsigned,unsigned,std::uint64_t){
+        throw std::runtime_error("Noise became a phase suggestion");
+    });
+    reject.push(signal);
+}
 void usb_and_unverified_activity() {
     // An SSB receiver tuned 1 kHz below the RF carrier translates the
     // modulation to 900/1100 Hz. Generate the RF envelope independently of
@@ -195,7 +244,7 @@ void hla_partial() {
 int main() {
     try {
         acquisition();gain_and_frequency();invalid_fields();rollovers();interruptions_and_noise();
-        usb_and_unverified_activity();hla_partial();
+        folded_clock();usb_and_unverified_activity();hla_partial();
         std::cout<<"WWV/WWVH calendar, sample epochs, acquisition and rejection checks passed\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
     return 0;

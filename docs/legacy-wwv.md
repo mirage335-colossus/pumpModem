@@ -12,29 +12,46 @@ second. The minute begins with no subcarrier pulse. Six long markers
 separate the date fields. The transmitted date describes the minute's
 beginning, even though its full code is received almost a minute later.
 
-Use AM or AM-D on the IC-7100 and send AF audio to the application. Select
+Choose a WWV/WWVH entry in **World map → Time signal** or **Frequencies →
+Time** to enable this receiver. Entering the same frequency manually leaves
+broadcast time decoding off. For the AM entry, use AM or AM-D on the
+IC-7100 and send AF audio to the application. Select
 the lowest available RX high-pass setting and ensure the 100 Hz component
 reaches capture. Set **USB Audio SQL** to **OFF (OPEN)**. The
 [Icom connector instructions](https://www.manualowl.com/m/Icom/IC-7100/Manual/366347?page=331)
 distinguish AF output from the DRM IF output and describe the squelch gate.
-The IC-7100 hardware path has not been measured here.
 
 If the 100 Hz component is missing, select the station's **USB** entry.
 Its dial is 1000 Hz below the carrier, so both AM sidebands lie in the
 SSB passband. The native receiver uses the carrier beat to recenter the
 900 and 1100 Hz projections and consolidates duplicate calendar reports.
 This route was exercised with synthetic beats including ±10 Hz errors.
+In the [IC-7100 survey](legacy-time-survey.md#longer-recordings) USB-D
+recordings yielded validated WWV/WWVH times on 5 and 2.5 MHz and a
+repeatable second boundary on 10 MHz. The AM checks were too short for
+a comparable calendar test.
 A weak carrier, incompatible audio filter or selective fade can prevent lock.
 The modulation follows [NIST SP 559](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication559r1.pdf#page=90).
 
 ## Timing and validation
 
 The decoder processes 8000 Hz mono capture in 80-sample coherent intervals.
-It measures the 100 Hz envelope, classifies pulse widths and checks plateau
-phase advance. The latter requires a coherent carrier within approximately
+The pulse-edge path measures the 100 Hz envelope, classifies pulse widths
+and checks plateau phase advance. The latter requires a coherent carrier within approximately
 3 Hz of nominal. An early width-only implementation also accepted valid
 date keying on a 90 Hz carrier. The phase check rejects that case and the
 retained 110, 150 and 200 Hz controls.
+
+The second path handles abrupt gain changes that make a common peak
+threshold unreliable. On USB it follows the carrier phase, aligns the
+conjugate sidebands and combines them. It stores 63 seconds of complex
+projections. For each candidate alignment it folds 60 seconds onto a
+one-second grid, normalizing and limiting each second's contribution
+before locating the common leading edge. Each pulse is compared with
+its own early and quiet levels. Integration in blocks of at most 80 ms
+limits cancellation when phase changes. For ambiguous pulses the receiver
+also tests the component in phase with the start of that pulse. It uses
+neither the computer's time nor a guessed date to supply missing digits.
 
 A received marker followed by the missing-second gap establishes a candidate
 minute. All 59 transmitted elements, six markers, fixed zero positions,
@@ -45,11 +62,23 @@ almost three minutes. Missing or inconsistent elements discard confirmation.
 This follows the repeated-frame check discussed in the
 [NIST users' manual](https://tf.nist.gov/general/pdf/1792.pdf#page=110).
 
-The callback pairs UTC milliseconds for the most recently decoded second
-59 with that second's native sample count. It removes the known 30 ms
-transmitter offset and the envelope interval's half-window delay. It reads
-no host clock. Calendar years are interpreted as 2000–2099. A warned
-June or December leap-second minute is withheld until subsequent ordinary
+The receiver can retain **relative phase** when a date is unavailable.
+If the two 30-second halves locate the leading edge within 20 ms of
+each other, it can report the nearest one-second boundary. When two
+individually valid frames arrive a minute apart but disagree on the date
+or hour, the decoder can keep minutes and seconds within the hour if
+those fields advanced correctly. If even the minutes conflict, it keeps
+only the second within the minute. The [clock review](legacy-clock.md)
+uses the nearest cycle for such a cue. A wrong local cycle, interfering
+signal or propagation delay can still give a misleading correction.
+No disputed calendar supplies a UTC fix.
+
+The calendar callback pairs UTC milliseconds for the most recently decoded
+second 59 with that second's native sample count. The edge path removes
+the known 30 ms transmitter offset and the envelope interval's half-window
+delay. The folded path includes the transmitter offset in its edge search.
+Neither path reads the host clock. Calendar years are interpreted as
+2000–2099. A warned June or December leap-second minute is withheld until subsequent ordinary
 frames agree. The decoder never interprets 23:59:60 as a POSIX timestamp.
 
 Millisecond display units do not establish millisecond accuracy. These
@@ -63,6 +92,16 @@ and [Fernandes et al. 2026](https://doi.org/10.3389/fspas.2026.1713968)
 also show why one stationary, noise-free path cannot qualify HF reception.
 The application must anchor this sample count to actual capture time and
 advance a held observation by elapsed monotonic time before clock adjustment.
+
+## Folded reception checks
+
+The native regression uses a USB beat at 1002.75 Hz with additive noise
+and a repeating fivefold amplitude change. It requires both a full fix
+and a phase cue. Separate cases preserve the lower-order time fields
+through hour and minute conflicts, reject a disputed UTC date and withhold
+phase suggestions on the noise control. The [recorded results](legacy-time-survey.md)
+also include a carrier with no recoverable calendar. The tests do not
+measure the absolute delay through the antenna, radio and audio path.
 
 ## Checks on 18 December 2026
 

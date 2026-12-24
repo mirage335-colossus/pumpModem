@@ -49,6 +49,155 @@ alone does not reject a valid signal, since the system date may be wrong.
 Historical recordings can be held and inspected when the capture owner
 marks them as historical. They cannot enable clock synchronization.
 
+## Scan and review several references
+
+On **Legacy Modem → World map**, choose a scope and a precision target,
+then **Scan time · IC-7100**. The scan uses direct USB control and the
+paired codec for a receive-only scan. **Stop time scan** or leaving
+World map ends it early. Check the site shown above the map. Change it
+by applying the local station on Legacy Satellite. A saved station is
+used when available, otherwise the initial location is Cedar Park, Texas.
+
+* **Regional** ranks supported calendar services by
+  [estimated station distance](legacy-time-geography.md). It visits three
+  to six presets, favoring nearby LF and USB references. It prefers USB
+  over a duplicate filtered WWV AM path.
+* **WWV USB** visits the six off-carrier USB presets from 2.5 to 25 MHz.
+* **All supported** visits each of the 24 distinct supported IC-7100
+  dial and mode combinations in each full sweep, including AM and marker services.
+  Where several services share a setting the closest plausible service
+  supplies the decoder profile. Select an alternate service directly if
+  needed. The ordinary Frequencies scan queue remains unchanged.
+
+The [scan controller](../src/gui/legacy/time_scan.hpp) starts dwell with
+acknowledged tuning and fresh capture. A capture break restarts dwell.
+Physical PTT pauses scanning. These targets describe **repeatability**.
+They cannot guarantee accuracy or even reception.
+
+| Target | Continuous listening per setting | Dated observations | Adjacent time tolerance | Beat tolerance |
+| --- | --- | ---: | ---: | ---: |
+| Quick | 180–210 s | 1 | No comparison with one frame | 50 mHz |
+| Standard | 245–300 s | 2 | 50 ms | 10 mHz |
+| Fine | 365–540 s | 4 | 10 ms | 5 mHz |
+
+**Quick** is the default. It first checks 0.5 seconds of actual audio
+for a narrow line near the reference or matching WWV sidebands.
+Tuning, audio startup and polling take additional time. A quiet result
+advances the scan. A candidate gets the longer dwell in the table.
+The [activity screen](../include/datapump/legacy/time_activity.hpp)
+cannot identify a broadcast or authorize a correction.
+
+When the first sweep has both fresh clock agreement and a consistent
+two-oscillator proposal, the scan finishes. Otherwise it revisits
+quiet or inconclusive settings once at Standard depth and can finish
+early when both goals are met. Agreement means at least two full UTC
+readings on different carriers within the time tolerance, plus
+at least three consistent USB carriers or two agreeing audio scales and
+two consistent USB carriers. Older selections cannot count as new
+observations. The active scan can always be stopped.
+
+For weak signals, suspected spoofing or a deliberate cross-check, choose
+**Standard** or **Fine** from the start. These visit all settings in
+the chosen scope without using the half-second shortcut or ending the
+sweep on early agreement. Neither mode authenticates the stations.
+
+After the minimum, a run of consistent decoded edges and ten consecutive
+stable carrier readings allow an early advance. A weak, unidentified or
+marker-only signal gets the full budget if audio continues. Timeouts
+advance the scan even when precision remains unknown. The complete sweep
+can take longer than the one-hour review lifetime. Use Regional for a
+shorter comparison or stop to review before early readings expire.
+
+The time list retains up to 16 numeric corrections. It initially checks
+the largest untied strict majority within 100 ms, requiring at least two
+distinct RF frequencies. Only the most recent full calendar on each
+frequency votes. With at least two regional readings, those more than
+3,000 km farther away than the nearest reference are left for manual
+review. Distance is a heuristic for propagation conditions. Many outlets
+can share a reference clock. Vote counts do not establish independence,
+authenticity or a propagation delay. There is no automatic time-zone
+shift. Stations with a valid date that differs by an hour or day may
+still provide a **1 h** alternative using the nearest hour.
+
+Click a row to take over selection. **Hold average** freezes the arithmetic
+mean of the checked signed offsets, rounded once to microseconds. Check the
+count, range, sign and any ambiguity before **Sync system clock**. With
+nothing checked, **Hold latest time** still reviews an individual full
+reading. A capture gap invalidates the current decoder, while recent
+numeric choices remain available across retunes. Stale choices and
+choices invalidated by a local clock step expire. **Clear received** clears
+the lists and restores automatic selection. Release an existing hold
+separately. A change in selection never initiates a clock write.
+
+### Partial time
+
+Relative estimates are initially unchecked. The WWV detector can supply
+the nearest second, minute or hour when the date is unresolved. The FT8
+cue uses three to five distinct recent live slots with corrections within
+one second of the expected starts and no more than 250 ms total spread.
+The median slot offset assumes the nearest 15-second cycle. It is affected
+by the transmitting clock and path. FT4, archived searches, an isolated
+FT8 decode and an unresolved tick do not contribute. Check the local
+cycle before selecting any relative estimate. A wrong cycle can look
+precise. Only explicit Time presets enable broadcast time decoding.
+
+## Session frequency calibration
+
+The separate frequency list offers measured audio scale and USB carrier
+observations. Use one radio and one audio device throughout. Verify the
+references before accepting them. Select **Apply calibration** to compensate
+Legacy live receive audio. **Reset calibration** restores both values to
+zero. The applied pair survives Clear received, tuning changes and audio
+restarts in the same process. Closing the application discards it. A device
+change may invalidate it, so reset before using different hardware.
+
+The measurements are oscillator error estimates in parts per million.
+Positive baseband means a fast sampling clock. Positive shift means a high
+local oscillator. Data Pump compensates sample rate first, then translates
+the sideband in the appropriate direction, upward for USB and downward for
+LSB. It leaves AM and FM untranslated. Unknown dials and translations
+outside ±2 kHz also omit RF translation. The correction applies to
+Legacy-owned receive PCM before its decoders and observers. It changes no
+transmitter, physical oscillator, CI-V dial, Matrix or Fast audio, or system
+clock. A borrowed capture retains its owner's processing. At zero, the
+original audio bypasses both correction stages. A new capture timestamp
+anchors the input sample position at the corrected rate. Output time
+advances at 8 kHz, subtracting the translation filter's 64-sample delay
+where active. This avoids applying the same ppm twice to elapsed time.
+
+For nominal USB beat `N`, dial `D`, fractional audio error `a` and fractional
+RF error `b`, the measured raw beat is `(N − D b)/(1 + a)`. The
+[cross-frequency fit](../include/datapump/legacy/frequency_fit.hpp) solves
+for both errors from separated dials without requiring a multi-tone
+station. Re-observation reverses existing corrections first. One carrier
+alone cannot identify both unknowns. Two points determine both unknowns
+but provide no residual check. A third frequency provides a useful test.
+The fit rejects poor separation, more than 15 mHz RMS or 30 mHz worst
+residual, and solutions outside ±200 ppm audio or ±20 ppm RF. Geometry
+screening assumes 5 mHz per beat. These are engineering filters, not
+guarantees about the radio or the ionosphere.
+
+The [independent scale measurement](../include/datapump/legacy/time_scale.hpp)
+uses the keyed 100 Hz WWV modulation in AM or the phase difference between
+the two translated sidebands in USB. It checks pulse structure and phase
+consistency over 30–60 seconds. With independently selected scales,
+Data Pump averages them and uses the selected USB beats to estimate mean
+fractional RF error. Audio-only selection preserves the current shift
+correction. Disagreement can disable Apply. Click to exclude questionable
+readings and check that the remaining observations still constrain the fit.
+
+The [default selection](../src/gui/legacy/frequency_choices.hpp) looks
+for an untied majority across distinct frequencies. Two independent
+audio estimates within 10 ppm can support an audio correction. Adding
+two consistent RF beats can then estimate shift. Without that audio
+consensus at least three consistent carriers are required, and a lone
+independent scale must also agree when available. Closer paths get
+preference where the fit remains usable. A manually selected pair can
+still be reviewed. No observations change the receiver until Apply.
+A steady tone could be interference. See the
+[Cedar Park survey](legacy-time-survey.md#comparing-frequency-references)
+for a pair that gives a precise-looking but unreliable answer.
+
 ## Numeric boundary for radio time
 
 An unauthenticated transmitter can send a plausible but false date. Verify
@@ -173,3 +322,22 @@ The default readers are inspected without invoking their setter. No test
 changes the host clock. These checks establish the calculation and action
 boundary. They do not qualify physical time-transfer accuracy or prove
 that a particular installation has clock-setting permission.
+
+## Reception and calibration checks on 23 December 2026
+
+The [recorded survey](legacy-time-survey.md) covers the original
+hardware observations and native replay. The GUI tests use a simulated
+radio, injected elapsed time and fake clock setters. They exercise all six
+WWV USB settings, the single deeper pass after an inconclusive sweep,
+page exit and restoration of the prior scan queue and radio state.
+Separate tests check that new agreeing time and frequency measurements
+suppress the second pass. The half-second screen needs 4,000 samples.
+Synthetic silence, noise, stray tones and weak references exercise that
+decision separately from full calendar validation.
+
+Receive calendar tests compare the physical time of corrected PCM after
+300 and 540 seconds with positive and negative 200 ppm input errors.
+They exercise loss and replacement of hardware timing anchors. Without
+separate input and output rates an extra ppm factor would produce 60
+and 108 ms error at those durations. These arithmetic and integration
+tests cannot bound the delay of an actual sound card or receiver.

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -29,6 +30,15 @@ struct ClockAccess {
     // GUI platform services use the dated Setter interface below instead.
     std::function<void(std::int64_t)> set_system_ms;
 };
+// An operator-visible live correction paired with the local wall and
+// monotonic clocks at observation. Positive values advance the local clock.
+// The producer must exclude historical and unvalidated observations.
+struct TimeCorrection {
+    std::int64_t delta_us=0;
+    std::chrono::steady_clock::time_point observed{};
+    std::int64_t wall_us=0;
+};
+static_assert(std::is_trivially_copyable_v<TimeCorrection>);
 // GUI-owned state. Receiving or holding time never invokes the setter.
 class ClockReview {
 public:
@@ -44,10 +54,14 @@ public:
     void receive(TimeFix);
     void invalidate_latest();
     std::string preview(std::string_view activity={}) const;
-    bool has_reading() const {return held_||latest_;}
+    bool has_reading() const {return held_||average_||latest_;}
     bool can_hold() const;
     void hold();
-    bool held() const {return held_.has_value();}
+    // Snapshot the arithmetic mean of explicitly selected live corrections.
+    // This never sets the clock. Each entry's age and wall continuity are
+    // checked again before a write.
+    void hold_average(std::span<const TimeCorrection>);
+    bool held() const {return held_.has_value()||average_.has_value();}
     void release();
     bool can_sync() const;
     // Explicit user action only. Rechecks freshness and the host clock before
@@ -67,9 +81,16 @@ private:
     Reading now() const;
     std::string problem(const TimeFix&,const Reading&) const;
     std::string sync_problem(const Reading&) const;
+    std::string average_problem(const Reading&) const;
+    struct Average {
+        std::int64_t delta_us=0, target_us=0;
+        unsigned count=0;
+        Clock::time_point oldest{};
+    };
     ClockAccess access_;
     Setter setter_;
     std::optional<TimeFix> latest_,held_;
+    std::optional<Average> average_;
     std::optional<Reading> held_at_;
     Rejection rejected_=Rejection::none;
     bool applied_=false,write_started_=false;

@@ -51,7 +51,7 @@ private:
     std::string scan_dial_,scan_sideband_;
     double next_usb_=0,settle_until_=0,last_poll_=0;
     bool visible_=false,ready_=false,requested_=false,edited_=false,scanning_=false,scan_warning_=false;
-    bool time_=false;
+    bool time_=false,scan_time_=false;
     struct Playback;
     std::shared_ptr<Playback> playback_;
     void disarm();

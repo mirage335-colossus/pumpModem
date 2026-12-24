@@ -62,7 +62,17 @@ you review a held observation. Check the source and listen for evidence
 of live reception. A recording played at normal speed can pass the
 cadence check. The broadcast has no Legacy signature.
 
-Choose **Hold latest time** and review the correction again. Choose
+For automatic comparisons, keep **Regional** and **Quick** and
+press **Scan time · IC-7100**. Quick checks half a second of audio
+per setting and stays on promising signals. With insufficient agreement
+it revisits weak or quiet frequencies at greater depth. Choose Standard
+or Fine to check the entire scope without fast skips. Review the checked rows. Click a row to include or exclude it.
+**Hold average** reviews the selected offsets. **Apply calibration**
+independently applies the frequency estimates to Legacy reception until
+reset or exit. See [scan targets and calibration](legacy-clock.md#scan-and-review-several-references)
+for listening times, the station location, selection criteria and limits.
+
+For a single reading, choose **Hold latest time** and review the correction again. Choose
 **Release time** to return to the latest observation or **Sync system
 clock** to apply the held one. Receiving and holding leave the clock
 untouched. Browser builds have no system clock setter. See the

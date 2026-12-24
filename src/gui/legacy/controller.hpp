@@ -36,7 +36,7 @@ public:
     std::optional<double> scale_ft_dial_hz() const;
     bool tune_scale(const ScalePoint&);
     void console_page(bool);
-    void radio_page(bool);
+    void radio_page(bool,bool time_page=false);
     void set_ft_intensive(bool);
     void satellite_page(bool);
     void set_station_gain(const std::string&);

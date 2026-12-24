@@ -690,14 +690,21 @@ void radio_and_keying() {
           app.field(F::legacy_profile).selected=="bpsk125"&&app.field(F::legacy_carrier).text=="1000",
           "Time reference changed the chat mode or failed to load radio settings");
     app.edit(console_dial,"24999000");
-    check(app.field(F::legacy_rf_detail).text.find("MIKES")!=std::string::npos,
-          "Manual 25 MHz tuning hid the UTC/civil-time ambiguity");
+    check(app.field(F::legacy_rf_detail).text.find("Radio time decoding is off")!=std::string::npos,
+          "Manual tuning unexpectedly enabled radio time decoding");
     app.select(F::legacy_frequency_group,"Olivia");
     const auto olivia=app.field(F::legacy_frequencies).records.front().id;
     app.select(F::legacy_frequencies,olivia);
     check(app.field(F::legacy_profile).selected=="olivia8-250"&&app.field(F::legacy_carrier).text=="1500"&&
           app.field(F::legacy_sideband).selected=="USB","Calling preset did not apply modem settings");
     app.select_page(P::legacy_map);
+    check(app.field(F::legacy_time_scan_scope).selected=="regional"&&
+          app.field(F::legacy_time_precision).selected=="quick"&&
+          control(F::legacy_frequency_choices).list_row_height>=33&&
+          control(F::legacy_time_choices).list_row_height>=33,
+          "World map lacks automatic reference controls");
+    app.select(F::legacy_time_precision,"fine");
+    check(app.field(F::legacy_time_precision).selected=="fine","Time precision selection ignored");
     const auto& time_picker=app.field(F::legacy_time_preset);
     check(control(F::legacy_time_preset).kind==ui::Kind::choice&&time_picker.selected=="auto",
           "World map needs a current-dial time reference selector");

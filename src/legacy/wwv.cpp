@@ -15,7 +15,168 @@ constexpr double peak_decay=.9983347214509387; // exp(-10 ms / 6 s)
 struct Pulse {std::uint64_t origin;int value;};
 struct Frame {std::uint64_t origin;std::int64_t utc_ms;};
 struct HlaFrame {std::uint64_t origin;unsigned day,hour,minute;};
+std::optional<std::int64_t> calendar(const std::array<int,60>& bits) {
+    for(int i=1;i<60;++i) {
+        if(i%10==9) {if(bits[i]!=2)return std::nullopt;}
+        else if(bits[i]<0||bits[i]>1)return std::nullopt;
+    }
+    // Fixed unweighted elements in the present NIST frame. The early
+    // control positions 1..3 are kept independent of UTC calendar data.
+    constexpr unsigned zero[]={8,14,18,24,27,28,34,42,43,44,45,46,47,48};
+    for(auto i:zero)if(bits[i]!=0)return std::nullopt;
+    const auto digit=[&](unsigned start,unsigned count) {
+        unsigned value=0;
+        for(unsigned i=0;i<count;++i)value|=static_cast<unsigned>(bits[start+i])<<i;
+        return value;
+    };
+    const auto year_units=digit(4,4),year_tens=digit(51,4);
+    const auto min_units=digit(10,4),min_tens=digit(15,3);
+    const auto hour_units=digit(20,4),hour_tens=digit(25,2);
+    const auto day_units=digit(30,4),day_tens=digit(35,4),day_hundreds=digit(40,2);
+    if(year_units>9||year_tens>9||min_units>9||min_tens>5||
+       hour_units>9||hour_tens>2||day_units>9||day_tens>9||day_hundreds>3)return std::nullopt;
+    const unsigned y=2000+year_tens*10+year_units;
+    const unsigned h=hour_tens*10+hour_units,m=min_tens*10+min_units;
+    const unsigned d=day_hundreds*100+day_tens*10+day_units;
+    using namespace std::chrono;
+    const year yy{static_cast<int>(y)};
+    if(h>23||d<1||d>(yy.is_leap()?366u:365u))return std::nullopt;
+    const auto date=sys_days(yy/January/1)+days(d-1);
+    const year_month_day civil{date};
+    // POSIX milliseconds cannot represent 23:59:60. Await a fresh pair
+    // of ordinary frames across a possible leap-second minute.
+    if(h==23&&m==59&&(bits[2]||bits[3])&&
+       ((civil.month()==June&&civil.day()==day(30))||
+        (civil.month()==December&&civil.day()==day(31))))return std::nullopt;
+    return duration_cast<milliseconds>(date.time_since_epoch()+hours(h)+minutes(m)).count();
 }
+}
+
+// A peak detector can lose a complete minute to a single static crash or
+// AGC step. Fold the common leading edge across a minute, then integrate
+// each symbol on both sides of the three possible falling edges. No local
+// date, phase of the host clock, or predicted field value enters the fit.
+struct WwvDecoder::Matched {
+    using IQ=std::complex<double>;
+    static constexpr unsigned length=100; // 10 ms projections per second
+    std::array<IQ,63*length> history{};
+    std::uint64_t count=0;
+    std::optional<Frame> prior;
+    Announce announce;
+    Activity activity;
+
+    Phase cue;
+    Matched(Announce out,Activity seen,Phase partial)
+        :announce(std::move(out)),activity(std::move(seen)),cue(std::move(partial)) {}
+    IQ at(std::uint64_t t) const {return history[t%history.size()];}
+    // Average the complex subcarrier before taking the magnitude. A pulse
+    // on a nearby but unrelated tone loses coherence inside each plateau.
+    double level(std::uint64_t t,unsigned first,unsigned end) const {
+        // Integrate for up to 80 ms at a time. A phase rotation in a
+        // selective fade must not cancel the whole 240 ms decision.
+        double total=0;
+        for(unsigned i=first;i<end;i+=8) {
+            IQ sum{};
+            for(unsigned j=i;j<std::min(i+8,end);++j)sum+=at(t+j);
+            total+=std::abs(sum);
+        }
+        return total/(end-first);
+    }
+    std::optional<unsigned> phase(unsigned first=2,unsigned seconds=60) const {
+        // Normalizing each second separately keeps one loud fade recovery
+        // or splatter burst from determining the clock of the entire frame.
+        std::array<double,length> fold{};
+        unsigned good=0;
+        for(unsigned s=first;s<first+seconds;++s) {
+            const auto t=count-s*length;
+            std::array<double,length> row{};
+            double sum=0;
+            for(unsigned i=0;i<length;++i) {
+                row[i]=level(t+i-2,0,5);
+                sum+=row[i];
+            }
+            if(sum<1e-4)continue;
+            for(unsigned i=0;i<length;++i)fold[i]+=std::min(4.,row[i]*length/sum);
+            ++good;
+        }
+        if(good*12<seconds*11)return {};
+        double best=0;
+        unsigned position=0;
+        for(unsigned i=0;i<length;++i) {
+            double score=0;
+            for(unsigned k=0;k<15;++k)
+                score+=fold[(i+3+k)%length]-fold[(i+3+length-1-k)%length];
+            if(score>best){best=score;position=i;}
+        }
+        if(best<good*4.)return {};
+        return position;
+    }
+    int symbol(std::uint64_t t) const {
+        const double start=level(t,5,18),middle=level(t,23,47);
+        const double late=level(t,53,77),floor=level(t,83,97);
+        if(start<1e-5)return -1;
+        const double cut=.5*(start+floor);
+        if(floor<=.58*start) {
+            if(middle>=cut)return late<cut?1:2;
+            if(late<cut)return 0;
+        }
+        // During a fade the magnitude of noise biases the quiet windows
+        // upward. Re-measure an ambiguous pulse along its own leading
+        // phasor. Refuse incoherent starts and unexplained late energy.
+        const auto mean=[&](unsigned first,unsigned stop) {
+            IQ sum{};
+            for(unsigned i=first;i<stop;++i)sum+=at(t+i);
+            return sum/double(stop-first);
+        };
+        const auto ref=mean(5,18);
+        if(std::abs(ref)<.75*start)return -1;
+        const double off=(mean(83,97)/ref).real();
+        const double m=(mean(23,47)/ref).real(),l=(mean(53,77)/ref).real();
+        if(std::abs(off)>.58||m<-.45||l<-.45)return -1;
+        const auto threshold=.5*(1.+std::max(0.,off));
+        if(m<threshold)return l<threshold?0:-1;
+        return l<threshold?1:2;
+    }
+    void push(IQ x) {
+        history[count%history.size()]=x;
+        if(++count%length||count<62*length)return;
+        if(prior&&count*cycle>prior->origin+123*rate)prior.reset();
+        const auto edge=phase();
+        if(!edge)return;
+        // End at the newest fully received second, irrespective of the
+        // capture start. The previous minute must also end in a marker.
+        const auto t=count-61*length+*edge;
+        // A repeatable leading edge is useful even if the calendar never
+        // locks. Demand agreement in separate halves and limit reporting.
+        if(cue&&count%(30*length)==2*length) {
+            const auto a=phase(2,30),b=phase(32,30);
+            if(a&&b&&std::abs(std::remainder(double(*a)-*b,double(length)))<=2)
+                cue(1,0,(t+59*length)*cycle);
+        }
+        if(symbol(t+59*length)!=2||symbol(t-length)!=2)return;
+        if(symbol(t+9*length)!=2||symbol(t+19*length)!=2)return;
+        const double gap=level(t,5,18);
+        if(gap>.30*(level(t-length,5,18)+level(t+length,5,18)))return;
+        std::array<int,60> decoded{};
+        for(unsigned i=1;i<60;++i)decoded[i]=symbol(t+i*length);
+        const auto utc=calendar(decoded);
+        if(!utc)return;
+        const Frame current{t*cycle,*utc};
+        if(prior&&current.origin>=prior->origin+60*rate-400&&
+           current.origin<=prior->origin+60*rate+400) {
+            const auto step=current.utc_ms-prior->utc_ms;
+            if(step==60000) {
+                if(announce)announce(100.,TimeSource::wwv,*utc+59000,current.origin+59*rate);
+            } else if(cue) {
+                // Agreement modulo an hour preserves minute and second,
+                // even through midnight. Never pass a disputed date to UTC.
+                const unsigned period=(step-60000)%3600000==0?3600:60;
+                cue(period,static_cast<unsigned>((*utc/1000+59)%period),current.origin+59*rate);
+            }
+        } else if(activity)activity(100.,current.origin+59*rate);
+        prior=current;
+    }
+};
 
 struct WwvDecoder::Impl {
     Announce announce;
@@ -110,41 +271,6 @@ struct WwvDecoder::Impl {
         hla_previous=frame;hla_start.reset();
     }
     void invalidate() {minute.reset();previous.reset();}
-    std::optional<std::int64_t> calendar() const {
-        for(int i=1;i<60;++i) {
-            if(i%10==9) {if(bits[i]!=2)return std::nullopt;}
-            else if(bits[i]<0||bits[i]>1)return std::nullopt;
-        }
-        // Fixed unweighted elements in the present NIST frame. The early
-        // control positions 1..3 are kept independent of UTC calendar data.
-        constexpr unsigned zero[]={8,14,18,24,27,28,34,42,43,44,45,46,47,48};
-        for(auto i:zero)if(bits[i]!=0)return std::nullopt;
-        const auto digit=[&](unsigned start,unsigned count) {
-            unsigned value=0;
-            for(unsigned i=0;i<count;++i)value|=static_cast<unsigned>(bits[start+i])<<i;
-            return value;
-        };
-        const auto year_units=digit(4,4),year_tens=digit(51,4);
-        const auto min_units=digit(10,4),min_tens=digit(15,3);
-        const auto hour_units=digit(20,4),hour_tens=digit(25,2);
-        const auto day_units=digit(30,4),day_tens=digit(35,4),day_hundreds=digit(40,2);
-        if(year_units>9||year_tens>9||min_units>9||min_tens>5||
-           hour_units>9||hour_tens>2||day_units>9||day_tens>9||day_hundreds>3)return std::nullopt;
-        const unsigned y=2000+year_tens*10+year_units;
-        const unsigned h=hour_tens*10+hour_units,m=min_tens*10+min_units;
-        const unsigned d=day_hundreds*100+day_tens*10+day_units;
-        using namespace std::chrono;
-        const year yy{static_cast<int>(y)};
-        if(h>23||d<1||d>(yy.is_leap()?366u:365u))return std::nullopt;
-        const auto date=sys_days(yy/January/1)+days(d-1);
-        const year_month_day civil{date};
-        // POSIX milliseconds cannot represent 23:59:60. Await a fresh pair
-        // of ordinary frames across a possible leap-second minute.
-        if(h==23&&m==59&&(bits[2]||bits[3])&&
-           ((civil.month()==June&&civil.day()==day(30))||
-            (civil.month()==December&&civil.day()==day(31))))return std::nullopt;
-        return duration_cast<milliseconds>(date.time_since_epoch()+hours(h)+minutes(m)).count();
-    }
     void pulse(std::uint64_t onset,std::uint64_t end) {
         if(onset<240||end<=onset) {invalidate();last.reset();return;}
         // A keying pattern on an unrelated low tone must not count as the
@@ -197,7 +323,7 @@ struct WwvDecoder::Impl {
             else {
                 bits[second]=value;
                 if(second==59) {
-                    if(const auto utc=calendar()) {
+                    if(const auto utc=calendar(bits)) {
                         const Frame frame{*minute,*utc};
                         if(previous&&frame.utc_ms-previous->utc_ms==60000&&
                            frame.origin>=previous->origin+60*rate-400&&
@@ -241,18 +367,19 @@ struct WwvDecoder::Impl {
         if(high&&center-start>rate) {high=false;rising=falling=0;invalidate();last.reset();}
         if(last&&samples-last->origin>3*rate) {invalidate();last.reset();}
     }
-    void push(std::span<const float> pcm) {
+    void push(std::span<const float> pcm,Matched* matched=nullptr) {
         for(const float sample:pcm) {
             sum+=(std::isfinite(sample)?static_cast<double>(sample):0.)*oscillator[phase];
             ++samples;
             if(++phase==cycle) {
                 phase=0;
+                if(matched)matched->push(sum);
                 envelope(2*std::abs(sum)/cycle);
                 sum={};
             }
         }
     }
-    void push_shifted(std::span<const float> block,double offset) {
+    std::complex<double> push_shifted(std::span<const float> block,double offset) {
         // USB blocks always contain exactly 80 samples. Recenter each
         // quadrature projection using the carrier's measured beat offset,
         // preserving the phase between blocks for the coherence check.
@@ -266,7 +393,7 @@ struct WwvDecoder::Impl {
         samples+=cycle;
         rotation_correction=std::polar(1.,-2*std::numbers::pi*offset*cycle/rate);
         envelope(2*std::abs(sum)/cycle);
-        sum={};
+        return std::exchange(sum,{});
     }
 };
 struct WwvDecoder::Usb {
@@ -292,7 +419,7 @@ struct WwvDecoder::Usb {
         return offset;
     }
 };
-WwvDecoder::WwvDecoder(Announce announce,Activity activity,bool enable_usb,HlaTime hla) {
+WwvDecoder::WwvDecoder(Announce announce,Activity activity,bool enable_usb,HlaTime hla,Phase cue) {
     // Both USB sidebands carry the same clock. Deduplicate their reports,
     // while leaving each channel's acquisition and rejection state independent.
     struct Reports {
@@ -326,10 +453,11 @@ WwvDecoder::WwvDecoder(Announce announce,Activity activity,bool enable_usb,HlaTi
         usb_upper_=std::make_unique<Impl>(once,observed,partial,11);
         usb_=std::make_unique<Usb>();
     }
+    matched_=std::make_unique<Matched>(once,observed,std::move(cue));
 }
 WwvDecoder::~WwvDecoder()=default;
 void WwvDecoder::push(std::span<const float> pcm) {
-    if(!usb_lower_) {impl_->push(pcm);return;}
+    if(!usb_lower_) {impl_->push(pcm,matched_.get());return;}
     // Interleave processing so reports remain in sample order even for a
     // caller submitting a complete recording in one block.
     while(!pcm.empty()) {
@@ -339,8 +467,15 @@ void WwvDecoder::push(std::span<const float> pcm) {
             usb_->block[usb_->used++]=sample;
             if(usb_->used==cycle) {
                 const double offset=usb_->track();
-                usb_lower_->push_shifted(usb_->block,offset);
-                usb_upper_->push_shifted(usb_->block,offset);
+                const auto lower=usb_lower_->push_shifted(usb_->block,offset);
+                const auto upper=usb_upper_->push_shifted(usb_->block,offset);
+                // The two AM sidebands are conjugates relative to the
+                // carrier. Align all three projections at block midpoint.
+                const auto ref=*usb_->previous;
+                const auto phase=std::arg(ref)-std::numbers::pi*offset*(cycle-1)/rate;
+                const auto unit=std::polar(1.,phase);
+                matched_->push(std::abs(ref)>1e-4?
+                    .5*(upper*std::conj(unit)+std::conj(lower)*unit):std::complex<double>{});
                 usb_->used=0;
             }
         }

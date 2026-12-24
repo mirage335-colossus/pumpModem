@@ -770,6 +770,71 @@ void legacy_scan_audio() {
     });
     check(ctrl.field(F::legacy_profile).selected=="ft4"&&ctrl.field(F::legacy_dial).text=="435612000"&&
           ctrl.field(F::legacy_text).text=="UNSENT","Leaving the scan changed the operator configuration");
+    // The map owns a separate, single-pass time scan. Advance only the
+    // injected dwell clock, leaving the USB and CI-V handovers asynchronous.
+    const auto queue_ids=[&] {
+        std::vector<std::string> result;
+        for(const auto& row:ctrl.field(F::legacy_scan_list).records)result.push_back(row.id);
+        return result;
+    };
+    const auto saved_queue=queue_ids();
+    ctrl.console_page(false);ctrl.radio_page(false,true);
+    ctrl.select(F::legacy_time_scan_scope,"hf");
+    ctrl.select(F::legacy_time_precision,"quick");
+    check(ctrl.field(F::legacy_time_scan_scope).selected=="hf"&&
+          ctrl.field(F::legacy_time_precision).selected=="quick"&&ctrl.enabled(C::legacy_time_scan),
+          "Time scan choices unavailable on World map");
+    ctrl.activate(C::legacy_time_scan);
+    std::array<std::uint64_t,6> expected{2499000,4999000,9999000,14999000,19999000,24999000};
+    auto deeper=expected;
+    auto listening=[&] {
+        std::lock_guard lock(fixture::mutex);
+        return fixture::inputs==1&&fixture::capture_device==pcm&&
+               ctrl.field(F::legacy_time_scan_status).text.find("Listening")!=std::string::npos;
+    };
+    for(unsigned i=0;i<expected.size();++i) {
+        until(ctrl,"waiting for each distinct time reference",[&]{
+            return listening()&&std::ranges::find(expected,dial())!=expected.end();
+        });
+        const auto current=dial();
+        const auto found=std::ranges::find(expected,current);
+        check(found!=expected.end()&&!ctrl.enabled(C::legacy_transmit)&&
+              !ctrl.enabled(C::legacy_sync_clock)&&!ctrl.enabled(C::legacy_scan_start),
+              "Time scan reused a dial or enabled a conflicting action");
+        *found=0;
+        if(!i) {
+            // No elapsed dwell, even if the fake PCM source is faster.
+            ctrl.poll();
+            check(listening()&&dial()==current,"Quick scan left without a half-second dwell");
+        }
+        seconds+=225;ctrl.poll();
+    }
+    // No usable clocks or oscillator solution. Expect one full fallback
+    // pass through the six inconclusive frequencies, even on quiet PCM.
+    for(unsigned i=0;i<deeper.size();++i) {
+        until(ctrl,"revisiting inconclusive time references",[&]{
+            return listening()&&ctrl.field(F::legacy_time_scan_status).text.starts_with("Deep ")&&
+                   std::ranges::find(deeper,dial())!=deeper.end();
+        });
+        const auto current=dial();
+        *std::ranges::find(deeper,current)=0;
+        seconds+=225;ctrl.poll();
+        check(listening()&&dial()==current,"Deep pass reused the short screening deadline");
+        seconds+=80;ctrl.poll();
+    }
+    const auto restored=[&] {
+        std::lock_guard lock(radio->mutex);
+        return radio->frequency==original_freq&&radio->mode==original_mode&&
+               ctrl.field(F::legacy_time_precision).enabled;
+    };
+    until(ctrl,"finishing a single HF time scan",restored);
+    ctrl.activate(C::legacy_time_scan);
+    until(ctrl,"restarting a time scan",listening);
+    ctrl.radio_page(true);
+    until(ctrl,"leaving World map during a time scan",restored);
+    check(queue_ids()==saved_queue&&ctrl.field(F::legacy_profile).selected=="ft4"&&
+          ctrl.field(F::legacy_dial).text=="435612000"&&ctrl.field(F::legacy_text).text=="UNSENT",
+          "Time scan replaced the ordinary scan queue, dial, mode or draft");
     {std::lock_guard lock(radio->mutex);
         check(radio->power==original_power&&!radio->key_entered&&fixture::playback_starts==playbacks&&
               std::ranges::none_of(radio->commands,[](const auto& c){

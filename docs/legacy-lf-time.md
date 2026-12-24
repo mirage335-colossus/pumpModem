@@ -57,6 +57,11 @@ envelope for this station remains unmeasured.
 
 ## Audio setup
 
+Choose the matching entry in **World map → Time signal** or **Frequencies
+→ Time**. With manual radio control, tune the receiver separately while
+keeping that preset selected in Legacy. Typing a dial in the application
+or choosing **Current dial** turns off time decoding.
+
 The IC-7100's published receiver range begins at 30 kHz, with qualifications
 depending on band and version. Its [specification](https://www.icomjapan.com/lineup/products/129/?open=1)
 does not provide a guaranteed sensitivity for these particular LF frequencies.
@@ -80,10 +85,13 @@ and has no calibration for those radio settings.
 ## Validation and timing
 
 An exact 10 ms coherent measurement can cancel a carrier 100 Hz off tune.
-The receiver now combines four shorter measurements in nine frequency
-bins at 60 Hz intervals over ±240 Hz. Averaged power and hysteresis
-choose the envelope. The readout uses inter-block phase to refine the
-beat estimate and avoids reporting a random noise maximum as a lock.
+The receiver looks for the beat in 49 bins spaced 10 Hz apart over
+±240 Hz. It forms 40 ms coherent measurements every 10 ms and compares
+non-overlapping windows to distinguish repeatable phase from noise.
+Hysteresis limits switching between adjacent bins. A separate tapered
+10 ms envelope measurement and three-block triangular smoothing retain
+short reductions and limit the effect of phase reversals. The readout
+uses inter-block phase to refine the beat estimate.
 The beat indicator has no veto over decoding. The envelope detector
 can follow a clean signal with only 10% contrast. It still needs
 recognizable pulse widths and valid consecutive calendars.
@@ -184,6 +192,15 @@ virtual IC-7100 test verifies 59,000 Hz USB-D, AM recall, slow AGC, audio
 filter handling, absence of keying and restoration. These tests do not
 measure LF sensitivity at the operator's site.
 
+The [Cedar Park survey](legacy-time-survey.md#longer-recordings) found
+a steady beat near 1000.016 Hz at the 60 kHz setting and strong interference
+near 559 Hz. The 188-second recording did not establish a pulse code,
+phase code or station identity. The revised detector reports a beat
+without contrast on that recording. A separate synthetic check adds 559
+and 573.4 Hz interferers to WWVB at 1003.7 Hz and verifies date and
+timing recovery. Another adds 559 Hz to an unmodulated 1000.016 Hz
+tone and requires the no-contrast indication with no time fix.
+
 Native signal tests cover all four amplitude formats with partial starts,
 detuning, shallow modulation and gain changes. A DCF77 signal on the
 60 kHz preset and a WWVB signal on the 40 kHz preset must not advance
@@ -240,6 +257,7 @@ Its longest push took 0.876 ms. Generation and loading were outside that
 timing. Concurrent development was active. This measures one native LF
 decoder, independently of GUI, audio capture and other modem work.
 
-These tests establish the implemented pulse and calendar logic on the
-specified cases. No independently recorded LF broadcast, physical IC-7100
-path or calibrated clock-setting experiment was available for this addition.
+The original checks established pulse and calendar logic on the specified
+cases. The later IC-7100 recording exercises carrier acquisition. Recovery
+of a complete LF calendar on this physical path and calibrated clock-setting
+accuracy remain unverified.

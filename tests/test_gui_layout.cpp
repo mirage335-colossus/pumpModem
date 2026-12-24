@@ -211,7 +211,9 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
-                             Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_hold_time,Slot::legacy_sync_clock,
+                             Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_hold_time,Slot::legacy_sync_clock,
+                             Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
+                             Slot::legacy_time_scan_scope,Slot::legacy_time_precision,Slot::legacy_time_scan_status,Slot::legacy_time_scan,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
                              Slot::legacy_scan_clear,Slot::legacy_scan_start,Slot::legacy_scan_status,
@@ -327,8 +329,21 @@ void legacy_compact_geometry() {
               detail.x+detail.w==size.w-margin,
               "Legacy map must preserve world aspect and readable, separate report controls");
         const auto review=layout[Slot::legacy_time_review],hold=layout[Slot::legacy_hold_time],sync=layout[Slot::legacy_sync_clock];
+        const auto choices=layout[Slot::legacy_time_choices];
+        check(choices.x>review.x+review.w&&choices.x+choices.w<hold.x&&choices.y==review.y&&
+              choices.w>=260&&choices.h==review.h,"Time correction choices overlap");
         check(review.x+review.w<hold.x&&hold.y+hold.h<sync.y&&sync.y+sync.h<=map.label_above().y&&
               review.y+review.h<=map.label_above().y,"Time preview overlaps controls or map");
+        const auto freq=layout[Slot::legacy_frequency_review],measures=layout[Slot::legacy_frequency_choices],
+            apply=layout[Slot::legacy_apply_calibration],reset=layout[Slot::legacy_reset_calibration];
+        check(freq.label_above().y>=review.y+review.h&&measures.x>freq.x+freq.w&&measures.x+measures.w<apply.x&&
+              apply.y+apply.h<reset.y&&reset.y+reset.h<=map.label_above().y&&freq.y+freq.h<=map.label_above().y,
+              "Frequency calibration overlaps adjacent controls");
+        const auto scope=layout[Slot::legacy_time_scan_scope],precision=layout[Slot::legacy_time_precision],
+            progress=layout[Slot::legacy_time_scan_status],scan_time=layout[Slot::legacy_time_scan];
+        check(scope.label_above().y>=freq.y+freq.h&&scope.x+scope.w<precision.x&&
+              precision.x+precision.w<progress.x&&progress.w>200&&progress.x+progress.w<scan_time.x&&
+              scan_time.y+scan_time.h<=map.label_above().y,"Time scan controls overlap");
         const auto contestia=layout[Slot::legacy_map_contestia];
         check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
