@@ -162,6 +162,11 @@ FtxBrowser::FtxBrowser(bool historical,GridCallback grid,bool refine,bool gpu):i
     if(historical&&gpu)++fixture::history_gpu_starts;
     ++fixture::fts;
 }
+FtxBrowser::FtxBrowser(bool historical,CalibrationCallback callback,bool refine,bool gpu)
+    :FtxBrowser(historical,GridCallback([cb=std::move(callback)](Config cfg,std::string_view text,std::int64_t start,bool grid){
+        cb(cfg,text,start,grid,{});
+    }),refine,gpu) {}
+void FtxBrowser::calibration_enabled(bool) {}
 void FtxBrowser::gpu_enabled(bool gpu) {
     if(impl_->historical)++fixture::history_gpu_switches;
     impl_->gpu=gpu;++fixture::gpu_switches;

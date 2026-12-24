@@ -74,6 +74,10 @@ std::atomic<unsigned> ats_rf=0;
 // Local 10 MHz frequency-reference fixture. A separate thread follows the
 // mocked radio VFO while this source emits the corresponding USB beat.
 std::atomic<std::uint64_t> reference_dial_hz=0;
+// Optional paced FT8 station for the opt-in scan review fixture. The signal
+// is synthesized only from public standard messages and never enters TX.
+std::atomic<bool> ft_cal_scan_stream=false;
+std::array<std::vector<std::complex<float>>,3> ft_cal_frames;
 void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop,
                double shift_ppm=12.,double sample_ppm=30.,
                const std::function<bool()>& keep_going=[]{return true;}) {
@@ -109,6 +113,39 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     if(format)format({rate,rate,3900,4096});
     if(const auto rf=fixture::ats_rf.load()) {
         fixture::ats_input(rf,rate,consume,stop);--fixture::inputs;return;
+    }
+    if(fixture::ft_cal_scan_stream&&rate==legacy::sample_rate) {
+        using namespace std::chrono;
+        constexpr std::array<double,3> audio{700.,1450.,2250.};
+        constexpr std::array<double,3> scale{19.,17.,18.};
+        const auto steady=steady_clock::now();
+        const auto wall=system_clock::now();
+        std::uint64_t samples=0;
+        while(!stop.stop_requested()) {
+            std::array<float,400> block{};
+            for(std::size_t i=0;i<block.size();++i) {
+                const auto instant=wall+duration_cast<system_clock::duration>(duration<double>(double(samples+i)/rate));
+                const auto slot=legacy::FtSlot::boundary_at(legacy::Mode::ft8,instant);
+                const double within=duration<double>(instant-slot).count();
+                const double frame=within-.5;
+                if(frame>=0) {
+                    for(unsigned station=0;station<fixture::ft_cal_frames.size();++station) {
+                        const double index=frame*rate/(1.+scale[station]*1e-6);
+                        const auto position=static_cast<std::size_t>(index);
+                        const auto& waveform=fixture::ft_cal_frames[station];
+                        if(position+1<waveform.size()) {
+                            const auto z=waveform[position]+float(index-position)*(waveform[position+1]-waveform[position]);
+                            const double phase=2*std::numbers::pi*audio[station]*frame;
+                            block[i]+=.19f*(z.real()*std::cos(phase)-z.imag()*std::sin(phase));
+                        }
+                    }
+                }
+            }
+            samples+=block.size();
+            std::this_thread::sleep_until(steady+duration<double>(double(samples)/rate));
+            if(!consume(block))break;
+        }
+        --fixture::inputs;return;
     }
     double reference_phase=0;
     const auto first_reference=std::chrono::steady_clock::now();
@@ -1449,6 +1486,105 @@ void time_radio_profiles() {
     ctrl.close();until(ctrl,"restoring time receiver settings",[&]{return ctrl.ready_to_close();});
     std::lock_guard lock(radio->mutex);
     check(radio->receive_dsp==original&&!radio->key_entered,"Time receiver failed to restore or keyed");
+}
+void ft_calibration_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;using S=ui::Slot;
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    const std::array<std::string_view,3> messages{
+        "CQ K1ABC EM10","CQ W1XYZ FN31","CQ K7XYZ EM12"};
+    for(unsigned i=0;i<messages.size();++i)
+        fixture::ft_cal_frames[i]=legacy::ftx_baseband(legacy::Mode::ft8,messages[i]);
+    const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    const auto original_frequency=radio->frequency,original_mode=radio->mode;
+    matrix_ui::SatelliteHardware hardware;
+    hardware.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    hardware.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    hardware.playback=[](auto const&) {return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    legacy_ui::Controller ctrl([]{return true;},{},std::move(hardware));
+    ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
+    ctrl.select(F::legacy_rig,"usb");
+    check(!ctrl.field(F::legacy_ft_satellites).checked,
+          "Satellite FT4 unexpectedly enabled for the terrestrial FT8 scan");
+    fixture::ft_cal_scan_stream=true;
+    const auto started=std::chrono::steady_clock::now();
+    check(ctrl.enabled(C::legacy_ft_cal_scan),"Receive-only FT8 scan was unavailable");
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"opening the paced FT8 calibration scan",[&] {
+        return ctrl.scanning()&&fixture::inputs==1&&ctrl.radio_dial()=="14074000";
+    },15s);
+    check(ctrl.command_label(C::legacy_ft_cal_scan).find("Stop")!=std::string::npos&&
+          !ctrl.enabled(C::legacy_transmit),"FT calibration scan enabled transmission or lacks Stop");
+    // The aggregate should use three distinct standard-message senders heard
+    // in at least two fresh FT8 periods. Each generated CQ has its own audio
+    // offset and a small independently simulated sample-clock difference.
+    until(ctrl,"accumulating agreeing FT8 timing and frequency observations",[&] {
+        const auto& timing=ctrl.field(F::legacy_time_choices).records;
+        const auto& frequency=ctrl.field(F::legacy_frequency_choices).records;
+        const auto found=[](const auto& rows) {
+            return std::ranges::count_if(rows,[](const auto& row) {
+                return !row.cells.empty()&&row.cells.front().text.starts_with("[x] FT8");
+            });
+        };
+        return found(timing)>=3&&found(frequency)>=3;
+    },57s);
+    check(std::chrono::steady_clock::now()-started<60s,
+          "FT calibration did not accumulate useful agreement within one busy scan interval");
+    for(const auto* list:{&ctrl.field(F::legacy_time_choices).records,
+                          &ctrl.field(F::legacy_frequency_choices).records}) {
+        unsigned checked=0,seen=0;
+        for(const auto& row:*list)if(!row.cells.empty()&&row.cells.front().text.find("FT8")!=std::string::npos) {
+            ++seen;
+            checked+=row.cells.front().text.starts_with("[x]");
+        }
+        check(seen>=3&&checked>=2,"Normative FT8 rows were not selected by default");
+    }
+    const auto correction=ctrl.receiver_correction(ctrl.radio_serial());
+    check(correction.sample_ppm==0&&correction.shift_ppm==0,
+          "Passive FT calibration automatically altered the active receiver");
+    {std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered,"Receive-only FT calibration scan keyed the radio");}
+    for(const auto panel:{C::legacy_map_ft_time,C::legacy_map_ft_frequency,C::legacy_map_reports}) {
+        ctrl.activate(panel);
+        check(ctrl.scanning()&&ctrl.enabled(C::legacy_ft_cal_scan)&&
+              ctrl.command_label(panel).starts_with("[")&&
+              (panel==C::legacy_map_reports||(ctrl.field(F::legacy_time_choices).records.size()>=3&&
+                                              ctrl.field(F::legacy_frequency_choices).records.size()>=3)),
+              "Changing map review tabs interrupted scanning or discarded accumulated rows");
+    }
+    ctrl.activate(C::legacy_map_ft_time);
+    check(ctrl.map_slot_visible(S::legacy_time_choices)&&
+          !ctrl.map_slot_visible(S::legacy_frequency_choices),
+          "FT time review tab did not show its own correction list");
+    ctrl.activate(C::legacy_map_ft_frequency);
+    check(!ctrl.map_slot_visible(S::legacy_time_choices)&&
+          ctrl.map_slot_visible(S::legacy_frequency_choices),
+          "FT frequency review tab did not show its own correction list");
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"stopping the FT calibration scan and restoring the radio",[&] {
+        if(ctrl.scanning())return false;
+        std::lock_guard lock(radio->mutex);
+        return radio->frequency==original_frequency&&radio->mode==original_mode;
+    },12s);
+    check(!ctrl.field(F::legacy_time_choices).records.empty()&&
+          !ctrl.field(F::legacy_frequency_choices).records.empty()&&
+          ctrl.receiver_correction(ctrl.radio_serial()).sample_ppm==0,
+          "Stopping the scan lost its operator review or applied calibration");
+    check(ctrl.enabled(C::legacy_apply_calibration),"A clear FT baseband improvement was unavailable for review");
+    ctrl.activate(C::legacy_apply_calibration);
+    const auto applied=ctrl.receiver_correction("A");
+    check(std::abs(applied.sample_ppm-18.)<2&&applied.shift_ppm==0,
+          "Explicit FT calibration missed the sample-clock error or invented an RF correction");
+    ctrl.activate(C::legacy_clear_received);
+    check(ctrl.field(F::legacy_time_choices).records.empty()&&
+          ctrl.field(F::legacy_frequency_choices).records.empty(),
+          "Clear received retained the FT calibration observations");
+    {std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered,"FT scan cleanup keyed the radio");}
+    fixture::ft_cal_scan_stream=false;
+    ctrl.close();until(ctrl,"releasing the FT scan receiver",[&] {return ctrl.ready_to_close();});
 }
 void local_reference_scan() {
     using namespace datapump;using namespace gui;
@@ -3480,6 +3616,11 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--reference-scan") {
             local_reference_scan();
             std::cout<<"Legacy local 10 MHz reference scan checks passed\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--ft-cal-scan") {
+            ft_calibration_scan();
+            std::cout<<"Legacy FT calibration scan checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--console-loopback") {

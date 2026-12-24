@@ -3350,6 +3350,14 @@ void legacy_correction_copy() {
         require(!editor->paste("replace")&&buffer_text(*editor->buffer())==expected,
                 "Read-only correction snapshot accepted a clipboard edit");
     }
+    click_button("FT time");
+    require(!app.application.field(F::legacy_correction_text).checked&&times.records.empty()&&
+            frequencies.records.empty(),"FT review inherited a broadcast clock snapshot");
+    capture_panel("legacy-world-ft-time");
+    click_button("FT frequency");
+    capture_panel("legacy-world-ft-frequency");
+    require(find_button(*window,"Scan FT8",true)&&find_button(*window,"Satellite FT4",true),
+            "FT scan controls were not visible on the world map");
 }
 void clipboard_shortcuts() {
     Fl_Double_Window host(600,220,"Native editor clipboard shortcuts");

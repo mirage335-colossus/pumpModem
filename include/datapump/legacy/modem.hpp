@@ -17,6 +17,16 @@ enum class Mode {
 enum class DistressCall { none, sos, mayday, prosign };
 DistressCall distress_call(std::string_view text,Mode mode);
 struct Config { Mode mode=Mode::bpsk31; double carrier_hz=1500; unsigned squelch=1; bool historical_search=false; };
+
+// Bounded numeric measurements made only after a successful live FT decode.
+// Zero uncertainty marks an unavailable estimate. This structure contains
+// no received text or variable-length input.
+struct FtxCalibration {
+    std::uint32_t station_id=0;
+    double start_samples=0,timing_error_samples=0;
+    double sample_ppm=0,sample_error_ppm=0;
+    double carrier_hz=0,drift_hz_s=0;
+};
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;
 // The session adds three leading LF bytes and one trailing LF to a full draft.

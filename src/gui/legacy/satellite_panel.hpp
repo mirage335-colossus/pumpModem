@@ -97,6 +97,12 @@ public:
     // borrows the panel's settings until the scan relinquishes this owner.
     bool scan_ready() const {return tracking()&&!dirty_;}
     bool scan_available(const legacy::Frequency&,double utc);
+    // FT4 calibration accepts only a live, well-predicted direct LEO frame.
+    // FT8 and arbitrary audio carriers cannot bind a transmitter to RF.
+    bool ft_calibration_available(const legacy::Frequency&,double utc);
+    // Positive means receding. Returns no value until the same FT4
+    // admission check has passed for the complete receive frame.
+    std::optional<double> ft_range_rate(const legacy::Frequency&,double utc);
     bool scan_prepare(const legacy::Frequency&);
     bool scan_tuned(const legacy::Frequency&) const;
     bool scan_ptt() const;
@@ -115,6 +121,8 @@ public:
     bool configure(legacy::Settings&,bool sending);
     void invalidate();
 private:
+    static std::optional<satellite::Recovery::Spread> measured_spread(
+        const satellite::Predictions&,const satellite::Orbit&,double,satellite::Adjustment);
     using F=ui::Field;
     std::span<ui::FieldState> fields_;
     ui::FieldState& f(F id) const {return fields_[static_cast<std::size_t>(id)];}

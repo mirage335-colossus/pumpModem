@@ -1,5 +1,6 @@
 #include "datapump/legacy/ftx.hpp"
 #include "../src/legacy/ftx_search.hpp"
+#include "../src/legacy/ftx_calibration.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -399,12 +400,114 @@ void packing() {
         check(rejected,"FT packing silently changed unsupported text");
     }
 }
+std::vector<float> clock_signal(Mode mode,double ppm,double carrier,double drift,double noise=0.,
+                                std::string_view message="CQ K1ABC FN42") {
+    const auto source=ftx_baseband(mode,message);
+    constexpr double start=4000.38;
+    const double clock=1+ppm*1e-6;
+    std::mt19937 random(14981);
+    std::normal_distribution<double> gaussian(0,noise?noise:1.);
+    std::vector<float> pcm(source.size()+8000);
+    for(unsigned n=0;n<pcm.size();++n) {
+        const double at=(n-start)/clock;
+        if(at>=0&&at+1<source.size()) {
+            const auto i=static_cast<unsigned>(at);
+            const double fraction=at-i,t=(n-start)/sample_rate,u=t-.5*source.size()/sample_rate;
+            const auto source_value=std::complex<double>(source[i])*(1-fraction)+
+                std::complex<double>(source[i+1])*fraction;
+            pcm[n]=float(.45*std::real(source_value*std::polar(1.,
+                2*std::numbers::pi*(carrier*t+.5*drift*u*u)+.77)));
+        }
+        if(noise)pcm[n]+=float(gaussian(random));
+    }
+    return pcm;
+}
+void clock_calibration() {
+    for(auto mode:{Mode::ft8,Mode::ft4}) {
+        const auto source=ftx_baseband(mode,"CQ K1ABC FN42");
+        const int period=mode==Mode::ft8?1280:384;
+        for(double ppm:{-40.,-6.,30.,150.})for(double carrier:{537.5,1500.37}) {
+            const auto pcm=clock_signal(mode,ppm,carrier,.14,.001);
+            detail::FtxClockFit fitter(pcm,source,period);
+            const auto fit=fitter.fit(4000+period/8,carrier-.4,.14);
+            check(fit&&fit->sample_error_ppm>0&&std::abs(fit->sample_ppm-ppm)<=fit->sample_error_ppm&&
+                std::abs(fit->start_samples-4000.38)<=fit->timing_error_samples&&
+                std::abs(fit->carrier_hz-carrier)<.001&&std::abs(fit->drift_hz_s-.14)<.001,
+                "Decoded FT clock fit confused delay, arbitrary carrier, drift or clock sign");
+        }
+        const auto early=clock_signal(mode,18.,1234.,0.);
+        const auto prefix=std::span(early).first(4000+source.size()-4*period);
+        const auto early_fit=detail::FtxClockFit(prefix,source,period).fit(4000+period/4,1234.,0.);
+        check(early_fit&&early_fit->sample_error_ppm>0&&std::abs(early_fit->sample_ppm-18.)<=early_fit->sample_error_ppm,
+              "Early successful decode dropped sample-clock calibration before the last symbols arrived");
+        check(!detail::FtxClockFit(prefix.first(source.size()/2),source,period).fit(4000,1234.,0.),
+              "A short fragment supplied a sample-clock estimate");
+        const auto noisy=clock_signal(mode,30.,2789.4,-3.,.04);
+        detail::FtxClockFit noise_fit(noisy,source,period);
+        const auto weak=noise_fit.fit(4000+period/8,2789.,-3.);
+        check(weak&&(!weak->sample_error_ppm||std::abs(weak->sample_ppm-30.)<=weak->sample_error_ppm),
+              "Noisy decoded FT waveform had an overconfident clock estimate");
+        auto wrong=ftx_baseband(mode,"CQ W9XYZ EN37");
+        detail::FtxClockFit incorrect(noisy,wrong,period);
+        check(!incorrect.fit(4000,2789.,-3.),"A different FT waveform supplied clock calibration");
+        auto bad=clock_signal(mode,30.,1500.,0.);
+        bad[10000]=std::numeric_limits<float>::quiet_NaN();
+        detail::FtxClockFit invalid(bad,source,period);
+        check(!invalid.fit(4000,1500.,0.),"Nonfinite FT audio entered numeric calibration");
+        const std::array<std::string_view,3> messages{"CQ K1ABC FN42","CQ W9XYZ EN37","CQ AB3PI EM10"};
+        const std::array<double,3> carriers{700.,1450.,2250.};
+        std::vector<float> mixture;
+        for(unsigned caller=0;caller<messages.size();++caller) {
+            auto signal=clock_signal(mode,-6.,carriers[caller],0.,0.,messages[caller]);
+            if(mixture.empty())mixture.resize(signal.size());
+            for(unsigned n=0;n<signal.size();++n)mixture[n]+=signal[n]/3;
+        }
+        for(unsigned caller=0;caller<messages.size();++caller) {
+            const auto pattern=ftx_baseband(mode,messages[caller]);
+            detail::FtxClockFit crowded(mixture,pattern,period);
+            const auto value=crowded.fit(4000+period/8,carriers[caller]-.4,0.);
+            check(value&&value->sample_error_ppm>0&&value->sample_error_ppm<=20&&
+                  std::abs(value->sample_ppm+6)<=value->sample_error_ppm,
+                  "Other FT callers biased a plausible audio-clock measurement");
+        }
+    }
+    for(const auto mode:{Mode::ft8,Mode::ft4}) {
+    const double drift=mode==Mode::ft4?-20.:0.;
+    auto pcm=clock_signal(mode,-6.,1234.7,drift,.001);
+    pcm.resize(20*sample_rate);
+    unsigned frames=0,measurements=0;std::uint32_t station=0;bool coarse_expected=false;
+    FtxBrowser browser(mode==Mode::ft4,[&](Config c,std::string_view text,std::int64_t start,bool,
+                               std::optional<FtxCalibration> measured) {
+        if(c.mode!=mode||text!="CQ K1ABC FN42")return;
+        ++frames;
+        if(measured) {
+            ++measurements;station=measured->station_id;
+            if(coarse_expected)check(!measured->sample_error_ppm&&measured->timing_error_samples>=
+                    (mode==Mode::ft8?1280:384),"A failed precision fit fabricated a clock scale");
+            else check(std::abs(measured->sample_ppm+6)<=measured->sample_error_ppm&&
+                  std::abs(measured->start_samples-4000.38)<=measured->timing_error_samples&&
+                  std::abs(start-4000.38)<1280,
+                  "FT browser lost fractional timing or clock scale");
+        }
+    },true);
+    browser.push(pcm);
+    check(frames==1&&measurements==1&&station,"Opt-in FT browser did not report one bounded station calibration");
+    browser.reset();browser.calibration_enabled(false);frames=measurements=0;
+    browser.push(pcm);
+    check(frames==1&&!measurements,"Suspending FT calibration changed decode or retained measurements");
+    browser.reset();browser.calibration_enabled(true);frames=measurements=0;coarse_expected=true;
+    pcm[10000]=1.1f;
+    browser.push(pcm);
+    check(frames==1&&measurements==1&&station,"A rejected precision fit discarded useful decoded timing");
+    }
+}
 }
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string_view(argv[1])=="--require-gpu"){search_backend(true);return 0;}
         if(argc==2&&std::string_view(argv[1])=="--require-fallback"){search_backend(false);return 0;}
-        check(argc==1,"Expected --require-gpu or --require-fallback");
+        if(argc==2&&std::string_view(argv[1])=="--calibration"){clock_calibration();return 0;}
+        check(argc==1,"Expected --require-gpu, --require-fallback or --calibration");
         tone_paths();packing();physical_envelopes();independent_audio();highland_ft4();ft4_repeat_interference();
         unsupported_format();broad_mixed_search();quiet_and_noise();
         historical_near_far(Mode::ft8,3,.1,.01);
@@ -412,6 +515,7 @@ int main(int argc,char** argv) {
         weak_ft4_group();
         for(double slope:{26.3,-31.4})historical_affine(Mode::ft4,slope);
         for(double slope:{-5.97,4.83})historical_affine(Mode::ft8,slope);
+        clock_calibration();
         std::cout<<"Native FT8/FT4 standard captures, broad search, quiet/noise, historical subtraction and moving carriers passed\n";
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

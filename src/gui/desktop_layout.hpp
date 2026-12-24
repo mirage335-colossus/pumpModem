@@ -136,6 +136,7 @@ enum class Slot {
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
     transceiver_scale, transceiver_gain, legacy_ft_slot,
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
+    legacy_map_ft_time, legacy_map_ft_frequency, legacy_ft_satellites, legacy_ft_cal_scan,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -263,8 +264,9 @@ private:
     void layout_world_map(int width,int height,bool developer) {
         auto& out=*this;
         const int full=width-2*margin;
-        constexpr int gap=6,toolbar=95,top=132;
-        // Keep the filters above the map and all three views one click away.
+        constexpr int gap=6,toolbar=95,toolbar_second=127;
+        int top=164;
+        // Keep the filters above the map and all five views one click away.
         const int tabs=std::clamp(full/3,320,444);
         const int filters=full-tabs-legacy_gap;
         int x=margin;
@@ -280,6 +282,14 @@ private:
         out[Slot::legacy_map_reports]={x,toolbar,third,action_height};
         out[Slot::legacy_map_time]={x+third+2,toolbar,third,action_height};
         out[Slot::legacy_map_frequency]={x+2*third+4,toolbar,tabs-2*third-4,action_height};
+
+        // A second tab row keeps FT calibration reviews visible without
+        // taking width from the map filters or correction lists.
+        constexpr int ft_tab_width=134,scan_button_width=140,satellite_width=140;
+        out[Slot::legacy_map_ft_time]={width-margin-2*ft_tab_width-gap,toolbar_second,ft_tab_width,action_height};
+        out[Slot::legacy_map_ft_frequency]={width-margin-ft_tab_width,toolbar_second,ft_tab_width,action_height};
+        out[Slot::legacy_ft_satellites]={margin,toolbar_second,satellite_width,action_height};
+        out[Slot::legacy_ft_cal_scan]={margin+satellite_width+gap,toolbar_second,scan_button_width,action_height};
 
         // The common scan controls, including Stop, never change panels.
         const int progress=height-margin-field_height;
@@ -304,9 +314,22 @@ private:
         constexpr int chrome=2*(30+24)-(8+24);
         constexpr int labels=26,minimum_tray=114,minimum_side=396;
         const int bottom=scan-label_height-gap;
+        const int beside=std::min(full-legacy_gap-minimum_side,2*(bottom-top)-chrome);
+        int above=std::min(full,2*(bottom-top-labels-minimum_tray)-chrome);
+        // On a mid-sized window the unused gutters beside a centered
+        // projection can hold both pairs without shrinking the map.
+        constexpr int gutter_top=132;
+        const int centered=std::min(full-2*(satellite_width+gap),
+            2*(bottom-gutter_top-labels-minimum_tray)-chrome);
+        if(centered>std::max(above,beside)) {
+            top=gutter_top;above=centered;
+            const int right=width-margin-ft_tab_width,next=top+action_height+gap;
+            out[Slot::legacy_map_ft_time]={right,top,ft_tab_width,action_height};
+            out[Slot::legacy_map_ft_frequency]={right,next,ft_tab_width,action_height};
+            out[Slot::legacy_ft_satellites]={margin,top,satellite_width,action_height};
+            out[Slot::legacy_ft_cal_scan]={margin,next,scan_button_width,action_height};
+        }
         const int available=bottom-top;
-        const int beside=std::min(full-legacy_gap-minimum_side,2*available-chrome);
-        const int above=std::min(full,2*(available-labels-minimum_tray)-chrome);
         const bool side=beside>above;
         const int w=std::max(2,std::max(beside,above)/2*2),h=(w+chrome)/2;
         out[Slot::legacy_map]={side?margin:margin+(full-w)/2,side?top+(available-h)/2:top,w,h};

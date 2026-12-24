@@ -3,11 +3,18 @@
 #include "../src/gui/legacy/ft_slots.hpp"
 #include "../src/gui/legacy/ft_reply.hpp"
 #include "../src/gui/legacy/radio.hpp"
+#include "../src/gui/legacy/ft_calibration.hpp"
+#include "datapump/modem.hpp"
+#include "datapump/resampler.hpp"
 #include "../src/gui/control_layout.hpp"
 #include <algorithm>
+#include <bit>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 using namespace datapump;
 using namespace datapump::gui;
@@ -196,6 +203,226 @@ void ft8_time_cue() {
     rx.detections={hit(8,-240000us)};check(!poll(8),"Inconsistent FT8 timings supplied a cue");
     rx.detections={hit(0,-240000us)};
     check(!poll(20),"Stale FT8 timing supplied a cue");
+}
+void ft_calibration_survey() {
+    using namespace std::chrono;
+    FtSurvey survey;
+    // Place this deterministic fixture 14 seconds into an FT8 period so
+    // three complete, valid slot starts fit inside the 45-second freshness
+    // window, independent of the machine running the test.
+    const auto wall=system_clock::time_point{seconds(1798070414)};
+    const auto steady=OscillatorAccess::Time{}+seconds(1000);
+    const auto wall_us=duration_cast<microseconds>(wall.time_since_epoch()).count();
+    const auto pair=legacy::TimeCorrection{0,steady,wall_us};
+    const auto make_frame=[&](std::uint32_t station,unsigned slot,double correction_ms,
+                              double sample_ppm,int dial=14074000,bool satellite=false) {
+        legacy::Detection d;
+        d.config.mode=satellite?M::ft4:M::ft8;
+        d.config.carrier_hz=station%2?700.:2800.; // Caller-selected audio is a nuisance.
+        d.sample_end=satellite?40320:101120;
+        const auto boundary=legacy::FtSlot::boundary_at(M::ft8,wall)-
+            seconds((3-slot)*15);
+        d.ft_start_utc=boundary+milliseconds(500)-milliseconds(static_cast<long long>(correction_ms));
+        legacy::FtxCalibration fit;
+        fit.station_id=station;fit.start_samples=0;fit.timing_error_samples=40;
+        fit.sample_ppm=sample_ppm;fit.sample_error_ppm=.5;
+        fit.carrier_hz=d.config.carrier_hz;fit.drift_hz_s=.01;
+        d.ft_calibration=fit;
+        const legacy::Frequency row{"FT8","test",static_cast<std::uint64_t>(dial),"USB",1500,
+            satellite?std::optional{M::ft4}:std::optional{M::ft8},"",legacy::TimePreset::automatic,
+            satellite?44909:0};
+        const auto accepted=survey.observe(d,row,"radio-one",3.,steady,pair,
+            satellite?std::optional<double>{2.}:std::nullopt);
+        return std::tuple{accepted,d,row};
+    };
+    // Three independent senders agree across two boundaries. One sender
+    // repeats an incompatible value without receiving extra votes.
+    for(unsigned station:{101u,102u,103u,104u})
+        for(unsigned slot=1;slot<=2;++slot)
+            make_frame(station,slot,station==104?650.:100.,station==104?25.:1.5);
+    const auto time=survey.time.result();
+    const auto frequency=survey.frequency.result();
+    check(time.count==3&&time.diverse&&std::abs(time.value-100.)<.01&&
+          frequency.count==3&&std::abs(frequency.value-4.5)<.01,
+          "FT consensus was not sender-balanced across distinct slots");
+    ui::FieldState time_rows,frequency_rows;
+    survey.time.publish(time_rows);survey.frequency.publish(frequency_rows);
+    check(time_rows.records.size()==4&&frequency_rows.records.size()==4&&
+          time_rows.records.front().cells.front().text.find("[x] ")==0&&
+          time_rows.records.back().cells.front().text.find("[ ] ")==0,
+          "FT normative cluster or excluded outlier was not shown in the review lists");
+    std::array<legacy::TimeCorrection,16> selected{};
+    const auto corrections=survey.time.selection(selected);
+    check(corrections.size()==3&&std::abs(corrections.front().delta_us-100000)<1&&
+          survey.frequency.selection(selected).empty(),
+          "FT slot timing did not preserve its signed fractional correction");
+    // An arbitrary FT audio placement changes the nuisance carrier only.
+    const auto before=frequency.value;
+    for(unsigned station=101;station<=103;++station)
+        make_frame(station,3,100.,1.5,static_cast<int>(14074000+station*100));
+    check(std::abs(survey.frequency.result().value-before)<1e-8,
+          "Caller-selected audio offsets biased sample-clock calibration");
+
+    // Explicit choices survive the next consensus update.
+    const auto outlier_id=frequency_rows.records.back().id;
+    check(survey.frequency.toggle(outlier_id),"Could not select an FT frequency row");
+    auto later=make_frame(105,1,101.,1.8);
+    check(std::get<0>(later),"A later independent FT station was discarded");
+    survey.frequency.publish(frequency_rows);
+    const auto outlier=std::ranges::find(frequency_rows.records,outlier_id,&ui::Record::id);
+    check(outlier!=frequency_rows.records.end()&&outlier->cells.front().text.find("[x] ")==0,
+          "Manual FT calibration choice was lost when consensus was recomputed");
+
+    // The receiver has already undone its applied scale before this fit.
+    // Restore it exactly once and remove the downlink Doppler time stretch.
+    // A satellite needs its own prediction-qualified FT4 entry and a
+    // measured range-rate correction. Arbitrary uplink audio is not a vote.
+    FtSurvey satellite_survey;
+    legacy::Detection sat;
+    sat.config.mode=M::ft4;sat.config.carrier_hz=2600;sat.sample_end=40320;
+    const auto sat_boundary=legacy::FtSlot::boundary_at(M::ft4,wall-seconds(15));
+    sat.ft_start_utc=sat_boundary+milliseconds(452)-milliseconds(120);
+    sat.ft_calibration=legacy::FtxCalibration{301,0,40,-4.,.5,2600.,.01};
+    const legacy::Frequency sat_row{"FT4","RS-44",435612000,"USB",1500,M::ft4,"",
+        legacy::TimePreset::automatic,44909};
+    auto choose_single=[&] {
+        ui::FieldState list;satellite_survey.frequency.publish(list);
+        return list.records.size()==1&&!satellite_survey.frequency.result().count&&
+            satellite_survey.frequency.toggle(list.records.front().id);
+    };
+    check(satellite_survey.observe(sat,sat_row,"radio-one",3.,steady,pair,2.)&&choose_single()&&
+          std::abs(satellite_survey.frequency.result().value-(-4.+3.-2./299792.458*1e6))<.01,
+          "Applied sample scale or satellite downlink Doppler stretch was mishandled");
+    auto other=sat;other.ft_calibration->station_id=302;
+    other.config.carrier_hz=3100;other.ft_calibration->carrier_hz=3100;
+    check(satellite_survey.observe(other,sat_row,"radio-two",3.,steady,pair,2.)&&
+          satellite_survey.frequency.count()==1&&choose_single()&&
+          std::abs(satellite_survey.frequency.result().value-(-4.+3.-2./299792.458*1e6))<.01,
+          "Changing radio identities retained stale FT calibration");
+    ui::FieldState changed_radio;
+    satellite_survey.frequency.publish(changed_radio);
+    check(changed_radio.records.size()==1&&
+          changed_radio.records.front().cells.front().text.find("#302")!=std::string::npos,
+          "Old radio's FT calibration survived a source change");
+    check(!satellite_survey.observe(sat,sat_row,"radio-two",3.,steady,pair)&&
+          !satellite_survey.observe(sat,sat_row,"radio-one",3.,steady,pair,10.),
+          "Satellite FT4 without an admissible range-rate reference was accepted");
+    auto historical=sat;historical.config.historical_search=true;
+    check(!satellite_survey.observe(historical,sat_row,"radio-one",3.,steady,pair,2.),
+          "Historical FT search supplied live calibration");
+    auto anonymous=sat;anonymous.ft_calibration->station_id=0;
+    check(!satellite_survey.observe(anonymous,sat_row,"radio-one",3.,steady,pair,2.),
+          "Anonymous content supplied a station calibration vote");
+    auto rejected=sat;rejected.observation=true;
+    check(!satellite_survey.observe(rejected,sat_row,"radio-one",3.,steady,pair,2.),
+          "A generic observation supplied FT calibration");
+    check(satellite_survey.expire(steady+minutes(16),pair)&&
+          satellite_survey.frequency.count()==0&&satellite_survey.time.count()==0,
+          "Stale FT frequency or timing evidence remained selected");
+    survey.clear();
+    for(unsigned i=0;i<5;++i)make_frame(401+i,1,i==0?-180.:i==4?180.:0.,i==0?-12.:i==4?12.:0.);
+    check(!survey.time.result().count&&!survey.frequency.result().count,
+          "A single crowded FT slot qualified for automatic selection");
+    make_frame(402,2,0.,0.);
+    check(survey.time.result().count==3&&survey.frequency.result().count==3,
+          "A strict majority common to two tied FT windows was discarded");
+    survey.clear();
+    for(unsigned i=0;i<6;++i)make_frame(501+i,1+i%2,i<3?-300.:300.,i<3?-18.:18.);
+    check(!survey.time.result().count&&!survey.frequency.result().count,
+          "Disjoint FT populations were trusted as one consensus");
+    survey.clear();
+    for(unsigned i=0;i<48;++i)make_frame(601+i,1+i/24,10.,1.);
+    check(survey.time.result().count==16&&survey.time.result().diverse,
+          "A crowded FT slot evicted all previous-slot evidence");
+    survey.clear();
+    check(survey.time.count()==0&&survey.frequency.count()==0,
+          "Clear left accumulated FT calibration evidence");
+}
+// Explicit offline test only. The GUI has no way to feed a file into
+// the live calibration path. Times from calculations/hf-ft8-replay.csv.
+void ft_capture_review(const std::filesystem::path& root) {
+    using namespace std::chrono;
+    if constexpr(std::endian::native!=std::endian::little)return;
+    struct Input {const char* file;unsigned dial;microseconds utc;bool active;};
+    const Input captures[]{
+        {"3573000",3573000,8h+46min+43s+71365us,true},
+        {"7074000",7074000,8h+45min+53s+759638us,true},
+        {"3573000-holdout",3573000,9h+7min+5s+604273us,true},
+        {"7074000-holdout",7074000,9h+6min+15s+659039us,true},
+        {"10131000",10131000,8h+58min+7s+72787us,false},
+        {"432174000",432174000,8h+50min+52s+860560us,false}
+    };
+    unsigned agreements=0;
+    for(const auto& input:captures) {
+        std::ifstream file(root/"hf-ft8-20261222"/(std::string(input.file)+".f32"),std::ios::binary|std::ios::ate);
+        const auto bytes=file.tellg();
+        check(bytes==(input.active?48:32)*8000*4,"Retained FT test input missing or truncated");
+        std::vector<float> pcm(bytes/4);
+        check(bool(file.seekg(0).read(reinterpret_cast<char*>(pcm.data()),bytes)),"FT recording read failed");
+        const auto origin=sys_days{year{2026}/12/22}+input.utc;
+        const legacy::Frequency row{"FT8","fixture",input.dial,"USB",1500,M::ft8,""};
+        FtSurvey review;
+        unsigned decodes=0,identified=0,fine=0,scale=0;
+        auto now=origin;
+        legacy::FtxBrowser browser(false,[&](legacy::Config c,std::string_view,std::int64_t first,
+                                              bool,std::optional<legacy::FtxCalibration> fit) {
+            if(c.mode!=M::ft8||c.historical_search)return;
+            ++decodes;
+            if(!fit||first<0)return;
+            ++identified;
+            if(fit->timing_error_samples<1280)++fine;
+            legacy::Detection d;
+            d.config=c;d.sample_end=first+legacy::ftx_waveform_samples(c.mode);
+            d.ft_calibration=fit;d.ft_start_utc=origin+125us*first;
+            const auto steady=OscillatorAccess::Time{}+1h+(now-origin);
+            const auto stamp=duration_cast<microseconds>(now.time_since_epoch()).count();
+            review.observe(d,row,"fixture",0,steady,{0,steady,stamp});
+            if(fit->sample_error_ppm>0&&fit->sample_error_ppm<=20&&std::abs(fit->sample_ppm)<=50)++scale;
+        },true,false);
+        for(std::size_t i=0;i<pcm.size();i+=400) {
+            now+=50ms;
+            browser.push(std::span(pcm).subspan(i,400));
+        }
+        const auto time=review.time.result(),frequency=review.frequency.result();
+        std::cout<<input.file<<" decodes "<<decodes<<" identified "<<identified<<" fine "<<fine
+                 <<" scale "<<scale<<" selected "<<time.count<<" ("<<time.value<<" ms) / "
+                 <<frequency.count<<" ("<<frequency.value<<" ppm)\n";
+        if(input.active) {
+            check(identified>=3&&review.time.count()>=2,"Real FT8 slot evidence disappeared");
+            if(time.count>=3&&time.diverse&&std::abs(time.value)<400)++agreements;
+        } else check(!review.time.count()&&!review.frequency.count(),"Background-only capture created a calibration");
+    }
+    check(agreements>=3,"Failed to find multi-sender slot agreement on active IC-7100 recordings");
+
+    // These isolated FT4 downlinks already include Doppler correction.
+    // Check live-branch timing extraction only. They cannot stand in for
+    // a current orbit, independent radio calibration or a live UTC input.
+    unsigned slots=0,frames=0;
+    for(const auto name:{"261222_135907.wav","261222_140037.wav","261222_140522.wav",
+                         "highland/261222_135952.wav","highland/261222_140000.wav","highland/261222_140007.wav"}) {
+        std::ifstream stream(root/"rs44-20261222-am"/name,std::ios::binary);
+        const auto wav=modem::read_wav(stream,1024*1024);
+        check(wav.sample_rate==12000&&wav.samples.size()==90000,"Expected one recorded FT4 slot");
+        audio::Resampler resampler(wav.sample_rate,8000);
+        const auto before=frames;
+        legacy::FtxBrowser browser(false,[&](legacy::Config c,std::string_view,std::int64_t,
+                                            bool,std::optional<legacy::FtxCalibration> fit) {
+            if(c.mode!=M::ft4||!fit||!fit->station_id||c.historical_search)return;
+            if(std::abs(fit->start_samples/8000.-.452)<.1)++frames;
+        },true,false);
+        std::array<float,4096> output;
+        std::span<const float> in(wav.samples);
+        while(!resampler.finished()) {
+            const auto n=resampler.process(in,output,true);
+            check(n.consumed||n.produced||resampler.finished(),"FT4 test resampler stalled");
+            browser.push(std::span(output).first(n.produced));
+            in=in.subspan(n.consumed);
+        }
+        browser.push(std::vector<float>(32000));
+        slots+=frames>before;
+    }
+    std::cout<<"RS-44 FT4 slots "<<slots<<" timing frames "<<frames<<'\n';
+    check(slots==6&&frames>=12,"Lost recorded FT4 slot timing on the live search branch");
 }
 void satellite_reply_choices() {
     using namespace std::chrono;
@@ -456,7 +683,10 @@ void scan_selection() {
     check(ft4&&ft8&&wspr&&psk&&olivia&&contestia,"Scan all omitted a requested mode");
 }
 }
-int main() {
-    try {reports();streams();satellite_ft_transcript();ft8_time_cue();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
+int main(int argc,char** argv) {
+    try {
+        if(argc==3&&std::string_view(argv[1])=="--ft-captures"){ft_capture_review(argv[2]);return 0;}
+        check(argc==1,"Expected --ft-captures directory");
+        reports();streams();satellite_ft_transcript();ft8_time_cue();ft_calibration_survey();satellite_reply_choices();mfsk_sources();digital_frequencies();scan_selection();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

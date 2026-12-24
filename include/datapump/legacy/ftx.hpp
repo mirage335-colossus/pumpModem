@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/legacy/modem.hpp"
 #include <complex>
+#include <optional>
 #include <string>
 
 namespace datapump::legacy {
@@ -41,12 +42,18 @@ public:
     // The final argument identifies a decoded standard-message grid field.
     // Free text and reports never set it, even when their text resembles a grid.
     using GridCallback=std::function<void(Config,std::string_view,std::int64_t,bool)>;
+    // Optional decoded-waveform metrology. The ordinary start stays on the
+    // decoder grid. A qualified numeric fit carries its own fractional start
+    // and errors. Carrier frequency is a nuisance parameter, not an RF clock
+    // reference. Unknown/free-text station identities remain zero.
+    using CalibrationCallback=std::function<void(Config,std::string_view,std::int64_t,bool,std::optional<FtxCalibration>)>;
     FtxBrowser(bool historical_search,Callback);
     FtxBrowser(bool historical_search,TimedCallback);
     // refine controls the ordinary fine timing/frequency search. Intensive
     // replay always adds its own wider trajectory and retained-PCM search,
     // including on the residual after removing an overlapping transmission.
     FtxBrowser(bool historical_search,GridCallback,bool refine=false,bool gpu_enabled=false);
+    FtxBrowser(bool historical_search,CalibrationCallback,bool refine=false,bool gpu_enabled=false);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;
     FtxBrowser& operator=(const FtxBrowser&)=delete;
@@ -56,6 +63,9 @@ public:
     void reset();
     // Switch proposal scoring without losing rolling PCM or duplicate history.
     void gpu_enabled(bool);
+    // Retain PCM and duplicate history when enabling or suspending metrology.
+    // Existing constructors leave this additional work disabled.
+    void calibration_enabled(bool);
     FtxStatistics statistics() const;
 private:
     struct Impl;

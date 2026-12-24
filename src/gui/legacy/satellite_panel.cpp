@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "ft_calibration_quality.hpp"
 #include "../satellite_power.hpp"
 #include "../satellite_ft.hpp"
 #include "datapump/satellite/station_time.hpp"
@@ -16,6 +17,7 @@
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <chrono>
@@ -862,6 +864,66 @@ bool SatellitePanel::scan_available(const legacy::Frequency& entry,double utc) {
        (m.norad==7530&&sunlight_fraction(*p,utc)==0))return false;
     const auto op=*entry.profile==Profile::ft4?"ft4":"ft8";
     return radio_plan(m,*p,op,{*entry.profile,double(entry.audio_hz)},std::nullopt,1).has_value();
+}
+bool SatellitePanel::ft_calibration_available(const legacy::Frequency& entry,double utc) {
+    // This path is deliberately narrower than ordinary FT listening. The
+    // returned carrier is an arbitrary audio offset and cannot calibrate RF.
+    if(entry.profile!=legacy::Mode::ft4||!entry.satellite_norad||
+       !scan_available(entry,utc))return false;
+    const auto index=preset_target(entry);
+    if(!index||catalog()[*index].geostationary())return false;
+    if(!initialized_)reload();
+    const auto& mode=catalog()[*index];
+    const auto orbit=orbits_.find(mode.norad);
+    const auto elements=predictions_.elements.find(mode.norad);
+    if(orbit==orbits_.end()||elements==predictions_.elements.end())return false;
+    const auto fit=predictions_.adjustments.find(mode.norad);
+    constexpr double ft4_seconds=7.5;
+    const bool measured=fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&
+        fit->second.current(utc+ft4_seconds);
+    if(fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&!measured)return false;
+    // A live, validated passive adjustment can extend the useful interval
+    // for old elements. Otherwise require an element epoch within a week.
+    // This is an explicit engineering admission bound, not a TLE accuracy
+    // guarantee. Keep it independent of ordinary satellite receive scanning.
+    const double age=utc-orbit->second.epoch_utc();
+    if(!std::isfinite(age)||age< -detail::ft4_prediction_future_tolerance_seconds||
+       (!measured&&age>detail::ft4_prediction_max_age_seconds))return false;
+    const auto adjustment=measured?fit->second:Adjustment{};
+    const auto spread=measured?measured_spread(predictions_,orbit->second,utc,adjustment):
+        std::optional<Recovery::Spread>{};
+    const auto minimum=std::stod(f(F::legacy_sat_minimum).selected);
+    std::array<double,2> elevations{};
+    std::array<double,2> doppler_errors{};
+    unsigned endpoint=0;
+    for(double t:{utc,utc+ft4_seconds}) {
+        const auto p=adjusted_position(orbit->second,t,site_,adjustment);
+        if(!p||p->elevation_deg<minimum||
+           (mode.norad==7530&&sunlight_fraction(*p,t)==0))return false;
+        elevations[endpoint]=p->elevation_deg;
+        // Reject an extrapolated carrier trajectory whose line-of-sight
+        // velocity error exceeds the conservative initial FT4 search window.
+        const auto uncertainty=pass_uncertainty(orbit->second,site_,t,std::nullopt,
+            minimum,predictions_.radius_miles,adjustment,spread);
+        if(!uncertainty.rate_km_s)return false;
+        doppler_errors[endpoint++]=mode.downlink_hz/299792.458 * *uncertainty.rate_km_s;
+    }
+    return detail::ft4_prediction_quality(age,measured,minimum,elevations[0],elevations[1],
+        std::max(doppler_errors[0],doppler_errors[1]));
+}
+std::optional<double> SatellitePanel::ft_range_rate(const legacy::Frequency& entry,double utc) {
+    if(!ft_calibration_available(entry,utc))return {};
+    const auto index=preset_target(entry);
+    if(!index)return {};
+    const auto& mode=catalog()[*index];
+    const auto orbit=orbits_.find(mode.norad);
+    if(orbit==orbits_.end())return {};
+    const auto it=predictions_.adjustments.find(mode.norad);
+    const auto adjustment=it!=predictions_.adjustments.end()&&it->second.current(utc)?
+        it->second:Adjustment{};
+    // Use the middle of the 105-symbol burst for duration stretch.
+    const auto p=adjusted_position(orbit->second,utc+2.52,site_,adjustment);
+    return p?std::optional<double>{p->range_rate_km_s}:std::nullopt;
 }
 bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(!visible_||!scan_ready())return false;

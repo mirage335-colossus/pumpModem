@@ -358,6 +358,18 @@ void local_reference_sweep() {
             "The local reference applied the wrong correction sign or magnitude");
     require(!choices.can_apply()&&!choices.apply(),
             "The same local reference could be applied repeatedly without a new correction");
+    const auto fresh=measurement->measured+seconds(60);
+    require(!choices.apply_ft("IC-7100:fixture",25,7,fresh,fresh)&&
+            std::abs(choices.applied("IC-7100:fixture").shift_ppm-.12)<.001,
+            "A poorer FT sample estimate displaced the recent 10 MHz reference");
+    auto expired=choices;
+    const auto later=fresh+minutes(31);
+    require(expired.apply_ft("IC-7100:fixture",25,7,later,later)&&
+            expired.applied("IC-7100:fixture").sample_ppm==25&&
+            std::abs(expired.applied("IC-7100:fixture").shift_ppm-.12)<.001&&
+            expired.shift_measured()==choices.shift_measured()&&
+            !expired.apply_ft("IC-7100:fixture",25,7,later,later),
+            "Applying FT baseband refreshed or erased an independent RF correction");
     choices.begin_scan(true);
     const auto generation=choices.generation();
     require(choices.reference(*measurement,"IC-7100:fixture")&&choices.has_scale_since(generation),

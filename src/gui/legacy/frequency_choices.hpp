@@ -803,6 +803,22 @@ public:
         if(OscillatorAccess::recent(sample_measured_,now))access.improve(true,sample_error_);
         if(OscillatorAccess::recent(shift_measured_,now))access.improve(false,shift_error_);
     }
+    // FT waveform spacing identifies only the receive sample scale. Keep
+    // an independently established RF correction and its original age.
+    bool accepts_ft(std::string_view source,double sample,double error,TimePoint measured,TimePoint now) const {
+        if(source.empty()||!std::isfinite(sample)||std::abs(sample)>50||
+           !std::isfinite(error)||error<=0||error>=50||!OscillatorAccess::recent(measured,now)||
+           std::abs(sample-applied(source).sample_ppm)<=error)return false;
+        return applied_source_!=source||!OscillatorAccess::recent(sample_measured_,now)||
+               (sample_error_>error&&measured>*sample_measured_);
+    }
+    bool apply_ft(std::string_view source,double sample,double error,TimePoint measured,TimePoint now) {
+        if(!accepts_ft(source,sample,error,measured,now))return false;
+        if(source!=applied_source_)reset_applied();
+        applied_source_=source;sample_=sample;sample_error_=error;sample_measured_=measured;
+        local_prior_=false;
+        return true;
+    }
     bool can_apply() const {
         if(local_selected_)return local_update().has_value();
         if(ats_)return audio_step()||(ats_rf()&&applied(source_).shift_ppm!=ats_fit_.shift)||

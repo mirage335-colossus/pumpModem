@@ -32,6 +32,9 @@ struct Detection {
     // Estimated first ramp sample of an FT frame on the capture clock. Absent
     // when the start predates this segment or its UTC mapping became uncertain.
     std::optional<std::chrono::system_clock::time_point> ft_start_utc={};
+    // Optional bounded numeric FT calibration evidence. Present only for an
+    // opted-in live decode on a continuous capture with reliable UTC mapping.
+    std::optional<FtxCalibration> ft_calibration={};
 };
 // A measured phase has no year, date or absolute time authority. Only
 // paced capture supplies its local anchors and only an operator can choose it.
@@ -131,7 +134,7 @@ public:
     // History and GPU switches do not break the live decoder's sample clock.
     enum class Scope { browser, live, sos_only, satellite };
     void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser,
-                   bool ft_gpu=false);
+                   bool ft_gpu=false,bool ft_calibration=false);
     // Latest published position, including detections ahead of their PCM
     // display block. Does not consume queued observations or reset DSP.
     struct Position {std::uint64_t segment=0,sample_end=0;};

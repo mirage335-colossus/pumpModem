@@ -202,7 +202,8 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
 }
 }
 bool owns(Field field) {
-    return field==Field::legacy_ten_mhz_reference||(field>=Field::legacy_profile&&field<=Field::legacy_mono)||
+    return field==Field::legacy_ten_mhz_reference||field==Field::legacy_ft_satellites||
+        (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
         (field>=Field::legacy_template_grid&&field<=Field::legacy_template_context)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
@@ -211,7 +212,7 @@ bool owns(Field field) {
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||command==Command::legacy_use_cq||command==Command::legacy_use_73||
-        (command>=Command::legacy_map_reports&&command<=Command::legacy_map_frequency)||
+        (command>=Command::legacy_map_reports&&command<=Command::legacy_ft_cal_scan)||
         (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
         (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup)||
         (command>=Command::legacy_scan_add&&command<=Command::legacy_scan_start);
@@ -427,6 +428,14 @@ const std::vector<Control>& screen() {
             "Review clock corrections. Switching panels leaves the radio and scan alone."),
         action(Command::legacy_map_frequency,"Frequency",Slot::legacy_map_frequency,Page::legacy_map,
             "Review frequency references and receive oscillator calibration."),
+        action(Command::legacy_map_ft_time,"FT time",Slot::legacy_map_ft_time,Page::legacy_map,
+            "Review timing corrections estimated from live FT8 and eligible satellite FT4 receptions."),
+        action(Command::legacy_map_ft_frequency,"FT frequency",Slot::legacy_map_ft_frequency,Page::legacy_map,
+            "Review frequency corrections estimated from live FT8 and eligible satellite FT4 receptions."),
+        placed(Kind::toggle,Field::legacy_ft_satellites,"Satellite FT4",Slot::legacy_ft_satellites,Page::legacy_map,
+            "Include receive-only satellite FT4 when pass predictions and current Doppler bounds are sufficiently reliable."),
+        action(Command::legacy_ft_cal_scan,"Scan FT8",Slot::legacy_ft_cal_scan,Page::legacy_map,
+            "Scan terrestrial FT8 presets and optional eligible satellite FT4 for calibration. Receive only."),
         placed(Kind::toggle,Field::legacy_ten_mhz_reference,"10 MHz ref",Slot::legacy_ten_mhz_reference,Page::legacy_map,
             "Use the strongest stable 10 MHz tone from a local GPSDO or atomic reference to improve RF shift calibration. IC-7100 retunes around 10 MHz can separate shift and baseband error. This tone supplies no time correction."),
         placed(Kind::toggle,Field::legacy_correction_text,"Select text",Slot::legacy_correction_text,Page::legacy_map,

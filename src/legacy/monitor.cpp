@@ -327,6 +327,7 @@ struct State {
     // retrospective job even after a quick off/on toggle.
     std::atomic<std::uint64_t> ft_request=0;
     std::atomic<bool> ft_gpu=false;
+    std::atomic<bool> ft_calibration=false;
     std::atomic<Monitor::Scope> scope=Monitor::Scope::browser;
     // Odd requests enable the SOS search.
     std::atomic<std::uint64_t> sos_request=0,sos_clear=0;
@@ -444,8 +445,23 @@ struct State {
                    std::uint64_t sample_end=0,
                    std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0,
                    bool standard_grid=false,bool ft_corrected=false,
-                   std::optional<std::chrono::system_clock::time_point> ft_start_utc={}) {
+                   std::optional<std::chrono::system_clock::time_point> ft_start_utc={},
+                   std::optional<FtxCalibration> ft_calibration={}) {
         if(text.empty()||!valid(epoch))return;
+        if(!is_ft(config.mode)||config.historical_search||!ft_start_utc||
+           !ft_calibration||!this->ft_calibration.load(std::memory_order_acquire))ft_calibration.reset();
+        if(ft_calibration) {
+            const auto& fit=*ft_calibration;
+            const bool bounded=std::isfinite(fit.start_samples)&&fit.start_samples>=0&&
+                fit.start_samples<=static_cast<double>(sample_end)&&
+                std::isfinite(fit.timing_error_samples)&&fit.timing_error_samples>=0&&
+                fit.timing_error_samples<=static_cast<double>(sample_rate)&&
+                std::isfinite(fit.sample_ppm)&&std::abs(fit.sample_ppm)<=10000&&
+                std::isfinite(fit.sample_error_ppm)&&fit.sample_error_ppm>=0&&fit.sample_error_ppm<=10000&&
+                std::isfinite(fit.carrier_hz)&&std::abs(fit.carrier_hz)<=ftx_search_high_hz&&
+                std::isfinite(fit.drift_hz_s)&&std::abs(fit.drift_hz_s)<=1000;
+            if(!bounded)ft_calibration.reset();
+        }
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
         if(sos&&clear!=sos_clear.load())return;
@@ -457,7 +473,8 @@ struct State {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,sample_end,sos,standard_grid,ft_corrected,ft_start_utc});
+        output.detections.push_back({config,std::string(text),observation,sample_end,sos,standard_grid,ft_corrected,
+                                     ft_start_utc,std::move(ft_calibration)});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -523,17 +540,19 @@ struct SatelliteFt {
     std::unique_ptr<FtxBrowser> replay,corrected,shifted_replay;
     std::shared_ptr<Monitor::FtCorrection> correction;
     bool correction_failed=false;
+    bool calibration_enabled=false;
 
-    SatelliteFt(State& s,const Input& input)
+    SatelliteFt(State& s,const Input& input,bool calibration)
         :state(s),segment(input.segment),
          origin_utc(std::chrono::duration<double>(input.utc_end.time_since_epoch()).count()-
                     double(input.samples.size())/input.rate),
          utc_origin(input.utc_end-std::chrono::duration_cast<std::chrono::system_clock::duration>(
              std::chrono::duration<double>(double(input.samples.size())/input.rate))),
-         clear(input.sos_clear),gpu(s.ft_gpu.load()),pcm(capacity),
-         live(false,[this](Config config,std::string_view text,std::int64_t start,bool grid) {
-             publish(config,text,start,grid);
-         },true,gpu) {}
+         clear(input.sos_clear),gpu(s.ft_gpu.load()),pcm(capacity),calibration_enabled(calibration),
+         live(false,[this](Config config,std::string_view text,std::int64_t start,bool grid,
+                           std::optional<FtxCalibration> fit) {
+             publish(config,text,start,grid,false,std::move(fit));
+         },true,gpu) {live.calibration_enabled(calibration);utc_valid=input.timing.source!=CaptureTiming::Source::uncertain;}
 
     // Check once per captured block, before any decoder can publish from it.
     // Capture timestamps can jump on clock adjustment or a missing block even
@@ -541,12 +560,14 @@ struct SatelliteFt {
     // clock for decoding, but stop attaching UTC to this segment in that case.
     void capture(const Input& input) {
         native_samples+=input.samples.size();
+        if(input.timing.source==CaptureTiming::Source::uncertain)utc_valid=false;
         const auto expected=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::duration<double>(double(native_samples)/input.rate));
         if(std::chrono::abs(input.utc_end-expected)>std::chrono::milliseconds(50))utc_valid=false;
     }
 
-    void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false) {
+    void publish(Config config,std::string_view text,std::int64_t start,bool grid,bool shifted=false,
+                 std::optional<FtxCalibration> calibration={}) {
         const auto mode=config.mode;
         // Preserve native raw/history separation. Allow for the two dial
         // references only when comparing raw and corrected decodes.
@@ -565,8 +586,9 @@ struct SatelliteFt {
         std::optional<std::chrono::system_clock::time_point> utc;
         if(utc_valid&&start>=0)utc=utc_origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
             std::chrono::duration<double>(double(start)/sample_rate));
+        if(config.historical_search||!calibration_enabled||!utc)calibration.reset();
         state.detection(segment,config,text,false,static_cast<std::uint64_t>(start+duration),
-                        {},request,clear,grid,shifted,utc);
+                        {},request,clear,grid,shifted,utc,std::move(calibration));
     }
     void status() const {
         std::string route="CPU";
@@ -642,9 +664,12 @@ struct SatelliteFt {
         }
         if(!corrected) {
             corrected=std::make_unique<FtxBrowser>(false,[this,base=static_cast<std::int64_t>(end)](
-                    Config config,std::string_view text,std::int64_t start,bool grid) {
-                publish(config,text,base+start,grid,true);
+                    Config config,std::string_view text,std::int64_t start,bool grid,
+                    std::optional<FtxCalibration> fit) {
+                if(fit)fit->start_samples+=base;
+                publish(config,text,base+start,grid,true,std::move(fit));
             },true,gpu);
+            corrected->calibration_enabled(calibration_enabled);
         }
         corrected->push(output);
         if(shifted_pcm.empty())shifted_pcm.resize(capacity);
@@ -839,8 +864,10 @@ struct Monitor::Impl {
                     bool valid=true;
                     explicit FtCapture(const Input& input)
                         :origin(input.utc_end-std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                            std::chrono::duration<double>(double(input.samples.size())/input.rate))) {}
+                            std::chrono::duration<double>(double(input.samples.size())/input.rate))),
+                         valid(input.timing.source!=CaptureTiming::Source::uncertain) {}
                     void capture(const Input& input) {
+                        if(input.timing.source==CaptureTiming::Source::uncertain)valid=false;
                         samples+=input.samples.size();
                         const auto expected=origin+std::chrono::duration_cast<std::chrono::system_clock::duration>(
                             std::chrono::duration<double>(double(samples)/input.rate));
@@ -917,17 +944,33 @@ struct Monitor::Impl {
                         if(!browser&&scope!=Scope::sos_only) {
                             const auto epoch=local_segment;
                             if(scope!=Scope::satellite)ft_capture=std::make_shared<FtCapture>(next);
-                            const auto decoded=[s,epoch,capture=ft_capture](Config config,std::string_view text,std::int64_t start,bool grid) {
+                            const bool calibration=s->ft_calibration.load(std::memory_order_acquire);
+                            const auto decoded=[s,epoch,capture=ft_capture](Config config,std::string_view text,
+                                    std::int64_t start,bool grid,std::optional<FtxCalibration> fit) {
                                 const auto end=start+ft_frame_samples(config.mode);
-                                if(end>0)s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
-                                    {},0,0,grid,false,capture->time(start));
+                                if(end>0) {
+                                    const auto utc=capture->time(start);
+                                    s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
+                                        {},0,0,grid,false,utc,std::move(fit));
+                                }
                             };
                             const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
                                 s->detection(epoch,config,text,false,sample_end);
                             };
                             browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
-                            if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next);
-                            else ftx=std::make_unique<FtxBrowser>(historical,decoded);
+                            if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next,calibration);
+                            else if(calibration)ftx=std::make_unique<FtxBrowser>(historical,
+                                FtxBrowser::CalibrationCallback(decoded));
+                            else {
+                                const auto ordinary=[s,epoch,capture=ft_capture](Config config,
+                                        std::string_view text,std::int64_t start,bool grid) {
+                                    const auto end=start+ft_frame_samples(config.mode);
+                                    if(end>0)s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
+                                        {},0,0,grid,false,capture->time(start));
+                                };
+                                ftx=std::make_unique<FtxBrowser>(historical,
+                                    FtxBrowser::GridCallback(ordinary));
+                            }
                             radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label){
                                 Config location;location.carrier_hz=hz;
                                 s->detection(epoch,location,label,true);
@@ -1046,15 +1089,17 @@ void Monitor::retune(TimePreset preset,unsigned wide_wwv_rf_hz) {
     s.invalidate(Reason::waiting);
     s.changed.notify_all();
 }
-void Monitor::configure(bool enabled,unsigned squelch,bool historical_search,Scope scope,bool ft_gpu) {
+void Monitor::configure(bool enabled,unsigned squelch,bool historical_search,Scope scope,bool ft_gpu,
+                        bool ft_calibration) {
     if(squelch>2)throw std::invalid_argument("Unknown Legacy monitor squelch");
     auto& p=*impl_;auto& s=*p.state;
     if(s.closing.load())return;
     const bool history_changed=bool(s.ft_request.load()&1)!=historical_search;
     if(history_changed)++s.ft_request;
     s.ft_gpu.store(ft_gpu);
+    const bool calibration_changed=s.ft_calibration.exchange(ft_calibration,std::memory_order_acq_rel)!=ft_calibration;
     if(s.enabled.load()!=enabled||s.squelch.load()!=squelch||s.scope.load()!=scope||
-       (scope!=Scope::satellite&&history_changed)) {
+       calibration_changed||(scope!=Scope::satellite&&history_changed)) {
         s.scope.store(scope,std::memory_order_relaxed);
         s.squelch.store(squelch,std::memory_order_relaxed);
         s.enabled.store(enabled,std::memory_order_release);s.faulted.store(false,std::memory_order_release);

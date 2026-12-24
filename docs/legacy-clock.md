@@ -316,13 +316,145 @@ still require dated observations for early advance. Check the assumed cycle
 before holding a phase correction or average. FT8 and the nearest-hour
 alternatives derived from a conflicting calendar remain manual.
 
-The FT8 cue uses three to five distinct recent live slots with corrections within
+The ordinary listening FT8 cue uses three to five distinct recent live slots with corrections within
 one second of the expected starts and no more than 250 ms total spread.
 The median slot offset assumes the nearest 15-second cycle. It is affected
 by the transmitting clock and path. FT4, archived searches, an isolated
 FT8 decode and an unresolved tick do not contribute. Check the local
 cycle before selecting any relative estimate. A wrong cycle can look
 precise. Only explicit Time presets enable broadcast time decoding.
+
+## FT time and FT frequency
+
+In **Legacy Modem → World map**, click **Scan FT8**. The receive-only
+IC-7100 scan cycles through terrestrial FT8 presets starting at 14.074 MHz
+and keeps collecting until you stop it or leave World map. **Satellite
+FT4** is off by default. Check it before scanning to look for eligible
+passes before each terrestrial visit. Allow about 32 seconds for a quiet
+FT8 dial or 17 seconds for FT4. A usable decode extends the visit to
+47 or 24.5 seconds respectively for a second slot. The ordinary **Frequencies** scan can
+also contribute live observations on matching presets. The two FT panels
+keep their own selections, separate from broadcast and local references.
+You can inspect either panel while the scan runs. Stop scanning to apply a
+correction. No received message can request a retune, reply, clock write
+or calibration change.
+
+* **FT time** estimates the correction to the nearest slot. Positive
+  means advance the local clock. Review the selected rows, choose **Hold
+  FT average**, then use **Sync system clock** only if the cycle is
+  independently plausible. A slot gives no date or whole-cycle count.
+  The allowed offset is at most one second. A mistimed transmitter,
+  receiver latency and propagation can all bias the result.
+* **FT frequency** estimates the receive **baseband sample clock**, in
+  ppm. Positive means the clock runs fast. The receiver fits the decoded
+  modulation while allowing for unknown carrier frequency and drift.
+  Operators choose their own transmit audio offsets. Even a large group
+  of stations on a common dial supplies no known absolute RF carrier.
+  **Apply baseband** preserves the same radio's existing shift correction.
+  Use **Frequency** with a known reference such as the local 10 MHz
+  input for absolute RF calibration. No correction is stored on disk.
+* Each row identifies a numeric standard sender, its contributing slot
+  count and an estimated error allowance. Click a row to override its
+  checkmark and hold that sender's observations for review. Copy either
+  list for diagnostics. **Clear received** clears the FT evidence.
+  **Reset calibration** clears applied receive corrections.
+
+Each list holds up to 16 distinct senders and the last five accepted
+slots per sender for 15 minutes. A new receiver identity starts a new set.
+Only recent live decodes on a verified scan dial contribute. Repeated
+messages, multiple bands and the raw and Doppler-corrected versions of
+a slot cannot give one station extra votes. We use each station's median,
+then look for a unique group of at least three senders from at least two
+slot times that includes more than half the senders. The full span may
+be at most 200 ms for time or 16 ppm for baseband. The proposed average
+gives those stations equal weight. Once three terrestrial baseband
+references are present, the automatic frequency comparison uses those
+senders, keeping the less certain relay estimates available for review.
+A terrestrial scale measurement supersedes a relay estimate for the same
+sender. If equally large groups overlap, only their shared senders
+can qualify and they must still form a strict majority. Disjoint ties
+and small samples stay unchecked.
+These are engineering screens. A valid check sequence and sender number
+cannot authenticate a station or rule out shared clock errors or spoofing.
+
+The slot reference follows the [FT4 and FT8 protocol description](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf)
+and [WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html).
+FT8 starts 500 ms into a 15 s slot. The FT4 leading ramp begins 452 ms
+into a 7.5 s slot. A decoded standard sender can still contribute coarse
+slot timing if the waveform fit fails. For a finer estimate the native
+receiver fits delay, phase, carrier, linear frequency drift and sample
+scale to the known waveform. It checks residuals and agreement between
+the two halves and limits processing to eight fits per mode per decoder
+window. The first valid decode can precede the final symbols, so the fit
+can use an observed prefix covering at least 90% of the burst.
+
+For sample scale, a fit must have a positive error estimate no larger
+than 20 ppm and a corrected magnitude within 50 ppm. The estimate removes
+any receive resampling already in effect. A safety allowance covers
+sender and path uncertainty. It is larger for relayed FT4, where the
+predicted downlink rate can be removed but the other station's uplink
+velocity is unknown. A manual baseband update still needs three selected
+senders and two slots, must exceed the estimated error and must improve
+on an active calibration. The result can be useful when the receiver
+clock is substantially off. Small errors may remain unresolved.
+
+Only direct LEO FT4 presets with tracking enabled and station edits
+applied qualify. The scanner checks visibility and modeled downlink
+Doppler uncertainty at both ends of a 7.5 s interval, including a 250 Hz
+maximum uncertainty screen. Elements must be no more than seven days old
+and no more than a day in the future, or older elements must have a
+current validated local orbit adjustment. The receiver repeats the
+check at the observed transmission before admission. This screening
+cannot establish satellite identity, relay stability or actual accuracy.
+It does not download orbital elements.
+
+### FT scan checks
+
+The native paced scan test uses a simulated CI-V radio and three concurrent
+FT8 callers, each with a different chosen audio frequency and a relative
+clock error of +17, +18 or +19 ppm. It checks selection across two slots,
+prohibits keying, restores the dial on Stop, and recovers the +18 ppm mean
+to within 2 ppm after an explicit Apply. Separate waveform tests cover
+FT4 drift and the slot-only fallback. The RS-44 geometry check uses the
+built-in orbit at its epoch, a receiver under the spacecraft and a second
+look half an orbit later. These tests exercise controlled conditions.
+
+The [Cedar Park recordings](../_ref/satellite/Astra-6.3/hf-ft8-replay.md#reproduction-and-limits)
+show how the scan handles actual HF propagation and overlapping signals.
+In the native replay each file starts with an empty list, an 8 kHz
+stream, and its recorded first-sample time. No file can set the live
+clock. The results below are relative slot estimates for those recordings.
+
+| IC-7100 recording | Live-search FT8 decodes | Identified frames with timing | Senders selected for time | Proposed phase correction |
+| --- | ---: | ---: | ---: | ---: |
+| 3.573 MHz | 13 | 13 | 6 | −78 ms |
+| 7.074 MHz | 21 | 21 | 10 | −88 ms |
+| 3.573 MHz repeat | 8 | 8 | 7 | −99 ms |
+| 7.074 MHz repeat | 55 | 44 | 0 | No unique majority |
+| 10.131 and 432.174 MHz backgrounds | 0 | 0 | 0 | None |
+
+The receiver identified 86 frames across the six recordings. Only two
+yielded a finer phase fit. None met the baseband frequency screen. Strong
+agreement on a slot boundary does not establish clock accuracy at the ppm
+level. Short-window phase jumps were the most common obstacle in this test.
+Longer coherent projections and a local quadratic phase fit over 0.96 s
+also yielded no qualifying estimate. Reconsider them if new measurements
+show an advantage on known clock errors under representative fading.
+Use a known time station or local reference when no clear improvement
+is available.
+
+A second check uses six [RS-44 downlink slots](../_ref/satellite/Astra-6.3/rs44-morning-pass.md)
+from Cedar Park and Highland, with Doppler correction already applied.
+The live decoder branch recovered 14 sender observations with starts
+408–495 ms into those slots. All yielded coarse timing only. This checks
+the FT4 measurement path independently of the live orbit and radio
+checks. It does not establish absolute clock accuracy, successful on-air
+frequency calibration or the accuracy of the current predictions.
+
+Run the paced and retained-input checks with
+`ctest --test-dir build/dev -R '^gui_legacy_ft_cal_(scan|replay)$' --output-on-failure`.
+The replay needs the source-tree recordings and a little-endian host.
+The tests do not require radio access, time-setting privileges or a network.
 
 ## Session frequency calibration
 

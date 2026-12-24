@@ -622,7 +622,8 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(legacy_ui::owns(command)) {
-        if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
+        if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
+           command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         if(command==ui::Command::legacy_apply_calibration||command==ui::Command::legacy_reset_calibration||
@@ -1137,7 +1138,8 @@ bool Application::enabled(ui::Command command) const {
        field(ui::Field::matrix_editor_mode).selected=="bits")return false;
     if(command==ui::Command::legacy_sat_full_map)
         return !closing()&&impl_->legacy_selected()&&page()==ui::Page::legacy_satellite&&!impl_->overlay;
-    if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_time_scan)&&
+    if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
+           command==ui::Command::legacy_time_scan)&&
        (launch.simulation_only||launch.smoke))return false;
     if((command==ui::Command::legacy_use_cq||command==ui::Command::legacy_use_73)&&
        page()!=ui::Page::legacy_templates)return false;

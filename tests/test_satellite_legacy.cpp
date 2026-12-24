@@ -1289,6 +1289,12 @@ void test_globe_scan() {
     panel.apply();
     check(panel.scan_available(*rs,now)&&!panel.scan_available(*rs,now+orbit.period_seconds()/2),
           "scanner selected a satellite below the horizon or skipped an overhead pass");
+    const auto rate=panel.ft_range_rate(*rs,now);
+    const auto midpoint=orbit.at(now+2.52,{overhead->latitude_deg,overhead->longitude_deg,0});
+    check(rate&&midpoint&&std::abs(*rate-midpoint->range_rate_km_s)<.005&&
+          !panel.ft_calibration_available(*ft8,now)&&
+          !panel.ft_range_rate(*rs,now+orbit.period_seconds()/2)&&!probes,
+          "FT4 survey lost fresh RS-44 predictions, accepted a hidden relay or touched the radio");
     check(panel.scan_prepare(*rs)&&!panel.scan_tuned(*rs)&&field(F::legacy_sat_offset).text.empty()&&
           field(F::legacy_sat_offset).transient_text=="Auto",
           "failed to prepare automatic satellite scan dial");

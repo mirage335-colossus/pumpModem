@@ -1,5 +1,6 @@
 #include "datapump/legacy/ftx.hpp"
 #include "ftx_search.hpp"
+#include "ftx_calibration.hpp"
 #include <ft8/encode.h>
 #include <ft8/message.h>
 #include <fft/kiss_fftr.h>
@@ -183,6 +184,7 @@ struct Decoded {
     ftx_candidate_t candidate{};
     std::string text;
     double frequency=0;
+    double drift=0;
     std::int64_t start=0;
     bool standard_grid=false;
 };
@@ -225,8 +227,10 @@ class Refinement {
     std::array<std::array<Complex,cells>,8> tone{};
     std::array<Complex,(FT4_NN+2)*cells> data;
     std::vector<std::uint8_t> shifted;
+    double mixed_drift=0;
 
     void mix(std::span<const float> pcm,int start,double frequency,int slope) {
+        mixed_drift=.5*slope*double(sample_rate)*sample_rate/(spacing*g.period*g.period);
         // Keep 32 complex cells per symbol centered on the candidate band.
         // A one-symbol halo covers all local timing shifts. An incomplete
         // halo at the stream edge is zero, never read beyond retained audio.
@@ -346,6 +350,7 @@ class Refinement {
         ftx_decode_status_t status{};
         if(!ftx_decode_candidate(&wf,&candidate,iterations,&decoded.message,&status))return false;
         decoded.frequency+=fit.frequency*double(sample_rate)/(ticks*g.period);
+        decoded.drift=mixed_drift+fit.drift*double(sample_rate)*sample_rate/(ticks*spacing*g.period*g.period);
         decoded.start+=fit.delay*decimation;
         return true;
     }
@@ -424,8 +429,10 @@ public:
 
 class Channel {
 public:
-    Channel(detail::FtxSearch& search,Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false):
-        search_(search),g_(geometry(mode)),spectrum_(g_),historical_(historical),live_refine_(refine),callback_(std::move(callback)) {
+    Channel(detail::FtxSearch& search,Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false,
+            FtxBrowser::CalibrationCallback calibration={}):
+        search_(search),g_(geometry(mode)),spectrum_(g_),historical_(historical),live_refine_(refine),callback_(std::move(callback)),
+        calibration_(std::move(calibration)),calibration_enabled_(bool(calibration_)) {
         if(refine||historical)refinement_=std::make_unique<Refinement>(g_);
         pending_.reserve(static_cast<std::size_t>(g_.period));
         pcm_.reserve(static_cast<std::size_t>((g_.blocks+4)*g_.period));
@@ -444,12 +451,16 @@ public:
         }
     }
     const FtxStatistics& statistics()const{return stats_;}
+    void calibration_enabled(bool enabled){calibration_enabled_=enabled;}
 private:
     detail::FtxSearch& search_;
     Geometry g_;
     Spectrum spectrum_;
     bool historical_,live_refine_;
     FtxBrowser::GridCallback callback_;
+    FtxBrowser::CalibrationCallback calibration_;
+    bool calibration_enabled_=false;
+    unsigned calibration_budget_=0;
     std::vector<float> pending_,pcm_;
     std::vector<std::uint8_t> magnitudes_;
     std::deque<Remembered> remembered_;
@@ -471,6 +482,44 @@ private:
         ++stats_.decoded;if(historical)++stats_.historical_decoded;
         Config config;config.mode=g_.mode;config.carrier_hz=decoded.frequency;config.historical_search=historical;
         if(callback_)callback_(config,decoded.text,decoded.start,decoded.standard_grid);
+        if(calibration_) {
+            std::optional<FtxCalibration> measurement;
+            if(calibration_enabled_&&decoded.start>=0) {
+                const auto type=ftx_message_get_type(&decoded.message);
+                const auto bits=[&](unsigned first,unsigned count) {
+                    std::uint32_t value=0;
+                    for(unsigned n=first;n<first+count;++n)
+                        value=(value<<1)|((decoded.message.payload[n/8]>>(7-n%8))&1u);
+                    return value;
+                };
+                const auto call=type==FTX_MESSAGE_TYPE_STANDARD?bits(29,28):
+                    type==FTX_MESSAGE_TYPE_ARRL_RTTY?bits(29,28):0;
+                char checked_call[14]{};
+                // The unpacker also returns success for unresolved hashes.
+                // They cannot establish independent sender identities.
+                if(call&&ftx_unpack_call28(call,checked_call)&&checked_call[0]!='<') {
+                    // A CRC-qualified standard frame still supplies useful
+                    // coarse timing when fades prevent precise metrology.
+                    // One full symbol conservatively covers its grid error.
+                    FtxCalibration baseline;
+                    baseline.start_samples=double(decoded.start);
+                    baseline.timing_error_samples=g_.period;
+                    baseline.carrier_hz=decoded.frequency;baseline.drift_hz_s=decoded.drift;
+                    measurement=baseline;
+                    if(calibration_budget_) {
+                        --calibration_budget_;
+                        const auto source=waveform(g_,tones(g_,decoded.message),0);
+                        const auto origin=static_cast<std::int64_t>(blocks_*g_.period)-static_cast<std::int64_t>(pcm_.size());
+                        detail::FtxClockFit fit(pcm_,source,g_.period);
+                        if(auto refined=fit.fit(double(decoded.start-origin),decoded.frequency,decoded.drift)) {
+                            refined->start_samples+=origin;measurement=*refined;
+                        }
+                    }
+                    measurement->station_id=call;
+                }
+            }
+            calibration_(config,decoded.text,decoded.start,decoded.standard_grid,measurement);
+        }
     }
     enum class Pass { ordinary, intensive, residual };
     std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,Pass pass,std::span<const float> pcm) {
@@ -615,6 +664,9 @@ private:
         const auto end=static_cast<std::int64_t>(blocks_*g_.period);
         while(!remembered_.empty()&&end-remembered_.front().start>60*sample_rate)remembered_.pop_front();
         if(blocks_<static_cast<unsigned>(g_.symbols+2)||blocks_%g_.hop)return;
+        // Clock metrology is opt-in and cannot consume an unbounded number
+        // of waveform fits in a crowded successful decode window.
+        calibration_budget_=8;
         ++stats_.windows;
         auto wf=spectrum_.wf;wf.num_blocks=static_cast<int>(magnitudes_.size()/wf.block_stride);wf.mag=magnitudes_.data();
         const auto origin=end-static_cast<std::int64_t>(wf.num_blocks*g_.period);
@@ -757,6 +809,9 @@ struct FtxBrowser::Impl {
     Channel ft8,ft4;
     Impl(bool historical,GridCallback callback,bool refine,bool gpu):search(gpu),
         ft8(search,Mode::ft8,historical,callback,refine),ft4(search,Mode::ft4,historical,std::move(callback),refine){}
+    Impl(bool historical,CalibrationCallback callback,bool refine,bool gpu):search(gpu),
+        ft8(search,Mode::ft8,historical,{},refine,callback),
+        ft4(search,Mode::ft4,historical,{},refine,std::move(callback)){}
 };
 FtxBrowser::FtxBrowser(bool historical,Callback callback):FtxBrowser(historical,
     [callback=std::move(callback)](Config config,std::string_view text,std::int64_t) {if(callback)callback(config,text);}){}
@@ -766,10 +821,13 @@ FtxBrowser::FtxBrowser(bool historical,TimedCallback callback):FtxBrowser(histor
     }){}
 FtxBrowser::FtxBrowser(bool historical,GridCallback callback,bool refine,bool gpu)
     :impl_(std::make_unique<Impl>(historical,std::move(callback),refine,gpu)){}
+FtxBrowser::FtxBrowser(bool historical,CalibrationCallback callback,bool refine,bool gpu)
+    :impl_(std::make_unique<Impl>(historical,std::move(callback),refine,gpu)){}
 FtxBrowser::~FtxBrowser()=default;
 void FtxBrowser::push(std::span<const float> input){impl_->ft8.push(input);impl_->ft4.push(input);}
 void FtxBrowser::reset(){impl_->ft8.reset();impl_->ft4.reset();impl_->search.gpu_windows=0;}
 void FtxBrowser::gpu_enabled(bool enabled){impl_->search.gpu_enabled(enabled);}
+void FtxBrowser::calibration_enabled(bool enabled){impl_->ft8.calibration_enabled(enabled);impl_->ft4.calibration_enabled(enabled);}
 FtxStatistics FtxBrowser::statistics()const {
     auto result=impl_->ft8.statistics();const auto& other=impl_->ft4.statistics();
     result.gpu_status=impl_->search.status;result.gpu_windows=impl_->search.gpu_windows;

@@ -5,7 +5,8 @@ browser. It does not plot the transmit draft, request your position, send
 reports to a server or download map tiles.
 
 The buttons at the upper right change the panel beside or below the map.
-The panel moves when you resize the window to give the 2:1 map more room.
+The FT controls use a second row or stack beside the map when space
+permits. Resizing the window preserves the 2:1 projection.
 
 * **Reports** opens first. Select a row to highlight its marker. Choosing a
   marker on the map also brings its report into view when you return from
@@ -13,10 +14,15 @@ The panel moves when you resize the window to give the 2:1 map more room.
 * **Time** shows clock corrections and the controls to review and apply them.
 * **Frequency** shows the carrier and audio references, calibration estimates
   and controls to apply or reset receive calibration.
+* **FT time** and **FT frequency** review accumulated slot timing and
+  baseband clock estimates. Choose **Scan FT8** below the filters. Enable
+  **Satellite FT4** first to include passes with sufficiently current
+  predictions. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
+  for the selection rules, limitations and manual application steps.
 
 Switching panels preserves the current scan, checked rows and held time.
-The frequency preset, scan settings, progress and Stop button stay at the
-bottom of the page. The map filters stay at the top.
+The broadcast time controls and shared progress display stay at the
+bottom. Stop an FT scan with the same button that started it.
 
 ## Location reports
 

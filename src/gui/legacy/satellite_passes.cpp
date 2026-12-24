@@ -43,7 +43,9 @@ ui::Record columns(std::string id,std::string satellite,std::string start,std::s
         {std::move(until),303,0,-1,height,12,tone,header}},!header};
 }
 
-std::optional<Recovery::Spread> measured_spread(const Predictions& data,const Orbit& orbit,double now,
+}
+
+std::optional<Recovery::Spread> SatellitePanel::measured_spread(const Predictions& data,const Orbit& orbit,double now,
                                                Adjustment fit) {
     if(fit==Adjustment{}||!fit.current(now)||!data.site)return {};
     const auto history=data.observations.find(orbit.norad());
@@ -60,6 +62,7 @@ std::optional<Recovery::Spread> measured_spread(const Predictions& data,const Or
     return {};
 }
 
+namespace {
 double reference_rf(const Mode& mode,bool beacon) {
     return beacon&&mode.selected_beacon_hz()?mode.selected_beacon_hz():mode.downlink_hz;
 }
