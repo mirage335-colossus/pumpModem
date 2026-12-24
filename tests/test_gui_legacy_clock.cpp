@@ -1,6 +1,7 @@
 #include "legacy/clock_job.hpp"
 #include "legacy/time_choices.hpp"
 #include "legacy/time_scan.hpp"
+#include "legacy/ats_guide.hpp"
 #include "legacy/frequency_choices.hpp"
 #include "legacy/controller.hpp"
 #include "datapump/legacy/frequencies.hpp"
@@ -209,6 +210,7 @@ void frequency_choices() {
     require(!c.can_apply(),"Unstable survey fit accepted");
 }
 #include "test_gui_frequency_choices.inc"
+#include "test_gui_ats_calibration.inc"
 #include "test_gui_frequency_age.inc"
 #include "test_gui_quick_timing.inc"
 void quick_progress_and_stop() {
@@ -658,7 +660,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
+        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();ats_calibration();
         cross_checked_wwv_shift();coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";

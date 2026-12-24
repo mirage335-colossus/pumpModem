@@ -5,6 +5,7 @@
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/matrix/session.hpp"
 #include "datapump/utc_timing.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
@@ -234,6 +235,8 @@ namespace {
 void borrowed_audio() {
     const auto key=datapump::Crypto::amateur();
     const auto before=capture_opens.load();
+    matrix::ReceiveCalibration correction{2.,2000.};
+    bool supported=true;
     datapump::gui::matrix_ui::Controller session([]{return true;},[key]{return key;});
     session.selected(true);
     session.toggle(F::matrix_gpu,false);
@@ -244,6 +247,13 @@ void borrowed_audio() {
     session.set_devices({});
     require(session.field(F::matrix_device).selected=="console-pcm",
             "Missing manual device fell back to the system input");
+    require(session.manual_input("console-pcm","right")&&!session.manual_input("console-pcm","left")&&
+            !session.manual_input("default","right"),"Manual calibration ignored capture device or channel");
+    // The positive translation moves the required raw band below 175 Hz.
+    // It must reach the manual listener, never the exclusive one.
+    session.set_manual_receive_calibration([&](auto,auto,auto,matrix::ReceiveCalibration& next){
+        next=correction;return supported;
+    });
     session.set_radio_audio("",true);
     session.poll();
     require(session.using_device()&&session.radio_audio()==""&&capture_opens==before&&
@@ -280,8 +290,21 @@ void borrowed_audio() {
     require(capture_opens==before+1,"Missing radio silently reopened the host microphone");
     session.set_devices({{"console-pcm","Console audio"}});
     session.set_radio_audio({},false);
+    wait_for(session,[&]{return session.field(F::matrix_status).text.find("cannot pass both Matrix band edges")!=
+        std::string::npos;},"Manual Console listener did not receive the correction");
+    correction={};
     wait_for(session,[&]{return session.listening();},"Manual audio did not resume");
     require(!paired_input&&input_channels==Channels::right_mono,"Manual channel selection was not restored");
+    const auto resumed=capture_opens.load();
+    correction={2.,-3.};
+    wait_for(session,[&]{return session.listening()&&capture_opens>resumed;},"Changed correction did not reopen input");
+    session.poll();
+    require(session.listening()&&capture_opens==resumed+1,"Unchanged correction interrupted the live receiver");
+    supported=false;
+    wait_for(session,[&]{return !capture_active&&session.field(F::matrix_status).text.find("reception paused")!=
+        std::string::npos;},"Obsolete narrow link retained live capture");
+    supported=true;
+    wait_for(session,[&]{return session.listening();},"A compatible radio could not resume live capture");
     session.close();
 }
 void scheduled_playback() {

@@ -109,7 +109,9 @@ public:
     using FtCorrection=std::function<bool(std::span<const float>,double,std::span<float>)>;
     TimedObserver timed_observer(FtCorrection correction={}) const;
     // The dial or mode changed without the audio device being reopened.
-    void retune(TimePreset preset=TimePreset::automatic);
+    // For WWV USB only, supply the station RF (not the USB dial) to
+    // acquire a wide beat. Zero retains the ordinary narrow receiver.
+    void retune(TimePreset preset=TimePreset::automatic,unsigned wide_wwv_rf_hz=0);
     // Search this capture's retained 8 kHz history, then new input. Off by
     // default. Changing this setting does not interrupt ordinary reception.
     void sos_search(bool enabled);

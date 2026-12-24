@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/legacy/time_spectrum.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,22 +31,7 @@ class TimeActivity {
         mean/=samples;
         for(unsigned i=0;i<samples;++i)
             a[i]=(pcm_[i]-mean)*(.5-.5*std::cos(2*std::numbers::pi*i/(samples-1)));
-        for(unsigned i=1,j=0;i<fft_size;++i) {
-            unsigned bit=fft_size>>1;
-            for(;j&bit;bit>>=1)j^=bit;
-            j^=bit;
-            if(i<j)std::swap(a[i],a[j]);
-        }
-        for(unsigned len=2;len<=fft_size;len<<=1) {
-            const C step=std::polar(1.,-2*std::numbers::pi/len);
-            for(unsigned start=0;start<fft_size;start+=len) {
-                C rot{1.,0.};
-                for(unsigned j=0;j<len/2;++j) {
-                    const C u=a[start+j],v=a[start+j+len/2]*rot;
-                    a[start+j]=u+v;a[start+j+len/2]=u-v;rot*=step;
-                }
-            }
-        }
+        time_spectrum(a);
         const auto bin=[](double hz) {
             return static_cast<unsigned>(std::llround(hz*fft_size/rate));
         };

@@ -51,7 +51,7 @@ ConsoleRig::ConsoleRig(std::span<ui::FieldState> fields,matrix_ui::SatelliteHard
     :fields_(fields),hardware_(std::move(hardware)) {
     hardware_.use_local_defaults();
     auto& choice=f(F::legacy_rig);
-    choice.options={{"manual","Manual"},{"usb","IC-7100 USB"}};
+    choice.options={{"manual","Manual"},{"usb","IC-7100 USB"},{"ats","ATS Mini V4"}};
     choice.selected="manual";
 }
 ConsoleRig::~ConsoleRig() {release();}
@@ -71,10 +71,10 @@ void ConsoleRig::show(bool value) {
 }
 bool ConsoleRig::select(std::string_view mode) {
     auto& choice=f(F::legacy_rig);
-    if(scanning_||!choice.enabled||choice.selected==mode||(mode!="manual"&&mode!="usb"))return false;
+    if(scanning_||!choice.enabled||choice.selected==mode||(mode!="manual"&&mode!="usb"&&mode!="ats"))return false;
     if(direct())release();
     choice.selected=mode;
-    if(mode=="manual")serial_.clear();
+    if(mode!="usb")serial_.clear();
     f(F::legacy_rig_status).text=direct()?"Checking IC-7100…":"";
     return true;
 }

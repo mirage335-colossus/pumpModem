@@ -225,6 +225,64 @@ void oscillator_limits(matrix_ui::SatelliteHardware hardware) {
     app.close();
     poll_until(app,[&]{return app.finished();},"Oscillator fixture did not close");
 }
+void manual_ats(matrix_ui::SatelliteHardware hardware) {
+    auto now=std::chrono::steady_clock::time_point{}+1h;
+    hardware.elapsed_clock=[&]{return now;};
+    Application app({.simulation=true},std::move(hardware));
+    app.start();
+    app.toggle(F::developer_mode,true);
+    constexpr auto radio=F::transceiver_radio,rf=F::transceiver_shift,base=F::transceiver_baseband;
+    const auto allowed=[&](F field,std::string_view id) {
+        return std::ranges::any_of(app.field(field).options,[&](const auto& o){return o.enabled&&o.id==id;});
+    };
+    poll_until(app,[&]{return allowed(F::transceiver_device,"fixture");},"No manual ATS audio option");
+    app.edit(row(F::transceiver_rf_shift),"14.074M");
+    app.select(row(radio),"ats");
+    app.select(row(F::transceiver_device),"fixture");
+    app.select(row(F::transceiver_channels),"right");
+    app.select(row(F::transceiver_mode),"LSB");
+    check(app.field(radio).selected=="ats"&&app.field(F::legacy_rig).selected=="ats"&&
+          app.field(F::matrix_device).selected=="fixture"&&app.field(F::legacy_device).selected=="fixture"&&
+          app.field(F::legacy_mono).selected=="right"&&app.field(F::legacy_sideband).selected=="LSB"&&
+          app.field(F::legacy_dial).text=="14074000"&&app.field(F::transceiver_rf_shift).enabled,
+          "ATS Mini V4 did not retain manual tuning and audio routing");
+    app.select(rf,"ic-7100");
+    check(app.field(base).selected=="crystal"&&app.field(rf).selected=="cb-ssb"&&
+          !allowed(base,"off")&&!allowed(rf,"ic-7100")&&!allowed(rf,"baseband-clock")&&allowed(rf,"crystal"),
+          "Uncalibrated ATS accepted an unsupported oscillator declaration");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);
+    app.select(F::legacy_oscillator_prior,"ic-7100");
+    app.select(rf,"ic-7100");
+    check(app.field(rf).selected=="ic-7100"&&!allowed(rf,"gpsdo-tcxo")&&
+          app.field(F::fast_sim_shift_oscillator).selected=="cb-ssb","ATS prior leaked to Fast or allowed GPSDO");
+    app.select(F::fast_mode,"fast");
+    check(app.field(rf).selected=="cb-ssb"&&!allowed(rf,"ic-7100"),"Fast used corrected ATS limits");
+    app.select(F::fast_mode,"matrix");
+    check(app.field(rf).selected=="ic-7100","ATS qualification lost on return to Console");
+    app.select(F::transceiver_channels,"left");
+    check(!allowed(rf,"ic-7100")&&app.field(rf).selected=="cb-ssb","ATS prior followed a different input");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);
+    app.select(F::legacy_oscillator_prior,"ic-7100");
+    app.select(rf,"ic-7100");
+    check(app.field(rf).selected=="ic-7100","New ATS input could not declare its own prior");
+    now+=30min;
+    app.select(F::fast_mode,"matrix");
+    check(!allowed(rf,"ic-7100")&&app.field(rf).selected=="cb-ssb","Expired ATS prior did not widen RF");
+    app.select(rf,"crystal");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);
+    app.activate(C::legacy_reset_calibration);
+    check(app.field(rf).selected=="crystal","ATS reset narrowed the user's wider allowance");
+    app.select(F::fast_mode,"satellite");
+    check(!allowed(radio,"ats")&&app.field(radio).selected!="ats","ATS offered as a satellite controller");
+    app.select(F::fast_mode,"matrix");
+    app.select(radio,"manual");
+    check(allowed(rf,"off"),"Manual retained ATS hardware limits");
+    app.close();
+    poll_until(app,[&]{return app.finished();},"ATS station did not close");
+}
 void settings(Application& app) {
     check_header(app,false);
     check(!app.control(row(F::transceiver_channels)).visible,"Channels exposed outside Developer mode");
@@ -609,6 +667,7 @@ int main() {
         screensaver(hardware);
         preset(hardware);
         oscillator_limits(hardware);
+        manual_ats(hardware);
         Application app({.simulation=true},std::move(hardware));
         app.start();
         settings(app);

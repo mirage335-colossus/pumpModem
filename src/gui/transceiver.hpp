@@ -47,6 +47,8 @@ private:
     bool legacy_satellite() const;
     bool locked() const;
     bool direct() const;
+    bool ats() const;
+    std::uint64_t matrix_dial() const;
     OscillatorAccess oscillator_access() const;
     void reconcile();
     void set_dial(const std::string&);

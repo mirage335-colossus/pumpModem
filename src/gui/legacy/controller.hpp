@@ -29,7 +29,8 @@ public:
     std::string radio_dial() const;
     std::string radio_mode() const;
     std::string_view radio_serial() const;
-    OscillatorAccess oscillator_access(std::string_view serial) const;
+    std::string ats_source() const;
+    OscillatorAccess oscillator_access(std::string_view serial,std::optional<std::uint64_t> dial_hz=std::nullopt) const;
     ReceiverCorrection receiver_correction(std::string_view serial) const;
     bool transmitting() const;
     bool scanning() const;

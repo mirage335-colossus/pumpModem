@@ -40,9 +40,10 @@ struct TimeProgress {
     // Zero means unavailable. UINT16_MAX means the bound exceeded this wire
     // representation. This is a residual-based screen, not calibration metrology.
     std::uint16_t sample_uncertainty_ppb=0;
-    bool live=false;
     // Initial half-second screen. This flag is never a timing reference.
     std::optional<bool> activity{};
+    std::uint8_t line_seconds=0; // at most 16 one-second support intervals
+    bool live:1=false;
     bool modulation:1=false; // Repeated pulse envelope, for scan scheduling only.
     bool tone_scale:1=false; // 10–12 s standard tone instead of the long code fit.
     bool spacing_variable:1=false; // Differential phase swings, never a correction.
@@ -51,7 +52,9 @@ struct TimeProgress {
     // of a proposed RF shift. Never reinterpret it as a phase lock.
     std::int16_t line_millihz=0;
     std::uint16_t line_error_millihz=0; // zero = absent
-    std::uint16_t line_seconds=0;
+    // Add this integer translation to both the carrier and line residuals.
+    // It is zero unless wide WWV USB acquisition was explicitly requested.
+    std::int16_t coarse_hz=0;
 };
 static_assert(std::is_trivially_copyable_v<TimeNotice> && sizeof(TimeNotice)<=32);
 static_assert(std::is_trivially_copyable_v<TimeProgress> && sizeof(TimeProgress)<=64);

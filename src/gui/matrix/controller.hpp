@@ -56,6 +56,12 @@ public:
     // Sample a paired station's correction once on the GUI thread, when
     // starting the live receiver. The capture worker owns its copy.
     void set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()>);
+    // Recheck a manual station against the active link when the draft is
+    // different. False means that its oscillator declarations no longer fit.
+    using ManualCalibration=std::function<bool(std::uint64_t dial,std::string_view baseband,
+        std::string_view shift,datapump::matrix::ReceiveCalibration&)>;
+    bool manual_input(std::string_view device,std::string_view channel) const;
+    void set_manual_receive_calibration(ManualCalibration);
     // Console can borrow another controller's radio without taking over
     // tuning. Empty PCM reserves the route until pairing succeeds.
     void set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play=true);

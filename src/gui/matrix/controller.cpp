@@ -845,6 +845,24 @@ struct Controller::Impl {
     SatelliteCalibrationBinding satellite_calibration;
     std::optional<std::string> station_device;
     std::function<datapump::matrix::ReceiveCalibration()> receive_calibration;
+    ManualCalibration manual_receiver;
+    datapump::matrix::ReceiveCalibration manual_calibration;
+    bool manual_supported=true;
+    bool refresh_manual_calibration() {
+        if(!manual_receiver||on_satellite||external_satellite||station_device)return false;
+        const auto& link=accepted_link_settings;
+        const auto hz=link.shift_hz.value_or(0.);
+        // Accepted RF shifts are bounded by the Matrix link parser.
+        const std::uint64_t dial=hz>0&&std::floor(hz)==hz?std::uint64_t(hz):0;
+        datapump::matrix::ReceiveCalibration next;
+        const bool supported=manual_receiver(dial,link.baseband_oscillator.value_or(""),
+                                              link.shift_oscillator.value_or(""),next);
+        if(manual_supported==supported&&manual_calibration.sample_ppm==next.sample_ppm&&
+           manual_calibration.shift_hz==next.shift_hz)return false;
+        manual_calibration=next;
+        manual_supported=supported;
+        return true;
+    }
     audio::ChannelMode station_channels=audio::ChannelMode::left_mono;
     bool external_satellite=false,station_can_play=true;
     static constexpr auto station_rx_only="USB TX unavailable · microphone or receive-only mode";
@@ -4183,6 +4201,16 @@ std::string_view Controller::radio_serial() const {
 void Controller::set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()> fn) {
     impl_->receive_calibration=std::move(fn);
 }
+bool Controller::manual_input(std::string_view device,std::string_view channel) const {
+    const auto& p=*impl_;
+    if(device=="default")device={};
+    return p.fields[index(Field::matrix_device)].selected==device&&
+        channel==(p.station_channels==audio::ChannelMode::right_mono?"right":
+                  p.station_channels==audio::ChannelMode::stereo?"stereo":"left");
+}
+void Controller::set_manual_receive_calibration(ManualCalibration fn) {
+    impl_->manual_receiver=std::move(fn);
+}
 void Controller::set_radio_audio(std::optional<std::string> device,bool external_satellite,bool can_play) {
     auto& p=*impl_;
     const bool route_changed=p.station_device!=device||p.external_satellite!=external_satellite;
@@ -4961,6 +4989,8 @@ void Controller::poll(bool satellite_visible) {
     }
     if(impl_->messages.advance_file_check(impl_->signals(),impl_->signal_detail()))++impl_->revision;
     apply_pending_link();
+    if(impl_->selected&&impl_->live_selected()&&!impl_->closing&&!station_armed()&&
+       impl_->refresh_manual_calibration())restart_live();
     if(worker_finished)impl_->channel_restart_at.reset();
     else if(impl_->channel_restart_at&&Impl::ReplayClock::now()>=*impl_->channel_restart_at)restart_live();
     impl_->refresh_link_feedback();
@@ -5834,6 +5864,14 @@ void Controller::activate_impl(Command command,bool scheduled) {
         ++impl_->revision;return;
     }
     if(!duplex_tx&&(impl_->worker.joinable()||impl_->running))return;
+    if(command==Command::matrix_start&&impl_->live_selected()&&!exclusive_audio&&
+       !impl_->on_satellite&&!impl_->external_satellite) {
+        impl_->refresh_manual_calibration();
+        if(!impl_->manual_supported) {
+            report_error("ATS Mini V4 reception paused. Accept a link with supported oscillator settings.");
+            return;
+        }
+    }
     const auto* pass=scheduled?impl_->satellites.live_transfer():
         command==Command::matrix_start&&impl_->pass_launched&&!impl_->live_selected()?impl_->satellites.pending():nullptr;
     if(!pass&&command==Command::matrix_start&&!impl_->live_selected()&&impl_->link_draft_changed&&
@@ -6382,8 +6420,12 @@ void Controller::activate_impl(Command command,bool scheduled) {
         courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet,
             impl_->satellites.tx_audio_offsets()};
     }
-    const auto calibration=!transmit&&exclusive_audio&&source=="live"&&impl_->receive_calibration?
-        impl_->receive_calibration():datapump::matrix::ReceiveCalibration{};
+    datapump::matrix::ReceiveCalibration calibration;
+    if(command==Command::matrix_start&&source=="live") {
+        if(exclusive_audio&&impl_->receive_calibration)calibration=impl_->receive_calibration();
+        else if(!exclusive_audio&&!impl_->on_satellite&&!impl_->external_satellite)
+            calibration=impl_->manual_calibration;
+    }
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,calibration,
         exclusive_audio,channels,stream=impl_->capture_stream(),
         tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},

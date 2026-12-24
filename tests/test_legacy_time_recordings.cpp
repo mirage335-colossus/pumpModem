@@ -2,6 +2,7 @@
 #include "datapump/legacy/lf_time.hpp"
 #include "datapump/legacy/wwv.hpp"
 #include "datapump/legacy/wwv_spacing.hpp"
+#include "datapump/legacy/wwv_wide.hpp"
 #include "datapump/resampler.hpp"
 #include <cstdint>
 #include <iostream>
@@ -26,20 +27,49 @@ std::vector<float> recording(const std::string& name,unsigned seconds) {
 }
 
 void check_wwv(const std::string& name,unsigned seconds,std::int64_t expected_ms,
-               unsigned spacing_start=0) {
+               unsigned rf,int injection_hz,unsigned spacing_start=0) {
     const auto pcm=recording(name,seconds);
     bool dated=false,second_phase=false;
+    std::uint64_t edge=0;
     WwvDecoder decoder([&](double,TimeSource source,std::int64_t utc,std::uint64_t sample) {
         if(!expected_ms||source!=TimeSource::wwv||utc!=expected_ms||sample>=pcm.size())
             throw std::runtime_error("Unexpected dated fix in "+name);
-        dated=true;
+        dated=true;edge=sample;
     },{},true,{},[&](unsigned period,unsigned,std::uint64_t sample) {
         if(period==1&&sample<pcm.size())second_phase=true;
     });
     decoder.push(pcm);
     if(expected_ms&&!dated)throw std::runtime_error("Missing dated fix in "+name);
     if(!expected_ms&&!second_phase)throw std::runtime_error("Missing second phase in "+name);
+    // Translate the original field recording without stretching its
+    // sample clock. Only the injected offset and known FIR delay change.
+    ReceiveCalibration inject(0.,injection_hz);
+    const auto shifted=inject.process(pcm);
+    detail::WwvWide wide(rf);
+    std::vector<float> restored;
+    wide.push(std::span(shifted).subspan(inject.delay()),[&](std::span<const float> samples) {
+        restored.insert(restored.end(),samples.begin(),samples.end());
+    });
+    if(!wide.coarse_hz()||std::abs(*wide.coarse_hz()-injection_hz)>1)
+        throw std::runtime_error("Wide acquisition missed the shifted carrier in "+name);
+    bool recovered=false;
+    WwvDecoder replay([&](double,TimeSource source,std::int64_t utc,std::uint64_t sample) {
+        if(!expected_ms||source!=TimeSource::wwv||utc!=expected_ms||sample+wide.skipped()!=edge)
+            throw std::runtime_error("Wide translation changed the date or sample index in "+name);
+        recovered=true;
+    },{},true,{},[&](unsigned period,unsigned,std::uint64_t sample) {
+        if(!expected_ms&&period==1&&sample<restored.size())recovered=true;
+    });
+    replay.push(restored);
+    if(!recovered)throw std::runtime_error("Wide translation lost the time observation in "+name);
     if(spacing_start) {
+        if(wide.skipped()>spacing_start*rate||restored.size()<(spacing_start+10)*rate-wide.skipped())
+            throw std::runtime_error("Wide translation lost the recorded spacing interval");
+        detail::WwvSpacing translated;
+        translated.push(std::span(restored).subspan(spacing_start*rate-wide.skipped(),10*rate));
+        if(!translated.sample_ppb()||*translated.sample_ppb() < -10000||*translated.sample_ppb() > -2000)
+            throw std::runtime_error("Wide translation lost the recorded audio spacing");
+
         // This interval has paired modulation tones, independent of the RF carrier fit.
         detail::WwvSpacing spacing;
         spacing.push(std::span<const float>(pcm).subspan(spacing_start*rate,10*rate));
@@ -64,9 +94,9 @@ void check_lf() {
 
 int main() try {
     check_lf();
-    check_wwv("20261223T235443Z-5000kHz.s16le",224,1798070279000LL); // 23:57:59 UTC
-    check_wwv("20261223T235828Z-2500kHz.s16le",210,1798070459000LL,159); // 00:00:59 UTC
-    check_wwv("20261224T000159Z-10000kHz.s16le",190,0);
+    check_wwv("20261223T235443Z-5000kHz.s16le",224,1798070279000LL,5000000,+100); // 23:57:59 UTC
+    check_wwv("20261223T235828Z-2500kHz.s16le",210,1798070459000LL,2500000,-50,159); // 00:00:59 UTC
+    check_wwv("20261224T000159Z-10000kHz.s16le",190,0,10000000,-200);
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

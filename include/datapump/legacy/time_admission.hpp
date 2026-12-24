@@ -6,6 +6,16 @@
 #include <cmath>
 
 namespace datapump::legacy::detail {
+// The USB dial is 1 kHz below the advertised RF. Search only the selected
+// outlet's 20 ppm excursion with room for several Hz of tuning/path error.
+constexpr int wwv_search_limit(unsigned rf_hz) noexcept {
+    switch(rf_hz) {
+    case 2500000:case 5000000:case 10000000:case 15000000:case 20000000:case 25000000:
+        return int(rf_hz/50000)+5;
+    default:return 0;
+    }
+}
+
 // Only a deliberately selected Time preset enables the radio time decoders.
 // An arbitrary dial frequency or a general discovery request is insufficient.
 constexpr bool time_preset_enabled(TimePreset preset) noexcept {

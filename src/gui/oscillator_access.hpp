@@ -16,6 +16,9 @@ struct RadioClass {
     const char *control,*id,*name,*connection,*baseband,*shift;
 };
 inline constexpr RadioClass ic7100{"usb","ic-7100","IC-7100","IC-7100 USB","crystal","ic-7100"};
+// Operator-tuned SSB receiver with a separate host capture clock. This is
+// not a CI-V device or an additional prior-calibration target.
+inline constexpr RadioClass ats_mini{"ats","ats-mini-v4","ATS Mini V4","ATS Mini V4","crystal","cb-ssb"};
 inline constexpr std::array radio_classes{ic7100};
 
 struct OscillatorAccess {
@@ -61,7 +64,10 @@ struct OscillatorAccess {
 // observed USB beat and raises the LSB beat. AM and FM have no such offset.
 struct ReceiverCorrection {
     double sample_ppm=0,shift_ppm=0;
+    // A nonzero interval restricts a manually calibrated ALL/USB profile.
+    unsigned usb_low=0,usb_high=0;
     double translation(double dial,std::string_view mode) const {
+        if(usb_low&&(mode!="USB"||dial<usb_low||dial>usb_high))return 0;
         const double hz=shift_ppm*1e-6*dial;
         if(!std::isfinite(hz)||std::abs(hz)>2000)return 0;
         if(mode=="USB"||mode=="USB-D")return hz;

@@ -223,6 +223,10 @@ ordinary text and FT receivers keep using the same capture. A separate
 [FT8 timing cue](legacy-clock.md) can still come from live FT8 decodes.
 No time server or network lookup is involved.
 
+With **ATS Mini V4**, use the [WWV guide](legacy-clock.md#ats-mini-v4-wwv-guide)
+to confirm each physical USB dial manually. The time selector leaves out
+dials below 150 kHz. The general frequencies catalog is shared across radios.
+
 With IC-7100 USB control, time presets request receive-only AM or USB-D
 and borrow **AGC SLOW**. The radio retains its programmed time constants.
 The controller checks the settings, opens the USB audio squelch gate, takes

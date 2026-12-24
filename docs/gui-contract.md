@@ -54,6 +54,11 @@ error allowances for a less stable peer. Tighter choices remain visible
 in grey. A [recent calibration](legacy-clock.md#oscillator-declarations)
 can qualify only for classes offered by Radio control. The IC-7100
 already sets the tightest available hardware limits.
+**ATS Mini V4** is a manual receiver profile with a free-running audio
+clock and a ±20 ppm local RF allowance. Its [guided WWV check](legacy-clock.md#ats-mini-v4-wwv-guide)
+can temporarily enable the IC-7100 RF declaration on the measured USB
+interval in Legacy and Matrix Console. Fast keeps its native allowance.
+This profile supplies no satellite or transmit control.
 Manual control leaves the model choices unrestricted. A Matrix satellite
 plan supplies its own models. An active tracker supplies its own dial and
 mode. Check the radio's readback before using PTT.

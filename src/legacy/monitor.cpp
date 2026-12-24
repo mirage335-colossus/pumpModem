@@ -5,6 +5,7 @@
 #include "datapump/legacy/time_activity.hpp"
 #include "datapump/legacy/time_scale.hpp"
 #include "datapump/legacy/wwv_spacing.hpp"
+#include "datapump/legacy/wwv_wide.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/tones.hpp"
@@ -71,6 +72,10 @@ struct Input {
 };
 // Relate the decoders' common sample clock to capture, never to the time
 // at which the worker or GUI happens to consume a completed frame.
+struct TimeTuning {
+    TimePreset preset=TimePreset::automatic;
+    unsigned wide_wwv_rf_hz=0;
+};
 struct RadioSignals {
     using Steady=std::chrono::steady_clock;
     using Report=std::function<void(TimeNotice,std::optional<TimeFix>)>;
@@ -91,11 +96,12 @@ struct RadioSignals {
     std::unique_ptr<detail::TimeRfSupport> rf_support;
     std::unique_ptr<detail::TimeScale> scale;
     std::unique_ptr<detail::WwvSpacing> spacing;
+    std::unique_ptr<detail::WwvWide> wide;
     bool wwv_cue=false;
     std::unique_ptr<detail::TimeActivity> screen;
     detail::TimeAlignment alignment;
     std::optional<TimePhase> phase;
-    std::optional<TickDecoder> ticks;
+    std::optional<TickDecoder> ticks,raw_hla;
     std::optional<WwvDecoder> wwv;
     std::optional<LfTimeDecoder> lf;
     std::optional<BpcDecoder> bpc;
@@ -131,6 +137,7 @@ struct RadioSignals {
             if(source==TimeSource::wwv&&(preset==TimePreset::hla||elapsed-last_hla_tick<70.)) {
                 report({carrier,TimeIndicator::ambiguous_wwv},{});return;
             }
+            if(wide)index+=wide->skipped();
             const detail::TimeCapture capture{end,elapsed,processed,live};
             if(auto fix=capture.accept(preset,source,utc,index)) {
                 const auto seconds=static_cast<std::uint32_t>(utc/1000%86400);
@@ -139,14 +146,23 @@ struct RadioSignals {
         };
     }
     using Observation=std::function<void(double,std::string_view)>;
-    RadioSignals(Observation observation,Report send,TimePreset selection)
-        :report(std::move(send)),preset(selection),tones(observation),lowfer(observation) {
+    RadioSignals(Observation observation,Report send,TimeTuning tuning)
+        :report(std::move(send)),preset(tuning.preset),tones(observation),lowfer(observation) {
+        const auto selection=preset;
         if(detail::time_preset_enabled(preset)) {
             const auto hz=preset==TimePreset::wwv||preset==TimePreset::hla?100:1000;
             calibration=std::make_unique<detail::TimeCarrier>(hz);
             screen=std::make_unique<detail::TimeActivity>(hz);
         }
         if(preset==TimePreset::wwv_usb) {
+            if(detail::wwv_search_limit(tuning.wide_wwv_rf_hz)) {
+                wide=std::make_unique<detail::WwvWide>(tuning.wide_wwv_rf_hz);
+                // Keep the original HLA veto even when the selected USB
+                // translation would move a raw 1800 Hz tick out of band.
+                raw_hla.emplace([this](double hz,TickObservation tick) {
+                    if(hz==1800.&&tick.hz==1800)last_hla_tick=elapsed;
+                });
+            }
             rf_support=std::make_unique<detail::TimeRfSupport>();
             spacing=std::make_unique<detail::WwvSpacing>();
         }
@@ -178,6 +194,7 @@ struct RadioSignals {
                      static_cast<std::uint8_t>(hour),static_cast<std::uint8_t>(minute)}};
                  evidence(notice,65.,3);report(notice,{});
              }}:WwvDecoder::HlaTime{},[this](unsigned period,unsigned second,std::uint64_t index) {
+                 if(wide)index+=wide->skipped();
                  if(!live||preset==TimePreset::hla||elapsed-last_hla_tick<70.||index>processed||
                     (period!=1&&period!=60&&period!=3600)||second>=period)return;
                  const auto delay=elapsed-double(index)/sample_rate;
@@ -219,6 +236,13 @@ struct RadioSignals {
     void push(std::span<const float> pcm) {
         processed+=pcm.size();
         tones.push(pcm);lowfer.push(pcm);
+        if(detail::time_preset_enabled(preset)&&
+           std::any_of(pcm.begin(),pcm.end(),[](float x){return std::abs(x)>1e-6f;}))last_audio=elapsed;
+        if(raw_hla)raw_hla->push(pcm);
+        if(wide)wide->push(pcm,[this](std::span<const float> shifted){push_time(shifted);});
+        else push_time(pcm);
+    }
+    void push_time(std::span<const float> pcm) {
         if(screen&&!screen->active().has_value())screen->push(pcm);
         if(calibration)calibration->push(pcm);
         if(rf_support)rf_support->push(pcm);
@@ -234,8 +258,6 @@ struct RadioSignals {
         if(wwvb_phase)wwvb_phase->push(pcm);
         if(dcf_phase)dcf_phase->push(pcm);
         if(bpl)bpl->push(pcm);
-        if(detail::time_preset_enabled(preset)&&
-           std::any_of(pcm.begin(),pcm.end(),[](float x){return std::abs(x)>1e-6f;}))last_audio=elapsed;
     }
     std::optional<TimeProgress> progress() {
         if(!detail::time_preset_enabled(preset)||elapsed<next_status)return {};
@@ -244,6 +266,10 @@ struct RadioSignals {
         if(calibration)value.carrier=calibration->reading().value_or(detail::CarrierReading{});
         value.live=live;
         if(screen)value.activity=screen->active();
+        if(wide) {
+            value.coarse_hz=wide->coarse_hz().value_or(0);
+            if(!wide->coarse_hz()&&wide->skipped()>=2*sample_rate)value.activity=false;
+        }
         if(rf_support&&elapsed-last_hla_tick>=70.) {
             if(const auto line=rf_support->reading();line&&std::abs(double(line->offset_microhz))<=25e6&&
                line->uncertainty_microhz>0&&line->uncertainty_microhz<=500000) {
@@ -299,7 +325,7 @@ struct State {
     std::atomic<Monitor::Scope> scope=Monitor::Scope::browser;
     // Odd requests enable the SOS search.
     std::atomic<std::uint64_t> sos_request=0,sos_clear=0;
-    std::atomic<TimePreset> time_preset=TimePreset::automatic;
+    std::atomic<TimeTuning> time_tuning{TimeTuning{}};
     std::atomic<bool> enabled=false,closing=false,running=false,input_lost=false,faulted=false;
     std::atomic<std::uint64_t> segment=1,minimum_valid_segment=1;
     std::atomic<Reason> reason=Reason::disabled,loss_reason=Reason::input_loss;
@@ -900,7 +926,7 @@ struct Monitor::Impl {
                                 s->detection(epoch,location,label,true);
                             },[s,epoch](TimeNotice notice,std::optional<TimeFix> fix) {
                                 s->timing(epoch,notice,fix);
-                            },s->time_preset.load());
+                            },s->time_tuning.load());
                         }
                         if(radio)radio->capture(next);
                         if(satellite_ft)satellite_ft->capture(next);
@@ -1001,9 +1027,9 @@ void Monitor::discard_detections() {
     ++s.sos_clear;
     s.changed.notify_all();
 }
-void Monitor::retune(TimePreset preset) {
+void Monitor::retune(TimePreset preset,unsigned wide_wwv_rf_hz) {
     auto& s=*impl_->state;
-    s.time_preset.store(preset);
+    s.time_tuning.store({preset,wide_wwv_rf_hz});
     s.configuration.fetch_add(1,std::memory_order_release);
     s.invalidate(Reason::waiting);
     s.changed.notify_all();

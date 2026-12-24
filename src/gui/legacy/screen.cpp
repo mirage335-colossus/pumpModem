@@ -450,17 +450,17 @@ const std::vector<Control>& screen() {
         action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,
             "Clear prior accuracy and both receive corrections. Restarts capture."),
         placed(Kind::choice,Field::legacy_time_scan_scope,"Time scan",Slot::legacy_time_scan_scope,Page::legacy_map,
-            "Receive-only scan with the IC-7100. Regional favors nearby time services. All covers supported time dials. HF USB scans the WWV frequencies."),
+            "IC-7100 scans automatically. For ATS Mini V4, tune ALL band USB manually and confirm each dial. Choose Stop guide here to finish early. Regional favors nearby time services. All covers supported time dials. HF USB scans the WWV frequencies."),
         [] {auto c=placed(Kind::choice,Field::legacy_oscillator_prior,"Prior calibration",Slot::legacy_oscillator_prior,Page::legacy_map,
             "Declare radio-equivalent accuracy for 30 minutes. IC-7100 means Free-run baseband and IC-7100 RF. A declaration leaves receive corrections unchanged.");
             c.developer_only=true;return c;}(),
         placed(Kind::choice,Field::legacy_time_precision,"Precision target",Slot::legacy_time_precision,Page::legacy_map,
             "Quick seeks a frequency cross-check. Quick + time also needs a usable time cue, even fractional seconds. Standard and Fine survey all dials and seek dated agreement. Scans retry until ready or stopped."),
-        [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress · IC-7100",Slot::legacy_time_scan_status,Page::legacy_map,
+        [] {auto c=placed(Kind::text,Field::legacy_time_scan_status,"Scan progress",Slot::legacy_time_scan_status,Page::legacy_map,
             "Stop keeps suggestions from this scan. A new scan restarts automatic selection. Review the checked rows before applying corrections.");
             c.read_only=true;return c;}(),
         action(Command::legacy_time_scan,"Scan time · IC-7100",Slot::legacy_time_scan,Page::legacy_map,
-            "Receive only. Pauses for PTT. Retries until the requested corrections are ready. Stop to review partial results."),
+            "Receive only. ATS Mini V4 uses your audio input. Keep the BFO unchanged and confirm each USB dial once settled. To stop early choose Stop guide under Time scan."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
             c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),

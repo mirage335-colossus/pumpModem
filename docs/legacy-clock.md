@@ -51,6 +51,9 @@ marks them as historical. They cannot enable clock synchronization.
 
 ## Scan and review several references
 
+For an operator-tuned ATS Mini V4 use the [WWV guide](#ats-mini-v4-wwv-guide).
+The following automatic radio controls apply to the IC-7100.
+
 On **Legacy Modem → World map**, choose a scope and a precision target,
 then **Scan time · IC-7100**. The scan uses direct USB control and the
 paired codec for a receive-only scan. **Stop time scan** or leaving
@@ -264,13 +267,14 @@ the audio clock. The registry uses the combined allowance for two ends,
 so a local ±0.5 ppm class corresponds to a 1 ppm pair. **Off** assumes
 zero error and stays unavailable under direct control.
 
-Only classes in the **Radio control** menu can qualify. The IC-7100 is
-currently the sole supported hardware class, so even an excellent
-measurement on that radio leaves the same two limits in place.
-**Apply calibration** still corrects measured offsets. A less stable
-radio added later could qualify for the IC-7100 limits. Choose a tighter
-model only if the peer supports it too. A clock sync or a small correction by itself
-provides no accuracy evidence. The two clocks qualify separately.
+The IC-7100 sets the tightest supported hardware limits. A successful
+calibration on that receiver can still improve centering. The ATS Mini V4
+starts with a wider RF allowance and can qualify for the IC-7100 limits
+under the [separate checks below](#ats-mini-v4-wwv-guide). Choose a tighter
+model only if the peer supports it too. A clock sync or a small correction
+by itself provides no accuracy evidence. The two clocks qualify separately.
+
+The ordinary receiver fit uses the following checks.
 
 * Two USB beats alone can determine a correction exactly. For tighter
   declarations the fit needs at least two beats and a third reference.
@@ -290,18 +294,95 @@ In **Developer mode**, open **Legacy Modem → World map → Prior calibration**
 to declare independently established accuracy. Choose **IC-7100** for
 the same Free-run baseband and IC-7100 shift limits that selecting that
 radio loads. **No declaration** withdraws the claim. This control leaves
-the numerical corrections alone. ATS Mini V4 remains a wider RF allowance
-for a peer. Neither ATS nor GPSDO is currently a selectable hardware
-class or a prior calibration.
+the numerical corrections alone. IC-7100 is the sole prior class.
+The operator is responsible for verifying any prior declaration.
 
 The review heading shows the remaining minutes. Permission lasts up to
 30 minutes from the oldest contributing observation or from declaring
-prior calibration. Applying the same readings again cannot renew them.
+prior calibration. Measured ATS qualification uses a shorter five-minute
+limit from the oldest supporting observation. Applying the same readings again cannot renew them.
 This provisional limit includes suspend time on Linux. Retuning, warm-up
 and temperature changes can invalidate a calibration sooner. On expiry
 an unsupported choice returns to the native model when station controls
 are free. A wider peer allowance survives. The measured ppm corrections
 remain in memory until reset or exit, even when marked stale.
+
+### ATS Mini V4 WWV guide
+
+1. Select **ATS Mini V4** on the shared **Radio control** row. Connect the
+   receiver's headphone output to a suitable computer audio input and
+   select that device and channel. Use the same input, sample settings and
+   receiver throughout. Leave enough headroom to avoid clipping. This is
+   a manually tuned receive profile. It does not open a radio control port.
+2. On **Legacy Modem → World map**, select **Quick + time** and click
+   **Guide WWV**. Use **ALL** band and **USB** (upper sideband) on the
+   radio. Tune the **dial shown**, initially 4,999,000 Hz for 5 MHz WWV.
+   Keep a wide SSB passband, squelch open, and leave fine tuning and
+   SSB calibration unchanged. Do not center the beat by ear.
+3. Click **Tuned · listen** once settled at each requested dial. The
+   receiver ignores unconfirmed dials. **Skip dial** advances early.
+   **Time scan → Stop guide** keeps partial results for review. A lost
+   stream needs fresh confirmation. Changing the capture input, leaving
+   the page or handing off radio control interrupts the guide.
+4. Review the selected rows. **Apply calibration** changes live receive
+   processing for the associated input. It leaves the radio and system
+   clock alone. With sufficient evidence, select **IC-7100** under
+   **Shift osc.** for USB inside the indicated interval. Retune both
+   the physical receiver and the RF shift field to the working dial.
+   **Free-run** remains the baseband model. A phase-only time proposal
+   can correct a fraction of a second if the computer already has the
+   right second. Review and hold it separately before any clock change.
+
+The [community firmware manual](https://esp32-si4732.github.io/ats-mini/manual.html)
+lists the ALL band from 150 kHz to 30 MHz, with SSB calibration stored
+by mode and band. Check that your version supports these settings. The
+guide uses the six [WWV frequencies](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv)
+and omits 60 kHz. It starts at 5, 10 and 15 MHz for frequency separation,
+then tries 2.5, 20 and 25 MHz. Quiet dials can advance after two seconds.
+Clear signals can qualify after about ten seconds per dial. A retry
+prioritizes the best previous signals. A useful dial can get 50 seconds
+to resolve the audio clock once RF has enough support. Weak signals can
+need longer or never qualify. See the [replay and simulated guide
+results](legacy-time-survey.md#ats-mini-v4-receiver-tests).
+
+**What qualifies.** The wider search is limited to explicitly selected
+WWV USB outlets on this profile. It allows the modeled ±20 ppm RF error
+plus 5 Hz, then recenters the signal for the usual ±25 Hz tracker. For
+each RF vote the guide needs an eight-second coherent beat, a separate
+spectral check over at least ten seconds and a WWV seconds cue from the
+same capture. The cues must agree within 50 ms modulo one second. These
+signals are unauthenticated. A different station, common propagation bias,
+receiver processing or a mistuned dial can still fool the checks.
+
+Two supported dials at least 2.5 MHz apart can yield a provisional RF
+correction. To narrow the search, require three agreeing dials or repeat
+both on separate visits with an intervening dial. Restarting capture at
+one frequency cannot supply a second visit. An inconsistent identified
+band or manual subset prevents qualification. Evidence ages out after
+five minutes. The RF error estimate includes the full ±50 ppm sampling
+allowance, observed scatter and a ±0.5 Hz path allowance on every beat.
+The entire range across bands plus 0.1 ppm for drift must fit ±0.5 ppm
+after correction. These are engineering assumptions. Shared bias,
+temperature changes, different band memories or a large fixed BFO offset
+can violate them. A checked zero adjustment can be useful when the
+receiver already meets the tighter bound.
+
+**When to stop.** Quick requires the RF check and either a usable WWV
+modulation scale or evidence of variable tone spacing and variable
+carrier on at least two supported bands. In the latter case it retains
+the current audio correction. Silence, a carrier alone or a missing audio
+measurement cannot prove that more listening is futile. Quick + time
+also needs a reviewable clock proposal. While the guide is collecting
+evidence, stop it before changing the selected rows or applying a result.
+
+The stored RF correction and measured class apply only within the USB
+dial interval checked on this input. The audio-rate correction follows
+the input. Legacy uses raw samples during a fresh time comparison.
+Matrix Console uses the correction for matching live receive audio.
+Fast keeps the uncorrected allowance. No transmit or satellite settings
+are calibrated. Recheck after warming up, retuning into another receiver
+memory, changing inputs, or moving the receiver. Reset if the configured
+input name now points to another physical device.
 
 ### What the scan proposes
 

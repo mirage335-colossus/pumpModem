@@ -78,7 +78,7 @@ void alignment() {
 }
 // Independent waveform source. Its physical time follows the specified
 // sample clock, including the common USB beat offset.
-std::vector<float> scale_signal(bool usb,double ppm,bool coded=true,bool unstable=false) {
+std::vector<float> scale_signal(bool usb,double ppm,bool coded=true,bool unstable=false,double beat=1012.3) {
     std::vector<float> pcm(60*rate);
     std::mt19937 random(20261224);
     std::normal_distribution<double> noise(0.,.01);
@@ -91,7 +91,7 @@ std::vector<float> scale_signal(bool usb,double ppm,bool coded=true,bool unstabl
             (within<end?1.:.3):0.;
         const double phase=2*pi*100*t+.4+(unstable?2*std::sin(t*.7):0.);
         const double x=usb?(.7+.2*modulation*std::cos(phase))*
-            std::cos(2*pi*1012.3*t+.7):.2*modulation*std::cos(phase);
+            std::cos(2*pi*beat*t+.7):.2*modulation*std::cos(phase);
         pcm[i]=static_cast<float>(x+noise(random));
     }
     return pcm;
@@ -286,9 +286,10 @@ void wwv_spacing() {
 }
 }
 #include "test_legacy_time_rf_support.inc"
+#include "test_legacy_time_wide.inc"
 int main() {
     try {
-        test_rf_support();
+        test_wwv_wide();test_rf_support();
         tone(100,0.037,.4,.025,.15);
         tone(100,-.273,-1.2,.1,.03);
         tone(100,24.7,.9,.2,.02);

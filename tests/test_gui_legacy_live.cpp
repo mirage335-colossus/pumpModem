@@ -67,6 +67,33 @@ std::vector<float> loopback_audio;
 std::atomic<unsigned> sidetone_frames=40;
 std::atomic<bool> signed_modes=false;
 std::string device,capture_device,playback_device;
+// Simulated manual ALL/USB receiver. The controller receives only ordinary
+// live-paced audio. Neither RF nor the injected errors reach its estimators.
+std::atomic<unsigned> ats_rf=0;
+void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop) {
+    using namespace std::chrono;
+    constexpr double tau=2*std::numbers::pi;
+    const double beat=1000.-(rf-1000.)*12e-6;
+    const auto start=steady_clock::now();
+    // Align the simulated WWV envelope with the same second boundary on
+    // each retune, independently of when the capture thread starts.
+    const double origin=duration_cast<microseconds>(system_clock::now().time_since_epoch()).count()%1000000*1e-6;
+    std::array<float,400> block;
+    std::size_t i=0;
+    while(!stop.stop_requested()) {
+        for(auto& x:block) {
+            const double t=origin+double(i++)/(rate*1.000030);
+            const auto second=static_cast<unsigned>(t);
+            const double within=t-second;
+            const double end=second%10==9?.8:second%3==0?.5:.2;
+            const double envelope=within>=.03&&within<.99?(within<end?1.:.3):0.;
+            x=float((.5+.18*envelope*std::cos(tau*100*t+.4)+.18*std::cos(tau*600*t))*
+                    std::cos(tau*beat*t+.7));
+        }
+        std::this_thread::sleep_until(start+duration<double>(double(i)/rate));
+        if(!consume(block))break;
+    }
+}
 }
 namespace datapump::audio {
 std::vector<Device> devices() {return {{"fixture","Test input"}};}
@@ -74,6 +101,9 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     if(device=="default")++fixture::default_captures;
     ++fixture::capture_starts;++fixture::inputs;if(fixture::outputs||fixture::inputs>1)fixture::overlap=true;
     if(format)format({rate,rate,3900,4096});
+    if(const auto rf=fixture::ats_rf.load()) {
+        fixture::ats_input(rf,rate,consume,stop);--fixture::inputs;return;
+    }
     while(!stop.stop_requested()) {
         std::vector<float> block;
         const int loopback=fixture::suite_loopback.load();
@@ -1271,6 +1301,63 @@ void shared_station_ownership() {
     check(ctrl.radio_mode()=="USB"&&!ctrl.operator_audio_tx()&&!rig->key_entered,
           "Borrowing the split changed ordinary Legacy voice routing");
     ctrl.close();until(ctrl,"closing borrowed station",[&]{return ctrl.ready_to_close();});
+}
+void ats_guide() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    fixture::suite_capture=true;
+    replace_input({});
+    std::atomic<bool> clock_write=false;
+    legacy_ui::Controller ctrl([]{return true;},[&](auto,auto,auto){clock_write=true;});
+    ctrl.selected(true);ctrl.radio_page(false,true);
+    ctrl.set_devices({{"fixture","Simulated line input"}});
+    ctrl.select(F::legacy_device,"fixture");
+    ctrl.select(F::legacy_rig,"ats");
+    ctrl.select(F::legacy_time_precision,"quick-time");
+    const auto key=ctrl.ats_source();
+    const auto label=[&]{return ctrl.command_label(C::legacy_time_scan);};
+    const auto& status=ctrl.field(F::legacy_time_scan_status).text;
+    const auto& review=ctrl.field(F::legacy_frequency_review).text;
+    check(!key.empty()&&label()=="Guide WWV"&&!ctrl.oscillator_access(key,14074000).permits(false,"ic-7100"),
+          "ATS started with a narrower RF declaration or no guide");
+    ctrl.activate(C::legacy_time_scan);
+    const auto start=std::chrono::steady_clock::now();
+    for(const auto rf:{5000000u,10000000u,15000000u}) {
+        check(label()=="Tuned · listen"&&status.find(std::to_string(rf-1000))!=std::string::npos,
+              "Guide failed to request the next manual USB dial");
+        fixture::ats_rf=rf;
+        ctrl.activate(C::legacy_time_scan);
+        check(label()=="Skip dial"&&ctrl.radio_dial()==std::to_string(rf-1000)&&ctrl.radio_mode()=="USB",
+              "Guide did not accept the expected manual USB dial");
+        until(ctrl,"receiving ATS WWV evidence",[&]{return label()!="Skip dial";},20s);
+        if(ctrl.field(F::legacy_time_choices).records.empty()||
+           (rf==15000000u&&label()!="Guide WWV"))
+            throw std::runtime_error("ATS failed to converge on three clear WWV signals · "+status+" / "+review);
+    }
+    fixture::ats_rf=0;
+    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+    const auto& clocks=ctrl.field(F::legacy_time_choices).records;
+    check(status.find("phase only")!=std::string::npos&&clocks.size()==3&&
+          std::ranges::all_of(clocks,[](const auto& row){return row.cells.front().text.starts_with("[x]");})&&
+          ctrl.enabled(C::legacy_hold_time)&&!ctrl.enabled(C::legacy_sync_clock)&&
+          ctrl.enabled(C::legacy_apply_calibration)&&!ctrl.enabled(C::legacy_reset_calibration)&&
+          ctrl.receiver_correction(key).shift_ppm==0&&!ctrl.oscillator_access(key,14074000).permits(false,"ic-7100"),
+          "ATS guide lost WWV evidence, applied it automatically or enabled a clock write");
+    ctrl.activate(C::legacy_apply_calibration);
+    const auto result=ctrl.receiver_correction(key);
+    check(std::abs(result.shift_ppm-12.)<.1&&std::abs(result.sample_ppm-30.)<1.&&
+          ctrl.oscillator_access(key,14074000).permits(false,"ic-7100")&&
+          !ctrl.oscillator_access(key,0).permits(false,"ic-7100")&&
+          !ctrl.oscillator_access(key,28074000).permits(false,"ic-7100"),
+          "ATS guide missed an injected clock error or misapplied the measured RF span");
+    ctrl.activate(C::legacy_reset_calibration);
+    check(!ctrl.oscillator_access(key,14074000).permits(false,"ic-7100")&&
+          !ctrl.receiver_correction(key).shift_ppm&&!ctrl.receiver_correction(key).sample_ppm,
+          "ATS Reset retained a correction or a narrower declaration");
+    ctrl.close();until(ctrl,"closing manual ATS capture",[&]{return ctrl.ready_to_close();});
+    check(!clock_write&&!fixture::playback_starts,"ATS calibration set the clock or opened playback");
+    fixture::suite_capture=false;
+    std::cout<<"ATS synthetic WWV · "<<elapsed<<" s · RF "<<result.shift_ppm<<" ppm · ADC "
+             <<result.sample_ppm<<" ppm · "<<clocks.size()<<" phase cues\n";
 }
 void time_radio_profiles() {
     using namespace datapump;using namespace gui;using F=ui::Field;
@@ -3171,6 +3258,9 @@ int main(int argc,char** argv) {
             shared_station_ownership();satellite_modem_handoff();satellite_navigation();legacy_scan_audio();satellite_audio();
             std::cout<<"Legacy satellite navigation and audio checks passed\n";
             return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--ats-guide") {
+            ats_guide();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--time-radio") {
             time_radio_profiles();

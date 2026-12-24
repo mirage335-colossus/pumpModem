@@ -496,3 +496,46 @@ Returning to the same dial was repeatable, yet the first two adjacent
 ranges relative to 1000 Hz implied about −42 and −124 ppm for the
 same sample clock. That method was excluded. USB delivery times against
 a possibly slewing host clock also supplied no independent standard.
+
+### ATS Mini V4 receiver tests
+
+No ATS hardware was connected for these tests. The [WWV guide](legacy-clock.md#ats-mini-v4-wwv-guide)
+targets a manually tuned radio and a separate computer audio input. Its
+±20 ppm starting allowance is Data Pump's paired-radio model divided by
+two. Actual calibration, BFO offsets, front-end sensitivity, filter
+response and drift of a physical unit remain unmeasured.
+
+| Check | Observation | Scope |
+|---|---|---|
+| [Wide acquisition](../tests/test_legacy_time_wide.inc) | All six WWV outlets, five offsets each through ±20 ppm. Noise, an unrelated line, silence followed by signal, and two strong competing lines are separate test conditions. | The coarse shift recenters the fine estimator. Ambiguous or unqualified input must supply no correction. |
+| [Recorded WWV](../tests/test_legacy_time_recordings.cpp) | The 2.5 and 5 MHz IC-7100 recordings, shifted by −50 and +100 Hz, retained their dated fixes at the same input sample. With −200 Hz at 10 MHz, the decoder again found second phase without a date. The selected 2.5 MHz ten-second spacing measurement stayed between −10 and −2 ppm. | Injected RF offset only. The underlying receiver, propagation and sampling clock are those of each recording. |
+| [Live-paced guide](../tests/test_gui_legacy_live.cpp) | A run with +12 ppm RF and +30 ppm ADC recovered +12.0056 and +29.998 ppm, with three agreeing phase cues in 30.26 s. | Simulated clear 5, 10 and 15 MHz USB. Includes capture and controller handoff, with immediate operator confirmation. |
+| [Decision checks](../tests/test_gui_ats_calibration.inc) | Tests the modeled ±20 ppm endpoints, repeat visits, zero adjustment, outliers, uncertainty, source, span, expiry and reset. | Numeric evidence tests. They do not demonstrate real propagation stability. |
+
+Reproduce the live-paced case with `build/dev/test_gui_legacy_live --ats-guide`.
+Each independent spectral check needs at least ten seconds. Three
+sequential dials therefore need at least 30 seconds of audio under this
+rule. This is a lower bound for the chosen checks, not a theoretical
+minimum observation time. Absolute time, holdover after temperature
+changes, and optimal scheduling in weak conditions remain unqualified.
+
+**Interpreting the two weak HF lines.** The reported offsets +0.2591 Hz
+at 2.5 MHz and +1.0543 Hz at 5 MHz correspond to about −0.104 and
+−0.211 ppm if capture-clock error is zero. Neither reading identified
+WWV. The simultaneous +0.0146 Hz line at 60 kHz is outside this
+receiver profile. None of the three alone supports a tighter declaration.
+For a controlled counterfactual, give the two HF dials matching seconds
+markers, spectral support, a direct audio estimate, and another marked
+visit to each. Allowing ±0.5 Hz of propagation offset and the full
+capture-clock range then leaves zero adjustment consistent with the
+combined envelope, with a worst residual about 0.324 ppm before the
+0.1 ppm drift allowance. The narrower search can be useful even when
+moving RF is unjustified. Losing the corroboration changes that decision.
+
+For a physical trial, preserve one ALL/USB memory, document firmware,
+filter and audio routing, and measure a fresh WWV dial inside the
+calibrated interval that was excluded from the fit. Repeat after warming
+and retuning. Compare the untouched beat with its prediction before
+updating the fit. Repeated residuals outside ±0.5 ppm, or a systematic
+error in Hz rather than ppm, warrant revisiting the drift allowance,
+BFO behavior and exposure time before extending this declaration.
