@@ -1,5 +1,7 @@
 #include "console_rig.hpp"
+#include "../oscillator_access.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -51,7 +53,7 @@ ConsoleRig::ConsoleRig(std::span<ui::FieldState> fields,matrix_ui::SatelliteHard
     :fields_(fields),hardware_(std::move(hardware)) {
     hardware_.use_local_defaults();
     auto& choice=f(F::legacy_rig);
-    choice.options={{"manual","Manual"},{"usb","IC-7100 USB"},{"ats","ATS Mini V4"}};
+    choice.options={{"manual","Manual"},{ic7100.control,ic7100.connection}};
     choice.selected="manual";
 }
 ConsoleRig::~ConsoleRig() {release();}
@@ -71,7 +73,8 @@ void ConsoleRig::show(bool value) {
 }
 bool ConsoleRig::select(std::string_view mode) {
     auto& choice=f(F::legacy_rig);
-    if(scanning_||!choice.enabled||choice.selected==mode||(mode!="manual"&&mode!="usb"&&mode!="ats"))return false;
+    if(scanning_||!choice.enabled||choice.selected==mode||
+       std::ranges::none_of(choice.options,[&](const auto& o){return o.enabled&&o.id==mode;}))return false;
     if(direct())release();
     choice.selected=mode;
     if(mode!="usb")serial_.clear();

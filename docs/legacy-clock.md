@@ -309,11 +309,13 @@ remain in memory until reset or exit, even when marked stale.
 
 ### ATS Mini V4 WWV guide
 
-1. Select **ATS Mini V4** on the shared **Radio control** row. Connect the
+1. Enable **Developer mode** and select **ATS Mini V4 (unsupported)**
+   under **Radio control**. Connect the
    receiver's headphone output to a suitable computer audio input and
    select that device and channel. Use the same input, sample settings and
    receiver throughout. Leave enough headroom to avoid clipping. This is
    a manually tuned receive profile. It does not open a radio control port.
+   Turning Developer mode off ends the guide and returns the profile to **Manual**.
 2. On **Legacy Modem → World map**, select **Quick + time** and click
    **Guide WWV**. Use **ALL** band and **USB** (upper sideband) on the
    radio. Tune the **dial shown**, initially 4,999,000 Hz for 5 MHz WWV.

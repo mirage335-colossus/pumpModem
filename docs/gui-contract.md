@@ -54,8 +54,11 @@ error allowances for a less stable peer. Tighter choices remain visible
 in grey. A [recent calibration](legacy-clock.md#oscillator-declarations)
 can qualify only for classes offered by Radio control. The IC-7100
 already sets the tightest available hardware limits.
-**ATS Mini V4** is a manual receiver profile with a free-running audio
-clock and a ±20 ppm local RF allowance. Its [guided WWV check](legacy-clock.md#ats-mini-v4-wwv-guide)
+**Developer mode** adds **ATS Mini V4 (unsupported)** to **Radio control**
+for manual tuning. Data Pump cannot control the ATS hardware. Turning
+Developer mode off returns a selected ATS profile to **Manual**.
+The profile uses a free-running audio clock and a ±20 ppm local RF
+allowance. Its [guided WWV check](legacy-clock.md#ats-mini-v4-wwv-guide)
 can temporarily enable the IC-7100 RF declaration on the measured USB
 interval in Legacy and Matrix Console. Fast keeps its native allowance.
 This profile supplies no satellite or transmit control.

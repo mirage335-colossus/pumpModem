@@ -1311,6 +1311,7 @@ void ats_guide() {
     ctrl.selected(true);ctrl.radio_page(false,true);
     ctrl.set_devices({{"fixture","Simulated line input"}});
     ctrl.select(F::legacy_device,"fixture");
+    ctrl.set_developer_mode(true);
     ctrl.select(F::legacy_rig,"ats");
     ctrl.select(F::legacy_time_precision,"quick-time");
     const auto key=ctrl.ats_source();

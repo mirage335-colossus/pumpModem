@@ -1389,6 +1389,28 @@ struct Controller::Impl {
 Controller::Controller(std::function<bool()> acquire,ClockSetter set_clock,matrix_ui::SatelliteHardware hardware,ScanClock now)
     :impl_(std::make_unique<Impl>(std::move(acquire),std::move(set_clock),std::move(hardware),std::move(now))) {}
 Controller::~Controller()=default;
+void Controller::set_developer_mode(bool enabled) {
+    auto& p=*impl_;
+    auto& rig=p.f(F::legacy_rig);
+    auto& options=rig.options;
+    const auto ats=std::ranges::find(options,ats_mini.control,&ui::Option::id);
+    if(enabled==(ats!=options.end()))return;
+    if(enabled)options.push_back({ats_mini.control,ats_mini.connection});
+    else {
+        options.erase(ats);
+        if(rig.selected==ats_mini.control) {
+            // Both profiles are manually tuned. Drop the experimental
+            // calibration even if another owner currently locks this menu.
+            const bool receiving=p.ats()&&p.selected&&!p.borrowed()&&!p.suite_running&&rig.enabled;
+            p.stop_guide();
+            rig.selected="manual";
+            p.revoke_prior();p.time_receiver();
+            p.frequency_refs.profile(false,{});p.frequency_rows();
+            if(receiving) {p.retune();p.changed_settings();}
+        }
+    }
+    ++p.revision;
+}
 void Controller::selected(bool value) {
     auto& p=*impl_;if(p.closing||p.selected==value)return;
     p.selected=value;p.watch_keys|=value;p.background=false;++p.revision;

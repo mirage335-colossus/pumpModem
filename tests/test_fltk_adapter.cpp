@@ -83,9 +83,15 @@ void NativeApp::verify_transceiver_bar() {
     const auto gain=std::ranges::find_if(bindings,[](const auto& b){return b->control->field==F::transceiver_gain;});
     require(gain!=bindings.end()&&(*gain)->choice,"Missing native antenna gain selector");
     auto* antenna=(*gain)->choice;
+    const auto rig=std::ranges::find_if(bindings,[](const auto& b){return b->control->field==F::transceiver_radio;});
+    require(rig!=bindings.end()&&(*rig)->choice,"Missing native radio selector");
+    auto* radios=(*rig)->choice;
     require(!plot->visible_r()&&!antenna->visible_r(),"Satellite controls covered ordinary station controls");
     for(const bool developer:{false,true,false}) {
         application.toggle(F::developer_mode,developer);apply();
+        require(radios->visible_r()&&radios->size()==(developer?4:3)&&
+                (!developer||(radios->text(2)&&std::string_view(radios->text(2))=="ATS Mini V4 (unsupported)")),
+                "Unsupported ATS radio menu entry should follow Developer mode");
         for(const auto field:{F::transceiver_fhss_lower,F::transceiver_fhss_upper}) {
             const auto entry=std::ranges::find_if(bindings,[&](const auto& b){return b->control->field==field;});
             require(entry!=bindings.end()&&(*entry)->input&&(*entry)->suggestions&&
@@ -2268,7 +2274,7 @@ void developer_mode_visibility() {
             set_mode(false);
             const bool ordinary=tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
                                 tab.page==ui::Page::legacy_radio||tab.page==ui::Page::legacy_satellite||
-                                tab.page==ui::Page::matrix_satellite;
+                                tab.page==ui::Page::legacy_templates||tab.page==ui::Page::matrix_satellite;
             if(ordinary) {
                 require(app.application.page()==tab.page&&button->visible_r()&&button->value(),
                     "Disabling Developer mode hid a regular tab");

@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace datapump::gui {
 namespace {
@@ -196,10 +197,10 @@ const ui::FieldState& Transceiver::field(F id) const {
         break;
     }
     case F::transceiver_radio:
-        state.options={{"manual","Manual"}};
-        for(const auto& radio:station_profiles) {
-            if(std::string_view(radio.control)==ats_mini.control&&(satellite()||legacy.scanning()||lab))continue;
-            state.options.push_back({radio.control,radio.connection,!lab||matrix_satellite()});
+        for(auto option:legacy.field(F::legacy_rig).options) {
+            if(option.id==ats_mini.control&&(automatic||lab))continue;
+            if(option.id==ic7100.control)option.enabled=!lab||matrix_satellite();
+            state.options.push_back(std::move(option));
         }
         state.selected=ats()?ats_mini.control:direct()?"usb":"manual";
         state.enabled=editable&&!observing()&&(!lab||matrix_satellite());

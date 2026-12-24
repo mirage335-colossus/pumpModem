@@ -18,7 +18,7 @@ struct RadioClass {
 inline constexpr RadioClass ic7100{"usb","ic-7100","IC-7100","IC-7100 USB","crystal","ic-7100"};
 // Operator-tuned SSB receiver with a separate host capture clock. This is
 // not a CI-V device or an additional prior-calibration target.
-inline constexpr RadioClass ats_mini{"ats","ats-mini-v4","ATS Mini V4","ATS Mini V4","crystal","cb-ssb"};
+inline constexpr RadioClass ats_mini{"ats","ats-mini-v4","ATS Mini V4","ATS Mini V4 (unsupported)","crystal","cb-ssb"};
 inline constexpr std::array radio_classes{ic7100};
 
 struct OscillatorAccess {

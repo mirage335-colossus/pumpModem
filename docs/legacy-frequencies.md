@@ -223,7 +223,8 @@ ordinary text and FT receivers keep using the same capture. A separate
 [FT8 timing cue](legacy-clock.md) can still come from live FT8 decodes.
 No time server or network lookup is involved.
 
-With **ATS Mini V4**, use the [WWV guide](legacy-clock.md#ats-mini-v4-wwv-guide)
+In **Developer mode**, select **ATS Mini V4 (unsupported)** and use
+the [WWV guide](legacy-clock.md#ats-mini-v4-wwv-guide)
 to confirm each physical USB dial manually. The time selector leaves out
 dials below 150 kHz. The general frequencies catalog is shared across radios.
 

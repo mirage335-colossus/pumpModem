@@ -230,11 +230,24 @@ void manual_ats(matrix_ui::SatelliteHardware hardware) {
     hardware.elapsed_clock=[&]{return now;};
     Application app({.simulation=true},std::move(hardware));
     app.start();
-    app.toggle(F::developer_mode,true);
     constexpr auto radio=F::transceiver_radio,rf=F::transceiver_shift,base=F::transceiver_baseband;
     const auto allowed=[&](F field,std::string_view id) {
         return std::ranges::any_of(app.field(field).options,[&](const auto& o){return o.enabled&&o.id==id;});
     };
+    const auto check_menu=[&](bool developer) {
+        for(auto id:{radio,F::legacy_rig}) {
+            const auto& options=app.field(id).options;
+            const auto ats=std::ranges::find(options,"ats",&ui::Option::id);
+            check(developer?(ats!=options.end()&&ats->label=="ATS Mini V4 (unsupported)"&&ats->enabled):
+                            ats==options.end(),"ATS radio option did not follow Developer mode");
+            check(allowed(id,"manual")&&allowed(id,"usb"),"Supported radio choices disappeared");
+        }
+    };
+    check_menu(false);
+    app.select(row(radio),"ats");
+    check(app.field(radio).selected=="manual","Hidden ATS choice accepted by radio bar");
+    app.toggle(F::developer_mode,true);
+    check_menu(true);
     poll_until(app,[&]{return allowed(F::transceiver_device,"fixture");},"No manual ATS audio option");
     app.edit(row(F::transceiver_rf_shift),"14.074M");
     app.select(row(radio),"ats");
@@ -277,9 +290,26 @@ void manual_ats(matrix_ui::SatelliteHardware hardware) {
     check(app.field(rf).selected=="crystal","ATS reset narrowed the user's wider allowance");
     app.select(F::fast_mode,"satellite");
     check(!allowed(radio,"ats")&&app.field(radio).selected!="ats","ATS offered as a satellite controller");
+    app.toggle(F::developer_mode,false);
     app.select(F::fast_mode,"matrix");
-    app.select(radio,"manual");
-    check(allowed(rf,"off"),"Manual retained ATS hardware limits");
+    check_menu(false);
+    check(app.field(radio).selected=="manual"&&allowed(rf,"off"),
+          "Leaving Developer mode retained a hidden ATS profile after satellite operation");
+    app.select(F::fast_mode,"legacy");
+    app.navigate(P::legacy_map);
+    app.select(F::legacy_rig,"ats");
+    check(app.field(F::legacy_rig).selected=="manual","Legacy accepted a hidden ATS choice");
+    app.toggle(F::developer_mode,true);
+    app.select(radio,"ats");
+    app.activate(C::legacy_time_scan);
+    check(app.command_label(C::legacy_time_scan)=="Tuned · listen","ATS guide did not start");
+    app.toggle(F::developer_mode,false);
+    check_menu(false);
+    check(app.field(radio).selected=="manual"&&app.command_label(C::legacy_time_scan)=="Scan time · IC-7100",
+          "Leaving Developer mode kept the manual ATS guide active");
+    app.toggle(F::developer_mode,true);
+    check_menu(true);
+    check(app.field(radio).selected=="manual","Re-enabling Developer mode silently selected ATS");
     app.close();
     poll_until(app,[&]{return app.finished();},"ATS station did not close");
 }

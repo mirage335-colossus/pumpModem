@@ -246,6 +246,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
     impl_->fast_controller.set_developer_mode(launch.smoke);
+    impl_->legacy_controller.set_developer_mode(launch.smoke);
     impl_->shellcode_mode.visible=launch.smoke;
     // MFD next/previous cycles only operating modes. Entering the viewer
     // releases the station, so require a deliberate choice.
@@ -567,6 +568,7 @@ void Application::toggle(ui::Field field,bool value) {
         if(impl_->developer_mode.checked==value)return;
         impl_->developer_mode.checked=value;
         impl_->fast_controller.set_developer_mode(value);
+        impl_->legacy_controller.set_developer_mode(value);
         if(!value)impl_->matrix_controller.dismiss_satellite_tools();
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
