@@ -49,6 +49,8 @@ public:
     bool station_armed() const;
     std::optional<std::size_t> scale_index() const;
     std::optional<ScanStation> scan_station() const;
+    bool can_use_gnss_site() const;
+    void use_gnss_site(ScanStation station);
     double scale_hz() const;
     ScaleWindows scale_windows() const;
     bool tune_scale(const ScalePoint&);

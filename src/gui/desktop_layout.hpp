@@ -136,7 +136,8 @@ enum class Slot {
     transceiver_baseband, transceiver_shift, transceiver_tuning, transceiver_fhss_lower, transceiver_fhss_upper,
     transceiver_scale, transceiver_gain, legacy_ft_slot,
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
-    legacy_map_ft_time, legacy_map_ft_frequency, legacy_ft_satellites, legacy_ft_cal_scan,
+    legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_satellites, legacy_ft_cal_scan,
+    legacy_gnss_write, legacy_gnss_status, legacy_gnss_apply,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -285,9 +286,10 @@ private:
 
         // A second tab row keeps FT calibration reviews visible without
         // taking width from the map filters or correction lists.
-        constexpr int ft_tab_width=134,scan_button_width=140,satellite_width=140;
-        out[Slot::legacy_map_ft_time]={width-margin-2*ft_tab_width-gap,toolbar_second,ft_tab_width,action_height};
-        out[Slot::legacy_map_ft_frequency]={width-margin-ft_tab_width,toolbar_second,ft_tab_width,action_height};
+        constexpr int ft_tab_width=140,scan_button_width=140,satellite_width=140;
+        out[Slot::legacy_map_ft_time]={width-margin-3*ft_tab_width-2*gap,toolbar_second,ft_tab_width,action_height};
+        out[Slot::legacy_map_ft_frequency]={width-margin-2*ft_tab_width-gap,toolbar_second,ft_tab_width,action_height};
+        out[Slot::legacy_map_gnss]={width-margin-ft_tab_width,toolbar_second,ft_tab_width,action_height};
         out[Slot::legacy_ft_satellites]={margin,toolbar_second,satellite_width,action_height};
         out[Slot::legacy_ft_cal_scan]={margin+satellite_width+gap,toolbar_second,scan_button_width,action_height};
 
@@ -326,6 +328,7 @@ private:
             const int right=width-margin-ft_tab_width,next=top+action_height+gap;
             out[Slot::legacy_map_ft_time]={right,top,ft_tab_width,action_height};
             out[Slot::legacy_map_ft_frequency]={right,next,ft_tab_width,action_height};
+            out[Slot::legacy_map_gnss]={right,next+action_height+gap,ft_tab_width,action_height};
             out[Slot::legacy_ft_satellites]={margin,top,satellite_width,action_height};
             out[Slot::legacy_ft_cal_scan]={margin,next,scan_button_width,action_height};
         }
@@ -374,6 +377,16 @@ private:
         out[Slot::legacy_copy_frequency]=out[Slot::legacy_copy_time];
         out[Slot::legacy_apply_calibration]=out[Slot::legacy_hold_time];
         out[Slot::legacy_reset_calibration]=out[Slot::legacy_sync_clock];
+
+        // GNSS review reuses the report/detail area: status is multi-line,
+        // while the opt-in file switch and map action remain easy to reach.
+        out[Slot::legacy_gnss_status]=out[Slot::legacy_map_list];
+        const auto detail=out[Slot::legacy_map_detail];
+        const int action_width=std::min(detail.w,220);
+        const int action_x=detail.x+(detail.w-action_width)/2;
+        const int action_y=detail.y+std::max(0,(detail.h-2*action_height-gap)/2);
+        out[Slot::legacy_gnss_write]={action_x,action_y,action_width,action_height};
+        out[Slot::legacy_gnss_apply]={action_x,action_y+action_height+gap,action_width,action_height};
     }
     void layout_pages(int width,int height,bool matrix_developer_mode,bool developer_controls) {
         auto& out=*this;

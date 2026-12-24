@@ -114,7 +114,7 @@ enum class Field {
     transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain,
     legacy_template_grid, legacy_template_other, legacy_template_cq, legacy_template_73, legacy_template_context,
     satellite_relay_gaps, satellite_queued_message, legacy_ten_mhz_reference,
-    legacy_ft_satellites, count
+    legacy_ft_satellites, legacy_gnss_write, legacy_gnss_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -175,7 +175,8 @@ enum class Command {
     satellite_show_calibration, satellite_reset_calibration, satellite_follow,
     legacy_use_cq, legacy_use_73,
     legacy_map_reports, legacy_map_time, legacy_map_frequency,
-    legacy_map_ft_time, legacy_map_ft_frequency, legacy_ft_cal_scan
+    legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_cal_scan,
+    legacy_gnss_apply
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

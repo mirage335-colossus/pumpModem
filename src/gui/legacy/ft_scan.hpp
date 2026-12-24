@@ -77,7 +77,7 @@ public:
         return row.satellite_norad&&row.satellite_norad!=43700&&row.profile==Mode::ft4;
     }
     bool available(std::size_t index,Time now) const {return now>=activity_[index].retry;}
-    explicit FtScan(bool satellites) {
+    explicit FtScan(bool satellites,bool local_priority=false) {
         const auto rows=legacy::frequencies();
         for(std::size_t i=0;i<rows.size();++i) {
             const auto& r=rows[i];
@@ -96,7 +96,7 @@ public:
             const std::size_t n=std::ranges::find(first,hz)-first.begin();
             // Check both local bands together while their grid reports
             // are fresh, even if one HF frequency is very busy.
-            if(!satellites||n<2)return n;
+            if((!satellites&&!local_priority)||n<2)return n;
             const auto pos=std::ranges::find(local,hz);
             return pos==local.end()?n+local.size():2+(pos-local.begin());
         };

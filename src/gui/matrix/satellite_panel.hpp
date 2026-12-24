@@ -92,6 +92,8 @@ public:
         if(!site_chosen_||!predictions_.site)return {};
         return ScanStation{*predictions_.site,predictions_.radius_miles,*site_chosen_};
     }
+    bool can_use_gnss_site() const;
+    void use_gnss_site(ScanStation station);
     bool queue_live(double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats={},bool prefer_current=false);
     const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
     const SatelliteTransfer* live_transfer() const {

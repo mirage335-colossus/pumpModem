@@ -354,7 +354,9 @@ before applying a correction.
   of stations on a common dial supplies no known absolute RF carrier.
   **Apply baseband** preserves the same radio's existing shift correction.
   Use **Frequency** with a known reference such as the local 10 MHz
-  input for absolute RF calibration. No correction is stored on disk.
+  input for absolute RF calibration. Applied oscillator corrections
+  stay in memory. The optional [GNSS snapshot](legacy-world-map.md#optional-gnss-community-file)
+  exports a position and slot time independently.
 * Each row identifies a numeric standard sender, its contributing slot
   count and an estimated error allowance. Click a row to override its
   checkmark and hold that sender's observations for review. Copy either
@@ -363,7 +365,8 @@ before applying a correction.
 
 Each list holds up to 16 distinct senders and the last five accepted
 slots per sender for 15 minutes. A new receiver identity starts a new set.
-Only recent live decodes on a verified scan dial contribute. Repeated
+Only recent live decodes on a verified scan dial or a tracked Legacy
+Satellite FT4 search preset contribute. Repeated
 messages, multiple bands and the raw and Doppler-corrected versions of
 a slot cannot give one station extra votes. We use each station's median,
 then look for a unique group of at least three senders from at least two
@@ -466,8 +469,9 @@ within 1800 km of a common reported grid, spanning six grids, three
 bands and three slots. It is advisory only. Relayed grids do not locate
 the receiver.
 
-With **Satellite FT4** enabled, the first two terrestrial discovery visits
-are followed by 2 m FT8, 70 cm FT8 and 2 m FT4. This gives the scanner
+Starting the scan from **GNSS**, enabling its file output or checking
+**Satellite FT4** puts 2 m FT8, 70 cm FT8 and 2 m FT4 immediately after
+the first two terrestrial discovery visits. This gives the scanner
 an early chance to check your position. For direct terrestrial signals
 from 144 MHz to below 1 GHz, a majority of
 at least five senders within 250 km of a common grid, across three grids

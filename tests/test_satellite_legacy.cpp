@@ -967,6 +967,29 @@ void test_screensaver() {
     panel.show_screensaver(false);
     check(!panel.visible(),"Screensaver did not hide");
 }
+void test_gnss_station_application() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    int radio_access=0;
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[&](auto,auto)->matrix_ui::Ic7100Usb {++radio_access;return {};};
+    hw.playback=[&](const auto&)->matrix_ui::Ic7100Playback {++radio_access;return {};};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    const auto chosen=std::chrono::steady_clock::now();
+    panel.use_gnss_site(ScanStation{{35.123456,-105.654321,1600},26,chosen});
+    check(panel.applied_site()&&std::abs(panel.applied_site()->latitude_deg-35.123456)<1e-9&&
+          std::abs(panel.applied_site()->longitude_deg+105.654321)<1e-9&&radio_access==0,
+          "GNSS application did not update the legacy map station without radio access");
+    panel.begin_ft_scan({});
+    check(panel.ft_station_label().ends_with("±50 mi"),
+          "GNSS uncertainty radius was rounded downward");
+    panel.end_ft_scan();
+    panel.show(true);
+    panel.edit(F::legacy_sat_latitude,"40");
+    check(!panel.can_use_gnss_site(),"GNSS application ignored a pending station edit");
+    panel.show(false);
+    check(radio_access==0,"GNSS station application claimed a radio endpoint");
+}
 
 void test_pass_list() {
     using C=ui::Command;
@@ -1291,11 +1314,11 @@ void test_globe_scan() {
     panel.apply();
     check(panel.scan_available(*rs,now)&&!panel.scan_available(*rs,now+orbit.period_seconds()/2),
           "scanner selected a satellite below the horizon or skipped an overhead pass");
-    const auto rate=panel.ft_range_rate(*rs,now);
+    const auto rate=panel.ft_position(*rs,now);
     const auto midpoint=orbit.at(now+2.52,{overhead->latitude_deg,overhead->longitude_deg,0});
-    check(rate&&midpoint&&std::abs(*rate-midpoint->range_rate_km_s)<.005&&
+    check(rate&&midpoint&&std::abs(rate->range_rate_km_s-midpoint->range_rate_km_s)<.005&&
           !panel.ft_calibration_available(*ft8,now)&&
-          !panel.ft_range_rate(*rs,now+orbit.period_seconds()/2)&&!probes,
+          !panel.ft_position(*rs,now+orbit.period_seconds()/2)&&!probes,
           "FT4 survey lost fresh RS-44 predictions, accepted a hidden relay or touched the radio");
     check(panel.scan_prepare(*rs)&&!panel.scan_tuned(*rs)&&field(F::legacy_sat_offset).text.empty()&&
           field(F::legacy_sat_offset).transient_text=="Auto",
@@ -1526,9 +1549,9 @@ void test_ft_scan_context() {
     check(view.receiver.site==estimate->site&&view.receiver.radius_miles==200&&
           view.caption.find("RS-44")!=std::string::npos,
           "World map disagreed with the effective receive site or the FT4 pass gate");
-    const auto rate=panel.ft_range_rate(*rs,window);
+    const auto rate=panel.ft_position(*rs,window);
     const auto midpoint=orbit.at(window+2.52,estimate->site);
-    check(rate&&midpoint&&std::abs(*rate-midpoint->range_rate_km_s)<1.e-8,
+    check(rate&&midpoint&&std::abs(rate->range_rate_km_s-midpoint->range_rate_km_s)<1.e-8,
           "The FT frequency correction used a different station from pass selection");
     check(!panel.ft_calibration_available(*rs,window-500),
           "A broad received region bypassed the Doppler uncertainty screen near culmination");
@@ -1585,6 +1608,8 @@ void test_ft_radio_hold() {
         std::this_thread::sleep_for(10ms);
         utc+=.26;
     }
+    check(panel.live_ft4_preset()&&panel.live_ft4_preset()->satellite_norad==43803,
+          "A tuned Legacy satellite FT4 search supplied no live observation context");
     check(panel.configure(tx,true)&&tx.ft_tone_hz.size()==127&&!radio->key_entered,
           "JO-97 audio handoff failed or keyed before playback");
     check(tx.playback_ready({}),"JO-97 fixed split preflight");
@@ -2043,7 +2068,7 @@ int main(int argc,char** argv) {
 #endif
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
-        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
+        test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_gnss_station_application();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
         test_ft_radio_hold();test_station();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
         std::filesystem::remove_all(root);

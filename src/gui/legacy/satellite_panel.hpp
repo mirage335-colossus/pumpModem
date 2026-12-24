@@ -55,6 +55,8 @@ public:
     // audio endpoint is opened by the screensaver path.
     satellite::Site time_site() {if(!initialized_)reload();return site_;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
+    bool can_use_gnss_site() const;
+    void use_gnss_site(ScanStation station);
     void show_screensaver(bool value,std::optional<satellite::Site> station={});
     void poll_screensaver();
     double observation_utc() const;
@@ -127,7 +129,8 @@ public:
     bool ft_calibration_available(const legacy::Frequency&,double utc);
     // Positive means receding. Returns no value until the same FT4
     // admission check has passed for the complete receive frame.
-    std::optional<double> ft_range_rate(const legacy::Frequency&,double utc);
+    std::optional<satellite::Position> ft_position(const legacy::Frequency&,double utc);
+    const legacy::Frequency* live_ft4_preset() const;
     bool scan_prepare(const legacy::Frequency&);
     bool scan_tuned(const legacy::Frequency&) const;
     bool scan_ptt() const;
@@ -163,6 +166,7 @@ private:
     satellite::Site site_=default_site;
     std::chrono::steady_clock::time_point site_chosen_{};
     bool location_edited_=false;
+    std::optional<unsigned> gnss_radius_miles_;
     std::optional<ScanStation> ft_station_;
     ScanStation ft_configured_{};
     bool ft_estimated_=false,ft_conflict_=false;

@@ -721,6 +721,21 @@ void radio_and_keying() {
           visible(F::legacy_time_scan_status)&&command_visible(C::legacy_time_scan)&&
           command_visible(C::legacy_map_time)&&command_visible(C::legacy_map_frequency),
           "Reports should open by default while map filters and scan controls stay available");
+    check(command_visible(C::legacy_map_gnss)&&!visible(F::legacy_gnss_write)&&
+          !app.field(F::legacy_gnss_write).checked,"GNSS output must start disabled");
+    app.activate(C::legacy_map_gnss);
+    check(app.control(map_tab(C::legacy_map_gnss)).label=="[GNSS]"&&
+          visible(F::legacy_gnss_status)&&control(F::legacy_gnss_status).read_only&&
+          app.field(F::legacy_gnss_status).text.find("No receiver position")!=std::string::npos&&
+          !visible(F::legacy_map_list)&&!visible(F::legacy_correction_text)&&
+          visible(F::legacy_gnss_write)&&command_visible(C::legacy_gnss_apply)&&
+          !app.enabled(C::legacy_gnss_apply)&&command_visible(C::legacy_ft_cal_scan)&&bitmap_visible(),
+          "GNSS panel did not distinguish an empty estimate from the configured station");
+    app.toggle(F::legacy_gnss_write,true);
+    check(app.field(F::legacy_gnss_write).checked&&
+          app.field(F::legacy_gnss_status).text.find("Waiting")!=std::string::npos,
+          "File opt-in did not wait for admitted live data");
+    app.toggle(F::legacy_gnss_write,false);
     const auto time_rows_before=app.field(F::legacy_time_choices).records.size();
     const auto frequency_rows_before=app.field(F::legacy_frequency_choices).records.size();
     app.activate(C::legacy_map_time);

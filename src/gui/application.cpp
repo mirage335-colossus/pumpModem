@@ -621,6 +621,12 @@ void Application::activate(ui::Command command) {
         impl_->practice_guide=true;
         return;
     }
+    if(command==ui::Command::legacy_gnss_apply) {
+        if(enabled(command))
+            if(auto site=impl_->legacy_controller.apply_gnss_site())
+                impl_->matrix_controller.use_gnss_site(*site);
+        return;
+    }
     if(legacy_ui::owns(command)) {
         if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
            command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
@@ -1155,6 +1161,9 @@ bool Application::enabled(ui::Command command) const {
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))
         return !closing()&&impl_->matrix_key_controls_available()&&impl_->controller.enabled(command);
+    if(command==ui::Command::legacy_gnss_apply&&
+       (closing()||impl_->overlay||page()!=ui::Page::legacy_map||!impl_->matrix_controller.can_use_gnss_site()))
+        return false;
     if(legacy_ui::owns(command))return impl_->legacy_selected()&&impl_->legacy_controller.enabled(command);
     if(fast_ui::owns(command))return impl_->fast_selected()&&!impl_->legacy_controller.active()&&impl_->fast_controller.enabled(command);
     if(matrix_ui::owns(command))return impl_->matrix_selected()&&impl_->matrix_controller.enabled(command);

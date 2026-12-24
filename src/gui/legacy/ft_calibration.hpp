@@ -1,6 +1,7 @@
 #pragma once
 #include "../oscillator_access.hpp"
 #include "ft_region.hpp"
+#include "ft_footprints.hpp"
 #include "../ui_contract.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/monitor.hpp"
@@ -61,6 +62,8 @@ public:
         Time oldest=Time::max();
         unsigned count=0;
         bool diverse=false;
+        Time newest=Time::min();
+        bool operator==(const Result&) const =default;
     };
     class List {
         std::array<Row,capacity> rows_{};
@@ -179,6 +182,7 @@ public:
                 const auto& r=rows_[i];const auto m=r.median();
                 out.value+=m.value;++out.count;
                 out.oldest=std::min(out.oldest,r.frames[0].measured);
+                out.newest=std::max(out.newest,r.last().measured);
                 for(unsigned j=0;j<r.n;++j) {
                     if(first&&first!=r.frames[j].slot)out.diverse=true;
                     first=r.frames[j].slot;
@@ -191,6 +195,15 @@ public:
                 out.error=std::max(out.error,m.error+std::abs(m.value-out.value));
             }
             return out;
+        }
+        // GNSS always uses the automatic majority on fresh observations.
+        // Clock-review clicks are neither grounds for an export nor a veto.
+        Result consensus(Time now,Anchor pair) const {
+            auto copy=*this;
+            for(unsigned i=0;i<copy.size_;++i)copy.rows_[i].manual.reset();
+            copy.expire(now,pair);
+            copy.suggest();
+            return copy.result();
         }
         std::span<const Anchor> selection(std::array<Anchor,capacity>& dst) const {
             unsigned n=0;
@@ -229,13 +242,15 @@ public:
     List time{false},frequency{true};
     std::string source;
     FtRegion region;
-    void clear() {time.clear();frequency.clear();region.clear();source.clear();}
+    FtFootprints footprints;
+    void clear() {time.clear();frequency.clear();region.clear();footprints.clear();source.clear();}
     bool expire(Time now,Anchor pair) {
         const bool t=time.expire(now,pair);
         return frequency.expire(now,pair)||t;
     }
     bool observe(const legacy::Detection& d,const legacy::Frequency& row,std::string_view serial,
-                 double applied_ppm,Time now,Anchor pair,std::optional<double> downlink_km_s={}) {
+                 double applied_ppm,Time now,Anchor pair,std::optional<double> downlink_km_s={},
+                 std::optional<satellite::Position> relay={}) {
         using namespace std::chrono;
         const bool sat=row.satellite_norad!=0;
         if(!row.profile||(*row.profile!=legacy::Mode::ft4&&*row.profile!=legacy::Mode::ft8)||
@@ -265,8 +280,10 @@ public:
                 duration_cast<milliseconds>(boundary.time_since_epoch()).count(),row.dial_hz,
                 unsigned(row.satellite_norad),mode==legacy::Mode::ft4,delta*.001,
                 std::max(sat?50.:25.,fit.timing_error_samples/8.)};
-        if(!sat&&fit.grid4)region.observe(fit.station_id,fit.grid4,row.dial_hz,f.slot,now);
+        if(!sat&&fit.grid4)region.observe(fit.station_id,fit.grid4,row.dial_hz,f.slot,f.measured);
         bool added=time.add(fit.station_id,f);
+        if(sat&&relay)
+            added=footprints.observe(f.relay,fit.station_id,f.slot,*relay,f.measured)||added;
         // The RX resampler has already removed the applied calibration. Undo
         // that transform exactly once. Relay Doppler translation moves the
         // carrier but leaves the duration stretch in the sampled waveform.

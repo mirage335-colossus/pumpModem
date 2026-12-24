@@ -2,7 +2,9 @@
 #include "screen.hpp"
 #include "traffic.hpp"
 #include "ft_slots.hpp"
-#include "ft_calibration.hpp"
+#include "gnss.hpp"
+#include "datapump/satellite/terrain.hpp"
+#include "datapump/satellite/geoid.hpp"
 #include "ft_activity.hpp"
 #include "ft_scan.hpp"
 #include "ft_reply.hpp"
@@ -150,6 +152,22 @@ struct Controller::Impl {
     std::string calibration_status;
     Ft8Cue ft8_cue;
     FtSurvey ft_survey;
+    CommunityGnss gnss;
+    const legacy::Frequency* live_relay=nullptr;
+    double live_sample_ppm=0;
+    void gnss_readout(legacy::TimeCorrection pair) {
+        const bool write=f(F::legacy_gnss_write).checked;
+        if(!write&&map_panel!=C::legacy_map_gnss)return;
+        const auto now=scan_clock();
+        const auto before=gnss.snapshot().area;
+        gnss.update(ft_survey,now,pair,write);
+        if(map_panel==C::legacy_map_gnss&&before!=gnss.snapshot().area) {
+            ++ft_map_revision;++revision;
+        }
+        auto& status=f(F::legacy_gnss_status).text;
+        auto next=gnss.status(now,scan.has_value());
+        if(next!=status) {status=std::move(next);++revision;}
+    }
     std::optional<ScanStation> matrix_station;
     std::optional<SatellitePanel::FtMap> ft_map;
     std::uint64_t ft_map_revision=0;
@@ -176,9 +194,13 @@ struct Controller::Impl {
     }
     bool ft_panel() const {return map_panel==C::legacy_map_ft_time||map_panel==C::legacy_map_ft_frequency;}
     bool ft_measurement() const {
-        if(!scan||!scan->entry||(scan->ft()&&scan->search->probing()))return false;
+        if(!scan)return selected&&satellite_view&&satellite_ft()&&settings.config.mode==Mode::ft4&&
+            satellites.tracking()&&!practicing&&!suite_running;
+        if(!scan->entry||(scan->ft()&&scan->search->probing()))return false;
         const auto& row=legacy::frequencies()[*scan->entry];
-        return row.satellite_norad?row.profile==Mode::ft4&&f(F::legacy_ft_satellites).checked:
+        // The checkbox controls automatic pass discovery. An operator
+        // can also select a satellite FT4 row explicitly in Frequencies.
+        return row.satellite_norad?FtScan::satellite_preset(row):
                                    row.profile&&legacy::is_ft(*row.profile);
     }
     bool ft_applicable() const {
@@ -881,6 +903,7 @@ struct Controller::Impl {
         const auto now=TimeChoices::local_pair();
         if(choices.expire(now))time_rows();
         if(ft_survey.expire(scan_clock(),now)&&ft_panel()) {time_rows();frequency_rows();}
+        gnss_readout(now);
         auto& out=f(F::legacy_time_review).text;
         f(F::legacy_time_choices).enabled=!guide&&!clock.held()&&!clock.busy();
         f(F::legacy_frequency_choices).enabled=!guide;
@@ -938,6 +961,7 @@ struct Controller::Impl {
         f(F::legacy_sos_search).enabled=!closing;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit&&!observing();
+        f(F::legacy_gnss_write).enabled=!closing;
         f(F::legacy_ft_satellites).enabled=edit&&!guide&&!ats()&&!borrowed()&&!satellites.visible();
         f(F::legacy_ten_mhz_reference).enabled=edit&&!guide&&!ats()&&!borrowed()&&!satellites.visible();
         f(F::legacy_time_scan_scope).enabled=f(F::legacy_time_precision).enabled=edit&&!borrowed()&&!satellites.visible();
@@ -1100,12 +1124,16 @@ struct Controller::Impl {
         ++revision;
     }
     void accumulate_ft(const legacy::MonitorSnapshot& observed) {
-        if(!ft_measurement()||!selected||borrowed()||reconfigure||!scan->receiving||!snapshot.listening||
-           !session.active()||scan->segment!=snapshot.audio_segment||capture_source.empty()||
-           capture_source!=scan->serial||observed.loss||!observed.active||!observed.sample_origin||
+        if(!ft_measurement()||!selected||borrowed()||reconfigure||!snapshot.listening||
+           pending_tx||snapshot.transmitting||!session.active()||capture_source.empty()||
+           observed.loss||!observed.active||!observed.sample_origin||
            observed.segment!=observed.capture_segment||observed.detections.empty())return;
-        const auto& row=legacy::frequencies()[*scan->entry];
-        if(row.satellite_norad?!satellites.scan_tuned(row):!console_rig.scan_tuned())return;
+        if(scan) {
+            if(!scan->receiving||scan->segment!=snapshot.audio_segment||capture_source!=scan->serial)return;
+        } else if(!live_relay||live_relay!=satellites.live_ft4_preset()||
+                  satellites.scan_serial()!=capture_source)return;
+        const auto& row=scan?legacy::frequencies()[*scan->entry]:*live_relay;
+        if(scan&&(row.satellite_norad?!satellites.scan_tuned(row):!console_rig.scan_tuned()))return;
         const auto pair=TimeChoices::local_pair();
         if(std::abs(std::chrono::duration<double>(pair.observed-*observed.sample_origin).count()-
                     double(observed.sample_end)/legacy::sample_rate)>.5)return;
@@ -1113,18 +1141,21 @@ struct Controller::Impl {
         for(const auto& hit:observed.detections) {
             if(!hit.ft_calibration||!hit.ft_start_utc||hit.config.mode!=row.profile)continue;
             std::optional<double> rate;
+            std::optional<satellite::Position> relay;
             if(row.satellite_norad) {
                 const double utc=std::chrono::duration<double>(hit.ft_start_utc->time_since_epoch()).count();
-                rate=satellites.ft_range_rate(row,utc);
-                if(!rate)continue;
+                relay=satellites.ft_position(row,utc);
+                if(!relay)continue;
+                rate=relay->range_rate_km_s;
             }
-            if(ft_survey.observe(hit,row,capture_source,scan->survey.value_or(ReceiverCorrection{}).sample_ppm,
-                                 scan_clock(),pair,rate)) {
+            const double ppm=scan?scan->survey.value_or(ReceiverCorrection{}).sample_ppm:live_sample_ppm;
+            if(ft_survey.observe(hit,row,capture_source,ppm,scan_clock(),pair,rate,relay)) {
                 added=true;
-                ++scan->ft_hits;
+                if(scan)++scan->ft_hits;
             }
         }
         if(added&&ft_panel()) {time_rows();frequency_rows();time_readout();}
+        else if(added)gnss_readout(pair);
     }
     void poll_monitor() {
         auto& p=*this;
@@ -1219,9 +1250,10 @@ struct Controller::Impl {
         scan->slot=f(F::legacy_ft_slot).selected;
         if(ft) {
             correction_text(false);
-            if(!ft_panel())map_panel=C::legacy_map_ft_time;
+            if(!ft_panel()&&map_panel!=C::legacy_map_gnss)map_panel=C::legacy_map_ft_time;
             time_rows();frequency_rows();time_readout();
-            scan->search.emplace(f(F::legacy_ft_satellites).checked);
+            scan->search.emplace(f(F::legacy_ft_satellites).checked,
+                map_panel==C::legacy_map_gnss||f(F::legacy_gnss_write).checked);
             if(scan->search->satellites()) {
                 satellites.begin_ft_scan(matrix_station);
                 update_ft_map(true);
@@ -1835,6 +1867,27 @@ void Controller::set_scan_station(std::optional<ScanStation> station) {
         impl_->update_ft_map(true);
     }
 }
+std::optional<ScanStation> Controller::apply_gnss_site() {
+    if(!enabled(C::legacy_gnss_apply))return {};
+    auto& p=*impl_;
+    // Revalidate immediately against expiry and require the displayed
+    // estimate. A queued click must never apply a different solution.
+    const auto shown=p.gnss.snapshot().area;
+    p.gnss_readout(TimeChoices::local_pair());
+    if(shown!=p.gnss.snapshot().area)return {};
+    auto station=p.gnss.snapshot().station(p.scan_clock());
+    if(!station)return {};
+    auto& site=station->site;
+    site.altitude_m=satellite::terrain_height_m(site.latitude_deg,site.longitude_deg)+
+        satellite::geoid_undulation_m(site);
+    station->chosen=std::chrono::steady_clock::now();
+    p.satellites.use_gnss_site(*station);
+    set_scan_station(station);
+    p.f(F::legacy_time_scan_status).text="Satellite maps updated · uncertainty "+
+        std::to_string(station->radius_miles)+" mi · verify station before TX";
+    ++p.revision;
+    return station;
+}
 void Controller::console_page(bool visible) {impl_->console=visible;}
 void Controller::radio_page(bool visible,bool time_page) {
     auto& p=*impl_;
@@ -2153,6 +2206,7 @@ void Controller::poll() {
             settings.signing=p.pending_tx->signing;
             settings.ft_slot=p.pending_tx->slot;
         }
+        p.live_relay=!simplex&&!p.scan&&p.ft_measurement()?p.satellites.live_ft4_preset():nullptr;
         if(p.satellites.visible()&&!simplex) {
             if(p.ft_measurement())settings.capture_observer=p.monitor.capture_observer(p.satellites.ft_corrector());
             else settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
@@ -2187,11 +2241,12 @@ void Controller::poll() {
                 // ATS comparisons also start in physical ADC coordinates.
                 if(p.scan&&p.scan->reference)
                     p.scan->survey=p.frequency_refs.for_survey(p.capture_source);
-                else if(p.ft_measurement())p.scan->survey=p.frequency_refs.applied(p.capture_source);
+                else if(p.scan&&p.ft_measurement())p.scan->survey=p.frequency_refs.applied(p.capture_source);
                 p.frequency_refs.configure(settings,radio_dial(),radio_mode(),p.capture_source,
                                            p.scan?p.scan->survey:std::nullopt);
             }
         }
+        p.live_sample_ppm=settings.rx_sample_ppm;
         p.session.configure(settings);p.reconfigure=false;p.failed=false;p.satellite_wait.clear();
         if(simplex) {
             const auto& submitted=*p.pending_tx;
@@ -2467,6 +2522,13 @@ void Controller::set_ft_intensive(bool value) {
 void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(p.closing||!p.f(field).enabled||p.f(field).checked==value)return;
+    if(field==F::legacy_gnss_write) {
+        if(p.selected&&p.time_page&&p.map_panel==C::legacy_map_gnss) {
+            p.f(field).checked=value;
+            p.gnss_readout(TimeChoices::local_pair());++p.revision;
+        }
+        return;
+    }
     if(field==F::legacy_ft_satellites) {
         if(p.time_page&&!p.scan&&!p.ats()) {p.f(field).checked=value;p.update_ft_map();}
         return;
@@ -2520,12 +2582,15 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
-        if(command>=C::legacy_map_reports&&command<=C::legacy_map_ft_frequency) {
+        if(command>=C::legacy_map_reports&&command<=C::legacy_map_gnss) {
             if(p.map_panel!=command) {
                 const bool was_ft=p.ft_panel();
+                if(command==C::legacy_map_gnss||p.map_panel==C::legacy_map_gnss)++p.ft_map_revision;
                 p.map_panel=command;
                 if(was_ft!=p.ft_panel()) {
                     p.correction_text(false);p.time_rows();p.frequency_rows();p.time_readout();
+                } else if(command==C::legacy_map_gnss) {
+                    p.correction_text(false);p.gnss_readout(TimeChoices::local_pair());
                 }
                 ++p.revision;
             }
@@ -2554,7 +2619,8 @@ void Controller::activate(C command) {
             return;
         }
         if(command==C::legacy_time_scan) {
-            if(p.ft_panel()) {
+            if(p.ft_panel()||p.map_panel==C::legacy_map_gnss) {
+                if(p.map_panel==C::legacy_map_gnss)++p.ft_map_revision;
                 p.map_panel=C::legacy_map_time;p.correction_text(false);p.time_rows();p.frequency_rows();
             }
             if(p.ats())p.guide_action();
@@ -2812,8 +2878,11 @@ void Controller::queue_transmission() {
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
     if(p.closing)return false;
-    if(command>=C::legacy_map_reports&&command<=C::legacy_map_ft_frequency)
+    if(command>=C::legacy_map_reports&&command<=C::legacy_map_gnss)
         return p.time_page&&p.selected;
+    if(command==C::legacy_gnss_apply)return p.selected&&p.time_page&&p.map_panel==C::legacy_map_gnss&&
+        !p.scan&&!p.guide&&!p.borrowed()&&!p.pending_tx&&!transmitting()&&!p.satellites.visible()&&
+        p.satellites.can_use_gnss_site()&&p.gnss.snapshot().station(p.scan_clock()).has_value();
     if(command==C::legacy_copy_time||command==C::legacy_copy_frequency) {
         if(!p.time_page||!p.selected||(p.copy_action!=C::none&&
            p.copy_feedback_until==std::chrono::steady_clock::time_point{}))return false;
@@ -2922,6 +2991,7 @@ bool Controller::enabled(C command) const {
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
     if(command==C::legacy_map_ft_time)return p.map_panel==command?"[FT time]":"FT time";
+    if(command==C::legacy_map_gnss)return p.map_panel==command?"[GNSS]":"GNSS";
     if(command==C::legacy_map_ft_frequency)return p.map_panel==command?"[FT frequency]":"FT frequency";
     if(command==C::legacy_ft_cal_scan)return p.scan&&p.scan->ft()?"Stop FT scan":"Scan FT8/FT4";
     if(command==C::legacy_map_reports)return p.map_panel==command?"[Reports]":"Reports";
@@ -3057,10 +3127,15 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned w,unsigned h,std
 }
 BitmapSource Controller::map_bitmap() const {
     const auto& p=*impl_;
-    if(!p.ft_map||!p.ft_map->targets)return p.stations.bitmap();
+    std::optional<BitmapSource> sky;
+    if(p.ft_map&&p.ft_map->targets)sky=p.ft_map->sky.bitmap(false,p.ft_map->receiver.radius_miles);
+    const auto& area=p.gnss.snapshot().area;
     const auto points=p.stations.points();
-    return world_map_reports(p.ft_map->sky.bitmap(false,p.ft_map->receiver.radius_miles),
-                             {points.begin(),points.end()});
+    if(p.map_panel==C::legacy_map_gnss&&area)
+        return world_map_region(std::move(sky),{points.begin(),points.end()},area->site.latitude_deg,
+                                area->site.longitude_deg,area->radius_miles);
+    if(!sky)return p.stations.bitmap();
+    return world_map_reports(std::move(*sky),{points.begin(),points.end()});
 }
 bool Controller::has_map_spots() const {return !impl_->stations.empty();}
 void Controller::clear_map_spots() {
@@ -3072,6 +3147,10 @@ void Controller::clear_map_spots() {
 }
 std::uint64_t Controller::map_revision() const {return impl_->stations.revision()+impl_->ft_map_revision;}
 std::string Controller::map_caption() const {
+    if(impl_->map_panel==C::legacy_map_gnss&&impl_->gnss.snapshot().area) {
+        std::string label="Amber · approximate receiver region";
+        return impl_->ft_map?label+" · "+impl_->ft_map->caption:label;
+    }
     if(!impl_->ft_map)return impl_->stations.caption();
     const auto count=impl_->stations.points().size();
     if(!count&&!impl_->blocked)return impl_->ft_map->caption;
@@ -3091,7 +3170,10 @@ bool Controller::map_slot_visible(ui::Slot slot) const {
     case S::legacy_frequency_review:case S::legacy_frequency_choices:case S::legacy_copy_frequency:
     case S::legacy_apply_calibration:case S::legacy_reset_calibration:
         return impl_->map_panel==C::legacy_map_frequency||impl_->map_panel==C::legacy_map_ft_frequency;
-    case S::legacy_correction_text:return impl_->map_panel!=C::legacy_map_reports;
+    case S::legacy_gnss_status:case S::legacy_gnss_write:case S::legacy_gnss_apply:
+        return impl_->map_panel==C::legacy_map_gnss;
+    case S::legacy_correction_text:
+        return impl_->map_panel!=C::legacy_map_reports&&impl_->map_panel!=C::legacy_map_gnss;
     default:return true;
     }
 }
@@ -3100,6 +3182,7 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
     if(!p.closing&&p.selected&&revision==map_revision()&&
        p.stations.click(x,y,width,height,p.stations.revision())&&p.stations.publish()) {
         const bool was_ft=p.ft_panel();
+        if(p.map_panel==C::legacy_map_gnss)++p.ft_map_revision;
         p.map_panel=C::legacy_map_reports;
         if(was_ft) {p.correction_text(false);p.time_rows();p.frequency_rows();p.time_readout();}
         ++p.revision;

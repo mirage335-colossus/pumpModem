@@ -241,9 +241,12 @@ std::optional<std::size_t> map_hit(std::span<const MapPoint> points,unsigned x,u
 }
 
 namespace {
-BitmapSource map_snapshot(std::vector<MapPoint> points,bool expanded,std::optional<BitmapSource> background) {
+struct ApproximateRegion {double latitude,longitude,radius_km;};
+
+BitmapSource map_snapshot(std::vector<MapPoint> points,bool expanded,std::optional<BitmapSource> background,
+                          std::optional<ApproximateRegion> region={}) {
     if(points.size()>max_points)points.resize(max_points);
-    return BitmapSource([points=std::move(points),expanded,background=std::move(background)](
+    return BitmapSource([points=std::move(points),expanded,background=std::move(background),region](
             const BitmapRequest& request,const BitmapSink& sink,bool preference) {
         const auto& d=request.damage;
         if(!request.width||!request.height||!d.width||!d.height||
@@ -256,6 +259,27 @@ BitmapSource map_snapshot(std::vector<MapPoint> points,bool expanded,std::option
         const auto format=request.monochrome?PixelFormat::mono1:color?PixelFormat::rgb24:PixelFormat::gray8;
         const auto rect=layout(request.width,request.height,expanded);
         const auto pins=markers(points,rect);
+        const double px_per_lon=rect.w>1?(rect.w-1)/360.:0;
+        const double px_per_lat=rect.h>1?(rect.h-1)/180.:0;
+        const double region_tolerance_deg=rect.w>1&&rect.h>1?
+            std::hypot(1./px_per_lat,1./px_per_lon)*.7:0.;
+        // Compare dot products to two constant contour levels. Evaluate
+        // longitude once per column rather than trig functions per pixel.
+        constexpr double radians=std::numbers::pi/180.;
+        std::vector<double> cos_delta;
+        double sin_center=0,cos_center=0,outer=0,inner=0;
+        if(region&&rect.w) {
+            const double radius=region->radius_km/6371.0088;
+            sin_center=std::sin(radians*region->latitude);
+            cos_center=std::cos(radians*region->latitude);
+            outer=std::cos(std::min(std::numbers::pi,radius+region_tolerance_deg*radians));
+            inner=std::cos(std::max(0.,radius-region_tolerance_deg*radians));
+            cos_delta.resize(width);
+            for(unsigned i=0;i<width;++i) {
+                const double lon=-180.+(double(d.x+i)-rect.x)/px_per_lon;
+                cos_delta[i]=std::cos((lon-region->longitude)*radians);
+            }
+        }
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
         std::vector<Color> colors(width);
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
@@ -263,6 +287,36 @@ BitmapSource map_snapshot(std::vector<MapPoint> points,bool expanded,std::option
             const bool in_row=rect.w&&y>=rect.y&&y<rect.y+rect.h;
             std::fill(row.begin(),row.end(),0);
             // Work only on the small boxes intersecting this row.
+            if(region&&in_row) {
+                const double latitude=(90.-(y-rect.y)/px_per_lat)*radians;
+                const double a=std::sin(latitude)*sin_center,b=std::cos(latitude)*cos_center;
+                if(a+b>=outer)for(unsigned i=0;i<width;++i) {
+                    const unsigned x=d.x+i;
+                    if(x<rect.x||x>=rect.x+rect.w)continue;
+                    const double cosine=a+b*cos_delta[i];
+                    if(cosine<outer)continue;
+                    const bool rim=cosine<=inner;
+                    colors[i]=blend(colors[i],rim?Color{255,192,70}:Color{242,173,40},rim?.93:.25);
+                }
+                const double center_x=rect.x+(region->longitude+180.)*px_per_lon;
+                const double center_y=rect.y+(90.-region->latitude)*px_per_lat;
+                // Keep both copies of a reticle whose uncertainty disk
+                // crosses the map seam.
+                for(const double shifted_x:{center_x-rect.w+1.,center_x,center_x+rect.w-1.}) {
+                    if(shifted_x<double(d.x)-6||shifted_x>=d.x+width+6||
+                       std::abs(double(y)-center_y)>6)continue;
+                    const int left=std::max(0,static_cast<int>(std::floor(shifted_x-5))-static_cast<int>(d.x));
+                    const int right=std::min(static_cast<int>(width),static_cast<int>(std::ceil(shifted_x+6))-static_cast<int>(d.x));
+                    for(int i=left;i<right;++i) {
+                        const double x=d.x+static_cast<unsigned>(i);
+                        if(x<rect.x||x>=rect.x+rect.w)continue;
+                        const double hx=std::abs(x-shifted_x),vy=std::abs(double(y)-center_y);
+                        if((hx<=5&&vy<.8)||(vy<=5&&hx<.8))
+                            colors[static_cast<unsigned>(i)]=blend(colors[static_cast<unsigned>(i)],
+                                {255,226,145},.96);
+                    }
+                }
+            }
             for(const auto& p:pins) {
                 if(std::abs(static_cast<double>(y)-p.y)>11)continue;
                 const auto begin=static_cast<unsigned>(std::max(static_cast<double>(d.x),std::floor(p.x-11)));
@@ -352,5 +406,14 @@ BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
 BitmapSource world_map_reports(BitmapSource background,std::vector<MapPoint> points) {
     if(points.empty())return background;
     return map_snapshot(std::move(points),false,std::move(background));
+}
+BitmapSource world_map_region(std::optional<BitmapSource> background,std::vector<MapPoint> points,
+        double latitude,double longitude,unsigned radius_miles) {
+    constexpr double maximum_surface_miles=std::numbers::pi*6371.0088/1.609344;
+    if(!std::isfinite(latitude)||!std::isfinite(longitude)||latitude< -90||latitude>90||
+       longitude< -180||longitude>180||!radius_miles||radius_miles>maximum_surface_miles)
+        return map_snapshot(std::move(points),false,std::move(background));
+    return map_snapshot(std::move(points),false,std::move(background),
+        ApproximateRegion{latitude,longitude,radius_miles*1.609344});
 }
 }

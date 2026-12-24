@@ -104,6 +104,28 @@ void station_height() {
               "auto height did not restore the ground estimate");
     }
 }
+void gnss_station_application() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    check(panel.can_use_gnss_site(),"fresh Matrix station should accept a GNSS estimate");
+    const auto chosen=std::chrono::steady_clock::now();
+    panel.use_gnss_site(ScanStation{{35.123456,-105.654321,1600},26,chosen});
+    const auto applied=panel.scan_station();
+    check(applied&&std::abs(applied->site.latitude_deg-35.123456)<1e-9&&
+          std::abs(applied->site.longitude_deg+105.654321)<1e-9&&applied->radius_miles==50,
+          "Matrix GNSS station or upward-rounded radius was not applied");
+    panel.edit_position(F::satellite_latitude,"40");
+    check(!panel.can_use_gnss_site(),"Matrix GNSS application ignored a pending station edit");
+    const auto previous=panel.scan_station();
+    panel.use_gnss_site(ScanStation{{10,20,0},5,chosen});
+    check(panel.scan_station()->site==previous->site,
+          "GNSS application overwrote an uncommitted station draft");
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> invalid_fields{};
+    SatellitePanel invalid(invalid_fields);
+    invalid.use_gnss_site(ScanStation{{10,20,0},501,chosen});
+    check(!invalid.scan_station(),
+          "GNSS application accepted a radius beyond supported satellite regions");
+}
 // Run last. Point persistence at a private directory for the remaining lifetime
 // of this process, including when the test is run directly outside CTest.
 void saved_height() {
@@ -2531,7 +2553,7 @@ int main(int argc,char** argv) {
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
             plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
-            places();station_height();geo_availability();geo_equipment();geo_contact(false);
+            places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);scheduled_contact(false);scheduled_contact(true);
         }
         if(all||group=="--maps") {

@@ -140,11 +140,61 @@ void check_expanded_map() {
     check(!app.field(F::legacy_map_ft).checked,"Restoring the map changed its filters");
     app.close();
 }
+void check_approximate_region() {
+    constexpr unsigned w=800,h=420;
+    const auto base=world_map({});
+    const auto region=world_map_region({},{{0,179,true,true}},0,179,500);
+    Image plain(w,h,3),full(w,h,3),partial(w,h,3);
+    plain.paint(base,{0,0,w,h});
+    full.paint(region,{0,0,w,h});
+    const auto [center_x,center_y]=project(0,179);
+    const auto [wrapped_x,wrapped_y]=project(0,-179);
+    const auto [outside_x,outside_y]=project(0,-160);
+    // The existing report marker is painted above the coarse region.
+    check(full.at(center_x,center_y)==std::array<int,3>{0,114,178},
+          "Receiver region obscured the existing report marker");
+    check(full.at(wrapped_x,wrapped_y)!=plain.at(wrapped_x,wrapped_y),
+          "The amber receiver region did not wrap across the date line");
+    check(full.at(outside_x,outside_y)==plain.at(outside_x,outside_y),
+          "Receiver region extended beyond its declared radius");
+    check(map_hit(std::array<MapPoint,1>{{{0,179,true,true}}},center_x,center_y,w,h)==0,
+          "An approximate radius changed report hit testing");
+    for(unsigned top=0;top<h;top+=37)for(unsigned left=0;left<w;left+=71)
+        partial.paint(region,{left,top,std::min(71u,w-left),std::min(37u,h-top)});
+    check(full.pixels==partial.pixels,"Approximate region differed under tiled repaint");
+    for(const bool rgb:{false,true}) {
+        const unsigned components=rgb?3:1;
+        Image complete(w,h,components),tiled(w,h,components);
+        complete.paint(region,{0,0,w,h},false,rgb);
+        for(unsigned top=0;top<h;top+=29)for(unsigned left=0;left<w;left+=53)
+            tiled.paint(region,{left,top,std::min(53u,w-left),std::min(29u,h-top)},false,rgb);
+        check(complete.pixels==tiled.pixels,"Region color conversion varied between repaint tiles");
+    }
+    Image mono(w,h,0),mono_tiled(w,h,0);
+    mono.paint(region,{0,0,w,h},true,false);
+    for(unsigned top=0;top<h;top+=31)for(unsigned left=0;left<w;left+=59)
+        mono_tiled.paint(region,{left,top,std::min(59u,w-left),std::min(31u,h-top)},true,false);
+    check(mono.pixels==mono_tiled.pixels,"Monochrome region varied between repaint tiles");
+    Image unchanged(w,h,3),invalid(w,h,3);
+    unchanged.paint(base,{0,0,w,h});
+    invalid.paint(world_map_region({}, {},91.,0.,50),{0,0,w,h});
+    check(unchanged.pixels==invalid.pixels,"Invalid receiver position changed the map");
+    // An existing satellite map remains the pixel background beneath the
+    // overlay, while world_map_region adds no orbit or satellite markers.
+    const auto satellite=world_map_reports(base,{{30,60,false,true}});
+    Image satellite_image(w,h,3),satellite_region(w,h,3);
+    satellite_image.paint(satellite,{0,0,w,h});
+    satellite_region.paint(world_map_region(satellite,{},-20,-70,400),{0,0,w,h});
+    const auto [satellite_x,satellite_y]=project(30,60);
+    check(satellite_region.at(satellite_x,satellite_y)==satellite_image.at(satellite_x,satellite_y),
+          "Satellite map report was not preserved above the receiver region");
+}
 }
 int main(int argc,char** argv) {
     try {
         check_map(argc==2?argv[1]:nullptr);
         check_expanded_map();
+        check_approximate_region();
         std::cout<<"Offline world map projection, markers, damage and formats passed\n";
     }catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

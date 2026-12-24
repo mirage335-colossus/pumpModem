@@ -3317,6 +3317,12 @@ void legacy_correction_copy() {
     require(restored.revision>preview.revision&&restored.caption==plain.caption&&
             !app.application.field(F::legacy_ft_satellites).checked,
             "Disabling Satellite FT4 did not restore the report map");
+    click_button("GNSS");
+    require(!app.application.field(F::legacy_gnss_write).checked&&
+            !app.application.enabled(ui::Command::legacy_gnss_apply)&&
+            app.application.field(F::legacy_gnss_status).text.find("No receiver position")!=std::string::npos,
+            "Empty community GNSS panel acquired a position or enabled the file");
+    capture_panel("legacy-world-gnss");
     click_button("Time");
     capture_panel("legacy-world-time");
     copy_list("Copy time list",times);

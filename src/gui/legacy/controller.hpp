@@ -46,6 +46,7 @@ public:
     void radio_page(bool,bool time_page=false);
     void set_ft_intensive(bool);
     void satellite_page(bool);
+    std::optional<ScanStation> apply_gnss_site();
     void set_scan_station(std::optional<ScanStation>);
     void set_station_gain(const std::string&);
     bool sos_alert() const;

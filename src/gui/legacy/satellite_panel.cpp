@@ -444,6 +444,7 @@ void SatellitePanel::reload() {
     // Saving later must append only local changes, including a changed site.
     const auto previous=std::move(baseline_);
     baseline_=predictions_;
+    if(gnss_radius_miles_)predictions_.radius_miles=*gnss_radius_miles_;
     // Follow an updated shared station when the operator has no local edit.
     const bool using_saved_site=previous.site?previous.site==site_:
         (site_.latitude_deg==default_site.latitude_deg&&site_.longitude_deg==default_site.longitude_deg);
@@ -808,7 +809,10 @@ void SatellitePanel::apply() {
         geo_={*receive,*transmit,gain,duplex};
     }
     if(port_!=port) {release();serial_.clear();port_=port;}
-    if(location_edited_)site_chosen_=std::chrono::steady_clock::now();
+    if(location_edited_) {
+        site_chosen_=std::chrono::steady_clock::now();
+        gnss_radius_miles_.reset();
+    }
     location_edited_=false;
     if(std::abs(site_.latitude_deg-*lat)>1e-6||std::abs(site_.longitude_deg-*lon)>1e-6) {
         references_.clear();
@@ -819,6 +823,39 @@ void SatellitePanel::apply() {
     trims_.set(mode,{rx,mode.receive_only()?0.:*tx});
     if(automatic)channel.clear();
     offset_=offset;show_offset();dirty_=false;error_.clear();reload();
+}
+bool SatellitePanel::can_use_gnss_site() const {
+    return !screensaver_&&!scan_&&!location_edited_&&
+        (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&
+                              !hardware_.monitor->transmit_ready()));
+}
+void SatellitePanel::use_gnss_site(ScanStation station) {
+    if(!can_use_gnss_site()||!std::isfinite(station.site.latitude_deg)||
+       !std::isfinite(station.site.longitude_deg)||!std::isfinite(station.site.altitude_m)||
+       std::abs(station.site.latitude_deg)>90||std::abs(station.site.longitude_deg)>180||
+       station.radius_miles<5||station.radius_miles>satellite::region_miles.back())return;
+    const auto radius=std::find_if(satellite::region_miles.begin(),satellite::region_miles.end(),
+        [&](unsigned miles){return miles>=station.radius_miles;});
+    if(radius==satellite::region_miles.end())return;
+    if(!initialized_)reload();
+    station.radius_miles=*radius;
+    const bool moved=std::abs(site_.latitude_deg-station.site.latitude_deg)>1e-6||
+        std::abs(site_.longitude_deg-station.site.longitude_deg)>1e-6||
+        std::abs(site_.altitude_m-station.site.altitude_m)>.01;
+    if(moved) {
+        references_.clear();recovery_.reset();
+        predictions_.adjustments.clear();predictions_.observations.clear();
+        predictions_.relay_observations.clear();
+    }
+    site_=station.site;predictions_.site=station.site;
+    gnss_radius_miles_=station.radius_miles;
+    predictions_.radius_miles=*gnss_radius_miles_;
+    site_chosen_=station.chosen==std::chrono::steady_clock::time_point{}?
+        std::chrono::steady_clock::now():station.chosen;
+    location_edited_=false;ft_station_.reset();ft_conflict_=false;ft_estimated_=false;
+    f(F::legacy_sat_latitude).text=fixed(site_.latitude_deg,6);
+    f(F::legacy_sat_longitude).text=fixed(site_.longitude_deg,6);
+    reload();invalidate();
 }
 bool SatellitePanel::edit(F field,std::string_view value) {
     if(screensaver_)return false;
@@ -1039,7 +1076,7 @@ void SatellitePanel::update_ft_map(FtMap& view,double utc,std::optional<ScanStat
     view.caption+=std::to_string(view.targets)+(view.targets==1?" target":" targets")+
                   " · visibility ≥ "+fixed(minimum)+"°";
 }
-std::optional<double> SatellitePanel::ft_range_rate(const legacy::Frequency& entry,double utc) {
+std::optional<Position> SatellitePanel::ft_position(const legacy::Frequency& entry,double utc) {
     if(!ft_calibration_available(entry,utc))return {};
     const auto index=preset_target(entry);
     if(!index)return {};
@@ -1047,8 +1084,16 @@ std::optional<double> SatellitePanel::ft_range_rate(const legacy::Frequency& ent
     const auto orbit=orbits_.find(mode.norad);
     if(orbit==orbits_.end())return {};
     // Use the middle of the 105-symbol burst for duration stretch.
-    const auto p=adjusted_position(orbit->second,utc+2.52,tracking_site(),tracking_fit(mode.norad,utc));
-    return p?std::optional<double>{p->range_rate_km_s}:std::nullopt;
+    return adjusted_position(orbit->second,utc+2.52,tracking_site(),tracking_fit(mode.norad,utc));
+}
+const legacy::Frequency* SatellitePanel::live_ft4_preset() const {
+    // Also admit a deliberate FT4 search on the Legacy Satellite page.
+    // A map preview, manual offset, stale dial or microphone TX is not evidence.
+    if(!visible_||scan_||!tracking()||dirty_||offset_||!ready_||!usb_||!target_||
+       requested_profile()!=Profile::ft4||plan_.profile!=RigProfile::data||!hardware_.monitor||
+       !hardware_.monitor->tuned(*target_)||hardware_.monitor->physical_ptt()||
+       hardware_.monitor->connection_epoch()!=radio_epoch_)return nullptr;
+    return satellite_ft_preset(catalog()[*target_],Profile::ft4);
 }
 bool SatellitePanel::scan_prepare(const legacy::Frequency& entry) {
     if(!visible_||!scan_ready())return false;

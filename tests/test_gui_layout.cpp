@@ -211,8 +211,9 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
                              Slot::legacy_map_reports,Slot::legacy_map_time,Slot::legacy_map_frequency,
-                             Slot::legacy_map_ft_time,Slot::legacy_map_ft_frequency,
+                             Slot::legacy_map_ft_time,Slot::legacy_map_ft_frequency,Slot::legacy_map_gnss,
                              Slot::legacy_ft_satellites,Slot::legacy_ft_cal_scan,Slot::legacy_correction_text,
+                             Slot::legacy_gnss_write,Slot::legacy_gnss_status,Slot::legacy_gnss_apply,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
@@ -377,18 +378,29 @@ void legacy_compact_geometry() {
             check(left(layout[tabs[i-1]],layout[tabs[i]])&&layout[tabs[i]].y==clear.y,
                   "World map filters and panels must share one row without overlap");
         const auto ft_time=layout[Slot::legacy_map_ft_time],ft_frequency=layout[Slot::legacy_map_ft_frequency],
+            ft_gnss=layout[Slot::legacy_map_gnss],
             ft_satellites=layout[Slot::legacy_ft_satellites],ft_scan=layout[Slot::legacy_ft_cal_scan];
-        const bool stacked=above(ft_time,ft_frequency)&&above(ft_satellites,ft_scan)&&
-            left(ft_scan,map)&&left(ft_satellites,map)&&left(map,ft_time)&&left(map,ft_frequency);
-        const bool paired=left(ft_time,ft_frequency)&&ft_time.y==ft_frequency.y&&
+        const bool stacked=above(ft_time,ft_frequency)&&above(ft_frequency,ft_gnss)&&above(ft_satellites,ft_scan)&&
+            left(ft_scan,map)&&left(ft_satellites,map)&&left(map,ft_time)&&left(map,ft_frequency)&&left(map,ft_gnss);
+        const bool paired=left(ft_time,ft_frequency)&&left(ft_frequency,ft_gnss)&&
+            ft_time.y==ft_frequency.y&&ft_frequency.y==ft_gnss.y&&
             left(ft_satellites,ft_scan)&&above(ft_time,map)&&above(ft_scan,map);
         check((stacked||paired)&&
-              ft_time.y>clear.y+clear.h&&ft_frequency.x+ft_frequency.w==size.w-margin&&
+              ft_time.y>clear.y+clear.h&&ft_gnss.x+ft_gnss.w==size.w-margin&&
               ft_time.w>=100&&ft_frequency.w>=100&&
+              ft_gnss.w>=100&&
               ft_satellites.x==margin&&ft_satellites.y==ft_time.y&&
               ft_satellites.w>=138&&ft_scan.w>=120&&
               ft_scan.x+ft_scan.w<ft_time.x,
               "FT calibration panels and optional satellite scan must fit on a separate second tab row");
+        const auto gnss=layout[Slot::legacy_gnss_status],write_gnss=layout[Slot::legacy_gnss_write],
+            use_gnss=layout[Slot::legacy_gnss_apply];
+        check(gnss==reports&&gnss.h>=106&&write_gnss.w>=200&&write_gnss.h>=compact_action_height&&
+              use_gnss.w==write_gnss.w&&use_gnss.h>=compact_action_height&&
+              separate(gnss,detail)&&write_gnss.x==use_gnss.x&&
+              write_gnss.y+write_gnss.h<use_gnss.y&&
+              use_gnss.y+use_gnss.h<=detail.y+detail.h,
+              "Community GNSS must provide a readable status pane and fitted opt-in/map actions");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
             ft_slot=layout[Slot::legacy_ft_slot],send=layout[Slot::legacy_send_key];
         check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&
@@ -445,7 +457,8 @@ void legacy_compact_geometry() {
               left(baseline[Slot::legacy_time_precision],scan_time)&&
               baseline[Slot::legacy_time_scan_status]==progress&&baseline[Slot::legacy_map]==map&&
               baseline[Slot::legacy_map_ft_time]==ft_time&&
-              baseline[Slot::legacy_map_ft_frequency]==ft_frequency,
+              baseline[Slot::legacy_map_ft_frequency]==ft_frequency&&
+              baseline[Slot::legacy_map_gnss]==ft_gnss,
               "Hidden developer calibration control must return its space to the ordinary time scan row");
     }
 }

@@ -23,6 +23,7 @@
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,12 @@
 #include <sstream>
 #include <thread>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 using namespace std::chrono_literals;
 static bool unsigned_label(const unsigned char* rgb) {
     using namespace datapump::gui;
@@ -79,7 +86,7 @@ std::atomic<std::uint64_t> reference_dial_hz=0;
 std::atomic<bool> ft_cal_scan_stream=false;
 std::atomic<bool> ft_cal_scan_ft4=false;
 std::array<std::vector<std::complex<float>>,3> ft_cal_frames;
-std::array<std::vector<std::complex<float>>,3> ft_cal_ft4_frames;
+std::array<std::vector<std::complex<float>>,3> ft_cal_ft4_frames,ft_other_slot;
 void ats_input(unsigned rf,unsigned rate,const datapump::audio::CaptureCallback& consume,std::stop_token stop,
                double shift_ppm=12.,double sample_ppm=30.,
                const std::function<bool()>& keep_going=[]{return true;}) {
@@ -135,8 +142,10 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
                     for(unsigned station=0;station<fixture::ft_cal_frames.size();++station) {
                         const double index=frame*rate/(1.+scale[station]*1e-6);
                         const auto position=static_cast<std::size_t>(index);
-                        const auto& waveform=mode==legacy::Mode::ft4?fixture::ft_cal_ft4_frames[station]:
-                            fixture::ft_cal_frames[station];
+                        const bool alternate=mode==legacy::Mode::ft4&&!fixture::ft_other_slot[station].empty()&&
+                            legacy::FtSlot::parity(mode,slot)==legacy::FtParity::odd;
+                        const auto& waveform=alternate?fixture::ft_other_slot[station]:
+                            mode==legacy::Mode::ft4?fixture::ft_cal_ft4_frames[station]:fixture::ft_cal_frames[station];
                         if(position+1<waveform.size()) {
                             const auto z=waveform[position]+float(index-position)*(waveform[position+1]-waveform[position]);
                             const double phase=2*std::numbers::pi*audio[station]*frame;
@@ -1491,6 +1500,97 @@ void time_radio_profiles() {
     std::lock_guard lock(radio->mutex);
     check(radio->receive_dsp==original&&!radio->key_entered,"Time receiver failed to restore or keyed");
 }
+// Real FT decoder, paced sample clock, virtual hardware. Exercise both
+// controllers through the public application command and isolate file output.
+void gnss_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;
+    // This case runs in its own process. Never let a GUI export test
+    // replace an operator's file, even when invoked outside CTest.
+    TemporaryKeys profile;
+#ifdef _WIN32
+    check(!_wputenv_s(L"LOCALAPPDATA",profile.path.c_str()),"Could not isolate satellite station");
+    check(SetEnvironmentVariableW(L"USERPROFILE",profile.path.c_str())!=0,"Could not isolate GNSS profile");
+#else
+    check(!setenv("HOME",profile.path.c_str(),1)&&!setenv("XDG_DATA_HOME",profile.path.c_str(),1),
+          "Could not isolate GNSS test home");
+#endif
+    const auto path=profile.path/"GNSS-community";
+    auto read=[&] {
+        std::ifstream input(path,std::ios::binary);
+        std::string line;
+        std::getline(input,line);
+        return line;
+    };
+    const std::array<std::string_view,6> calls{
+        "CQ K1ABC EM10","CQ W1XYZ EM11","CQ K7XYZ EM20",
+        "CQ W2ABC EM21","CQ N4XYZ EM10","CQ K5ABC EM11"};
+    for(unsigned i=0;i<3;++i) {
+        fixture::ft_cal_ft4_frames[i]=legacy::ftx_baseband(legacy::Mode::ft4,calls[i]);
+        fixture::ft_other_slot[i]=legacy::ftx_baseband(legacy::Mode::ft4,calls[i+3]);
+    }
+    const auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    matrix_ui::SatelliteHardware hw;
+    hw.monitor=std::make_shared<satellite::Monitor>([radio]{
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{"/dev/ttyUSB4","hw:CARD=VIRTUAL,DEV=0","A","1",{}};};
+    hw.playback=[](auto const&){return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    Application app({.simulation=true},std::move(hw));
+    app.select(F::fast_mode,"legacy");app.navigate(P::legacy_radio);
+    app.select(F::legacy_frequency_group,"FT4");
+    const auto& rows=app.field(F::legacy_frequencies).records;
+    const auto it=std::ranges::find_if(rows,[](const auto& r){return !r.cells.empty()&&r.cells[0].text=="FT4 2 m";});
+    check(it!=rows.end(),"No local FT4 preset");
+    app.select(F::legacy_frequencies,it->id);app.activate(C::legacy_scan_add);
+    check(app.enabled(C::legacy_scan_start),"No frequency-list scan");
+    const auto before=fixture::playback_starts.load();
+    fixture::ft_cal_scan_ft4=true;fixture::ft_cal_scan_stream=true;
+    app.start();app.activate(C::legacy_scan_start);
+    const auto wait=[&](auto done,auto limit) {
+        const auto deadline=std::chrono::steady_clock::now()+limit;
+        do {
+            app.tick();
+            if(done())return;
+            if(std::chrono::steady_clock::now()>deadline)
+                throw std::runtime_error("Community FT4 fixture timed out · "+app.field(F::legacy_scan_status).text+
+                    " / "+app.field(F::legacy_status).text);
+            std::this_thread::sleep_for(10ms);
+        } while(true);
+    };
+    wait([&]{return app.field(F::legacy_scan_status).text.find("Listening")!=std::string::npos;},10s);
+    const auto finish=std::chrono::steady_clock::now()+25s;
+    wait([&]{return std::chrono::steady_clock::now()>finish;},27s);
+    app.activate(C::legacy_scan_start);
+    app.navigate(P::legacy_map);app.activate(C::legacy_map_gnss);
+    const auto& text=app.field(F::legacy_gnss_status).text;
+    if(!app.enabled(C::legacy_gnss_apply)||text.find("Local VHF/UHF")==text.npos||
+       text.find("FT slot")==text.npos||app.field(F::legacy_gnss_write).checked)
+        throw std::runtime_error("Paced FT4 did not produce a reviewable area and phase · "+text);
+    check(!std::filesystem::exists(path),"GNSS wrote without consent");
+    app.toggle(F::legacy_gnss_write,true);
+    const auto record=read();
+    check(record.find("\"position\":{\"source\":\"local_vhf_uhf\"")!=record.npos&&
+          record.find("\"ft_slot_time\":{")!=record.npos&&record.find("K1ABC")==record.npos,
+          "GNSS checkbox failed to publish the reviewed numeric snapshot");
+    app.activate(C::legacy_gnss_apply);
+    const auto lat=std::stod(app.field(F::legacy_sat_latitude).text);
+    const auto lon=std::stod(app.field(F::legacy_sat_longitude).text);
+    check(std::abs(lat-31)<1&&std::abs(lon+96)<1&&
+          std::abs(lat-std::stod(app.field(F::satellite_latitude).text))<.00001&&
+          std::abs(lon-std::stod(app.field(F::satellite_longitude).text))<.00001&&
+          app.field(F::satellite_radius).selected=="250",
+          "GNSS button did not transfer the coarse region to both modems");
+    app.activate(C::legacy_clear_received);
+    check(!app.enabled(C::legacy_gnss_apply)&&text.find("No receiver position")!=text.npos,
+          "Clear received retained an applicable GNSS estimate");
+    check(read().find("\"position\":null,\"ft_slot_time\":null")!=std::string::npos,
+          "Clear received left an active GNSS export in place");
+    app.toggle(F::legacy_gnss_write,false);
+    app.close();wait([&]{return app.finished()&&!fixture::inputs;},10s);
+    std::lock_guard lock(radio->mutex);
+    check(!radio->key_entered&&fixture::playback_starts==before,"GNSS scan transmitted");
+}
 void ft_calibration_scan() {
     using namespace datapump;using namespace gui;
     using F=ui::Field;using C=ui::Command;using S=ui::Slot;
@@ -1550,6 +1650,12 @@ void ft_calibration_scan() {
           "Passive FT calibration automatically altered the active receiver");
     {std::lock_guard lock(radio->mutex);
         check(!radio->key_entered,"Receive-only FT calibration scan keyed the radio");}
+    ctrl.activate(C::legacy_map_gnss);
+    const auto& region=ctrl.field(F::legacy_gnss_status).text;
+    check(ctrl.scanning()&&!ctrl.enabled(C::legacy_gnss_apply)&&
+          region.find("No receiver position")!=region.npos&&region.find("FT slot")!=region.npos&&
+          !ctrl.field(F::legacy_gnss_write).checked,
+          "Live HF consensus did not supply relative time independently of receiver location");
     for(const auto panel:{C::legacy_map_ft_time,C::legacy_map_ft_frequency,C::legacy_map_reports}) {
         ctrl.activate(panel);
         check(ctrl.scanning()&&ctrl.enabled(C::legacy_ft_cal_scan)&&
@@ -1625,6 +1731,7 @@ void ft_pass_scan() {
             [&](unsigned x,unsigned y,PixelBlock b){image.blit(x,y,b);});
         return image.pixels();
     };
+    ctrl.activate(C::legacy_map_gnss);
     const auto plain=render(ctrl.map_bitmap());
     const auto first=ctrl.map_revision();
     ctrl.toggle(F::legacy_ft_satellites,true);
@@ -1650,6 +1757,8 @@ void ft_pass_scan() {
     until(ctrl,"checking another frequency during a missed 20 m FT8 slot",[&] {
         return status().find("Activity check")!=std::string::npos&&ctrl.radio_dial()!="14074000";
     });
+    check(ctrl.command_label(C::legacy_map_gnss)=="[GNSS]"&&!ctrl.enabled(C::legacy_gnss_apply),
+          "FT scan left GNSS or applied a position from a satellite preview");
     const auto first_check=ctrl.radio_dial();
     until(ctrl,"making a second short check within the same slot gap",[&] {
         return status().find("Activity check")!=std::string::npos&&ctrl.radio_dial()!=first_check;
@@ -3792,6 +3901,9 @@ int main(int argc,char** argv) {
             local_reference_scan();
             std::cout<<"Legacy local 10 MHz reference scan checks passed\n";
             return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--gnss-scan") {
+            gnss_scan();std::cout<<"Community FT4 scan and satellite station application passed\n";return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--ft-cal-scan") {
             ft_calibration_scan();

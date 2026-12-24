@@ -971,6 +971,23 @@ void SatellitePanel::set_radius(unsigned miles) {
     error(miles?"Station radius "+std::to_string(miles)+" mi · center unchanged.":
         "Exact site assumed · verify coordinates and height.");
 }
+bool SatellitePanel::can_use_gnss_site() const {
+    return !transfer_&&!transmitting_watts_&&!monitoring_&&!location_edited_&&!height_edited_;
+}
+void SatellitePanel::use_gnss_site(ScanStation station) {
+    if(!can_use_gnss_site()||!std::isfinite(station.site.latitude_deg)||
+       !std::isfinite(station.site.longitude_deg)||!std::isfinite(station.site.altitude_m)||
+       std::abs(station.site.latitude_deg)>90||std::abs(station.site.longitude_deg)>180||
+       station.radius_miles<5||station.radius_miles>satellite::region_miles.back())return;
+    const auto radius=std::find_if(satellite::region_miles.begin(),satellite::region_miles.end(),
+        [&](unsigned miles){return miles>=station.radius_miles;});
+    if(radius==satellite::region_miles.end())return;
+    initialize();
+    set_site(station.site);
+    set_radius(*radius);
+    if(station.chosen!=std::chrono::steady_clock::time_point{})site_chosen_=station.chosen;
+    error("Community GNSS · approximate station · "+std::to_string(*radius)+" mi radius.");
+}
 void SatellitePanel::edit_position(F f,std::string text) {
     if(f!=F::satellite_latitude&&f!=F::satellite_longitude&&f!=F::satellite_altitude)return;
     location_edited_=true;

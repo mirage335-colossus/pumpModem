@@ -454,11 +454,15 @@ Its presence must not reserve hardware against a foreground live modem.
 The [World map](legacy-world-map.md) shares one received-report history,
 filter state and selection across adapters. A marker click refers to the
 painted map revision and opens **Reports** for that marker. The report
-list also reaches overlapping markers. **Reports**, **Time** and
-**Frequency** share one panel, placed beside or below the map according
+list also reaches overlapping markers. **Reports**, **Time**, **Frequency**,
+**FT time**, **FT frequency** and **GNSS** share one panel, placed beside or below the map according
 to which arrangement gives the 2:1 projection more room. Changing panels
 preserves scan progress, tuning, held time and correction selections.
-No adapter needs a map tile service or access to the user's location.
+No adapter needs a map tile service or OS location access. The shared
+[GNSS panel](legacy-world-map.md#community-gnss) offers independent
+actions for applying a reviewed region to both satellite maps and
+enabling replacement of a fixed local file. The checkbox defaults off.
+Keep received text and user-supplied paths out of this export.
 
 ### Matrix operation
 

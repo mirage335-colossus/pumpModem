@@ -4171,6 +4171,14 @@ bool Controller::listening() const {return impl_->receiving();}
 bool Controller::transmitting() const {return impl_->transmit_worker||impl_->queued_transmit.has_value();}
 bool Controller::station_armed() const {return impl_->satellites.pending()||impl_->scheduled_tx.has_value()||transmitting();}
 std::optional<ScanStation> Controller::scan_station() const {return impl_->satellites.scan_station();}
+bool Controller::can_use_gnss_site() const {
+    return !impl_->closing&&!impl_->suite_active()&&!station_armed()&&
+        impl_->satellites.can_use_gnss_site();
+}
+void Controller::use_gnss_site(ScanStation station) {
+    if(!can_use_gnss_site())return;
+    impl_->satellites.use_gnss_site(station);++impl_->revision;
+}
 std::optional<std::size_t> Controller::scale_index() const {return impl_->satellites.scale_index();}
 double Controller::scale_hz() const {return impl_->satellites.scale_hz();}
 ScaleWindows Controller::scale_windows() const {return impl_->satellites.scale_windows();}

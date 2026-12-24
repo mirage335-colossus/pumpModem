@@ -25,10 +25,89 @@ permits. Resizing the window preserves the 2:1 projection.
   presets, including quick activity checks when a slot has already
   started. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
   for location estimates, selection rules and manual application.
+* **GNSS** combines recent live FT observations into a rough receiver
+  region and a clock estimate. You can use the region on the satellite
+  maps or opt in to a local, write-only snapshot. Both are optional.
 
 Switching panels preserves the current scan, checked rows and held time.
 The broadcast time controls and shared progress display stay at the
 bottom. Stop an FT scan with the same button that started it.
+
+## Community GNSS
+
+Open **Legacy Modem → World map → GNSS** and click **Scan FT8/FT4**.
+Check **Satellite FT4** first to include eligible passes. Starting the
+scan here gives the local bands early visits. A verified FT frequency
+list scan or direct **FT4 search** on Legacy Satellite can also contribute.
+The map preview, old waterfall replays and manually entered coordinates
+provide no evidence of reception. Keep the receiver stationary. The
+estimate uses up to 15 minutes of observations from one receiver.
+
+The amber area and cross show where the receiver might be. Ordinary dots
+still describe **senders**. HF alone may supply time while leaving
+position blank. A [grid square](https://www.arrl.org/grid-squares) heard
+over an HF path can be thousands of miles away.
+
+* **Local VHF/UHF** requires a unique majority of at least five callers
+  across three grids and two slots, within 250 km of a common reported
+  grid. The displayed radius is at least 200 miles. Ducting, unusual
+  propagation and incorrect locators can mislead this estimate.
+* **FT4 visibility** uses the intersection of the predicted horizon
+  areas at the middle of received bursts. For orbital height `h` and
+  mean Earth radius `R`, the horizon angle is `acos(R / (R + h))`.
+  The calculation needs at least two callers in three slots spanning
+  a minute, with subpoints at least 180 miles apart. It retains up to
+  64 observations and pads the enclosing radius by 50 miles. The result
+  depends on the orbit, clock and relay identification. Shared frequencies
+  can make identification ambiguous. A single pass often leaves a very
+  large region. Relayed callers' grids never count as local reports.
+* If both methods yield regions, the smaller one is shown when they
+  overlap. Disjoint regions withhold position. The radii and thresholds
+  are engineering estimates without a statistical coverage guarantee.
+* **FT slot** shows the offset to add to the host clock and approximate
+  UTC. It requires [automatic agreement](legacy-clock.md#ft-time-and-ft-frequency)
+  among at least three callers over two slots. Manual checkmarks do
+  not change this estimate. The host supplies the date and whole slot
+  count. The [FT schedule](https://wsjt.sourceforge.io/wsjtx-main_en.html)
+  repeats every 15 seconds for FT8 and 7.5 seconds for FT4. Agreement
+  cannot resolve missed cycles, common sender error or receiver delay.
+
+These unauthenticated observations provide neither satellite ranging
+nor a navigation fix. To adopt the displayed region, stop scanning
+and click **Use on satellite maps**. This changes the local station
+in Legacy and Matrix for this session. The radius rounds **up** to the
+next supported size. Areas wider than a 500-mile radius remain available
+for review and export only. Finish pending station edits and disarm
+scheduled transmissions before applying. Verify the station before
+transmitting. The GNSS panel never sets the system clock or starts TX.
+
+### Optional GNSS-community file
+
+**Write ~/GNSS-community** starts unchecked. Enabling it allows Data Pump
+to **replace** the file `~/GNSS-community` on Unix or
+`%USERPROFILE%\GNSS-community` on Windows. It never reads the file's
+contents. Use a local home directory. The desktop writer checks the
+destination type, writes a temporary file in the same directory and
+renames it over the previous snapshot. A write failure is shown and
+retried while enabled. No network service or separate program is needed.
+
+The snapshot is one JSON object, at most 1,024 bytes, with no message
+text, sender identifiers or hardware identifiers. Each estimate can
+independently be `null`.
+
+| Field | Meaning |
+|---|---|
+| `version`, `host_unix_ms` | Format 1 and host time at the update in Unix milliseconds |
+| `position` | `source` (`local_vhf_uhf` or `ft4_visibility`), `latitude_deg`, `longitude_deg` (east positive), `radius_miles` |
+| `ft_slot_time` | `host_plus_offset_unix_ms`, signed `offset_ms` and `spread_ms` including sender disagreement and fit allowance |
+| Both estimates | `senders`, `last_observed_unix_ms` and `review_by_unix_ms` on the host time scale |
+
+The first available result starts publication. Changes replace the
+snapshot, including loss of an estimate on expiry or **Clear received**
+in Legacy while the feature is active. Unchecking the box or exiting
+leaves the last file in place. Consumers should check the deadlines and
+host clock before using it. This file can disclose an approximate
+location to other software with access to your profile.
 
 ## Satellite FT4 preview
 

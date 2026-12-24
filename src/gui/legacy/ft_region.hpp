@@ -72,6 +72,7 @@ public:
         bool local=false;
         unsigned senders=0;
         bool corroborated=false;
+        Time oldest{},newest{};
     };
     void clear() noexcept {size_=0;}
     void observe(std::uint32_t station,std::uint16_t grid4,std::uint64_t dial_hz,
@@ -80,7 +81,12 @@ public:
         const bool vhf=dial_hz>=144000000ULL&&dial_hz<1000000000ULL;
         const bool hf=dial_hz>=1800000ULL&&dial_hz<30000000ULL;
         if(!vhf&&!hf)return;
-        expire(now);
+        // Independent senders in one slot can arrive out of timestamp
+        // order. Do not evict a newer grid on a slightly earlier decode.
+        auto latest=now;
+        for(unsigned i=0;i<size_;++i)latest=std::max(latest,rows_[i].measured);
+        if(latest-now>=lifetime)return;
+        expire(latest);
         auto end=rows_.begin()+size_;
         auto it=std::find_if(rows_.begin(),end,[&](const auto& r){return r.station==station;});
         if(it==end) {
@@ -180,7 +186,15 @@ public:
             const unsigned radius=static_cast<unsigned>(std::clamp(miles,local?200.:1000.,5000.));
             const bool corroborated=local&&n>=8&&ns>=3&&n*4>=count*3&&
                 std::count_if(bands.begin(),bands.end(),[](unsigned k){return k>=3;})>=2;
-            return Estimate{site,radius,local,n,corroborated};
+            Time oldest=now,newest=Time::min();
+            for(unsigned i=0;i<n;++i) {
+                newest=std::max(newest,core[i]->measured);
+                for(unsigned j=0;j<core[i]->nslots;++j) {
+                    const auto ts=core[i]->slots[j].measured;
+                    if(now>=ts&&now-ts<lifetime)oldest=std::min(oldest,ts);
+                }
+            }
+            return Estimate{site,radius,local,n,corroborated,oldest,newest};
         };
         if(auto v=cluster(vhf,nv,250.,5,3,2,true))return v;
         // HF heard-station geography is only a propagation-shaped advisory.
