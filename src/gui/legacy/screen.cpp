@@ -427,7 +427,7 @@ const std::vector<Control>& screen() {
             "Positive advances the system clock. Audio phase is relative to capture start. Propagation and receiver delays remain unknown. Only hold verified live input.");
             c.multiline=true;c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::list,Field::legacy_time_choices,"Corrections · click to include",Slot::legacy_time_choices,Page::legacy_map,
-            "Agreeing time readings from distinct frequencies start checked. Check the nearest cycle for phase estimates. Click any row for manual selection.");
+            "Rows show the original correction and local UTC reading. Lag is the audio timestamp to callback interval, already accounted for. Callback-only timing includes unknown buffering. Check the nearest cycle for phase estimates. Click a row to change selection.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No live corrections yet";return c;}(),
         correction_snapshot(Field::legacy_time_snapshot,"Time corrections · snapshot",Slot::legacy_time_choices),
         action(Command::legacy_copy_time,"Copy time list",Slot::legacy_copy_time,Page::legacy_map,

@@ -40,6 +40,7 @@ struct TimePhase {
     std::uint16_t period_s=0;
     std::chrono::steady_clock::time_point captured{};
     std::int64_t wall_us=0;
+    CaptureTiming timing{};
 };
 static_assert(std::is_trivially_copyable_v<TimePhase> && sizeof(TimePhase)<=32);
 struct MonitorSnapshot {
@@ -108,6 +109,9 @@ public:
     // Copies of the observer share the same stateful callback.
     using FtCorrection=std::function<bool(std::span<const float>,double,std::span<float>)>;
     TimedObserver timed_observer(FtCorrection correction={}) const;
+    using CaptureObserver=std::function<void(std::span<const float>,std::uint32_t,
+                                             std::chrono::steady_clock::time_point,CaptureTiming)>;
+    CaptureObserver capture_observer(FtCorrection correction={}) const;
     // The dial or mode changed without the audio device being reopened.
     // For WWV USB only, supply the station RF (not the USB dial) to
     // acquire a wide beat. Zero retains the ordinary narrow receiver.

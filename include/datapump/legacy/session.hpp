@@ -94,6 +94,9 @@ struct Settings {
     // positive shift raises audio frequencies. Zero is an exact bypass.
     double rx_sample_ppm=0;
     double rx_shift_hz=0;
+    // Extended alternative for time review. With both callbacks installed
+    // the caller receives PCM just once, via this more detailed observer.
+    Monitor::CaptureObserver capture_observer{};
 };
 struct TextEvent {
     std::uint64_t serial=0;

@@ -1,4 +1,5 @@
 #include "legacy/clock_job.hpp"
+#include "legacy/clock_rate.hpp"
 #include "legacy/time_choices.hpp"
 #include "legacy/time_scan.hpp"
 #include "legacy/ats_guide.hpp"
@@ -75,13 +76,18 @@ void valid_layout(const std::string& text) {
     }
     require(lines<=4,"Time preview exceeds four lines");
 }
+// Different signals can place an edge at different times on the same
+// local clock. Moving the wall for each signal would simulate a clock step.
+legacy::TimeFix received_edge(const Fake& f,std::int64_t offset_us) {
+    return {legacy::TimeSource::wwvb_am,f.wall+offset_us/60000000*60000,
+            f.steady()-microseconds(offset_us%60000000),true};
+}
 void consensus_choices() {
     Fake f;
     gui::legacy_ui::TimeChoices c;
     std::array<legacy::TimeCorrection,16> out{};
     const auto date=[&](unsigned hz,std::int64_t us) {
-        return c.calendar({legacy::TimeSource::wwvb_am,f.wall,f.steady(),true},
-                          {0,f.steady(),f.wall*1000-us},hz);
+        return c.calendar(received_edge(f,us),{0,f.steady(),f.wall*1000},hz);
     };
     require(date(60000,10000)&&date(60000,20000)&&c.selection(out).empty(),
             "One carrier manufactured agreement");
@@ -108,8 +114,7 @@ void relative_consensus_choices() {
     gui::legacy_ui::TimeChoices c;
     gui::ui::FieldState rows;
     const auto date=[&](unsigned hz,std::int64_t us) {
-        return c.calendar({legacy::TimeSource::wwvb_am,f.wall.load(),f.steady(),true},
-                          {0,f.steady(),f.wall.load()*1000-us},hz,800);
+        return c.calendar(received_edge(f,us),{0,f.steady(),f.wall.load()*1000},hz,800);
     };
     const auto phase=[&](unsigned hz,std::int32_t us,std::uint16_t period=1) {
         return c.phase({us,period,f.steady(),f.wall.load()*1000},hz,800);
@@ -147,6 +152,38 @@ void relative_consensus_choices() {
     c.publish(rows);
     require(c.toggle(rows.records.front().id)&&selected()==1&&phase(10000000,11000)&&selected()==1,
             "New evidence overrode an operator's manual selection");
+}
+void projected_time_review() {
+    using namespace gui::legacy_ui;
+    using Source=legacy::CaptureTiming::Source;
+    Fake f;
+    TimeChoices c;
+    const auto before=f.wall*1000;
+    require(c.phase({10000,1,f.steady(),before,{Source::provider,125000}},2500000),"Missing provider cue");
+    f.advance(1s);f.wall+=35;
+    const legacy::TimeCorrection now{0,f.steady(),f.wall*1000};
+    require(c.phase({-25000,1,f.steady(),now.wall_us,{Source::arrival}},5000000)&&
+            c.checked()==2&&c.preview(now).starts_with("-25.000 ms · mean of 2 · range +0.000 ms")&&
+            c.preview(now).find("Audio delay unknown")!=std::string::npos,
+            "Time preview mixed the two wall clocks or missed callback timing");
+    gui::ui::FieldState rows;
+    c.publish(rows);
+    require(rows.records[0].cells[0].text.find("callback only")!=std::string::npos&&
+            rows.records[1].cells[0].text.find("+10.000 ms")!=std::string::npos&&
+            rows.records[1].cells[0].text.find("lag 125")!=std::string::npos,
+            "Lost the original offset or the audio timing metadata");
+    require(!c.phase({10000,1,f.steady(),now.wall_us,{Source::uncertain}},10000000),
+            "An unreliable clock pair entered the review list");
+    // Original offsets would have agreed within 100 ms. On the same clock
+    // the signals disagree by 115 ms and cannot authorize a recommendation.
+    c.clear();
+    require(c.phase({10000,1,f.steady()-1s,before},2500000)&&
+            c.phase({90000,1,f.steady(),now.wall_us},5000000)&&!c.selected(),
+            "The host step manufactured cross-frequency agreement");
+    const auto ppm=ClockRate::estimate_ppm(10000000000LL,10004428060LL);
+    require(ppm&&std::abs(*ppm-442.806)<.001&&ClockRate::label(*ppm).find("+443 ppm")!=std::string::npos&&
+            ClockRate::label(-10).empty()&&!ClockRate::estimate_ppm(0,100)&&!ClockRate::estimate_ppm(100,200),
+            "Host rate comparison mislabeled a large adjustment or a discontinuity");
 }
 void frequency_choices() {
     using gui::legacy_ui::FrequencyChoices;
@@ -357,8 +394,7 @@ void time_scan_checks() {
     TimeChoices choices;
     for(auto [hz,us,km]:std::array<std::array<int,3>,5>{{
         {60000,10000,1250},{5000000,20000,1250},{40000,300000,9750},{77500,310000,9900},{162000,320000,10100}}})
-        choices.calendar({legacy::TimeSource::wwvb_am,f.wall,f.steady(),true},
-                         {0,f.steady(),f.wall*1000-us},hz,km);
+        choices.calendar(received_edge(f,us),{0,f.steady(),f.wall*1000},hz,km);
     require(choices.cue_since(0)==TimeChoices::Cue::dated&&choices.cue_since(choices.generation())==TimeChoices::Cue::none,
             "Old clocks incorrectly satisfied a fresh scan");
     require(choices.preview().starts_with("+15.000 ms"),"Farther observations overrode coherent local clocks");
@@ -660,7 +696,7 @@ void formatting_and_poll() {
 }
 int main() {
     try {
-        consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();ats_calibration();
+        consensus_choices();relative_consensus_choices();projected_time_review();frequency_choices();frequency_defaults();ats_calibration();
         cross_checked_wwv_shift();coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";

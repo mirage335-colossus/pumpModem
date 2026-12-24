@@ -1,4 +1,5 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/receive_calibration.hpp"
 #include <complex>
 #include <numbers>
@@ -364,6 +365,23 @@ void receive_calibration_calendar_checks() {
         check(close(calendar.output(300*8000,0),origin+duration(300)),"Arrival fallback calendar drift");
     }
 }
+void paired_clock_reads() {
+    using namespace std::chrono;
+    // A pause between steady and wall reads used to date a block 70 ms
+    // early. Retry the pair without resampling or losing the audio block.
+    const auto start=steady_clock::time_point{1s};
+    const auto utc=system_clock::time_point{10s};
+    const steady_clock::duration ticks[]={0ms,70ms,71ms,71020us};
+    unsigned i=0,j=0;
+    const auto pair=datapump::legacy::detail::clock_pair(
+        [&]{return start+ticks[i++];},[&]{return utc+(j++?71010us:70ms);});
+    check(i==4&&j==2&&pair.reliable&&pair.steady==start+71010us&&pair.wall==utc+71010us,
+          "A descheduled clock read biased the audio timestamp");
+    i=0;
+    const auto slow=datapump::legacy::detail::clock_pair(
+        [&]{return start+70ms*i++;},[&]{return utc;});
+    check(!slow.reliable&&i==6,"Clock reads retried indefinitely or qualified an uncertain timestamp");
+}
 int main() {
     try {
         receive_calibration_checks();
@@ -396,15 +414,18 @@ int main() {
             }
             check(carries_signed_text(mode)==is_olivia(mode),"Signature transport lost alphabet fidelity");
         }
+        paired_clock_reads();
         std::atomic<unsigned> starts=0;
         Settings monitored{{Mode::bpsk125,1500},"fixture",true};
         monitored.observer=[&](std::span<const float> pcm,std::uint32_t rate){
             if(pcm.empty()&&rate==sample_rate)++starts;
         };
         std::atomic<bool> timed=false;
-        monitored.timed_observer=[&](std::span<const float> pcm,std::uint32_t rate,auto end) {
+        monitored.capture_observer=[&](std::span<const float> pcm,std::uint32_t rate,auto end,auto timing) {
             const auto lag=std::chrono::steady_clock::now()-end;
-            if(pcm.size()==400&&rate==sample_rate&&lag>=120ms&&lag<=145ms)timed=true;
+            if(pcm.size()==400&&rate==sample_rate&&lag>=120ms&&lag<=145ms&&
+               timing.source==CaptureTiming::Source::provider&&timing.callback_lag_us>=120000&&
+               timing.callback_lag_us<=145000)timed=true;
         };
         fixture::signal_gap=true;
         Session s;s.configure(monitored);s.listen();

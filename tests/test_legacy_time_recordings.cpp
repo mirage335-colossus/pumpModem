@@ -29,18 +29,34 @@ std::vector<float> recording(const std::string& name,unsigned seconds) {
 void check_wwv(const std::string& name,unsigned seconds,std::int64_t expected_ms,
                unsigned rf,int injection_hz,unsigned spacing_start=0) {
     const auto pcm=recording(name,seconds);
-    bool dated=false,second_phase=false;
-    std::uint64_t edge=0;
+    bool dated=false;
+    std::uint64_t edge=0,first_phase=0;
     WwvDecoder decoder([&](double,TimeSource source,std::int64_t utc,std::uint64_t sample) {
         if(!expected_ms||source!=TimeSource::wwv||utc!=expected_ms||sample>=pcm.size())
             throw std::runtime_error("Unexpected dated fix in "+name);
         dated=true;edge=sample;
     },{},true,{},[&](unsigned period,unsigned,std::uint64_t sample) {
-        if(period==1&&sample<pcm.size())second_phase=true;
+        if(period==1&&sample<pcm.size()&&!first_phase)first_phase=sample;
     });
     decoder.push(pcm);
     if(expected_ms&&!dated)throw std::runtime_error("Missing dated fix in "+name);
-    if(!expected_ms&&!second_phase)throw std::runtime_error("Missing second phase in "+name);
+    if(!first_phase)throw std::runtime_error("Missing second phase in "+name);
+    // Compare each cold start to the later dated edge, or the full
+    // recording's first long fold on 10 MHz. Only relative phase is known.
+    const auto reference=dated?edge:first_phase;
+    for(const unsigned start:{0u,12u,30u,47u,66u,83u,108u,123u}) {
+        std::uint64_t first=0;
+        WwvDecoder quick({}, {},true,{},[&](unsigned period,unsigned,std::uint64_t sample) {
+            if(period==1&&!first)first=start*rate+sample;
+        });
+        const auto limit=start+(dated?20u:62u);
+        for(auto i=start;!first&&i<limit;++i)
+            quick.push(std::span(pcm).subspan(i*rate,rate));
+        const auto distance=(std::max(first,reference)-std::min(first,reference))%rate;
+        if(!first||std::min(distance,rate-distance)>rate/100)
+            throw std::runtime_error("Quick phase absent or over 10 ms from reference in "+name+
+                                     " at "+std::to_string(start)+" s");
+    }
     // Translate the original field recording without stretching its
     // sample clock. Only the injected offset and known FIR delay change.
     ReceiveCalibration inject(0.,injection_hz);

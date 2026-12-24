@@ -185,8 +185,14 @@ remain available for manual review. This exception never breaks a split
 between frequencies or changes the separate frequency fit.
 
 Click a row to take over selection. **Hold correction** freezes one
-checked offset for review. **Hold average** freezes the arithmetic
-mean of the checked signed offsets, rounded once to microseconds. Check the
+checked target for review. **Hold average** freezes the arithmetic
+mean of the checked corrections at a common instant, rounded to
+microseconds. The rows retain the original signed readings for comparison.
+The preview accounts for changes of the wall clock relative to the steady
+clock since each reading. If a signal called for +10 ms and the clock
+subsequently advanced an extra 35 ms, the remaining adjustment is −25 ms.
+Applying the original +10 ms again would overshoot by 35 ms. The same
+projection is used for cross-frequency agreement. Check the
 count, range, sign and any ambiguity before **Sync system clock**. With
 nothing checked, **Hold latest time** still reviews an individual full
 reading. A capture gap invalidates the current decoder, while recent
@@ -721,6 +727,41 @@ data handling for those cases. They cannot determine whether a station
 is honest or the receiver path is calibrated.
 
 ## Timing accuracy
+
+**Copy time list** includes the local clock's UTC reading to milliseconds.
+For a dated broadcast this corresponds to the decoded edge. For a WWV
+phase cue it dates the block used to measure the correction. The first
+line may include one of the following audio timing indications.
+
+- **lag 125 ms** means the provider dated the end of that audio block
+  about 125 ms before the callback. Data Pump has already accounted for
+  this interval. Do not subtract it again. This is a local estimate, and
+  can include driver buffering and scheduling.
+- **callback only** means no provider date was available. Unmeasured
+  buffering can make the proposed clock run slow.
+- **extrapolated** means the sample calendar continued without a fresh
+  provider date. Its starting point may itself have used callback time.
+
+A provider timestamp cannot measure the radio's complete internal delay.
+Multiple frequencies received through the same path can agree while
+sharing a bias. The audio and review paths bracket wall readings with two
+steady clock readings. They use the midpoint and retry up to twice if the
+bracket exceeds 2 ms. A repeatedly delayed pairing cannot provide a live
+clock target for that block. This limit controls local clock-read skew
+only.
+
+On Linux, **Host vs raw** flags a large measured rate difference between
+the local steady clock and the raw hardware clock over roughly 5–30 s.
+The advisory appears at an absolute difference of 100 ppm or more, an
+engineering threshold. A positive value means the steady clock advanced
+faster. Linux can adjust both wall and monotonic clock rates together
+while [the raw clock runs without those corrections](https://man7.org/linux/man-pages/man3/clock_gettime.3.html).
+That adjustment may be appropriate. The difference cannot establish
+either clock's UTC error or identify which service is running. It has
+no weight in the correction and does not change synchronization settings.
+Recheck against a fresh radio observation after a sync. The
+[December comparison](legacy-time-survey.md#quick-time-and-the-host-clock)
+explains what can be established without a calibrated input.
 
 Millisecond display units describe the adjustment's representation. They
 do not establish millisecond accuracy. Each decoder identifies a UTC

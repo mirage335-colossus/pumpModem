@@ -1,13 +1,11 @@
 void quick_timing() {
     using namespace gui::legacy_ui;
-    using Source=legacy::TimeSource;
     using Cue=TimeChoices::Cue;
     Fake f;
     TimeChoices clocks;
     const legacy::TimeCorrection now{0,f.steady(),f.wall*1000};
     const auto date=[&](unsigned rf,std::int64_t offset_us) {
-        return clocks.calendar({Source::wwvb_am,f.wall,f.steady(),true},
-                               {0,now.observed,now.wall_us-offset_us},rf);
+        return clocks.calendar(received_edge(f,offset_us),now,rf);
     };
     const auto phase=[&](unsigned rf,int us) {
         return clocks.phase({us,1,now.observed,now.wall_us},rf);
@@ -42,8 +40,20 @@ void quick_timing() {
     require(!clocks.checked(),"Quick overwrote a manual exclusion");
     clocks.begin_scan();
     require(date(60000,5000001),"Large clock fixture failed");
-    clocks.finish_scan({0,now.observed,now.wall_us-5000001},true);
+    clocks.finish_scan(now,true);
     require(!clocks.checked()&&clocks.cue_since(0)==Cue::dated,"Unconfirmed large correction was checked or lost");
+    const legacy::TimeCorrection advanced{0,now.observed,now.wall_us+35000};
+    clocks.expire(advanced);
+    require(clocks.reviewable_since(0,true)==Cue::dated,"Quick ignored the smaller remaining adjustment");
+    clocks.finish_scan(advanced,true);
+    require(clocks.checked()==1,"Quick stopped without selecting the remaining small adjustment");
+    clocks.begin_scan();
+    require(date(60000,4990000),"Near-limit clock fixture failed");
+    const legacy::TimeCorrection delayed{0,now.observed,now.wall_us-35000};
+    clocks.expire(delayed);
+    require(clocks.reviewable_since(0,true)==Cue::none,"Quick stopped on a now oversized adjustment");
+    clocks.finish_scan(delayed,true);
+    require(!clocks.checked(),"Quick selected an oversized remaining adjustment");
     clocks.begin_scan();
     require(phase(2500000,1000),"Clock step fixture failed");
     clocks.finish_scan({0,now.observed,now.wall_us+50001},true);

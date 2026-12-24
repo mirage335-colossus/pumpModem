@@ -11,6 +11,13 @@
 #include <type_traits>
 
 namespace datapump::legacy {
+// Local audio metadata only. The gap to callback arrival is not the
+// propagation delay or a calibration of the receiver's filters.
+struct CaptureTiming {
+    enum class Source : std::uint8_t { unknown,arrival,provider,extrapolated,uncertain };
+    Source source=Source::unknown;
+    std::int32_t callback_lag_us=0;
+};
 struct TimeFix {
     TimeSource source=TimeSource::unknown;
     // UTC at the specified steady-clock observation, already corrected for
@@ -21,6 +28,7 @@ struct TimeFix {
     bool live=false;
     // -1 means that the complete receive-path uncertainty is unknown.
     double uncertainty_ms=-1;
+    CaptureTiming timing{};
 };
 static_assert(std::is_trivially_copyable_v<TimeFix> && sizeof(TimeFix)<=64);
 struct ClockAccess {
@@ -37,6 +45,14 @@ struct TimeCorrection {
     std::int64_t delta_us=0;
     std::chrono::steady_clock::time_point observed{};
     std::int64_t wall_us=0;
+    // Compare bounded local observations at one instant, even if the wall
+    // moved relative to the steady clock since the older observation.
+    std::int64_t offset_at(const TimeCorrection& at) const noexcept {
+        using namespace std::chrono;
+        const auto elapsed=round<microseconds>(at.observed.time_since_epoch())-
+                           round<microseconds>(observed.time_since_epoch());
+        return delta_us+(wall_us-at.wall_us)+elapsed.count();
+    }
 };
 static_assert(std::is_trivially_copyable_v<TimeCorrection>);
 // GUI-owned state. Receiving or holding time never invokes the setter.

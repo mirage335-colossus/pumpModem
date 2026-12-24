@@ -183,6 +183,45 @@ void selected_average() {
             "Ordinary hold did not replace average");
     rejects([&]{review.finish_sync(worker);},"no longer matches");
 }
+void corrections_are_projected_before_averaging() {
+    Fake f;
+    ClockReview review(f.access());
+    const auto first_steady=f.steady;
+    const auto first_wall=f.wall*1000;
+    // Two station observations agree on the UTC target, while the OS clock
+    // gains 35 ms between them. Averaging their local deltas directly loses
+    // the clock movement and gives a correction in the wrong direction.
+    std::array<TimeCorrection,2> observations{{
+        {10000,first_steady,first_wall},
+        {-25000,first_steady+seconds(1),(f.wall+1035)*1000}
+    }};
+    f.advance(seconds(1));f.wall+=35;
+    review.hold_average(observations);
+    require(review.preview().starts_with("-25.000 ms | mean of 2"),
+        "Clock corrections were averaged against different wall-clock readings");
+    f.advance(seconds(3));
+    review.sync();
+    require(f.written==first_wall/1000+4010,
+        "Average sync failed to project agreed UTC targets through the steady clock");
+}
+void one_stale_correction_is_projected_before_hold() {
+    for(const int movement:{-35,35}) {
+        Fake f;
+        ClockReview review(f.access());
+        const TimeCorrection observation{10000,f.steady,f.wall*1000};
+        f.advance(seconds(2));f.wall+=movement;
+        review.hold_average(std::span(&observation,1));
+        const auto expected_delta=10-movement;
+        const auto expected_prefix=std::string(expected_delta>0?"+":"")+
+            std::to_string(expected_delta)+".000 ms | mean of 1";
+        require(review.preview().starts_with(expected_prefix),
+            "A small positive or negative OS clock slew after an observation was not reconciled");
+        f.advance(seconds(1));
+        review.sync();
+        require(f.written==1800000003010LL,
+            "Single-correction sync failed to preserve the radio UTC target");
+    }
+}
 void average_rejections() {
     Fake f;ClockReview review(f.access());
     const TimeCorrection good{1000,f.steady,f.wall*1000};
@@ -247,7 +286,8 @@ int main() {
     try {
         preview_and_hold();intervening_steps();stale_and_historical();invalid_observations();
         write_failure_and_platform();large_correction();isolated_worker_snapshot();platform_read_only();
-        selected_average();average_rejections();average_rounding_and_bounds();
+        selected_average();corrections_are_projected_before_averaging();
+        one_stale_correction_is_projected_before_hold();average_rejections();average_rounding_and_bounds();
         std::cout<<"Legacy time preview, held projection and injected clock writes passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

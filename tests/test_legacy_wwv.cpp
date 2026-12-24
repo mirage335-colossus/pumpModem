@@ -199,6 +199,31 @@ void early_folded_cue() {
     shallow_reject.push(shallow);
     check(shallow_reports==0,"Shallow periodic AM passed WWV contrast gate");
 }
+void early_folded_cue_offsets() {
+    const auto frames=ordinary();
+    for(const double skip:{.233,.995})
+    for(const double noise:{0.,.008,.02})
+    for(const int shift_ms:{-30,30}) {
+        auto pcm=audio(std::span(frames).first(1),Sound{.skip=skip,.noise=noise,.seed=4711});
+        pcm.resize(18*rate);
+        const auto shift=std::ptrdiff_t(shift_ms)*rate/1000;
+        if(shift>0)pcm.insert(pcm.begin(),static_cast<std::size_t>(shift),0.f);
+        else pcm.erase(pcm.begin(),pcm.begin()+static_cast<std::ptrdiff_t>(-shift));
+        unsigned reports=0;
+        double residual_ms=0;
+        WwvDecoder decoder({}, {},false,{},[&](unsigned period,unsigned second,std::uint64_t sample) {
+            if(reports++)return;
+            check(period==1&&second==0,"Shifted WWV cue was not fractional-second only");
+            // Undo the deliberate sample shift and compare with the source
+            // second boundary. The near-wrap skip catches a phase that is
+            // consistently early or late across the 1 s fold boundary.
+            residual_ms=std::remainder(double(sample)/rate+skip-shift_ms/1000.,1.)*1000.;
+        });
+        decoder.push(pcm);
+        check(reports&&std::abs(residual_ms)<=10.,
+            "First WWV phase cue moved by more than 10 ms under sample shift/noise");
+    }
+}
 void usb_and_unverified_activity() {
     // An SSB receiver tuned 1 kHz below the RF carrier translates the
     // modulation to 900/1100 Hz. Generate the RF envelope independently of
@@ -287,7 +312,8 @@ void hla_partial() {
 int main() {
     try {
         acquisition();gain_and_frequency();invalid_fields();rollovers();interruptions_and_noise();
-        folded_clock();early_folded_cue();usb_and_unverified_activity();hla_partial();
+        folded_clock();early_folded_cue();early_folded_cue_offsets();
+        usb_and_unverified_activity();hla_partial();
         std::cout<<"WWV/WWVH calendar, sample epochs, acquisition and rejection checks passed\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
     return 0;

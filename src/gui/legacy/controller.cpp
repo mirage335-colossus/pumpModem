@@ -7,6 +7,7 @@
 #include "satellite_panel.hpp"
 #include "console_rig.hpp"
 #include "clock_job.hpp"
+#include "clock_rate.hpp"
 #include "time_display.hpp"
 #include "time_choices.hpp"
 #include "time_scan.hpp"
@@ -125,6 +126,7 @@ struct Controller::Impl {
     std::optional<Scan> scan;
     std::optional<AtsGuide> guide;
     ClockJob clock;
+    ClockRate clock_rate;
     TimeChoices choices;
     FrequencyChoices frequency_refs;
     std::string capture_source,prior_serial;
@@ -313,7 +315,6 @@ struct Controller::Impl {
             modes.push_back({profile.id,std::string(legacy::mode_name(profile.mode))});
         }
         settings.observer=monitor.observer();
-        settings.timed_observer=monitor.timed_observer();
         f(F::legacy_sos_notifications).checked=true;
         auto& slot=f(F::legacy_ft_slot);
         slot.options={{"any","Next available"},{"even","Even"},{"odd","Odd"}};
@@ -813,12 +814,17 @@ struct Controller::Impl {
         ++revision;
     }
     void time_readout() {
-        if(choices.expire())time_rows();
+        const auto now=TimeChoices::local_pair();
+        if(choices.expire(now))time_rows();
         auto& out=f(F::legacy_time_review).text;
         f(F::legacy_time_choices).enabled=!guide&&!clock.held()&&!clock.busy();
         f(F::legacy_frequency_choices).enabled=!guide;
-        auto next=choices.selected()&&!clock.held()?choices.preview():
+        auto next=choices.selected()&&!clock.held()?choices.preview(now):
                   clock.has_reading()?clock.preview():time_prompt();
+        if(time_status||clock.has_reading()||choices.selected()) {
+            const auto rate=clock_rate.update();
+            if(!rate.empty()&&std::count(next.begin(),next.end(),'\n')<3)next+="\n"+rate;
+        } else clock_rate.reset();
         if(!clock.held()&&time_status&&std::count(next.begin(),next.end(),'\n')<3) {
             if(auto label=carrier_text(time_status->carrier,time_status->coarse_hz);!label.empty())next+="\n"+label;
         }
@@ -1861,6 +1867,7 @@ void Controller::poll() {
         }
         if(p.satellites.visible()&&!simplex)
             settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
+        else if(!simplex)settings.capture_observer=p.monitor.capture_observer();
         if((p.satellites.visible()&&!p.satellites.configure(settings,simplex))||
            (p.console_rig.direct()&&!p.console_rig.configure(settings,simplex))) {
             if(p.pending_tx) {

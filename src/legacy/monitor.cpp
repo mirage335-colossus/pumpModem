@@ -1,4 +1,5 @@
 #include "datapump/legacy/monitor.hpp"
+#include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/time_carrier.hpp"
 #include "datapump/legacy/time_rf_support.hpp"
@@ -65,6 +66,7 @@ struct Input {
     std::uint64_t sos_clear=0;
     std::chrono::system_clock::time_point utc_end{};
     std::shared_ptr<Monitor::FtCorrection> correction{};
+    CaptureTiming timing{};
     auto start() const {
         using namespace std::chrono;
         return captured-duration_cast<steady_clock::duration>(duration<double>(double(samples.size())/rate));
@@ -83,6 +85,7 @@ struct RadioSignals {
     std::uint64_t native_samples=0,processed=0;
     Steady::time_point end{},start{};
     std::chrono::system_clock::time_point utc_end{};
+    CaptureTiming timing{};
     double elapsed=0;
     bool live=true;
     TimePreset preset;
@@ -138,8 +141,9 @@ struct RadioSignals {
                 report({carrier,TimeIndicator::ambiguous_wwv},{});return;
             }
             if(wide)index+=wide->skipped();
-            const detail::TimeCapture capture{end,elapsed,processed,live};
+            const detail::TimeCapture capture{end,elapsed,processed,live&&timing.source!=CaptureTiming::Source::uncertain};
             if(auto fix=capture.accept(preset,source,utc,index)) {
+                fix->timing=timing;
                 const auto seconds=static_cast<std::uint32_t>(utc/1000%86400);
                 report({carrier,TimeOfDay{source,seconds}},alignment.refine(*fix));
             }
@@ -195,7 +199,8 @@ struct RadioSignals {
                  evidence(notice,65.,3);report(notice,{});
              }}:WwvDecoder::HlaTime{},[this](unsigned period,unsigned second,std::uint64_t index) {
                  if(wide)index+=wide->skipped();
-                 if(!live||preset==TimePreset::hla||elapsed-last_hla_tick<70.||index>processed||
+                 if(!live||timing.source==CaptureTiming::Source::uncertain||
+                    preset==TimePreset::hla||elapsed-last_hla_tick<70.||index>processed||
                     (period!=1&&period!=60&&period!=3600)||second>=period)return;
                  const auto delay=elapsed-double(index)/sample_rate;
                  if(!std::isfinite(delay)||delay<0||delay>4.)return;
@@ -205,7 +210,7 @@ struct RadioSignals {
                  const auto delta=std::int64_t(second)*1000000-wall%width+std::llround(delay*1e6);
                  const auto offset=std::llround(std::remainder(double(delta),double(width)));
                  if(std::abs(offset)*2>=width)return;
-                 phase=TimePhase{static_cast<std::int32_t>(offset),static_cast<std::uint16_t>(period),end,wall};
+                 phase=TimePhase{static_cast<std::int32_t>(offset),static_cast<std::uint16_t>(period),end,wall,timing};
                  wwv_cue=true;
              });
         if(envelope())lf.emplace(reference(),1000.,channel(selection));
@@ -225,7 +230,7 @@ struct RadioSignals {
     }
     void capture(const Input& block) {
         using namespace std::chrono;
-        end=block.captured;utc_end=block.utc_end;
+        end=block.captured;utc_end=block.utc_end;timing=block.timing;
         if(!native_samples)start=block.start();
         native_samples+=block.samples.size();
         elapsed=double(native_samples)/block.rate;
@@ -366,7 +371,7 @@ struct State {
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
     void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured,
-                 const std::shared_ptr<Monitor::FtCorrection>& correction) noexcept {
+                 const std::shared_ptr<Monitor::FtCorrection>& correction,CaptureTiming timing) noexcept {
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
         const auto clear=sos_clear.load(std::memory_order_acquire);
         // Ordinary observer callbacks are serial under the single audio-owner
@@ -417,7 +422,9 @@ struct State {
             // Date the capture here. A later history request, queue delay or
             // system clock correction must not redate this segment.
             using namespace std::chrono;
-            next.utc_end=system_clock::now()+duration_cast<system_clock::duration>(captured-steady_clock::now());
+            const auto pair=detail::clock_pair();
+            next.utc_end=pair.wall+duration_cast<system_clock::duration>(captured-pair.steady);
+            next.timing=pair.reliable?timing:CaptureTiming{CaptureTiming::Source::uncertain};
             next.correction=correction;
             input[write%input.size()]=std::move(next);
             queued_samples.fetch_add(pcm.size(),std::memory_order_relaxed);
@@ -988,15 +995,20 @@ Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(FilterFactory factory):Monitor() {impl_->make_filter=factory;}
 Monitor::~Monitor()=default;
 audio::CaptureMonitor Monitor::observer() const {
-    return [send=timed_observer()](std::span<const float> pcm,std::uint32_t rate) {
-        send(pcm,rate,std::chrono::steady_clock::now());
+    return [send=capture_observer()](std::span<const float> pcm,std::uint32_t rate) {
+        send(pcm,rate,std::chrono::steady_clock::now(),{CaptureTiming::Source::arrival});
     };
 }
 Monitor::TimedObserver Monitor::timed_observer(FtCorrection correction) const {
+    return [send=capture_observer(std::move(correction))](auto pcm,auto rate,auto end) {
+        send(pcm,rate,end,{});
+    };
+}
+Monitor::CaptureObserver Monitor::capture_observer(FtCorrection correction) const {
     std::weak_ptr<State> weak=impl_->state;
     auto shared=correction?std::make_shared<FtCorrection>(std::move(correction)):nullptr;
-    return [weak,shared](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end) {
-        if(auto state=weak.lock())state->observe(pcm,rate,end,shared);
+    return [weak,shared](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end,CaptureTiming timing) {
+        if(auto state=weak.lock())state->observe(pcm,rate,end,shared,timing);
     };
 }
 void Monitor::sos_search(bool enabled) {

@@ -1,4 +1,5 @@
 #include "datapump/legacy/clock.hpp"
+#include "datapump/legacy/clock_pair.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -102,14 +103,10 @@ ClockReview::ClockReview(ClockAccess access):access_(std::move(access)) {
 ClockReview::ClockReview(Setter setter):ClockReview(platform_access(),std::move(setter)) {}
 ClockReview::ClockReview(ClockAccess access,Setter setter):ClockReview(std::move(access)) {setter_=std::move(setter);}
 ClockReview::Reading ClockReview::now() const {
-    const auto before=access_.steady_now();
-    const auto wall=access_.system_ms();
-    const auto after=access_.steady_now();
-    // before + half the interval avoids adding two potentially large epochs.
-    if(after<before)throw std::runtime_error("Steady clock moved backwards during time review");
-    if(elapsed_ms(after,before)>1000)
+    const auto pair=detail::clock_pair(access_.steady_now,access_.system_ms);
+    if(!pair.reliable)
         throw std::runtime_error("Clock reading was delayed. Review the correction again");
-    return {before+(after-before)/2,wall,elapsed_ms(after,before)/2};
+    return {pair.steady,pair.wall,std::chrono::duration<long double,std::milli>(pair.span).count()/2};
 }
 const char* ClockReview::rejection_text(Rejection issue) {
     switch(issue) {
@@ -168,6 +165,7 @@ void ClockReview::hold_average(std::span<const TimeCorrection> entries) {
     const auto reading=now();
     if(reading.wall<0||reading.wall>last_utc_ms)
         throw std::runtime_error("System clock is outside the supported calendar range");
+    const TimeCorrection reference{0,reading.steady,reading.wall*1000};
     std::int64_t sum=0;
     auto oldest=reading.steady;
     for(const auto& entry:entries) {
@@ -185,7 +183,9 @@ void ClockReview::hold_average(std::span<const TimeCorrection> entries) {
         const auto wall_change=static_cast<long double>(reading.wall)*1000-entry.wall_us;
         if(std::abs(wall_change-age)>clock_step_tolerance_ms*1000+reading.spread_ms*1000+1000)
             throw std::runtime_error("System clock changed before Hold. Select fresh corrections");
-        sum+=entry.delta_us;
+        // Fold only the remaining correction into the mean. Reapplying
+        // the original delta would duplicate any intervening clock step.
+        sum+=entry.offset_at(reference);
         oldest=std::min(oldest,entry.observed);
     }
     const auto count=static_cast<std::int64_t>(entries.size());

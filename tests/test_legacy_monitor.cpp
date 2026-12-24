@@ -520,7 +520,10 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
     pcm.resize(pcm.size()+rate); // Drain detector lookahead before reading results.
     Monitor monitor;monitor.configure(true,1,false);
     monitor.retune(TimePreset::wwv);
-    const auto observe=monitor.timed_observer();
+    const auto send=monitor.capture_observer();
+    const auto observe=[&](std::span<const float> block,unsigned hz,steady_clock::time_point end) {
+        send(block,hz,end,{CaptureTiming::Source::provider,125000});
+    };
     const auto epoch=steady_clock::now()-15min;
     constexpr std::int64_t calendar=1797575400000; // 2026-12-18 06:30 UTC
     const auto end_at=[&](std::size_t n) {
@@ -553,6 +556,11 @@ void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds de
     for(const auto& event:first.detections)
         check(!event.text.starts_with("WWV/WWVH"),"Clock data escaped into the text queue");
     check(first.time.has_value(),"No numeric reference in shared signal bank");
+    check(first.time->timing.source==CaptureTiming::Source::provider&&
+          first.time->timing.callback_lag_us==125000&&first.time_phase&&
+          first.time_phase->timing.source==CaptureTiming::Source::provider&&
+          first.time_phase->timing.callback_lag_us==125000,
+          "Lost audio timestamp provenance for full or partial time");
     {
         const auto& fix=*first.time;
         check(fix.source==TimeSource::wwv&&fix.utc_ms==calendar+179000&&fix.live,

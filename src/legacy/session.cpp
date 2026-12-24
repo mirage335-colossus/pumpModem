@@ -1,4 +1,5 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/clock_pair.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/receive_calibration.hpp"
 #include <chrono>
@@ -120,7 +121,7 @@ struct Session::Impl {
                 auto calibration=std::make_unique<ReceiveCalibration>(s.rx_sample_ppm,s.rx_shift_hz);
                 ReceiveCalibrationCalendar calendar(s.rx_sample_ppm);
                 std::optional<audio::TimePrediction> stamp;
-                if(s.observer&&s.timed_observer) {
+                if(s.observer&&(s.timed_observer||s.capture_observer)) {
                     options.request_capture_timing=true;
                     options.capture_timing=[&](const auto& prediction){stamp=prediction;};
                 }
@@ -138,21 +139,28 @@ struct Session::Impl {
                     // Calibrate once, before either receive consumer sees PCM.
                     // The zero setting retains the original capture path.
                     using namespace std::chrono;
-                    auto end=steady_clock::now();
+                    const auto arrival=steady_clock::now();
+                    auto end=arrival;
+                    using Source=CaptureTiming::Source;
+                    CaptureTiming timing{Source::arrival};
                     std::optional<steady_clock::time_point> input_anchor;
                     if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
-                        const auto wall=duration<long double>(system_clock::now().time_since_epoch()).count();
+                        const auto pair=detail::clock_pair();
+                        const auto wall=duration<long double>(pair.wall.time_since_epoch()).count();
                         // The provider dates the first input sample directly.
                         const auto first_offset=stamp->utc_seconds-wall;
                         const auto end_offset=first_offset+static_cast<long double>(block.size())/sample_rate;
-                        if(std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
-                            input_anchor=end+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
-                            end+=duration_cast<steady_clock::duration>(duration<long double>(end_offset));
-                        }
+                        if(pair.reliable&&std::isfinite(end_offset)&&end_offset>=-2&&end_offset<=.01L) {
+                            input_anchor=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(first_offset));
+                            end=pair.steady+duration_cast<steady_clock::duration>(duration<long double>(end_offset));
+                            timing.source=Source::provider;
+                            timing.callback_lag_us=static_cast<std::int32_t>(std::llround(-end_offset*1e6L));
+                        } else timing.source=Source::uncertain;
                     }
                     stamp.reset();
                     std::vector<float> corrected;
                     if(calibration->active()) {
+                        if(timing.source==Source::arrival)timing.source=Source::extrapolated;
                         calendar.input(input_anchor,block.size(),end);
                         corrected=calibration->process(block);
                         block=corrected;
@@ -161,7 +169,8 @@ struct Session::Impl {
                         end=calendar.output(block.size(),calibration->delay());
                         if(block.empty())return !stop.stop_requested();
                     }
-                    if(s.observer&&s.timed_observer)s.timed_observer(block,sample_rate,end);
+                    if(s.observer&&s.capture_observer)s.capture_observer(block,sample_rate,end,timing);
+                    else if(s.observer&&s.timed_observer)s.timed_observer(block,sample_rate,end);
                     else if(s.observer)s.observer(block,sample_rate);
                     std::lock_guard lock(queue_mutex);
                     if(block.size()>sample_rate-queued_samples) {overrun=true;changed.notify_all();return false;}

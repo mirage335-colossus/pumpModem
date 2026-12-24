@@ -55,6 +55,56 @@ At 5 MHz the first pair of individually plausible minutes disagreed on the hour.
 
 At 60 kHz the best coherent audio line was approximately 0.016 Hz above the nominal beat and accounted for about 99.7% of the one-second phasor power. The folded envelope showed no clear WWVB-style pulse reductions or phase reversals. This is consistent with a steady tone and does not identify WWVB, MSF or JJY. The wider audio also contained a strong feature near 559 Hz. A small beat offset includes receiver and propagation effects and cannot independently calibrate the transmitter.
 
+### Quick time and the host clock
+
+After an operator-applied Quick + time correction on 24 December 2026,
+a separate comparison at 01:09:10 Central found the system clock ahead of
+Google, Cloudflare and Apple time by 72.9, 71.6 and 69.5 ms respectively.
+Round trips were 33.0, 37.8 and 66.3 ms. Earlier comparisons indicated
+about 55–65 ms. NIST did not respond. The host time service was active,
+and the reported kernel frequency adjustment was +442.806 ppm. These are
+observations from the separate comparison, outside Data Pump.
+
+The offsets were measured **after** the clock update. Network asymmetry,
+changes since the observation and concurrent clock discipline are
+unresolved. A [kernel rate adjustment](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
+can compensate for hardware error. Its value alone cannot predict a UTC
+drift. Audio dated late at callback arrival would bias the resulting
+clock slow. Dating an edge too early would bias it fast. Neither mechanism
+is established by this comparison. No 70 ms receiver adjustment is used.
+
+The [recording regression](../tests/test_legacy_time_recordings.cpp)
+starts the native WWV USB decoder at 0, 12, 30, 47, 66, 83, 108 and
+123 s into each HF recording. It compares the first one-second phase
+with the later dated edge modulo one second, using the initial 62 s
+fold as the reference for 10 MHz where no date was recovered.
+
+| RF | Time to first cue, whole-second feeds | First cue minus reference, modulo 1 s |
+|---|---:|---:|
+| 2.5 MHz | 10–19 s | −10 to +10 ms |
+| 5 MHz | 10–13 s | −10 to 0 ms |
+| 10 MHz | 10–62 s | −10 to 0 ms |
+
+These overlapping windows share audio and the same decoder. They check
+repeatability on a 10 ms grid. The files have no precise independent UTC
+timestamp for sample zero, and the 10 MHz first window supplies its own
+reference. They cannot establish the radio's absolute latency. The
+[clock tests](../tests/test_legacy_clock.cpp) separately reproduce the
+old stale-average error with small wall steps in both directions.
+The [session tests](../tests/test_legacy_session.cpp) inject a 70 ms
+clock-read stall and check the mapping of a provider-dated audio block.
+
+For a controlled comparison, keep the station fixed and record the
+original time rows with **Copy time list**, including frequency, cycle
+length, signed correction, local timestamp and audio lag. Sample an
+independent reference at the same instants, without setting the clock.
+Use the same sign for both estimates (reference minus local time).
+Compare differences over repeated periods and frequencies, separating
+callback-only capture, provider timestamps, changes of receiver filter
+and large host rate adjustments. Include the independent reference's
+uncertainty and propagation delay before attributing a common residual to
+the receiver. Data Pump performs no network time queries.
+
 ## Measurement and radio state
 
 The spectral figures are relative audio-bin prominence from Hann-windowed one-second FFTs with half-second overlap, comparing the strongest bin within 6 Hz of the nominal frequency against nearby bins 15–46 Hz away. They are not receiver SNR, RF power or a calibrated sensitivity measurement. AGC, filtering, antenna response, fading and interference affect them. The 900 and 1100 Hz components of the HF USB recordings are translated AM sidebands when the dial is 1 kHz below the carrier. AM capture can attenuate the 100 Hz component through the radio's audio filtering.
