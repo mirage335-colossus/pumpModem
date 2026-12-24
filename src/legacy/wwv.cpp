@@ -66,6 +66,7 @@ struct WwvDecoder::Matched {
     Activity activity;
 
     Phase cue;
+    bool early_cue_reported=false;
     Matched(Announce out,Activity seen,Phase partial)
         :announce(std::move(out)),activity(std::move(seen)),cue(std::move(partial)) {}
     IQ at(std::uint64_t t) const {return history[t%history.size()];}
@@ -137,9 +138,48 @@ struct WwvDecoder::Matched {
         if(m<threshold)return l<threshold?0:-1;
         return l<threshold?1:2;
     }
+    // The short acquisition path accepts only the three WWV pulse widths.
+    // A repeatable one-second envelope alone is not enough: periodic test
+    // tones and arbitrary shallow AM can otherwise look like a clock edge.
+    int wwv_pulse(std::uint64_t t) const {
+        const double start=level(t,5,18),floor=level(t,83,97);
+        if(start<1e-5||floor>.58*start)return -1;
+        const double cut=.5*(start+floor);
+        unsigned high=0;
+        for(unsigned i=5;i<97;++i)if(level(t+i,0,5)>=cut)++high;
+        if(std::abs(int(high)-17)<=5)return 0;
+        if(std::abs(int(high)-47)<=5)return 1;
+        if(std::abs(int(high)-77)<=5)return 2;
+        return -1;
+    }
+    std::optional<unsigned> early_phase() const {
+        // Two disjoint four-second folds guard against a transient or a
+        // single periodic-looking burst. Their common edge is then checked
+        // against repeated, correctly shaped WWV pulses across all seconds.
+        const auto a=phase(2,4),b=phase(6,4);
+        if(!a||!b||std::abs(std::remainder(double(*a)-*b,double(length)))>2)return {};
+        const auto first=count-9*length+*b;
+        unsigned valid=0,zeros=0,ones=0,markers=0;
+        for(unsigned s=0;s<8;++s) {
+            const auto t=first+s*length;
+            const int shape=wwv_pulse(t);
+            if(shape<0||shape!=symbol(t))continue;
+            ++valid;
+            zeros+=shape==0;ones+=shape==1;markers+=shape==2;
+        }
+        if(valid<7||zeros<2||ones+markers<1)return {};
+        return *b;
+    }
     void push(IQ x) {
         history[count%history.size()]=x;
-        if(++count%length||count<62*length)return;
+        if(++count%length)return;
+        if(cue&&!early_cue_reported&&count>=10*length) {
+            if(const auto edge=early_phase()) {
+                cue(1,0,(count-2*length+*edge)*cycle);
+                early_cue_reported=true;
+            }
+        }
+        if(count<62*length)return;
         if(prior&&count*cycle>prior->origin+123*rate)prior.reset();
         const auto edge=phase();
         if(!edge)return;

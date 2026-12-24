@@ -226,8 +226,10 @@ void quick_progress_and_stop() {
     require(deep.ready(8,T::lf60),"Weak revisit spent a full frame budget on silence");
     auto quick=TimeDwell::target("quick");
     quick.observe(progress(10,true));
-    require(quick.ready(10,T::lf60)&&quick.ready(10,T::wwv_usb),
-            "Transient activity took a whole time-code window");
+    require(quick.ready(10,T::lf60)&&!quick.ready(10,T::wwv_usb),
+            "Transient activity bypassed the fading-line check");
+    quick.observe(progress(16,true));
+    require(quick.ready(16,T::wwv_usb),"Transient activity took a whole time-code window");
     quick=TimeDwell::target("quick");
     for(unsigned i=8;i<=17;++i)quick.observe(progress(i,true,i));
     require(!quick.ready(16,T::lf60)&&quick.ready(17,T::lf60)&&quick.ready(17,T::wwv_usb),
@@ -650,7 +652,7 @@ void formatting_and_poll() {
 int main() {
     try {
         consensus_choices();relative_consensus_choices();frequency_choices();frequency_defaults();
-        coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
+        cross_checked_wwv_shift();coarse_wwv_shift();partial_wwv_shift();direct_wwv_scale();frequency_calibration_age();calibration_limits();frequency_history_age();quick_timing();quick_goals();
         quick_progress_and_stop();time_scan_checks();manual_choices();delayed_service_and_latest();invalidation_during_service();denied_and_cancelled();formatting_and_poll();monitor_to_clock_controls();world_map_time_preset();
         std::cout<<"Legacy asynchronous clock review, cancellation and latest observations passed\n";
     }catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

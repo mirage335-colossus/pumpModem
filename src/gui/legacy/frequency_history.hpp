@@ -23,6 +23,7 @@ public:
         bool stable=false;
         std::optional<TimePoint> measured;
         double spread=0,uncertainty=0;
+        unsigned visits=0;
     };
 private:
     struct Reading {
@@ -66,17 +67,31 @@ public:
         count_=static_cast<unsigned>(end-readings_.begin());
         return true;
     }
-    Summary summarize(double tolerance) const {
+    Summary summarize(double tolerance,bool require_recent=false) const {
         if(!count_)return {};
         auto sorted=readings_;
-        std::sort(sorted.begin(),sorted.begin()+count_,[](auto a,auto b){return a.value<b.value;});
-        const double median=.5*(sorted[count_/2].value+sorted[(count_-1)/2].value);
+        // A moving receiver can become stationary again. Three consecutive
+        // consistent, separate visits can establish a new RF regime. A
+        // single long observation split across minute buckets cannot.
+        unsigned first=0;
+        if(require_recent&&count_>3) {
+            const auto& a=readings_[count_-3];
+            const auto& b=readings_[count_-2];
+            const auto& c=readings_[count_-1];
+            if(a.segment!=b.segment&&a.segment!=c.segment&&b.segment!=c.segment&&
+               std::max({a.value,b.value,c.value})-std::min({a.value,b.value,c.value})<=tolerance)
+                first=count_-3;
+        }
+        std::sort(sorted.begin()+first,sorted.begin()+count_,[](auto a,auto b){return a.value<b.value;});
+        const double median=.5*(sorted[(count_+first)/2].value+sorted[(count_+first-1)/2].value);
         Summary s;
         unsigned kept=0;
+        std::optional<std::uint64_t> visit;
         double weight=0,low=median,high=median;
-        for(unsigned i=0;i<count_;++i) {
-            const auto r=sorted[i];
+        for(unsigned i=first;i<count_;++i) {
+            const auto r=readings_[i];
             if(std::abs(r.value-median)>tolerance)continue;
+            if(visit!=r.segment) {++s.visits;visit=r.segment;}
             const auto w=std::min(r.seconds,30u);
             s.value+=w*r.value;weight+=w;
             s.seconds=std::max(s.seconds,r.seconds);
@@ -85,7 +100,8 @@ public:
             if(!s.measured||r.measured<*s.measured)s.measured=r.measured;
             ++kept;
         }
-        s.stable=2*kept>count_;
+        s.stable=2*kept>count_-first&&
+            (!require_recent||std::abs(readings_[count_-1].value-median)<=tolerance);
         s.value=weight?s.value/weight:median;
         s.spread=std::max(s.value-low,high-s.value);
         return s;

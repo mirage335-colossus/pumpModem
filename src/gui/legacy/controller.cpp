@@ -685,7 +685,7 @@ struct Controller::Impl {
         case T::lf60:case T::dcf:case T::jjy:case T::mikes:
             return text+"\nAllow 2–3 clear minutes. Keep squelch open and use slow AGC.";
         case T::wwv:return text+"\nIf AM filters out the 100 Hz code, try the matching USB preset.";
-        case T::wwv_usb:return text+"\nAllow 2–3 clear minutes for the 900 and 1100 Hz time code.";
+        case T::wwv_usb:return text+"\nWWV seconds first · full UTC can take 2–3 clear minutes.";
         case T::vlf:return text+"\nBelow IC-7100 coverage. Use a VLF receiver or converter. Markers only.";
         case T::bpl:return text+"\nExperimental Eurofix · time alignment unverified.";
         case T::hla:return text+"\nHLA candidate only · shared frequency, no verified UTC calendar.";
@@ -943,8 +943,15 @@ struct Controller::Impl {
                 p.clock.receive(*observed.time);
                 if(!observed.loss)added=p.choices.calendar(*observed.time,TimeChoices::local_pair(),hz,distance(observed.time->source));
             }
-            if(!observed.loss&&observed.time_phase)
-                added=p.choices.phase(*observed.time_phase,hz,distance(legacy::TimeSource::wwv))||added;
+            if(!observed.loss&&observed.time_phase) {
+                const auto& phase=*observed.time_phase;
+                const bool accepted=p.choices.phase(phase,hz,distance(legacy::TimeSource::wwv));
+                if(accepted&&phase.period_s==1&&row&&row->time_preset==legacy::TimePreset::wwv_usb&&
+                   p.scan&&p.scan->timing()&&p.scan->receiving&&
+                   p.frequency_refs.identify(hz,observed.capture_segment,phase.correction_us,
+                                             p.scan_clock(),p.capture_source))p.frequency_rows();
+                added=accepted||added;
+            }
             // FT8 is a phase cue only. Keep replay, acquisition tests and
             // simulated input out of the operator's clock choices.
             if(!p.suite_running&&!p.practicing&&observed.sample_origin&&
@@ -980,9 +987,9 @@ struct Controller::Impl {
             if(!scan->timing()) {scan.reset();return;}
             correction_text(false);
             choices.begin_scan();time_rows();time_readout();
-            frequency_refs.begin_scan();frequency_rows();
             const auto& precision=f(F::legacy_time_precision).selected;
             scan->dwell=TimeDwell::target(precision);
+            frequency_refs.begin_scan(scan->dwell.quick());frequency_rows();
             scan->goal={choices.generation(),frequency_refs.generation(),precision!="quick",!scan->dwell.quick()};
             scan->priority.assign(legacy::frequencies().size(),5);
             if(scan->dwell.quick()) {
@@ -991,6 +998,17 @@ struct Controller::Impl {
                 const auto rows=legacy::frequencies();
                 std::stable_partition(scan->time_entries.begin(),scan->time_entries.end(),
                     [&](auto i){return rows[i].radio_mode=="USB";});
+                // At WWV/WWVB sites the HF dials supply much more RF
+                // leverage and can also produce a short second-phase cue.
+                // Preserve the regional shortlist and other regions' order.
+                auto& queue=scan->time_entries;
+                if(rows[queue.front()].time_preset==legacy::TimePreset::lf60)
+                    std::stable_partition(queue.begin(),queue.end(),[&](auto i) {
+                        const auto& r=rows[i];
+                        return r.time_preset==legacy::TimePreset::wwv_usb&&time_rf(r)<=10000000&&
+                            legacy::detail::time_distance_km(r.time_preset,legacy::TimeSource::unknown,
+                                site.latitude_deg,site.longitude_deg,time_rf(r)).value_or(21000)<4000;
+                    });
             }
         }
         scan_status("Preparing receive scan…");
@@ -1129,7 +1147,9 @@ struct Controller::Impl {
                 const auto aim=state.goal.aim(choices,frequency_refs);
                 const bool frequency_needed=!frequency_refs.agreed_since(state.goal.first_frequency);
                 const auto& dwell=state.dwell;
-                if(!dwell.ready(duration,row.time_preset,aim,frequency_needed)) {
+                const bool done=quick&&state.goal.done(frequency_refs,choices)&&
+                    (frequency_refs.cross_checked()||dwell.cue_seen||dwell.stable>=3);
+                if(!done&&!dwell.ready(duration,row.time_preset,aim,frequency_needed)) {
                     auto left=dwell.limit(row.time_preset,aim)-duration;
                     const auto stage=dwell.screening()&&(quick||state.repeat)?(state.repeat?"weak check 8 s":"check 0.5 s"):
                         !quick?"":dwell.timing_window(row.time_preset,aim)?"time cue · ":

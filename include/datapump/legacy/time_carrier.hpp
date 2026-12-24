@@ -18,6 +18,7 @@ class TimeCarrier {
     using Complex=std::complex<double>;
     static constexpr unsigned rate=8000, block=80, blocks_per_second=100;
     static constexpr unsigned capacity=60*blocks_per_second, segment=50;
+    static constexpr unsigned acquisition=8*blocks_per_second;
     static constexpr double tau=2*std::numbers::pi;
     std::array<Complex,block> oscillator_{};
     std::array<Complex,capacity> history_{};
@@ -37,8 +38,7 @@ class TimeCarrier {
     }
     // Rank coarse frequencies using coherent 500 ms integrations. Summing
     // powers across intervals tolerates one-second phase reversals.
-    double coarse() const noexcept {
-        const unsigned n=std::min(count_,800u);
+    double coarse(unsigned n) const noexcept {
         double best=-1.,frequency=0.;
         for(int q=-50;q<=50;++q) {
             const double f=q*.5;
@@ -62,14 +62,14 @@ class TimeCarrier {
     // Fit the phase of coherent 500 ms sums. Half-cycle unwrap allows
     // BPSK reversals. Weight by within-interval coherent SNR and cap
     // weights so a single strong transient cannot dominate the fit.
-    std::optional<Fit> fit(double initial) const noexcept {
+    std::optional<Fit> fit(double initial,unsigned blocks) const noexcept {
         struct Point {double t,phase,weight;};
         std::array<Point,capacity/segment> points{};
         std::array<Complex,capacity/segment> phasors{};
         unsigned used=0,latest=0;
         Complex half_evidence{},quarter_evidence{};
         const Complex step=rotation(-initial/blocks_per_second);
-        const unsigned usable=count_/segment*segment, begin=count_-usable;
+        const unsigned usable=blocks/segment*segment, begin=count_-usable;
         for(unsigned i=begin;i<count_;i+=segment) {
             // Times are relative to the latest block's midpoint.
             const double t=(static_cast<double>(i)+(segment-1)*.5-(count_-1))/
@@ -165,24 +165,38 @@ class TimeCarrier {
     void update() noexcept {
         reading_.reset();
         if(count_<400)return;
-        const auto result=fit(coarse());
-        if(!result||result->span<2.4) {
+        const auto initial=coarse(std::min(count_,acquisition));
+        unsigned fitted=count_;
+        auto result=fit(initial,fitted);
+        // A changing path can spoil the long fit while the most recent
+        // eight seconds are coherent. The coarse search already used this
+        // suffix. Keep all phase, alias and end-of-window checks, and credit
+        // only the shorter observation if it actually passes.
+        if(!result) {
+            if(count_>acquisition) {
+                fitted=acquisition;
+                result=fit(initial,fitted);
+                // A newly dominant line can leak coherent energy into
+                // the old carrier. Require the newest second to favor
+                // this same fine-search neighborhood independently.
+                if(result&&std::abs(coarse(blocks_per_second)-result->frequency)>.45)
+                    result.reset();
+            }
+            // Keep the longer history through one miss. A marginal last
+            // block need not erase a minute of coherent weak reception.
             if(++failures_>=2) {
-                // Old data may straddle a retune or a long outage. Retain
-                // only the most recent second for fresh acquisition.
-                count_=std::min(count_,blocks_per_second);
+                count_=result?fitted:blocks_per_second;
                 failures_=0;
             }
-            return;
-        }
-        failures_=0;
+            if(!result)return;
+        } else failures_=0;
         const auto& r=*result;
         double phase=std::remainder(r.phase,tau);
         // Preserve the full-cycle phase of the first coherent interval.
         reading_=CarrierReading{
             static_cast<std::int32_t>(std::llround(r.frequency*1e6)),
             static_cast<std::int16_t>(std::llround(phase*18000./std::numbers::pi)),
-            static_cast<std::uint16_t>(std::min(count_/blocks_per_second,65535u))};
+            static_cast<std::uint16_t>(fitted/blocks_per_second)};
     }
 public:
     // The selected presets use 100 Hz or 1000 Hz. Other values must contain

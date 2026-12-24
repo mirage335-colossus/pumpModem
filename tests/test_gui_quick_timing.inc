@@ -112,8 +112,8 @@ void quick_goals() {
     require(after_scale.aim(clocks,scales)==QuickAim::scale,
             "A previous scan's qualified scale ended a new scan prematurely");
 
-    // Three steady USB carriers, no time modulation. Keep the ten-update
-    // final carrier check, then release the radio without a calendar wait.
+    // Three steady USB carriers, no time modulation. Use three stable updates
+    // per dial after lock and avoid a calendar wait.
     const auto queue=time_queue("hf",30.5,-97.8);
     goal={};
     unsigned seconds_used=0;
@@ -128,12 +128,13 @@ void quick_goals() {
             dwell.observe(s);
             refs.observe(row,s);
             require(elapsed<=65,"Unbounded carrier visit");
-        } while(!dwell.ready(elapsed,row.time_preset,goal.aim(clocks,refs),!refs.agreed_since(0)));
-        require(dwell.settled(),"Quick accepted a transient final beat");
+        } while(!(goal.done(refs,clocks)&&dwell.stable>=3)&&
+                !dwell.ready(elapsed,row.time_preset,goal.aim(clocks,refs),!refs.agreed_since(0)));
+        require(dwell.stable>=3&&elapsed>=10,"Quick accepted a transient final beat");
         seconds_used+=elapsed;
         require(goal.done(refs,clocks)==(i==2),"Quick ignored frequency evidence or required a date");
     }
-    require(seconds_used==51&&refs.checked()==3&&!clocks.selected(),"Clear carriers took too long or implied a date");
+    require(seconds_used==30&&refs.checked()==3&&!clocks.selected(),"Clear carriers took too long or implied a date");
     TimeScanGoal timed{0,0,true};
     require(!timed.done(refs,clocks)&&timed.aim(clocks,refs)==QuickAim::time,
             "Quick + time stopped on frequency alone");

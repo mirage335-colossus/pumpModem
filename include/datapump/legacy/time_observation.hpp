@@ -44,6 +44,11 @@ struct TimeProgress {
     // Initial half-second screen. This flag is never a timing reference.
     std::optional<bool> activity{};
     bool modulation=false; // Repeated pulse envelope, for scan scheduling only.
+    // A fading WWV line can independently check the direction and scale
+    // of a proposed RF shift. Never reinterpret it as a phase lock.
+    std::int16_t line_millihz=0;
+    std::uint16_t line_error_millihz=0; // zero = absent
+    std::uint16_t line_seconds=0;
 };
 static_assert(std::is_trivially_copyable_v<TimeNotice> && sizeof(TimeNotice)<=32);
 static_assert(std::is_trivially_copyable_v<TimeProgress> && sizeof(TimeProgress)<=64);

@@ -161,6 +161,36 @@ void loss() {
     std::vector<float> bad(rate,std::numeric_limits<float>::quiet_NaN());
     c.push(bad);require(!c.reading(),"nonfinite retained lock");
 }
+void changing_path() {
+    // A small Doppler change preserves phase continuity. By second 21 the
+    // initial path no longer describes the endpoint, but the last eight
+    // seconds contain a clean carrier on the new path.
+    std::vector<float> pcm(23*rate);
+    for(unsigned i=0;i<pcm.size();++i) {
+        const double t=double(i)/rate;
+        pcm[i]=static_cast<float>(.1*std::cos(2*pi*(999.84*t+.025*std::max(0.,t-12.))));
+    }
+    TimeCarrier c(1000);
+    c.push(std::span(pcm).first(20*rate));
+    require(c.reading()&&c.reading()->seconds==20,"long fit discarded while coherent");
+    c.push(std::span(pcm).subspan(20*rate,rate));
+    const auto recovered=c.reading();
+    require(recovered&&recovered->seconds==8&&std::abs(recovered->offset_microhz+135000)<100,
+            "changed path lost a coherent suffix or overstated its observation length");
+    c.push(std::span(pcm).last(2*rate));
+    require(c.reading()&&c.reading()->seconds==9,"recovered fit did not build on the suffix");
+    c.push(std::vector<float>(rate,0.f));
+    require(!c.reading(),"shorter fit reused a carrier through silence");
+    c.push(signal(1000,100,.1,.1,0.,10));
+    require(!c.reading(),"reacquisition accepted an adjacent alias");
+
+    // Switch to another strong line during the frequency excursion. Its
+    // sidelobes can make the prior carrier pass the long tail's phase test.
+    TimeCarrier changed(1000);
+    changed.push(std::span(pcm).first(20*rate));
+    changed.push(signal(1000,9.43,2*pi*.6,.1,0.,4));
+    require(!changed.reading(),"reacquisition revived a displaced carrier");
+}
 void refinement() {
     auto pcm=signal(100,0.037,.4,.025,.15,16);
     TimeCarrier c(100);
@@ -186,8 +216,10 @@ void longer_observation() {
     require(error<.0005,"long coherent frequency estimate");
 }
 }
+#include "test_legacy_time_rf_support.inc"
 int main() {
     try {
+        test_rf_support();
         tone(100,0.037,.4,.025,.15);
         tone(100,-.273,-1.2,.1,.03);
         tone(100,24.7,.9,.2,.02);
@@ -195,7 +227,7 @@ int main() {
         tone(1000,12.345,.9,.2,.02);
         tone(1000,-4.712,-.4,.03,.10,false,.2);
         tone(1000,2.317,2.1,.08,.035,true);
-        alignment();sample_scale();absent();loss();refinement();longer_observation();
+        alignment();sample_scale();absent();loss();changing_path();refinement();longer_observation();
         std::cout<<"time carrier checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

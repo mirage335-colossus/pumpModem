@@ -156,6 +156,49 @@ void folded_clock() {
     });
     reject.push(signal);
 }
+void early_folded_cue() {
+    const double skip=.233;
+    auto pcm=audio(ordinary(),Sound{.skip=skip});
+    pcm.resize(18*rate);
+    unsigned reports=0;
+    std::uint64_t sample=0;
+    WwvDecoder decoder({}, {},false,{},[&](unsigned period,unsigned second,std::uint64_t at) {
+        check(period==1&&second==0,"Early WWV cue was not fractional-second only");
+        ++reports;sample=at;
+    });
+    decoder.push(pcm);
+    check(reports==1,"Strong valid WWV did not produce one early cue");
+    const double recovered=double(sample)/rate+skip;
+    check(std::abs(recovered-std::round(recovered))<.018,
+        "Early WWV cue did not preserve the measured second origin");
+    check(sample/rate<11,"Strong WWV cue waited beyond the early acquisition window");
+
+    // One-second periodic keyed carriers are easy to fit by phase alone.
+    // Equal-duration pulses (and an in-between 300 ms pulse) must not
+    // masquerade as a valid WWV sequence with its distinct pulse widths.
+    for(const double width:{.20,.30}) {
+        std::vector<float> periodic(20*rate);
+        for(std::size_t i=0;i<periodic.size();++i) {
+            const double t=double(i)/rate;
+            const double level=std::fmod(t,1.)<width?.20:.06;
+            periodic[i]=static_cast<float>(level*std::sin(2*std::numbers::pi*100*t+.3));
+        }
+        unsigned false_reports=0;
+        WwvDecoder reject({}, {},false,{},[&](unsigned,unsigned,std::uint64_t){++false_reports;});
+        reject.push(periodic);
+        check(false_reports==0,"Periodic keyed tone passed WWV pulse-shape gate");
+    }
+    std::vector<float> shallow(20*rate);
+    for(std::size_t i=0;i<shallow.size();++i) {
+        const double t=double(i)/rate;
+        const double level=std::fmod(t,1.)<.8?.20:.17;
+        shallow[i]=static_cast<float>(level*std::sin(2*std::numbers::pi*100*t+.3));
+    }
+    unsigned shallow_reports=0;
+    WwvDecoder shallow_reject({}, {},false,{},[&](unsigned,unsigned,std::uint64_t){++shallow_reports;});
+    shallow_reject.push(shallow);
+    check(shallow_reports==0,"Shallow periodic AM passed WWV contrast gate");
+}
 void usb_and_unverified_activity() {
     // An SSB receiver tuned 1 kHz below the RF carrier translates the
     // modulation to 900/1100 Hz. Generate the RF envelope independently of
@@ -244,7 +287,7 @@ void hla_partial() {
 int main() {
     try {
         acquisition();gain_and_frequency();invalid_fields();rollovers();interruptions_and_noise();
-        folded_clock();usb_and_unverified_activity();hla_partial();
+        folded_clock();early_folded_cue();usb_and_unverified_activity();hla_partial();
         std::cout<<"WWV/WWVH calendar, sample epochs, acquisition and rejection checks passed\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
     return 0;

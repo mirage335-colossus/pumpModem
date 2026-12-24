@@ -1,7 +1,7 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "../oscillator_access.hpp"
-#include "frequency_history.hpp"
+#include "rf_cross_check.hpp"
 #include "datapump/legacy/frequency_fit.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/session.hpp"
@@ -31,7 +31,7 @@ private:
     static constexpr auto capacity=legacy::detail::frequency_reference_limit;
     static_assert(capacity<=std::numeric_limits<unsigned>::digits);
     struct Entry {
-        std::uint64_t id=0,rf=0;
+        std::uint64_t id=0,rf=0,segment=0;
         std::optional<Beat> beat;
         std::optional<double> sample;
         unsigned seconds=0;
@@ -52,7 +52,10 @@ private:
     // explicit review range for diagnosing actual hardware faults.
     double sample_limit_=OscillatorAccess::local_ppm("crystal"),shift_limit_=20.;
     std::optional<TimePoint> sample_measured_,shift_measured_;
-    bool manual_=false;
+    bool manual_=false,quick_=false;
+    std::array<RfCrossCheck::Witness,RfCrossCheck::capacity> witnesses_{};
+    std::optional<RfCrossCheck::Result> rf_check_;
+    unsigned separate_audio_=0;
     struct ShiftOnly {
         double estimate;
         legacy::detail::ShiftRange range;
@@ -302,9 +305,22 @@ private:
         return result;
     }
     void suggest() {
-        shift_only_.reset();
+        shift_only_.reset();rf_check_.reset();separate_audio_=0;
         if(manual_)return;
-        const auto mask=defaults(recent(scan_start_));
+        const auto pool=recent(scan_start_);
+        auto mask=defaults(pool);
+        if(quick_&&(!mask||!plan(mask).beats)) {
+            RfCrossCheck checks;
+            for(std::size_t i=0;i<size_;++i)if((pool&(1u<<i))&&entries_[i].wwv_usb)
+                checks.add(1u<<i,entries_[i].rf,entries_[i].history,entries_[i].segment);
+            rf_check_=checks.resolve(witnesses_,sample_limit_,shift_limit_,applied(source_).shift_ppm);
+            if(rf_check_) {
+                // Keep a separately qualified WWV modulation scale. The RF
+                // projection cannot estimate, change or corroborate it.
+                separate_audio_=mask&&plan(mask).anchored?mask:0;
+                mask=rf_check_->selected|separate_audio_;
+            }
+        }
         for(std::size_t i=0;i<size_;++i)entries_[i].selected=(mask&(1u<<i))!=0;
     }
     static std::string number(double x) {
@@ -312,7 +328,24 @@ private:
         std::snprintf(text,sizeof text,"%+.4f",x);
         return text;
     }
+    RfCrossCheck::Witness* witness(unsigned hz,std::uint64_t segment,TimePoint now) {
+        RfCrossCheck::Witness* empty=nullptr;
+        for(auto& w:witnesses_) {
+            if(!w.hz)empty=&w;
+            if(w.hz!=hz)continue;
+            if(w.segment!=segment)w={hz,0,0,now,segment,{}};
+            return &w;
+        }
+        if(empty)*empty={hz,0,0,now,segment,{}};
+        return empty;
+    }
 public:
+    bool identify(unsigned hz,std::uint64_t segment,int us,TimePoint now,std::string_view source) {
+        if(!quick_||manual_||source!=source_||std::abs(double(us))>=500000)return false;
+        auto* w=witness(hz,segment,now);
+        if(!w)return false;
+        w->phase_us=us;suggest();return true;
+    }
     bool observe(const legacy::Frequency& f,const legacy::TimeProgress& status,double km=0,
                  std::uint64_t segment=0,TimePoint now=std::chrono::steady_clock::now(),
                  std::string_view source={},const RadioClass* radio=nullptr) {
@@ -323,7 +356,7 @@ public:
         Entry e;
         e.wwv_usb=usb&&f.time_preset==legacy::TimePreset::wwv_usb;
         e.rf=f.dial_hz+(usb?1000:0);
-        e.measured=now;
+        e.measured=now;e.segment=segment;
         if(std::isfinite(km)&&km>0&&km<=20100)e.km=km;
         if(status.sample_ppb&&std::abs(double(*status.sample_ppb))<=200000&&
            ((f.time_preset==legacy::TimePreset::wwv&&f.radio_mode=="AM")||
@@ -345,16 +378,29 @@ public:
         // useful even if the RF carrier itself is biased by propagation.
         // A different receiver starts a separate set of candidates. Keep
         // the previous applied correction parked for its original device.
-        if(!e.sample&&!e.beat)return false;
+        const bool line=quick_&&e.wwv_usb&&status.line_seconds>=10&&status.line_seconds<=16&&
+            status.seconds>=status.line_seconds&&status.line_error_millihz>=150&&status.line_error_millihz<=400&&
+            std::abs(int(status.line_millihz))<=25000;
+        if(!e.sample&&!e.beat&&!line)return false;
         if(source!=source_) {clear();source_=source;}
         sample_limit_=OscillatorAccess::local_ppm(radio?radio->baseband:"crystal");
         shift_limit_=radio?OscillatorAccess::local_ppm(radio->shift):20.;
         bool changed=false;
+        if(line&&!manual_) {
+            const double raw=(1000+status.line_millihz*.001-correction.translation(f.dial_hz,"USB"))/
+                             (1+correction.sample_ppm*1e-6)-1000;
+            if(std::abs(raw)<=25)if(auto* w=witness(e.rf,segment,now)) {
+                const double error=.001*status.line_error_millihz;
+                if(!w->error||error<w->error) {
+                    w->offset=raw;w->error=error;changed=true;
+                }
+            }
+        }
         if(e.sample) {
             Entry audio;audio.rf=e.rf;audio.sample=e.sample;audio.km=e.km;audio.measured=now;
             audio.seconds=30; // Minimum accepted WWV phase window.
             audio.uncertainty=status.sample_uncertainty_ppb?status.sample_uncertainty_ppb*.001:50.;
-            changed=store(audio,status.seconds,segment);
+            changed=store(audio,status.seconds,segment)||changed;
         }
         if(e.beat) {
             e.sample.reset();
@@ -399,6 +445,9 @@ public:
     bool expire_scan(TimePoint now) {
         if(manual_)return false;
         bool changed=false;
+        for(auto& w:witnesses_)if(w.hz&&w.measured<now-OscillatorAccess::lifetime) {
+            w={};changed=true;
+        }
         for(std::size_t i=0;i<size_;) {
             auto& e=entries_[i];
             if(e.id<=scan_start_||!e.history.expire(now-OscillatorAccess::lifetime)) {
@@ -412,21 +461,23 @@ public:
         if(changed)suggest();
         return changed;
     }
-    void begin_scan() {
+    void begin_scan(bool quick=false) {
+        witnesses_={};quick_=quick;
         scan_start_=serial_;manual_=false;
         suggest();
     }
     void finish_scan() {
-        suggest();
+        suggest();quick_=false;
         if(manual_||selection())return;
         const auto pool=recent(scan_start_);
         shift_only_=coarse_shift(pool);
         if(shift_only_)
             for(std::size_t i=0;i<size_;++i)entries_[i].selected=(pool&(1u<<i))!=0;
     }
-    bool shift_only() const {return shift_only_.has_value();}
+    bool cross_checked() const {return rf_check_.has_value();}
+    bool shift_only() const {return shift_only_.has_value()||(rf_check_&&!separate_audio_);}
     bool audio_only() const {
-        if(shift_only_)return false;
+        if(shift_only_||rf_check_)return false;
         const auto p=plan();
         return p.valid&&p.scales&&!p.beats;
     }
@@ -446,7 +497,7 @@ public:
     }
     bool toggle(std::string_view id) {
         for(std::size_t i=0;i<size_;++i)if(id==std::to_string(entries_[i].id)) {
-            shift_only_.reset();
+            shift_only_.reset();rf_check_.reset();separate_audio_=0;
             manual_=true;
             entries_[i].selected=!entries_[i].selected;
             return true;
@@ -464,6 +515,7 @@ public:
     }
     bool agreed_since(std::uint64_t start) const {
         if(manual_||shift_only_)return false;
+        if(rf_check_)return start<=scan_start_&&(selection()&recent(start))==selection();
         const auto mask=selection()&recent(start);
         // Outside manual review, suggest() already computed the current
         // sweep's consensus. Avoid repeating the pair search on every tick.
@@ -471,12 +523,20 @@ public:
         const auto p=plan(mask);
         return plausible(p)&&p.beats>=2&&(p.beats>=3||p.scales>0);
     }
-    void clear() {size_=0;manual_=false;scan_start_=0;shift_only_.reset();}
+    void clear() {
+        size_=0;manual_=false;scan_start_=serial_;shift_only_.reset();rf_check_.reset();
+        witnesses_={};separate_audio_=0;
+    }
     bool active() const {return sample_measured_.has_value()||shift_measured_.has_value();}
-    void reset() {
+private:
+    void reset_applied() {
         sample_=shift_=sample_error_=shift_error_=0;
         sample_measured_.reset();shift_measured_.reset();applied_source_.clear();
-        if(shift_only_&&(shift_only_->partial||!shift_only_->improves(0.)))finish_scan();
+    }
+public:
+    void reset() {
+        reset_applied();
+        if(rf_check_||(shift_only_&&(shift_only_->partial||!shift_only_->improves(0.))))finish_scan();
     }
     double sample_ppm() const {return sample_;}
     double shift_ppm() const {return shift_;}
@@ -488,13 +548,30 @@ public:
         if(OscillatorAccess::recent(shift_measured_,now))access.improve(false,shift_error_);
     }
     bool can_apply() const {
+        if(rf_check_) {
+            const auto current=applied(source_);
+            return current.shift_ppm!=rf_check_->shift||
+                (separate_audio_&&current.sample_ppm!=plan(separate_audio_).sample);
+        }
         return shift_only_?applied(source_).shift_ppm!=shift_only_->estimate:plan().valid;
     }
     bool apply() {
+        if(rf_check_) {
+            if(!can_apply())return false;
+            const auto proposal=*rf_check_;
+            const auto audio=plan(separate_audio_);
+            if(applied_source_!=source_)reset_applied();
+            applied_source_=source_;
+            shift_=proposal.shift;shift_measured_=proposal.measured;shift_error_=0;
+            if(audio.valid&&audio.anchored) {
+                sample_=audio.sample;sample_measured_=audio.measured;sample_error_=0;
+            }
+            return true;
+        }
         if(shift_only_) {
             if(!can_apply())return false;
             const auto proposal=*shift_only_;
-            if(applied_source_!=source_)reset();
+            if(applied_source_!=source_)reset_applied();
             applied_source_=source_;
             shift_=proposal.estimate;shift_measured_=proposal.measured;
             shift_error_=0; // No oscillator declaration upgrade from a coarse fit.
@@ -502,7 +579,7 @@ public:
         }
         const auto p=plan();
         if(!p.valid||!p.measured)return false;
-        if(applied_source_!=source_)reset();
+        if(applied_source_!=source_)reset_applied();
         applied_source_=source_;
         sample_=p.sample;sample_measured_=p.measured;
         // Correction and permission are separate. Two points determine
@@ -535,6 +612,15 @@ public:
         const auto p=plan();
         std::string text=active()?"Stored for receiver · RF "+(shift_measured_?number(shift_):"off")+
             " · baseband "+(sample_measured_?number(sample_):"off")+"\n":"No calibration applied.\n";
+        if(rf_check_) {
+            const auto& r=*rf_check_;
+            return text+(can_apply()?"Suggested RF ":"RF unchanged at ")+number(r.shift)+" · baseband "+
+                (separate_audio_?number(plan(separate_audio_).sample):"unchanged")+"\n"+
+                "RF range "+number(r.range.low_ppm)+" to "+number(r.range.high_ppm)+" ppm · path model\n"+
+                (r.phase_pair?"Two WWV phase cues · verify path error.":r.witness?
+                 std::to_string(r.witness/1000)+" kHz line "+number(r.witness_offset)+" ±"+
+                    number(r.witness_error).substr(1)+" Hz":"Cross-checked WWV beats · verify path error.");
+        }
         if(shift_only_) {
             const auto& s=*shift_only_;
             return text+(can_apply()?"Suggested RF only ":"Applied RF only ")+number(s.estimate)+" · baseband unchanged\n"+
@@ -591,13 +677,16 @@ public:
             const auto& e=entries_[i];
             ui::Record r;
             r.id=std::to_string(e.id);
+            const bool rf=rf_check_&&(rf_check_->selected&(1u<<i));
+            const auto check=rf?e.history.summarize(.015+e.rf*2e-8,true):FrequencyHistory::Summary{};
             const auto hz=e.beat&&e.rf==66667?"66666.667":std::to_string(e.rf);
             r.cells.push_back({std::string(e.selected?"[x] ":"[ ] ")+hz+" Hz"+
-                (e.beat?" · "+std::to_string(e.seconds)+" s USB":""),5,0,-5,17,12,
+                (e.beat?(!rf&&!e.seconds?" · USB":" · "+std::to_string(rf?check.seconds:e.seconds)+" s USB"):""),5,0,-5,17,12,
                 e.selected?ui::TextTone::positive:ui::TextTone::normal});
-            std::string line=e.beat?number(e.beat->observed_hz-e.beat->nominal_hz)+" Hz · ":"";
+            std::string line=e.beat?number((rf?check.value:e.beat->observed_hz)-e.beat->nominal_hz)+" Hz · ":"";
             line+=e.sample?"audio "+number(*e.sample)+" ppm":"unverified carrier";
-            if(!e.stable)line+=" · unstable";
+            if(rf)line+=" · RF only";
+            else if(!e.stable)line+=" · unstable";
             else if(e.id<=scan_start_)line+=" · earlier";
             else if(e.sample&&std::abs(*e.sample)>sample_limit_)line+=" · outside model";
             else if(e.sample&&!e.direct())line+=" · needs cross-check";

@@ -99,7 +99,7 @@ struct TimeDwell {
     std::uint64_t last_s=0;
     bool signal=false,screen_complete=false,code=false,carrier_seen=false,scale_seen=false,cue_seen=false;
     bool quick() const {return frames==1;}
-    bool screening() const {return quick()&&!signal;}
+    bool screening() const {return !signal;}
     void observe_phase() {signal=code=cue_seen=true;}
     bool qualified() const {return count>=frames&&stable>=10;}
     void observe(const legacy::TimeFix& fix) {
@@ -179,10 +179,16 @@ struct TimeDwell {
         const auto heard=[&](unsigned seconds){return elapsed>=seconds&&last_s>=seconds;};
         if(screening())return screen_complete&&(retry?heard(8):elapsed>=.5);
         if(timing_window(preset,aim))return false;
+        // First sweep: two seconds of consistent estimates after the
+        // eight-second lock are enough to look for independent evidence.
+        // Let weak, fading lines reach the noncoherent support window.
+        // A second sweep retains the full scale and weak-lock budgets.
+        if(!retry&&preset==legacy::TimePreset::wwv_usb&&need_frequency&&
+           ((heard(10)&&stable>=3)||(heard(16)&&carrier_seen)))return true;
         if(retry&&need_frequency&&preset==legacy::TimePreset::wwv_usb&&
            aim==QuickAim::scale&&carrier_seen&&!code)return false;
         if(!need_frequency&&(scale_seen||cue_seen))return true;
-        if(!carrier_seen&&!code)return heard(retry&&preset==legacy::TimePreset::wwv_usb?22:10);
+        if(!carrier_seen&&!code)return heard(preset==legacy::TimePreset::wwv_usb?(retry?22:16):10);
         // Stay through the bounded WWV scale window until the scan goal can
         // confirm a sufficiently qualified estimate. A low quality fit is a
         // reason to keep listening, since additional phase can improve it.

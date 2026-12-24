@@ -74,7 +74,7 @@ when you also want a clock correction. Either can stop before covering
 the entire scope. For a full survey or to compare several dated readings,
 choose **Standard** or **Fine**.
 
-| Precision target | Listening per visit | Time evidence sought | Beat tolerance |
+| Precision target | Listening per visit | Time evidence sought | Beat stability during dwell |
 | --- | --- | --- | ---: |
 | Quick (default) | Adaptive | Keeps any cue received during calibration | 15 mHz |
 | Quick + time | Adaptive | First reviewable broadcast phase or full UTC reading | 15 mHz |
@@ -90,17 +90,25 @@ and review partial evidence. Scanning never applies a correction.
 
 ### How the short scans decide when to move on
 
-Both short scans prioritize USB. Automatic completion requires a
+Both short scans prioritize USB. If the nearest preset is the shared
+60 kHz service, they try nearby WWV USB outlets through 10 MHz first
+when listed within 4,000 km. These dials offer more RF leverage and can
+also give a second boundary. The shortlist retains the LF service.
+Automatic completion requires a
 plausible, cross-checked **RF shift** estimate. The usual evidence is
 three agreeing carriers on distinct frequencies or two plus a compatible
-WWV audio scale. A well-supported estimate close to zero counts.
+WWV audio scale. Both Quick modes also support a
+[cross-checked RF estimate](#short-scan-rf-cross-check) when separating
+the clocks would be unreliable. A well-supported estimate close to zero counts.
 Audio alone, a two-point line through unverified carriers and a coarse
 RF suggestion at Stop cannot finish a scan.
 
 * On the first sweep, a quiet [half-second screen](../include/datapump/legacy/time_activity.hpp)
   releases the dial. Activity without a coherent carrier or code gets
-  about 10 seconds. Ten stable beat updates can finish a carrier check
-  in 17 seconds. The normal limit is 25 seconds.
+  about 10 seconds on most dials. On WWV USB the first sweep can move
+  on after three stable updates, normally at 10 seconds. It allows
+  16 seconds for intermittent lines while looking for RF. Other stable
+  beats can qualify in 17 seconds. The ordinary visit limit is 25 seconds.
 * Every retry round ranks modulation and code markers ahead of bare
   carriers, other activity and quiet settings. Each setting remains
   eligible as propagation changes. Quiet retries get eight seconds.
@@ -180,6 +188,16 @@ automatic selection while keeping earlier readings visible. Release an existing 
 separately. A change in selection never initiates a clock write.
 
 ### Partial time
+
+An early [WWV check](../src/legacy/wwv.cpp) can report phase after
+10 seconds of audio. Two separate four-second folds must give leading
+edges within 20 ms. At least seven of eight pulses must pass the
+contrast, width and symbol checks, with a mix of short and longer pulses.
+A steady carrier or uniform periodic gate is insufficient. Failed windows
+slide by one second. Longer observations retain the minute fold, the
+separate half-minute agreement test and the original calendar validation.
+An early cue does not establish a date, identify the sender securely or
+compensate for propagation delay.
 
 The WWV detector can supply the nearest second, minute or hour when the
 date is unresolved. A nearest-second correction cannot recover whole
@@ -352,6 +370,62 @@ limits guide recommendations. Readings remain visible for diagnosis
 and explicit review within the wider native fit limits. No estimate
 is clipped to a preferred value. See the
 [parked IC-7100 check](legacy-time-survey.md#parked-ic-7100-cross-check).
+
+### Short-scan RF cross-check
+
+This fallback leaves the joint fit and its 15 mHz residual gate intact.
+It uses only fresh WWV USB carriers with coherent fits of at least eight
+seconds. If an older phase history fails, the [carrier tracker](../include/datapump/legacy/time_carrier.hpp)
+can retry its latest eight seconds with the same coherence and alias
+checks plus a check on the newest second. It credits only that interval.
+A failed retry cannot extend a stale lock.
+
+The [RF calculation](../src/gui/legacy/rf_cross_check.hpp) tests all
+subsets of at most six dials. A unique largest group must include more
+than half of the observed WWV carrier frequencies, span 2.5 MHz or more
+and reach at least 5 MHz. The following provide corroboration.
+
+* With three or more agreeing carriers, at least two need a 16-second
+  lock or consistent repeat visits.
+* A pair can qualify with separate repeat visits on both dials, or
+  with a WWV second cue and a matching spectral measurement on each
+  of the same two captures. For the latter the phases must agree
+  within 50 ms modulo one second and the two individual RF estimates
+  at zero audio error must be within 0.025 ppm.
+* With only two coherent frequencies a higher, distinct frequency of
+  at least 10 MHz can independently check the estimate. The
+  [fading-line detector](../include/datapump/legacy/time_rf_support.hpp)
+  combines isolated one-second peaks over 10–16 seconds. It checks both
+  halves, dispersion, recent signal and competing peaks. A strict
+  majority of eligible higher lines must agree. These measurements
+  cannot generate a time cue or baseband fit. A single spur can still
+  resemble a carrier.
+
+Each dial keeps one vote. Its RF-only history allows 15 mHz plus
+0.02 ppm of RF scatter around the median, requires a majority and
+requires the latest visit to agree. Three successive separate visits
+within that tolerance can establish a new stable interval after motion.
+The stricter audio and joint histories remain separate. The time and
+carrier analyses can share the same samples and propagation errors.
+
+The RF projection allows a common audio error anywhere in the receiver
+class and ±0.15 Hz of path error per coherent beat. A second calculation
+uses ±0.25 Hz per beat. The respective interval widths must be at most
+0.081 and 0.121 ppm, and the second interval must fit the radio model.
+A higher supporting line intersects the second interval using at least
+±0.25 Hz or its own larger allowance plus the audio uncertainty.
+The two matching WWV cue case uses the first interval midpoint, including
+when zero is plausible. Otherwise the proposed change is limited to
+1.5 times the distance to the nearest edge of the second interval and
+must reach 0.005 ppm. This reduces the modeled error at both edges.
+A small step can therefore be quite different from the estimated center.
+
+These are engineering screens with no specified coverage probability.
+The operator can review the assumed range and any supporting line.
+The RF calculation cannot infer an audio correction or unlock a
+tighter oscillator class. A separately qualified direct WWV scale
+can still be offered with it. See the
+[parked receiver results](legacy-time-survey.md#quick-scan-under-fading).
 
 ### RF-only review
 

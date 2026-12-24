@@ -441,3 +441,120 @@ void calibration_limits() {
     require(precise.permits(false,"ic-7100")&&!precise.permits(false,"gpsdo-ocxo")&&
             !precise.permits(false,"baseband-clock"),"Measured precision exceeded supported radio classes");
 }
+
+void cross_checked_wwv_shift() {
+    using namespace gui::legacy_ui;
+    using T=legacy::TimePreset;
+    using namespace std::chrono;
+    const auto start=steady_clock::time_point{}+hours(1);
+    FrequencyChoices c;
+    auto beat=[&](unsigned rf,int offset,unsigned seconds,unsigned visit,int line=0,int error=0) {
+        legacy::TimeProgress s;s.live=true;s.seconds=std::max(12u,seconds);
+        s.carrier={offset,0,static_cast<std::uint16_t>(seconds)};
+        if(error) {s.line_millihz=line;s.line_error_millihz=error;s.line_seconds=12;}
+        return c.observe({"Time","",rf-1000,"USB",1000,{},"",T::wwv_usb},s,1307,visit,
+                         start+std::chrono::seconds(visit),"A",&gui::ic7100);
+    };
+    auto identify=[&](unsigned rf,int us,unsigned visit) {
+        return c.identify(rf,visit,us,start+seconds(visit),"A");
+    };
+    c.begin_scan(true);
+    // Two coherent beats with the same severe intercept problem seen in
+    // the parked recordings. The broad spectral check is on a third RF.
+    require(beat(2500000,-155100,15,1)&&beat(5000000,-500500,9,2)&&!c.checked(),
+            "Two unverified carriers ended Quick");
+    require(beat(5000000,0,0,2,-521,250)&&!c.checked(),
+            "A second analysis of the same dial supplied a third vote");
+    require(!beat(10000000,0,0,3,-989,501)&&!c.checked(),"Out-of-range line counted");
+    require(beat(10000000,0,0,3,-989,382)&&c.checked()==2&&c.cross_checked()&&
+            c.shift_only()&&c.agreed_since(0)&&!c.active()&&c.can_apply(),
+            "Fading 10 MHz could not corroborate two coherent WWV carriers");
+    require(c.apply()&&c.shift_ppm()>.05&&c.shift_ppm()<.11&&!c.sample_measured()&&
+            !c.can_apply()&&c.applied("B").shift_ppm==0,"Coarse RF altered the wrong clock or device");
+    c.reset();
+    require(c.expire_scan(start+minutes(30)+seconds(2))&&!c.agreed_since(0),
+            "Expired coherent support remained usable");
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,-155100,15,1)&&beat(5000000,-500500,9,2)&&
+            beat(10000000,0,0,3,989,250)&&!c.checked(),"Contradictory line confirmed RF");
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,-92200,16,1,-97,150)&&beat(5000000,-142500,10,2,-243,153)&&
+            identify(2500000,-36061,1)&&identify(5000000,210000,2)&&!c.checked(),
+            "Disagreeing phase cues treated as matching");
+    require(identify(5000000,-38760,3)&&!c.checked(),"Time cue crossed capture epochs");
+    require(beat(5000000,0,0,2,-243,153)&&identify(5000000,-38760,2)&&
+            c.checked()==2&&c.agreed_since(0)&&c.shift_only()&&!c.active(),
+            "Identified, agreeing WWV pair lost its small RF shift");
+    c.finish_scan();
+    require(c.apply()&&c.shift_ppm()>.02&&c.shift_ppm()<.04&&!c.sample_measured(),
+            "A small supported RF shift disappeared on review");
+    c.reset();
+    const auto previous=c.generation();
+    c.begin_scan(true);
+    require(!c.agreed_since(previous)&&beat(2500000,-92200,16,4)&&beat(5000000,-142500,10,5)&&
+            !c.agreed_since(previous),"An old identification completed the next sweep");
+
+    // Multiple updates in one visit never substitute for independent
+    // retunes. Later stationary visits can recover from one moving pass.
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,-160000,10,1)&&beat(10000000,-1100000,10,2)&&
+            beat(2500000,-160100,12,1)&&beat(10000000,-1100200,12,2)&&!c.checked(),
+            "Overlapping estimates supplied repeat votes");
+    require(beat(2500000,-161000,12,3)&&beat(10000000,100000,10,4)&&!c.checked(),
+            "A moving high-band observation completed calibration");
+    require(beat(10000000,-1120000,12,5)&&c.agreed_since(0)&&c.checked()==2,
+            "Consistent later visits failed to reject a moving outlier");
+    require(beat(10000000,200000,12,6)&&!c.agreed_since(0),"A newer shift was ignored");
+    const auto before_clear=c.generation();
+    c.begin_scan(true);c.clear();
+    require(beat(2500000,-92200,16,1,-97,150)&&beat(5000000,-142500,10,2,-243,153)&&
+            identify(2500000,-36061,1)&&identify(5000000,-38760,2)&&c.agreed_since(before_clear),
+            "Clear during a later scan blocked fresh confirmed measurements");
+
+    require(beat(10000000,1550000,12,3)&&c.agreed_since(before_clear)&&c.checked()==2,
+            "A single high-band outlier displaced a verified majority");
+    require(beat(15000000,2200000,12,4)&&!c.agreed_since(before_clear)&&!c.checked(),
+            "An equally large contrary group failed to suspend the suggestion");
+
+    // Rounded live observations, Cedar Park, Dec 23. Both accepted
+    // sweeps required a third fading line, with no baseband inference.
+    for(bool repeat:{false,true}) {
+        c.clear();c.begin_scan(true);
+        require(beat(2500000,repeat?-11300:-29500,10,1)&&
+                beat(5000000,repeat?-267200:-326300,repeat?11:9,2)&&!c.checked()&&
+                beat(10000000,0,0,3,repeat?-346:-431,repeat?207:328)&&
+                c.cross_checked()&&c.apply()&&std::abs(c.shift_ppm()-(repeat?.0069:.0080))<.0001&&
+                !c.sample_measured(),"Live fading-line cross-check did not reproduce");
+        c.reset();
+    }
+    // The operator supplied only one 10 MHz number, marked unstable.
+    // Add a hypothetical conflicting visit to reconstruct that flag.
+    c.clear();
+    require(beat(15000000,-2212100,9,1),"Earlier high band unavailable");
+    c.begin_scan(true);
+    legacy::TimeProgress lf;lf.live=true;lf.seconds=17;lf.carrier={8200,0,17};
+    require(c.observe({"Time","",59000,"USB",1000,{},"",T::lf60},lf,1307,2,start+seconds(2),"A",&gui::ic7100)&&
+            beat(10000000,-1139300,10,3)&&beat(10000000,750000,10,4)&&
+            beat(2500000,-193300,26,5)&&!c.checked()&&!c.agreed_since(0),
+            "Earlier or unstable RF supplied the missing corroboration");
+
+    // A new direct scale can still be reviewed even if the radio LO is
+    // already aligned. A failed oscillator separation can't erase it.
+    c.clear();c.begin_scan(true);
+    require(beat(2500000,45000,12,1,45,150)&&beat(5000000,0,12,2,0,150)&&
+            identify(2500000,-28500,1)&&identify(5000000,-30200,2)&&c.cross_checked()&&
+            !c.can_apply()&&c.preview().find("RF unchanged")!=std::string::npos,
+            "A supported zero was presented as a change");
+    legacy::TimeProgress scale;scale.seconds=45;scale.live=true;
+    scale.sample_ppb=5000;scale.sample_uncertainty_ppb=4000;
+    require(c.observe({"Time","",2500000,"AM",100,{},"",T::wwv},scale,1307,3,start+seconds(3),"A",&gui::ic7100)
+            &&c.cross_checked()&&c.can_apply()&&c.apply()&&c.sample_ppm()==5&&c.shift_ppm()==0&&
+            !c.can_apply(),"An already aligned radio prevented review of the new audio estimate");
+
+    FrequencyHistory h;
+    for(unsigned i=1;i<=5;++i)h.add(999.+i%2,10,i,10,start+seconds(i));
+    for(unsigned i=6;i<=8;++i)h.add(998.7+i*.001,10,i,10,start+seconds(i));
+    auto now=h.summarize(.10,true);
+    require(now.stable&&now.visits==3&&now.measured==start+seconds(6)&&std::abs(now.value-998.707)<.001,
+            "A fresh stationary run could not supersede an older moving one");
+}

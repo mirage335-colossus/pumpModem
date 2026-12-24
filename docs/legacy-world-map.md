@@ -106,8 +106,13 @@ See [frequency selection](legacy-clock.md#what-the-scan-proposes).
 **No calibration applied** describes the receiver settings. It says
 nothing about how accurately the receiver is tuned. When the scan can
 estimate RF error but cannot separate both clocks reliably, it may
-offer **Apply RF only** on Stop. A two-carrier proposal is a partial
-step. The displayed range depends on the assumed HF path errors.
+offer **Apply RF only**. Quick can finish with a
+[cross-checked RF proposal](legacy-clock.md#short-scan-rf-cross-check).
+A frequency marked **RF only** contributes to this calculation. A line
+shown below the RF range checks the result across another band despite
+fading. The displayed interval depends on assumed HF path errors.
+A **2-carrier partial** proposal on Stop remains a manual option and
+cannot end the scan automatically.
 Check the [RF-only limits](legacy-clock.md#rf-only-review)
 before using it. The baseband correction stays unchanged. A scan
 started from Manual restores Manual after measuring the radio. The

@@ -1,6 +1,7 @@
 #include "datapump/legacy/monitor.hpp"
 #include "datapump/legacy/time_admission.hpp"
 #include "datapump/legacy/time_carrier.hpp"
+#include "datapump/legacy/time_rf_support.hpp"
 #include "datapump/legacy/time_activity.hpp"
 #include "datapump/legacy/time_scale.hpp"
 #include "datapump/legacy/browser.hpp"
@@ -86,6 +87,7 @@ struct RadioSignals {
     ToneDecoder tones;
     LowferDecoder lowfer;
     std::unique_ptr<detail::TimeCarrier> calibration;
+    std::unique_ptr<detail::TimeRfSupport> rf_support;
     std::unique_ptr<detail::TimeScale> scale;
     std::unique_ptr<detail::TimeActivity> screen;
     detail::TimeAlignment alignment;
@@ -141,6 +143,7 @@ struct RadioSignals {
             calibration=std::make_unique<detail::TimeCarrier>(hz);
             screen=std::make_unique<detail::TimeActivity>(hz);
         }
+        if(preset==TimePreset::wwv_usb)rf_support=std::make_unique<detail::TimeRfSupport>();
         if(preset==TimePreset::wwv||preset==TimePreset::wwv_usb)
             scale=std::make_unique<detail::TimeScale>(preset==TimePreset::wwv_usb);
         // WWV and HLA can share a frequency. Keep the 1800 Hz HLA tick
@@ -211,6 +214,7 @@ struct RadioSignals {
         tones.push(pcm);lowfer.push(pcm);
         if(screen&&!screen->active().has_value())screen->push(pcm);
         if(calibration)calibration->push(pcm);
+        if(rf_support)rf_support->push(pcm);
         if(scale)scale->push(pcm);
         if(ticks)ticks->push(pcm);
         if(wwv)wwv->push(pcm);
@@ -232,6 +236,14 @@ struct RadioSignals {
         if(calibration)value.carrier=calibration->reading().value_or(detail::CarrierReading{});
         value.live=live;
         if(screen)value.activity=screen->active();
+        if(rf_support&&elapsed-last_hla_tick>=70.) {
+            if(const auto line=rf_support->reading();line&&std::abs(double(line->offset_microhz))<=25e6&&
+               line->uncertainty_microhz>0&&line->uncertainty_microhz<=500000) {
+                value.line_millihz=std::lround(line->offset_microhz*.001);
+                value.line_error_millihz=(line->uncertainty_microhz+999)/1000;
+                value.line_seconds=line->seconds;
+            }
+        }
         if(scale&&elapsed-last_hla_tick>=70.) {
             value.modulation=scale->pulses();
             value.sample_ppb=scale->sample_ppb();

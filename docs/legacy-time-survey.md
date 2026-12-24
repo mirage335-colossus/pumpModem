@@ -342,3 +342,68 @@ RF interval is +0.0518 to +0.1918 ppm. Those steps depend on the
 assumed error allowances. They do not measure the true RF offset.
 The [regression cases](../tests/test_gui_frequency_choices.inc)
 preserve the numerical inputs. No correction was applied.
+
+### Quick scan under fading
+
+On December 23, 2026 in Cedar Park, Texas, a parked IC-7100 with USB
+audio ran **Regional → Quick + time**. A temporary native driver started
+and polled the same Legacy controller as the GUI, using the local radio
+and its built-in codec. The elapsed times include tuning, acquisition,
+cross-checks and returning from the scan. They exclude driver startup.
+The clock setter was disabled. The driver never requested application
+of a correction, transmission or power changes. The last run additionally
+locked the correction actions through the GUI's text review mode. The
+radio and codec were free afterward.
+
+The baseline was stopped by a 210-second test limit. It first found
+a 2.5 MHz phase cue after 173 seconds, including earlier visits. At
+Stop, the 60 kHz, 2.5 MHz and 5 MHz beat offsets were +0.0070, −0.1622
+and −0.6002 Hz. The joint fit reported a 71 mHz mismatch. A second
+230-second baseline also found phase without RF agreement. In the
+first intermediate implementation, two timing cues arrived within
+22 seconds but RF agreement was still absent after 230 seconds.
+Another trial stopped at 129 seconds. Testing exposed an unsigned
+sign error in the new higher-band check. The following runs used the
+corrected sign and required automatic completion.
+
+| Start CST | Elapsed | 2.5 MHz beat | 5 MHz beat | 10 MHz supporting line | Suggested RF shift | Modeled RF interval | Mean timing cue |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 23:52:26 | 39.56 s | −0.0295 Hz | −0.3263 Hz | −0.431 ±0.328 Hz | +0.0080 ppm | +0.0053 to +0.0809 ppm | −35.106 ms |
+| 23:54:39 | 38.71 s | −0.0113 Hz | −0.2672 Hz | −0.346 ±0.207 Hz | +0.0069 ppm | +0.0046 to +0.0646 ppm | −40.169 ms |
+
+Both scans finished on the third visit. The time corrections compare
+the nearest second at 2.5 and 5 MHz. The respective within-run differences
+were 0.693 ms and 7.925 ms. Both signals can share receiver delay,
+propagation and clock bias. Neither run confirmed whole seconds or a
+calendar date. Both left baseband unchanged. The two RF steps are
+deliberately conservative. They represent about 0.080 and 0.069 Hz
+at 10 MHz. The intervals come from the
+[assumed path and receiver bounds](legacy-clock.md#short-scan-rf-cross-check).
+An independent disciplined receiver would be needed to measure the
+true residual. Two runs under changing conditions cannot establish a
+success probability, best attainable speed or a statistical error bar.
+
+**Acquisition cost.** A strong WWV cue is eligible after ten seconds.
+The same audio can provide the RF observations. For a single receiver,
+two identified dials therefore take at least about 20 seconds plus
+retuning on this path. An additional spectral check takes at least
+another ten seconds. In these runs the middle dial used the 16-second
+fading-signal window. The 10 + 16 + 10 seconds of audio account for
+most of the elapsed time. These figures follow from the detector's
+evidence requirements. A different detector or propagation path can
+change them. The [NIST format](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/wwv-and-wwvh-digital-time-code)
+explains the distinction between a repeated second boundary and a
+calendar message.
+
+**Outliers and motion.** In the operator's earlier noisy example the
+15 MHz reading was from an earlier scan and the 10 MHz history was
+unstable. The remaining unverified LF and 2.5 MHz beats do not establish
+a new calibration. The [decision regressions](../tests/test_gui_frequency_choices.inc)
+use the reported figures with a synthetic conflicting visit to reproduce
+the missing 10 MHz history. Other checks inject an isolated shift and
+a return to a stable regime. No moving vehicle was tested here.
+For example, 30 m/s of radial velocity contributes about 0.10 ppm,
+or 1 Hz at 10 MHz, from the first-order ratio of speed to the speed of
+light. A sustained common Doppler bias can look like an oscillator error.
+Even at rest, [HF path variation](https://tf.nist.gov/general/pdf/3205.pdf)
+can exceed the model. Repeat while stationary if the results matter.
