@@ -430,6 +430,8 @@ const std::vector<Control>& screen() {
             "Agreeing time readings from distinct frequencies start checked. Check the nearest cycle for phase estimates. Click any row for manual selection.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No live corrections yet";return c;}(),
         correction_snapshot(Field::legacy_time_snapshot,"Time corrections · snapshot",Slot::legacy_time_choices),
+        action(Command::legacy_copy_time,"Copy time list",Slot::legacy_copy_time,Page::legacy_map,
+            "Copy all time corrections with their inclusion marks. Select text freezes the list for copying part of it."),
         action(Command::legacy_hold_time,"Hold latest time",Slot::legacy_hold_time,Page::legacy_map,
             "Freeze this observation for review. The estimate advances with elapsed time."),
         action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
@@ -441,6 +443,8 @@ const std::vector<Control>& screen() {
             "Auto checks agreeing USB carriers and WWV audio scales. Click a row to take over. A carrier may be measurable before its time code. Use one radio and audio device.");
             c.list_row_height=36;c.scrollable=true;c.empty_text="No stable references yet";return c;}(),
         correction_snapshot(Field::legacy_frequency_snapshot,"Frequency references · snapshot",Slot::legacy_frequency_choices),
+        action(Command::legacy_copy_frequency,"Copy frequencies",Slot::legacy_copy_frequency,Page::legacy_map,
+            "Copy all frequency references with their inclusion marks. Select text freezes the list for copying part of it."),
         action(Command::legacy_apply_calibration,"Apply calibration",Slot::legacy_apply_calibration,Page::legacy_map,
             "Apply the selected estimates to Legacy RX and paired Matrix live FSK RX. Restarts capture. Precision is limited to supported radio classes."),
         action(Command::legacy_reset_calibration,"Reset calibration",Slot::legacy_reset_calibration,Page::legacy_map,

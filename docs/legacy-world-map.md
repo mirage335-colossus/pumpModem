@@ -86,11 +86,17 @@ The scanner checks agreeing references as they arrive. Review the
 suggested shift and baseband errors, the number of comparisons and the
 scatter. Click a row to include or exclude it manually.
 
-For diagnostics, check **Select text** next to **Clear map**. Both lists
-become read-only snapshots, including unchecked rows and all details below
-each reading. Drag across the text and press **Ctrl+C** to copy it for
-pasting elsewhere. To copy a whole list, click inside it, then press
-**Ctrl+A** and **Ctrl+C**. On macOS use Command instead of Ctrl.
+For diagnostics, click **Copy time list** or **Copy frequencies** beside
+the corresponding list. Each copies every row to the clipboard as plain
+text, including offscreen readings, details and the `[x]` or `[ ]` mark.
+Copying works during a scan and leaves the checkmarks, calibration and
+system clock alone. An empty list has its Copy button disabled.
+
+For part of a list, check **Select text** next to **Clear map**. Both
+lists become read-only snapshots. Drag across the text and press
+**Ctrl+C**. To copy the entire snapshot, use its Copy button or click
+inside it and press **Ctrl+A**, then **Ctrl+C**. On macOS use Command
+instead of Ctrl.
 
 Reception and the live estimates continue while the snapshots stay fixed.
 Uncheck **Select text** to see the latest checkmarks, review a time, sync

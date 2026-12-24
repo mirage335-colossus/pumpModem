@@ -866,12 +866,24 @@ void legacy_scan_audio(bool check_calibration=false) {
         ctrl.activate(C::legacy_time_scan);
         reference(2500000,previous);
         const auto& copy=ctrl.field(F::legacy_frequency_snapshot);
-        ctrl.toggle(F::legacy_correction_text,true);
         const auto first_text=references.front().cells[0].text+"\n"+references.front().cells[1].text;
+        const auto verify_copy=[&](const std::string& expected) {
+            auto requests=ctrl.take_services();
+            check(requests.size()==1&&requests.front().kind==ui::ServiceKind::clipboard&&
+                  requests.front().value==expected,"Copy did not preserve frequency rows as of the click");
+            ctrl.complete_service({requests.front().id,false,{},{}});
+        };
+        ctrl.activate(C::legacy_copy_frequency);
+        check(ctrl.scanning()&&!ctrl.enabled(C::legacy_copy_time)&&!copy.visible,
+              "Live copy interrupted the scan, enabled an empty time list or froze the view");
+        ctrl.toggle(F::legacy_correction_text,true);
         check(copy.visible&&copy.enabled&&copy.text==first_text&&!ctrl.field(F::legacy_frequency_choices).visible,
               "Copy view omitted the current carrier or exposed the live checklist");
         seconds+=225;ctrl.poll();
         reference(5000000);
+        verify_copy(first_text);
+        ctrl.activate(C::legacy_copy_frequency);
+        verify_copy(first_text);
         seconds+=225;ctrl.poll();
         reference(10000000);
         ctrl.activate(C::legacy_time_scan);

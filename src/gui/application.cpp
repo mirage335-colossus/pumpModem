@@ -168,6 +168,7 @@ struct Application::Impl {
             ui::ServiceResult cancelled{route.original,true,{},{}};
             if(route.source==ui::ScreenScope::fast)fast_controller.complete_service(std::move(cancelled));
             else if(route.source==ui::ScreenScope::matrix)matrix_controller.complete_service(std::move(cancelled));
+            else if(route.source==ui::ScreenScope::legacy)legacy_controller.complete_service(std::move(cancelled));
             else controller.complete_service(std::move(cancelled));
             it=service_routes.erase(it);
         }
@@ -603,6 +604,7 @@ void Application::activate(ui::Command command) {
     if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
        command==ui::Command::fast_clear_received) {
         if(!enabled(command))return;
+        if(command==ui::Command::legacy_clear_received)impl_->revoke_clipboard();
         if(command!=ui::Command::matrix_clear_received)impl_->matrix_controller.clear_map_spots();
         if(command!=ui::Command::legacy_clear_received)impl_->legacy_controller.clear_map_spots();
     }
@@ -1252,6 +1254,7 @@ void Application::select_page(ui::Page page) {
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
+                if(impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
                 impl_->legacy_controller.radio_page(page==ui::Page::legacy_radio,page==ui::Page::legacy_map);
                 impl_->legacy_controller.console_page(legacy_live(page));
             }

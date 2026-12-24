@@ -108,9 +108,9 @@ enum class Slot {
     legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia, legacy_correction_text,
     legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
-    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_time_choices, legacy_hold_time, legacy_sync_clock,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_time_preset, legacy_time_choices, legacy_copy_time, legacy_hold_time, legacy_sync_clock,
     legacy_time_scan_scope, legacy_oscillator_prior, legacy_time_precision, legacy_time_scan_status,
-    legacy_frequency_review, legacy_frequency_choices, legacy_apply_calibration, legacy_reset_calibration, legacy_time_scan,
+    legacy_frequency_review, legacy_frequency_choices, legacy_copy_frequency, legacy_apply_calibration, legacy_reset_calibration, legacy_time_scan,
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_keyer, legacy_practice_reverse, legacy_practice_guide,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
@@ -925,12 +925,20 @@ private:
         const int choice_w=std::clamp(legacy_width/3,267,395);
         out[Slot::legacy_time_review]={margin,163,legacy_width-210-choice_w,82};
         out[Slot::legacy_time_choices]={width-margin-200-choice_w,163,choice_w,82};
-        out[Slot::legacy_hold_time]={width-margin-183,164,183,action_height};
-        out[Slot::legacy_sync_clock]={width-margin-183,207,183,action_height};
         out[Slot::legacy_frequency_review]={margin,265,legacy_width-210-choice_w,82};
         out[Slot::legacy_frequency_choices]={width-margin-200-choice_w,265,choice_w,82};
-        out[Slot::legacy_apply_calibration]={width-margin-183,266,183,action_height};
-        out[Slot::legacy_reset_calibration]={width-margin-183,309,183,action_height};
+        const auto correction_actions=[&](Slot list,Slot copy,Slot first,Slot second) {
+            const auto area=out[list];
+            constexpr int gap=2;
+            const int h=(area.h-2*gap)/3;
+            int y=area.y;
+            for(const auto slot:{copy,first,second}) {
+                out[slot]={width-margin-183,y,183,h};
+                y+=h+gap;
+            }
+        };
+        correction_actions(Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock);
+        correction_actions(Slot::legacy_frequency_choices,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration);
         if(developer_controls) {
             out[Slot::legacy_time_scan_scope]={margin,368,130,field_height};
             out[Slot::legacy_oscillator_prior]={margin+138,368,150,field_height};

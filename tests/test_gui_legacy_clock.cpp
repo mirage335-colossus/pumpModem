@@ -495,6 +495,14 @@ void monitor_to_clock_controls() {
     controller.activate(C::legacy_hold_time);
     require(controller.enabled(C::legacy_sync_clock)&&attempts==0&&preview.find("held")!=preview.npos,
             "Hold changed the clock or failed to admit the held observation");
+    controller.activate(C::legacy_copy_time);
+    const auto requests=controller.take_services();
+    require(requests.size()==1&&requests.front().kind==gui::ui::ServiceKind::clipboard&&
+            requests.front().value.starts_with("[ ]")&&requests.front().value.find("PCSK225")!=std::string::npos,
+            "Copy time list missed an unchecked observation while time was held");
+    controller.complete_service({requests.front().id,false,{},"No clipboard"});
+    require(controller.command_label(C::legacy_copy_time)=="Copy failed"&&controller.enabled(C::legacy_copy_time)&&
+            controller.enabled(C::legacy_sync_clock)&&!attempts,"Clipboard failure affected the clock or prevented retry");
     controller.toggle(F::legacy_correction_text,true);
     require(copy.visible&&copy.enabled&&copy.text.starts_with("[ ]")&&!controller.enabled(C::legacy_sync_clock),
             "A held reading could not be copied safely");

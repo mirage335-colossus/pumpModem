@@ -147,7 +147,12 @@ struct Controller::Impl {
     std::uint64_t report_revision=0;
     std::optional<Waterfall::Clock::time_point> playback_finished;
     std::string suite_save_note;
-    // Key service IDs count up from 1. Use a disjoint range for exports.
+    // Key service IDs count up from 1. Keep clipboard and file exports distinct.
+    std::uint64_t copy_id=std::uint64_t{1}<<62;
+    std::optional<ui::ServiceRequest> copy_request;
+    C copy_action=C::none;
+    std::chrono::steady_clock::time_point copy_feedback_until{};
+    bool copy_failed=false;
     std::uint64_t save_id=std::uint64_t{1}<<63;
     std::optional<std::string> save_snapshot;
     bool save_requested=false;
@@ -719,6 +724,21 @@ struct Controller::Impl {
         review.text=frequency_refs.preview();
         ++revision;
     }
+    // Only use the locally formatted, bounded numeric rows. Keep inclusion
+    // marks and both lines of each row, even those outside the viewport.
+    std::string correction_rows(F list) const {
+        std::string text;
+        for(const auto& row:f(list).records)for(const auto& cell:row.cells) {
+            if(!text.empty())text+='\n';
+            text+=cell.text;
+        }
+        return text;
+    }
+    void forget_copy() {
+        copy_request.reset();
+        copy_action=C::none;
+        copy_feedback_until={};
+    }
     void correction_text(bool show) {
         auto& toggle=f(F::legacy_correction_text);
         if(toggle.checked==show)return;
@@ -732,11 +752,9 @@ struct Controller::Impl {
             view.text.clear();
             ++view.text_history_revision;
             if(!show)return;
-            for(const auto& row:rows.records)for(const auto& cell:row.cells) {
-                if(!view.text.empty())view.text+='\n';
-                view.text+=cell.text;
-            }
-            if(view.text.empty())view.text=empty;
+            view.text=correction_rows(list);
+            view.enabled=!view.text.empty();
+            if(!view.enabled)view.text=empty;
         };
         snapshot(F::legacy_time_choices,F::legacy_time_snapshot,"No live corrections yet");
         snapshot(F::legacy_frequency_choices,F::legacy_frequency_snapshot,"No stable references yet");
@@ -1333,7 +1351,7 @@ void Controller::console_page(bool visible) {impl_->console=visible;}
 void Controller::radio_page(bool visible,bool time_page) {
     auto& p=*impl_;
     p.radio_page=visible;p.time_page=time_page;
-    if(!time_page)p.correction_text(false);
+    if(!time_page) {p.correction_text(false);p.forget_copy();}
     if(p.scan&&!(p.scan->timing()?time_page:visible))p.stop_scan();
     if(time_page&&!p.scan) {
         const auto site=p.satellites.time_site();
@@ -1470,6 +1488,10 @@ void Controller::set_local_key_files_available(bool available) {
 }
 std::vector<ui::ServiceRequest> Controller::take_services() {
     auto& p=*impl_;auto requests=p.keys.take_services();
+    if(p.copy_request) {
+        requests.push_back(std::move(*p.copy_request));
+        p.copy_request.reset();
+    }
     if(p.save_requested) {
         requests.push_back({p.save_id,ui::ServiceKind::save_file,"Save Morse test log","morse-test-log.txt",32768,{}});
         p.save_requested=false;
@@ -1482,6 +1504,14 @@ std::vector<ui::ServiceCompletion> Controller::take_service_completions() {
 }
 void Controller::complete_service(ui::ServiceResult result) {
     auto& p=*impl_;
+    if(result.id==p.copy_id&&p.copy_action!=C::none) {
+        if(result.cancelled)p.forget_copy();
+        else {
+            p.copy_failed=!result.error.empty();
+            p.copy_feedback_until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        }
+        ++p.revision;return;
+    }
     if(result.id!=p.save_id||!p.save_snapshot) {
         p.keys.complete_service(std::move(result));++p.revision;return;
     }
@@ -1508,6 +1538,8 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::poll() {
     auto& p=*impl_;
+    if(p.copy_feedback_until!=std::chrono::steady_clock::time_point{}&&
+       std::chrono::steady_clock::now()>=p.copy_feedback_until) {p.forget_copy();++p.revision;}
     if(p.declared||p.frequency_refs.active())p.calibration_readout();
     if(p.suspended&&!p.closing) {
         // Drain already admitted jobs without reopening capture, scanning
@@ -1948,6 +1980,16 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command==C::legacy_copy_time||command==C::legacy_copy_frequency) {
+            const bool time=command==C::legacy_copy_time;
+            auto text=p.f(F::legacy_correction_text).checked?
+                p.f(time?F::legacy_time_snapshot:F::legacy_frequency_snapshot).text:
+                p.correction_rows(time?F::legacy_time_choices:F::legacy_frequency_choices);
+            if(text.empty()||text.size()>ui::ServiceRequest{}.byte_limit)return;
+            p.copy_request=ui::ServiceRequest{++p.copy_id,ui::ServiceKind::clipboard,
+                time?"Time corrections":"Frequency references",std::move(text),32768,{}};
+            p.copy_action=command;p.copy_feedback_until={};++p.revision;return;
+        }
         if(command==C::legacy_use_cq||command==C::legacy_use_73) {
             edit(F::legacy_text,p.f(command==C::legacy_use_cq?F::legacy_template_cq:F::legacy_template_73).text);
             ++p.f(F::legacy_text).text_cursor_end_revision;
@@ -2004,6 +2046,7 @@ void Controller::activate(C command) {
         if(command==C::legacy_clear_received) {
             clear_map_spots();
             p.monitor.discard_detections();
+            p.forget_copy();
             p.correction_text(false);
             p.frequency_refs.clear();p.frequency_rows();
             p.choices.clear();p.ft8_cue.reset();p.clock.invalidate_latest();
@@ -2192,6 +2235,14 @@ void Controller::queue_transmission() {
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
     if(p.closing)return false;
+    if(command==C::legacy_copy_time||command==C::legacy_copy_frequency) {
+        if(!p.time_page||!p.selected||(p.copy_action!=C::none&&
+           p.copy_feedback_until==std::chrono::steady_clock::time_point{}))return false;
+        const bool time=command==C::legacy_copy_time;
+        return p.f(F::legacy_correction_text).checked?
+            p.f(time?F::legacy_time_snapshot:F::legacy_frequency_snapshot).enabled:
+            !p.f(time?F::legacy_time_choices:F::legacy_frequency_choices).records.empty();
+    }
     if(p.borrowed()&&(command==C::legacy_transmit||command==C::legacy_confirm_distress||
         command==C::legacy_send_key||command==C::legacy_send_selected||command==C::legacy_scan_start||
         command==C::legacy_practice_transmit||(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)))
@@ -2288,6 +2339,8 @@ bool Controller::enabled(C command) const {
 }
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
+    if(command!=C::none&&command==p.copy_action&&p.copy_feedback_until!=std::chrono::steady_clock::time_point{})
+        return p.copy_failed?"Copy failed":command==C::legacy_copy_time?"Time list copied":"Frequencies copied";
     if(command==C::legacy_time_scan)return p.scan?"Stop time scan":"Scan time · IC-7100";
     if(command==C::legacy_scan_start)return p.scan?"Stop scan":"Start scan · IC-7100";
     if(command==C::legacy_sat_satellites)return p.satellites.tab()==command?"[Satellites]":"Satellites";

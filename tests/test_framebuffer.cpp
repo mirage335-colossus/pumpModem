@@ -301,6 +301,24 @@ void correction_selection() {
     send(session,copy);
     app.toggle(F::legacy_correction_text,false);app.toggle(F::legacy_correction_text,true);
     require(session.take_host_services().empty(),"Clipboard exported an expired snapshot");
+    // A queued whole-list copy also belongs to this World map view.
+    using C=ui::Command;
+    app.activate(C::legacy_copy_time);
+    const auto request=app.take_services();
+    require(request.size()==1&&request.front().valid&&*request.front().valid&&
+            request.front().value==app.field(F::legacy_time_snapshot).text,"Missing whole-list snapshot copy");
+    app.navigate(ui::Page::console);
+    require(!*request.front().valid,"Leaving the map retained a pending correction copy");
+    app.navigate(ui::Page::legacy_map);
+    app.activate(C::legacy_copy_frequency);
+    const auto live=app.take_services();
+    require(live.size()==1&&live.front().valid&&*live.front().valid,"Could not copy again on returning to the map");
+    app.activate(C::legacy_clear_received);
+    require(!*live.front().valid&&!app.enabled(C::legacy_copy_time)&&!app.enabled(C::legacy_copy_frequency),
+            "Clear retained pending correction bytes or enabled empty list copies");
+    app.toggle(F::legacy_correction_text,true);
+    require(!app.enabled(C::legacy_copy_time)&&!app.enabled(C::legacy_copy_frequency),
+            "Empty correction snapshots offered to copy placeholder text");
     app.close();
 }
 void momentary_action() {

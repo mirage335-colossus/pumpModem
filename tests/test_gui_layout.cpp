@@ -211,8 +211,8 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
-                             Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_hold_time,Slot::legacy_sync_clock,
-                             Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
+                             Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock,
+                             Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
                              Slot::legacy_time_scan_scope,Slot::legacy_oscillator_prior,Slot::legacy_time_precision,Slot::legacy_time_scan_status,Slot::legacy_time_scan,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_scan_list,Slot::legacy_scan_add,Slot::legacy_scan_group,Slot::legacy_scan_remove,
@@ -339,6 +339,16 @@ void legacy_compact_geometry() {
         check(freq.label_above().y>=review.y+review.h&&measures.x>freq.x+freq.w&&measures.x+measures.w<apply.x&&
               apply.y+apply.h<reset.y&&reset.y+reset.h<=map.label_above().y&&freq.y+freq.h<=map.label_above().y,
               "Frequency calibration overlaps adjacent controls");
+        const auto correction_stack=[](Rect list,Rect copy,Rect first,Rect second) {
+            return copy.x>list.x+list.w&&copy.x==first.x&&copy.x==second.x&&
+                   copy.w>=160&&copy.w==first.w&&copy.w==second.w&&
+                   copy.h>=compact_action_height&&copy.h==first.h&&copy.h==second.h&&
+                   copy.y>=list.y&&copy.y+copy.h<first.y&&first.y+first.h<second.y&&
+                   second.y+second.h<=list.y+list.h;
+        };
+        check(correction_stack(choices,layout[Slot::legacy_copy_time],hold,sync)&&
+              correction_stack(measures,layout[Slot::legacy_copy_frequency],apply,reset),
+              "Copy and correction actions must fit beside their respective lists without overlap");
         const auto scope=layout[Slot::legacy_time_scan_scope],prior=layout[Slot::legacy_oscillator_prior],
             precision=layout[Slot::legacy_time_precision],
             progress=layout[Slot::legacy_time_scan_status],scan_time=layout[Slot::legacy_time_scan];

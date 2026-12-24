@@ -3196,13 +3196,42 @@ void matrix_bits_labels() {
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 
-void clipboard_shortcut(NativeEditor& editor,int key,int state) {
+void clipboard_shortcut(Fl_Widget& receiver,int key,int state) {
     const auto previous_key=Fl::e_keysym,previous_state=Fl::e_state,previous_length=Fl::e_length;
     auto* previous_text=Fl::e_text;char text[]{static_cast<char>(key&31),0};
     Fl::e_keysym=key;Fl::e_state=state;Fl::e_text=text;Fl::e_length=1;
-    const auto handled=editor.handle(FL_KEYDOWN);
+    auto* window=dynamic_cast<Fl_Window*>(&receiver);
+    const auto handled=window?Fl::handle(FL_KEYDOWN,window):receiver.handle(FL_KEYDOWN);
     Fl::e_keysym=previous_key;Fl::e_state=previous_state;Fl::e_text=previous_text;Fl::e_length=previous_length;
     require(handled!=0,"Native editor ignored a clipboard shortcut");
+}
+void check_system_clipboard(const std::string& value) {
+    Fl::check();
+#ifdef __linux__
+    auto* display=XOpenDisplay(nullptr);require(display,"Clipboard test requires an X11 display");
+    const auto window=XCreateSimpleWindow(display,DefaultRootWindow(display),0,0,1,1,0,0,0);
+    const auto selection=XInternAtom(display,"CLIPBOARD",False),utf8=XInternAtom(display,"UTF8_STRING",False);
+    const auto property=XInternAtom(display,"DATAPUMP_FLTK_CLIPBOARD_TEST",False);
+    XConvertSelection(display,selection,utf8,property,window,CurrentTime);XFlush(display);
+    bool received=false;auto deadline=Clock::now()+std::chrono::seconds(3);
+    while(!received&&Clock::now()<deadline) {
+        Fl::wait(.005);
+        while(XPending(display)) {
+            XEvent event;XNextEvent(display,&event);if(event.type!=SelectionNotify)continue;
+            require(event.xselection.property!=None,"FLTK refused an external UTF-8 clipboard reader");
+            Atom actual;int format=0;unsigned long count=0,remaining=0;unsigned char* bytes=nullptr;
+            XGetWindowProperty(display,window,property,0,65536,True,AnyPropertyType,&actual,&format,&count,&remaining,&bytes);
+            const std::string result(reinterpret_cast<char*>(bytes),count);XFree(bytes);
+            require(actual==utf8&&format==8&&remaining==0&&result==value,"External clipboard read changed UTF-8 bytes");received=true;
+        }
+    }
+    require(received,"External clipboard read timed out");
+    XDestroyWindow(display,window);XCloseDisplay(display);
+#else
+    PasteProbe probe;Fl::paste(probe,1);const auto deadline=Clock::now()+std::chrono::seconds(3);
+    while(!probe.text&&Clock::now()<deadline)Fl::wait(.005);
+    require(probe.text&&*probe.text==value,"Native clipboard round trip changed UTF-8 bytes");
+#endif
 }
 void legacy_correction_copy() {
     using F=ui::Field;
@@ -3221,18 +3250,41 @@ void legacy_correction_copy() {
                          {"2",{{"[x] 2500000 Hz · 45 s USB"},{"+0.2050 Hz · 1307 km"}}},
                          {"3",{{"[x] 5000000 Hz · 30 s USB"},{"+0.4050 Hz · 1307 km"}}},
                          {"4",{{"[x] 10000000 Hz · 25 s USB"},{"+0.8050 Hz · 1307 km"}}}};
-    app.application.toggle(F::legacy_correction_text,true);
     auto* window=application_window();require(window,"Missing Legacy correction fixture window");
     window->wait_for_expose();
-    const auto until=Clock::now()+std::chrono::milliseconds(120);
-    while(Clock::now()<until)Fl::wait(.005);
-    const auto check_copy=[](NativeEditor& editor,const std::string& expected) {
-        clipboard_shortcut(editor,'c',FL_CTRL);
-        PasteProbe probe;Fl::paste(probe,1);
-        const auto deadline=Clock::now()+std::chrono::seconds(2);
-        while(!probe.text&&Clock::now()<deadline)Fl::wait(.005);
-        require(probe.text==expected,"Copy changed the selected correction text");
+    const auto refresh=[] {
+        const auto until=Clock::now()+std::chrono::milliseconds(150);
+        while(Clock::now()<until)Fl::wait(.005);
     };
+    refresh();
+    const auto click_button=[&](const char* label) {
+        auto* button=find_button(*window,label,true);
+        require(button&&button->active_r(),"Missing or disabled correction action");
+        const auto key=Fl::e_keysym,state=Fl::e_state,x=Fl::e_x,y=Fl::e_y;
+        Fl::e_x=button->x()+button->w()/2;Fl::e_y=button->y()+button->h()/2;
+        Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
+        Fl::e_state=FL_BUTTON1;Fl::handle(FL_PUSH,window);
+        Fl::e_state=0;Fl::handle(FL_RELEASE,window);
+        Fl::e_keysym=key;Fl::e_state=state;Fl::e_x=x;Fl::e_y=y;
+        refresh();
+    };
+    const auto copy_list=[&](const char* label,const ui::FieldState& list) {
+        std::string expected;
+        for(const auto& row:list.records) {
+            if(!expected.empty())expected+='\n';
+            expected+=row.cells.at(0).text+"\n"+row.cells.at(1).text;
+        }
+        Fl::copy("before",6,1);
+        click_button(label);
+        check_system_clipboard(expected);
+        require(!app.application.field(F::legacy_correction_text).checked&&list.visible&&
+                expected.find("[ ]")!=std::string::npos&&expected.find("[x]")!=std::string::npos,
+                "One-click copy must include unchecked and offscreen rows and leave the list live");
+    };
+    copy_list("Copy time list",times);
+    copy_list("Copy frequencies",frequencies);
+    click_button("Select text");
+    require(app.application.field(F::legacy_correction_text).checked,"Select text did not switch to copyable rows");
     for(auto field:{F::legacy_time_snapshot,F::legacy_frequency_snapshot}) {
         const auto& controls=ui::console_screen();
         const auto control=std::ranges::find(controls,field,&ui::Control::field);
@@ -3255,14 +3307,16 @@ void legacy_correction_copy() {
             require(editor->position_to_xy(pos,&left,&top),"Expected correction text was not visible");
             Fl::e_x=left+1;Fl::e_y=top+2;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
             Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;Fl::event_clicks(0);Fl::event_is_click(0);
-            editor->handle(event);
+            Fl::handle(event,window);
         };
         pointer(FL_PUSH,4);pointer(FL_DRAG,end);pointer(FL_RELEASE,end);
         Fl::e_keysym=key;Fl::e_state=state;Fl::e_x=x;Fl::e_y=y;
         Fl::event_clicks(clicks);Fl::event_is_click(click);
-        check_copy(*editor,expected.substr(4,end-4));
+        refresh();
+        require(Fl::focus()==editor,"Selecting correction text did not focus the read-only editor");
+        clipboard_shortcut(*window,'c',FL_CTRL);check_system_clipboard(expected.substr(4,end-4));
         editor->scroll(4,0);
-        clipboard_shortcut(*editor,'a',FL_CTRL);check_copy(*editor,expected);
+        clipboard_shortcut(*window,'a',FL_CTRL);clipboard_shortcut(*window,'c',FL_CTRL);check_system_clipboard(expected);
         require(!editor->paste("replace")&&buffer_text(*editor->buffer())==expected,
                 "Read-only correction snapshot accepted a clipboard edit");
     }
@@ -3308,30 +3362,16 @@ void clipboard() {
     services.complete=[&](ui::ServiceResult result){require(result.id==77&&!result.cancelled&&result.error.empty(),"Native clipboard service failed");completed=true;};
     services.enqueue({{77,ui::ServiceKind::clipboard,"Copy",value}});services.poll();
     require(completed,"Clipboard service did not complete");
-    Fl::check();
+    check_system_clipboard(value);
 #ifdef __linux__
     auto* display=XOpenDisplay(nullptr);require(display,"Clipboard test requires an X11 display");
     const auto window=XCreateSimpleWindow(display,DefaultRootWindow(display),0,0,1,1,0,0,0);
     const auto selection=XInternAtom(display,"CLIPBOARD",False),utf8=XInternAtom(display,"UTF8_STRING",False);
-    const auto property=XInternAtom(display,"DATAPUMP_FLTK_CLIPBOARD_TEST",False),targets=XInternAtom(display,"TARGETS",False);
-    XConvertSelection(display,selection,utf8,property,window,CurrentTime);XFlush(display);
-    bool received=false;auto deadline=Clock::now()+std::chrono::seconds(3);
-    while(!received&&Clock::now()<deadline) {
-        Fl::wait(.005);
-        while(XPending(display)) {
-            XEvent event;XNextEvent(display,&event);if(event.type!=SelectionNotify)continue;
-            require(event.xselection.property!=None,"FLTK refused an external UTF-8 clipboard reader");
-            Atom actual;int format=0;unsigned long count=0,remaining=0;unsigned char* bytes=nullptr;
-            XGetWindowProperty(display,window,property,0,65536,True,AnyPropertyType,&actual,&format,&count,&remaining,&bytes);
-            const std::string result(reinterpret_cast<char*>(bytes),count);XFree(bytes);
-            require(actual==utf8&&format==8&&remaining==0&&result==value,"External clipboard read changed UTF-8 bytes");received=true;
-        }
-    }
-    require(received,"External clipboard read timed out");
+    const auto targets=XInternAtom(display,"TARGETS",False);
     // Reverse ownership: exercise FLTK's native paste against a separate X11
     // client rather than its fast path for a locally owned selection.
     XSetSelectionOwner(display,selection,window,CurrentTime);XSync(display,False);Fl::check();
-    PasteProbe probe;Fl::paste(probe,1);deadline=Clock::now()+std::chrono::seconds(3);
+    PasteProbe probe;Fl::paste(probe,1);const auto deadline=Clock::now()+std::chrono::seconds(3);
     while(!probe.text&&Clock::now()<deadline) {
         while(XPending(display)) {
             XEvent event;XNextEvent(display,&event);if(event.type!=SelectionRequest)continue;
@@ -3349,10 +3389,6 @@ void clipboard() {
     }
     require(probe.text&&*probe.text==value,"FLTK paste from external clipboard changed UTF-8 bytes or timed out");
     XDestroyWindow(display,window);XCloseDisplay(display);
-#else
-    PasteProbe probe;Fl::paste(probe,1);const auto deadline=Clock::now()+std::chrono::seconds(3);
-    while(!probe.text&&Clock::now()<deadline)Fl::wait(.005);
-    require(probe.text&&*probe.text==value,"Native clipboard round trip changed UTF-8 bytes");
 #endif
 }
 }
