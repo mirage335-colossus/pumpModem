@@ -1237,15 +1237,19 @@ void practice_key_presentation() {
     Fl::e_keysym=saved_key;Fl::e_state=saved_state;Fl::e_x=saved_x;Fl::e_y=saved_y;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
-NativeBitmap* visible_bitmap_at(Fl_Group& parent,ui::Rect bounds) {
+template<class Widget>
+Widget* visible_widget_at(Fl_Group& parent,ui::Rect bounds) {
     for(int i=0;i<parent.children();++i) {
         auto* child=parent.child(i);
         if(!child->visible_r())continue;
-        if(auto* bitmap=dynamic_cast<NativeBitmap*>(child);bitmap&&
-            ui::Rect{bitmap->x(),bitmap->y(),bitmap->w(),bitmap->h()}==bounds)return bitmap;
-        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=visible_bitmap_at(*group,bounds))return found;
+        if(auto* widget=dynamic_cast<Widget*>(child);widget&&
+            ui::Rect{widget->x(),widget->y(),widget->w(),widget->h()}==bounds)return widget;
+        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=visible_widget_at<Widget>(*group,bounds))return found;
     }
     return nullptr;
+}
+NativeBitmap* visible_bitmap_at(Fl_Group& parent,ui::Rect bounds) {
+    return visible_widget_at<NativeBitmap>(parent,bounds);
 }
 void prompts() {
     Fl_Double_Window host(400,160,"Native prompt regression");auto* previous=new Fl_Input(15,15,300,30);host.end();host.show();previous->take_focus();Fl::check();
@@ -1401,6 +1405,82 @@ void screensaver_presentation() {
     passes->selected(pass_id);app.application.tick();Fl::check();
     require(app.application.field(F::legacy_sat_passes).selected==pass_id&&
         app.application.field(F::fast_mode).selected=="screensaver","Pass preview changed the modem selection");
+}
+void recovery_presentation() {
+    using F=ui::Field;
+    using P=ui::Page;
+    Launch launch;launch.simulation=true;launch.simulation_only=true;
+    NativeApp app(launch);
+    auto& model=app.application;
+    auto* window=application_window();require(window,"Recovery fixture has no native window");
+    const auto refresh=[] {
+        const auto end=Clock::now()+std::chrono::milliseconds(130);
+        while(Clock::now()<end)Fl::wait(.005);
+        Fl::flush();
+    };
+    const auto bounds=[&](F field,ui::Bitmap bitmap=ui::Bitmap::none) {
+        const auto& screen=ui::console_screen();
+        const auto entry=std::ranges::find_if(screen,[&](const auto& c) {
+            return c.field==field&&c.bitmap==bitmap&&(field==F::fast_mode||c.page==P::recovery);
+        });
+        require(entry!=screen.end(),"Missing recovery declaration");
+        return model.control_layout(*entry,window->w(),window->h()).widget;
+    };
+    const auto press=[&](const char* text) {
+        auto* button=find_button(*window,text,true);
+        if(!button||!button->active_r())throw std::runtime_error(std::string("Unavailable recovery button ")+text);
+        button->do_callback();refresh();
+    };
+    model.select(F::fast_mode,"screensaver");refresh();
+    auto* developer=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode",true));
+    require(developer&&developer->active_r()&&!developer->value(),"Developer control missing on Screensaver");
+    developer->value(1);developer->do_callback();refresh();
+    auto* selector=visible_widget_at<NativeChoice>(*window,bounds(F::fast_mode));
+    require(selector&&selector->size()>1&&literal_menu_text(selector->text(selector->size()-2))=="Satellite Recovery",
+            "Recovery is not the final native Developer option");
+    selector->picked(selector->menu()+selector->size()-2);refresh();
+    require(model.page()==P::recovery&&model.field(F::recovery_source).selected=="simulation"&&
+            model.field(F::recovery_source).options.size()==1&&!model.audio_allowed(),
+            "Recovery opened outside the simulation-only station");
+    window->size(ui::legacy_min_width,ui::legacy_min_height);refresh();
+    const auto* warning=visible_widget_at<NativeEditor>(*window,bounds(F::recovery_warning));
+    const auto* map=visible_bitmap_at(*window,bounds(F::count,ui::Bitmap::legacy_sat_map));
+    auto* targets=visible_widget_at<NativeRecords>(*window,bounds(F::recovery_targets));
+    require(warning&&warning->read_only&&map&&map->pointer&&targets&&targets->selected&&targets->active_r(),
+            "Recovery warning, interactive map or target list missing at minimum size");
+    const auto& rows=model.field(F::recovery_targets).records;
+    const auto candidate=std::ranges::find_if(rows,[](const auto& row) {
+        return row.enabled&&!row.cells.empty()&&row.cells.front().text.starts_with("[ ] ");
+    });
+    require(candidate!=rows.end(),"No unselected recovery target available");
+    const auto id=candidate->id;
+    targets->selected(id);refresh();
+    const auto selected=std::ranges::find(rows,id,&ui::Record::id);
+    require(selected!=rows.end()&&!selected->cells.empty()&&selected->cells.front().text.starts_with("[x] "),
+            "Native record click did not select a target");
+    press("Survey");
+    require(!targets->visible_r()&&!map->visible_r()&&visible_bitmap_at(*window,bounds(F::count,ui::Bitmap::recovery_scan))&&
+            visible_widget_at<NativeEditor>(*window,bounds(F::recovery_survey))&&warning->visible_r(),
+            "Survey failed to replace the map with search coverage");
+    press("Evidence");
+    require(visible_widget_at<NativeEditor>(*window,bounds(F::recovery_results))&&
+            !find_label(*window,"Target search ranges and forecasts",true)&&warning->visible_r(),
+            "Evidence did not expand or obscured the warning");
+    press("Predictions");
+    auto* save=find_button(*window,"Save predictions",true);
+    auto* discard=find_button(*window,"Discard unsaved",true);
+    require(visible_widget_at<NativeEditor>(*window,bounds(F::recovery_predictions))&&
+            save&&discard&&!save->active_r()&&!discard->active_r()&&warning->visible_r(),
+            "Simulation should show the forecast with prediction file controls disabled");
+    press("Overview");
+    require(targets->visible_r()&&map->visible_r(),"Overview did not restore recovery targets and map");
+    press("Start search");press("Survey");
+    require(!targets->active_r()&&warning->visible_r(),"Running survey exposed target editing or hid the warning");
+    press("Stop · disarm");press("Overview");
+    require(targets->active_r()&&!model.field(F::recovery_probe).checked,"Stop did not release recovery settings");
+    developer->value(0);developer->do_callback();refresh();
+    require(model.page()==P::screensaver&&!targets->visible_r()&&!find_button(*window,"Start search",true),
+            "Leaving Developer mode did not hide recovery");
 }
 void fast_mode_visibility() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
@@ -4574,6 +4654,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--screensaver") {
             theme::apply_palette();screensaver_presentation();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--recovery") {
+            theme::apply_palette();recovery_presentation();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--transceiver") {
             theme::apply_palette();transceiver_bar();return 0;
         }
@@ -4634,6 +4717,7 @@ int main(int argc,char** argv) {
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
             Probe{"screensaver_presentation",screensaver_presentation},
+            Probe{"recovery_presentation",recovery_presentation},
             Probe{"transceiver_bar",transceiver_bar},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
             Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"legacy_satellite_wheel",legacy_satellite_wheel},

@@ -1,0 +1,187 @@
+#include "../src/gui/recovery/run.hpp"
+#include "fixture_satellite_radio.hpp"
+#include "datapump/audio.hpp"
+#include "datapump/legacy/ftx.hpp"
+#include "datapump/legacy/session.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+using namespace datapump;
+using Fake=satellite::fixture::FakeRadio;
+const auto rig=std::make_shared<Fake>();
+const std::string codec="hw:CARD=RECOVERY_FIXTURE,DEV=0";
+unsigned opens=0,frames=0,attempts=0;
+bool gap=false,muted=false,underrun=false;
+std::stop_source* cancel=nullptr;
+void check(bool condition,const char* message) {
+    if(!condition)throw std::runtime_error(message);
+}
+void rejects(const auto& call,std::string_view expected) {
+    try {call();}
+    catch(const std::exception& error) {
+        if(std::string_view(error.what()).find(expected)!=std::string_view::npos)return;
+        throw;
+    }
+    throw std::runtime_error("An invalid or interrupted recovery operation succeeded");
+}
+unsigned index(int norad) {
+    const auto modes=satellite::catalog();
+    for(unsigned i=0;i<modes.size();++i)if(modes[i].norad==norad)return i;
+    throw std::runtime_error("Test satellite missing");
+}
+unsigned hz(const Fake::Bytes& bcd) {
+    unsigned value=0;
+    for(auto p=bcd.rbegin();p!=bcd.rend();++p)value=value*100+(*p>>4)*10+(*p&15);
+    return value;
+}
+}
+namespace datapump::audio {
+// Only the PCM endpoint and the CI-V byte transport are replaced. The
+// production interlocks, UTC handoff, encoder and cleanup run unmodified.
+void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,
+             std::stop_token stop,StreamFormatCallback format,Options options) {
+    check(rate==8000&&device==codec&&options.exclusive&&options.minimum_hardware_rate==48000&&
+          options.capture_channels==ChannelMode::left_mono&&options.request_capture_timing,"Wrong RX route");
+    ++opens;
+    if(format)format({rate,48000,3900,4096});
+    std::array<float,277> audio;
+    audio.fill(.125f);
+    for(unsigned block=0;block<440&&!stop.stop_requested();++block) {
+        if(block==3&&gap)options.capture_discontinuity();
+        if(block==4&&cancel)cancel->request_stop();
+        if(!consume(audio))break;
+    }
+}
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next,
+              std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
+    using namespace std::chrono;
+    check(rate==8000&&device==codec&&channels==ChannelMode::stereo&&options.exclusive&&
+          options.minimum_hardware_rate==48000&&options.transmit_gain==1.,"Wrong TX route or envelope");
+    ++attempts;
+    format({rate,48000,3900,4096});
+    const auto now=system_clock::now();
+    const auto phase=now-legacy::FtSlot::boundary_at(legacy::Mode::ft4,now);
+    check(phase>=milliseconds(452)&&phase<milliseconds(520),"Wrong FT4 slot phase");
+    {
+        std::lock_guard lock(rig->mutex);
+        check(rig->keyed&&rig->split,"No verified CI-V split PTT");
+        if(cancel) {
+            check(hz(rig->frequency[1])==145900500&&hz(rig->frequency[0])==29450500&&
+                  rig->mode[1][0]==1&&rig->mode[1][1]==1,"Non-inverting relay needs USB-D");
+        } else {
+            check(hz(rig->frequency[1])==145968500&&hz(rig->frequency[0])==435636500,
+                  "Incorrect RF mapping on inverting relay");
+            check(rig->mode[0][0]==1&&rig->mode[0][1]==1&&rig->mode[1][0]==0&&rig->mode[1][1]==1,
+                  "Expected USB-D receive and LSB-D transmit");
+            check(rig->power[0]==Fake::Bytes{0,0x26},"Expected literal 5 W at 10% of VHF full scale");
+        }
+    }
+    if(cancel) {cancel->request_stop();return;}
+    std::array<float,400> block;
+    std::size_t samples=0;
+    float peak=0;
+    while(!stop.stop_requested()) {
+        const auto count=next(block);
+        if(!count)break;
+        if(underrun)throw Error("Injected recovery underrun");
+        samples+=count;
+        for(std::size_t i=0;i<count;++i)peak=std::max(peak,std::abs(block[i]));
+    }
+    check(samples==legacy::ftx_waveform_samples(legacy::Mode::ft4)&&peak>.1f,"Missing complete FT4 frame");
+    ++frames;
+}
+}
+int main() try {
+    using namespace datapump::gui;
+    matrix_ui::SatelliteHardware hw;
+    hw.monitor=std::make_shared<satellite::Monitor>([] {
+        return std::make_unique<satellite::fixture::LocalRadio>(rig);
+    });
+    std::string generation="1";
+    hw.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST",generation,{}};};
+    hw.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture playback",muted};};
+    const auto original=rig->frequency,mode=rig->mode,power=rig->power;
+    recovery_ui::Radio radio(hw);
+    const auto rs=index(44909);
+    const auto cq="CQ K1ABC FN42";
+    const auto send=[&] {radio.transmit(rs,145967000,5,cq,{});};
+    for(int banned:{24278,43700,62391,27607}) {
+        const auto i=index(banned);
+        rejects([&]{radio.transmit(i,satellite::catalog()[i].uplink_hz,5,cq,{});},"unavailable");
+    }
+    rejects([&]{radio.transmit(rs,145994900,5,cq,{});},"guarded");
+    rejects([&]{radio.transmit(rs,145967000,51,cq,{});},"power");
+    rejects([&]{radio.transmit(rs,145967000,5,"OTHER K1ABC 73",{});},"CQ");
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    rejects([&]{radio.transmit(rs,145967000,5,cq,cancelled.get_token());},"cancel");
+    check(!attempts&&!opens&&rig->commands.empty(),"Invalid probe touched hardware");
+    for(double dial:{435600000.,435600500.,145870000.}) {
+        const auto rx=radio.capture(dial==145870000.?index(43700):rs,dial,{});
+        check(rx.pcm.size()==120000&&rx.usb_dial_hz==dial&&rx.start_utc>0&&
+              rx.pcm.front()==.125f&&rx.pcm.back()==.125f,"Recovery tile duration or timestamp");
+        std::lock_guard lock(rig->mutex);
+        check(!rig->keyed&&hz(rig->frequency[0])==dial&&rig->mode[0][0]==1&&rig->mode[0][1]==1,
+              "Recovery listened on stale dial or incorrect sideband");
+    }
+    gap=true;
+    rejects([&]{radio.capture(rs,435600000,{});},"gap");
+    gap=false;
+    std::stop_source interrupt;
+    cancel=&interrupt;
+    rejects([&]{radio.capture(rs,435600000,interrupt.get_token());},"cancel");
+    cancel=nullptr;
+    check(!rig->key_entered&&!attempts&&opens==5,"Listening caused PTT or opened unexpected audio");
+    generation="2";
+    rejects(send,"changed");
+    generation="1";
+    muted=true;
+    rejects(send,"muted");
+    check(!rig->key_entered&&radio.last_keyed_seconds()==0,"Muted probe keyed");
+    muted=false;
+    std::stop_source keyed_cancel;
+    cancel=&keyed_cancel;
+    rejects([&]{radio.transmit(index(7530),145902000,1,cq,keyed_cancel.get_token());},"cancel");
+    cancel=nullptr;
+    {
+        std::lock_guard lock(rig->mutex);
+        check(!rig->keyed&&radio.last_keyed_seconds()>0,"Cancelled probe left keyed or uncharged");
+    }
+    send();
+    check(radio.last_keyed_seconds()>0&&frames==1,"Successful probe occupancy missing");
+    underrun=true;
+    rejects(send,"underrun");
+    check(radio.last_keyed_seconds()>0&&frames==1&&attempts==4,"Failed PTT time lost or retried");
+    radio.stop();
+    // The live loop must retire a saved correction from different hardware
+    // even when this receiver hears nothing on the first tile. No probe
+    // is armed, and the first visit must not initiate playback.
+    recovery_ui::Settings cfg;
+    cfg.live=true;
+    cfg.targets={rs};
+    cfg.seed.receiver_tag=123;
+    cfg.seed.site=satellite::Site{30.5,-97.8,275};
+    cfg.seed.adjustments[44909]={4.,0.,std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count()};
+    cfg.sky.adjustments=cfg.seed.adjustments;
+    std::stop_source stop;
+    recovery_ui::Budget budget;
+    bool reset=false;
+    recovery_ui::run(cfg,hw,budget,stop.get_token(),[&](const recovery_ui::Report& r) {
+        if(r.rows.front().visits==0)return;
+        reset=r.learned&&r.learned->receiver_tag&&r.learned->receiver_tag!=123&&r.learned->adjustments.empty();
+        stop.request_stop();
+    });
+    check(reset&&attempts==4&&!budget.next,"Silent receiver change retained old predictions or keyed");
+    std::lock_guard lock(rig->mutex);
+    check(!rig->keyed&&rig->frequency==original&&rig->power==power&&rig->mode==mode,
+          "Recovery failed to restore station");
+    check(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1})==3,
+          "Unexpected repeat keying");
+    std::cout<<"Recovery USB fixture passed\n";
+} catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

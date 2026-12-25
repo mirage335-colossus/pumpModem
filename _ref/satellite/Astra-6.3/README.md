@@ -2,6 +2,10 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+The [Satellite Recovery experiments](recovery-workbench.md) connect
+blind scans and fragment association to local revisit forecasts and
+held-out beacon and FT4 measurements.
+
 The [FT4/FT8 call and grid study](ft-catalog/README.md) documents the
 offline Community GNSS reference sample, IC-7100 replay and limits of
 using historical locations to screen misleading signals.

@@ -14,6 +14,7 @@
 #include "matrix/controller.hpp"
 #include "matrix/activity_window.hpp"
 #include "matrix/screen.hpp"
+#include "recovery/controller.hpp"
 #include "plot_render.hpp"
 #include "gui_smoke.hpp"
 #include "../audio_trace.hpp"
@@ -60,6 +61,71 @@ bool viewer_field(ui::Field id) {
     return legacy_ui::SatellitePanel::view_control(id)||id==ui::Field::legacy_sat_passes||
            id==ui::Field::legacy_sat_history||id==ui::Field::satellite_orbit;
 }
+bool recovery_field(ui::Field id) {
+    return id>=ui::Field::recovery_warning&&id<=ui::Field::recovery_projection;
+}
+bool recovery_tab(ui::Command command) {
+    return command>=ui::Command::recovery_overview&&command<=ui::Command::recovery_show_predictions;
+}
+bool recovery_command(ui::Command command) {
+    return command==ui::Command::recovery_start||command==ui::Command::recovery_clear||
+           command==ui::Command::recovery_save||command==ui::Command::recovery_discard||recovery_tab(command);
+}
+bool recovery_visible(const ui::Control& c,ui::Command tab) {
+    using F=ui::Field;
+    if(c.bitmap==ui::Bitmap::legacy_sat_map||c.field==F::recovery_targets||c.field==F::recovery_status)
+        return tab==ui::Command::recovery_overview;
+    if(c.bitmap==ui::Bitmap::recovery_scan||c.field==F::recovery_survey)
+        return tab==ui::Command::recovery_show_survey;
+    if(c.field==F::recovery_predictions||c.command==ui::Command::recovery_save||c.command==ui::Command::recovery_discard)
+        return tab==ui::Command::recovery_show_predictions;
+    if(c.field==F::recovery_results)
+        return tab==ui::Command::recovery_overview||tab==ui::Command::recovery_show_evidence;
+    return true;
+}
+ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab) {
+    using F=ui::Field;
+    const int x=page.x,y=page.y,w=page.w,h=page.h-8;
+    // At minimum width the two rows have 808 usable pixels plus five gutters.
+    const auto cell=[&](int top,int column,int left,int right) {
+        const int a=left*(w-40)/808,b=right*(w-40)/808;
+        return ui::Rect{x+a+8*column,y+top,b-a,28};
+    };
+    switch(c.field) {
+    case F::recovery_warning:return {x,y,w,46};
+    case F::recovery_source:return cell(65,0,0,140);
+    case F::recovery_range:return cell(65,1,140,327);
+    case F::recovery_span:return cell(65,2,327,452);
+    case F::recovery_power:return cell(65,3,452,577);
+    case F::recovery_duty:return cell(65,4,577,702);
+    case F::recovery_projection:return cell(65,5,702,808);
+    case F::recovery_scenario:return cell(114,0,0,158);
+    case F::recovery_antenna:return cell(114,1,158,290);
+    case F::recovery_cq:return cell(114,2,290,460);
+    case F::recovery_probe:return cell(114,3,460,566);
+    default:break;
+    }
+    if(c.command==ui::Command::recovery_start)return cell(114,4,566,686);
+    if(c.command==ui::Command::recovery_clear)return cell(114,5,686,808);
+    if(c.command==ui::Command::recovery_save)return {x+w-176,y+149,176,26};
+    if(c.command==ui::Command::recovery_discard)return {x+w-352,y+149,168,26};
+    if(recovery_tab(c.command)) {
+        const int i=int(c.command)-int(ui::Command::recovery_overview);
+        return {x+i*116,y+149,110,26};
+    }
+    constexpr int body=182;
+    const int plot=(h-body)*2/5;
+    if(c.bitmap==ui::Bitmap::recovery_scan)return {x,y+body,w,plot};
+    if(c.field==F::recovery_survey)return {x,y+body+plot+23,w,h-body-plot-23};
+    if(c.field==F::recovery_predictions||(c.field==F::recovery_results&&tab==ui::Command::recovery_show_evidence))
+        return {x,y+body+18,w,h-body-18};
+    const int bottom=std::clamp(h/5,124,184);
+    const int list=std::clamp(w/3,310,446);
+    if(c.field==F::recovery_targets)return {x+w-list,y+body+23,list,h-bottom-body-46};
+    if(c.bitmap==ui::Bitmap::legacy_sat_map)return {x,y+body,w-list-10,h-bottom-body-23};
+    if(c.field==F::recovery_status)return {x,y+h-bottom,w/2-5,bottom};
+    return {x+w/2+5,y+h-bottom,w-w/2-5,bottom};
+}
 ui::Rect viewer_rect(const ui::Control& c,ui::Rect page,bool globe) {
     // Give a round globe the full height when there is room to put
     // the forecast beside it. A flat world map benefits from full width.
@@ -91,7 +157,8 @@ struct Application::Impl {
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
            hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
         station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke),
-        viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}) {
+        viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
+        recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
         fast_controller.set_capture_observer(legacy_controller.observer());
         matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
@@ -116,8 +183,20 @@ struct Application::Impl {
     // controllers. Copy only the applied station and elevation criterion.
     std::vector<ui::FieldState> viewer_fields=std::vector<ui::FieldState>(std::size_t(ui::Field::count));
     legacy_ui::SatellitePanel viewer;
+    recovery_ui::Controller recovery;
+    ui::Command recovery_view=ui::Command::recovery_overview;
     Clock::time_point next_map{};
     bool screensaver() const {return fast_mode.selected=="screensaver";}
+    bool recovering() const {return fast_mode.selected=="recovery";}
+    bool map_mode() const {return screensaver()||recovering();}
+    void update_modem_options() {
+        if(developer_mode.checked&&fast_mode.options.back().id!="recovery")
+            fast_mode.options.push_back({"recovery","Satellite Recovery",true,ui::TextTone::normal,false});
+        else if(!developer_mode.checked&&fast_mode.options.back().id=="recovery")fast_mode.options.pop_back();
+        fast_mode.enabled=std::ranges::count_if(fast_mode.options,&ui::Option::enabled)>1;
+        monitor_choice=fast_mode;
+        monitor_choice.selected="legacy-monitor";
+    }
     bool draining() const {
         return controller.suspending()||fast_controller.suspending()||
                legacy_controller.suspending()||matrix_controller.suspending();
@@ -265,9 +344,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":starts_in_screensaver(launch)?"screensaver":"fast";
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
         "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
-    impl_->fast_mode.enabled=std::ranges::count_if(impl_->fast_mode.options,&ui::Option::enabled)>1;
-    impl_->monitor_choice=impl_->fast_mode;
-    impl_->monitor_choice.selected="legacy-monitor";
+    impl_->update_modem_options();
     impl_->update_shellcode_availability();
     if(impl_->screensaver()) {
         impl_->page=ui::Page::screensaver;
@@ -290,7 +367,7 @@ WindowSizing initial_window_sizing(const Launch& options) {
     return {ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height};
 }
 WindowSizing Application::window_sizing() const {
-    if(impl_->screensaver())return map_window_sizing;
+    if(impl_->map_mode())return map_window_sizing;
     if(impl_->fast_selected())return {ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height};
     if(impl_->legacy_selected())return {ui::legacy_default_width,ui::legacy_default_height,ui::legacy_min_width,ui::legacy_min_height};
     if(impl_->matrix_selected())return matrix_window_sizing;
@@ -306,7 +383,7 @@ void Application::start() {
     }
     impl_->started_session=true;
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
-    if(impl_->screensaver())return;
+    if(impl_->map_mode())return;
     impl_->controller.start();
     if(impl_->matrix_selected())impl_->resources.start();
     impl_->station.view(impl_->fast_mode.selected,page(),!launch.smoke);
@@ -316,10 +393,23 @@ bool Application::idle_view() const {
     return impl_->screensaver()&&!closing()&&!impl_->draining();
 }
 bool Application::audio_allowed() const {
-    return !impl_->screensaver()&&!closing()&&!launch.smoke&&!launch.simulation_only;
+    return !impl_->map_mode()&&!closing()&&!launch.smoke&&!launch.simulation_only;
 }
 bool Application::tick() {
     const auto now=Clock::now();
+    if(impl_->recovering()&&!closing()) {
+        if(now<impl_->next)return false;
+        const bool available=!impl_->draining();
+        impl_->recovery.poll(available&&impl_->started_session);
+        // Former owners need ordinary polling until their cancellation has
+        // drained. Once released, only Recovery may touch the station.
+        if(available) {
+            impl_->next=now+std::chrono::milliseconds(40);
+            if(impl_->next_presentation>now)return false;
+            impl_->next_presentation=now+std::chrono::milliseconds(100);
+            return true;
+        }
+    }
     if(impl_->screensaver()&&!closing()) {
         if(now>=impl_->next_map) {
             impl_->viewer.poll_screensaver();
@@ -390,6 +480,7 @@ bool Application::tick() {
 bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close(); }
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
 void Application::close() {
+    if(impl_->recovering())impl_->recovery.stop();
     dismiss_overlay();
     impl_->revoke_clipboard();
     impl_->resources.stop();
@@ -398,7 +489,7 @@ void Application::close() {
 }
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
-    if(closing()||impl_->screensaver()||field==ui::Field::count||!this->field(field).visible)return;
+    if(closing()||impl_->map_mode()||field==ui::Field::count||!this->field(field).visible)return;
     if(Transceiver::owns(field)) {
         impl_->station.edit(field,text);++impl_->presentation_revision;return;
     }
@@ -448,6 +539,14 @@ void Application::select(ui::Field field,std::string id) {
     }
     if(field==ui::Field::satellite_gain||field==ui::Field::legacy_sat_gain)field=ui::Field::transceiver_gain;
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->recovering()&&field!=ui::Field::fast_mode) {
+        if(field==ui::Field::recovery_targets&&impl_->recovery_view!=ui::Command::recovery_overview)return;
+        if(recovery_field(field)&&this->field(field).enabled) {
+            impl_->recovery.select(field,std::move(id));
+            impl_->next_presentation={};
+        }
+        return;
+    }
     if(impl_->screensaver()&&field!=ui::Field::fast_mode) {
         if(viewer_field(field)&&impl_->viewer.select(field,id)) {
             ++impl_->presentation_revision;
@@ -468,10 +567,14 @@ void Application::select(ui::Field field,std::string id) {
         if(id=="satellite") {id="matrix";destination=ui::Page::matrix_satellite;}
         else if(id=="legacy-satellite") {id="legacy";destination=ui::Page::legacy_satellite;}
         else if(id=="screensaver")destination=ui::Page::screensaver;
+        else if(id=="recovery") {
+            if(!impl_->developer_mode.checked)return;
+            destination=ui::Page::recovery;
+        }
         if(id=="legacy-monitor") {
             // A detached monitor needs an operating owner. Never leave a
             // device open behind a page that promises map-only operation.
-            if(impl_->screensaver())select(field,"legacy");
+            if(impl_->map_mode())select(field,"legacy");
             impl_->legacy_controller.open_monitor();
             ++impl_->monitor_request;
             impl_->monitor_confirmation=Clock::now()+std::chrono::seconds(1);
@@ -488,11 +591,16 @@ void Application::select(ui::Field field,std::string id) {
         dismiss_overlay();++impl_->mode_generation;
         impl_->revoke_clipboard();
         // A received-content exception must be explicitly enabled in Matrix.
-        if(impl_->matrix_selected()||id=="matrix"||id=="screensaver")impl_->set_shellcode(false);
+        const bool leave_station=id=="screensaver"||id=="recovery";
+        if(impl_->matrix_selected()||id=="matrix"||leave_station)impl_->set_shellcode(false);
         if(impl_->legacy_selected())impl_->legacy_controller.selected(false);
         if(impl_->fast_selected())impl_->fast_controller.set_selected(false);
-        if(impl_->screensaver()) {
-            impl_->viewer.show_screensaver(false);
+        if(impl_->recovering()) {
+            impl_->recovery.stop();
+            impl_->recovery.show(false);
+        }
+        if(impl_->screensaver())impl_->viewer.show_screensaver(false);
+        if(impl_->map_mode()&&!leave_station) {
             impl_->controller.resume();
             impl_->fast_controller.resume();
             impl_->legacy_controller.resume();
@@ -503,14 +611,21 @@ void Application::select(ui::Field field,std::string id) {
         impl_->fast_mode.selected=std::move(id);
         impl_->next=impl_->next_presentation={};
         impl_->sync_matrix_key();
-        impl_->station.view(impl_->fast_mode.selected,page(),impl_->started_session&&!launch.smoke);
-        if(impl_->screensaver()) {
+        // Both standalone maps relinquish the shared tuner, including any
+        // forced Legacy tracking or pending Matrix transmission.
+        impl_->station.view(leave_station?"screensaver":impl_->fast_mode.selected,page(),impl_->started_session&&!launch.smoke);
+        if(leave_station) {
             impl_->resources.stop();
             impl_->controller.suspend();
             impl_->legacy_controller.suspend();
             impl_->fast_controller.suspend();
             impl_->matrix_controller.suspend();
-            impl_->show_map();
+            if(impl_->recovering()) {
+                impl_->recovery_view=ui::Command::recovery_overview;
+                impl_->recovery.set_cq(impl_->legacy_controller.field(ui::Field::legacy_template_cq).text,
+                                       impl_->legacy_controller.field(ui::Field::legacy_sat_qo_rx_lo).text);
+                impl_->recovery.show(true,impl_->legacy_controller.satellite_site(),impl_->legacy_controller.satellite_radius());
+            } else impl_->show_map();
         }
         if(impl_->fast_selected()&&impl_->started_session&&(launch.simulation_only||(!launch.simulation&&!launch.smoke)))
             impl_->fast_controller.set_selected(true);
@@ -547,7 +662,12 @@ void Application::select(const ui::Control& declaration,std::string id) {
         select(declaration.field,std::move(id));
 }
 void Application::toggle(ui::Field field,bool value) {
-    if(closing()||impl_->screensaver()||field==ui::Field::count||!this->field(field).visible)return;
+    if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
+        if(impl_->recovering()&&field==ui::Field::recovery_probe&&this->field(field).enabled)
+            impl_->recovery.toggle(field,value);
+        return;
+    }
     // The modem selector only accepts choice IDs; obsolete toggle callbacks are inert.
     if(field==ui::Field::fast_mode)return;
     if(field==ui::Field::legacy_historical_search||field==ui::Field::satellite_ft_intensive) {
@@ -566,7 +686,9 @@ void Application::toggle(ui::Field field,bool value) {
         if(impl_->matrix_selected())impl_->matrix_controller.toggle(field,value);
     } else if(field==ui::Field::developer_mode) {
         if(impl_->developer_mode.checked==value)return;
+        if(!value&&impl_->recovering())select(ui::Field::fast_mode,"screensaver");
         impl_->developer_mode.checked=value;
+        impl_->update_modem_options();
         impl_->fast_controller.set_developer_mode(value);
         impl_->legacy_controller.set_developer_mode(value);
         if(!value)impl_->matrix_controller.dismiss_satellite_tools();
@@ -574,6 +696,9 @@ void Application::toggle(ui::Field field,bool value) {
         if(!value)impl_->set_shellcode(false);
         impl_->update_shellcode_availability();
         if(!page_visible(page()))select_page(ui::Page::console);
+        // The idle map can sleep for five seconds between redraws. Expose
+        // the changed modem choices on the very next presentation tick.
+        impl_->next_presentation={};
         ++impl_->presentation_revision;
     } else if(field==ui::Field::shellcode_mode) {
         if(impl_->developer_mode.checked&&(!value||!impl_->matrix_selected()||impl_->matrix_controller.private_ready()))
@@ -600,6 +725,15 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing()||impl_->screensaver())return;
+    if(impl_->recovering()||recovery_command(command)) {
+        if(!enabled(command))return;
+        if(recovery_tab(command)) {
+            impl_->recovery_view=command;
+            ++impl_->presentation_revision;
+        } else impl_->recovery.activate(command);
+        impl_->next=impl_->next_presentation={};
+        return;
+    }
     if(command==ui::Command::matrix_run_operation||command==ui::Command::matrix_start)impl_->station.check_oscillators();
     // The top-bar action clears map observations across this instance.
     // Keep each modem's other receive history local to its own action.
@@ -755,7 +889,10 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     if(control.bitmap==ui::Bitmap::legacy_sat_map) {
         if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
-            if(impl_->screensaver()) {
+            if(impl_->recovering()) {
+                if(dragging&&!right)impl_->recovery.map_drag(x,y,width,height,revision,click);
+                else if(!dragging)impl_->recovery.map_click(x,y,width,height,revision,right);
+            } else if(impl_->screensaver()) {
                 if(dragging&&!right)impl_->viewer.map_drag(x,y,width,height,revision,click,true);
                 else if(!dragging)impl_->viewer.map_click(x,y,width,height,revision,right,true);
             } else if(dragging&&!right)
@@ -868,6 +1005,15 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||declaration.field==ui::Field::fast_mode)) {
+        const int left=width<1131?ui::margin:169;
+        const auto frame=declaration.field==ui::Field::fast_mode?
+            ui::Rect{left,12,175,28}:ui::Rect{left+181,12,130,28};
+        return ui::control_content_layout(declaration,control(declaration).state,frame);
+    }
+    if(declaration.page==ui::Page::recovery)
+        return ui::control_content_layout(declaration,control(declaration).state,
+                                           recovery_rect(declaration,page_bounds(width,height),impl_->recovery_view));
     if(declaration.page==ui::Page::screensaver) {
         const auto frame=viewer_rect(declaration,page_bounds(width,height),
                                      field(ui::Field::legacy_sat_projection).selected=="globe");
@@ -892,14 +1038,14 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                               impl_->station.satellite(),impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
-    if(impl_->screensaver())return {ui::margin,54,width-2*ui::margin,height-54};
+    if(impl_->map_mode())return {ui::margin,54,width-2*ui::margin,height-54};
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
     if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
     return ui::page_rect(width,height);
 }
 ui::Rect Application::tabs_bounds(int width,int height) const {
-    if(impl_->screensaver())return {};
+    if(impl_->map_mode())return {};
     if(impl_->fast_selected()||impl_->matrix_selected()||impl_->legacy_selected())
         return {ui::margin,ui::fast_page_top-28,width-2*ui::margin,28};
     return ui::tabs_rect(width,height);
@@ -907,7 +1053,7 @@ ui::Rect Application::tabs_bounds(int width,int height) const {
 std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     auto result=ui::tab_layout(width,height,ui::pages());
     const bool matrix=impl_->matrix_selected();
-    for(auto& tab:result)tab.visible=!impl_->screensaver()&&page_visible(tab.page);
+    for(auto& tab:result)tab.visible=!impl_->map_mode()&&page_visible(tab.page);
     if(matrix) {
         const auto suite=std::ranges::find(result,ui::Page::matrix_test_suite,&ui::TabLayout::page);
         if(suite!=result.end())std::rotate(suite,suite+1,result.end());
@@ -938,6 +1084,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
+    if(impl_->recovering())return page==ui::Page::recovery&&impl_->developer_mode.checked;
     if(impl_->screensaver())return page==ui::Page::screensaver;
     const bool fast_page=page==ui::Page::fast_modem||page==ui::Page::fast_simulation;
     const bool matrix_page=is_matrix_page(page);
@@ -965,8 +1112,9 @@ bool Application::accepts_input(const ui::Control& declaration) const {
 ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
     if((declaration.page==ui::Page::screensaver&&!impl_->screensaver())||
-       (impl_->screensaver()&&declaration.slot!=ui::Slot::header&&
-       declaration.field!=ui::Field::fast_mode&&declaration.page!=ui::Page::screensaver))
+       (declaration.page==ui::Page::recovery&&(!impl_->recovering()||!recovery_visible(declaration,impl_->recovery_view)))||
+       (impl_->map_mode()&&declaration.slot!=ui::Slot::header&&declaration.page!=page()&&
+       declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode))
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
@@ -1089,6 +1237,10 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
     for(std::size_t i=0;i<items.size();++i)if(id==std::to_string(i)) {activate(*items[i]);return;}
 }
 const ui::FieldState& Application::field(ui::Field field) const {
+    if(recovery_field(field)) {
+        static const ui::FieldState inactive{.enabled=false,.visible=false};
+        return impl_->recovering()?impl_->recovery.field(field):inactive;
+    }
     if(impl_->screensaver()&&viewer_field(field))return impl_->viewer_fields[std::size_t(field)];
     if(Transceiver::owns(field))return impl_->station.field(field);
     if(field==ui::Field::fast_mode)
@@ -1138,6 +1290,14 @@ const ui::FieldState& Application::field(ui::Field field) const {
     return unbound;
 }
 bool Application::enabled(ui::Command command) const {
+    if((command==ui::Command::recovery_save||command==ui::Command::recovery_discard)&&
+       impl_->recovery_view!=ui::Command::recovery_show_predictions)
+        return false;
+    if(recovery_tab(command))
+        return impl_->recovering()&&impl_->developer_mode.checked&&!closing()&&impl_->recovery_view!=command;
+    if(impl_->recovering()||recovery_command(command))
+        return impl_->recovering()&&recovery_command(command)&&impl_->developer_mode.checked&&
+               impl_->started_session&&!closing()&&!impl_->draining()&&impl_->recovery.enabled(command);
     if(impl_->screensaver())return false;
     if(command==ui::Command::matrix_clear_received&&impl_->matrix_selected()&&
        impl_->legacy_controller.has_map_spots())return !closing();
@@ -1176,6 +1336,8 @@ bool Application::enabled(ui::Command command) const {
     return false;
 }
 std::string Application::command_label(ui::Command command) const {
+    if(recovery_tab(command))return {};
+    if(recovery_command(command))return impl_->recovery.command_label(command);
     if(legacy_ui::owns(command))return impl_->legacy_controller.command_label(command);
     if(matrix_ui::owns(command))return impl_->matrix_controller.command_label(command);
     return fast_ui::owns(command)?impl_->fast_controller.command_label(command):impl_->controller.command_label(command);
@@ -1264,9 +1426,10 @@ void Application::report_error(std::string message) {
     else if(impl_->fast_selected())impl_->fast_controller.report_error(std::move(message));
     else if(impl_->matrix_selected())impl_->matrix_controller.report_error(std::move(message));
 }
-std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->presentation_revision; }
+std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->recovery.revision()+impl_->presentation_revision; }
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
+    if(impl_->map_mode())return;
     if(page_visible(page)) {
         const auto legacy_live=[](ui::Page p) {
             return p==ui::Page::console||p==ui::Page::legacy_satellite||p==ui::Page::legacy_templates;
@@ -1333,6 +1496,23 @@ void Application::activate_record(const ui::Control& control,const std::string& 
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
 }
 BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width,unsigned height,bool detached) const {
+    if(control.page==ui::Page::recovery&&control.bitmap==ui::Bitmap::recovery_scan&&impl_->recovering()) {
+        BitmapPresentation view;
+        view.source=impl_->recovery.survey_plot();
+        view.revision=impl_->recovery.revision();
+        view.title=control.label;
+        view.caption=impl_->recovery.survey_caption();
+        return view;
+    }
+    if(control.page==ui::Page::recovery&&control.bitmap==ui::Bitmap::legacy_sat_map&&impl_->recovering()) {
+        BitmapPresentation view;
+        view.source=impl_->recovery.bitmap();
+        view.revision=impl_->recovery.map_revision();
+        view.pannable=field(ui::Field::recovery_projection).selected=="globe";
+        view.title=control.label;
+        view.caption=impl_->recovery.caption();
+        return view;
+    }
     if(control.page==ui::Page::screensaver&&control.bitmap==ui::Bitmap::legacy_sat_map&&impl_->screensaver()) {
         BitmapPresentation view;
         view.source=impl_->viewer.map_bitmap(true);

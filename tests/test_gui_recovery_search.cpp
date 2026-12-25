@@ -1,0 +1,147 @@
+#include "../src/gui/recovery/controller.hpp"
+#include "../src/gui/recovery/run.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+
+namespace {
+using namespace datapump;
+using namespace gui::recovery_ui;
+using F=gui::ui::Field;
+using C=gui::ui::Command;
+void require(bool ok,const char* what) {if(!ok)throw std::runtime_error(what);}
+
+void sweep() {
+    unsigned count=0;
+    for(unsigned id=0;id<satellite::catalog().size();++id) {
+        const auto& m=satellite::catalog()[id];
+        require(eligible(id,Bands::microwave)==!m.receive_only(),"Missing linear relay");
+        if(m.receive_only())continue;
+        require(eligible(id,Bands::amateur)==!m.geostationary(),"Wrong amateur band filter");
+        require(eligible(id,Bands::extended)==!m.geostationary(),"Wrong extended filter");
+        ++count;
+        const auto w=window(id,Bands::microwave,100.);
+        const auto motion=(m.uplink_hz+m.downlink_hz)*100./299792.458;
+        require(w.low_hz<m.downlink_hz-motion&&w.high_hz>m.downlink_hz+motion,"Narrow blind window");
+        Search scan({id},Bands::microwave,100.,67);
+        std::set<double> centers;
+        unsigned steps=0;
+        while(!scan.coverage(id).cycles) {
+            auto v=scan.next(NAN,steps%3?std::optional<double>(ft_center(id)):std::nullopt);
+            require(++steps<=4*w.tiles&&v.target==id,"Hit follow-up starved sweep");
+            require(scan.next(NAN,steps%3?std::nullopt:std::optional<double>(ft_center(id))).target==id,
+                    "Uncompleted visit advanced");
+            if(v.kind==VisitKind::sweep)centers.insert(v.dial_hz+1500);
+            scan.complete(v,true);
+        }
+        require(centers.size()==w.tiles&&*centers.begin()-w.low_hz<=801&&
+                w.high_hz-*centers.rbegin()<=801,"Incomplete frequency coverage");
+        double prev=w.low_hz;
+        for(double f:centers) {require(f-prev<=1601.,"Gap between tiles");prev=f;}
+    }
+    require(count>=8,"Lost linear modes");
+    Search s({0,1,0},Bands::amateur,25.,1);
+    for(unsigned j=0;j<12;++j) {
+        const auto v=s.next(6.,1.e20);
+        require(v.target==j%2&&v.kind!=VisitKind::follow,"Unbounded hint or duplicate target");
+        if(j==4)require(v.kind==VisitKind::predicted&&v.dial_hz+1500<ft_center(0),"Doppler sign");
+        s.complete(v,false);
+    }
+}
+void duty() {
+    Probes p({0,1,6,2,8,1},Bands::microwave,20);
+    Budget station;
+    double previous[2]={};
+    for(int n=0;n<100;++n) {
+        const auto t=504.*n;
+        require(station.remaining(t)==0,"Timing budget incorrectly blocked");
+        const auto v=p.take();
+        require(v&&v->target==unsigned(n%2),"Non-probe relay or unfair rotation");
+        const auto& m=satellite::catalog()[v->target];
+        require(std::abs(v->tone0_hz-m.uplink_hz)<=m.bandwidth_hz/2.-150&&
+                v->tone0_hz!=previous[v->target],"Repeated or unguarded probe");
+        previous[v->target]=v->tone0_hz;
+        station.charge(t+5.04,5.04,1.);
+        require(station.remaining(t+503.99)>0,"Duty was per relay");
+    }
+    Probes none({2,6},Bands::microwave,10);
+    require(!none.take(),"Simplex or digital restriction bypassed");
+    const auto next=station.next;
+    station.charge(1.,0.,5.);
+    require(station.next==next,"Restart shortened outstanding cooldown");
+}
+void actions() {
+    Controller c({},true);c.set_cq("CQ MY_CALLSIGN GRID");c.show(true);c.poll(true);
+    require(!c.field(F::recovery_probe).enabled,"Placeholder CQ armed");
+    c.select(F::recovery_source,"radio");
+    require(!c.enabled(C::recovery_start)&&c.field(F::recovery_power).selected=="5","Simulation power or targets leaked");
+    c.select(F::recovery_targets,"7");c.set_cq("CQ AB3PI EM10");
+    c.select(F::recovery_span,"50");
+    require(c.field(F::recovery_probe).enabled&&c.field(F::recovery_duty).selected=="1","No legacy CQ or wrong duty");
+    c.select(F::recovery_power,"1500");
+    require(c.field(F::recovery_power).selected=="5","Simulation power on real radio");
+    c.select(F::recovery_power,"50");c.toggle(F::recovery_probe,true);
+    require(!c.enabled(C::recovery_start),"Excess UHF setting");
+    c.select(F::recovery_power,"10");require(!c.field(F::recovery_probe).checked,"Edit retained arm");
+    c.toggle(F::recovery_probe,true);
+    require(c.enabled(C::recovery_start),"Valid probe unavailable");
+    c.select(F::recovery_source,"simulation");
+    require(!c.field(F::recovery_probe).checked,"Source retained arm");
+    c.show(false);
+}
+
+void integrated() {
+    Settings cfg;
+    cfg.targets={0,1};
+    cfg.scenario=Scenario::stable;
+    cfg.cq="CQ AB3PI EM10";
+    cfg.duty=5;
+    Budget live{789.};
+    std::stop_source stop;
+    unsigned reports=0,probes=0;
+    bool found=false,own=false;
+    run(cfg,{},live,stop.get_token(),[&](const Report& r) {
+        require(++reports<20,"Probe scheduler stalled");
+        if(r.status.find("single CQ")!=std::string::npos) {
+            require(r.status.find(cfg.cq)!=std::string::npos,"Probe inherited received data");
+            require(r.status.find(!probes?"RS-44":"JO-97")!=std::string::npos,"Wrong probe target");
+            if(++probes==2) {
+                require(r.rows[0].visits+r.rows[1].visits>=8,"Too many probes");
+                stop.request_stop();
+            }
+        }
+        found|=r.events.find("CQ K1ABC FN42")!=std::string::npos;
+        own|=r.events.find("decoded  CQ AB3PI")!=std::string::npos;
+    });
+    require(found&&!own&&probes==2&&live.next==789.,"Simulation echoed a probe, lost callers or touched station budget");
+}
+void displaced() {
+    // No TLE or reference dial from the generator. Allow one complete
+    // blind sweep, including the receiver's normal higher-priority visits.
+    Settings cfg;
+    cfg.targets={1};
+    cfg.scenario=Scenario::displaced;
+    cfg.watts=150;
+    Budget live;
+    std::stop_source stop;
+    bool found=false;
+    run(cfg,{},live,stop.get_token(),[&](const Report& report) {
+        const auto& row=report.rows.front();
+        require(!report.learned,"A synthetic arc became a prediction update");
+        if(row.decodes) {
+            found=report.events.find("CQ K1ABC FN42")!=std::string::npos||
+                  report.events.find("CQ W2XYZ EM10")!=std::string::npos;
+            std::cout<<"Displaced JO-97 acquired after "<<row.visits<<" visits, "
+                     <<row.coverage.visited<<" blind tiles\n";
+            stop.request_stop();
+        } else if(row.coverage.cycles)stop.request_stop();
+    });
+    require(found,"Did not acquire displaced JO-97 in a blind sweep");
+}
+}
+int main() {
+    try {sweep();duty();actions();integrated();displaced();}
+    catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

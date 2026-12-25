@@ -3149,6 +3149,7 @@ BitmapSource Controller::practice_bitmap(unsigned height) const {
 }
 std::uint64_t Controller::practice_revision() const {return impl_->exercise.plot.revision();}
 std::string Controller::practice_caption() const {return impl_->exercise.caption();}
+unsigned Controller::satellite_radius() const {return impl_->satellites.applied_radius();}
 std::optional<satellite::Site> Controller::satellite_site() const {return impl_->satellites.applied_site();}
 BitmapSource Controller::satellite_map(bool expanded) const {return impl_->satellites.map_bitmap(expanded);}
 std::uint64_t Controller::satellite_map_revision() const {return impl_->satellites.map_revision();}

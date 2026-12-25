@@ -100,6 +100,7 @@ public:
     BitmapSource practice_bitmap(unsigned height=0) const;
     std::uint64_t practice_revision() const;
     std::string practice_caption() const;
+    unsigned satellite_radius() const;
     std::optional<satellite::Site> satellite_site() const;
     BitmapSource satellite_map(bool expanded=false) const;
     std::uint64_t satellite_map_revision() const;

@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -114,7 +114,11 @@ enum class Field {
     transceiver_fhss_lower, transceiver_fhss_upper, transceiver_gain,
     legacy_template_grid, legacy_template_other, legacy_template_cq, legacy_template_73, legacy_template_context,
     satellite_relay_gaps, satellite_queued_message, legacy_ten_mhz_reference,
-    legacy_ft_satellites, legacy_gnss_write, legacy_gnss_status, count
+    legacy_ft_satellites, legacy_gnss_write, legacy_gnss_status,
+    recovery_warning, recovery_source, recovery_range, recovery_span, recovery_power,
+    recovery_duty, recovery_probe, recovery_cq, recovery_scenario, recovery_antenna,
+    recovery_targets, recovery_status, recovery_results, recovery_survey, recovery_predictions,
+    recovery_projection, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -176,7 +180,9 @@ enum class Command {
     legacy_use_cq, legacy_use_73,
     legacy_map_reports, legacy_map_time, legacy_map_frequency,
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_cal_scan,
-    legacy_gnss_apply, legacy_gnss_park
+    legacy_gnss_apply, legacy_gnss_park, recovery_start, recovery_clear,
+    recovery_overview, recovery_show_survey, recovery_show_evidence, recovery_show_predictions,
+    recovery_save, recovery_discard
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -184,7 +190,7 @@ enum class Bitmap {
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
     matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map,
-    legacy_sat_map, satellite_tuning_bar
+    legacy_sat_map, satellite_tuning_bar, recovery_scan
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

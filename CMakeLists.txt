@@ -157,7 +157,7 @@ endif()
 # primitive, Reed-Solomon arithmetic and audio API are shared facilities.
 include(cmake/LegacyFT.cmake)
 add_library(datapump_legacy STATIC EXCLUDE_FROM_ALL src/legacy/modem.cpp src/legacy/psk.cpp
-  src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/sos.cpp src/legacy/ftx.cpp src/legacy/ftx_search.cpp
+  src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/sos.cpp src/legacy/ftx.cpp src/legacy/ftx_search.cpp src/legacy/ft4_recovery.cpp
   src/legacy/auth.cpp src/legacy/fec.cpp src/legacy/browser.cpp src/legacy/monitor.cpp
   src/legacy/duration.cpp src/legacy/frequencies.cpp src/legacy/practice.cpp
   src/legacy/tones.cpp src/legacy/lowfer.cpp src/legacy/ticks.cpp src/legacy/clock.cpp
@@ -405,7 +405,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_options(test_speculation PRIVATE -fsanitize=address,undefined)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
-  foreach(component psk olivia session simulation morse sos morse_channels browser discovery fec auth ftx monitor
+  foreach(component psk olivia session simulation morse sos morse_channels browser discovery fec auth ftx ft4_recovery monitor
           duration frequencies practice tones lowfer ticks clock time_activity time_carrier time_recordings frequency_fit time_geography wwv lf_time wwvb_phase wwvb_extended
           dcf_phase bpl bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
@@ -493,6 +493,14 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
   add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
+  foreach(component recovery recovery_radio recovery_tracker recovery_simulation recovery_search recovery_link recovery_replay
+          recovery_beacon recovery_relay recovery_recurrence)
+    add_executable(test_gui_${component} tests/test_gui_${component}.cpp)
+    target_link_libraries(test_gui_${component} PRIVATE datapump_gui_application datapump_legacy datapump_satellite datapump_matrix datapump)
+    add_test(NAME gui_${component} COMMAND test_gui_${component})
+    set_tests_properties(gui_${component} PROPERTIES LABELS "gui" TIMEOUT 90)
+  endforeach()
+  target_sources(test_gui_recovery_relay PRIVATE tests/satellite_fixture_elements.cpp)
   add_executable(test_gui_legacy_live tests/test_gui_legacy_live.cpp)
   target_link_libraries(test_gui_legacy_live PRIVATE datapump_gui_application datapump_legacy)
   add_test(NAME gui_legacy_ft_cal_replay COMMAND test_gui_legacy_stations --ft-captures
@@ -1138,7 +1146,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
 endif()
 if(NOT DATAPUMP_BUILD_WASM)
   set(_datapump_mock_audio_tests test_legacy_session test_fast_session test_fast_telemetry
-    test_gui_legacy_live test_gui_fast_live test_gui_matrix_duplex test_satellite_live test_satellite_transceiver test_fast_native_session_rate_contract)
+    test_gui_recovery test_gui_recovery_radio test_gui_legacy_live test_gui_fast_live test_gui_matrix_duplex test_satellite_live test_satellite_transceiver test_fast_native_session_rate_contract)
   set(_datapump_direct_audio_tests test_alsa_audio test_windows_audio
     test_fast_native_capture_alsa_contract test_fast_native_capture_windows_contract)
   get_property(_datapump_native_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

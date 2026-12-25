@@ -40,6 +40,11 @@ the operator. A received report is evidence, never an instruction to act.
   local link model to carry out [one authorized send](matrix-satellite.md#schedule-a-live-message-for-a-future-pass).
   Waiting for an opening, tracking a radio or listening in duplex does
   not authorize a second transfer.
+* **Recovery probes** use a separate, explicitly armed local CQ schedule.
+  The target rotation, uplink frequencies, fixed drive and aggregate airtime
+  budget are independent of received content. A fragment or reply can
+  guide further listening only. Leaving [Recovery](satellite-recovery.md)
+  disarms the schedule. The normal modem never inherits it.
 * **An operator can answer separately.** For example, the
   [Legacy satellite controls](legacy-modem.md#live-satellite-operation)
   let the operator select an FT signal and the opposite time slot.

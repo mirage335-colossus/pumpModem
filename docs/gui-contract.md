@@ -11,7 +11,13 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 The Modem dropdown offers **Screensaver**, **Fast Modem**, **Matrix Modem**,
 **Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy** and
-**Legacy Monitor**, in that order. Ordinary launches default to Screensaver.
+**Legacy Monitor**, in that order. Developer mode appends
+[Satellite Recovery](satellite-recovery.md) as the last explicit choice.
+Turning Developer mode off there stops recovery, disarms probes and
+returns to Screensaver. Recovery owns its own exclusive radio session
+only while a live search is running. It offers Overview, Survey, Evidence
+and Predictions with the same stop control throughout.
+Ordinary launches default to Screensaver.
 It shows the Legacy satellite map, rotatable globe and next 24 hours of
 passes without opening audio or radio devices. **Orbit** defaults to **LEO**.
 Choose **GEO** to filter both projections and the pass list. The map shows

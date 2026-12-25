@@ -13,7 +13,7 @@ foreach(source IN LISTS legacy_sources)
     # their adapters. No Fast or Matrix headers or key parsers are permitted.
     if((source MATCHES "/legacy/sqi[.]cpp$" AND dependency MATCHES "^([.][.]/signatures/sqisign_i[.]h|openssl/(crypto|evp|rand)[.]h)$")
        OR (source MATCHES "/legacy/auth[.]cpp$" AND dependency MATCHES "^(windows|sddl|fcntl|sys/file|sys/stat|unistd)[.]h$")
-       OR (source MATCHES "/legacy/ftx[.]cpp$" AND dependency MATCHES "^(ft8/(decode|encode|message)|fft/kiss_fftr)[.]h$")
+       OR (source MATCHES "/legacy/(ftx|ft4_recovery)[.]cpp$" AND dependency MATCHES "^(ft8/(decode|encode|message)|fft/kiss_fftr)[.]h$")
        OR (source MATCHES "/legacy/ftx(_search)?[.]cpp$" AND dependency STREQUAL "ftx_search.hpp")
        OR (source MATCHES "/legacy/ftx[.]cpp$" AND dependency STREQUAL "ftx_calibration.hpp")
        OR (source MATCHES "/legacy/ftx_search[.]hpp$" AND dependency STREQUAL "ft8/decode.h")
@@ -27,6 +27,7 @@ foreach(source IN LISTS legacy_sources)
       continue()
     endif()
     if(NOT dependency MATCHES "^datapump/legacy/[A-Za-z_]+\\.hpp$"
+       AND NOT dependency STREQUAL "datapump/legacy/ft4_recovery.hpp"
        AND NOT dependency STREQUAL "datapump/audio.hpp"
        AND NOT dependency STREQUAL "datapump/execution.hpp"
        AND NOT dependency STREQUAL "olivia_codec.hpp")

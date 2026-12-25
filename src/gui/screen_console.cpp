@@ -49,7 +49,9 @@ const std::vector<PageDefinition>& pages() {
          .tab_width=142,.developer_only=true},
         {.id=Page::legacy_suites,.name="legacy-suites",.title="Sim / Live",
          .tab_width=112,.developer_only=true},
-        {Page::screensaver,"screensaver","Screensaver",false,112}
+        {Page::screensaver,"screensaver","Screensaver",false,112},
+        {.id=Page::recovery,.name="recovery",.title="Satellite Recovery",
+         .tab_width=172,.developer_only=true}
     };
     return definitions;
 }
@@ -65,7 +67,7 @@ const std::vector<Control>& console_screen() {
             shared(Kind::toggle,Field::gpu,Command::none,"GPU",Slot::gpu,
                 "Fast Modem uses the CPU. Legacy FT reception and Matrix FSK have separate GPU controls."),
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,
-                "Show advanced controls and inspection tabs. Hiding them keeps their current settings, including command-line overrides."),
+                "Show advanced controls, inspection tabs and Satellite Recovery. Turning this off stops recovery and disarms its probes."),
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
                 "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
             transceiver(Kind::text,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",
@@ -129,6 +131,76 @@ const std::vector<Control>& console_screen() {
             "Exaggerate satellite altitude on the globe."));
         result.push_back(viewer(Kind::choice,Field::legacy_sat_rotation,Bitmap::none,"Rotation",
             "Rotate the globe or drag it directly."));
+        auto recovery=[&](Kind kind,Field field,const char* label,const char* help,
+                          Command command=Command::none) -> Control& {
+            auto& c=result.emplace_back(Control{kind,field,command,Bitmap::none,Page::recovery,0,label});
+            c.scope=ScreenScope::shared;c.help=help;c.developer_only=true;
+            c.purpose=kind==Kind::action?ControlPurpose::operation:
+                kind==Kind::choice||kind==Kind::toggle||kind==Kind::list?
+                    ControlPurpose::operating_parameter:ControlPurpose::presentation;
+            if(kind==Kind::text) {
+                c.read_only=true;
+                c.scrollable=c.multiline=field!=Field::recovery_cq;
+            }
+            return c;
+        };
+        recovery(Kind::text,Field::recovery_warning,"Recovery warning",
+            "Each damaged or displaced satellite is an untested case. Review the experiment before enabling transmission.").hide_label=true;
+        recovery(Kind::choice,Field::recovery_source,"Source",
+            "Simulation uses no radio. IC-7100 USB takes exclusive control during the search.");
+        recovery(Kind::choice,Field::recovery_range,"Frequency range",
+            "Filter targets by RF range. Verify authorization and equipment coverage before enabling probes.");
+        recovery(Kind::choice,Field::recovery_span,"Velocity search",
+            "Include both signs of radial velocity across the entire passband to cover uncertain Doppler.");
+        recovery(Kind::choice,Field::recovery_power,"Fixed TX power",
+            "Simulation sets the remote station’s EIRP. Radio mode requests fixed power without courtesy attenuation. Verify actual output.");
+        recovery(Kind::choice,Field::recovery_duty,"TX duty (total)",
+            "Average probe airtime shared by all selected satellites. Adding satellites does not increase the total.");
+        recovery(Kind::choice,Field::recovery_projection,"Map view",
+            "Show predicted positions on a flat map or a rotatable globe.");
+        recovery(Kind::choice,Field::recovery_scenario,"Simulation",
+            "Choose a simulated relay condition to exercise the search and fragment matching.");
+        recovery(Kind::choice,Field::recovery_antenna,"Simulated RX",
+            "Choose omnidirectional reception or the pointing of a simulated directional antenna.");
+        recovery(Kind::text,Field::recovery_cq,"FT4 probe message",
+            "Set your callsign and grid in Legacy Modem → Templates before entering Satellite Recovery.");
+        recovery(Kind::toggle,Field::recovery_probe,"FT4 probes",
+            "Allow occasional single FT4 probes on selected targets. Leave unchecked for passive reception.");
+        recovery(Kind::action,Field::count,"Start search",
+            "Start the selected experiment or stop and disarm it.",Command::recovery_start);
+        recovery(Kind::action,Field::count,"Clear evidence",
+            "Clear the survey and reception history. New observations remain available on Predictions.",Command::recovery_clear);
+        recovery(Kind::action,Field::count,"Overview",
+            "Choose satellites and review current predictions and search status.",Command::recovery_overview);
+        recovery(Kind::action,Field::count,"Survey",
+            "Inspect receiver coverage, target search limits and predictions.",Command::recovery_show_survey);
+        recovery(Kind::action,Field::count,"Evidence",
+            "Expand the reception and fragment matching history.",Command::recovery_show_evidence);
+        recovery(Kind::action,Field::count,"Predictions",
+            "Review evidence for improving future passes and what measurements are still needed.",Command::recovery_show_predictions);
+        recovery(Kind::action,Field::count,"Save predictions",
+            "Save supported corrections to the shared local predictions directory for review and use by both modems.",Command::recovery_save);
+        recovery(Kind::action,Field::count,"Discard unsaved",
+            "Revert unsaved observations for this station to the last loaded or saved history. No files are removed.",Command::recovery_discard);
+        auto& recovery_map=recovery(Kind::bitmap,Field::count,"Predicted positions",
+            "Click a satellite to change the search selection. Drag the globe to rotate. Actual positions may differ substantially.");
+        recovery_map.bitmap=Bitmap::legacy_sat_map;
+        recovery_map.pointer_coordinates=recovery_map.wide_bitmap=recovery_map.hide_label=true;
+        auto& targets=recovery(Kind::list,Field::recovery_targets,"Targets · click to include",
+            "Toggle individual satellites. Current predictions may be inaccurate or stale.");
+        targets.list_row_height=40;targets.scrollable=true;
+        recovery(Kind::text,Field::recovery_status,"Search status",
+            "Check the source, frequency coverage and probe state.");
+        recovery(Kind::text,Field::recovery_results,"Reception evidence",
+            "Review candidate fragments and decodes. A match alone does not identify a relay.");
+        auto& survey_plot=recovery(Kind::bitmap,Field::count,"Search coverage",
+            "Compare the explored and remaining search range. A visited frequency does not establish that a relay is active.");
+        survey_plot.bitmap=Bitmap::recovery_scan;
+        survey_plot.wide_bitmap=survey_plot.hide_label=true;
+        recovery(Kind::text,Field::recovery_survey,"Target search ranges and forecasts",
+            "Search progress per target. Predicted passes may be unreliable when the orbit has changed.");
+        recovery(Kind::text,Field::recovery_predictions,"Prediction updates",
+            "Review the strength of each candidate correction before saving. A single observation may reflect oscillator error.");
         return result;
     }();
     return controls;

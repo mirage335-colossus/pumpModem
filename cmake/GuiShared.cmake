@@ -31,6 +31,9 @@ if(NOT TARGET datapump_gui_application)
     src/gui/legacy/controller.cpp src/gui/legacy/keys.cpp src/gui/legacy/traffic.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
     src/gui/legacy/qth.cpp src/gui/legacy/stations.cpp src/gui/legacy/world_map.cpp src/gui/legacy/radio.cpp
     src/gui/legacy/gnss.cpp src/gui/legacy/gnss_file.cpp src/gui/legacy/ft_catalog.cpp src/gui/legacy/ft_motion.cpp
+    src/gui/recovery/beacon.cpp src/gui/recovery/relay.cpp src/gui/recovery/recurrence.cpp
+    src/gui/recovery/plan.cpp src/gui/recovery/radio.cpp src/gui/recovery/simulation.cpp
+    src/gui/recovery/tracker.cpp src/gui/recovery/controller.cpp src/gui/recovery/run.cpp src/gui/recovery/outlook.cpp
     src/gui/legacy/satellite_panel.cpp src/gui/legacy/satellite_map.cpp src/gui/legacy/satellite_passes.cpp
     src/gui/legacy/console_rig.cpp src/gui/satellite_scale.cpp src/gui/transceiver.cpp
     src/gui/matrix/satellite_map.cpp src/gui/matrix/satellite_panel.cpp src/gui/matrix/satellite_link.cpp src/gui/matrix/satellite_transfer.cpp

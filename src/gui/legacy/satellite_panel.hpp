@@ -54,6 +54,7 @@ public:
     // Use a dedicated panel and field storage for this display. No radio or
     // audio endpoint is opened by the screensaver path.
     satellite::Site time_site() {if(!initialized_)reload();return site_;}
+    unsigned applied_radius() const {return predictions_.radius_miles;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
     std::optional<ScanStation> motion_station(std::optional<ScanStation> matrix) {
         if(!initialized_)reload();
