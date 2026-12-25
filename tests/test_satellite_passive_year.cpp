@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <stdexcept>
@@ -236,11 +237,193 @@ Result replay(int id,const std::vector<Published>& series,int days,int silence_s
              <<" · no-signal survey steps "<<silence_revisits<<'\n';
     return result;
 }
+
+// Exercise a single radio scheduling competing, aged LEO predictions. The
+// receiver gets only in-aperture synthetic beacon observations after each
+// retune. Later archive elements are used solely for truth and holdout scoring.
+void constellation_replay(const std::map<int,std::vector<Published>>& rows) {
+    constexpr std::array ids{44909,24278,7530};
+    std::map<int,std::size_t> indexes;
+    std::map<int,Orbit> parents,operational;
+    std::map<int,std::vector<ScorePoint>> scores;
+    std::map<int,std::size_t> truth_index,score_index;
+    std::map<int,double> last_signal;
+    std::vector<std::size_t> allowed;
+    Predictions data;
+    data.site=station;
+    data.bind_receiver(receiver);
+    double from=-std::numeric_limits<double>::infinity();
+    for(const auto id:ids) {
+        const auto& series=rows.at(id);
+        check(series.size()>2,"constellation archive has too few updates");
+        from=std::max(from,series.front().epoch);
+        const auto mode=std::ranges::find_if(catalog(),[&](const Mode& m){
+            return m.norad==id&&direct_carrier(m);
+        });
+        check(mode!=catalog().end(),"constellation target has no direct reference");
+        indexes.emplace(id,static_cast<std::size_t>(mode-catalog().begin()));
+        parents.emplace(id,Orbit(series.front().elements));
+        data.elements.emplace(id,series.front().elements);
+        truth_index[id]=0;
+        last_signal[id]=-1.e100;
+    }
+    for(std::size_t i=0;i<catalog().size();++i)
+        if(std::ranges::find(ids,catalog()[i].norad)!=ids.end()&&direct_carrier(catalog()[i]))
+            allowed.push_back(i);
+    // Score one later true pass each week. This history is never given to
+    // the passive receiver or used in its scan schedule.
+    for(const auto id:ids) {
+        const auto& series=rows.at(id);
+        for(double checkpoint=from+7*day;checkpoint<from+70*day;checkpoint+=7*day) {
+            const auto later=std::ranges::upper_bound(series,checkpoint,{},&Published::epoch);
+            if(later==series.begin())continue;
+            const auto ti=static_cast<std::size_t>(later-series.begin()-1);
+            const Orbit truth(series[ti].elements);
+            if(const auto pass=next_excellent_pass(predict_passes(truth,station,checkpoint,day),checkpoint,5.))
+                scores[id].push_back({pass->start_utc,ti,*pass});
+        }
+    }
+    struct Score {
+        int checked=0,improved=0,missing=0,observations=0,missed_rises=0;
+        double raw=0,kept=0,raw_rise=0,kept_rise=0;
+    };
+    std::map<int,Score> totals;
+    PassiveSurvey survey;
+    const double stop=from+70*day;
+    std::optional<std::size_t> previous_direct;
+    double dwell_start=from;
+    bool overlapping=false;
+    unsigned overlap_windows=0;
+    double overlap_seconds=0.;
+    for(double utc=from;utc<stop;) {
+        for(const auto id:ids) {
+            const auto& series=rows.at(id);
+            auto& ti=truth_index[id];
+            while(ti+1<series.size()&&series[ti+1].epoch<=utc)++ti;
+        }
+        unsigned visible_targets=0;
+        for(const auto id:ids) {
+            const Orbit truth(rows.at(id)[truth_index.at(id)].elements);
+            if(const auto p=truth.at(utc,station);p&&p->elevation_deg>=5.)++visible_targets;
+        }
+        const bool overlap=visible_targets>=2;
+        if(overlap&&!overlapping)++overlap_windows;
+        overlapping=overlap;
+        // Commit completed receiver work before comparing a held-out pass.
+        for(const auto id:ids) {
+            auto& points=scores[id];
+            while(score_index[id]<points.size()&&points[score_index[id]].utc<=utc) {
+                const auto point=points[score_index[id]++];
+                survey.finish(data);
+                survey.schedule({},data,parents,operational,point.utc,false);
+                const auto& mode=catalog()[indexes.at(id)];
+                const Orbit heldout(rows.at(id)[point.truth_index].elements);
+                const auto reference=heldout.at(point.utc,station);
+                const auto raw=parents.at(id).at(point.utc,station);
+                const auto [updated,phase]=survey.reception(data,parents.at(id),point.utc);
+                const auto kept=adjusted_position(updated,point.utc,station,phase);
+                if(!reference||!raw||!kept) {++totals[id].missing;continue;}
+                const double scale=mode.downlink_hz/c;
+                const double e0=std::abs(raw->range_rate_km_s-reference->range_rate_km_s)*scale;
+                const double e1=std::abs(kept->range_rate_km_s-reference->range_rate_km_s)*scale;
+                totals[id].raw+=e0;totals[id].kept+=e1;
+                ++totals[id].checked;
+                if(e1<e0)++totals[id].improved;
+                const auto rise_error=[&](const Orbit& orbit,Adjustment correction)
+                        ->std::optional<double> {
+                    const auto passes=predict_passes(orbit,station,point.pass.start_utc-1800.,
+                                                     3600.,correction);
+                    if(passes.empty())return {};
+                    const auto nearest=std::ranges::min_element(passes,[&](const Pass& a,const Pass& b) {
+                        return std::abs(a.start_utc-point.pass.start_utc)<
+                               std::abs(b.start_utc-point.pass.start_utc);
+                    });
+                    const double error=std::abs(nearest->start_utc-point.pass.start_utc);
+                    return error<=1800.?std::optional<double>{error}:std::nullopt;
+                };
+                const auto r0=rise_error(parents.at(id),{});
+                const auto r1=rise_error(updated,phase);
+                if(!r0||!r1)++totals[id].missed_rises;
+                else {
+                    totals[id].raw_rise+=*r0;
+                    totals[id].kept_rise+=*r1;
+                }
+            }
+        }
+        survey.schedule({},data,parents,operational,utc,false);
+        // Use the latest local fit when predicting its next measurement.
+        // The live panels always pass immutable published parents into step.
+        // schedule() updates the operational map for external use, while the
+        // survey itself applies its checked local fit to each frozen parent.
+        const auto window=survey.step(data,parents,station,allowed,utc,5.,receiver);
+        std::optional<std::size_t> current_direct;
+        if(window&&window->source==PassiveSource::cw&&window->index<catalog().size())
+            current_direct=window->index;
+        if(previous_direct!=current_direct) {
+            if(previous_direct)survey.finish(data);
+            dwell_start=utc;
+        }
+        previous_direct=current_direct;
+        if(window&&current_direct) {
+            const auto& mode=catalog()[*current_direct];
+            const int id=mode.norad;
+            const auto& series=rows.at(id);
+            auto& ti=truth_index[id];
+            while(ti+1<series.size()&&series[ti+1].epoch<=utc)++ti;
+            const Orbit truth(series[ti].elements);
+            const auto position=truth.at(utc,station);
+            const bool scripted_gap=(id==7530&&std::fmod((utc-from)/day,19.)>=10.&&
+                                     std::fmod((utc-from)/day,19.)<12.);
+            if(position&&position->elevation_deg>=5.&&!scripted_gap&&utc-dwell_start>=2.&&
+               utc-last_signal[id]>=1.) {
+                const double bias=(id==44909?-2600.:id==7530?0.:-7.)+
+                    0.8*std::sin(2*std::numbers::pi*(utc-from)/(31*day));
+                const double rf=mode.beacon_hz*(1.-position->range_rate_km_s/c)+bias;
+                const double center=window->beacon_hz>0?window->beacon_hz:
+                    window->plan.rx_dial_hz+1550.;
+                if(std::abs(rf-center)<360.) {
+                    Detection d{Detection::power,utc,rf-window->plan.rx_dial_hz,12.};
+                    d.level=SignalLevel{12.,11.,13.,0.5,2400.,1.};
+                    d.center_probe=window->probe;
+                    survey.observe(Reception{*current_direct,window->plan.rx_dial_hz,std::move(d),{}},utc);
+                    last_signal[id]=utc;
+                    ++totals[id].observations;
+                }
+            }
+        }
+        const double elapsed=window?(window->blind?4.:2.):10.;
+        if(overlap)overlap_seconds+=elapsed;
+        utc+=elapsed;
+    }
+    survey.finish(data);
+    for(const auto id:ids) {
+        const auto& result=totals[id];
+        std::cout<<catalog()[indexes.at(id)].name<<" shared-radio maintenance · "<<result.observations
+                 <<" beacon readings · 2 s retune settling · "<<result.checked<<" heldouts · "<<result.improved
+                 <<" improved · mean Doppler "<<result.raw/std::max(1,result.checked)<<"/"
+                 <<result.kept/std::max(1,result.checked)<<" Hz · mean rise error "
+                 <<result.raw_rise/std::max(1,result.checked-result.missed_rises)<<"/"
+                 <<result.kept_rise/std::max(1,result.checked-result.missed_rises)<<" s · "
+                 <<result.missed_rises<<" missed rises · "<<result.missing<<" invalid\n";
+        check(result.observations>20,"shared receiver starved a satellite beacon");
+        check(result.checked>=3,"too few shared-radio heldout passes");
+        check(result.missing==0&&result.missed_rises==0&&result.improved>result.checked/2&&
+              result.kept<result.raw&&result.kept_rise<result.raw_rise,
+              "competing passive surveys did not maintain an orbit");
+    }
+    std::cout<<"shared-radio overlapping pass opportunities · "<<overlap_windows
+             <<" intervals · "<<overlap_seconds<<" sampled seconds\n";
+    check(overlap_windows>0&&overlap_seconds>0.,"fixture did not exercise overlapping passes");
+}
 }
 
 int main(int argc,char** argv) try {
     const bool year=argc>1&&std::string_view(argv[1])=="--year";
     const auto rows=archive();
+    if(argc>1&&std::string_view(argv[1])=="--constellation") {
+        constellation_replay(rows);
+        return 0;
+    }
     // The short default exercises long aging and outage without turning the
     // ordinary unit suite into an expensive year-long campaign. --year covers
     // the full frozen 2020 series and its held-out update history.

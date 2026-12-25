@@ -18,8 +18,29 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
-Automatic File Saving
-========================================
+Tunnel Modem
+==================================================
+
+Satellite only modem (there is no Console tab, only a Satellite tab).
+
+Data Pump does NOT itself receive or process received packets, packet headers, etc, due to the anti-malware primary purpose.
+
+However, certain highly valuable repeaters are (in a good way that hopefully but not assuredly should make them less likely to suffer permanent disablement) somewhat dumb, replaying a correctly received packets.
+
+
+Thus
+
+
+SONATE-2 and AO-129 .
+
+These satellites may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
+
+
+
+
+
+Automatic File Saving by Default
+==================================================
 This may be actually already implemented. The prompt text is kept here because the stakes are high.
 
 ---
@@ -37,8 +58,8 @@ Please ensure these conditions, etc, are appropriately documented in the reposit
 
 
 
-Automatic File Saving
-========================================
+Automatic File Saving and Third Party Content Processing
+============================================================
 This should already be implemented, but may be a worthwhile prompt to run from time to time.
 
 ---

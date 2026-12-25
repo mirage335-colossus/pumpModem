@@ -14,6 +14,7 @@ constexpr int spread_ms=200;
 // 50 ppm over a day. A 7.5 s FT4 phase closer than this allowance
 // to either adjacent slot cannot resolve the sign of an adjustment.
 constexpr int maximum_ms=4320;
+constexpr double drift=.050; // 50 ppm in ms/s
 bool sane(double utc) {return utc>0&&utc<253402300800.;}
 }
 
@@ -50,9 +51,26 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
     // Uplink geometry, buffering and transmitter clock error are unknown.
     const auto middle_ms=legacy::FtSlot::offset(mode).count()+legacy::ftx_waveform_samples(mode)/16.;
     const double boundary=midpoint_utc*1000.-middle_ms-2000.*range_km/299792.458;
-    const auto slot=std::llround(boundary/period)*period;
+    auto slot=std::llround(boundary/period)*period;
+    if(ft4) {
+        // Caller diversity cannot disambiguate a whole slot shared by
+        // every sender. Start conservatively. Once anchored, allow a
+        // crossing only if exactly one branch fits elapsed clock drift.
+        if(!anchor_.utc) {
+            if(std::abs(slot-boundary)>3000.)return;
+        } else {
+            const double tolerance=spread_ms+drift*std::abs(midpoint_utc-anchor_.utc);
+            const auto near=std::llround((boundary+anchor_.ms)/period)*period;
+            const double distance=std::abs(near-boundary-anchor_.ms);
+            if(period-distance<=tolerance)return;
+            if(distance<=tolerance)slot=near;
+            else if(std::abs(slot-boundary)>3000.)return;
+            // A contrary, unambiguous small vote still counts against
+            // consensus. Dropping such votes would conceal disagreement.
+        }
+    }
     const double correction=slot-boundary;
-    if(std::abs(correction)>(ft4?3000:maximum_ms))return;
+    if(std::abs(correction)>maximum_ms)return;
     const int ms=static_cast<int>(std::lround(correction));
 
     auto sender=std::ranges::find(senders_,caller,&Sender::caller);
@@ -75,20 +93,61 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
     if(midpoint_utc<=oldest->utc)return;
     *oldest={midpoint_utc,slot,ms};
     sender->latest=std::max(sender->latest,midpoint_utc);
+    track(utc);
 }
 
-std::optional<int> SatelliteClockEvidence::proposal(double utc) const {
+void SatelliteClockEvidence::adjusted(double utc) {
+    reset();
+    if(sane(utc))anchor_={utc,0};
+}
+
+void SatelliteClockEvidence::track(double utc) {
+    // At 50 ppm a ten-minute group moves at most 30 ms. Fit only
+    // non-overlapping groups, with at least an hour of leverage.
+    auto sample=consensus(utc,600.,0.,false);
+    if(!sample||sample->utc<=anchor_.utc)return;
+    if(anchor_.utc&&std::abs(sample->ms-anchor_.ms)>spread_ms+drift*(sample->utc-anchor_.utc))return;
+    anchor_=*sample;
+    if(history_.back().utc&&sample->utc-history_.back().utc<1800.)return;
+    std::shift_left(history_.begin(),history_.end(),1);
+    history_.back()=*sample;
+    slope_=0.;
+    constexpr auto capacity=std::tuple_size_v<decltype(history_)>;
+    std::array<double,capacity*(capacity-1)/2> slopes{};
+    std::size_t count=0;
+    for(const auto& p:history_) {
+        if(!p.utc||sample->utc-p.utc>lifetime)continue;
+        for(const auto& q:history_)if(q.utc-p.utc>=1800.)
+            slopes[count++]=(q.ms-p.ms)/(q.utc-p.utc);
+    }
+    if(count<3)return;
+    std::sort(slopes.begin(),slopes.begin()+count);
+    const double rate=(slopes[(count-1)/2]+slopes[count/2])/2.;
+    if(std::abs(rate)>drift+.005)return;
+    // At least two thirds of the intervals must agree with the fit
+    // at the latest pass. One timing jump is not a drift measurement.
+    unsigned points=0,agree=0;
+    for(const auto& p:history_)if(p.utc&&sample->utc-p.utc<=lifetime) {
+        ++points;
+        if(std::abs(p.ms+rate*(sample->utc-p.utc)-sample->ms)<=100.)++agree;
+    }
+    if(agree>=3&&agree*3>=points*2)slope_=std::clamp(rate,-drift,drift);
+}
+
+std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::consensus(
+        double utc,double age,double slope,bool deadband) const {
     if(!sane(utc))return {};
     struct Vote {int ms;const Sender* sender;};
     std::array<Vote,32> votes{};
     unsigned n=0;
-    const auto valid=[&](const Sample& s){return s.utc>0&&s.utc<=utc&&utc-s.utc<=lifetime;};
+    const auto valid=[&](const Sample& s){return s.utc>0&&s.utc<=utc&&utc-s.utc<=age;};
+    const auto phase=[&](const Sample& s){return s.ms+int(std::lround(slope*(utc-s.utc)));};
     for(const auto& sender:senders_) {
         if(!sender.caller||sender.disputed_until>utc)continue;
         std::array<int,5> phases{};
         unsigned count=0;
         for(const auto& s:sender.samples)if(valid(s)) {
-            phases[count++]=s.ms;
+            phases[count++]=phase(s);
             for(auto j=count-1;j&&phases[j]<phases[j-1];--j)std::swap(phases[j],phases[j-1]);
         }
         if(!count)continue;
@@ -124,17 +183,36 @@ std::optional<int> SatelliteClockEvidence::proposal(double utc) const {
     // A small apparent offset may be nothing more than receive buffering,
     // propagation asymmetry or the sender's own timing. Require the entire
     // cluster to be on one side of this engineering deadband.
-    if(votes[low].ms<=100&&votes[high-1].ms>=-100)return {};
+    if(deadband&&votes[low].ms<=100&&votes[high-1].ms>=-100)return {};
     std::optional<std::int64_t> first;
     bool diverse=false,recent=false;
+    double sum_utc=0;
+    unsigned samples=0;
     for(unsigned i=low;i<high;++i)for(const auto& s:votes[i].sender->samples) {
-        if(!valid(s)||std::abs(s.ms-votes[i].ms)>spread_ms/2||std::abs(s.ms-correction)>spread_ms)continue;
+        if(!valid(s)||std::abs(phase(s)-votes[i].ms)>spread_ms/2||std::abs(phase(s)-correction)>spread_ms)continue;
         if(first&&*first!=s.slot)diverse=true;
         first=s.slot;
+        sum_utc+=s.utc;++samples;
         recent|=utc-s.utc<=fresh;
     }
     if(!diverse||!recent)return {};
-    return correction;
+    return Point{sum_utc/samples,correction};
+}
+
+std::optional<int> SatelliteClockEvidence::proposal(double utc) const {
+    const double rate=anchor_.utc<=utc&&utc-anchor_.utc<=fresh?slope_:0.;
+    const auto fit=consensus(utc,lifetime,rate,true);
+    if(!fit)return {};
+    if(std::abs(fit->ms)<=maximum_ms)return fit->ms;
+    // All actual votes passed the hard bound in record(). With a slow
+    // 50 ppm clock the previous receipt becomes 24 h old 4.32 s late.
+    // Allow a bounded step when only extrapolation (incl. rounding) has
+    // just crossed the edge. Require a recent, independent, in-range
+    // quorum close to the limit. Never clip an out-of-range measurement.
+    if(std::abs(fit->ms)>maximum_ms+5||!rate)return {};
+    const auto recent=consensus(utc,900.,0.,true);
+    if(!recent||std::abs(fit->ms-recent->ms)>50)return {};
+    return std::clamp(fit->ms,-maximum_ms,maximum_ms);
 }
 
 } // namespace datapump::gui

@@ -15,6 +15,9 @@ struct TuningSegment {
     double rate_hz_s;
     double until_utc;
     std::uint64_t generation;
+    // Add to the host timestamp only for Matrix UTC address acquisition.
+    // Physical dial history and oscillator integration always use host time.
+    int capture_correction_ms=0;
 };
 // No callback means ordinary capture. A configured callback returning no
 // segment means that the corresponding audio cannot be assigned to a dial.

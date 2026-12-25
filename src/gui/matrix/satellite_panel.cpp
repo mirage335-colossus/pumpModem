@@ -869,7 +869,13 @@ std::string SatellitePanel::end_transmit() {
 audio::ReceiveTuning SatellitePanel::matrix_tuning() {
     if(field(F::satellite_operation).selected!="track"||field(F::satellite_rig).selected!="auto")return {};
     if(!monitor_)monitor_=std::make_shared<Monitor>();
-    return Monitor::matrix_tuning(monitor_);
+    // A listener can span several passes. Publish just a numeric phase.
+    // The audio worker latches it only when a new tuning stream begins.
+    return [tune=Monitor::matrix_tuning(monitor_),phase=capture_correction_](double utc) {
+        auto segment=tune(utc);
+        if(segment)segment->capture_correction_ms=phase->load(std::memory_order_relaxed);
+        return segment;
+    };
 }
 void SatellitePanel::matrix_data(double utc,std::uint64_t generation) {
     if(!monitoring_||!monitor_)return;
@@ -2841,12 +2847,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             utc=simulated_utc_;
         } else {
             if(!transmitting) {
-                if(last_live_utc_>utc+2.) {
+                const double measured=clock_evidence_?clock_evidence_->observation_utc(utc):utc;
+                capture_correction_->store(int(std::lround((measured-utc)*1000)),std::memory_order_relaxed);
+                if(last_live_utc_>utc+2.&&last_observed_utc_>measured+2.) {
                     live_spots_cleared_utc_.reset();
                     restore_history(utc);
                     error("UTC moved backward · listening history rechecked. Verify clock and tuning.");
                 }
-                last_live_utc_=utc;
+                last_live_utc_=utc;last_observed_utc_=measured;
                 refresh_predictions(utc,false,true);
             }
             observe(utc);
@@ -2861,13 +2869,14 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         const bool spare=!transfer_||(live_transfer()&&utc<transfer_->start_utc-30.);
         const bool local_rx=live&&visible&&spare&&!transmitting&&!geo_only()&&
             (controlled_track||operation=="maintain")&&field(F::satellite_rig).selected=="auto";
+        const double rx_utc=local_rx?last_observed_utc_:utc;
         for(std::size_t i=0;i<entries_.size();++i) {
             entries_[i].position=position(i,utc);
             if(local_rx) {
                 const auto& parent=orbits_.at(catalog()[i].norad);
-                const auto [orbit,fit]=passive_.reception(predictions_,parent,utc);
-                if(!parent.same_propagator(orbit)||fit!=correction(parent.norad(),utc))
-                    entries_[i].position=adjusted_position(orbit,utc,station,fit);
+                const auto [orbit,fit]=passive_.reception(predictions_,parent,rx_utc);
+                if(rx_utc!=utc||!parent.same_propagator(orbit)||fit!=correction(parent.norad(),utc))
+                    entries_[i].position=adjusted_position(orbit,rx_utc,station,fit);
             }
             const double age=utc-orbits_.at(catalog()[i].norad).epoch_utc();
             if(eligible(i)&&(age<0||age>7*day))stale=true;
@@ -2886,7 +2895,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         const bool free=controls&&!hold_rx&&spare;
         if(free&&controlled_track) {
             for(std::size_t i=0;i<entries_.size();++i) {
-                if(!eligible(i)||!protect_matrix(i,utc))continue;
+                if(!eligible(i)||!protect_matrix(i,rx_utc))continue;
                 if(!priority||entries_[i].position->elevation_deg>entries_[*priority].position->elevation_deg)
                     priority=i;
                 if(active_==i&&!maintaining_) {priority=i;break;}
@@ -2900,8 +2909,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                    survey_radio(mode,"listen",rx_lo_))allowed.push_back(i);
             }
             watch=passive_.step(predictions_,parents_,station,allowed,utc,0.,
-                beacon_receiver_tag(receiver_serial_));
-            if(passive_.take_receive_change())last_map_=0;
+                beacon_receiver_tag(receiver_serial_),rx_utc-utc);
+            if(passive_.take_receive_change()) {
+                protected_passes_.clear();forecasts_.clear();last_map_=0;
+            }
             if(passive_.take_changed()) {
                 forecasts_.clear();
                 if(automatic_file_saving_&&baseline_valid_&&!simulation_)try {
@@ -3662,7 +3673,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     }
                     return tracked?adjusted_position(orbits_.at(m.norad),t,station,*local):position(i,t);
                 };
-                const auto before=at(utc-.5),after=at(utc+.5);
+                const auto before=at(rx_utc-.5),after=at(rx_utc+.5);
                 const double slope=before&&after?-down*(after->range_rate_km_s-before->range_rate_km_s)/c:0;
                 if(controlled)radio_was_set_=true;
                 monitor_->tune(i,plan,scan?scan_slope_:0,controlled,scan?0:slope,device_,

@@ -13,6 +13,8 @@
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
+#include <atomic>
+#include <memory>
 #include <deque>
 #include <functional>
 #include <chrono>
@@ -70,7 +72,10 @@ public:
     const std::string& notice() const {return notice_;}
     const std::optional<Ic7100Usb>& usb() const {return usb_;}
     void source_changed();
-    void set_satellite_clock(SatelliteClockEvidence* p){clock_evidence_=p;}
+    void set_satellite_clock(SatelliteClockEvidence* p){
+        clock_evidence_=p;
+        if(!p)capture_correction_->store(0,std::memory_order_relaxed);
+    }
     void set_ft_intensive(bool enabled);
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
@@ -249,7 +254,7 @@ private:
         std::map<std::size_t,Row> rows;
     };
     std::map<int,Forecast> forecasts_;
-    double forecast_utc_=0,last_live_utc_=0;
+    double forecast_utc_=0,last_live_utc_=0,last_observed_utc_=0;
     std::optional<SatelliteTransfer> transfer_;
     struct LiveTransferContext {
         satellite::Site site;
@@ -346,6 +351,7 @@ private:
     satellite::ReferenceDwell dwell_;
     satellite::PassiveSurvey passive_;
     SatelliteClockEvidence* clock_evidence_=nullptr;
+    std::shared_ptr<std::atomic<int>> capture_correction_=std::make_shared<std::atomic<int>>(0);
     bool maintaining_=false,interim_rx_=false;
     struct ProtectedPass {
         satellite::Orbit orbit;

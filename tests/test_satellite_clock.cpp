@@ -100,8 +100,56 @@ void denied() {
     f.wait(11701);
     check(f.attempts==2&&f.correct&&f.clock.status().starts_with("Applied "),"permission failure could not recover");
 }
+
+void drifting(int ppm,bool sparse=false) {
+    Fixture f;
+    f.clock.cancel();
+    std::atomic<int> applied=0;
+    double offset=0.;
+    int previous=-86400,announced=-1;
+    int steps=0;
+    f.control.set=[&](std::int64_t target,auto when,std::stop_token) {
+        const double elapsed=std::chrono::duration<double>(when-f.origin).count();
+        applied=int(std::llround((target*.000001-(epoch+elapsed+offset)) * 1000.));
+    };
+    // Boundary case with regular reports and a daily two-hour interruption.
+    // Also try sparse 97-minute opportunities, unequal transmitter timing,
+    // one outlier, and skipped passes. No true time enters the estimator.
+    const int interval=sparse?97*60:900;
+    for(int t=0;t<=7*86400;t+=5) {
+        if(t)offset+=ppm*1.e-6*5.;
+        const double utc=epoch+t+offset;
+        if(t%interval==0&&(t%86400<51000||t%86400>=58200)) {
+            for(unsigned i=1;i<=(sparse?5u:4u);++i) {
+                const double error=!sparse?0.:i==5?.65:.014*(i-2.5)+.004*std::sin(t+i);
+                const double middle=utc-i*7.5+2.972+2.*1500./299792.458+error;
+                f.clock.evidence.observe_legacy(true,i,middle,30.,1500.,utc);
+            }
+        }
+        const auto tick=[&] {
+            f.clock.tick(f.origin+std::chrono::seconds(t),epoch+t+offset,true,true,true,f.path,f.control);
+        };
+        tick();
+        if(f.clock.status().find(" min · cancel")!=std::string::npos&&announced<0)announced=t;
+        if(!f.clock.status().starts_with("Applying"))continue;
+        for(int i=0;i<1000&&!applied;++i)std::this_thread::sleep_for(1ms);
+        const int step=applied.exchange(0);
+        std::cout<<"drift "<<ppm<<" ppm at "<<t<<" s, "<<step<<" ms, prior offset "<<offset<<" s\n";
+        check(t-previous>=86400&&announced>=0&&t-announced>=10800,"notice or daily guard was bypassed");
+        check(step*ppm<0&&std::abs(step)>=1000&&std::abs(step)<=4320,"FT4 wrap reversed or exceeded adjustment");
+        offset+=step*.001;
+        check(std::abs(offset)<.015,"drift fit dated the clock step to an earlier observation");
+        for(int i=0;i<1000&&f.clock.status().starts_with("Applying");++i) {
+            std::this_thread::sleep_for(1ms);tick();
+        }
+        check(f.clock.status().starts_with("Applied "),"clock step or publication failed");
+        previous=t;announced=-1;++steps;
+    }
+    check(steps==7,"continuous drift starved a daily clock update");
+}
 }
 int main() try {
     update();below_threshold();invalidation();denied();
+    drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

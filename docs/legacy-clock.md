@@ -69,9 +69,13 @@ pending proposal. Simulations, replays and Screensaver cannot adjust time.
 
 - Automatic changes require at least **1 second** of estimated drift.
   The outer limit is **4.32 seconds** in either direction, the drift of
-  a 50 ppm oscillator in 24 hours. FT4 repeats every 7.5 seconds, so an
-  FT4 measurement beyond ±3 seconds is ambiguous within this allowance
-  and cannot supply a vote. FT8 can cover the full allowance.
+  a 50 ppm oscillator in 24 hours. FT4 repeats every 7.5 seconds. On
+  acquisition the receiver rejects FT4 offsets beyond ±3 seconds. Once
+  it has a recent group estimate or a completed clock adjustment, it can
+  follow drift across a slot boundary if only one slot fits the elapsed
+  drift allowance and 200 ms tolerance. If a long gap makes two slots
+  possible, it waits for unambiguous evidence. FT8 can cover the full
+  allowance. Start with the computer clock within a few seconds of UTC.
 - The receiver compares fitted burst midpoints with the local slot
   schedule and estimates both propagation legs using the local slant
   range. It needs at least three distinct callers and two different
@@ -81,8 +85,21 @@ pending proposal. Simulations, replays and Screensaver cannot adjust time.
   At most 32 caller identifiers and five numeric samples per caller stay
   in memory. Votes expire after six hours. At least one agreeing sample
   must be no more than four hours old when the update runs.
+- Short groups of agreeing callers can establish drift. The receiver
+  keeps up to 16 estimates from ten-minute intervals at least 30 minutes
+  apart. It takes the median slope between pairs spanning at least
+  30 minutes, requires at least three points and checks agreement with
+  at least two thirds of them. A fit projects the votes to now at up to
+  50 ppm. This keeps an ordinary slow change from repeatedly restarting
+  the notice. An abrupt revision still starts a fresh notice.
 - The limit is one successful adjustment per rolling 24 hours. Data Pump
-  rechecks the latest receipt immediately before requesting the change.
+  can display the three-hour notice during the daily waiting period.
+  A slow clock can reach the daily limit a few seconds late. If only
+  extrapolation puts the estimate up to 5 ms outside the limit, a new
+  in-range quorum in the last 15 minutes within 50 ms of that forecast
+  can support the maximum 4.32-second step. Larger measured offsets
+  never qualify. Data Pump rechecks the latest receipt immediately
+  before requesting the change.
   The timestamped `-clock.txt` file in the predictions directory contains
   only the adjusted UTC in Unix milliseconds and signed change in
   milliseconds. Keep receipts in place for the limit to survive restarts.
@@ -90,6 +107,25 @@ pending proposal. Simulations, replays and Screensaver cannot adjust time.
   directory with hard-link support. A failure calls for checking the
   system clock and file permissions. The OS clock and a file cannot be
   changed atomically together.
+
+**While waiting**, a usable estimate can already help receive a page.
+With Auto clock enabled, the passive survey dates each received signal
+and calculates its expected motion on the same estimated UTC. Matrix
+also centers its receive time search on that estimate for a new tuning
+stream. The mapping stays fixed through the message and its quiet slots.
+The one-second threshold and notice govern changes to the system clock.
+The receive estimate does not move a scheduled launch, set the radio's
+transmit frequency or generate a reply.
+
+The native `satellite_clock` test advances a simulated station by seven
+days with a fake clock setter. The ±50 ppm cases use four regularly
+heard callers. The ±35 ppm cases use 97-minute opportunities, varying
+caller errors and a fifth caller 650 ms off time. Both include daily
+reception gaps. All four cases made seven adjustments with less than
+15 ms residual error immediately after each step. This is a test of the
+estimator under those assumptions. At 50 ppm the entire daily allowance
+is already consumed. Longer outages, delays for protected radio work or
+an incorrect initial clock can leave the station outside the allowed range.
 
 FT timing is unauthenticated. It estimates the nearest slot using the
 host's date and time. Whole-slot errors, correlated sender errors,

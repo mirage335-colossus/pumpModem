@@ -16,8 +16,13 @@ std::string amount(int delta) {
 
 SatelliteClock::~SatelliteClock(){cancel_.request_stop();}
 void SatelliteClock::clear_notice() {
-    proposed_.reset();
+    proposed_.reset();last_proposal_.reset();
     notice_seconds_=0;
+}
+bool SatelliteClock::discontinuity(Time now,double utc) const {
+    if(!last_tick_||!last_utc_)return false;
+    const double elapsed=std::chrono::duration<double>(now-*last_tick_).count();
+    return elapsed<0.||std::abs((utc-*last_utc_)-elapsed)>.075;
 }
 void SatelliteClock::cancel() {
     cancel_.request_stop();
@@ -34,7 +39,7 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
             const bool recorded=worker_.get();
             status_="Applied "+amount(applying_)+(recorded?" · daily limit":" · clock receipt failed");
             success_=now;receipt_=utc;checked_=true;
-            evidence.reset();clear_notice();
+            evidence.adjusted(utc);clear_notice();
             last_tick_=now;last_utc_=utc;
             return;
         } catch(const std::exception&) {
@@ -47,7 +52,7 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
     }
     if(!std::isfinite(utc)||utc<1||utc>253402300799.) {cancel();return;}
     const double elapsed=last_tick_?duration<double>(now-*last_tick_).count():0.;
-    const bool jumped=elapsed<0.||(last_utc_&&std::abs((utc-*last_utc_)-elapsed)>.075);
+    const bool jumped=discontinuity(now,utc);
     last_tick_=now;last_utc_=utc;
     if(jumped) {
         evidence.reset();clear_notice();checked_=false;
@@ -69,24 +74,34 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
             retry_=now+15min;return;
         }
     }
-    if((success_&&now-*success_<24h)||(receipt_&&utc-*receipt_<86400.)) {
-        if(!status_.starts_with("Applied "))status_="Daily limit · already adjusted";
-        clear_notice();return;
-    }
+    // Announce the next adjustment while the daily limit is in force.
+    // Waiting another three hours after it expires would exceed a full
+    // day's 50 ppm allowance even with continuous observations.
+    double remaining=receipt_?std::max(0.,86400.-(utc-*receipt_)):0.;
+    if(success_)remaining=std::max(remaining,duration<double>(24h-(now-*success_)).count());
     const auto next=evidence.proposal(utc);
     if(!next||*next==0||*next< -4320||*next>4320) {
-        clear_notice();status_="Waiting for FT4/FT8 agreement";return;
+        clear_notice();
+        if(remaining<=0)status_="Waiting for FT4/FT8 agreement";
+        else if(!status_.starts_with("Applied "))status_="Daily limit · already adjusted";
+        return;
     }
     if(std::abs(*next)<1000) {
         clear_notice();status_=amount(*next)+" · below 1 s threshold";return;
     }
     // Count only intervals during which the notice can be seen. A long
     // suspension, hidden tab or material change cannot authorize a step.
-    if(!proposed_||std::abs(*proposed_-*next)>100||(*proposed_>0)!=(*next>0)) {
+    // Compare with the original notice, not just the preceding sample.
+    // Gradual drift is expected, but a staircase of abrupt revisions
+    // must not move the proposal arbitrarily far during the wait.
+    if(!proposed_||std::abs(*proposed_-*next)>100.+.050*notice_seconds_||(*proposed_>0)!=(*next>0)||
+       (last_proposal_&&std::abs(*last_proposal_-*next)>100.+.050*elapsed)) {
         proposed_=next;notice_seconds_=0.;
     } else if(elapsed<=5.)notice_seconds_+=elapsed;
-    if(notice_seconds_<wait_seconds) {
-        status_=amount(*next)+" in "+std::to_string(int(std::ceil((wait_seconds-notice_seconds_)/60.)))+
+    last_proposal_=next;
+    if(notice_seconds_<wait_seconds||remaining>0) {
+        const double delay=std::max(remaining,wait_seconds-notice_seconds_);
+        status_=amount(*next)+" in "+std::to_string(int(std::ceil(delay/60.)))+
             " min · cancel on Screensaver";
         return;
     }

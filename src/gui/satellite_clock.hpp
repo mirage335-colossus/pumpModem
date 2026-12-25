@@ -17,6 +17,7 @@ class SatelliteClock {
 public:
     using Time=std::chrono::steady_clock::time_point;
     SatelliteClockEvidence evidence;
+    bool discontinuity(Time now,double utc) const;
     const std::string& status() const {return status_;}
     void cancel();
     ~SatelliteClock();
@@ -26,7 +27,7 @@ private:
     std::string status_="Waiting for FT4/FT8 agreement";
     std::optional<Time> last_tick_,success_;
     std::optional<double> last_utc_,receipt_;
-    std::optional<int> proposed_;
+    std::optional<int> proposed_,last_proposal_;
     Time retry_{};
     double notice_seconds_=0;
     bool checked_=false;

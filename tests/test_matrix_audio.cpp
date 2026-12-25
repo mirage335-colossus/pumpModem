@@ -2670,6 +2670,73 @@ void require_live_satellite_tuning() {
         throw std::runtime_error("Matrix uncorrected satellite fixture unexpectedly recovered the target");
     if (std::ranges::find(cross_channel, word) != cross_channel.end())
         throw std::runtime_error("Matrix combined DATA history across a tuning generation change");
+
+    // Model two stations whose undisciplined clocks are four seconds to
+    // opposite sides of UTC. A transmission scheduled by the other station
+    // can then land eight seconds away from this capture's host timestamp.
+    // The receiver's local correction removes only its own four seconds.
+    // Keep physical tuning on host UTC and correct the capture's UTC label.
+    const auto saved_iq_rate=fixture_iq_rate;
+    const auto paging = [&](int tx_clock_ms, int rx_clock_ms, int correction_ms) {
+        constexpr std::uint16_t page_word=0x2a5;
+        constexpr std::size_t quiet_slots=5;
+        // Match the common Satellite Auto rate and spacing with actual
+        // ciphertext-derived MFSK. The other live-tuning fixture above
+        // remains on its original profile.
+        const Profile paging_profile{.copies=1,.address_mode=AddressMode::utc,
+            .waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
+        fixture_iq_rate=paging_profile.iq_rate();
+        const auto paging_start=utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}},paging_profile);
+        const auto signal_schedule=expected_utc_schedule(paging_profile,key,paging_start,0);
+        const auto signal=modulate_audio(paging_profile,signal_schedule,page_word,.22f);
+        const double observed_offset=(rx_clock_ms-tx_clock_ms)/1000.;
+        const auto host_capture=paging_start+duration_cast<UtcTime::duration>(
+            duration<double>(observed_offset))-milliseconds(250);
+        capture_segments={{0,host_capture}};
+        captured.assign(lead+signal.size()+paging_profile.audio_samples(
+            (paging_profile.receive_tail_slots(1,quiet_slots)+1)*paging_profile.block_samples()),0.f);
+        std::copy(signal.begin(),signal.end(),captured.begin()+static_cast<std::ptrdiff_t>(lead));
+        // Use identical receiver noise before, during and after each page.
+        // A stream of exact zeroes can also mean disconnected capture.
+        std::mt19937 page_rng(8251);
+        auto page_noise=noise;
+        page_noise.reset();
+        for(auto& value:captured)value+=page_noise(page_rng);
+        Search page_search=search;
+        page_search.quiet_slots=quiet_slots;
+        std::vector<std::uint16_t> page_data;
+        bool completed=false;
+        const audio::ReceiveTuning page_tuning=[&](double host_utc)->std::optional<audio::TuningSegment> {
+            // This is the dial model. It receives the local host timestamp,
+            // while capture correction is applied once by the audio path.
+            // Changing the suggestion within one tuning generation must not
+            // move the already established sample-to-UTC mapping.
+            const int suggested=host_utc<duration<double>(host_capture.time_since_epoch()).count()+.35?
+                correction_ms:correction_ms+(correction_ms>0?-2000:2000);
+            return audio::TuningSegment{0.,0.,host_utc+1.,7,suggested};
+        };
+        listen(paging_profile,key,page_search,"fixture",[&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            for(const auto& receipt:update.receipts) {
+                if(receipt.decision==Decision::data&&receipt.payload)page_data.push_back(*receipt.payload);
+                completed|=receipt.decision==Decision::complete;
+            }
+        },{},{},{},{},false,page_tuning);
+        return std::pair{page_data,completed};
+    };
+    const auto early= paging(+4000,-4000,+4000);
+    const auto late = paging(-4000,+4000,-4000);
+    const auto early_uncorrected=paging(+4000,-4000,0);
+    const auto late_uncorrected=paging(-4000,+4000,0);
+    capture_segments.clear();
+    captured.clear();
+    fixture_iq_rate=saved_iq_rate;
+    if(early.first!=std::vector<std::uint16_t>{0x2a5}||!early.second||
+       late.first!=std::vector<std::uint16_t>{0x2a5}||!late.second)
+        throw std::runtime_error("Matrix satellite paging missed a locally corrected eight-second peer-clock gap or five quiet slots");
+    if(std::ranges::find(early_uncorrected.first,0x2a5)!=early_uncorrected.first.end()||
+       std::ranges::find(late_uncorrected.first,0x2a5)!=late_uncorrected.first.end())
+        throw std::runtime_error("Matrix satellite paging fixture unexpectedly acquired beyond its uncorrected UTC window");
 }
 
 void require_wide_if_conversion() {

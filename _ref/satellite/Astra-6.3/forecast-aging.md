@@ -240,6 +240,51 @@ with the checked drag fit. A dense six-pass history often covers too little
 time to constrain curvature. Keep the simpler fit if either later pass
 fails to support the addition.
 
+### Shared-radio constellation replay
+
+Run `build/dev/test_satellite_passive_year --constellation` for the
+70-day one-radio scenario. It starts RS-44, FO-29 and AO-7 from their first
+archived elements, drives the production scheduler across all enabled direct
+beacons and competing relay/passband search windows, and applies a two-second
+settling interval whenever the selected reference changes. Direct CW
+observations are supplied only after the scheduler's radio plan reaches the
+reference, the spacecraft is above 5°, and the signal lies within 360 Hz of
+the selected search center. Observations include an RS-44 offset, small
+common wander, and recurring two-day AO-7 gaps. No later archived elements
+reach the prediction or observation path.
+
+Weekly checks use each object's later archive solely as truth. Each check
+measures both Doppler at the next predicted rise and the error in the predicted
+5° rise time. The replay also measures intervals when at least two targets are
+simultaneously above 5°, while the one receiver remains limited to one
+frequency. Its output reports per-satellite beacon readings and heldouts,
+original and maintained mean errors, missing rises, plus the number and
+sampled duration of overlap intervals. Regression gates require observations
+and improving, available rise and Doppler estimates for every target.
+
+One run yielded the following results. Values are **original → maintained**
+mean absolute held-out error. All nine checked passes per satellite had a
+usable 5° rise prediction.
+
+| Satellite | Beacon readings | Improved Doppler checks | Rise timing error | Rise Doppler error |
+| --- | ---: | ---: | ---: | ---: |
+| RS-44 | 107,352 | 8 / 9 | 1.743 → 0.126 s | 9.869 → 0.543 Hz |
+| FO-29 | 80,820 | 9 / 9 | 26.283 → 0.037 s | 211.503 → 0.348 Hz |
+| AO-7 A | 82,373 | 9 / 9 | 22.362 → 0.253 s | 7.472 → 0.133 Hz |
+
+Across the three targets, the receiver encountered **85 overlapping-pass
+intervals**, totaling **39,362 sampled seconds**. Each target's nine heldout
+passes had no missed rise.
+
+This is a deterministic scheduler/estimator regression, not a live satellite
+availability claim. Its clean synthetic beacons omit audio acquisition noise,
+fading, oscillator drift, orbit maneuvers, radio-control latency beyond the
+two-second settling allowance, and traffic from other stations. It does not
+show that every constellation signal can be observed often enough, nor that
+all three orbits can be held indefinitely with one station. Telemetry, FM
+center and relayed FT observations are covered in other receiver tests and
+are not used as independent orbital truth in this particular replay.
+
 These checks use later publications as proxies for the physical orbit.
 They assume precise UTC, a fixed station and clean in-band detections.
 They do not exercise RF acquisition from noisy recordings, real spacecraft

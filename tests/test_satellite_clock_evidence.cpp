@@ -110,10 +110,23 @@ void calibrated_caller(bool ft4) {
     evidence.observe_legacy(ft4,3,third.utc,10.,range,third.utc+10.);
     check(evidence.proposal(epoch+60.)==440,"independent Legacy measurement was lost");
 }
+void slot_ambiguity() {
+    for(int sign:{-1,1}) {
+        SatelliteClockEvidence evidence;
+        evidence.adjusted(epoch);
+        // 27 hours without signals at 50 ppm. Nearest-slot voting
+        // would accept an opposite-sign 2640 ms correction.
+        constexpr int slots=27*3600/15;
+        for(int i=0;i<4;++i)add(evidence,burst(i+1,slots+i,sign*4860));
+        check(!evidence.proposal(epoch+27*3600+90.),"lost FT4 slot count produced a reversed step");
+        for(int i=0;i<4;++i)add(evidence,burst(i+1,slots+i,sign*4050,false));
+        check(evidence.proposal(epoch+27*3600+90.)==sign*4050,"FT8 did not restore an unambiguous phase");
+    }
+}
 }
 
 int main() try {
-    consensus();boundaries();calibrated_caller(true);calibrated_caller(false);
+    consensus();boundaries();slot_ambiguity();calibrated_caller(true);calibrated_caller(false);
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';return 1;

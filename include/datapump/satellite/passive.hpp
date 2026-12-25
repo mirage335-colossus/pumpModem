@@ -30,9 +30,11 @@ public:
     PassiveSurvey& operator=(const PassiveSurvey&)=delete;
     void reset();
     void observe(const Reception&,double now);
+    // Radio detections and now are in host time. Apply the estimate only
+    // to receive geometry and to the copy used for orbit learning.
     std::optional<PassiveWindow> step(Predictions&,const std::map<int,Orbit>&,
         Site,std::span<const std::size_t> allowed,double utc,double minimum_elevation_deg,
-        std::uint64_t receiver_tag);
+        std::uint64_t receiver_tag,double clock_seconds=0.);
     // Disk eligibility is separate from a display-only RX change.
     bool take_changed();
     bool take_receive_change();

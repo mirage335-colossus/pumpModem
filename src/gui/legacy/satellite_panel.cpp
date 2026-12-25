@@ -1421,6 +1421,7 @@ bool SatellitePanel::poll(double utc,const legacy::Config& config,bool sending) 
 
 void SatellitePanel::update_references(double utc,bool observe,bool sending) {
     const bool maintaining=f(F::legacy_sat_operation).selected=="maintain";
+    const double observed=clock_&&maintaining?clock_->observation_utc(utc):utc;
     // Monitor epochs also change on every deliberate retune. Its audio
     // queue is already fenced at that boundary. Keep independent pass
     // evidence for the same receiver, station and parent across visits.
@@ -1429,10 +1430,10 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
     // Never activate future validation data as the local clock catches up.
     if(!forecast_||utc<map_now_) {
         bool removed=std::erase_if(predictions_.adjustments,[&](const auto& item) {
-            return item.second.reference_utc>utc;
+            return item.second.reference_utc>observed;
         })!=0;
         for(auto& [id,history]:predictions_.observations)
-            removed|=std::erase_if(history,[&](const auto& s){return s.utc>utc;})!=0;
+            removed|=std::erase_if(history,[&](const auto& s){return s.utc>observed;})!=0;
         if(removed) {
             recovery_.reset();
             survey_.reset();
@@ -1607,8 +1608,9 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             for(std::size_t i=0;i<catalog().size();++i)
                 if(!catalog()[i].geostationary())allowed.push_back(i);
         } else if(pinned&&!catalog()[*pinned].geostationary())allowed.push_back(*pinned);
+        const double observed=clock_?clock_->observation_utc(utc):utc;
         passive_window=survey_.step(predictions_,parents_,tracking_site(),allowed,utc,minimum,
-                                    beacon_receiver_tag(usb_.serial));
+                                    beacon_receiver_tag(usb_.serial),observed-utc);
         if(survey_.take_receive_change()){forecast_.reset();map_.invalidate();}
         if(survey_.take_changed()) {
             forecast_.reset();map_.invalidate();save_validated_learning();

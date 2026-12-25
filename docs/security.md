@@ -106,6 +106,9 @@ The clock path accepts no received text or variable-length payloads.
 World map clock changes require a held reading and an operator request.
 The separate [satellite Auto clock preference](legacy-clock.md#automatic-satellite-clock-adjustments)
 can authorize a bounded phase change and a two-number local receipt.
+The receiver can also use the bounded estimate immediately to date
+passive measurements and center Matrix satellite acquisition. This
+receive-only estimate cannot arm transmission or change a queued launch.
 It never accepts an absolute calendar time, text, a filename or a command
 from an FT transmission. Multiple consistent false senders can still
 deceive it. Turn it off on Screensaver when an independent clock is preferable.

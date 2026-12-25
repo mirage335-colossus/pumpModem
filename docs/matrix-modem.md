@@ -1299,6 +1299,20 @@ Timestamp loss or recovery can update the UTC prior while continuous PCM keeps
 its DATA-established lock. Clock error, propagation and timestamp error share
 the default six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/webaudio/#dom-baseaudiocontext-currenttime)
 
+With [satellite Auto clock](legacy-clock.md#automatic-satellite-clock-adjustments)
+enabled, **Track Matrix** can date a new receive stream using the local
+FT phase estimate. Each tuning generation latches one signed correction
+of at most 4.32 seconds. The dial timeline and sample rate remain on
+their original clocks. The receiver still tries the full UTC search and
+requires physical quiet to close the message. In the native
+`test_matrix_audio --live-satellite-tuning` fixture, two clocks four
+seconds either side of UTC put the page eight seconds from the original
+search center. Applying the local four-second estimate recovered the
+coded MFSK word in both directions and completed after five quiet slots.
+The uncorrected controls missed that word. This tests date alignment
+with generated audio. It assumes an available estimate and says nothing
+about the strength or availability of the satellite downlink.
+
 **Clock sync on the Console** lets an operator who knows the clock and path
 errors narrow the set of possible scheduled starts. It applies with or without
 FHSS. A synchronized computer clock and a disciplined radio or audio oscillator

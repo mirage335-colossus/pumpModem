@@ -2159,7 +2159,11 @@ respectively. Matrix can interrupt any visit. Repeated misses widen the
 search while retaining regular visits near the expected frequency. If
 the forecast has aged enough to put visibility in doubt, gaps between
 predicted passes also allow fixed-dial searches across the Doppler range.
-A visible pass preempts this blind search.
+A visible pass preempts this blind search. The receiver keeps separate
+positions in its predicted and blind sweeps. Blind passband visits step
+through absolute downlink frequencies at most 1.8 kHz apart, including
+the Doppler limits and known relay displacement. This avoids repeatedly
+missing the same strips of spectrum when passes interrupt the sweep.
 
 | Signals | What can improve |
 | --- | --- |
@@ -2207,13 +2211,32 @@ exports and simulations. A fit to local Doppler can still identify the
 wrong spacecraft or predict a distant path poorly. Check another pass
 before relying on it.
 
-For the default-on **Auto clock** preference on Screensaver, see
-[satellite timing](legacy-clock.md#automatic-satellite-clock-adjustments).
+The default-on **Auto clock** preference on Screensaver lets the receiver
+use [satellite timing](legacy-clock.md#automatic-satellite-clock-adjustments)
+from independent FT callers while an OS clock change is pending. The
+survey applies the estimate to both the Doppler prediction and the
+observation timestamp. Track Matrix uses it for receive geometry and the
+[UTC address search](matrix-modem.md#utc-addressing-and-acquisition). It leaves the transmit calendar
+and the on-air ciphertext unchanged. A steady spacecraft carrier can
+improve orbit predictions without providing any UTC slot information.
+
+If a timing estimate appears or disappears, the survey checks whether
+the observation times still agree with elapsed time. When a correction
+changes by more than 200 ms and the time bases disagree beyond the
+200 ms and 50 ppm allowance, the survey starts fresh training. It
+discards queued samples and incompatible local fits from that session.
+Published elements and files remain intact. A system clock adjustment
+which takes over the same correction preserves the dated history.
+The native `satellite_passive` test acquires ±2.5 seconds of correction
+after two simulated RS-44 passes, trains on five fresh passes and checks
+the next pass before using any of its measurements.
 
 An always-on receiver still needs enough independent passes. If the orbit
 changes abruptly or signals disappear for too long, load fresh elements.
 The [year replay](../_ref/satellite/Astra-6.3/forecast-aging.md#one-year-of-passive-maintenance)
 measures this method with synthetic observations and archived elements.
+The [shared-radio replay](../_ref/satellite/Astra-6.3/forecast-aging.md#shared-radio-constellation-replay)
+tests competing passes and outages on one simulated receiver.
 
 ### Passive recovery
 
@@ -2290,8 +2313,9 @@ for the next start. In Simulation, Reset learning clears only
 the simulated survey and its history. Finish or cancel a pending transfer
 first.
 
-Check the computer clock before saving. At startup and after a backward
-clock jump of more than two seconds, the live receiver drops observations
+Check the computer clock before saving. At startup and after both host
+and estimated observation time move backwards by more than two seconds,
+the live receiver drops observations
 and fit references dated in the future. A running transmission defers
 this check. An adjustment only applies from its reference time onward.
 

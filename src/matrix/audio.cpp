@@ -1521,6 +1521,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::uint64_t tuning_clock_frame = 0;
             std::uint64_t stream_origin = 0;
             std::optional<std::uint64_t> tuning_generation;
+            int capture_correction_ms = 0;
             bool tuning_gap = false;
             const auto reset_stream = [&] {
                 observation_utc_zero.reset();
@@ -1626,12 +1627,19 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                         } else {
                             if (tuning_generation && *tuning_generation != segment->generation) break_tuning();
                             const bool new_stream = tuning_gap || !tuning_generation;
-                            if (new_stream) stream_origin = input_frame;
+                            if (new_stream) {
+                                stream_origin = input_frame;
+                                // Freeze the date mapping through DATA and quiet. Never
+                                // move a dial boundary or change the PCM sample clock.
+                                const int ms = segment->capture_correction_ms;
+                                capture_correction_ms = ms >= -4320 && ms <= 4320 ? ms : 0;
+                            }
                             if (new_stream || (first == 0 && item->date)) {
                                 // After a skipped interval IQ sample zero is
                                 // the first *assigned* PCM frame. Keep absolute
                                 // frame indices for the dial clock only.
-                                date = CaptureDate{utc, step, tuning_clock->source, tuning_clock->uncertainty_seconds};
+                                date = CaptureDate{utc + .001L * capture_correction_ms, step,
+                                                   tuning_clock->source, tuning_clock->uncertainty_seconds};
                                 dated_pcm = input_frame - stream_origin;
                             }
                             tuning_generation = segment->generation;

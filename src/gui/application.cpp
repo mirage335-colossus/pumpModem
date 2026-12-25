@@ -501,8 +501,13 @@ bool Application::tick() {
         const bool clock_page=audio_allowed()&&!impl_->overlay&&impl_->started_session&&
             (page()==ui::Page::legacy_satellite||
              (page()==ui::Page::matrix_satellite&&field(ui::Field::matrix_source).selected!="simulation"));
-        const bool gathering=clock_page&&impl_->auto_clock.checked;
-        auto* const timing=gathering?&impl_->satellite_clock.evidence:nullptr;
+        const bool gathering=clock_page&&impl_->auto_clock.checked&&impl_->clock_armed;
+        // The asynchronous setter may have stepped the OS clock since
+        // the preceding tick. Never add that correction a second time
+        // while polling the modems before tick() retires the old votes.
+        const bool stepped=gathering&&impl_->satellite_clock.discontinuity(Clock::now(),
+            std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+        auto* const timing=gathering&&!stepped?&impl_->satellite_clock.evidence:nullptr;
         impl_->matrix_controller.set_satellite_clock(timing);
         impl_->legacy_controller.set_satellite_clock(timing);
         const bool was_replaying=impl_->legacy_controller.replaying();
@@ -519,10 +524,10 @@ bool Application::tick() {
             const auto stamp=Clock::now();
             const double utc=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             std::filesystem::path root;
-            if(gathering&&impl_->clock_armed)try {
+            if(gathering)try {
                 root=datapump::satellite::prediction_directory();
             } catch(const std::exception&) {}
-            impl_->satellite_clock.tick(stamp,utc,gathering,safe,impl_->clock_armed,
+            impl_->satellite_clock.tick(stamp,utc,clock_page,safe,impl_->clock_armed,
                                         root,fast_ui::system_clock_control());
             auto text=clock_page?impl_->satellite_clock.status():"Live satellite reception only";
             if(text!=impl_->clock_status.text) {

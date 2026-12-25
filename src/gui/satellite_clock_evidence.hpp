@@ -16,7 +16,14 @@ public:
                         double timing_error_samples,double range_km,double utc);
     // Signed milliseconds to add to the local system clock.
     std::optional<int> proposal(double utc) const;
-    void reset() {senders_={};}
+    // Only the observing station's estimate of physical time. Hardware
+    // acknowledgements, slot evidence and scheduled TX keep host timestamps.
+    double observation_utc(double host) const {
+        return host+.001*proposal(host).value_or(0);
+    }
+    void reset() {*this={};}
+    // A completed step is a phase reference, never a new caller vote.
+    void adjusted(double utc);
 private:
     void record(bool ft4,std::uint32_t caller,double midpoint_utc,double range_km,double utc);
     struct Sample {
@@ -30,6 +37,14 @@ private:
         double latest=0,disputed_until=0;
     };
     std::array<Sender,32> senders_{};
+    struct Point {double utc=0;int ms=0;};
+    // Independent, short consensus intervals give the clock rate without
+    // extrapolating from any one caller's successive transmissions.
+    std::array<Point,16> history_{};
+    Point anchor_{};
+    double slope_=0; // milliseconds per second of host time
+    std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
+    void track(double utc);
 };
 
 } // namespace datapump::gui

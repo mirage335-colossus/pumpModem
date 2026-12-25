@@ -63,8 +63,9 @@ std::vector<Channel> channels(const Mode& m) {
 struct Evidence {
     BeaconTrack track;
     Recovery recovery;
-    double visit=0,blind_visit=0,heard=0;
-    unsigned visits=0,misses=0,wide=0,blind_tiles=0;
+    std::optional<Adjustment> trained_phase;
+    double visit=0,blind_visit=0,heard=0,first_sample=0;
+    unsigned visits=0,misses=0,wide=0,blind_tiles=0,passband_tiles=0;
     bool initialized=false;
 };
 struct LocalOrbit {
@@ -108,14 +109,15 @@ struct PassiveSurvey::Impl {
     std::optional<Site> site;
     std::uint64_t receiver=0;
     unsigned radius=0;
-    double last=0;
+    double last=0,last_host=0;
+    std::chrono::steady_clock::time_point last_poll{};
     bool changed=false,receive_change=false;
     std::map<Key,Evidence> sources;
     std::map<std::size_t,RelayTracking> relays;
     std::map<Key,Adjustment> auxiliary;
     std::map<int,LocalOrbit> local;
     ObservedStore store;
-    std::map<int,double> saved,rejected;
+    std::map<int,double> saved,rejected,retired;
     Orbits parents;
     std::optional<Visit> current;
     std::vector<Reception> incoming;
@@ -131,13 +133,13 @@ struct PassiveSurvey::Impl {
 
     void clear() {
         ++revision;
-        site.reset();receiver=0;last=0;changed=receive_change=false;
+        site.reset();receiver=0;last=last_host=0;changed=receive_change=false;
         sources.clear();relays.clear();auxiliary.clear();local.clear();parents.clear();
-        saved.clear();rejected.clear();
+        saved.clear();rejected.clear();retired.clear();
         incoming.clear();current.reset();message.clear();
     }
-    void bind_parents(const Orbits& all,Site station,unsigned miles,std::uint64_t tag,double utc) {
-        if(site!=station||receiver!=tag||radius!=miles||utc<last-2.) {
+    void bind_parents(const Orbits& all,Site station,unsigned miles,std::uint64_t tag) {
+        if(site!=station||receiver!=tag||radius!=miles) {
             clear();parents=all;site=station;receiver=tag;radius=miles;
             return;
         }
@@ -151,7 +153,7 @@ struct PassiveSurvey::Impl {
         bool replaced=false;
         for(const auto& [id,o]:parents)if(!all.contains(id)||!all.at(id).same_propagator(o)) {
             replaced=true;
-            local.erase(id);saved.erase(id);rejected.erase(id);
+            local.erase(id);saved.erase(id);rejected.erase(id);retired.erase(id);
         }
         if(replaced) {
             if(current&&stale(current->key.first)){current.reset();incoming.clear();}
@@ -161,6 +163,53 @@ struct PassiveSurvey::Impl {
             std::erase_if(relays,[&](const auto& s){return stale(s.first);});
         }
         if(replaced||all.size()!=parents.size())parents=all;
+    }
+    void clock_transition(Predictions& data,double host,double utc) {
+        const auto now=std::chrono::steady_clock::now();
+        const double elapsed=std::chrono::duration<double>(now-last_poll).count();
+        last_poll=now;
+        if(!last)return;
+        const double phase_change=(utc-host)-(last-last_host);
+        if(std::abs(phase_change)<=.2)return;
+        // A delayed observation straddling a clock step has no trustworthy
+        // mapping. If the OS simply took over the correction, the previous
+        // arc still has the right dates. Allow ordinary 50 ppm drift.
+        incoming.clear();
+        if(std::abs((utc-last)-elapsed)<=.2+elapsed*50.e-6)return;
+        // An acquired or lost phase is a discontinuity in the dates used
+        // for learning. Do not infer orbital acceleration from it. Retire
+        // only this survey's training, keeping sweep progress, publications,
+        // earlier saved history and independent stations intact.
+        ++revision;
+        current.reset();relays.clear();auxiliary.clear();
+        receive_change=true;
+        for(auto& [key,e]:sources) {
+            const auto& mode=catalog()[key.first];
+            if(e.first_sample&&direct_carrier(mode)&&key.second==mode.beacon_hz) {
+                const auto id=mode.norad;
+                if(auto h=data.observations.find(id);h!=data.observations.end()) {
+                    std::erase_if(h->second,[&](const BeaconSample& s){
+                        return s.beacon_hz==key.second&&s.utc>=e.first_sample&&s.utc<=last+1.;
+                    });
+                    if(h->second.empty())data.observations.erase(h);
+                }
+                if(auto a=data.adjustments.find(id);a!=data.adjustments.end()&&a->second==e.trained_phase) {
+                    data.adjustments.erase(a);
+                    data.validations.erase(id);
+                }
+            }
+            e.track.reset();e.recovery.reset();e.trained_phase.reset();e.first_sample=e.heard=0;
+        }
+        // Prevent an automatic reload of the same locally dated fit.
+        // A time reference change is not evidence against a disk record
+        // used by a different receiver session. Do not write a rejection.
+        std::erase_if(local,[&](const auto& item) {
+            const auto& [id,fit]=item;
+            if(fit.imported)return false;
+            retired[id]=fit.verified;
+            saved.erase(id);
+            return true;
+        });
     }
     const Orbit* refined(int id,double utc) const {
         auto it=local.find(id);
@@ -217,6 +266,7 @@ struct PassiveSurvey::Impl {
         if(it!=data.adjustments.end())incumbent=it->second;
         if(previous!=incumbent||incumbent==result.phase||(result.phase&&!result.phase->current(last)))return;
         if(data.finish_validation(id,result.phase)) {
+            sources.at(job_key).trained_phase=result.phase;
             changed=true;
             if(auto history=data.observations.find(id);history!=data.observations.end())
                 for(auto& sample:history->second)sample.receiver_tag=0;
@@ -304,6 +354,10 @@ struct PassiveSurvey::Impl {
 #endif
         Recovery::Fit task;
         if(primary) {
+            if(!e.first_sample) {
+                const auto start=e.track.onset();
+                e.first_sample=start?std::max(visit.start,start->first):time;
+            }
             task=submit_beacon_measurement(e.recovery,data,parent,*site,m,e.track,time,rf,
                                            receiver,wide,available);
         } else {
@@ -420,17 +474,24 @@ struct PassiveSurvey::Impl {
         const auto [orbit,fit]=model(data,m.norad,utc);
         const double age=utc-(fit==Adjustment{}?orbit.epoch_utc():fit.reference_utc);
         const double km=forecast_displacement(parent,age).km;
-        if(v.channel.source==Source::passband) {
-            // Walk the complete linear passband, not just known calling dials.
-            v.channel.reference=m.downlink_hz+tile(.5*m.bandwidth_hz,v.between_passes?e.blind_tiles:e.visits-1,1800.);
-        }
-        const double hz=v.channel.reference;
         // A stale or silent reference still receives regular nominal visits.
         // Every third unsuccessful visit widens the predicted search. For
         // badly aged elements also take entire fixed-frequency blind arcs.
         if(km>100.&&e.misses>=2&&e.visits%3==0)v.blind=true;
+        if(v.channel.source==Source::passband) {
+            // Sweep absolute RF once when blind. Advancing separate Doppler
+            // and band tiles together can skip entire strips indefinitely.
+            // Keep predicted and blind counters independent across passes.
+            const auto range=v.blind?blind_downlink(m,500.):
+                DownlinkRange{m.downlink_hz-.5*m.bandwidth_hz+lower_relay_shift_hz(m),
+                              m.downlink_hz+.5*m.bandwidth_hz};
+            const auto visit=v.blind?e.blind_tiles++:e.passband_tiles++;
+            v.channel.reference=.5*(range.low+range.high)+tile(.5*(range.high-range.low),visit,1800.);
+            return;
+        }
+        const double hz=v.channel.reference;
         if(v.blind)v.offset=tile(hz*30.e-6+500.,e.blind_tiles++,1350.);
-        else if(e.misses>=1&&e.visits%2==0&&v.channel.source!=Source::passband) {
+        else if(e.misses>=1&&e.visits%2==0) {
             const auto u=orbit_error(orbit,*site,utc,hz);
             const double half=std::min(hz*30.e-6,std::max(1400.,u?u->hz:hz*30.e-6));
             v.offset=tile(half,1+e.wide++,1400.);
@@ -502,19 +563,29 @@ void PassiveSurvey::observe(const Reception& r,double now) {
     d.incoming.push_back(r);
 }
 std::optional<PassiveWindow> PassiveSurvey::step(Predictions& data,const Orbits& orbits,
-        Site site,std::span<const std::size_t> allowed,double utc,double minimum,std::uint64_t receiver) {
+        Site site,std::span<const std::size_t> allowed,double utc,double minimum,std::uint64_t receiver,double clock_seconds) {
     auto& d=*impl_;
-    if(!std::isfinite(utc)||utc<=0||utc>=253402300800.||!std::isfinite(minimum)||
+    const double host=utc;
+    utc+=clock_seconds;
+    if(!std::isfinite(utc)||utc<=0||utc>=253402300800.||std::abs(clock_seconds)>4.320001||!std::isfinite(minimum)||
        minimum<0||minimum>90||!receiver||receiver!=data.receiver_tag||
        (data.site&&*data.site!=site)||!std::isfinite(site.latitude_deg)||std::abs(site.latitude_deg)>90||
        !std::isfinite(site.longitude_deg)||std::abs(site.longitude_deg)>180||!std::isfinite(site.altitude_m)) {
         reset();d.message="Maintain predictions · waiting for a verified receiver and station";return {};
     }
-    d.bind_parents(orbits,site,data.radius_miles,receiver,utc);
+    // A newly acquired phase or an OS step replacing it can move one
+    // timescale backwards. Only a rollback on both invalidates the survey.
+    if(utc<d.last-2.&&host<d.last_host-2.)reset();
+    d.bind_parents(orbits,site,data.radius_miles,receiver);
+    d.clock_transition(data,host,utc);
+    d.last_host=host;
     d.last=utc;
     d.collect(data,false);
     if(d.current&&std::ranges::find(allowed,d.current->key.first)!=allowed.end())
-        for(const auto& item:d.incoming)d.measure(data,item);
+        for(auto& item:d.incoming) {
+            item.detection.utc+=clock_seconds;
+            d.measure(data,item);
+        }
     d.incoming.clear();
     for(auto& [index,tracker]:d.relays) {
         const auto old=tracker.correction(utc);
@@ -571,7 +642,7 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
         const Orbits& parents,Orbits& operational,double utc,bool automatic_save,bool force) {
     auto& d=*impl_;
     const bool bound=data.site&&data.receiver_tag&&data.radius_miles<=5&&std::isfinite(utc)&&utc>0;
-    if(bound)d.bind_parents(parents,*data.site,data.radius_miles,data.receiver_tag,utc);
+    if(bound)d.bind_parents(parents,*data.site,data.radius_miles,data.receiver_tag);
     // A fit is never a new parent. Keep the catalog, local calibration
     // evidence and scoped numerical model independent across refreshes.
     if(bound&&!root.empty()) {
@@ -587,6 +658,7 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
         });
         for(const auto& [id,model]:models) {
             if(!parents.contains(id)||(d.rejected.contains(id)&&model.verified<=d.rejected.at(id))||
+               (d.retired.contains(id)&&model.verified<=d.retired.at(id))||
                (d.local.contains(id)&&d.local.at(id).verified>=model.verified))continue;
             for(std::size_t i=0;i<catalog().size();++i)if(catalog()[i].norad==id) {
                 if(!std::ranges::any_of(channels(catalog()[i]),[&](Channel c){
