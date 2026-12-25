@@ -1475,16 +1475,19 @@ void recovery_presentation() {
     press("Predictions");
     auto* save=find_button(*window,"Save predictions",true);
     auto* discard=find_button(*window,"Discard unsaved",true);
-    require(visible_widget_at<NativeEditor>(*window,bounds(F::recovery_predictions))&&
+    auto* view=visible_widget_at<NativeChoice>(*window,bounds(F::recovery_prediction_view));
+    require(view&&literal_menu_text(view->text())=="Current search"&&
+            visible_widget_at<NativeEditor>(*window,bounds(F::recovery_predictions))&&
+            model.field(F::recovery_predictions).text.find("/simulation/")!=std::string::npos&&
             save&&discard&&!save->active_r()&&!discard->active_r()&&warning->visible_r(),
-            "Simulation should show the forecast with prediction file controls disabled");
+            "Unverified simulation should show its view and save folder with Save disabled");
     press("TLE export");
     auto* export_button=find_button(*window,"Save TLE",true);
     auto* preview=visible_widget_at<NativeEditor>(*window,bounds(F::recovery_tle_text));
     require(preview&&preview->read_only&&export_button&&!export_button->active_r()&&
             visible_widget_at<NativeEditor>(*window,bounds(F::recovery_tle_status))&&
             model.field(F::recovery_tle_status).text.find("/exports/")!=std::string::npos&&
-            !save->visible_r()&&warning->visible_r(),"Missing native TLE preview or folder before recovery");
+            !save->visible_r()&&!view->visible_r()&&warning->visible_r(),"Missing native TLE preview or folder before recovery");
     press("Overview");
     require(targets->visible_r()&&map->visible_r(),"Overview did not restore recovery targets and map");
     model.select(F::recovery_source,"discover_sim");refresh();

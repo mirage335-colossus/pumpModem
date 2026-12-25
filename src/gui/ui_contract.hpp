@@ -120,7 +120,7 @@ enum class Field {
     recovery_targets, recovery_status, recovery_results, recovery_survey, recovery_predictions,
     recovery_tle_target, recovery_tle_number, recovery_tle_text, recovery_tle_status,
     recovery_projection, recovery_maintain, recovery_center, recovery_tx_center,
-    recovery_tx_width, recovery_no_hf, recovery_width, count
+    recovery_tx_width, recovery_no_hf, recovery_prediction_view, recovery_width, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

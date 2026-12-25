@@ -74,6 +74,7 @@ bool recovery_command(ui::Command command) {
 }
 bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
+    if(c.field==F::recovery_prediction_view)return tab==ui::Command::recovery_show_predictions;
     if(c.field==F::recovery_tle_target||c.field==F::recovery_tle_number||
        c.field==F::recovery_tle_text||c.field==F::recovery_tle_status||
        c.command==ui::Command::recovery_export_tle)
@@ -105,7 +106,7 @@ bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
         return tab==ui::Command::recovery_overview||tab==ui::Command::recovery_show_evidence;
     return true;
 }
-ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool discovery) {
+ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool discovery,bool review) {
     using F=ui::Field;
     const int x=page.x,y=page.y,w=page.w,h=page.h-8;
     // At minimum width the two rows have 808 usable pixels plus five gutters.
@@ -147,6 +148,8 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool d
     const int plot=(h-body)*2/5;
     if(c.bitmap==ui::Bitmap::recovery_scan)return {x,y+body,w,plot};
     if(c.field==F::recovery_survey)return {x,y+body+plot+23,w,h-body-plot-23};
+    if(c.field==F::recovery_prediction_view)return {x,y+body+18,w,28};
+    if(c.field==F::recovery_predictions&&review)return {x,y+body+68,w,h-body-68};
     if(c.field==F::recovery_predictions||(c.field==F::recovery_results&&tab==ui::Command::recovery_show_evidence))
         return {x,y+body+18,w,h-body-18};
     if(c.field==F::recovery_tle_target)return {x,y+body+18,w-292,28};
@@ -583,6 +586,7 @@ void Application::select(ui::Field field,std::string id) {
     if(impl_->recovering()&&field!=ui::Field::fast_mode) {
         if(field==ui::Field::recovery_targets&&impl_->recovery_view!=ui::Command::recovery_overview)return;
         if(field==ui::Field::recovery_tle_target&&impl_->recovery_view!=ui::Command::recovery_show_tle)return;
+        if(field==ui::Field::recovery_prediction_view&&impl_->recovery_view!=ui::Command::recovery_show_predictions)return;
         if(recovery_field(field)&&this->field(field).enabled) {
             impl_->recovery.select(field,std::move(id));
             if(field==ui::Field::recovery_source)impl_->recovery_view=ui::Command::recovery_overview;
@@ -1058,7 +1062,8 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
     if(declaration.page==ui::Page::recovery)
         return ui::control_content_layout(declaration,control(declaration).state,
             recovery_rect(declaration,page_bounds(width,height),impl_->recovery_view,
-                impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_")));
+                impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_"),
+                impl_->recovery.field(ui::Field::recovery_prediction_view).visible));
     if(declaration.page==ui::Page::screensaver) {
         const auto frame=viewer_rect(declaration,page_bounds(width,height),
                                      field(ui::Field::legacy_sat_projection).selected=="globe");

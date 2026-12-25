@@ -14,6 +14,10 @@ struct CheckedOrbit {
     double verified_utc,rms_hz,worst_hz;
     unsigned checks;
     bool separate;
+    // Only the specific peak at which the surviving tracks agreed. The
+    // nominal catalog downlink alone cannot recreate an observed FT tone.
+    double peak_utc=0,peak_hz=0;
+    bool current(double utc) const;
 };
 void append_checked(std::vector<CheckedOrbit>&,const Acquisition&,std::span<const unsigned> targets);
 

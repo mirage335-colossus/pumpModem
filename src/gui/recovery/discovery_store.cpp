@@ -1,5 +1,6 @@
 #include "discovery_store.hpp"
 #include "orbit_export.hpp"
+#include "simulation_store.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -26,8 +27,35 @@ namespace datapump::gui::recovery_ui {
 namespace {
 using namespace std::chrono;
 constexpr double max_age=28.*86400.;
-constexpr std::size_t max_file=4096,max_candidates=32;
+constexpr std::size_t max_file=4096,max_candidates=32,max_simulation_file=32768,max_simulations=32;
+constexpr long long max_evidence_count=1000000;
 std::atomic_uint64_t serial{0};
+bool valid_site(satellite::Site site) {
+    return std::isfinite(site.latitude_deg)&&std::abs(site.latitude_deg)<=90&&
+        std::isfinite(site.longitude_deg)&&std::abs(site.longitude_deg)<=180&&
+        std::isfinite(site.altitude_m)&&std::abs(site.altitude_m)<=10000;
+}
+bool valid_leo_elements(const satellite::MeanElements& e,double epoch,double utc,satellite::Site site) {
+    if(!valid_site(site)||!std::isfinite(epoch)||epoch<=0||!std::isfinite(utc)||utc<=0||epoch>utc||
+       !std::isfinite(e.inclination_deg)||e.inclination_deg<0||e.inclination_deg>180||
+       !std::isfinite(e.node_deg)||e.node_deg<0||e.node_deg>=360||
+       !std::isfinite(e.eccentricity)||e.eccentricity<0||e.eccentricity>.06||
+       !std::isfinite(e.perigee_deg)||e.perigee_deg<0||e.perigee_deg>=360||
+       !std::isfinite(e.mean_anomaly_deg)||e.mean_anomaly_deg<0||e.mean_anomaly_deg>=360||
+       !std::isfinite(e.revs_per_day)||e.revs_per_day<11.5||e.revs_per_day>16.35)return false;
+    constexpr double mu=398600.8,earth=6378.135;
+    const double n=e.revs_per_day*2.*std::numbers::pi/86400.;
+    const double axis=std::cbrt(mu/(n*n));
+    const double perigee=axis*(1.-e.eccentricity)-earth;
+    const double apogee=axis*(1.+e.eccentricity)-earth;
+    if(perigee<130||perigee>2000||apogee<150||apogee>3000)return false;
+    return true;
+}
+bool valid_leo_orbit(const satellite::Orbit& orbit,double utc,satellite::Site site) {
+    if(!valid_leo_elements(orbit.mean_elements(),orbit.epoch_utc(),utc,site))return false;
+    const auto p=orbit.at(utc,site);
+    return p&&std::isfinite(p->altitude_km)&&p->altitude_km>=80&&p->altitude_km<=3200;
+}
 }
 bool verified_discovery(const DiscoveryOrbit& c,double now) {
     if(c.id<1||c.id>99999||c.orbit.norad()!=c.id||
@@ -36,28 +64,9 @@ bool verified_discovery(const DiscoveryOrbit& c,double now) {
        !std::isfinite(c.reference_hz)||c.reference_hz<1.e7||c.reference_hz>1.e9||
        !std::isfinite(c.rms_hz)||c.rms_hz<0||c.rms_hz>discovery_max_rms_hz||
        !std::isfinite(c.worst_hz)||c.worst_hz<0||c.worst_hz>discovery_max_check_hz||
-       !std::isfinite(c.site.latitude_deg)||std::abs(c.site.latitude_deg)>90||
-       !std::isfinite(c.site.longitude_deg)||std::abs(c.site.longitude_deg)>180||
-       !std::isfinite(c.site.altitude_m)||std::abs(c.site.altitude_m)>10000||
        !std::isfinite(c.orbit.epoch_utc())||now-c.orbit.epoch_utc()>max_age||c.orbit.epoch_utc()>c.verified_utc)
         return false;
-    const auto e=c.orbit.mean_elements();
-    if(!std::isfinite(e.inclination_deg)||e.inclination_deg<0||e.inclination_deg>180||
-       !std::isfinite(e.node_deg)||e.node_deg<0||e.node_deg>=360||
-       !std::isfinite(e.eccentricity)||e.eccentricity<0||e.eccentricity>.06||
-       !std::isfinite(e.perigee_deg)||e.perigee_deg<0||e.perigee_deg>=360||
-       !std::isfinite(e.mean_anomaly_deg)||e.mean_anomaly_deg<0||e.mean_anomaly_deg>=360||
-       !std::isfinite(e.revs_per_day)||e.revs_per_day<11.5||e.revs_per_day>16.35)return false;
-    // Restrict this version of the recovered-prediction store to plausible
-    // LEO states supported by the current blind fit and map/pass code.
-    constexpr double mu=398600.8,earth=6378.135;
-    const double n=e.revs_per_day*2.*std::numbers::pi/86400.;
-    const double axis=std::cbrt(mu/(n*n));
-    const double perigee=axis*(1.-e.eccentricity)-earth;
-    const double apogee=axis*(1.+e.eccentricity)-earth;
-    if(perigee<130||perigee>2000||apogee<150||apogee>3000)return false;
-    auto p=c.orbit.at(c.verified_utc,c.site);
-    return p&&std::isfinite(p->altitude_km)&&p->altitude_km>=80&&p->altitude_km<=3200;
+    return valid_leo_orbit(c.orbit,c.verified_utc,c.site);
 }
 namespace {
 std::filesystem::path folder(const std::filesystem::path& root) {return root/"discovery";}
@@ -181,6 +190,148 @@ std::filesystem::path append_record(const std::filesystem::path& dir,const std::
     }
     throw std::runtime_error("Could not allocate unique orbit filename");
 }
+
+bool simulation_filename(std::string_view name) {
+    constexpr std::string_view prefix="simulation-",suffix=".simorbit";
+    if(name.size()<43||name.size()>96||!name.starts_with(prefix)||!name.ends_with(suffix))return false;
+    constexpr std::string_view pattern="####-##-##-##_##_##";
+    const auto date=name.substr(prefix.size(),19);
+    for(std::size_t i=0;i<date.size();++i) {
+        if(pattern[i]=='#'?(date[i]<'0'||date[i]>'9'):date[i]!=pattern[i])return false;
+    }
+    const auto serial_pos=prefix.size()+date.size();
+    if(name.substr(serial_pos,3)!="-0-")return false;
+    const auto digits=name.substr(serial_pos+3,name.size()-suffix.size()-(serial_pos+3));
+    return !digits.empty()&&std::ranges::all_of(digits,[](char c){return c>='0'&&c<='9';});
+}
+bool valid_named(const CheckedOrbit& fit,const SimulationSnapshot& s) {
+    if(!fit.current(s.simulated_utc)||fit.checks>max_evidence_count||
+       !std::isfinite(fit.rms_hz)||fit.rms_hz<0||fit.rms_hz>65||
+       !std::isfinite(fit.worst_hz)||fit.worst_hz<0||fit.worst_hz>350||
+       !valid_leo_orbit(fit.orbit,fit.verified_utc,s.site))return false;
+    const auto& mode=satellite::catalog()[fit.target];
+    if(mode.norad!=fit.orbit.norad()||mode.geostationary()||mode.receive_only())return false;
+    if(fit.peak_utc==0.)return fit.peak_hz==0.;
+    return fit.peak_utc>=fit.verified_utc&&fit.peak_utc<=fit.verified_utc+max_age&&
+           std::abs(fit.peak_hz-mode.downlink_hz)<1.e6;
+}
+std::string encode_simulation(const SimulationSnapshot& snapshot) {
+    if(!std::isfinite(snapshot.saved_utc)||snapshot.saved_utc<=0||snapshot.saved_utc>=7.e9||
+       !std::isfinite(snapshot.simulated_utc)||snapshot.simulated_utc<=0||snapshot.simulated_utc>=7.e9||
+       !valid_site(snapshot.site)||snapshot.discoveries.empty()==snapshot.named.empty()||
+       snapshot.discoveries.size()>max_candidates||snapshot.named.size()>max_candidates)
+        throw std::invalid_argument("Simulation snapshot has no checked fits or invalid time/site");
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+    out<<"DATAPUMP-SIMULATION 1\n"<<snapshot.saved_utc<<' '<<snapshot.simulated_utc<<'\n'
+       <<snapshot.site.latitude_deg<<' '<<snapshot.site.longitude_deg<<' '<<snapshot.site.altitude_m<<'\n'
+       <<snapshot.discoveries.size()<<' '<<snapshot.named.size()<<'\n';
+    std::vector<int> discovery_ids;
+    for(const auto& c:snapshot.discoveries) {
+        if(c.arcs>max_evidence_count||c.checks>max_evidence_count||
+           std::ranges::find(discovery_ids,c.id)!=discovery_ids.end()||!verified_discovery(c,snapshot.simulated_utc))
+            throw std::invalid_argument("Simulation snapshot contains an unverified unknown orbit");
+        discovery_ids.push_back(c.id);
+        const auto e=c.orbit.mean_elements();
+        out<<"D "<<c.id<<' '<<c.site.latitude_deg<<' '<<c.site.longitude_deg<<' '<<c.site.altitude_m<<' '
+           <<c.orbit.epoch_utc()<<' '<<e.inclination_deg<<' '<<e.node_deg<<' '<<e.eccentricity<<' '
+           <<e.perigee_deg<<' '<<e.mean_anomaly_deg<<' '<<e.revs_per_day<<' '
+           <<c.reference_hz<<' '<<c.verified_utc<<' '<<c.rms_hz<<' '<<c.worst_hz<<' '
+           <<c.arcs<<' '<<c.checks<<' '<<(c.ft8?8:4)<<' '<<int(c.reversed)<<'\n';
+    }
+    std::vector<std::pair<int,double>> target_keys;
+    for(const auto& c:snapshot.named) {
+        if(!valid_named(c,snapshot))
+            throw std::invalid_argument("Simulation snapshot contains an invalid named orbit fit");
+        const auto& mode=satellite::catalog()[c.target];
+        const auto key=std::pair{mode.norad,mode.downlink_hz};
+        if(std::ranges::find(target_keys,key)!=target_keys.end())
+            throw std::invalid_argument("Simulation orbit target does not match or duplicates a catalog mode");
+        target_keys.push_back(key);
+        const auto e=c.orbit.mean_elements();
+        out<<"N "<<mode.norad<<' '<<mode.downlink_hz<<' '
+           <<c.orbit.epoch_utc()<<' '<<e.inclination_deg<<' '<<e.node_deg<<' '<<e.eccentricity<<' '
+           <<e.perigee_deg<<' '<<e.mean_anomaly_deg<<' '<<e.revs_per_day<<' '
+           <<c.verified_utc<<' '<<c.rms_hz<<' '<<c.worst_hz<<' '<<c.checks<<' '<<int(c.separate)<<' '
+           <<c.peak_utc<<' '<<c.peak_hz<<'\n';
+    }
+    out<<"END\n";
+    return out.str();
+}
+std::optional<SimulationSnapshot> decode_simulation(const std::filesystem::path& path) {
+    std::error_code ec;const auto st=std::filesystem::symlink_status(path,ec);
+    if(ec||std::filesystem::is_symlink(st)||!std::filesystem::is_regular_file(st))return {};
+    const auto size=std::filesystem::file_size(path,ec);
+    if(ec||size==0||size>max_simulation_file)return {};
+    std::ifstream in(path,std::ios::binary);if(!in)return {};
+    std::string text(static_cast<std::size_t>(size),'\0');in.read(text.data(),static_cast<std::streamsize>(text.size()));
+    if(!in)return {};
+    std::istringstream s(text);s.imbue(std::locale::classic());
+    std::string magic;int version=0;SimulationSnapshot result;long long nd_raw=0,nn_raw=0;
+    if(!(s>>magic>>version)||magic!="DATAPUMP-SIMULATION"||version!=1||
+       !(s>>result.saved_utc>>result.simulated_utc>>result.site.latitude_deg>>
+         result.site.longitude_deg>>result.site.altitude_m>>nd_raw>>nn_raw)||
+       !std::isfinite(result.saved_utc)||result.saved_utc<=0||result.saved_utc>=7.e9||
+       !std::isfinite(result.simulated_utc)||result.simulated_utc<=0||result.simulated_utc>=7.e9||
+       !valid_site(result.site)||nd_raw<0||nn_raw<0||nd_raw>static_cast<long long>(max_candidates)||
+       nn_raw>static_cast<long long>(max_candidates)||(nd_raw==0)==(nn_raw==0))return {};
+    const auto nd=static_cast<std::size_t>(nd_raw),nn=static_cast<std::size_t>(nn_raw);
+    result.filename=path.filename().string();
+    std::vector<int> discovery_ids;
+    for(std::size_t i=0;i<nd;++i) {
+        char kind=0;int id=0,mode=0,reversed=0;double lat=0,lon=0,alt=0,epoch=0,ref=0,verified=0,rms=0,worst=0;
+        long long arcs_raw=0,checks_raw=0;satellite::MeanElements e;
+        if(!(s>>kind>>id>>lat>>lon>>alt>>epoch>>e.inclination_deg>>e.node_deg>>e.eccentricity>>
+             e.perigee_deg>>e.mean_anomaly_deg>>e.revs_per_day>>ref>>verified>>rms>>worst>>arcs_raw>>checks_raw>>mode>>reversed)||
+           kind!='D'||id<1||id>99999||(mode!=4&&mode!=8)||(reversed!=0&&reversed!=1)||
+           arcs_raw<=0||arcs_raw>max_evidence_count||checks_raw<=0||checks_raw>max_evidence_count||
+           std::ranges::find(discovery_ids,id)!=discovery_ids.end()||
+           !std::isfinite(verified)||verified>result.simulated_utc||result.simulated_utc-verified>max_age||
+           !std::isfinite(ref)||!std::isfinite(rms)||!std::isfinite(worst)||
+           !valid_leo_elements(e,epoch,verified,satellite::Site{lat,lon,alt}))return {};
+        try {
+            const auto arcs=static_cast<unsigned>(arcs_raw),checks=static_cast<unsigned>(checks_raw);
+            DiscoveryOrbit c{id,satellite::Orbit::from_mean_elements(id,epoch,e.inclination_deg,e.node_deg,
+                e.eccentricity,e.perigee_deg,e.mean_anomaly_deg,e.revs_per_day),
+                satellite::Site{lat,lon,alt},ref,verified,rms,worst,arcs,checks,mode==8,reversed==1};
+            if(!verified_discovery(c,result.simulated_utc))return {};
+            result.discoveries.push_back(std::move(c));
+            discovery_ids.push_back(id);
+        } catch(...) {return {};}
+    }
+    std::vector<std::pair<int,double>> target_keys;
+    for(std::size_t i=0;i<nn;++i) {
+        char kind=0;int norad=0,separate=0;double downlink=0,epoch=0,verified=0,rms=0,worst=0;
+        double peak_utc=0,peak_hz=0;
+        long long checks_raw=0;satellite::MeanElements e;
+        if(!(s>>kind>>norad>>downlink>>epoch>>e.inclination_deg>>e.node_deg>>e.eccentricity>>
+             e.perigee_deg>>e.mean_anomaly_deg>>e.revs_per_day>>verified>>rms>>worst>>checks_raw>>separate>>peak_utc>>peak_hz)||
+           kind!='N'||norad<1||norad>99999||(separate!=0&&separate!=1)||!std::isfinite(verified)||
+           checks_raw<=0||checks_raw>max_evidence_count||!std::isfinite(downlink)||downlink<0||
+           verified>result.simulated_utc||result.simulated_utc-verified>max_age||
+           !valid_leo_elements(e,epoch,verified,result.site))return {};
+        const auto catalog=satellite::catalog();
+        const auto key=std::pair{norad,downlink};
+        if(std::ranges::find(target_keys,key)!=target_keys.end())return {};
+        auto found=catalog.end();
+        for(auto it=catalog.begin();it!=catalog.end();++it)if(it->norad==norad&&it->downlink_hz==downlink) {
+            if(found!=catalog.end())return {};
+            found=it;
+        }
+        if(found==catalog.end())return {};
+        try {
+            const auto checks=static_cast<unsigned>(checks_raw);
+            auto orbit=satellite::Orbit::from_mean_elements(norad,epoch,e.inclination_deg,e.node_deg,
+                e.eccentricity,e.perigee_deg,e.mean_anomaly_deg,e.revs_per_day);
+            CheckedOrbit candidate{static_cast<unsigned>(std::distance(catalog.begin(),found)),
+                std::move(orbit),verified,rms,worst,checks,separate==1,peak_utc,peak_hz};
+            if(!valid_named(candidate,result))return {};
+            result.named.push_back(std::move(candidate));
+            target_keys.push_back(key);
+        } catch(...) {return {};}
+    }
+    std::string end,extra;if(!(s>>end)||end!="END"||(s>>extra))return {};
+    return result;
+}
 }
 
 std::filesystem::path save_discovery(const std::filesystem::path& root,const DiscoveryOrbit& c,double now) {
@@ -216,6 +367,30 @@ std::vector<DiscoveryOrbit> load_discoveries(const std::filesystem::path& root,d
         }
         result.insert(std::ranges::lower_bound(result,*c,newer),std::move(*c));
         if(result.size()>max_candidates)result.pop_back();
+    }
+    return result;
+}
+
+std::filesystem::path save_simulation(const std::filesystem::path& root,const SimulationSnapshot& snapshot) {
+    const auto payload=encode_simulation(snapshot);
+    return append_record(root/"simulation","simulation-",0,snapshot.saved_utc,".simorbit",payload);
+}
+
+std::vector<SimulationSnapshot> load_simulations(const std::filesystem::path& root) {
+    const auto dir=root/"simulation";std::error_code ec;
+    const auto st=std::filesystem::symlink_status(dir,ec);
+    if(ec||std::filesystem::is_symlink(st)||!std::filesystem::is_directory(st))return {};
+    std::vector<SimulationSnapshot> result;
+    for(std::filesystem::directory_iterator i(dir,ec),end;!ec&&i!=end;i.increment(ec)) {
+        const auto name=i->path().filename().string();
+        if(!simulation_filename(name))continue;
+        auto item=decode_simulation(i->path());if(!item)continue;
+        const auto newer=[](const auto& a,const auto& b) {
+            if(a.saved_utc!=b.saved_utc)return a.saved_utc>b.saved_utc;
+            return a.filename>b.filename;
+        };
+        result.insert(std::ranges::lower_bound(result,*item,newer),std::move(*item));
+        if(result.size()>max_simulations)result.pop_back();
     }
     return result;
 }

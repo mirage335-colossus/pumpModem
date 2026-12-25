@@ -197,7 +197,7 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::action,Field::count,"TLE export",
             "Preview and save a standard two-line element set for a selected recovered orbit.",Command::recovery_show_tle);
         recovery(Kind::action,Field::count,"Save predictions",
-            "Save checked predictions locally. Unknown objects are kept separate for follow-up in Recovery.",Command::recovery_save);
+            "Save checked predictions locally. Simulations go to a separate folder for review and never update live tracking.",Command::recovery_save);
         recovery(Kind::action,Field::count,"Discard unsaved",
             "Revert unsaved observations for this station to the last loaded or saved history. No files are removed.",Command::recovery_discard);
         recovery(Kind::action,Field::count,"Save TLE",
@@ -219,6 +219,8 @@ const std::vector<Control>& console_screen() {
         survey_plot.wide_bitmap=survey_plot.hide_label=true;
         recovery(Kind::text,Field::recovery_survey,"Target search ranges and forecasts",
             "Search progress per target. Predicted passes may be unreliable when the orbit has changed.");
+        recovery(Kind::choice,Field::recovery_prediction_view,"Prediction view",
+            "Review a saved simulation at its simulated time. TLE export follows this selection. Searches always use the current setup.");
         recovery(Kind::text,Field::recovery_predictions,"Prediction updates",
             "Review supported catalog corrections or verified anonymous orbit candidates and their observation evidence before saving.").copy_selection=true;
         recovery(Kind::choice,Field::recovery_tle_target,"Recovered orbit",

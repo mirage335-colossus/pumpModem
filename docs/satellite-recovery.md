@@ -51,6 +51,38 @@ separate the rounding error from the uncertainty of the original fit.
 format and displays its own destination folder. Export does not arm,
 retune or automatically schedule a radio.
 
+## Save and review a simulation
+
+In **Simulation**, run a **No orbit** or AO-7 sunlight scenario. In
+**Unknown transponder · simulation**, run a search for moving signals.
+Open **Predictions**. When a later pass verifies an orbit, **Save
+predictions** writes the checked fits together in one timestamped
+`.simorbit` file. The page shows the folder and the saved filename.
+The usual Linux folder is
+`~/.local/share/datapump/satellites-predictions/simulation/`.
+The button becomes available again when new checks or fits arrive.
+If writing fails, the checked results remain available for another attempt.
+
+The checks depend on the search. A named TO-108 fit can qualify with two
+distinct slots on a later pass. An anonymous fit needs at least four
+training arcs and four later check slots as well as the fit quality checks.
+Provisional tracks, short RF forecasts and simulations that only use
+existing elements have no new orbit to save.
+
+After the search stops, use **Prediction view** in either simulation source
+to review one of the 32 most recent valid saves, including after a restart.
+The forecast uses the stored receiver coordinates, full-precision fitted
+elements and simulated UTC. A named fit also preserves the predicted
+receive frequency for the specific pass peak where the surviving fits
+agreed, when available. The filename uses the computer's save time.
+**TLE export** follows the selected view and labels the export `SIM`.
+Choose **Current search** to return. The map keeps showing the current
+search. Reviewing a file leaves the station, live tracking and radio
+unchanged. The files contain the simulated receiver location and fit
+statistics. They omit received text, probe settings and raw observations.
+They support reviewing predictions and exporting elements. Continuing
+an active search still requires its in-memory observation history.
+
 ## Search without a catalog entry
 
 ### Try the example
@@ -288,10 +320,11 @@ Resume during the same application session with the same receiver, site
 and radius. Simulations have a separate history and resume at the saved
 simulated time with the same scenario, antenna and power. Starting a
 simulation without maintenance starts over. Closing Data Pump discards
-the in-memory search estimates. [Export the checked fit](#export-a-recovered-orbit)
-before clearing the search, changing targets or leaving Recovery.
-For named searches, **Save predictions** applies only to supported live
-learning tied to existing elements. It never publishes a blind estimate.
+the in-memory search estimates. [Save the simulation](#save-and-review-a-simulation)
+or [export the checked fit](#export-a-recovered-orbit) before clearing the
+search, changing targets or leaving Recovery. For named radio searches,
+**Save predictions** applies only to supported live learning tied to
+existing elements. It never publishes a blind estimate.
 See the [multi-day simulation results](../_ref/satellite/Astra-6.3/ao7-dormant-recovery.md)
 and the [original no-orbit trials](../_ref/satellite/Astra-6.3/cold-recovery.md).
 

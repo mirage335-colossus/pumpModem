@@ -1,7 +1,11 @@
 #include "../src/gui/recovery/controller.hpp"
 #include "../src/gui/recovery/run.hpp"
+#include "../src/gui/recovery/simulation_store.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -326,9 +330,9 @@ void cold_run_and_clear() {
         c.poll(true);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    require(!c.running()&&!c.enabled(C::recovery_save)&&
+    require(!c.running()&&c.enabled(C::recovery_save)&&
         c.field(F::recovery_predictions).text.find("Later reception verified")!=std::string::npos,
-        "No-orbit controller did not stop with a verified simulated forecast");
+        "No-orbit controller did not stop with a saveable verified simulated forecast");
     require(c.enabled(C::recovery_export_tle)&&c.field(F::recovery_tle_text).text.starts_with("SIM TO-108")&&
             c.field(F::recovery_tle_status).text.find("Simulation only")!=std::string::npos,
             "Checked simulated orbit missing from separate TLE preview");
@@ -338,12 +342,153 @@ void cold_run_and_clear() {
     }),"Cold map did not receive a fitted orbit");
     c.select(F::recovery_projection,"globe");
     c.activate(C::recovery_clear);
-    require(!c.enabled(C::recovery_export_tle)&&c.field(F::recovery_tle_text).text.empty(),
-            "Cleared simulation retained a TLE");
+    require(!c.enabled(C::recovery_export_tle)&&!c.enabled(C::recovery_save)&&
+            c.field(F::recovery_tle_text).text.empty(),
+            "Cleared simulation retained a TLE or enabled stale prediction saving");
     c.select(F::recovery_projection,"flat");
     require(!records.empty()&&std::ranges::all_of(records,[](const auto& row) {
         return row.cells.at(1).text.find("no recovered orbit")!=std::string::npos;
     }),"Clearing the search retained a recovered position");
+}
+
+void simulation_save(bool unknown) {
+    namespace fs=std::filesystem;
+    const auto home=fs::absolute(fs::temp_directory_path())/
+        (std::string("datapump-recovery-simulation-save-")+
+         (unknown?"unknown-":"named-")+std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(fs::create_directories(home),"Could not prepare isolated simulation profile");
+    struct Cleanup {
+        fs::path home;
+        ~Cleanup(){std::error_code ec;fs::remove_all(home,ec);}
+    } cleanup{home};
+#ifdef _WIN32
+    require(!_wputenv_s(L"USERPROFILE",home.c_str())&&
+            !_wputenv_s(L"LOCALAPPDATA",home.c_str()),
+            "Could not isolate simulation prediction profile");
+#else
+    require(!setenv("HOME",home.c_str(),1)&&!setenv("XDG_DATA_HOME",home.c_str(),1),
+            "Could not isolate simulation prediction profile");
+#endif
+    const auto root=satellite::prediction_directory();
+    const auto relative=root.lexically_relative(home);
+    require(!relative.empty()&&*relative.begin()!="..",
+            "Simulation test prediction path escaped its isolated profile");
+
+    Controller c({},false);
+    c.show(true,satellite::Site{30.503322,-97.801092,275},5);
+    c.poll(true);
+    require(!c.enabled(C::recovery_save),"An unqualified simulation exposed Save predictions");
+    c.set_cq("CQ AB3PI EM10");
+    if(unknown) {
+        c.select(F::recovery_source,"discover_sim");
+        require(c.field(F::recovery_center).text=="145825000"&&
+                c.enabled(C::recovery_start),"Unknown-transponder simulation did not use its default window");
+    } else {
+        c.select(F::recovery_scenario,"cold");
+        c.toggle(F::recovery_probe,true);
+        require(c.field(F::recovery_power).selected=="50"&&
+                c.field(F::recovery_antenna).selected=="omni"&&
+                c.field(F::recovery_probe).checked&&
+                c.field(F::recovery_duty).selected=="1"&&c.enabled(C::recovery_start),
+                "TO-108 no-orbit simulation defaults changed");
+    }
+    c.activate(C::recovery_start);
+    require(c.running(),"Simulation controller did not start");
+    bool enabled_seen=false;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(405);
+    while(c.running()&&std::chrono::steady_clock::now()<deadline) {
+        c.poll(true);
+        if(c.enabled(C::recovery_save)) {
+            const auto& forecast=c.field(F::recovery_predictions).text;
+            const auto qualified=unknown?
+                forecast.find("later pass checked")!=std::string::npos:
+                forecast.find("Later reception verified")!=std::string::npos;
+            require(qualified,"Save predictions enabled before a later-pass-checked fit");
+            enabled_seen=true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    require(!c.running()&&enabled_seen&&c.enabled(C::recovery_save),
+            "Simulation did not finish with a qualified save action");
+    const auto& forecast=c.field(F::recovery_predictions).text;
+    require(forecast.find("simulation/")!=std::string::npos,
+            "Recovery predictions did not show the simulation save directory");
+    const auto preview=c.field(F::recovery_tle_text).text;
+    const bool peak_tone=!unknown&&forecast.find(" Hz at peak")!=forecast.npos;
+    require(c.enabled(C::recovery_export_tle)&&preview.starts_with(unknown?"SIM UNKNOWN":"SIM TO-108"),
+            "Enabling full-precision simulation saving removed the separate TLE export");
+
+    fs::create_directories(root);
+    const auto simdir=root/"simulation";
+    {std::ofstream blocked(simdir);blocked<<"blocked";}
+    c.activate(C::recovery_save);
+    require(c.enabled(C::recovery_save)&&forecast.find("Save failed")!=std::string::npos,
+            "Failed simulation save dropped the checked fits or disallowed retry");
+    fs::remove(simdir);
+    c.activate(C::recovery_save);
+    require(!c.enabled(C::recovery_save)&&
+            c.field(F::recovery_predictions).text.find("Saved simulation-")!=std::string::npos,
+            "Simulation save did not mark the result saved or disable a duplicate save");
+    c.activate(C::recovery_save);
+    require(c.field(F::recovery_tle_text).text==preview,"Prediction save changed the TLE preview");
+    const auto simulations=load_simulations(root);
+    require(simulations.size()==1&&simulations.front().filename.starts_with("simulation-")&&
+            fs::path(simulations.front().filename).extension()==".simorbit",
+            "Simulation save did not create one timestamped native archive");
+    require(simulations.front().named.empty()==unknown&&
+            simulations.front().discoveries.empty()!=unknown,
+            "Simulation archive did not preserve the selected fit type");
+    if(unknown) {
+        require(!simulations.front().discoveries.empty()&&
+                std::ranges::all_of(simulations.front().discoveries,[](const auto& fit) {
+                    return fit.checks>=discovery_min_slots&&fit.arcs>=discovery_min_arcs;
+                }),"Unknown simulation archive contains an unqualified fit");
+    } else {
+        require(!simulations.front().named.empty()&&
+                std::ranges::all_of(simulations.front().named,[](const auto& fit) {
+                    return fit.checks>=2;
+                }),"Named simulation archive contains an unqualified fit");
+    }
+    require(fs::is_regular_file(simdir/simulations.front().filename),
+            "Timestamped simulation archive is not under prediction_directory()/simulation");
+    for(const auto& entry:fs::directory_iterator(root))
+        require(entry.path()==simdir,"Simulation save polluted the live prediction directory");
+    const auto live=satellite::load_latest(root);
+    require(live.elements.size()==satellite::builtin_elements().size(),
+            "Simulation save changed the live satellite prediction catalog");
+    c.activate(C::recovery_clear);
+    require(!c.enabled(C::recovery_save)&&!c.enabled(C::recovery_export_tle),
+            "Cleared simulation retained an enabled stale save action");
+    c.show(false);
+
+    // Open a fresh controller using a different station and clock. Replay
+    // must use the archived station and synthetic UTC, without tuning.
+    gui::matrix_ui::SatelliteHardware hardware;
+    hardware.satellite_clock=[] {return 2000000000.;};
+    Controller reopened(hardware,true);
+    reopened.show(true,satellite::Site{0.,0.,0.},5);
+    reopened.poll(true);
+    const auto& view=reopened.field(F::recovery_prediction_view);
+    const auto& text=reopened.field(F::recovery_predictions).text;
+    require(view.enabled&&view.options.size()==2&&view.selected=="current"&&
+            !reopened.enabled(C::recovery_export_tle),"Saved simulation overrode the current search");
+    reopened.select(F::recovery_prediction_view,simulations.front().filename);
+    require(text.find("Saved simulation")!=text.npos&&text.find("30.50332")!=text.npos&&
+            text.find(unknown?"later pass checked":"Geometric RX")!=text.npos&&
+            (!peak_tone||text.find("Fitted RX at peak")!=text.npos)&&
+            !reopened.enabled(C::recovery_save)&&!reopened.running()&&
+            !reopened.field(F::recovery_probe).checked&&reopened.enabled(C::recovery_export_tle)&&
+            reopened.field(F::recovery_tle_text).text==preview,
+            "Reopened simulation lost the checked pass forecast, changed the TLE or enabled radio operation");
+    reopened.select(F::recovery_prediction_view,"current");
+    require(!reopened.enabled(C::recovery_export_tle)&&text.find("Saved simulation")==text.npos,
+            "Leaving a saved view retained the saved fit");
+    reopened.select(F::recovery_prediction_view,simulations.front().filename);
+    reopened.select(F::recovery_source,unknown?"discover_radio":"radio");
+    require(!view.visible&&!view.enabled&&!reopened.enabled(C::recovery_export_tle)&&
+            !reopened.enabled(C::recovery_save)&&text.find("Saved simulation")==text.npos,
+            "Reopened simulation crossed into radio mode");
 }
 void displaced() {
     // No TLE or reference dial from the generator. Allow one complete
@@ -372,6 +517,8 @@ void displaced() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string_view(argv[1])=="--cold-controller")cold_run_and_clear();
+        else if(argc==2&&std::string_view(argv[1])=="--save-named")simulation_save(false);
+        else if(argc==2&&std::string_view(argv[1])=="--save-unknown")simulation_save(true);
         else {sweep();duty();actions();discovery_controls();maintenance_controls();cold_controller();integrated(false);integrated(true);displaced();}
     }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

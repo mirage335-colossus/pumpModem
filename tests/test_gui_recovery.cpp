@@ -103,6 +103,7 @@ void developer_route() {
     const auto& plot=find([](const auto& c){return c.bitmap==ui::Bitmap::recovery_scan;});
     const auto& evidence=find([](const auto& c){return c.field==F::recovery_results;});
     const auto& predictions=find([](const auto& c){return c.field==F::recovery_predictions;});
+    const auto& prediction_view=find([](const auto& c){return c.field==F::recovery_prediction_view;});
     const auto& tle_target=find([](const auto& c){return c.field==F::recovery_tle_target;});
     const auto& tle_number=find([](const auto& c){return c.field==F::recovery_tle_number;});
     const auto& tle_text=find([](const auto& c){return c.field==F::recovery_tle_text;});
@@ -138,6 +139,7 @@ void developer_route() {
               app.control(plot).visible==(tab==C::recovery_show_survey)&&
               app.control(evidence).visible==(tab==C::recovery_overview||tab==C::recovery_show_evidence)&&
               app.control(predictions).visible==(tab==C::recovery_show_predictions)&&
+              app.control(prediction_view).visible==(tab==C::recovery_show_predictions)&&
               app.control(save).visible==(tab==C::recovery_show_predictions)&&
               app.control(tle_target).visible==(tab==C::recovery_show_tle)&&
               app.control(tle_number).visible==(tab==C::recovery_show_tle)&&

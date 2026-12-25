@@ -2,6 +2,7 @@
 #include "../src/gui/recovery/discovery_fit.hpp"
 #include "../src/gui/recovery/discovery_store.hpp"
 #include "../src/gui/recovery/orbit_export.hpp"
+#include "../src/gui/recovery/simulation_store.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <chrono>
 #include <cmath>
@@ -26,6 +27,62 @@ double distance(satellite::Site a,satellite::Site b) {
 DiscoveryOrbit candidate(int id,double verified,double anomaly=143.7) {
     return {id,satellite::Orbit::from_mean_elements(id,verified,89.1,219.3,.0012,77.1,anomaly,15.18),
         {30.503322,-97.801092,275},145825000.,verified,4.8,16.,4,4,true};
+}
+void simulation_history(const std::filesystem::path& root,double now) {
+    // A simulated check can be in the future relative to the computer, or
+    // weeks in the past when the operator reopens the result.
+    const double simulated=now+86400.;
+    const auto fit=candidate(73,simulated-1.,143.71234567891234);
+    SimulationSnapshot snapshot{now,simulated,fit.site,{fit},{},{}};
+    const auto first=save_simulation(root,snapshot);
+    const auto second=save_simulation(root,snapshot);
+    auto history=load_simulations(root);
+    check(first!=second&&history.size()==2&&history.front().saved_utc==now&&
+          history.front().simulated_utc==simulated&&history.front().site==fit.site&&
+          history.front().discoveries.at(0).orbit.mean_elements().mean_anomaly_deg==
+              fit.orbit.mean_elements().mean_anomaly_deg&&
+          load_discoveries(root,simulated).empty(),"Simulation precision, clock or isolation failure");
+    auto reject=[&](const SimulationSnapshot& bad) {
+        try {save_simulation(root,bad);}catch(const std::invalid_argument&) {return;}
+        throw std::runtime_error("An unverified simulation was saved");
+    };
+    auto weak=snapshot;weak.discoveries.front().checks=3;reject(weak);
+    auto stale=snapshot;stale.simulated_utc+=29.*86400.;reject(stale);
+    auto future=snapshot;future.simulated_utc-=2.;reject(future);
+    snapshot.discoveries.clear();reject(snapshot);
+    snapshot.saved_utc+=1.;
+    for(unsigned i=0;i<satellite::catalog().size();++i)if(satellite::catalog()[i].norad==7530) {
+        const auto orbit=candidate(7530,simulated-10000.,140.+i);
+        snapshot.named.push_back({i,orbit.orbit,simulated,21.,75.2,2,true,
+                                 simulated+5000.,satellite::catalog()[i].downlink_hz+51.234567});
+    }
+    check(snapshot.named.size()==2,"Missing A/B modes in simulation test");
+    auto rejected=snapshot;rejected.named.front().checks=0;reject(rejected);
+    rejected=snapshot;rejected.named.front().worst_hz=351.;reject(rejected);
+    const auto split=save_simulation(root,snapshot);
+    history=load_simulations(root);
+    check(history.size()==3&&history.front().filename==split.filename().string()&&
+          history.front().named.size()==2,"Missing independent AO-7 mode fits");
+    for(unsigned i:{0u,1u}) {
+        const auto& saved=history.front().named[i];
+        check(saved.target==snapshot.named[i].target&&saved.separate&&saved.checks==2&&
+              saved.peak_hz==snapshot.named[i].peak_hz&&saved.peak_utc==snapshot.named[i].peak_utc&&
+              saved.orbit.mean_elements().mean_anomaly_deg==snapshot.named[i].orbit.mean_elements().mean_anomaly_deg,
+              "AO-7 modes merged or changed during simulation replay");
+    }
+    // The filenames are valid but the contents are not complete snapshots.
+    {std::ofstream out(first,std::ios::app);out<<"extra";}
+    {std::ofstream out(second);out<<"DATAPUMP-SIMULATION 1\n"<<std::string(40000,'0');}
+    std::error_code ec;
+    std::filesystem::create_symlink(split,split.parent_path()/"simulation-2026-12-24-00_00_00-0-999.simorbit",ec);
+    check(load_simulations(root).size()==1,"Malformed or linked simulation file accepted");
+    for(unsigned i=0;i<34;++i) {
+        snapshot.saved_utc=now+100.+i;
+        save_simulation(root,snapshot);
+    }
+    history=load_simulations(root);
+    check(history.size()==32&&history.front().saved_utc==now+133.&&history.back().saved_utc==now+102.,
+          "Simulation review did not retain the latest 32 valid entries");
 }
 void follow_up(const DiscoveryOrbit& fit,double now) {
     using F=gui::ui::Field;
@@ -218,5 +275,6 @@ int main() try {
     auto ordinary=satellite::load_latest(root);
     check(!ordinary.elements.contains(c.id),"anonymous discovery polluted ordinary catalog predictions");
     follow_up(later,now);
+    simulation_history(home/"sim-tests",now);
     std::cout<<"verified unknown prediction store passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

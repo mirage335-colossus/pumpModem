@@ -1,6 +1,7 @@
 #include "controller.hpp"
 #include "discovery_fit.hpp"
 #include "outlook.hpp"
+#include "simulation_store.hpp"
 #include "../legacy/satellite_map.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -44,6 +45,7 @@ struct Controller::Impl {
     bool live() const {return choice(F::recovery_source)=="radio";}
     bool discovery() const {return choice(F::recovery_source).starts_with("discover_");}
     bool discovery_radio() const {return choice(F::recovery_source)=="discover_radio";}
+    bool simulated() const {return !live()&&!discovery_radio();}
     bool cold() const {
         const auto& id=choice(F::recovery_scenario);
         return id=="cold"||id=="cold_random"||id=="cold_moved"||id=="cold_fixed"||solar();
@@ -96,20 +98,72 @@ struct Controller::Impl {
     std::optional<TleFile> tle;
     std::string tle_key,tle_receipt;
     std::string directory;
+    std::vector<SimulationSnapshot> history;
+    std::vector<ExportChoice> saved_simulation;
+    bool new_simulation=false;
+
+    const SimulationSnapshot* reviewed() const {
+        if(!simulated()||choice(F::recovery_prediction_view)=="current")return nullptr;
+        const auto it=std::ranges::find(history,choice(F::recovery_prediction_view),&SimulationSnapshot::filename);
+        return it==history.end()?nullptr:&*it;
+    }
+    void history_options() {
+        auto& view=f(F::recovery_prediction_view);
+        view.options={{"current","Current search"}};
+        for(const auto& s:history) {
+            const auto label=s.named.empty()?"Unknown transponder":std::string(satellite::catalog()[s.named.front().target].name);
+            const auto count=s.named.size()+s.discoveries.size();
+            view.options.push_back({s.filename,label+(count>1?" + "+std::to_string(count-1):"")+" · "+s.filename});
+        }
+        view.selected="current";
+        view.enabled=simulated()&&!busy()&&!history.empty();
+    }
+    std::vector<ExportChoice> current_fits() const {
+        const double utc=simulated()?simulated_utc:wall_utc(hardware);
+        return discovery()?export_choices(found,{},simulated(),utc):
+                           export_choices({},checked_orbits,simulated(),utc);
+    }
+    void save_checked_simulation() {
+        SimulationSnapshot snapshot;
+        snapshot.saved_utc=wall_utc(hardware);
+        snapshot.simulated_utc=simulated_utc;
+        snapshot.site=sky.site;
+        if(discovery()) {
+            for(const auto& fit:found)
+                if(verified_discovery(fit,simulated_utc))snapshot.discoveries.push_back(fit);
+        } else {
+            for(const auto& fit:checked_orbits)if(fit.current(simulated_utc))snapshot.named.push_back(fit);
+        }
+        const auto path=save_simulation(satellite::prediction_directory(),snapshot);
+        snapshot.filename=path.filename().string();
+        receipt="Saved "+snapshot.filename+" · simulation only";
+        saved_simulation=current_fits();
+        history.insert(history.begin(),std::move(snapshot));
+        if(history.size()>32)history.pop_back();
+        history_options();
+    }
 
     // Rebuild only from the selected source, never from the map's full
     // catalog, a provisional fit, a local timing adjustment or an RF cue.
     void refresh_tle() {
-        const bool simulation=!live()&&!discovery_radio();
-        const double utc=simulation?simulated_utc:wall_utc(hardware);
-        const auto choices=discovery()?export_choices(found,{},simulation,utc):
-                                        export_choices({},checked_orbits,simulation,utc);
+        const bool simulation=simulated();
+        const auto* review=reviewed();
+        const double utc=review?review->simulated_utc:simulation?simulated_utc:wall_utc(hardware);
+        const auto choices=review?export_choices(review->discoveries,review->named,true,utc):current_fits();
+        // Advancing the simulation clock alone does not create new evidence.
+        new_simulation=simulation&&!review&&std::ranges::any_of(choices,[&](const auto& c) {
+            return std::ranges::none_of(saved_simulation,[&](const auto& s) {
+                return c.key==s.key&&c.verified_utc==s.verified_utc&&c.checks==s.checks&&
+                       c.orbit.same_propagator(s.orbit);
+            });
+        });
         auto& target=f(F::recovery_tle_target);
         auto& id=f(F::recovery_tle_number);
         auto& text=f(F::recovery_tle_text).text;
         auto& status=f(F::recovery_tle_status);
         status.text=directory.empty()?"TLE folder unavailable · check the local data directory.\n":
                     "TLE folder · "+directory+"/exports/\n";
+        if(review)status.text+="Saved simulation · "+review->filename+"\n";
         target.options.clear();
         for(const auto& c:choices)target.options.push_back({c.key,(simulation?"Simulation · ":"")+c.label});
         target.enabled=id.enabled=!choices.empty();
@@ -125,9 +179,10 @@ struct Controller::Impl {
         auto it=std::ranges::find(choices,target.selected,&ExportChoice::key);
         if(it==choices.end())it=choices.begin();
         target.selected=it->key;
-        const auto key=(simulation?"sim-":"live-")+it->key;
+        const auto key=(review?review->filename:simulation?"sim-":"live-")+it->key;
         if(key!=tle_key) {
             tle_key=key;
+            tle_receipt.clear();
             id.text=std::to_string(it->suggested_number);
         }
         int value=0;
@@ -150,7 +205,7 @@ struct Controller::Impl {
         info<<(simulation?"Simulation only":"Local recovery")<<" · temporary number "<<value
             <<" · check for conflicts before importing.\n"
             <<"Epoch "<<recovery_utc(it->orbit.epoch_utc())<<" UTC · checked "<<recovery_utc(it->verified_utc)<<" UTC\n"
-            <<(discovery()?"Observed reference ":"Nominal downlink ")<<std::llround(it->reference_hz)
+            <<(it->key.starts_with("unknown-")?"Observed reference ":"Nominal downlink ")<<std::llround(it->reference_hz)
             <<" Hz · fit RMS "<<std::fixed<<std::setprecision(1)<<it->rms_hz<<" Hz · worst check "
             <<it->worst_hz<<" Hz across "<<it->checks<<" slots\n";
         const bool aged=utc-it->verified_utc>86400.;
@@ -179,11 +234,26 @@ struct Controller::Impl {
     }
     void predictions(bool force=false) {
         refresh_tle();
+        std::string simulation_status;
+        if(simulated()) {
+            simulation_status=directory.empty()?"Prediction folder unavailable.\n":"Prediction folder · "+directory+"/simulation/\n";
+            if(const auto* review=reviewed()) {
+                f(F::recovery_predictions).text=simulation_status+simulation_outlook(*review);
+                ++revision;
+                return;
+            }
+            if(new_simulation)simulation_status+="Checked predictions ready to save · simulation only.\n";
+            else if(discovery()||cold()) {
+                if(f(F::recovery_tle_target).options.empty())
+                    simulation_status+="Save needs an orbital fit checked on a later pass.\n";
+                else simulation_status+="These checked predictions are already saved.\n";
+            }
+        }
         if(discovery()) {
             const double now=discovery_time();
             auto& text=f(F::recovery_predictions).text;
             text=discovery_radio()?"Local RX estimates · only later-checked solutions can be saved.\n":
-                                   "Simulation · synthetic receive windows only · checked fits can be exported as SIM TLEs.\n";
+                                   "Simulation · synthetic receive windows only.\n"+simulation_status;
             if(discovery_radio())text+=directory.empty()?"Prediction folder unavailable.\n":"Prediction folder · "+directory+"/discovery/\n";
             text+="Local IDs describe signals. Several can share an orbit. Uplink, inversion and identity remain unknown.\n";
             if(!receipt.empty())text+=receipt+"\n";
@@ -219,7 +289,8 @@ struct Controller::Impl {
         else if(cold()&&!live())
             text="No-orbit simulation · local forecasts use receiver observations only.\n";
         else text=live()?"Local observations · only validated direct beacon corrections change pass geometry.\n":
-                         "Simulation · no observations are saved. Forecast below uses the actual station and local orbital files.\n";
+                         "Simulation · forecast from local orbital files. Use No orbit to recover a prediction to save.\n";
+        text+=simulation_status;
         if(live())text+=directory.empty()?"Prediction folder unavailable.\n":"Prediction folder · "+directory+"/\n";
         if(live()&&receiver&&baseline.receiver_tag&&receiver!=baseline.receiver_tag)
             text+="Different receiver · previous receiver measurements excluded.\n";
@@ -250,6 +321,11 @@ struct Controller::Impl {
     }
     void save() {
         try {
+            if(simulated()) {
+                save_checked_simulation();
+                predictions(true);
+                return;
+            }
             if(discovery()) {
                 unsigned count=0;
                 for(const auto& fit:found)if(unsaved(fit)) {
@@ -412,6 +488,9 @@ struct Controller::Impl {
     }
     void controls() {
         const bool edit=!busy();
+        auto& view=f(F::recovery_prediction_view);
+        view.visible=simulated();
+        view.enabled=edit&&view.visible&&!history.empty();
         for(auto id:{F::recovery_range,F::recovery_source,F::recovery_span,F::recovery_power,
                      F::recovery_duty,F::recovery_targets})f(id).enabled=edit;
         f(F::recovery_center).enabled=edit&&discovery();
@@ -425,6 +504,13 @@ struct Controller::Impl {
     }
     void preview(bool clear=true) {
         controls();
+        if(clear) {
+            f(F::recovery_prediction_view).selected="current";
+            if(simulated()&&!discovery()) {
+                saved_simulation.clear();
+                receipt.clear();
+            }
+        }
         const auto issue=problem();
         auto& status=f(F::recovery_status);
         status.text_tone=issue.empty()&&!armed()?Tone::data:Tone::caution;
@@ -550,6 +636,7 @@ struct Controller::Impl {
         preview();redraw(true);
     }
     void launch() {
+        saved_simulation.clear();
         if(discovery()) {show_unknowns();redraw(true);}
         const auto config=settings();
         pending.reset();finished=false;failure.clear();
@@ -653,11 +740,18 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
     if(!visible)return;
     satellite::Predictions loaded;
     p.directory.clear();
+    p.history.clear();
+    p.saved_simulation.clear();
     try {
         p.directory=satellite::display_prediction_directory();
         loaded=satellite::load_latest(satellite::prediction_directory());
     }
     catch(const std::exception&) {loaded.elements=satellite::builtin_elements();}
+    if(!p.directory.empty()) {
+        try {p.history=load_simulations(satellite::prediction_directory());}
+        catch(const std::filesystem::filesystem_error&) {} // An unreadable archive cannot block recovery.
+    }
+    p.history_options();
     p.sky={};
     p.receiver=0;
     p.baseline=std::move(loaded);
@@ -685,6 +779,7 @@ void Controller::poll(bool available) {
     }
     if(p.busy()&&p.collect())stop();
     p.redraw(false);
+    if(p.reviewed())return; // A saved forecast has a fixed clock and station.
     if(p.discovery()&&std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
     if(!p.discovery()&&(p.live()||!p.cold())&&std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
 }
@@ -721,12 +816,14 @@ void Controller::select(F id,std::string value) {
         p.targets_before_solar.clear();
     }
     field.selected=std::move(value);
+    if(id==F::recovery_prediction_view) {p.predictions(true);return;}
     if(id==F::recovery_tle_target) {p.refresh_tle();++p.revision;return;}
     if(id==F::recovery_projection) {
         p.project_map();
         ++p.revision;return;
     }
     if(id==F::recovery_source) {
+        p.saved_simulation.clear();p.receipt.clear();
         const bool now_discovery=p.discovery();
         if(!was_discovery&&now_discovery) {
             p.previous_radio=was_live;
@@ -812,7 +909,12 @@ void Controller::activate(C c) {
         impl_->receipt="Unsaved observations discarded. Saved files unchanged.";
         impl_->redraw(true);impl_->preview();
     }
-    else if(c==C::recovery_clear)impl_->preview();
+    else if(c==C::recovery_clear) {
+        if(impl_->simulated()&&impl_->discovery()) {
+            impl_->show_unknowns();impl_->saved_simulation.clear();impl_->redraw(true);
+        }
+        impl_->preview();
+    }
     else if(running())stop();
     else impl_->launch();
 }
@@ -820,6 +922,7 @@ bool Controller::enabled(C c) const {
     const auto& p=*impl_;
     if(!p.visible)return false;
     if(c==C::recovery_export_tle)return !p.directory.empty()&&p.tle.has_value();
+    if(c==C::recovery_save&&p.simulated())return !p.directory.empty()&&p.new_simulation;
     if(c==C::recovery_save&&p.discovery())return std::ranges::any_of(p.found,[&](const auto& f){return p.unsaved(f);});
     if(c==C::recovery_save)return p.live()&&p.saveable;
     if(c==C::recovery_discard)return p.live()&&p.saveable&&!running();

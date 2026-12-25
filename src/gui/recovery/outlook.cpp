@@ -1,4 +1,6 @@
 #include "outlook.hpp"
+#include "discovery_fit.hpp"
+#include "simulation_store.hpp"
 #include "datapump/satellite/passes.hpp"
 #include <chrono>
 #include <cmath>
@@ -21,6 +23,37 @@ std::string recovery_utc(double utc) {
 bool learning_changed(const satellite::Predictions& a,const satellite::Predictions& b) {
     return a.observations!=b.observations||a.relay_observations!=b.relay_observations||
            a.adjustments!=b.adjustments;
+}
+
+std::string simulation_outlook(const SimulationSnapshot& snapshot) {
+    const double now=snapshot.simulated_utc;
+    std::ostringstream text;
+    text<<"Saved simulation · review only · "<<snapshot.filename
+        <<"\nSimulated UTC "<<recovery_utc(now)<<" · station "<<std::fixed<<std::setprecision(5)
+        <<snapshot.site.latitude_deg<<", "<<snapshot.site.longitude_deg<<" · "<<std::setprecision(1)
+        <<snapshot.site.altitude_m<<" m\nTLE export follows this view. The map and searches use the current setup.\n";
+    for(const auto& fit:snapshot.discoveries)text<<discovery_forecast(fit,snapshot.site,now);
+    for(const auto& fit:snapshot.named) {
+        const auto& mode=satellite::catalog()[fit.target];
+        text<<"\n"<<mode.name<<(fit.separate?" · independent mode fit":"")
+            <<" · nominal downlink "<<std::llround(mode.downlink_hz)<<" Hz"
+            <<"\n  Checked "<<recovery_utc(fit.verified_utc)<<" UTC · "<<fit.checks
+            <<" distinct slots · fit RMS "<<fit.rms_hz<<" Hz · worst error "<<fit.worst_hz
+            <<" Hz\n  Epoch "<<recovery_utc(fit.orbit.epoch_utc())<<" UTC · "
+            <<fit.orbit.period_seconds()/60.<<" min period\n";
+        const auto until=fit.verified_utc+28.*86400.;
+        const auto duration=std::min(86400.,until-now);
+        if(duration<=0.) {text<<"  Check expired.\n";continue;}
+        const auto passes=satellite::predict_passes(fit.orbit,snapshot.site,now,duration,{},3.);
+        if(fit.peak_hz>0&&fit.peak_utc>=now)
+            text<<"  Fitted RX at peak "<<recovery_utc(fit.peak_utc)<<" UTC · "<<std::llround(fit.peak_hz)<<" Hz\n";
+        if(passes.empty())text<<"  No pass above 3° in the forecast interval.\n";
+        for(const auto& pass:passes) {
+            text<<"  Geometric RX "<<recovery_utc(pass.start_utc)<<" to "<<recovery_utc(pass.end_utc)
+                <<" UTC · peak "<<pass.peak_elevation_deg<<"°\n";
+        }
+    }
+    return text.str();
 }
 
 std::string outlook(const Sky& sky,std::span<const unsigned> targets,unsigned radius,double utc) {
