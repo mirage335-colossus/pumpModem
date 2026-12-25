@@ -18,6 +18,24 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Fast Modem Satellite
+========================================
+Sending Fast Modem transmissions through a linear transponder amateur radio satellite could be extremely useful for amateur radio operators to safely and reliably receive updated software directly.
+
+Unfortunately, despite the low 'spread', most if not all amateur radio satellites apparently have severe fading, to the point of actual interruptions.
+
+At best, this would seem to require development of yet another satellite modem, in this case sending a specialized transmission for each satellite. Such transmissions would need to specifically achieve very rapid synchronization after interruptions, include sufficient Reed-Solomon error correction for any interruptions not accounted for, etc, and optimize to the specific interruption intervals, etc, of each satellite, possibly to the point of dividing the transmission into separate chunks that fit between interruptions.
+
+Simulations should be able to demonstrate much of the necessary short preamble and interruption tolerance, etc.
+
+Please comprehensively implement a satellite modem tab for Fast Modem. This should wisely allocate satellite frequencies for each satellite, as Matrix Modem was allocated dedicated satellite frequencies, and should demonstrate simulations maximizing bandwidth with excellent SNR margins (at least 10dB and 20dB, dropdown selectable) for each satellite.
+
+
+
+
+
+
+
 Morse Spread Tolerance
 ========================================
 Spread is usually usable if amplitude shifts are sufficient to receive and the amplitude symbol rate is lower than the delay spread.
