@@ -273,3 +273,96 @@ Replay the captured timing disturbances into the native receiver to
 determine acquisition and decoding impact. The results would qualify the
 measured setup and conditions only. No such hardware measurements or
 end-to-end tests were performed in this research note.
+
+## Terrestrial FT carrier changes after a short stationary interval
+
+The [Community GNSS motion experiment](../../../docs/legacy-world-map.md#parked-reference-and-motion)
+uses carrier differences only in a continuous terrestrial receive segment.
+The [WSJT-X operating guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
+describes how operators can change or hold their transmit audio frequency.
+A calling dial therefore supplies no absolute RF reference. An operator
+retuning between frames can imitate a velocity change. A stationary
+recording can bound changes already seen, but it cannot predict a future
+retune, fade or path change.
+
+[Velocity estimation with Doppler and carrier phase, section 2](https://www.mdpi.com/1999-4893/17/1/2)
+describes fitting receiver velocity together with clock drift in GNSS.
+The clocks, orbits and geometry available in that setting are substantially
+better known than for FT contacts. Here the hypotheses are fixed terrestrial
+transmitters, unchanged transmit tones and approximately horizontal arrival
+along the initial great-circle bearing to each sender's grid. A relayed FT
+signal arrives from the spacecraft, independent of the sender's claimed
+grid. HF propagation also makes the grid an unreliable arrival direction.
+Neither contributes a velocity row. The previous
+[local channel analysis](antennas-and-local-channel.md) describes why a
+single bearing can fail in a moving vehicle.
+
+For an upper-sideband receiver let `a_i` be the parked audio frequency,
+`d` the dial and `a'_i` the subsequent measurement. The first-order model is
+
+```text
+r_i = c (a'_i - a_i) / (d + a_i)
+r_i = east sin(bearing_i) + north cos(bearing_i) + common + residual_i
+```
+
+The positive sign is for approach. At 144.174 MHz, 1 Hz is about 2.08 m/s
+of radial speed. A fractional shift of 0.5 ppm is about 149.9 m/s regardless
+of frequency. Treating that oscillator specification as a minimum speed
+would discard ordinary road speeds. Subtracting the row means removes the
+common term. At least five callers in four cells are required here so a
+two-component fit plus an intercept has residual checks. The smaller
+eigenvalue of the centered bearing Gram matrix divided by the number of
+rows must reach 0.12. A cluster of nearly parallel paths fails this test.
+
+The stationary reference takes at least three frames per retained station
+spanning at least 30 s, with a common final slot. The full acquisition
+budget is 180 s of monotonic time including tuning, decoder latency and
+gaps. A typical station alternating FT8 slots can contribute once in 30 s
+and would take at least 60 s from first to third frame. Frame midpoints
+and fitted drift over each burst bound the parked frequency excursion.
+Use the largest resulting radial excursion across accepted sources.
+Clocks and sites are held fixed for the fit. The audio-clock allowance
+covers oppositely signed endpoint errors, and the RF clock term is checked
+against the declared oscillator range. A change of capture invalidates
+comparison across the gap.
+
+The velocity allowance uses the Euclidean norm of per-row allowances
+divided by the square root of the smaller eigenvalue. It includes the two
+carrier fits, audio clock, within-burst change and a direction perturbation
+of `2 speed sin(angle_error / 2)`. The latter uses the fitted speed and
+estimated site and cell extents, so this is a screening approximation.
+It cannot guarantee a statistical confidence level. For each caller
+extrapolate the absolute first-to-last parked slope from the last parked
+frame to the new frame. The speed after the fitting allowance must exceed
+2.25 times the greater of the maximum parked excursion and the maximum
+projected change. This approximation protects against an already visible
+steady drift. Oscillator changes that begin after departure can still
+escape it. The 30–180 s limits
+and the 2.25 factor are operating requirements. The other thresholds are
+engineering choices. Two consistent later epochs separated by 5–40 s
+are required. The 70 m/s road-speed ceiling also bounds possible travel
+from the starting site for up to five minutes.
+
+The [native regression](../../../tests/test_gui_legacy_ft_motion.cpp)
+mixes six simultaneous, separated FT carriers in continuous synthetic
+audio for each mode, with a 3 m/s common term and a prescribed 21 m/s
+east and 10 m/s south vector after the parked slots. Both modes recovered
+each component within the fixture's 0.5 m/s tolerance. This checks the
+sign, decoder, fit budget and state transitions with favorable geometry.
+It does not demonstrate traffic availability, ground accuracy or integrity.
+In particular, most nearby four-character cells subtend too large an angle,
+and a quiet channel may never supply five identifiable callers on the
+same slot parity. Held-out field measurements with an independent velocity
+reference would be needed to assess those limitations.
+
+
+A stationary counterexample in the same regression uses six senders
+with frequency slopes proportional to the east component of their
+bearings. The equivalent acceleration is 0.12 m/s², or up to about
+0.058 Hz/s near 144.174 MHz. With a 30 s parked reference, the original
+fixed excursion test and two-slot confirmation eventually reported
+23.4 m/s at 225 s and 32.4 m/s at 300 s. Extrapolating the observed
+trend withheld the vector throughout the 300 s fixture. The companion
+case uses a smaller drift and a step to 24 m/s east to check that clear
+motion can still qualify. Both are constructed discriminators. Their
+outcomes say nothing about the prevalence of correlated sender drift.

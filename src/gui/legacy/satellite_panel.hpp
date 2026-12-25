@@ -55,6 +55,13 @@ public:
     // audio endpoint is opened by the screensaver path.
     satellite::Site time_site() {if(!initialized_)reload();return site_;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
+    std::optional<ScanStation> motion_station(std::optional<ScanStation> matrix) {
+        if(!initialized_)reload();
+        const auto station=configured_station(matrix);
+        if(location_edited_||station.radius_miles>50||
+           (station.chosen==std::chrono::steady_clock::time_point{}&&!baseline_.site))return {};
+        return station;
+    }
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
     void show_screensaver(bool value,std::optional<satellite::Site> station={});

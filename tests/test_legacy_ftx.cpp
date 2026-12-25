@@ -460,8 +460,10 @@ void clock_calibration() {
             const auto fit=fitter.fit(4000+period/8,carrier-.4,.14);
             check(fit&&fit->sample_error_ppm>0&&std::abs(fit->sample_ppm-ppm)<=fit->sample_error_ppm&&
                 std::abs(fit->start_samples-4000.38)<=fit->timing_error_samples&&
-                std::abs(fit->carrier_hz-carrier)<.001&&std::abs(fit->drift_hz_s-.14)<.001,
-                "Decoded FT clock fit confused delay, arbitrary carrier, drift or clock sign");
+                std::abs(fit->carrier_hz-carrier)<.001&&fit->carrier_error_hz>=.1&&
+                fit->carrier_error_hz<=100&&std::abs(fit->carrier_hz-carrier)<=fit->carrier_error_hz&&
+                std::abs(fit->drift_hz_s-.14)<.001,
+                "Decoded FT fit confused delay, arbitrary carrier, drift or carrier-shift sign");
         }
         const auto early=clock_signal(mode,18.,1234.,0.);
         const auto prefix=std::span(early).first(4000+source.size()-4*period);
@@ -510,7 +512,7 @@ void clock_calibration() {
         ++frames;
         if(measured) {
             ++measurements;station=measured->station_id;
-            if(coarse_expected)check(!measured->sample_error_ppm&&measured->timing_error_samples>=
+            if(coarse_expected)check(!measured->sample_error_ppm&&!measured->carrier_error_hz&&measured->timing_error_samples>=
                     (mode==Mode::ft8?1280:384),"A failed precision fit fabricated a clock scale");
             else check(std::abs(measured->sample_ppm+6)<=measured->sample_error_ppm&&
                   std::abs(measured->start_samples-4000.38)<=measured->timing_error_samples&&

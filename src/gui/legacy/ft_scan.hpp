@@ -40,7 +40,8 @@ class FtScan {
         unsigned probes=0;
     };
     std::optional<Gap> gap_;
-    std::size_t survey_=0;
+    std::size_t survey_=0,motion_index_=0;
+    static constexpr std::array<unsigned,3> local{144174000,432174000,144170000};
     bool returning_=false;
     double tune_seconds_=1.25;
     static constexpr double return_guard=.9,look_seconds=.7;
@@ -90,7 +91,6 @@ public:
         constexpr std::array<unsigned,20> first{14074000,14080000,7074000,7047500,
             21074000,21140000,10136000,10140000,28074000,28180000,3573000,3575000,
             18100000,18104000,24915000,24919000,144174000,144170000,50313000,50318000};
-        constexpr std::array<unsigned,3> local{144174000,432174000,144170000};
         const auto rank=[&](auto i)->std::size_t {
             const auto hz=rows[i].dial_hz;
             const std::size_t n=std::ranges::find(first,hz)-first.begin();
@@ -124,6 +124,16 @@ public:
     bool return_due(Time now,double utc) const {return gap_&&spare(now,utc)<=0;}
     void sampled(std::size_t i,Time now,bool energy) {
         auto& a=activity_[i];a.surveyed=now;a.energy=energy;
+    }
+    // During a parked survey, reserve uninterrupted local slots. Preserve
+    // the normal rotation so that it can resume after timeout or reset.
+    std::optional<std::size_t> motion_dial(Time now) {
+        const auto rows=legacy::frequencies();
+        for(std::size_t n=0;n<local.size();++n) {
+            const auto hz=local[motion_index_++%local.size()];
+            for(auto i:land_)if(rows[i].dial_hz==hz&&available(i,now))return i;
+        }
+        return {};
     }
     std::optional<std::size_t> next_dial(Time now,double utc) {
         returning_=false;

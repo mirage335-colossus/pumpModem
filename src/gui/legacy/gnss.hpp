@@ -21,6 +21,7 @@ public:
         std::optional<Area> area;
         std::optional<FtSurvey::Result> phase;
         bool conflict=false;
+        std::optional<FtMotion::Result> motion;
         bool operator==(const Snapshot&) const =default;
         std::optional<ScanStation> station(Time now) const;
         std::string record(Time now,std::int64_t wall_ms) const;

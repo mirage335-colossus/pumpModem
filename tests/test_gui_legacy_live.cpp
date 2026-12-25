@@ -1591,6 +1591,57 @@ void gnss_scan() {
     std::lock_guard lock(radio->mutex);
     check(!radio->key_entered&&fixture::playback_starts==before,"GNSS scan transmitted");
 }
+
+void gnss_parked_motion_scan() {
+    using namespace datapump;using namespace gui;
+    using F=ui::Field;using C=ui::Command;using S=ui::Slot;
+    const std::string pcm="hw:CARD=VIRTUAL,DEV=0";
+    auto radio=std::make_shared<satellite::fixture::FakeRadio>();
+    matrix_ui::SatelliteHardware hw;
+    hw.monitor=std::make_shared<satellite::Monitor>([radio] {
+        return std::make_unique<satellite::fixture::LocalRadio>(radio);
+    });
+    hw.discover=[&](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",pcm,"A","1",{}};};
+    hw.playback=[](auto const&) {return matrix_ui::Ic7100Playback{"Fixture playback",false};};
+    const auto origin=std::chrono::steady_clock::now();
+    auto now=origin;
+    legacy_ui::Controller ctrl([]{return true;},{},std::move(hw),[&] {
+        return now+(std::chrono::steady_clock::now()-origin);
+    });
+    ctrl.selected(true);ctrl.console_page(false);ctrl.radio_page(false,true);
+    ctrl.set_scan_station(ScanStation{{30.503322,-97.801092,0},5,now});
+    ctrl.activate(C::legacy_map_gnss);
+    check(ctrl.map_slot_visible(S::legacy_gnss_park)&&ctrl.enabled(C::legacy_gnss_park)&&
+          ctrl.command_label(C::legacy_gnss_park)=="Record parked",
+          "Parked motion-reference action was unavailable in the GNSS panel");
+    fixture::ft_cal_scan_stream=false;
+    ctrl.activate(C::legacy_gnss_park);
+    until(ctrl,"starting the receive-only parked-reference scan",[&] {
+        return ctrl.scanning()&&ctrl.command_label(C::legacy_gnss_park)=="Cancel parked"&&
+               fixture::inputs==1&&ctrl.radio_dial()=="144174000";
+    },15s);
+    check(ctrl.command_label(C::legacy_ft_cal_scan).find("Stop")!=std::string::npos&&
+          ctrl.enabled(C::legacy_ft_cal_scan),
+          "Parked reference did not leave the ordinary receive-only scan available");
+    now+=180s;
+    ctrl.poll();
+    check(ctrl.command_label(C::legacy_gnss_park)=="Record parked"&&
+          ctrl.field(F::legacy_gnss_status).text.find("timed out")!=std::string::npos,
+          "Parked reference exceeded three minutes or required manual cancellation");
+    check(ctrl.scanning(),"Parked measurement timeout unexpectedly stopped the FT scan");
+    ctrl.activate(C::legacy_gnss_park);
+    check(ctrl.command_label(C::legacy_gnss_park)=="Cancel parked"&&!ctrl.enabled(C::legacy_transmit),
+          "Restarting during a running scan failed or enabled transmit");
+    ctrl.activate(C::legacy_gnss_park);
+    check(ctrl.scanning()&&ctrl.command_label(C::legacy_gnss_park)=="Record parked"&&
+          ctrl.field(F::legacy_gnss_status).text.find("Stay parked")==std::string::npos,
+          "Cancel did not release the parked measurement independently");
+    ctrl.activate(C::legacy_ft_cal_scan);
+    until(ctrl,"stopping the independent FT receive scan",[&] {return !ctrl.scanning();},12s);
+    {std::lock_guard lock(radio->mutex);
+        check(!radio->key_entered,"Parked motion calibration keyed the radio");}
+    ctrl.close();until(ctrl,"releasing parked-reference receiver resources",[&] {return ctrl.ready_to_close();});
+}
 void ft_calibration_scan() {
     using namespace datapump;using namespace gui;
     using F=ui::Field;using C=ui::Command;using S=ui::Slot;
@@ -3904,6 +3955,9 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--gnss-scan") {
             gnss_scan();std::cout<<"Community FT4 scan and satellite station application passed\n";return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--gnss-park") {
+            gnss_parked_motion_scan();std::cout<<"Parked GNSS reference timing and scan controls passed\n";return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--ft-cal-scan") {
             ft_calibration_scan();

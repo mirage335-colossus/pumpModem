@@ -195,11 +195,17 @@ public:
         const auto start_error=[&](const Solution& s){return s.error[3]+s.error[4]*half_time;};
         const double time_error=sample_rate*std::max({.000125,3*start_error(*all),
             std::abs(start_delta(*early)-start_delta(*late))+start_error(*early)+start_error(*late)});
+        const double carrier_error=std::max({.1,3*all->error[1]/(tau*duration_),
+            std::abs(early->value[1]-late->value[1])/(tau*duration_)+
+                early->error[1]/(tau*duration_)+late->error[1]/(tau*duration_)});
         if(!std::isfinite(sample_error)||!std::isfinite(time_error)||time_error>sample_rate*.02)return {};
         FtxCalibration measured;
         measured.start_samples=start;
         measured.timing_error_samples=time_error;
         measured.carrier_hz=carrier;measured.drift_hz_s=drift;
+        // Frequency quality must not invalidate an otherwise useful time
+        // or sample-rate fit. Zero denotes no reliable carrier measurement.
+        if(std::isfinite(carrier_error)&&carrier_error<=100.)measured.carrier_error_hz=carrier_error;
         if(sample_error<=100&&std::abs(scale)<=200) {
             measured.sample_ppm=scale;measured.sample_error_ppm=sample_error;
         }

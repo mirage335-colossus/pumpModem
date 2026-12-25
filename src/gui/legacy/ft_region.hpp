@@ -35,6 +35,7 @@ class FtRegion {
     std::array<Row,capacity> rows_{};
     unsigned size_=0;
 
+public:
     static std::optional<satellite::Site> center(std::uint16_t grid) noexcept {
         if(grid<1||grid>32400)return {};
         unsigned n=grid-1;
@@ -45,7 +46,6 @@ class FtRegion {
         return satellite::Site{-90.+field_lat*10.+sq_lat+.5,
             -180.+field_lon*20.+sq_lon*2.+1.,0};
     }
-public:
     static double distance_km(satellite::Site a,satellite::Site b) noexcept {
         constexpr double earth=6371.0088,rad=std::numbers::pi/180.;
         const double p1=a.latitude_deg*rad,p2=b.latitude_deg*rad;

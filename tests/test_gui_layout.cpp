@@ -213,7 +213,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_map_reports,Slot::legacy_map_time,Slot::legacy_map_frequency,
                              Slot::legacy_map_ft_time,Slot::legacy_map_ft_frequency,Slot::legacy_map_gnss,
                              Slot::legacy_ft_satellites,Slot::legacy_ft_cal_scan,Slot::legacy_correction_text,
-                             Slot::legacy_gnss_write,Slot::legacy_gnss_status,Slot::legacy_gnss_apply,
+                             Slot::legacy_gnss_write,Slot::legacy_gnss_status,Slot::legacy_gnss_apply,Slot::legacy_gnss_park,
                              Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_time_preset,Slot::legacy_time_choices,Slot::legacy_copy_time,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequency_choices,Slot::legacy_frequency_review,Slot::legacy_copy_frequency,Slot::legacy_apply_calibration,Slot::legacy_reset_calibration,
@@ -394,13 +394,14 @@ void legacy_compact_geometry() {
               ft_scan.x+ft_scan.w<ft_time.x,
               "FT calibration panels and optional satellite scan must fit on a separate second tab row");
         const auto gnss=layout[Slot::legacy_gnss_status],write_gnss=layout[Slot::legacy_gnss_write],
-            use_gnss=layout[Slot::legacy_gnss_apply];
+            use_gnss=layout[Slot::legacy_gnss_apply],park_gnss=layout[Slot::legacy_gnss_park];
         check(gnss==reports&&gnss.h>=106&&write_gnss.w>=200&&write_gnss.h>=compact_action_height&&
               use_gnss.w==write_gnss.w&&use_gnss.h>=compact_action_height&&
-              separate(gnss,detail)&&write_gnss.x==use_gnss.x&&
-              write_gnss.y+write_gnss.h<use_gnss.y&&
+              park_gnss.w==write_gnss.w&&park_gnss.h>=compact_action_height&&
+              separate(gnss,detail)&&park_gnss.x==write_gnss.x&&write_gnss.x==use_gnss.x&&
+              park_gnss.y+park_gnss.h<write_gnss.y&&write_gnss.y+write_gnss.h<use_gnss.y&&
               use_gnss.y+use_gnss.h<=detail.y+detail.h,
-              "Community GNSS must provide a readable status pane and fitted opt-in/map actions");
+              "Community GNSS must provide a readable status pane and fitted parked/write/map actions");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
             ft_slot=layout[Slot::legacy_ft_slot],send=layout[Slot::legacy_send_key];
         check(profile.w>=350&&profile.x+profile.w<carrier.x&&carrier.w>=150&&

@@ -629,8 +629,12 @@ void Application::activate(ui::Command command) {
     }
     if(legacy_ui::owns(command)) {
         if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
+           command==ui::Command::legacy_gnss_park||
            command==ui::Command::legacy_time_scan||command==ui::Command::legacy_use_cq||
             command==ui::Command::legacy_use_73)&&!enabled(command))return;
+        if(command==ui::Command::legacy_gnss_park)
+            impl_->legacy_controller.set_motion_oscillators(field(ui::Field::matrix_link_shift_oscillator).selected,
+                                                            field(ui::Field::matrix_link_baseband).selected);
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         if(command==ui::Command::legacy_apply_calibration||command==ui::Command::legacy_reset_calibration||
            command==ui::Command::legacy_sat_listen)impl_->station.check_oscillators();
@@ -1145,6 +1149,7 @@ bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::legacy_sat_full_map)
         return !closing()&&impl_->legacy_selected()&&page()==ui::Page::legacy_satellite&&!impl_->overlay;
     if((command==ui::Command::legacy_scan_start||command==ui::Command::legacy_ft_cal_scan||
+           command==ui::Command::legacy_gnss_park||
            command==ui::Command::legacy_time_scan)&&
        (launch.simulation_only||launch.smoke))return false;
     if((command==ui::Command::legacy_use_cq||command==ui::Command::legacy_use_73)&&
@@ -1161,6 +1166,7 @@ bool Application::enabled(ui::Command command) const {
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure))
         return !closing()&&impl_->matrix_key_controls_available()&&impl_->controller.enabled(command);
+    if(command==ui::Command::legacy_gnss_park&&(closing()||impl_->overlay||page()!=ui::Page::legacy_map))return false;
     if(command==ui::Command::legacy_gnss_apply&&
        (closing()||impl_->overlay||page()!=ui::Page::legacy_map||!impl_->matrix_controller.can_use_gnss_site()))
         return false;

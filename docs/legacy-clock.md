@@ -356,7 +356,10 @@ before applying a correction.
   Use **Frequency** with a known reference such as the local 10 MHz
   input for absolute RF calibration. Applied oscillator corrections
   stay in memory. The optional [GNSS snapshot](legacy-world-map.md#optional-gnss-community-file)
-  exports a position and slot time independently.
+  exports a position, slot time and optional motion estimate independently.
+  [Record parked](legacy-world-map.md#parked-reference-and-motion) temporarily
+  prioritizes local FT dials. Its short-term carrier differences never
+  adjust the oscillators or the system clock.
 * Each row identifies a numeric standard sender, its contributing slot
   count and an estimated error allowance. Click a row to override its
   checkmark and hold that sender's observations for review. Copy either

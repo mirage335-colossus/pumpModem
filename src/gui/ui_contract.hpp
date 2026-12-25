@@ -176,7 +176,7 @@ enum class Command {
     legacy_use_cq, legacy_use_73,
     legacy_map_reports, legacy_map_time, legacy_map_frequency,
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_cal_scan,
-    legacy_gnss_apply
+    legacy_gnss_apply, legacy_gnss_park
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

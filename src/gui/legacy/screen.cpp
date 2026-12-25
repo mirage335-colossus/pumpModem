@@ -213,7 +213,7 @@ bool owns(Field field) {
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||command==Command::legacy_use_cq||command==Command::legacy_use_73||
-        command==Command::legacy_gnss_apply||
+        command==Command::legacy_gnss_apply||command==Command::legacy_gnss_park||
         (command>=Command::legacy_map_reports&&command<=Command::legacy_ft_cal_scan)||
         (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check)||
         (command>=Command::legacy_sat_apply&&command<=Command::legacy_sat_setup)||
@@ -440,7 +440,9 @@ const std::vector<Control>& screen() {
             "Approximate position from received FT8/FT4 signal observations. No received message text is shown here.");
             c.read_only=true;c.multiline=true;c.scrollable=true;c.byte_limit=1024;return c;}(),
         placed(Kind::toggle,Field::legacy_gnss_write,"Write ~/GNSS-community",Slot::legacy_gnss_write,Page::legacy_map,
-            "Replace the file in your home folder or Windows user profile with approximate coordinates and time when available. Turning this off leaves the last file in place."),
+            "Replace the file in your home folder or Windows user profile with approximate coordinates, time and motion when available. Turning this off leaves the last file in place."),
+        action(Command::legacy_gnss_park,"Record parked",Slot::legacy_gnss_park,Page::legacy_map,
+            "Start a local FT receive scan while parked at an applied station. Remain parked until ready or timed out (30–180 s). Leave the scan running for experimental speed and course."),
         action(Command::legacy_gnss_apply,"Use on satellite maps",Slot::legacy_gnss_apply,Page::legacy_map,
             "Use the current approximate community GNSS estimate as your position for satellite maps and pass calculations."),
         placed(Kind::toggle,Field::legacy_ft_satellites,"Satellite FT4",Slot::legacy_ft_satellites,Page::legacy_map,

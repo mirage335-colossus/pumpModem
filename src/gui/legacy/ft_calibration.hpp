@@ -1,6 +1,7 @@
 #pragma once
 #include "../oscillator_access.hpp"
 #include "ft_region.hpp"
+#include "ft_motion.hpp"
 #include "ft_footprints.hpp"
 #include "../ui_contract.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -243,14 +244,16 @@ public:
     std::string source;
     FtRegion region;
     FtFootprints footprints;
-    void clear() {time.clear();frequency.clear();region.clear();footprints.clear();source.clear();}
+    FtMotion motion;
+    void clear_observations() {time.clear();frequency.clear();region.clear();footprints.clear();source.clear();}
+    void clear() {clear_observations();motion.clear();}
     bool expire(Time now,Anchor pair) {
         const bool t=time.expire(now,pair);
         return frequency.expire(now,pair)||t;
     }
     bool observe(const legacy::Detection& d,const legacy::Frequency& row,std::string_view serial,
                  double applied_ppm,Time now,Anchor pair,std::optional<double> downlink_km_s={},
-                 std::optional<satellite::Position> relay={}) {
+                 std::optional<satellite::Position> relay={},std::uint64_t segment=0,double shift_hz=0) {
         using namespace std::chrono;
         const bool sat=row.satellite_norad!=0;
         if(!row.profile||(*row.profile!=legacy::Mode::ft4&&*row.profile!=legacy::Mode::ft8)||
@@ -275,13 +278,20 @@ public:
         const auto boundary=legacy::FtSlot::boundary_at(mode,estimate+legacy::FtSlot::period(mode)/2);
         const auto delta=round<microseconds>(boundary-estimate).count();
         if(std::abs(delta)>1000000)return false;
-        if(serial!=source) {clear();source=serial;}
+        if(serial!=source) {
+            // A new parked request can precede discovery of a changed
+            // radio. Keep its deadline, never the previous radio's data.
+            if(!source.empty()) {clear_observations();motion.capture_changed(0);}
+            source=serial;
+        }
         Frame f{{delta,pair.observed-age,pair.wall_us-age.count()},now-age,
                 duration_cast<milliseconds>(boundary.time_since_epoch()).count(),row.dial_hz,
                 unsigned(row.satellite_norad),mode==legacy::Mode::ft4,delta*.001,
                 std::max(sat?50.:25.,fit.timing_error_samples/8.)};
         if(!sat&&fit.grid4)region.observe(fit.station_id,fit.grid4,row.dial_hz,f.slot,f.measured);
         bool added=time.add(fit.station_id,f);
+        if(motion.active()&&!sat&&!d.ft_corrected&&row.radio_mode=="USB")
+            added=motion.observe(fit,f.dial,f.ft4,f.slot,f.measured,now,segment,shift_hz,applied_ppm)||added;
         if(sat&&relay)
             added=footprints.observe(f.relay,fit.station_id,f.slot,*relay,f.measured)||added;
         // The RX resampler has already removed the applied calibration. Undo

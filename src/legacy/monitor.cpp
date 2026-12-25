@@ -459,7 +459,9 @@ struct State {
                 std::isfinite(fit.sample_ppm)&&std::abs(fit.sample_ppm)<=10000&&
                 std::isfinite(fit.sample_error_ppm)&&fit.sample_error_ppm>=0&&fit.sample_error_ppm<=10000&&
                 std::isfinite(fit.carrier_hz)&&std::abs(fit.carrier_hz)<=ftx_search_high_hz&&
-                std::isfinite(fit.drift_hz_s)&&std::abs(fit.drift_hz_s)<=1000;
+                std::isfinite(fit.drift_hz_s)&&std::abs(fit.drift_hz_s)<=1000&&
+                std::isfinite(fit.carrier_error_hz)&&fit.carrier_error_hz>=0&&
+                fit.carrier_error_hz<=100;
             if(!bounded)ft_calibration.reset();
         }
         std::lock_guard lock(output_mutex);

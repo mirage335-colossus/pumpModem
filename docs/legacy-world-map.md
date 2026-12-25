@@ -26,12 +26,13 @@ permits. Resizing the window preserves the 2:1 projection.
   started. See [FT calibration](legacy-clock.md#ft-time-and-ft-frequency)
   for location estimates, selection rules and manual application.
 * **GNSS** combines recent live FT observations into a rough receiver
-  region and a clock estimate. You can use the region on the satellite
-  maps or opt in to a local, write-only snapshot. Both are optional.
+  region and a clock estimate. It also offers an experimental parked
+  reference for motion. You can use the region on satellite maps or
+  opt in to a local, write-only snapshot.
 
 Switching panels preserves the current scan, checked rows and held time.
 The broadcast time controls and shared progress display stay at the
-bottom. Stop an FT scan with the same button that started it.
+bottom. **Stop FT scan** ends reception for either kind of FT scan.
 
 ## Community GNSS
 
@@ -81,6 +82,52 @@ for review and export only. Finish pending station edits and disarm
 scheduled transmissions before applying. Verify the station before
 transmitting. The GNSS panel never sets the system clock or starts TX.
 
+### Parked reference and motion
+
+1. Apply a nearby station on either satellite map, or use a saved one.
+   Select a radius of at most 50 miles. The factory location and broad
+   community regions are too uncertain to use as the starting point.
+2. While stationary, open **Legacy Modem → World map → GNSS** and click
+   **Record parked**. This starts a receive-only scan or redirects an
+   existing FT scan to 2 m FT8, 70 cm FT8 and 2 m FT4. The scanner holds
+   a promising dial to hear repeats. Satellite and HF visits pause.
+3. Stay parked until **Parked reference ready** or **timed out**. Each
+   contributing caller needs at least three observations spanning **30
+   seconds or more** between first and last received bursts. The **180
+   seconds** from the button press include tuning, waiting and decoding.
+   A change of dial or capture segment discards the unfinished sample
+   without extending that deadline. Timeout leaves motion unavailable
+   and resumes the ordinary FT scan. **Cancel parked** ends the attempt.
+4. After a ready indication, leave the receiver running on the same
+   frequency. A vector needs two further consistent slots. **Reset
+   motion** releases the dial and discards the reference. Stopping
+   the scan or clearing received data also discards it. A reference
+   expires after five minutes. Data Pump never starts another parked
+   measurement without a click.
+
+The result is an experimental estimate of **course over ground** clockwise
+from true north. It cannot tell which way a stationary antenna points.
+If all the stations shift together, receiver frequency drift can explain
+the observation. For example, a 0.5 ppm shift has the same fractional
+size as roughly 150 m/s of radial motion. The estimator fits that common
+term separately from the east and north components. It requires five
+or more repeated callers with well-separated bearings across at least
+four locator cells on a common terrestrial dial and slot. Each caller's
+own parked carrier supplies its reference. Neither satellite downlinks
+nor HF skywave transmitters supply a terrestrial bearing.
+
+The speed must exceed **2.25 times the largest measured parked drift**
+after subtracting the estimated velocity uncertainty. Drift is converted
+to equivalent radial speed at each caller's RF frequency. If continuing
+a caller's first-to-last parked trend would produce a larger drift by
+the time of measurement, the 2.25 factor applies to that larger value.
+This raises the threshold as a drifting reference ages. A single close
+grid can cover too many bearings. Sparse traffic, one-sided coverage,
+retuning, changing propagation or transmitters in motion can prevent a
+result or bias it. A missing vector means unknown motion. The coarse
+position is separate and is never advanced using the vector. Do not use
+this experimental estimate for navigation decisions.
+
 ### Optional GNSS-community file
 
 **Write ~/GNSS-community** starts unchecked. Enabling it allows Data Pump
@@ -100,14 +147,23 @@ independently be `null`.
 | `version`, `host_unix_ms` | Format 1 and host time at the update in Unix milliseconds |
 | `position` | `source` (`local_vhf_uhf` or `ft4_visibility`), `latitude_deg`, `longitude_deg` (east positive), `radius_miles` |
 | `ft_slot_time` | `host_plus_offset_unix_ms`, signed `offset_ms` and `spread_ms` including sender disagreement and fit allowance |
-| Both estimates | `senders`, `last_observed_unix_ms` and `review_by_unix_ms` on the host time scale |
+| `motion` | `reference` (`parked`), `east_m_s`, `north_m_s`, `speed_m_s`, `course_deg_true`, `uncertainty_m_s`, `parked_drift_m_s`, `drift_gate_m_s` and `parked_span_s` |
+| Each available estimate | `senders`, `last_observed_unix_ms` and `review_by_unix_ms` on the host time scale |
+
+Motion expires 45 seconds after the latest qualifying slot or when the
+parked reference expires, whichever comes first. An inconsistent full
+measurement can withdraw it earlier. The uncertainty is an engineering
+allowance, without a statistical coverage guarantee. The parked span is
+the shortest accepted interval across reference callers. The drift gate
+includes the elapsed-time allowance and the 2.25 factor. The separate
+velocity uncertainty must also be cleared.
 
 The first available result starts publication. Changes replace the
 snapshot, including loss of an estimate on expiry or **Clear received**
 in Legacy while the feature is active. Unchecking the box or exiting
 leaves the last file in place. Consumers should check the deadlines and
 host clock before using it. This file can disclose an approximate
-location to other software with access to your profile.
+location and direction of travel to software with access to your profile.
 
 ## Satellite FT4 preview
 

@@ -721,14 +721,14 @@ void radio_and_keying() {
           visible(F::legacy_time_scan_status)&&command_visible(C::legacy_time_scan)&&
           command_visible(C::legacy_map_time)&&command_visible(C::legacy_map_frequency),
           "Reports should open by default while map filters and scan controls stay available");
-    check(command_visible(C::legacy_map_gnss)&&!visible(F::legacy_gnss_write)&&
+    check(command_visible(C::legacy_map_gnss)&&!command_visible(C::legacy_gnss_park)&&!visible(F::legacy_gnss_write)&&
           !app.field(F::legacy_gnss_write).checked,"GNSS output must start disabled");
     app.activate(C::legacy_map_gnss);
     check(app.control(map_tab(C::legacy_map_gnss)).label=="[GNSS]"&&
           visible(F::legacy_gnss_status)&&control(F::legacy_gnss_status).read_only&&
           app.field(F::legacy_gnss_status).text.find("No receiver position")!=std::string::npos&&
           !visible(F::legacy_map_list)&&!visible(F::legacy_correction_text)&&
-          visible(F::legacy_gnss_write)&&command_visible(C::legacy_gnss_apply)&&
+          visible(F::legacy_gnss_write)&&command_visible(C::legacy_gnss_apply)&&command_visible(C::legacy_gnss_park)&&
           !app.enabled(C::legacy_gnss_apply)&&command_visible(C::legacy_ft_cal_scan)&&bitmap_visible(),
           "GNSS panel did not distinguish an empty estimate from the configured station");
     app.toggle(F::legacy_gnss_write,true);

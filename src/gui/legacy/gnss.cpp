@@ -45,6 +45,7 @@ CommunityGnss::Snapshot CommunityGnss::measure(const FtSurvey& survey,Time now,l
             result.area=Area{footprint->site,footprint->radius_miles,footprint->senders,
                              footprint->oldest,footprint->newest,true};
     }
+    if(!result.conflict)result.motion=survey.motion.estimate(now);
     return result;
 }
 std::optional<ScanStation> CommunityGnss::Snapshot::station(Time now) const {
@@ -77,6 +78,19 @@ std::string CommunityGnss::Snapshot::record(Time now,std::int64_t wall_ms) const
              ",\"spread_ms\":"+decimal(phase->error,1)+
              ",\"senders\":"+std::to_string(phase->count)+ages(phase->oldest,phase->newest);
     } else out+="null";
+    out+=",\"motion\":";
+    if(motion&&!conflict&&now>=motion->measured&&now<motion->expires) {
+        const auto& v=*motion;
+        out+="{\"reference\":\"parked\",\"east_m_s\":"+decimal(v.east_m_s,2)+
+             ",\"north_m_s\":"+decimal(v.north_m_s,2)+",\"speed_m_s\":"+decimal(v.speed_m_s,2)+
+             ",\"course_deg_true\":"+decimal(v.course_deg_true,1)+
+             ",\"uncertainty_m_s\":"+decimal(v.uncertainty_m_s,2)+
+             ",\"parked_drift_m_s\":"+decimal(v.parked_drift_m_s,2)+
+             ",\"drift_gate_m_s\":"+decimal(v.drift_gate_m_s,2)+
+             ",\"parked_span_s\":"+decimal(v.parked_span_s,1)+",\"senders\":"+std::to_string(v.senders)+
+             ",\"last_observed_unix_ms\":"+std::to_string(wall_ms-ms(now-v.measured))+
+             ",\"review_by_unix_ms\":"+std::to_string(wall_ms+ms(v.expires-now))+"}";
+    } else out+="null";
     return out+"}\n";
 }
 void CommunityGnss::update(const FtSurvey& survey,Time now,legacy::TimeCorrection pair,bool enabled) {
@@ -88,7 +102,7 @@ void CommunityGnss::update(const FtSurvey& survey,Time now,legacy::TimeCorrectio
     }
     // Never truncate a previous session's file just because the checkbox
     // was clicked. Withdraw our own stale evidence once, while still enabled.
-    if((!written_&&!current_.phase&&!current_.area)||(written_&&*written_==current_)) {
+    if((!written_&&!current_.phase&&!current_.area&&!current_.motion)||(written_&&*written_==current_)) {
         retry_={};return;
     }
     if(pair.wall_us<=0||now<retry_)return;
@@ -121,6 +135,9 @@ std::string CommunityGnss::status(Time now,bool scanning) const {
              " "+two(hms.hours().count())+":"+two(hms.minutes().count())+":"+two(hms.seconds().count())+
              " UTC (host cycle)";
     } else out+="\nTime needs 3 agreeing callers in 2 slots.";
+    if(const auto& v=current_.motion)
+        out+="\n~"+decimal(v->speed_m_s,1)+" ±"+decimal(v->uncertainty_m_s,1)+
+             " m/s · "+decimal(v->course_deg_true,1)+"° true · "+age(v->measured);
     if(enabled_)out+=retry_!=Time{}?"\nWrite failed · retrying":
         written_?"\nGNSS-community updated":"\nWaiting for a result to write.";
     return out;
