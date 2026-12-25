@@ -8,9 +8,14 @@
 namespace datapump::gui::recovery_ui {
 
 enum class Scenario { stable, displaced, intermittent, random, silent, interference,
-                      cold, cold_random, cold_moved, cold_fixed };
+                      cold, cold_random, cold_moved, cold_fixed,
+                      solar, solar_gaps, solar_random };
 constexpr bool no_orbit(Scenario s) {
-    return s==Scenario::cold||s==Scenario::cold_random||s==Scenario::cold_moved||s==Scenario::cold_fixed;
+    return s==Scenario::cold||s==Scenario::cold_random||s==Scenario::cold_moved||s==Scenario::cold_fixed||
+           s==Scenario::solar||s==Scenario::solar_gaps||s==Scenario::solar_random;
+}
+constexpr bool solar_scenario(Scenario s) {
+    return s==Scenario::solar||s==Scenario::solar_gaps||s==Scenario::solar_random;
 }
 enum class Antenna { omni, fixed, random };
 
@@ -47,6 +52,9 @@ public:
     SimAudio visit(double start_utc,double usb_dial_hz) const;
     // Scoring oracle for a private simulation test; never pass to the modem.
     std::optional<satellite::Position> truth(double utc) const;
+    // Hidden spacecraft availability oracle for a private simulation test;
+    // never pass to the scheduler, tracker, or modem.
+    bool powered(double utc) const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

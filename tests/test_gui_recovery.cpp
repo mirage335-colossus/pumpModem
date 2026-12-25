@@ -80,7 +80,12 @@ void check_layout(const Application& app,int w,int h) {
                   "Recovery controls overlap");
         occupied.push_back(frame);
     }
-    check(occupied.size()>=17,"Missing recovery controls");
+    if(app.field(F::recovery_source).selected.starts_with("discover_")) {
+        // The receive-only view has no TX settings, target map or file actions.
+        for(const auto f:{F::recovery_warning,F::recovery_source,F::recovery_range})
+            check(app.control(find([&](const auto& c){return c.field==f;})).visible,"Missing discovery control");
+        check(occupied.size()>=10,"Missing discovery controls");
+    } else check(occupied.size()>=17,"Missing recovery controls");
 }
 matrix_ui::SatelliteHardware fixture() {
     matrix_ui::SatelliteHardware hardware;
@@ -133,6 +138,15 @@ void developer_route() {
         for(const auto size:{app.window_sizing(),WindowSizing{ui::legacy_min_width,ui::legacy_min_height},WindowSizing{1920,1080}})
             check_layout(app,size.width,size.height);
     }
+    app.select(F::recovery_source,"discover_sim");
+    for(const auto tab:{C::recovery_overview,C::recovery_show_survey,C::recovery_show_evidence}) {
+        app.activate(tab);
+        check(!app.control(map).visible&&!app.control(rows).visible&&!app.control(save).visible&&
+              app.control(plot).visible==(tab==C::recovery_show_survey),"Discovery showed catalog controls");
+        for(const auto size:{WindowSizing{ui::legacy_min_width,ui::legacy_min_height},WindowSizing{1920,1080}})
+            check_layout(app,size.width,size.height);
+    }
+    app.select(F::recovery_source,"simulation");
     app.select(F::recovery_projection,"globe");
     const auto scene=app.bitmap(map);
     bool pixels=false;

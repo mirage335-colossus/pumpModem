@@ -30,6 +30,17 @@ bool probe_allowed(unsigned target,Bands bands) {
     // monitoring and deliberate operation, outside this simplex procedure.
     return eligible(target,bands)&&mode(target).norad!=24278&&!mode(target).geostationary();
 }
+std::optional<Window> discovery_window(double center,double width,Bands bands) {
+    if(!std::isfinite(center)||!std::isfinite(width)||width<1000.||width>2000000.)return {};
+    const auto low=center-width/2.,high=center+width/2.;
+    if(!inside(low,bands)||!inside(high,bands)||!satellite::civ_dial_hz(low-1500.)||
+       !satellite::civ_dial_hz(high))return {};
+    // The amateur ranges can be much narrower than the requested span.
+    // Reject windows straddling a gap even if both endpoints qualify.
+    if(bands==Bands::amateur)
+        for(double hz=low;hz<high;hz+=10000.)if(!inside(hz,bands))return {};
+    return Window{low,high,static_cast<unsigned>(std::ceil(width/1600.))};
+}
 double ft_center(unsigned target) {
     const auto& m=mode(target);
     const auto* ft=satellite_ft_preset(m);

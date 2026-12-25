@@ -30,16 +30,7 @@ double slope(const Orbit& orbit,Site site,const Mode& mode,double utc,Adjustment
 void merge(std::vector<legacy::Ft4Evidence>& hits,const Detection& d,double rf) {
     const double drift=d.track->drift_hz_s;
     legacy::Ft4Evidence frame{d.utc-half_frame,rf-drift*half_frame,drift,87,1,d.text};
-    // Compare at the measured midpoint. An earlier full decode may be
-    // reporting only the center frequency, with no estimated drift.
-    for(auto& h:hits) {
-        if(h.message==d.text&&std::abs(h.utc-frame.utc)<.4&&
-           std::abs(h.rf_hz+h.drift_hz_s*(d.utc-h.utc)-rf)<40.) {
-            h=std::move(frame);
-            return;
-        }
-    }
-    if(hits.size()<64)hits.push_back(std::move(frame));
+    legacy::merge_ftx_frame(hits,std::move(frame));
 }
 }
 

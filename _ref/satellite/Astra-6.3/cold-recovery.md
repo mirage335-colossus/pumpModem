@@ -15,6 +15,11 @@ entire revolutions. The estimator never receives a pass schedule, an
 orbital period, the simulated spacecraft position, a true
 carrier frequency, the transmit tuning strategy or a list of good visits.
 
+The subsequent [AO-7 experiments](ao7-dormant-recovery.md) extend the
+original one-day search lifetime and evaluate separate transponder
+offsets, multi-day outages and ongoing maintenance. The limits below
+describe the original experiments.
+
 ## What is known
 
 The operator selects the radio plan. The station is stationary at

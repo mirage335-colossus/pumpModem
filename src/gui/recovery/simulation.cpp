@@ -4,6 +4,7 @@
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/legacy/session.hpp"
 #include "datapump/satellite/noise.hpp"
+#include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
@@ -11,7 +12,9 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <limits>
 #include <numbers>
+#include <mutex>
 #include <span>
 #include <stdexcept>
 
@@ -20,6 +23,10 @@ namespace {
 constexpr int fs=8000;
 constexpr double earth=6371.,c=299792.458,tau=2*std::numbers::pi,rad=tau/360.;
 constexpr double noise_rms=.01;
+constexpr double solar_epoch=1798070400.; // hypothetical UTC epoch: 2026-12-24
+constexpr double solar_period=5.*86400.;
+constexpr double solar_phase=86400.;
+constexpr double solar_window=15.*3600.;
 
 // Counter-indexed draws keep the channel independent of scanning order,
 // receiver tuning, and playback speed. The seed is constant across visits.
@@ -81,6 +88,7 @@ struct Channel {
     Antenna antenna;
     double watts,nominal;
     std::uint64_t seed;
+    bool solar_online=true;
 
     // The direct downlink is spectrally upright because the virtual sender
     // uses the proper uplink sideband for this relay. Stable represents an
@@ -97,10 +105,11 @@ struct Channel {
     satellite::RelayBudget budget(const Path& p,double rx_gain) const {
         satellite::SpacecraftState state;
         if(scenario==Scenario::random||scenario==Scenario::intermittent||
-           scenario==Scenario::displaced||(no_orbit(scenario)&&mode.norad==44881)) {
+           scenario==Scenario::displaced||(no_orbit(scenario)&&mode.norad==44881)||
+           solar_scenario(scenario)) {
             // Stress sensitivity and the shared amplifier independently.
             // TO-108 values follow the stressed scenario in spacecraft-health.md.
-            state.available=mode.norad==44881?.29:.40;
+            state.available=(mode.norad==44881||solar_scenario(scenario))?.29:.40;
             state.gain_db=-4.;
             state.background=.04;
         }
@@ -110,13 +119,16 @@ struct Channel {
     }
     double gate(double utc) const {
         if(scenario==Scenario::silent)return 0.;
-        const bool random=scenario==Scenario::random||scenario==Scenario::cold_random;
+        if(solar_scenario(scenario)&&!solar_online)return 0.;
+        const bool random=scenario==Scenario::random||scenario==Scenario::cold_random||
+                          scenario==Scenario::solar_random;
+        const bool solar_cycle=scenario==Scenario::solar_gaps||scenario==Scenario::solar_random;
         if(!random&&scenario!=Scenario::intermittent&&
-           !(no_orbit(scenario)&&mode.norad==44881))return 1.;
+           !(no_orbit(scenario)&&mode.norad==44881)&&!solar_cycle)return 1.;
         const auto cycle=satellite::relay_cycle(mode);
-        const double period=cycle.period_seconds>0?cycle.period_seconds:7.;
-        const double on=cycle.on_seconds>0?cycle.on_seconds:2.;
-        if(no_orbit(scenario))utc+=period*uniform(seed+15);
+        const double period=solar_cycle?7.:(cycle.period_seconds>0?cycle.period_seconds:7.);
+        const double on=solar_cycle?2.:(cycle.on_seconds>0?cycle.on_seconds:2.);
+        if(no_orbit(scenario)&&!solar_scenario(scenario))utc+=period*uniform(seed+15);
         const double block=std::floor(utc/period);
         double age=utc-block*period,width=on;
         if(random) {
@@ -273,16 +285,24 @@ struct ColdChannel::Impl {
     Antenna antenna=Antenna::omni;
     double watts=0,center=0,receiver_bias=0;
     std::uint64_t seed=0;
+    mutable std::mutex solar_mutex;
+    mutable std::int64_t solar_bucket=std::numeric_limits<std::int64_t>::min();
+    mutable bool recent_eclipse=false;
 
     Impl(unsigned target,satellite::Orbit hidden,satellite::Site site,Scenario model,
          Antenna rx,double eirp,unsigned random_seed)
-        :orbit(std::move(hidden)),receiver(site),sender(offset_site(site,108.,model==Scenario::cold_fixed?5.:175.)),
-         scenario(model),antenna(rx),watts(eirp),seed(std::uint64_t(random_seed)*0x9e3779b97f4a7c15ULL+target) {
+        :orbit(std::move(hidden)),receiver(site),
+         sender(offset_site(site,108.,model==Scenario::cold_fixed||
+             (solar_scenario(model)&&(model==Scenario::solar_gaps||model==Scenario::solar_random))?5.:175.)),
+         scenario(model),antenna(rx),watts(eirp),
+         seed(std::uint64_t(random_seed)*0x9e3779b97f4a7c15ULL+
+              (solar_scenario(model)?7530u:target)) {
         const auto catalog=satellite::catalog();
         if(target>=catalog.size())throw std::invalid_argument("Unknown cold-orbit satellite");
         mode=&catalog[target];
         if(mode->receive_only()||mode->geostationary()||
            !no_orbit(scenario)||
+           (solar_scenario(scenario)&&mode->norad!=7530)||
            orbit.norad()!=mode->norad||!(std::isfinite(watts)&&watts>0&&watts<=1e6)||
            !(std::isfinite(site.latitude_deg)&&std::abs(site.latitude_deg)<=90&&
              std::isfinite(site.longitude_deg)&&std::abs(site.longitude_deg)<=180&&
@@ -305,7 +325,66 @@ struct ColdChannel::Impl {
         return Geometry{*up,*down};
     }
 
-    Channel link() const {return {*mode,scenario,antenna,watts,center,seed};}
+    Channel link(double utc) const {
+        return {*mode,scenario,antenna,watts,center,seed,
+                solar_scenario(scenario)?powered(utc):true};
+    }
+
+    bool powered(double utc) const {
+        if(!solar_scenario(scenario)||mode->norad!=7530||!std::isfinite(utc)||
+           utc< -2208988800.||utc>=4133980800.)return false;
+        const double episode_value=std::floor((utc-solar_epoch-solar_phase)/solar_period);
+        if(episode_value<0||episode_value>1.e6)return false;
+        const auto episode=static_cast<std::int64_t>(episode_value);
+        const double opening=solar_epoch+solar_phase+episode*solar_period;
+        if(utc<opening||utc>=opening+solar_window)return false;
+        if(scenario==Scenario::solar_random) {
+            const auto episode_key=seed+std::uint64_t(episode)*0x632be59bd9b4e019ULL;
+            if(uniform(episode_key+401)<.12)return false;
+            const auto hour=static_cast<std::int64_t>((utc-opening)/3600.);
+            if(uniform(episode_key+403+std::uint64_t(hour)*17)<.13)return false;
+        }
+        const auto position=orbit.at(utc,{});
+        if(!position||satellite::sunlight_fraction(*position,utc)<.15)return false;
+
+        // A dark interval cuts relay power immediately. Sample the preceding
+        // day on a deterministic quarter-hour grid to model an eclipse reboot
+        // without using the recovery scheduler or mode ordering as an input.
+        constexpr double reboot_window=86400.;
+        constexpr double resolution=900.;
+        const auto bucket=static_cast<std::int64_t>(std::floor(utc/resolution));
+        bool reset=false;
+        {
+            std::lock_guard lock(solar_mutex);
+            if(bucket!=solar_bucket) {
+                solar_bucket=bucket;
+                const double t0=bucket*resolution-reboot_window;
+                for(double t=t0;t<=bucket*resolution;t+=resolution) {
+                    const auto p=orbit.at(t,{});
+                    if(!p||satellite::sunlight_fraction(*p,t)<.15) {
+                        recent_eclipse=true;
+                        break;
+                    }
+                    recent_eclipse=false;
+                }
+            }
+            reset=recent_eclipse;
+        }
+        // During sustained sunlight, the hypothetical relay switches modes
+        // on a two-day cycle. After an eclipse the B converter is the boot
+        // mode for one day, matching the known AO-7 restart uncertainty.
+        const double day_phase=utc-2.*86400.*std::floor(utc/(2.*86400.));
+        const bool mode_b=reset||day_phase>=86400.;
+        return mode_b==mode->inverting;
+    }
+
+    double solar_frequency_jump(double utc) const {
+        if(scenario!=Scenario::solar_random)return 0.;
+        const auto episode=static_cast<std::int64_t>(std::floor((utc-solar_epoch-solar_phase)/solar_period));
+        const auto key=seed+std::uint64_t(episode)*0x632be59bd9b4e019ULL+509;
+        const double range=mode->inverting?45.:15.;
+        return (2.*uniform(key)-1.)*range;
+    }
 
     double receive_rf(const Geometry& p,double utc,unsigned caller) const {
         // Fixed TX uses no predicted uplink rate at all. The other
@@ -315,12 +394,14 @@ struct ColdChannel::Impl {
         const double sign=mode->inverting?-1.:1.;
         const double desired_uplink=mode->uplink_hz+
             sign*(satellite_bias-mode->downlink_hz);
-        const double uplink=scenario==Scenario::cold_fixed?desired_uplink:
+        const bool fixed_uplink=scenario==Scenario::cold_fixed||
+            scenario==Scenario::solar_gaps||scenario==Scenario::solar_random;
+        const double uplink=fixed_uplink?desired_uplink:
             desired_uplink+desired_uplink*p.up.range_rate_km_s/c;
         const double at_satellite=uplink*(1.-p.up.range_rate_km_s/c);
         const double translated=mode->downlink_hz+sign*(at_satellite-mode->uplink_hz);
         const double slow=0.0008*(utc-orbit.epoch_utc())/3600.;
-        return (translated+slow-receiver_bias)*(1.-p.down.range_rate_km_s/c);
+        return (translated+slow-receiver_bias+solar_frequency_jump(utc))*(1.-p.down.range_rate_km_s/c);
     }
 
 
@@ -334,6 +415,9 @@ ColdChannel::ColdChannel(unsigned target,satellite::Site site,Scenario scenario,
         // An entirely invented trajectory independent of *any* element
         // file. Separate selected relays in node and phase. This tests an
         // unfamiliar plane, not the mechanics of moving between orbits.
+        if(solar_scenario(scenario))
+            return satellite::Orbit::from_mean_elements(id,solar_epoch,101.9847,
+                328.,.0012,137.39,234.7,12.53701);
         if(scenario==Scenario::cold_moved||scenario==Scenario::cold_fixed)
             return satellite::Orbit::from_mean_elements(id,1798070400.,51.6,
                 id%360,.012,42.,(id*17)%360,14.5);
@@ -357,6 +441,10 @@ std::optional<satellite::Position> ColdChannel::truth(double utc) const {
     return path?std::optional(path->down):std::nullopt;
 }
 
+bool ColdChannel::powered(double utc) const {
+    return impl_->powered(utc);
+}
+
 SimAudio ColdChannel::visit(double start_utc,double dial) const {
     if(!std::isfinite(start_utc)||std::abs(start_utc)>1.e11||
        !std::isfinite(dial)||dial<=0||dial>1.e12)
@@ -372,7 +460,7 @@ SimAudio ColdChannel::visit(double start_utc,double dial) const {
     };
     if(!mid||below(mid->up)||below(mid->down))return result;
     const auto initial=impl_->geometry(start_utc);
-    const auto link=impl_->link();
+    const auto link=impl_->link(start_utc);
 
     const auto gate_possible=[&](double begin,double end) {
         for(double t=begin;t<=end;t+=.25)if(link.gate(t)>.01)return true;

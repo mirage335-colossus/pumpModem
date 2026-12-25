@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace datapump::gui::recovery_ui {
@@ -53,40 +54,109 @@ Fit fit(std::span<const Point> train,const Point& anchor,double interval) {
 }
 
 Recurrence::Recurrence():history_(satellite::catalog().size()) {}
-void Recurrence::clear() {std::fill(history_.begin(),history_.end(),History{});}
+void Recurrence::clear() {std::fill(history_.begin(),history_.end(),std::array<std::array<History,paths>,2>{});}
 
 void Recurrence::observe(unsigned target,std::span<const legacy::Ft4Evidence> hits) {
     if(target>=history_.size()||satellite::catalog()[target].receive_only())return;
-    auto& h=history_[target];
+    auto& bank=history_[target];
     const auto& mode=satellite::catalog()[target];
     // A checked join may establish *one* arc during periodic outages.
     // Count its actual endpoint slots, never a synthetic extra decode.
     // The complete support lies within one arc. Its newest slot cannot
     // reappear in a later validation arc, even after another combination.
     static_assert(legacy::Ft4Evidence::maximum_span<separation);
-    struct Slot {double utc,rf_hz;};
+    struct Slot {double utc,rf_hz,drift;bool ft8;};
     std::array<Slot,128> batch{};
     unsigned count=0;
     for(const auto& e:hits.first(std::min(hits.size(),batch.size()/2))) {
-        if(e.message.empty()||!e.observations||e.observations>12||e.symbols<46||e.symbols>87||
+        if(e.message.empty()||!e.observations||e.observations>12||
+           e.symbols<e.checked_symbols()||e.symbols>e.data_symbols()||!e.path_consistent||
            !std::isfinite(e.utc)||e.utc<0||e.utc>1.e11||
-           !std::isfinite(e.rf_hz)||!std::isfinite(e.drift_hz_s)||std::abs(e.drift_hz_s)>300)continue;
+           !std::isfinite(e.rf_hz)||!std::isfinite(e.drift_hz_s)||std::abs(e.drift_hz_s)>300||
+           !std::isfinite(e.first_drift_hz_s)||
+           (e.observations>1&&(!std::isfinite(e.first_utc)||e.first_utc<=0||!std::isfinite(e.first_rf_hz))))continue;
         const double radius=mode.bandwidth_hz/2+(mode.uplink_hz+mode.downlink_hz)*100./299792.458+20000.;
         if(std::abs(e.rf_hz-mode.downlink_hz)>radius)continue;
         if(e.observations>1) {
             const double span=e.utc-e.first_utc;
             if(!std::isfinite(e.first_utc)||e.first_utc<=0||!std::isfinite(e.first_rf_hz)||
-               span<7.2*(e.observations-1)||span>legacy::Ft4Evidence::maximum_span||
+               span<(e.slot_seconds()-.3)*(e.observations-1)||span>legacy::Ft4Evidence::maximum_span||
                std::abs(e.first_rf_hz-mode.downlink_hz)>radius)continue;
-            batch[count++]={e.first_utc,e.first_rf_hz};
+            batch[count++]={e.first_utc,e.first_rf_hz,e.first_drift_hz_s,e.ft8};
         }
-        batch[count++]={e.utc,e.rf_hz};
+        batch[count++]={e.utc,e.rf_hz,e.drift_hz_s,e.ft8};
     }
     std::sort(batch.begin(),batch.begin()+count,[](auto a,auto b){return a.utc<b.utc;});
-    auto& a=h.current;
     for(unsigned i=0;i<count;++i) {
         const auto& e=batch[i];
-        if(a.count&&e.utc-a.last<6.75)continue; // Same slot, stale or overlapping visit.
+        auto& paths=bank[e.ft8?1:0];
+        History* selected=nullptr;
+        double best=std::numeric_limits<double>::infinity(),second=best;
+        double best_hz=0,second_hz=0;
+        bool duplicate=false;
+        for(auto& h:paths) {
+            const auto& a=h.current;
+            double cost=std::numeric_limits<double>::infinity();
+            double reference_hz=0;
+            if(a.count) {
+                const double dt=e.utc-a.last;
+                if(dt< -1.)continue;
+                if(std::abs(dt)<(e.ft8?7.5:3.75)) {
+                    if(std::abs(e.rf_hz-h.last_hz)<24.)duplicate=true;
+                    continue; // Another physical frequency in this same slot needs its own lane.
+                }
+                if(dt>=separation) {
+                    std::array<double,16> tones{};
+                    unsigned n=0;
+                    for(unsigned j=0;j<h.size;++j)
+                        for(unsigned k=0;k<h.closed[j].count&&n<tones.size();++k)tones[n++]=h.closed[j].tones[k];
+                    for(unsigned k=0;k<a.count&&n<tones.size();++k)tones[n++]=a.tones[k];
+                    if(n) {
+                        reference_hz=median(std::span(tones).first(n));
+                        if(std::abs(e.rf_hz-reference_hz)<=rf_gate)
+                            cost=std::abs(e.rf_hz-reference_hz)/rf_gate;
+                    }
+                } else {
+                    const double predicted=h.last_hz+h.last_drift*dt;
+                    reference_hz=predicted;
+                    const double tolerance=std::max(35.,std::min(240.,15.+4.*dt));
+                    const double error=std::abs(e.rf_hz-predicted);
+                    if(error<=tolerance)cost=error/tolerance;
+                }
+            } else if(h.size) {
+                std::array<double,16> tones{};
+                unsigned n=0;
+                for(unsigned j=0;j<h.size;++j)
+                    for(unsigned k=0;k<h.closed[j].count&&n<tones.size();++k)tones[n++]=h.closed[j].tones[k];
+                if(n) {
+                    reference_hz=median(std::span(tones).first(n));
+                    if(std::abs(e.rf_hz-reference_hz)<=rf_gate)
+                        cost=std::abs(e.rf_hz-reference_hz)/rf_gate;
+                }
+            }
+            if(cost<best) {
+                second=best;second_hz=best_hz;
+                best=cost;best_hz=reference_hz;selected=&h;
+            } else if(cost<second) {second=cost;second_hz=reference_hz;}
+        }
+        if(duplicate)continue;
+        // A close numerical tie between distinct predicted RF paths is an
+        // unresolved observation; don't fuse it. If both lanes predict the
+        // same RF within measurement resolution, assigning the event to the
+        // better lane cannot create an averaged path and avoids splitting one
+        // source across lanes on overlapping decoder windows.
+        if(selected&&second<best+.08&&std::abs(best_hz-second_hz)>24.)continue;
+        if(!selected) {
+            auto free=std::ranges::find_if(paths,[](const History& h){return !h.current.count&&!h.size;});
+            if(free!=paths.end())selected=&*free;
+            else {
+                selected=&*std::min_element(paths.begin(),paths.end(),[&](const History& a,const History& b) {
+                    return a.current.last<b.current.last;
+                });
+            }
+        }
+        auto& h=*selected;
+        auto& a=h.current;
         if(a.count&&e.utc-a.last>=separation) {
             if(a.count>=2) {
                 if(h.size==h.closed.size()) {
@@ -104,51 +174,89 @@ void Recurrence::observe(unsigned target,std::span<const legacy::Ft4Evidence> hi
             --a.count;
         }
         a.tones[a.count++]=e.rf_hz;
+        h.last_utc=e.utc;h.last_hz=e.rf_hz;h.last_drift=e.drift;
     }
 }
 
 Recurrence::Prediction Recurrence::predict(unsigned target,double now) const {
     Prediction result;
     if(target>=history_.size()||!std::isfinite(now))return result;
-    const auto& h=history_[target];
-    if(!h.current.count||now<h.current.last)return result;
-    std::array<Point,13> pts{};
-    auto append=[&](const Arc& a) {
-        if(a.count<2||a.last-a.first>2700||now-a.last>14*86400.)return;
-        pts[result.arcs++]={(a.first+a.last)*.5,median(std::span(a.tones).first(a.count)),(a.last-a.first)*.5};
-    };
-    for(unsigned i=0;i<h.size;++i)append(h.closed[i]);
-    append(h.current);
-    if(result.arcs<4)return result;
-    // Freeze the strongest training cadence before testing the newest arc.
-    // A tied but incompatible hypothesis needs another listening opportunity.
-    const auto train=std::span(pts).first(result.arcs-1);
-    Fit best;
-    bool conflict=false;
-    for(unsigned i=0;i<train.size();++i)for(unsigned j=i+1;j<train.size();++j) {
-        const auto interval=train[j].t-train[i].t;
-        if(interval<minimum-gate||interval>maximum+gate)continue;
-        const auto f=fit(train,train[i],interval);
-        if(!f.votes||f.votes<best.votes)continue;
-        if(f.votes>best.votes) {best=f;conflict=false;}
-        else if(std::abs(f.period-best.period)>gate||std::abs(f.hz-best.hz)>rf_gate||
-                std::abs(std::remainder(f.base-best.base,best.period))>gate)conflict=true;
+    const auto& modes=history_[target];
+    std::vector<Prediction> candidates;
+    for(unsigned mode=0;mode<modes.size();++mode)for(const auto& h:modes[mode]) {
+        if(!h.current.count||now<h.current.last)continue;
+        std::array<Point,13> pts{};
+        unsigned n=0;
+        auto append=[&](const Arc& a) {
+            if(a.count<2||a.last-a.first>2700||now-a.last>14*86400.)return;
+            pts[n++]={(a.first+a.last)*.5,median(std::span(a.tones).first(a.count)),(a.last-a.first)*.5};
+        };
+        for(unsigned i=0;i<h.size;++i)append(h.closed[i]);
+        append(h.current);
+        if(n<4)continue;
+        // Freeze the strongest cadence for this individual RF path.
+        const auto train=std::span(pts).first(n-1);
+        Fit best;
+        bool conflict=false;
+        for(unsigned i=0;i<train.size();++i)for(unsigned j=i+1;j<train.size();++j) {
+            const auto interval=train[j].t-train[i].t;
+            if(interval<minimum-gate||interval>maximum+gate)continue;
+            const auto f=fit(train,train[i],interval);
+            if(!f.votes||f.votes<best.votes)continue;
+            if(f.votes>best.votes) {best=f;conflict=false;}
+            else if(std::abs(f.period-best.period)>gate||std::abs(f.hz-best.hz)>rf_gate||
+                    std::abs(std::remainder(f.base-best.base,best.period))>gate)conflict=true;
+        }
+        Prediction candidate;
+        candidate.arcs=n;
+        candidate.ft8=mode!=0;
+        if(!best.votes||conflict) {
+            candidate.state=Prediction::ambiguous;
+            candidates.push_back(candidate);
+            continue;
+        }
+        const auto& test=pts[n-1];
+        const double cycles=std::round((test.t-best.base)/best.period);
+        const double center=best.base+cycles*best.period;
+        const double residual=std::abs(test.t-center);
+        if(cycles<1||cycles>3||residual>gate||std::abs(test.hz-best.hz)>rf_gate) {
+            candidate.state=Prediction::missed;
+            candidates.push_back(candidate);
+            continue;
+        }
+        candidate.period=best.period;
+        candidate.utc=center+best.period;
+        candidate.hz=best.hz;
+        candidate.width=std::clamp(60.+std::max({best.width,test.half_span,residual})*1.5,180.,600.);
+        candidate.state=now>candidate.utc+candidate.width?Prediction::expired:Prediction::checked;
+        candidates.push_back(candidate);
     }
-    if(!best.votes||conflict) {result.state=Prediction::ambiguous;return result;}
-    const auto& test=pts[result.arcs-1];
-    const double cycles=std::round((test.t-best.base)/best.period);
-    const double center=best.base+cycles*best.period;
-    const double residual=std::abs(test.t-center);
-    if(cycles<1||cycles>3||residual>gate||std::abs(test.hz-best.hz)>rf_gate) {
-        result.state=Prediction::missed;return result;
+    const Prediction* best_checked=nullptr;
+    for(const auto& candidate:candidates)if(candidate.state==Prediction::checked&&
+       (!best_checked||candidate.arcs>best_checked->arcs||
+        (candidate.arcs==best_checked->arcs&&best_checked->ft8&&!candidate.ft8)||
+        (candidate.arcs==best_checked->arcs&&candidate.ft8==best_checked->ft8&&candidate.width<best_checked->width)))
+        best_checked=&candidate;
+    if(best_checked) {
+        result=*best_checked;
+        return result;
     }
-    result.period=best.period;
-    result.utc=center+best.period;
-    result.hz=best.hz;
-    // An RX search allowance, not a statistical confidence interval. Expire
-    // after one opportunity. A withheld/missed opening cannot renew the fit.
-    result.width=std::clamp(60.+std::max({best.width,test.half_span,residual})*1.5,180.,600.);
-    result.state=now>result.utc+result.width?Prediction::expired:Prediction::checked;
+    if(candidates.empty())return result;
+    result=*std::max_element(candidates.begin(),candidates.end(),[](const auto& a,const auto& b) {
+        if(a.arcs!=b.arcs)return a.arcs<b.arcs;
+        // Preserve the prior single-history distinction when paths have
+        // equally much evidence: a withheld slot is more actionable than
+        // a stale forecast, and an unresolved fit remains ambiguous.
+        auto rank=[](Prediction::State s) {
+            switch(s) {
+            case Prediction::missed:return 3;
+            case Prediction::ambiguous:return 2;
+            case Prediction::expired:return 1;
+            default:return 0;
+            }
+        };
+        return rank(a.state)<rank(b.state);
+    });
     return result;
 }
 std::optional<double> Recurrence::hint(unsigned target,double now) const {
@@ -161,7 +269,7 @@ std::string Recurrence::summary(unsigned target,double now) const {
     std::ostringstream out;
     out<<"Local RX · "<<p.arcs<<" arcs · ";
     switch(p.state) {
-    case Prediction::collecting:out<<"need 3 training + 1 later arc, each with two FT4 slots (checked joins count)";break;
+    case Prediction::collecting:out<<"need 3 training + 1 later arc, each with two slots in one mode";break;
     case Prediction::ambiguous:out<<"no unique repeat interval";break;
     case Prediction::missed:out<<"later arc disagrees or gap too large";break;
     case Prediction::expired:out<<"revisit expired · waiting for new evidence";break;

@@ -1440,7 +1440,8 @@ void recovery_presentation() {
             "Recovery is not the final native Developer option");
     selector->picked(selector->menu()+selector->size()-2);refresh();
     require(model.page()==P::recovery&&model.field(F::recovery_source).selected=="simulation"&&
-            model.field(F::recovery_source).options.size()==1&&!model.audio_allowed(),
+            model.field(F::recovery_source).options.size()==2&&
+            model.field(F::recovery_source).options.back().id=="discover_sim"&&!model.audio_allowed(),
             "Recovery opened outside the simulation-only station");
     window->size(ui::legacy_min_width,ui::legacy_min_height);refresh();
     const auto* warning=visible_widget_at<NativeEditor>(*window,bounds(F::recovery_warning));
@@ -1448,6 +1449,11 @@ void recovery_presentation() {
     auto* targets=visible_widget_at<NativeRecords>(*window,bounds(F::recovery_targets));
     require(warning&&warning->read_only&&map&&map->pointer&&targets&&targets->selected&&targets->active_r(),
             "Recovery warning, interactive map or target list missing at minimum size");
+    auto* maintain=dynamic_cast<NativeCheckbox*>(find_button(*window,"Maintain after recovery",true));
+    require(maintain&&maintain->active_r()&&!maintain->value(),"Missing optional recovery maintenance control");
+    maintain->value(1);maintain->do_callback();refresh();
+    require(model.field(F::recovery_maintain).checked&&!model.field(F::recovery_probe).checked,
+            "Maintenance did not start in receive-only mode");
     const auto& rows=model.field(F::recovery_targets).records;
     const auto candidate=std::ranges::find_if(rows,[](const auto& row) {
         return row.enabled&&!row.cells.empty()&&row.cells.front().text.starts_with("[ ] ");
@@ -1474,7 +1480,27 @@ void recovery_presentation() {
             "Simulation should show the forecast with prediction file controls disabled");
     press("Overview");
     require(targets->visible_r()&&map->visible_r(),"Overview did not restore recovery targets and map");
-    press("Start search");press("Survey");
+    model.select(F::recovery_source,"discover_sim");refresh();
+    auto* center=visible_widget_at<NativeInput>(*window,bounds(F::recovery_center));
+    auto* width=visible_widget_at<NativeInput>(*window,bounds(F::recovery_width));
+    require(center&&width&&!center->readonly()&&!width->readonly()&&
+            !targets->visible_r()&&!map->visible_r()&&
+            model.field(F::recovery_center).text=="145825000"&&
+            model.field(F::recovery_width).text=="10000"&&
+            model.field(F::recovery_status).text.find("cannot identify a relay")!=std::string::npos,
+            "Unknown-transponder discovery controls or limitations are not presented correctly");
+    model.edit(F::recovery_center,"145825000x");refresh();
+    require(!model.enabled(ui::Command::recovery_start),"Native discovery accepted malformed center frequency");
+    model.edit(F::recovery_center,"145825000");refresh();
+    require(model.enabled(ui::Command::recovery_start),"Native discovery did not recover from corrected frequency");
+    model.select(F::recovery_source,"simulation");refresh();
+    require(targets->visible_r()&&map->visible_r()&&!center->visible_r()&&!width->visible_r(),
+            "Returning from discovery did not restore catalog selection UI");
+    maintain->value(1);maintain->do_callback();refresh();
+    press("Start search");
+    require(!maintain->active_r()&&model.field(F::recovery_maintain).checked,
+            "Recovery maintenance setting changed during search");
+    press("Survey");
     require(!targets->active_r()&&warning->visible_r(),"Running survey exposed target editing or hid the warning");
     press("Stop · disarm");press("Overview");
     require(targets->active_r()&&!model.field(F::recovery_probe).checked,"Stop did not release recovery settings");

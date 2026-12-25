@@ -28,13 +28,16 @@ private:
         std::array<Arc,12> closed{};
         unsigned size=0;
         Arc current;
+        double last_utc=0,last_hz=0,last_drift=0;
     };
     struct Prediction {
         unsigned arcs=0;
         double utc=0,width=0,hz=0,period=0;
+        bool ft8=false;
         enum State { collecting,ambiguous,missed,expired,checked } state=collecting;
     };
     Prediction predict(unsigned target,double now) const;
-    std::vector<History> history_;
+    static constexpr unsigned paths=8;
+    std::vector<std::array<std::array<History,paths>,2>> history_;
 };
 }

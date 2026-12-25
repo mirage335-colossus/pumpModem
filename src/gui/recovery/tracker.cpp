@@ -8,24 +8,20 @@
 namespace datapump::gui::recovery_ui {
 namespace {
 using Hit=legacy::Ft4Evidence;
-constexpr double slot=7.5;
-// A lone sync-aligned sliver can be a slope alias or colored noise. Keep
-// these for cross-slot association, but ask for a third of the DATA tones
-// before steering a whole receiver visit from just one fragment.
-constexpr unsigned solo_symbols=87/3;
 bool valid(const Hit& h) {
     return std::isfinite(h.utc)&&h.utc>=0&&std::isfinite(h.rf_hz)&&h.rf_hz>0&&h.rf_hz<=1e11&&
         std::isfinite(h.drift_hz_s)&&std::abs(h.drift_hz_s)<=5000&&
-        h.symbols>=14&&h.symbols<=87&&h.observations&&h.observations<=12;
+        h.symbols>=std::max(14u,h.data_symbols()/6)&&h.symbols<=h.data_symbols()&&
+        h.observations&&h.observations<=12&&h.path_consistent;
 }
 bool standalone(const Hit& h) {
     // The erasure-aware path also verifies individual incomplete frames.
-    return !h.message.empty()&&h.symbols>=46&&h.observations==1;
+    return !h.message.empty()&&h.symbols>=h.checked_symbols()&&h.observations==1;
 }
 }
 
 Tracker::Tracker():banks_(satellite::catalog().size()) {}
-void Tracker::clear() {std::fill(banks_.begin(),banks_.end(),Bank{});}
+void Tracker::clear() {std::fill(banks_.begin(),banks_.end(),std::array<Bank,2>{});}
 
 std::optional<Forecast> Tracker::Track::project(double when) const {
     const double age=when-utc;
@@ -48,7 +44,7 @@ double Tracker::Track::priority(double when) const {
     if(bursts==1&&!decoded&&!combined) {
         // Recency alone promotes the last alias in a crowded visit.
         // Reward measured support without penalizing genuinely high drift.
-        const double evidence=double(symbols)/solo_symbols;
+        const double evidence=double(symbols)/std::max(1u,(ft8?58u:87u)/3);
         weight=std::min(1.5,.5*evidence*evidence);
     }
     return weight/(1.+forecast->error_hz/250.+(when-utc)/30.);
@@ -56,11 +52,10 @@ double Tracker::Track::priority(double when) const {
 
 std::optional<Forecast> Tracker::predict(unsigned target,double utc) const {
     if(target>=banks_.size())return {};
-    const auto& bank=banks_[target];
     const Track* best=nullptr;
     double score=0;
-    for(const auto& tr:bank) {
-        if(tr.bursts==1&&!tr.combined&&tr.symbols<solo_symbols)continue;
+    for(const auto& bank:banks_[target])for(const auto& tr:bank) {
+        if(tr.bursts==1&&!tr.combined&&tr.symbols<std::max(14u,(tr.ft8?58u:87u)/3))continue;
         const double rank=tr.priority(utc);
         if(rank>score){best=&tr;score=rank;}
     }
@@ -69,7 +64,6 @@ std::optional<Forecast> Tracker::predict(unsigned target,double utc) const {
 
 void Tracker::observe(unsigned target,std::span<const Hit> hits) {
     if(target>=banks_.size())return;
-    auto& bank=banks_[target];
     // Single bounded batch of numeric measurements, never message bytes.
     std::array<const Hit*,64> order{};
     unsigned n=0;
@@ -78,7 +72,8 @@ void Tracker::observe(unsigned target,std::span<const Hit> hits) {
     std::sort(order.begin(),order.begin()+n,[](auto a,auto b){return a->utc<b->utc;});
     for(unsigned first=0;first<n;) {
         unsigned end=first+1;
-        while(end<n&&order[end]->utc-order[first]->utc<slot/2)++end;
+        while(end<n&&order[end]->utc-order[first]->utc<
+              std::min(order[first]->slot_seconds(),order[end]->slot_seconds())/2)++end;
         // Visit the strongest independent observations first. Two Costas
         // peaks from one waveform cannot corroborate one another.
         std::sort(order.begin()+first,order.begin()+end,[](auto a,auto b) {
@@ -88,21 +83,23 @@ void Tracker::observe(unsigned target,std::span<const Hit> hits) {
         });
         for(unsigned i=first;i<end;++i) {
             const auto& hit=*order[i];
+            auto& bank=banks_[target][hit.ft8?1:0];
             const auto t=hit.utc;
             Track* best=nullptr;
             double cost=std::numeric_limits<double>::infinity(),second=cost;
             bool duplicate=false;
             for(auto& tr:bank) {
                 if(!tr.bursts)continue;
+                const double period=hit.slot_seconds();
                 const double dt=t-tr.utc;
-                if(std::abs(dt)<slot/2&&std::abs(hit.rf_hz-tr.hz-tr.rate*dt)<24&&
+                if(std::abs(dt)<period/2&&std::abs(hit.rf_hz-tr.hz-tr.rate*dt)<24&&
                    std::abs(hit.drift_hz_s-tr.rate)<5) {
                     duplicate=true;break;
                 }
                 // Wrong Costas alignments can steal a track just before
                 // its next slot. Require unverified hits to preserve the
                 // observed slot phase, independent of the wall clock.
-                if(dt<slot/2||std::abs(std::remainder(dt,slot))>(standalone(hit)?1.:.4))continue;
+                if(dt<period/2||std::abs(std::remainder(dt,period))>(standalone(hit)?1.:.4))continue;
                 const auto ahead=tr.project(t);
                 if(!ahead)continue;
                 const double df=std::abs(hit.rf_hz-ahead->tone0_hz);
@@ -129,7 +126,10 @@ void Tracker::observe(unsigned target,std::span<const Hit> hits) {
                 });
                 // Do not let a delayed visit or a crowd of one-off peaks
                 // overwrite fresher, better supported alternatives.
-                const Track seed{t,hit.rf_hz,hit.drift_hz_s,0,0,1,0,hit.symbols,standalone(hit),hit.observations>1};
+                Track seed;
+                seed.utc=t;seed.hz=hit.rf_hz;seed.rate=hit.drift_hz_s;seed.bursts=1;
+                seed.symbols=hit.symbols;seed.decoded=standalone(hit);
+                seed.combined=hit.observations>1;seed.ft8=hit.ft8;
                 if(!victim->bursts||(t>victim->utc&&seed.priority(t)>victim->priority(t)))*victim=seed;
                 continue;
             }
@@ -141,7 +141,8 @@ void Tracker::observe(unsigned target,std::span<const Hit> hits) {
             // combined codeword depends on previous evidence and does
             // not count as a new independent confirmation.
             if(tr.bursts>=2&&standalone(hit)&&second>cost+.2&&
-               error<=std::min(80.,ahead.error_hz)&&std::abs(std::remainder(dt,slot))<=.4)
+               error<=std::min(80.,ahead.error_hz)&&
+               std::abs(std::remainder(dt,hit.slot_seconds()))<=.4)
                 ++tr.validations;
             const double secant=(hit.rf_hz-tr.hz)/dt;
             const bool unknown=tr.bursts==1&&tr.decoded&&tr.rate==0;

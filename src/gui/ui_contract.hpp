@@ -118,7 +118,7 @@ enum class Field {
     recovery_warning, recovery_source, recovery_range, recovery_span, recovery_power,
     recovery_duty, recovery_probe, recovery_cq, recovery_scenario, recovery_antenna,
     recovery_targets, recovery_status, recovery_results, recovery_survey, recovery_predictions,
-    recovery_projection, count
+    recovery_projection, recovery_maintain, recovery_center, recovery_width, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

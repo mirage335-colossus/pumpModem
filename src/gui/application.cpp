@@ -62,7 +62,7 @@ bool viewer_field(ui::Field id) {
            id==ui::Field::legacy_sat_history||id==ui::Field::satellite_orbit;
 }
 bool recovery_field(ui::Field id) {
-    return id>=ui::Field::recovery_warning&&id<=ui::Field::recovery_projection;
+    return id>=ui::Field::recovery_warning&&id<=ui::Field::recovery_width;
 }
 bool recovery_tab(ui::Command command) {
     return command>=ui::Command::recovery_overview&&command<=ui::Command::recovery_show_predictions;
@@ -71,9 +71,25 @@ bool recovery_command(ui::Command command) {
     return command==ui::Command::recovery_start||command==ui::Command::recovery_clear||
            command==ui::Command::recovery_save||command==ui::Command::recovery_discard||recovery_tab(command);
 }
-bool recovery_visible(const ui::Control& c,ui::Command tab) {
+bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
-    if(c.bitmap==ui::Bitmap::legacy_sat_map||c.field==F::recovery_targets||c.field==F::recovery_status)
+    if(c.field==F::recovery_center||c.field==F::recovery_width)
+        return discovery&&tab==ui::Command::recovery_overview;
+    if(discovery) {
+        if(c.command==ui::Command::recovery_show_predictions)return false;
+        if(c.bitmap==ui::Bitmap::legacy_sat_map||
+           c.field==F::recovery_targets||c.field==F::recovery_predictions||
+           c.command==ui::Command::recovery_save||c.command==ui::Command::recovery_discard||
+           c.field==F::recovery_scenario||c.field==F::recovery_antenna||
+           c.field==F::recovery_cq||c.field==F::recovery_probe||c.field==F::recovery_maintain||
+           c.field==F::recovery_projection||c.field==F::recovery_span||
+           c.field==F::recovery_power||c.field==F::recovery_duty)return false;
+        if(c.field==F::recovery_survey)return tab==ui::Command::recovery_show_survey;
+        if(c.field==F::recovery_results)
+            return tab==ui::Command::recovery_overview||tab==ui::Command::recovery_show_evidence;
+    }
+    if(c.bitmap==ui::Bitmap::legacy_sat_map||c.field==F::recovery_targets||c.field==F::recovery_status||
+       c.field==F::recovery_maintain)
         return tab==ui::Command::recovery_overview;
     if(c.bitmap==ui::Bitmap::recovery_scan||c.field==F::recovery_survey)
         return tab==ui::Command::recovery_show_survey;
@@ -83,7 +99,7 @@ bool recovery_visible(const ui::Control& c,ui::Command tab) {
         return tab==ui::Command::recovery_overview||tab==ui::Command::recovery_show_evidence;
     return true;
 }
-ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab) {
+ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool discovery) {
     using F=ui::Field;
     const int x=page.x,y=page.y,w=page.w,h=page.h-8;
     // At minimum width the two rows have 808 usable pixels plus five gutters.
@@ -93,8 +109,10 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab) {
     };
     switch(c.field) {
     case F::recovery_warning:return {x,y,w,46};
-    case F::recovery_source:return cell(65,0,0,140);
-    case F::recovery_range:return cell(65,1,140,327);
+    case F::recovery_source:return cell(65,0,0,discovery?300:140);
+    case F::recovery_center:return cell(65,2,487,660);
+    case F::recovery_width:return cell(65,3,660,808);
+    case F::recovery_range:return discovery?cell(65,1,300,487):cell(65,1,140,327);
     case F::recovery_span:return cell(65,2,327,452);
     case F::recovery_power:return cell(65,3,452,577);
     case F::recovery_duty:return cell(65,4,577,702);
@@ -103,6 +121,7 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab) {
     case F::recovery_antenna:return cell(114,1,158,290);
     case F::recovery_cq:return cell(114,2,290,460);
     case F::recovery_probe:return cell(114,3,460,566);
+    case F::recovery_maintain:return {x+w-224,y+93,224,19};
     default:break;
     }
     if(c.command==ui::Command::recovery_start)return cell(114,4,566,686);
@@ -119,6 +138,11 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab) {
     if(c.field==F::recovery_survey)return {x,y+body+plot+23,w,h-body-plot-23};
     if(c.field==F::recovery_predictions||(c.field==F::recovery_results&&tab==ui::Command::recovery_show_evidence))
         return {x,y+body+18,w,h-body-18};
+    if(discovery&&tab==ui::Command::recovery_overview) {
+        const int split=w/2;
+        if(c.field==F::recovery_status)return {x,y+body+23,split-5,h-body-23};
+        if(c.field==F::recovery_results)return {x+split+5,y+body+23,w-split-5,h-body-23};
+    }
     const int bottom=std::clamp(h/5,124,184);
     const int list=std::clamp(w/3,310,446);
     if(c.field==F::recovery_targets)return {x+w-list,y+body+23,list,h-bottom-body-46};
@@ -489,7 +513,13 @@ void Application::close() {
 }
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
-    if(closing()||impl_->map_mode()||field==ui::Field::count||!this->field(field).visible)return;
+    if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->recovering()&&recovery_field(field)) {
+        if(this->field(field).enabled)
+            impl_->recovery.edit(field,std::move(text));
+        return;
+    }
+    if(impl_->map_mode())return;
     if(Transceiver::owns(field)) {
         impl_->station.edit(field,text);++impl_->presentation_revision;return;
     }
@@ -543,6 +573,7 @@ void Application::select(ui::Field field,std::string id) {
         if(field==ui::Field::recovery_targets&&impl_->recovery_view!=ui::Command::recovery_overview)return;
         if(recovery_field(field)&&this->field(field).enabled) {
             impl_->recovery.select(field,std::move(id));
+            if(field==ui::Field::recovery_source)impl_->recovery_view=ui::Command::recovery_overview;
             impl_->next_presentation={};
         }
         return;
@@ -664,7 +695,7 @@ void Application::select(const ui::Control& declaration,std::string id) {
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
-        if(impl_->recovering()&&field==ui::Field::recovery_probe&&this->field(field).enabled)
+        if(impl_->recovering()&&(field==ui::Field::recovery_probe||field==ui::Field::recovery_maintain)&&this->field(field).enabled)
             impl_->recovery.toggle(field,value);
         return;
     }
@@ -1013,7 +1044,8 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
     }
     if(declaration.page==ui::Page::recovery)
         return ui::control_content_layout(declaration,control(declaration).state,
-                                           recovery_rect(declaration,page_bounds(width,height),impl_->recovery_view));
+            recovery_rect(declaration,page_bounds(width,height),impl_->recovery_view,
+                impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_")));
     if(declaration.page==ui::Page::screensaver) {
         const auto frame=viewer_rect(declaration,page_bounds(width,height),
                                      field(ui::Field::legacy_sat_projection).selected=="globe");
@@ -1112,7 +1144,9 @@ bool Application::accepts_input(const ui::Control& declaration) const {
 ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
     if((declaration.page==ui::Page::screensaver&&!impl_->screensaver())||
-       (declaration.page==ui::Page::recovery&&(!impl_->recovering()||!recovery_visible(declaration,impl_->recovery_view)))||
+       (declaration.page==ui::Page::recovery&&(!impl_->recovering()||
+        !recovery_visible(declaration,impl_->recovery_view,
+          impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_"))))||
        (impl_->map_mode()&&declaration.slot!=ui::Slot::header&&declaration.page!=page()&&
        declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode))
         return {empty,{},false,false};

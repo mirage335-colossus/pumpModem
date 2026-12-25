@@ -27,12 +27,12 @@ private:
     struct Track {
         double utc=0,hz=0,rate=0,acceleration=0,residual=0;
         unsigned bursts=0,validations=0,symbols=0;
-        bool decoded=false,combined=false;
+        bool decoded=false,combined=false,ft8=false;
         std::optional<Forecast> project(double when) const;
         double priority(double when) const;
     };
     using Bank=std::array<Track,8>;
-    std::vector<Bank> banks_;
+    std::vector<std::array<Bank,2>> banks_;
 };
 
 }

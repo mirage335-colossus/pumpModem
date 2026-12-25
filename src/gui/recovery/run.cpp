@@ -1,5 +1,7 @@
 #include "run.hpp"
 #include "beacon.hpp"
+#include "discovery.hpp"
+#include "discovery_sim.hpp"
 #include "outlook.hpp"
 #include "recurrence.hpp"
 #include "relay.hpp"
@@ -14,7 +16,10 @@
 namespace datapump::gui::recovery_ui {
 namespace {
 using namespace std::chrono;
-std::string_view name(unsigned i) {return satellite::catalog()[i].name;}
+std::string_view name(unsigned i) {
+    if(i==discovery_target)return "Uncatalogued RX";
+    return satellite::catalog()[i].name;
+}
 double elapsed(const matrix_ui::SatelliteHardware& h) {
     return duration<double>((h.elapsed_clock?h.elapsed_clock():steady_clock::now()).time_since_epoch()).count();
 }
@@ -35,8 +40,9 @@ std::string stamp(double t) {
 }
 std::string evidence(const legacy::Ft4Evidence& e,unsigned id) {
     std::ostringstream out;
-    out<<stamp(e.utc)<<"  "<<name(id)<<"  "<<std::fixed<<std::setprecision(0)<<e.rf_hz
-       <<" Hz  "<<std::setprecision(1)<<e.drift_hz_s<<" Hz/s  "<<e.symbols<<"/87 × "<<e.observations;
+    out<<stamp(e.utc)<<"  "<<name(id)<<(e.ft8?"  FT8  ":"  FT4  ")<<std::fixed<<std::setprecision(0)<<e.rf_hz
+       <<" Hz  "<<std::setprecision(1)<<e.drift_hz_s<<" Hz/s  "<<e.symbols<<'/'<<e.data_symbols()<<" × "<<e.observations;
+    if(!e.path_consistent)out<<"  content only · separate RF paths possible";
     if(e.message.empty())out<<"  fragment?";
     else {
         out<<(e.observations>1?"  joined  ":"  decoded  ");
@@ -58,6 +64,11 @@ std::optional<satellite::Position> Sky::at(unsigned target,double t) const {
         it!=adjustments.end()&&it->second.current(t)?it->second:satellite::Adjustment{});
 }
 Report::Report(const Settings& s) {
+    if(s.discovery_center_hz!=0.) {
+        if(auto w=discovery_window(s.discovery_center_hz,s.discovery_width_hz,s.bands))
+            rows.push_back({discovery_target,*w,{0,w->tiles,0},std::vector<unsigned char>(w->tiles),{}});
+        return;
+    }
     for(auto id:s.targets) {
         const auto w=window(id,s.bands,s.speed);
         rows.push_back({id,w,{0,w.tiles,0},std::vector<unsigned char>(w.tiles),{}});
@@ -117,8 +128,110 @@ BitmapSource plot(std::vector<SweepRow> rows) {
     });
 }
 
+bool Maintenance::matches(const Settings& s,std::uint64_t tag,double now) const {
+    if(s.live!=live||site!=s.sky.site||radius!=s.seed.radius_miles||utc<=0||!std::isfinite(utc))return false;
+    if(live)return tag&&tag==receiver&&now>=utc&&now-utc<=arc_history_seconds;
+    return no_orbit(s.scenario)&&scenario==s.scenario&&watts==s.watts&&antenna==s.antenna;
+}
+void Maintenance::resume(const Settings& s,std::uint64_t tag,double now,std::map<int,Acquisition>& active) const {
+    if(!s.maintain||!matches(s,tag,now))return;
+    for(auto& [norad,track]:active) {
+        const auto old=tracks.find(norad);
+        if(old==tracks.end())continue;
+        track=old->second;
+        track.resume();
+    }
+}
+void Maintenance::remember(const Settings& s,std::uint64_t tag,double now,std::map<int,Acquisition>& active) {
+    if(active.empty()||!std::isfinite(now)||(s.live&&!tag))return;
+    if(!matches(s,tag,now)||(!s.live&&!s.maintain))tracks.clear();
+    live=s.live;receiver=tag;site=s.sky.site;radius=s.seed.radius_miles;
+    utc=now;scenario=s.scenario;watts=s.watts;antenna=s.antenna;
+    for(auto& [id,track]:active)tracks.insert_or_assign(id,std::move(track));
+}
+
+namespace {
+// Discovery has no uplink plan, caller coordinates or predicted orbit.
+// Even a leftover CQ draft cannot invoke the transmitter here.
+void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,std::stop_token stop,
+              const std::function<void(const Report&)>& publish) {
+    Report report(s);
+    if(report.rows.empty())throw std::invalid_argument("Invalid discovery receive interval");
+    auto& row=report.rows.front();
+    const auto w=row.window;
+    Discovery paths(w);
+    legacy::Ft4Recovery receiver;
+    Radio radio(h);
+    std::optional<DiscoverySim> simulation;
+    if(!s.live)simulation.emplace(s.sky.site,s.discovery_center_hz);
+    double t=simulation?simulation->start_utc():wall_utc(h);
+    const auto start=t;
+    double previous_end=0;
+    std::deque<std::string> log;
+    unsigned step=0;
+    try {
+        while(!stop.stop_requested()) {
+            if(s.live)t=wall_utc(h);
+            // One optional follow-up between blind tiles. A single strong
+            // signal never monopolizes the radio or advances the sweep.
+            const auto index=(w.tiles/2+step)%w.tiles;
+            const auto middle=w.low_hz+(index+.5)*(w.high_hz-w.low_hz)/w.tiles;
+            row.forecast=row.visits%2?paths.follow(t+7.5):std::nullopt;
+            row.dial=std::round(row.forecast?row.forecast->tone0_hz:middle)-1500.;
+            const auto source=s.live?"IC-7100 USB":"Simulation";
+            report.status=std::string(source)+" · FT4/FT8 discovery · RX only\n"+
+                stamp(t)+(s.live?" UTC":" sim UTC")+" · USB "+std::to_string(std::llround(row.dial))+
+                " Hz · "+(row.forecast?"following RF motion":"sweeping")+"\n"+
+                std::to_string(row.decodes)+" decoded · "+std::to_string(paths.candidates())+" moving tracks checked";
+            report.simulated_utc=s.live?0.:t;
+            report.progress=paths.summary(t+7.5);
+            if(simulation&&t-start>=1200.) {
+                report.status+="\nSimulation complete · see the RF tracks and evidence";
+                publish(report);break;
+            }
+            publish(report);
+            if(stop.stop_requested())break;
+            auto audio=simulation?Recording{t,row.dial,simulation->visit(t,row.dial)}:
+                                  radio.capture(discovery_target,row.dial,stop);
+            if(stop.stop_requested())break;
+            if(previous_end&&(audio.start_utc<previous_end-1||audio.start_utc>previous_end+120)) {
+                receiver.reset();paths.discontinuity();
+            }
+            auto hits=receiver.analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,discovery_target,true);
+            std::erase_if(hits,[&](const auto& hit) {return !(hit.rf_hz>=w.low_hz&&hit.rf_hz<=w.high_hz);});
+            paths.observe(hits);
+            previous_end=audio.start_utc+15.;
+            t=previous_end;
+            ++row.visits;
+            if(!row.forecast) {
+                if(++step==w.tiles) {step=0;++row.coverage.cycles;}
+                row.coverage.visited=step;
+            }
+            const auto tile=static_cast<unsigned>(std::clamp((row.dial+1500.-w.low_hz)/
+                (w.high_hz-w.low_hz)*w.tiles,0.,double(w.tiles-1)));
+            auto& value=row.tiles[tile];
+            if(!value)value=1;
+            for(const auto& e:hits) {
+                if(e.message.empty()) {++row.partials;value=std::max<unsigned>(value,2);}
+                else {++row.decodes;value=3;}
+                log.push_front(evidence(e,discovery_target));
+                if(log.size()>128)log.pop_back();
+            }
+            report.events.clear();
+            for(const auto& line:log)report.events+=line+'\n';
+        }
+    } catch(...) {
+        radio.stop();
+        if(!stop.stop_requested())throw;
+        return;
+    }
+    radio.stop();
+}
+}
+
 void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station,
          std::stop_token token,const std::function<void(const Report&)>& publish) {
+    if(s.discovery_center_hz!=0.)return discover(s,h,token,publish);
     Report report(s);
     Radio radio(h);
     Budget simulated;
@@ -133,6 +246,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
     Tracker tracker;
     std::deque<std::string> history;
     unsigned visits=0,frames=0,joined=0,candidates=0,sent=0;
+    std::map<unsigned,unsigned> forecast_sweeps;
     auto log=[&](std::string line) {
         history.push_front(std::move(line));
         if(history.size()>128)history.pop_back();
@@ -145,8 +259,15 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
     Sky sky=s.sky;
     const bool cold=!s.live&&no_orbit(s.scenario);
     std::map<unsigned,ColdChannel> channels;
-    std::map<unsigned,Acquisition> blind;
-    std::map<unsigned,legacy::Ft4Recovery> validation;
+    std::map<int,Acquisition> blind;
+    const bool solar=cold&&solar_scenario(s.scenario);
+    const bool probing=!solar&&!s.cq.empty();
+    struct Validation {
+        legacy::Ft4Recovery decoder;
+        const ColdTrack* owner=nullptr;
+        std::optional<satellite::Orbit> frozen;
+    };
+    std::map<unsigned,Validation> validation;
     if(cold) {
         // Withhold every prior even for callers outside the GUI. Only
         // the channel generator can read its private propagation model.
@@ -159,8 +280,16 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
         const auto parent=sky.orbits.find(m.norad);
         if(cold||(s.live&&!m.geostationary()&&(parent==sky.orbits.end()||
            std::abs(parent->second.epoch_utc()-now())>14*86400.)))
-            blind.try_emplace(id,id,sky.site);
+            blind.try_emplace(m.norad,id,sky.site,s.maintain);
     }
+    if(cold&&s.maintain&&s.maintenance&&s.maintenance->matches(s,0,scene)) {
+        scene=s.maintenance->utc;
+        s.maintenance->resume(s,0,scene,blind);
+    }
+    std::uint64_t receiver_tag=0;
+    auto remember=[&] {
+        if(s.maintenance)s.maintenance->remember(s,receiver_tag,now(),blind);
+    };
     Recurrence repeat;
     std::optional<Beacon> beacon;
     std::optional<Relay> relay;
@@ -178,7 +307,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
         std::ostringstream info;
         for(auto target:s.targets) {
             info<<name(target)<<" · "<<repeat.summary(target,utc)<<'\n';
-            if(auto f=blind.find(target);f!=blind.end())info<<"  "<<f->second.summary(utc)<<'\n';
+            if(auto f=blind.find(satellite::catalog()[target].norad);f!=blind.end())info<<"  "<<f->second.summary(target,utc)<<'\n';
             if(beacon)info<<"  "<<beacon->summary(target,utc)<<"\n  "
                           <<relay->summary(target,utc)<<'\n';
         }
@@ -189,7 +318,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             check_clock();
             // The probe schedule depends only on elapsed keying time, the
             // operator's frozen plan and its own RNG. No ACK, echo or reply.
-            if(visits&&!s.cq.empty()&&budget.remaining(monotonic())<=0.) {
+            if(visits&&probing&&budget.remaining(monotonic())<=0.) {
                 const auto p=probes.take();
                 if(!p)throw std::runtime_error("No probe-capable targets");
                 std::ostringstream line;
@@ -215,31 +344,43 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             const auto id=extra.value_or(search.target());
             const double t=now();
             if(cold)report.simulated_utc=t;
-            auto track=blind.find(id);
+            auto track=blind.find(satellite::catalog()[id].norad);
             std::optional<double> intercept;
+            const ColdTrack* steering=nullptr;
+            bool refresh=!solar||visits%20==0;
             if(!blind.empty()) {
                 report.recovered.clear();
-                for(auto& [target,acquisition]:blind) {
+                for(auto& [norad,acquisition]:blind) {
                     acquisition.advance(t,token);
                     if(token.stop_requested())break;
                     const auto& fit=acquisition.preferred();
-                    report.cold[target]=fit.progress();
-                    if(cold&&fit.best()) {
-                        const auto norad=satellite::catalog()[target].norad;
-                        // Modes on one spacecraft share a pin. Prefer
-                        // an independently checked fit for that pin.
-                        if(fit.progress().checked)report.recovered.insert_or_assign(norad,fit.best()->orbit);
-                        else report.recovered.try_emplace(norad,fit.best()->orbit);
+                    const bool split=acquisition.relation()==Relation::different;
+                    for(auto target:s.targets)if(satellite::catalog()[target].norad==norad) {
+                        const auto& p=split?acquisition.independent(target)->progress():fit.progress();
+                        auto& old=report.cold[target];
+                        refresh|=p.frozen_utc!=old.frozen_utc||p.verified_utc!=old.verified_utc||
+                                 p.last_slot_utc!=old.last_slot_utc;
+                        old=p;
                     }
+                    if(cold&&fit.best()&&!split)report.recovered.emplace(norad,fit.best()->orbit);
                 }
                 if(token.stop_requested())break;
-                if(track!=blind.end())intercept=track->second.aim(t+7.5);
-                progress(t);
-                if(cold&&std::ranges::all_of(blind,[](const auto& entry) {
-                    return entry.second.preferred().progress().checked>0;
+                if(track!=blind.end())steering=track->second.steering(id,t+7.5);
+                if(steering)intercept=steering->aim(id,t+7.5);
+                if(refresh)progress(t);
+                if(cold&&!s.maintain&&std::ranges::all_of(blind,[solar](const auto& entry) {
+                    const auto& p=entry.second.preferred().progress();
+                    return entry.second.relation()!=Relation::different&&p.checked&&!p.aged&&
+                           (!solar||p.longest_gap>=3*86400.);
                 })) {
-                    report.status="Simulation · reacquired all selected relays on later passes.\n"
-                                  "See Predictions for local forecasts and measured errors.";
+                    if(!refresh)progress(t);
+                    report.status="Simulation · spacecraft predictions checked on later passes.";
+                    for(const auto target:s.targets) {
+                        const auto& fit=blind.at(satellite::catalog()[target].norad).preferred();
+                        if(!(fit.progress().checked_mask&fit.mask(target)))
+                            report.status+="\nUnverified mode · "+std::string(name(target));
+                    }
+                    report.status+="\nSee Predictions for forecasts and measured errors.";
                     publish(report);
                     break;
                 }
@@ -267,20 +408,32 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                     row.forecast?std::optional<double>(row.forecast->tone0_hz):repeat.hint(id,t+7.5));
             // Validate using a separate decoder and a frozen forecast,
             // with no steering from hits on the evaluation pass.
-            const bool testing=!cw&&intercept.has_value()&&(cold||visit.kind!=VisitKind::sweep);
+            // A competing path can be the only useful one. Preserve every
+            // live sweep and at least one in four even in accelerated trials.
+            const bool testing=!cw&&intercept.has_value()&&(visit.kind!=VisitKind::sweep||
+                               (cold&&++forecast_sweeps[id]%4!=0));
             if(testing)visit={id,std::round(*intercept)-1500.,VisitKind::predicted};
             if(!intercept)validation.erase(id);
+            else {
+                auto& check=validation[id];
+                const auto& orbit=steering->best()->orbit;
+                if(check.owner!=steering||!check.frozen||!check.frozen->same_propagator(orbit)) {
+                    check.decoder.reset();check.owner=steering;check.frozen=orbit;
+                }
+            }
             row.dial=visit.dial_hz;
-            std::ostringstream status;
-            status<<source<<" · "<<stamp(t)<<(s.live?" UTC":" sim UTC")<<" · "<<name(id)<<" · "<<(cw?"CW reference":kind(visit.kind))
-                  <<"\nUSB "<<std::fixed<<std::setprecision(0)<<row.dial<<" Hz · 15 s · "<<visits<<" visits\n"
-                  <<frames<<" decoded ("<<joined<<" joined) · "<<candidates<<" fragment candidates\n";
-            if(s.cq.empty())status<<"RX only";
-            else status<<sent<<" probes · "<<std::setprecision(2)<<s.duty<<"% total · next eligible in "
-                       <<std::ceil(budget.remaining(monotonic()))<<" s";
-            status<<"\n"<<last;
-            report.status=status.str();
-            publish(report);
+            if(refresh) {
+                std::ostringstream status;
+                status<<source<<" · "<<stamp(t)<<(s.live?" UTC":" sim UTC")<<" · "<<name(id)<<" · "<<(cw?"CW reference":kind(visit.kind))
+                      <<"\nUSB "<<std::fixed<<std::setprecision(0)<<row.dial<<" Hz · 15 s · "<<visits<<" visits\n"
+                      <<frames<<" decoded ("<<joined<<" joined) · "<<candidates<<" fragment candidates\n";
+                if(!probing)status<<(s.maintain?"Maintaining · RX only":"RX only");
+                else status<<(s.maintain?"Maintaining · ":"")<<sent<<" probes · "<<std::setprecision(2)<<s.duty<<"% total · next eligible in "
+                           <<std::ceil(budget.remaining(monotonic()))<<" s";
+                status<<"\n"<<last;
+                report.status=status.str();
+                publish(report);
+            }
             if(token.stop_requested())break;
             Recording audio;
             if(s.live) {
@@ -302,13 +455,15 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             }
             if(token.stop_requested())break;
             check_clock();
-            auto hits=(testing?validation[id]:receiver).analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,id);
+            auto hits=(testing?validation[id].decoder:receiver).analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,id,s.live);
             previous_end=audio.start_utc+15.;
             bool moving=false;
             if(s.live) {
                 if(!beacon) {
                     if(!radio.receiver_tag())throw std::runtime_error("No receiver identity for learning");
-                    seed.bind_receiver(radio.receiver_tag());
+                    receiver_tag=radio.receiver_tag();
+                    if(s.maintenance)s.maintenance->resume(s,receiver_tag,audio.start_utc,blind);
+                    seed.bind_receiver(receiver_tag);
                     sky.adjustments=seed.adjustments;
                     beacon.emplace(seed,audio.start_utc);
                     relay.emplace(seed,audio.start_utc);
@@ -335,7 +490,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             }
             tracker.observe(id,hits);
             repeat.observe(id,hits);
-            if(track!=blind.end())track->second.observe(hits,testing);
+            if(track!=blind.end())track->second.observe(id,hits,testing,t+7.5);
             if(blind.empty()||token.stop_requested())progress(previous_end);
             ++visits;++row.visits;
             unsigned strength=1;
@@ -368,10 +523,12 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             if(token.stop_requested())publish(report);
         }
     } catch(...) {
+        remember();
         radio.stop();
         if(!token.stop_requested())throw;
         return;
     }
+    remember();
     radio.stop();
 }
 }

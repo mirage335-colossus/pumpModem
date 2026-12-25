@@ -132,9 +132,49 @@ void boundaries() {
     check(!tracker.predict(7,nan)&&!tracker.predict(7,epoch-1)&&!tracker.predict(7,epoch+46),
           "invalid time or expired single hit promoted");
 }
+void protocols_and_sites() {
+    Tracker tracker;
+    auto ft8=[&](double t,double hz,double slope) {
+        Ft4Evidence e{epoch+t,hz,slope,58,1,"CQ K1ABC EM10"};
+        e.ft8=true;
+        return e;
+    };
+    // Two remote sites can send the same text in the same FT8 slots. Their
+    // measured RF trajectories remain separate despite identical payload.
+    auto site_a=[](double t){return rf+900.-32.*t+.08*t*t;};
+    auto site_b=[](double t){return rf+2600.+68.*t-.04*t*t;};
+    for(double t:{0.,15.,30.})
+        tracker.observe(7,std::array{ft8(t,site_a(t),-32.+.16*t),ft8(t,site_b(t),68.-.08*t)});
+    auto next=tracker.predict(7,epoch+37.5);
+    check(next&&(std::abs(next->tone0_hz-site_a(37.5))<120||
+                 std::abs(next->tone0_hz-site_b(37.5))<120),
+          "same-call multisite traffic averaged two FT8 Doppler paths");
+    // Later evidence from the second site can continue its own trajectory.
+    for(double t:{45.,60.,75.}) {
+        const auto e=ft8(t,site_b(t),68.-.08*t);
+        tracker.observe(7,{&e,1});
+    }
+    next=tracker.predict(7,epoch+82.5);
+    check(next&&std::abs(next->tone0_hz-site_b(82.5))<160,
+          "one site's later FT8 path was lost behind the other site's message");
+    tracker.clear();
+    auto poisoned=ft8(0,rf,0);poisoned.path_consistent=false;
+    tracker.observe(7,{&poisoned,1});
+    check(!tracker.predict(7,epoch+15),"payload-only cross-path join steered RF tracking");
+    const auto first8=ft8(0,site_a(0),-32);
+    tracker.observe(7,{&first8,1});
+    auto ft4hit=sample(0);tracker.observe(7,{&ft4hit,1});
+    for(double t:{15.,30.,45.}) {
+        const auto e=ft8(t,site_a(t),-32.+.16*t);
+        tracker.observe(7,{&e,1});
+    }
+    next=tracker.predict(7,epoch+52.5);
+    check(next&&std::abs(next->tone0_hz-site_a(52.5))<140,
+          "FT4 activity displaced the independent FT8 tracking bank");
+}
 }
 int main() {
-    try {extrapolation();alternatives();collision();fragment_steering();boundaries();}
+    try {extrapolation();alternatives();collision();fragment_steering();boundaries();protocols_and_sites();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Recovery RF tracker checks passed\n";
 }

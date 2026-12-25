@@ -147,7 +147,13 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::text,Field::recovery_warning,"Recovery warning",
             "Each damaged or displaced satellite is an untested case. Review the experiment before enabling transmission.").hide_label=true;
         recovery(Kind::choice,Field::recovery_source,"Source",
-            "Simulation uses no radio. IC-7100 USB takes exclusive control during the search.");
+            "Normal simulations and satellite searches use the catalog. Unknown-transponder search scans a chosen receive window and does not assign a spacecraft identity.");
+        auto& recovery_center=recovery(Kind::text,Field::recovery_center,"Center frequency (Hz)",
+            "Receive center frequency in Hz for catalog-independent FT4/FT8 searches.");
+        recovery_center.read_only=false;recovery_center.multiline=false;recovery_center.scrollable=false;recovery_center.byte_limit=24;
+        auto& recovery_width=recovery(Kind::text,Field::recovery_width,"Search width (Hz)",
+            "Total receive bandwidth in Hz for catalog-independent FT4/FT8 searches.");
+        recovery_width.read_only=false;recovery_width.multiline=false;recovery_width.scrollable=false;recovery_width.byte_limit=24;
         recovery(Kind::choice,Field::recovery_range,"Frequency range",
             "Filter targets by RF range. Verify authorization and equipment coverage before enabling probes.");
         recovery(Kind::choice,Field::recovery_span,"Velocity search",
@@ -166,6 +172,8 @@ const std::vector<Control>& console_screen() {
             "Set your callsign and grid in Legacy Modem → Templates before entering Satellite Recovery.");
         recovery(Kind::toggle,Field::recovery_probe,"FT4 probes",
             "Allow occasional single FT4 probes on selected targets. Leave unchecked for passive reception.");
+        recovery(Kind::toggle,Field::recovery_maintain,"Maintain after recovery",
+            "Keep improving the prediction until Stop. Changing this option disarms probes. Re-arm separately if needed.");
         recovery(Kind::action,Field::count,"Start search",
             "Start the selected experiment or stop and disarm it.",Command::recovery_start);
         recovery(Kind::action,Field::count,"Clear evidence",

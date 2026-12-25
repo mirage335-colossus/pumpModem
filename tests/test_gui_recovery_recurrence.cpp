@@ -143,8 +143,46 @@ void negatives() {
     arc(gap,start+7*period);
     check(!irregular.hint(0,start+4*period)&&!gap.hint(0,start+8*period),"Missed holdout or long extrapolation");
 }
+void multisite_and_ft8() {
+    using namespace datapump::gui::recovery_ui;
+    constexpr double cadence=103*60.;
+    Recurrence r;
+    for(int i=0;i<4;++i) {
+        const double t=start+i*cadence;
+        std::array<Hit,4> hits{
+            Hit{t,rf+25,-6.7,58,1,"CQ K1ABC EM10"},
+            Hit{t+15,rf-25,-6.7,58,1,"CQ K1ABC EM10"},
+            Hit{t,rf+2200,-8.,58,1,"CQ K1ABC EM10"},
+            Hit{t+15,rf+2140,-8.,58,1,"CQ K1ABC EM10"}};
+        for(auto& h:hits)h.ft8=true; // Two same-call sites, same FT8 message.
+        r.observe(0,hits);
+    }
+    const auto next=start+4*cadence;
+    const auto hint=r.hint(0,next);
+    check(hint&&(*hint<rf+500||*hint>rf+1700),
+          "same-call, different-site FT8 histories were averaged into a false frequency");
+    r.clear();
+    std::array<Hit,1> cross{Hit{start,rf,0,46,2,"CQ K1ABC EM10"}};
+    cross[0].path_consistent=false;
+    r.observe(0,cross);
+    check(!r.hint(0,start+20*60.),"payload-only cross-site join created a local activity arc");
+
+    Recurrence both;
+    for(int i=0;i<4;++i) {
+        const double t=start+i*cadence;
+        Hit a{t,rf,-6.7,87,1,"CQ K1ABC EM10"};
+        Hit a2{t+7.5,rf-50,-6.7,87,1,"CQ K1ABC EM10"};
+        Hit b{t,rf+1800,-8,58,1,"CQ K1ABC EM10"};b.ft8=true;
+        Hit b2{t+15,rf+1680,-8,58,1,"CQ K1ABC EM10"};b2.ft8=true;
+        both.observe(0,{&a,1});both.observe(0,{&a2,1});
+        both.observe(0,{&b,1});both.observe(0,{&b2,1});
+    }
+    const auto mixed=both.hint(0,next);
+    check(mixed.has_value()&&std::abs(*mixed-rf)<500,
+          "FT8 traffic displaced a separate FT4 recurrent-frequency history");
+}
 }
 int main() {
-    try {normal();intervals();negatives();interrupted();}
+    try {normal();intervals();negatives();interrupted();multisite_and_ft8();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

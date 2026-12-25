@@ -19,9 +19,11 @@ The [Matrix and Fast Modem link planning guide](../Modem-Link-Planning.md)
 is a standalone operator and AI reference. It covers Console and command-line
 settings, Auto selection, airtime, channel limits and worked radio examples.
 
-[Satellite Recovery](satellite-recovery.md) is a Developer-only FT4 search,
-beacon fitting and prediction review page. It includes offline simulation,
-paired USB receive and explicitly armed single-frame probes.
+[Satellite Recovery](satellite-recovery.md) is a Developer-only FT4/FT8
+search, beacon fitting and prediction review page. It includes offline
+simulation, paired USB receive and explicitly armed single-frame FT4 probes
+for catalog targets. [Unknown transponder](satellite-recovery.md#search-without-a-catalog-entry)
+searches a receive window without a satellite name or orbit.
 
 ## Matrix Modem
 

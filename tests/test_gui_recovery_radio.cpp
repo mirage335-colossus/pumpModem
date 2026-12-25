@@ -110,6 +110,7 @@ int main() try {
     const auto rs=index(44909);
     const auto cq="CQ K1ABC FN42";
     const auto send=[&] {radio.transmit(rs,145967000,5,cq,{});};
+    rejects([&]{radio.transmit(recovery_ui::discovery_target,145967000,5,cq,{});},"unavailable");
     for(int banned:{24278,43700,62391,27607}) {
         const auto i=index(banned);
         rejects([&]{radio.transmit(i,satellite::catalog()[i].uplink_hz,5,cq,{});},"unavailable");
@@ -122,7 +123,8 @@ int main() try {
     rejects([&]{radio.transmit(rs,145967000,5,cq,cancelled.get_token());},"cancel");
     check(!attempts&&!opens&&rig->commands.empty(),"Invalid probe touched hardware");
     for(double dial:{435600000.,435600500.,145870000.}) {
-        const auto rx=radio.capture(dial==145870000.?index(43700):rs,dial,{});
+        const auto target=dial==145870000.?index(43700):dial==435600500.?recovery_ui::discovery_target:rs;
+        const auto rx=radio.capture(target,dial,{});
         check(rx.pcm.size()==120000&&rx.usb_dial_hz==dial&&rx.start_utc>0&&
               rx.pcm.front()==.125f&&rx.pcm.back()==.125f,"Recovery tile duration or timestamp");
         std::lock_guard lock(rig->mutex);

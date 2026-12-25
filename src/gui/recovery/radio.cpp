@@ -39,7 +39,8 @@ void Radio::stop() {
 
 std::uint64_t Radio::tune(unsigned target,satellite::RigPlan plan,std::stop_token stop_token) {
     check_stop(stop_token);
-    if(target>=satellite::catalog().size()||!satellite::civ_dial_hz(plan.rx_dial_hz))
+    const bool survey=target==discovery_target&&plan.receive_only&&!plan.tx_power_watts;
+    if((!survey&&target>=satellite::catalog().size())||!satellite::civ_dial_hz(plan.rx_dial_hz))
         throw std::runtime_error("Invalid recovery target or IC-7100 receive dial");
     const auto device=hardware_.discover(usb_.port,usb_.serial);
     if(!device||device.serial.empty())

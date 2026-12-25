@@ -7,6 +7,9 @@ foreach(_target IN LISTS _targets)
   endif()
 endforeach()
 set(_aliases
+  "gui_recovery_solar_gaps=test_gui_recovery_solar"
+  "gui_recovery_solar_random=test_gui_recovery_solar"
+  "gui_recovery_solar_maintain=test_gui_recovery_solar"
   "gui_recovery_cold_gaps=test_gui_recovery_cold"
   "gui_recovery_cold_controller=test_gui_recovery_search"
   "gui_recovery_cold_moved=test_gui_recovery_cold_fixed"

@@ -93,6 +93,82 @@ void actions() {
     c.show(false);
 }
 
+void discovery_controls() {
+    Controller c({},true);c.show(true);c.poll(true);
+    const auto& source=c.field(F::recovery_source);
+    require(std::ranges::any_of(source.options,[](const auto& o){return o.id=="discover_sim";})&&
+            std::ranges::any_of(source.options,[](const auto& o){return o.id=="discover_radio";}),
+            "Unknown-transponder receive sources are missing when radio control is available");
+    require(!c.field(F::recovery_targets).records.empty(),"Catalog target fixture missing");
+    c.select(F::recovery_source,"discover_sim");
+    require(c.field(F::recovery_center).text=="145825000"&&
+            c.field(F::recovery_width).text=="10000"&&
+            c.field(F::recovery_center).enabled&&c.field(F::recovery_width).enabled,
+            "Discovery numeric fields did not initialize or enable");
+    require(c.field(F::recovery_targets).records.empty()&&
+            !c.field(F::recovery_probe).enabled&&!c.field(F::recovery_probe).checked&&
+            !c.field(F::recovery_maintain).enabled&&!c.field(F::recovery_maintain).checked,
+            "Discovery retained catalog targets, probes or maintenance");
+    require(c.field(F::recovery_status).text.find("cannot identify a relay")!=std::string::npos,
+            "Discovery status overstates what downlink evidence establishes");
+    require(c.enabled(C::recovery_start),"Valid default discovery window cannot start");
+    c.edit(F::recovery_center,"145825000x");
+    require(!c.enabled(C::recovery_start),"Nonnumeric frequency fell back to a valid default");
+    c.edit(F::recovery_center,"145825000");
+    c.edit(F::recovery_width,"2000001");
+    require(!c.enabled(C::recovery_start),"Out-of-range search width was accepted");
+    c.edit(F::recovery_width,"10000");
+    c.edit(F::recovery_center,"900000000");
+    require(!c.enabled(C::recovery_start),"Center outside selected band was accepted");
+    c.edit(F::recovery_center,"145825000");
+    require(c.enabled(C::recovery_start),"Valid numeric window did not recover after invalid edits");
+    c.select(F::recovery_source,"discover_radio");
+    require(c.field(F::recovery_source).selected=="discover_radio"&&
+            c.field(F::recovery_status).text.find("receive-only")!=std::string::npos,
+            "Live discovery did not select its receive-only path");
+    c.select(F::recovery_source,"simulation");
+    require(!c.field(F::recovery_targets).records.empty()&&
+            !c.field(F::recovery_probe).checked,
+            "Leaving discovery did not restore catalog targets safely");
+    c.select(F::recovery_source,"discover_sim");
+    c.select(F::recovery_source,"radio");
+    require(!c.enabled(C::recovery_start)&&!c.field(F::recovery_probe).checked,
+            "A simulation target crossed into physical radio control through discovery");
+    c.show(false);
+
+    Controller sim_only({},false);sim_only.show(true);sim_only.poll(true);
+    require(std::ranges::none_of(sim_only.field(F::recovery_source).options,
+                                [](const auto& o){return o.id=="discover_radio";}),
+            "Receive-only hardware discovery is offered without radio permission");
+    sim_only.select(F::recovery_source,"discover_sim");
+    require(sim_only.enabled(C::recovery_start),"Simulation discovery depends on radio permission");
+    sim_only.show(false);
+}
+
+void maintenance_controls() {
+    Controller c({},false);c.show(true);c.poll(true);
+    require(!c.field(F::recovery_maintain).checked&&c.field(F::recovery_maintain).enabled,
+            "Maintain after recovery should be available and off by default");
+    c.set_cq("CQ AB3PI EM10");
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked,"Probe setup failed before maintenance selection");
+    c.toggle(F::recovery_maintain,true);
+    require(c.field(F::recovery_maintain).checked&&!c.field(F::recovery_probe).checked&&
+            c.field(F::recovery_probe).enabled,
+            "Maintenance must disarm probes and allow a separate operator choice");
+    require(c.field(F::recovery_status).text.find("until Stop")!=std::string::npos,
+            "Maintenance status does not explain its stop condition");
+    c.activate(C::recovery_start);
+    require(c.running(),"Receive-only maintenance did not start");
+    c.activate(C::recovery_start);
+    require(!c.running(),"Receive-only maintenance did not stop on operator request");
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked&&c.field(F::recovery_maintain).checked&&
+            c.enabled(C::recovery_start),"Deliberate independent probe schedule unavailable");
+    c.toggle(F::recovery_maintain,false);
+    require(!c.field(F::recovery_probe).checked,"Changing the run duration retained an armed probe");
+}
+
 void cold_controller() {
     Controller c({},true);
     c.show(true);c.poll(true);
@@ -101,6 +177,14 @@ void cold_controller() {
             "No-orbit scenario is missing");
     require(std::ranges::any_of(scenarios,[](const auto& o){return o.id=="cold_random";}),
             "No-orbit gaps scenario is missing");
+    for(const auto id:{"solar","solar_gaps","solar_random"})
+        require(std::ranges::any_of(scenarios,[&](const auto& o){return o.id==id;}),
+                "AO-7 degraded power scenario is missing");
+    for(const auto id:{"solar","solar_gaps","solar_random"}) {
+        const auto scenario=std::ranges::find(scenarios,id,&gui::ui::Option::id);
+        require(scenario!=scenarios.end()&&no_orbit(Scenario(scenario-scenarios.begin())),
+                "AO-7 scenario did not use the no-orbit recovery path");
+    }
 
     c.select(F::recovery_range,"microwave");
     const auto geo=std::ranges::find_if(satellite::catalog(),[](const auto& m){return m.geostationary();});
@@ -124,15 +208,60 @@ void cold_controller() {
     require(c.field(F::recovery_predictions).text.find("No-orbit simulation")!=std::string::npos,
             "No-orbit forecast warning is missing");
 
+    std::vector<std::string> prior_targets;
+    for(const auto& r:c.field(F::recovery_targets).records)
+        if(r.cells.size()>0&&r.cells[0].text.starts_with("[x] "))prior_targets.push_back(r.id);
+    require(!prior_targets.empty(),"Cold scenario had no selected target to restore");
+    c.set_cq("CQ AB3PI EM10");
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked,"Probe arming setup failed");
+    c.select(F::recovery_scenario,"solar");
+    const auto ao_a=std::ranges::find(satellite::catalog(),"AO-7 A",&satellite::Mode::name);
+    const auto ao_b=std::ranges::find(satellite::catalog(),"AO-7 B",&satellite::Mode::name);
+    require(ao_a!=satellite::catalog().end()&&ao_b!=satellite::catalog().end(),"AO-7 modes absent");
+    const auto a_id=unsigned(ao_a-satellite::catalog().begin());
+    const auto b_id=unsigned(ao_b-satellite::catalog().begin());
+    require(c.field(F::recovery_targets).records.size()==2&&
+            std::ranges::any_of(c.field(F::recovery_targets).records,[&](const auto& r){return r.id==std::to_string(a_id);})&&
+            std::ranges::any_of(c.field(F::recovery_targets).records,[&](const auto& r){return r.id==std::to_string(b_id);}),
+            "AO-7 solar mode did not select exactly both transponders");
+    require(!c.field(F::recovery_probe).enabled&&!c.field(F::recovery_probe).checked&&
+            c.field(F::recovery_predictions).text.find("days")!=std::string::npos,
+            "AO-7 simulation did not disarm probes or present long outage guidance");
+    for(const auto& r:c.field(F::recovery_targets).records)
+        require(r.cells.size()>1&&r.cells[1].text.find("no recovered orbit")!=std::string::npos,
+                "AO-7 simulation exposed a stale position or prediction");
+    c.select(F::recovery_targets,std::to_string(a_id));
+    require(c.field(F::recovery_targets).records.size()==2&&
+            std::ranges::none_of(c.field(F::recovery_targets).records,
+                                 [&](const auto& r){return r.id==std::to_string(a_id)&&r.cells[0].text.starts_with("[x] ");}),
+            "AO-7 transponder rows do not toggle independently");
+    c.select(F::recovery_targets,std::to_string(a_id));
+    c.select(F::recovery_scenario,"solar_gaps");
+    require(c.field(F::recovery_targets).records.size()==2,"AO-7 mode selection changed between solar scenarios");
+    c.select(F::recovery_scenario,"cold");
+    require(std::ranges::all_of(prior_targets,[&](const auto& id){
+                return std::ranges::any_of(c.field(F::recovery_targets).records,
+                                           [&](const auto& r){return r.id==id&&r.cells[0].text.starts_with("[x] ");});}),
+            "Returning from AO-7 did not restore prior target selection");
+
     c.select(F::recovery_scenario,"intermittent");
     require(std::ranges::any_of(c.field(F::recovery_targets).records,
                                 [&](const auto& r){return r.id==std::to_string(geo_id);}),
             "Leaving no-orbit mode did not restore normal GEO forecasts");
+    c.select(F::recovery_targets,std::to_string(geo_id));
+    c.select(F::recovery_scenario,"solar");
+    c.select(F::recovery_range,"amateur");
+    c.select(F::recovery_scenario,"stable");
+    require(std::ranges::none_of(c.field(F::recovery_targets).records,
+                [&](const auto& r){return r.id==std::to_string(geo_id);}),
+            "Restored a target outside the narrowed radio range");
     c.show(false);
 }
 
-void integrated() {
+void integrated(bool maintain) {
     Settings cfg;
+    cfg.maintain=maintain;
     cfg.targets={0,1};
     cfg.scenario=Scenario::stable;
     cfg.cq="CQ AB3PI EM10";
@@ -210,7 +339,7 @@ void displaced() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string_view(argv[1])=="--cold-controller")cold_run_and_clear();
-        else {sweep();duty();actions();cold_controller();integrated();displaced();}
+        else {sweep();duty();actions();discovery_controls();maintenance_controls();cold_controller();integrated(false);integrated(true);displaced();}
     }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

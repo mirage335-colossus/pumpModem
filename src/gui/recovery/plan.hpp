@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <random>
 #include <vector>
@@ -16,6 +17,10 @@ struct Window {
     unsigned tiles;
 };
 Window window(unsigned target,Bands bands,double speed_km_s);
+// A receive-session token only. It cannot be used to look up a
+// spacecraft, make a probe or select an assumed translation.
+inline constexpr unsigned discovery_target=std::numeric_limits<unsigned>::max()-1;
+std::optional<Window> discovery_window(double center_hz,double width_hz,Bands bands);
 
 enum class VisitKind { nominal, predicted, sweep, follow };
 struct Visit {

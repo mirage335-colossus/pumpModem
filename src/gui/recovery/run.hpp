@@ -15,6 +15,7 @@ struct Sky {
     std::optional<satellite::Position> at(unsigned target,double utc) const;
 };
 
+struct Maintenance;
 struct Settings {
     Sky sky;
     std::vector<unsigned> targets;
@@ -22,9 +23,28 @@ struct Settings {
     Scenario scenario=Scenario::intermittent;
     Antenna antenna=Antenna::omni;
     double speed=25,watts=50,duty=1,lo_hz=0;
-    bool live=false;
+    bool live=false,maintain=false;
+    Maintenance* maintenance=nullptr;
     satellite::Predictions seed;
     std::string cq; // Empty means receive only. Immutable during a run.
+    double discovery_center_hz=0,discovery_width_hz=10000;
+};
+
+// Owned by the controller. Only its one recovery worker accesses a
+// session. Never serialized or shared with a modem or probe planner.
+struct Maintenance {
+    std::map<int,Acquisition> tracks;
+    satellite::Site site{};
+    unsigned radius=0;
+    std::uint64_t receiver=0;
+    double utc=0;
+    bool live=false;
+    Scenario scenario{};
+    Antenna antenna{};
+    double watts=0;
+    bool matches(const Settings&,std::uint64_t receiver_tag,double now) const;
+    void remember(const Settings&,std::uint64_t receiver_tag,double now,std::map<int,Acquisition>&);
+    void resume(const Settings&,std::uint64_t receiver_tag,double now,std::map<int,Acquisition>&) const;
 };
 
 struct SweepRow {

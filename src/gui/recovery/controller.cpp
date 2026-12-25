@@ -37,13 +37,19 @@ bool valid_cq(const std::string& cq) {
 
 struct Controller::Impl {
     matrix_ui::SatelliteHardware hardware;
-    std::array<ui::FieldState,index(F::recovery_projection)+1> fields;
+    std::array<ui::FieldState,index(F::recovery_width)+1> fields;
     ui::FieldState& f(F id) {return fields.at(index(id));}
     const std::string& choice(F id) const {return fields.at(index(id)).selected;}
     bool live() const {return choice(F::recovery_source)=="radio";}
+    bool discovery() const {return choice(F::recovery_source).starts_with("discover_");}
+    bool discovery_radio() const {return choice(F::recovery_source)=="discover_radio";}
     bool cold() const {
         const auto& id=choice(F::recovery_scenario);
-        return id=="cold"||id=="cold_random"||id=="cold_moved"||id=="cold_fixed";
+        return id=="cold"||id=="cold_random"||id=="cold_moved"||id=="cold_fixed"||solar();
+    }
+    bool solar() const {
+        const auto& id=choice(F::recovery_scenario);
+        return id=="solar"||id=="solar_gaps"||id=="solar_random";
     }
     bool armed() {return f(F::recovery_probe).checked;}
     Bands bands() const {
@@ -64,7 +70,9 @@ struct Controller::Impl {
             next_passes=outlook(sky,targets,learned.radius_miles,utc);
         }
         auto& text=f(F::recovery_predictions).text;
-        if(cold()&&!live())
+        if(solar()&&!live())
+            text="AO-7 degraded power simulation · observations may be separated by days. Follow simulated UTC and both mode logs. Silence does not reject an orbit.\n";
+        else if(cold()&&!live())
             text="No-orbit simulation · local forecasts use receiver observations only.\n";
         else text=live()?"Local observations · only validated direct beacon corrections change pass geometry.\n":
                          "Simulation · no observations are saved. Forecast below uses the actual station and local orbital files.\n";
@@ -105,6 +113,9 @@ struct Controller::Impl {
     }
     std::optional<unsigned> focus;
     std::vector<unsigned> targets;
+    std::vector<unsigned> targets_before_solar;
+    std::vector<unsigned> targets_before_discovery;
+    bool previous_radio=false;
     std::vector<SweepRow> rows;
     std::map<int,satellite::Orbit> cold_orbits;
     double simulated_utc=0;
@@ -116,6 +127,7 @@ struct Controller::Impl {
     // budget. The budget survives a stop, new targets and a new mode.
     Budget station;
     std::mutex mutex;
+    Maintenance maintenance,sim_maintenance;
     std::optional<Report> pending;
     bool finished=false;
     std::string failure;
@@ -132,8 +144,12 @@ struct Controller::Impl {
     Impl(matrix_ui::SatelliteHardware input,bool allow_radio):hardware(std::move(input)) {
         f(F::recovery_warning).text_tone=Tone::caution;
         f(F::recovery_warning).text="Experimental · Each rescue is an untested live situation and may require further development.\nVerify authorization, relay rules, antenna and fixed power. Supervise every probe.";
-        options(F::recovery_source,"simulation",{{"simulation","Simulation"}});
-        if(allow_radio)f(F::recovery_source).options.push_back({"radio","IC-7100 USB"});
+        options(F::recovery_source,"simulation",{{"simulation","Simulation"},
+            {"discover_sim","Unknown transponder · simulation"}});
+        if(allow_radio) {
+            f(F::recovery_source).options.push_back({"radio","IC-7100 USB"});
+            f(F::recovery_source).options.push_back({"discover_radio","Unknown transponder · IC-7100 RX"});
+        }
         options(F::recovery_range,"amateur",{{"amateur","Amateur HF/VHF/UHF"},{"extended","HF/VHF/UHF"},{"microwave","Incl. microwave"}});
         options(F::recovery_span,"25",{{"12","±12 km/s"},{"25","±25 km/s"},{"50","±50 km/s"},{"100","±100 km/s"}});
         options(F::recovery_projection,"flat",{{"flat","Map"},{"globe","Globe"}});
@@ -141,9 +157,13 @@ struct Controller::Impl {
         options(F::recovery_scenario,"intermittent",{{"stable","Continuous"},{"displaced","Displaced orbit"},
             {"intermittent","Periodic gaps"},{"random","Random gaps"},{"silent","Silent relay"},
             {"interference","Collision"},{"cold","No orbit"},{"cold_random","No orbit · gaps"},
-            {"cold_moved","No orbit · moved"},{"cold_fixed","No orbit · fixed TX"}});
+            {"cold_moved","No orbit · moved"},{"cold_fixed","No orbit · fixed TX"},
+            {"solar","AO-7 sunlight"},{"solar_gaps","AO-7 · TO-108 gaps"},
+            {"solar_random","AO-7 · irregular gaps"}});
         options(F::recovery_antenna,"omni",{{"omni","Omni"},{"fixed","Fixed beam"},{"random","Random aim"}});
         power_options();
+        f(F::recovery_center).text="145825000";
+        f(F::recovery_width).text="10000";
         for(unsigned i=0;i<satellite::catalog().size();++i)
             if(satellite::catalog()[i].name.starts_with("TO-108"))targets.push_back(i);
     }
@@ -153,10 +173,17 @@ struct Controller::Impl {
             const auto& opts=f(id).options;
             return std::ranges::find(opts,choice(id),&ui::Option::id)-opts.begin();
         };
-        Settings result{sky,targets,bands(),live()?Scenario::intermittent:Scenario(ordinal(F::recovery_scenario)),
-            Antenna(ordinal(F::recovery_antenna)),
-            number(choice(F::recovery_span)),number(choice(F::recovery_power)),number(choice(F::recovery_duty)),
-            lo_hz,live(),learned,armed()?cq:std::string{}};
+        Settings result;
+        result.sky=sky;result.targets=discovery()?std::vector<unsigned>{}:targets;result.bands=bands();
+        result.scenario=live()?Scenario::intermittent:Scenario(ordinal(F::recovery_scenario));
+        result.antenna=Antenna(ordinal(F::recovery_antenna));
+        result.speed=number(choice(F::recovery_span));result.watts=number(choice(F::recovery_power));
+        result.duty=number(choice(F::recovery_duty));result.lo_hz=lo_hz;result.live=live()||discovery_radio();
+        result.discovery_center_hz=discovery()?number(f(F::recovery_center).text):0.;
+        result.discovery_width_hz=discovery()?number(f(F::recovery_width).text):10000.;
+        result.maintain=!discovery()&&f(F::recovery_maintain).checked;
+        result.maintenance=live()?&maintenance:&sim_maintenance;
+        result.seed=learned;result.cq=!discovery()&&armed()?cq:std::string{};
         if(!result.live&&no_orbit(result.scenario)) {
             result.sky.orbits.clear();
             result.sky.adjustments.clear();
@@ -175,6 +202,17 @@ struct Controller::Impl {
     }
     std::string problem() {
         if(!available)return "Waiting for the previous modem to release the station.";
+        if(discovery()) {
+            const auto center=number(f(F::recovery_center).text);
+            const auto width=number(f(F::recovery_width).text);
+            if(!std::ranges::all_of(f(F::recovery_center).text,[](unsigned char c){return c>='0'&&c<='9';})||center<=0.)
+                return "Enter a positive center frequency in Hz.";
+            if(!std::ranges::all_of(f(F::recovery_width).text,[](unsigned char c){return c>='0'&&c<='9';})||width<=0.)
+                return "Enter a positive search width in Hz.";
+            if(!discovery_window(center,width,bands()))
+                return "Frequency window is outside the selected range or exceeds 2,000,000 Hz.";
+            return {};
+        }
         if(targets.empty())return "Select a target in the list or on the map.";
         if(armed()&&!can_probe())return "Set your callsign and grid in Legacy Templates and select a probe-capable relay.";
         if(live())for(auto i:targets) {
@@ -193,8 +231,12 @@ struct Controller::Impl {
         const bool edit=!busy();
         for(auto id:{F::recovery_range,F::recovery_source,F::recovery_span,F::recovery_power,
                      F::recovery_duty,F::recovery_targets})f(id).enabled=edit;
+        f(F::recovery_center).enabled=edit&&discovery();
+        f(F::recovery_width).enabled=edit&&discovery();
         for(auto id:{F::recovery_antenna,F::recovery_scenario})f(id).enabled=edit&&!live();
-        f(F::recovery_probe).enabled=edit?can_probe():armed();
+        f(F::recovery_targets).enabled=edit&&!discovery();
+        f(F::recovery_probe).enabled=!discovery()&&(edit?!solar()&&can_probe():armed());
+        f(F::recovery_maintain).enabled=edit&&!discovery();
         ++revision;
     }
     void preview(bool clear=true) {
@@ -202,13 +244,30 @@ struct Controller::Impl {
         const auto issue=problem();
         auto& status=f(F::recovery_status);
         status.text_tone=issue.empty()&&!armed()?Tone::data:Tone::caution;
+        if(discovery()) {
+            status.text=discovery_radio()?"IC-7100 receive-only · unknown transponder search\n":
+                                          "Simulation · receive-only unknown transponder search\n";
+            status.text+="Downlink evidence can reveal signals but cannot identify a relay or spacecraft.\n";
+            if(!issue.empty())status.text+=issue+"\n";
+            status.text+="No transmission, probes, satellite identity, TLE forecast, pins, or prediction saving.";
+            if(clear) {
+                progress.clear();
+                rows.clear();
+                f(F::recovery_survey).text="Unknown-frequency receive search · no catalog identity assigned.";
+                f(F::recovery_results).text="No evidence yet. Downlink evidence cannot identify a relay.";
+            }
+            ++revision;
+            return;
+        }
         status.text=live()?"IC-7100 USB · ":"Simulation · ";
-        status.text+=armed()?"Single CQ probes enabled · shared duty\n":"Receive only\n";
+        status.text+=armed()?"Single CQ probes enabled · shared duty\n":
+                      f(F::recovery_maintain).checked?"Receive-only maintenance · until Stop\n":"Receive only\n";
         if(!issue.empty())status.text+=issue+"\n";
         if(!live())status.text+=cold()?"Synthetic no-orbit search · only RF band, site and clock are provided.\n":
                                           "Synthetic pass arcs · fixed power is remote EIRP.\n";
-        if(!can_probe())status.text+=cq.empty()?"For probes, set callsign and grid in Legacy → Templates.\n":"No probe-capable target selected.\n";
-        status.text+="Search continues outside predicted passes.";
+        if(!can_probe()&&!solar())status.text+=cq.empty()?"For probes, set callsign and grid in Legacy → Templates.\n":"No probe-capable target selected.\n";
+        status.text+=solar()?"Testing AO-7 A/B across long silent intervals.":
+                      f(F::recovery_maintain).checked?"Recovered tracks remain under observation until Stop.":"Search continues outside predicted passes.";
         if(clear) {
             if(cold()&&!live()&&!cold_orbits.empty()) {
                 // Invalidate the old pins before sampling tracks from
@@ -224,6 +283,12 @@ struct Controller::Impl {
         }
     }
     void redraw(bool force) {
+        if(discovery()) {
+            if(!force&&f(F::recovery_targets).records.empty())return;
+            f(F::recovery_targets).records.clear();
+            ++revision;
+            return;
+        }
         const bool cold_sim=cold()&&!live();
         const double t=cold_sim?simulated_utc:wall_utc(hardware);
         if(!force&&std::abs(last_map-t)<3.)return;
@@ -233,7 +298,8 @@ struct Controller::Impl {
         auto& records=f(F::recovery_targets).records;
         records.clear();
         for(unsigned i=0;i<satellite::catalog().size();++i) {
-            if(!eligible(i,bands())||(cold_sim&&satellite::catalog()[i].geostationary()))continue;
+            if(!eligible(i,bands())||(cold_sim&&satellite::catalog()[i].geostationary())||
+               (cold_sim&&solar()&&satellite::catalog()[i].norad!=7530))continue;
             const auto& m=satellite::catalog()[i];
             const bool on=std::ranges::find(targets,i)!=targets.end();
             const auto orbit=cold_orbits.find(m.norad);
@@ -269,7 +335,10 @@ struct Controller::Impl {
         const auto config=settings();
         pending.reset();finished=false;failure.clear();
         preview();
-        f(F::recovery_status).text=live()?"Preparing IC-7100 USB…":"Starting simulation…";
+        f(F::recovery_status).text=discovery()?
+            (discovery_radio()?"Preparing IC-7100 receive-only search…":"Starting receive-only discovery simulation…"):
+            live()?"Preparing IC-7100 USB…":
+            config.maintain?"Starting maintenance simulation…":"Starting simulation…";
         worker=execution::Task([this,config](std::stop_token token) {
             std::string error;
             try {
@@ -293,32 +362,43 @@ struct Controller::Impl {
         }
         if(sample) {
             progress=std::move(sample->progress);
-            if(cold()&&!live()) {
-                cold_orbits=std::move(sample->recovered);
-                simulated_utc=sample->simulated_utc;
-                redraw(true);
+            if(discovery()) {
+                auto& status=f(F::recovery_status).text;
+                status=sample->status;
+                if(!progress.empty())status+="\n"+progress;
+                if(!sample->events.empty())f(F::recovery_results).text=std::move(sample->events);
+                else f(F::recovery_results).text="No evidence yet. Downlink evidence cannot identify a relay.";
+                f(F::recovery_survey).text=sample->survey();
+                rows=std::move(sample->rows);
+                ++revision;
+            } else {
+                if(cold()&&!live()) {
+                    cold_orbits=std::move(sample->recovered);
+                    simulated_utc=sample->simulated_utc;
+                    redraw(true);
+                }
+                bool refreshed=false;
+                if(live()&&sample->learned&&(sample->learned->receiver_tag!=learned.receiver_tag||
+                                             learning_changed(*sample->learned,learned))) {
+                    refreshed=sky.adjustments!=sample->learned->adjustments;
+                    learned=*sample->learned;
+                    receiver=learned.receiver_tag;
+                    // Substituting a receiver or moving the station alone
+                    // must never offer an erasure as a new measurement.
+                    auto comparable=baseline;
+                    comparable.bind_receiver(receiver);
+                    if(learned.site!=baseline.site||learned.radius_miles!=baseline.radius_miles)
+                        comparable={};
+                    saveable=learning_changed(learned,comparable);
+                    sky.adjustments=learned.adjustments;
+                    if(refreshed)redraw(true);
+                }
+                predictions(refreshed);
+                f(F::recovery_status).text=sample->status;
+                if(!sample->events.empty())f(F::recovery_results).text=std::move(sample->events);
+                f(F::recovery_survey).text=sample->survey();
+                rows=std::move(sample->rows);++revision;
             }
-            bool refreshed=false;
-            if(live()&&sample->learned&&(sample->learned->receiver_tag!=learned.receiver_tag||
-                                         learning_changed(*sample->learned,learned))) {
-                refreshed=sky.adjustments!=sample->learned->adjustments;
-                learned=*sample->learned;
-                receiver=learned.receiver_tag;
-                // Substituting a receiver or moving the station alone
-                // must never offer an erasure as a new measurement.
-                auto comparable=baseline;
-                comparable.bind_receiver(receiver);
-                if(learned.site!=baseline.site||learned.radius_miles!=baseline.radius_miles)
-                    comparable={};
-                saveable=learning_changed(learned,comparable);
-                sky.adjustments=learned.adjustments;
-                if(refreshed)redraw(true);
-            }
-            predictions(refreshed);
-            f(F::recovery_status).text=sample->status;
-            if(!sample->events.empty())f(F::recovery_results).text=std::move(sample->events);
-            f(F::recovery_survey).text=sample->survey();
-            rows=std::move(sample->rows);++revision;
         }
         return done;
     }
@@ -333,6 +413,7 @@ void Controller::set_cq(std::string cq,std::string rx_lo) {
     p.f(F::recovery_cq).text=p.cq.empty()?"Set in Templates":p.cq;
     p.f(F::recovery_probe).checked=false;
     p.lo_hz=number(rx_lo)*1.e6;
+    if(p.visible)p.preview(false);
 }
 void Controller::show(bool visible,std::optional<satellite::Site> site,std::optional<unsigned> radius) {
     auto& p=*impl_;
@@ -367,7 +448,7 @@ void Controller::poll(bool available) {
     }
     if(p.busy()&&p.collect())stop();
     p.redraw(false);
-    if((p.live()||!p.cold())&&std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
+    if(!p.discovery()&&(p.live()||!p.cold())&&std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
 }
 bool Controller::running() const {return impl_->busy();}
 void Controller::stop() {
@@ -390,17 +471,50 @@ void Controller::select(F id,std::string value) {
     }
     auto& field=p.f(id);
     if(value==field.selected||!std::ranges::any_of(field.options,[&](auto& x){return x.enabled&&value==x.id;}))return;
+    const bool was_discovery=p.discovery();
+    const bool was_live=p.live();
+    const bool was_solar=p.solar();
+    if(id==F::recovery_source&&p.solar()) {
+        p.f(F::recovery_scenario).selected="intermittent";
+        if(!p.targets_before_solar.empty())p.targets=std::move(p.targets_before_solar);
+        p.targets_before_solar.clear();
+    }
     field.selected=std::move(value);
     if(id==F::recovery_projection) {
         p.project_map();
         ++p.revision;return;
     }
     if(id==F::recovery_source) {
-        p.power_options();p.targets.clear();p.focus.reset();p.cold_orbits.clear();p.simulated_utc=0.;
+        const bool now_discovery=p.discovery();
+        if(!was_discovery&&now_discovery) {
+            p.previous_radio=was_live;
+            p.targets_before_discovery=p.targets;
+            p.targets.clear();
+        } else if(was_discovery&&!now_discovery) {
+            if(p.previous_radio==p.live())p.targets=std::move(p.targets_before_discovery);
+            p.targets_before_discovery.clear();
+            std::erase_if(p.targets,[&](unsigned target){return !eligible(target,p.bands());});
+        } else if(!now_discovery)p.targets.clear();
+        p.power_options();p.focus.reset();p.cold_orbits.clear();p.simulated_utc=0.;
+        if(now_discovery) {
+            p.f(F::recovery_probe).checked=false;
+            p.f(F::recovery_maintain).checked=false;
+            p.receipt.clear();p.progress.clear();
+        }
     }
     if(id==F::recovery_scenario) {
         p.cold_orbits.clear();p.simulated_utc=0.;p.progress.clear();p.receipt.clear();
         p.focus.reset();
+        if(!was_solar&&p.solar()) {
+            p.targets_before_solar=p.targets;
+            p.targets.clear();
+            for(unsigned i=0;i<satellite::catalog().size();++i)
+                if(satellite::catalog()[i].norad==7530)p.targets.push_back(i);
+        } else if(was_solar&&!p.solar()) {
+            p.targets=p.targets_before_solar;
+            p.targets_before_solar.clear();
+            std::erase_if(p.targets,[&](unsigned i){return !eligible(i,p.bands());});
+        }
         if(p.cold()&&!p.live())
             std::erase_if(p.targets,[](unsigned target){return satellite::catalog()[target].geostationary();});
     }
@@ -414,12 +528,22 @@ void Controller::select(F id,std::string value) {
     }
     p.preview();p.redraw(true);
 }
-void Controller::edit(F,std::string) {} // No free-form transmitter input.
+void Controller::edit(F id,std::string value) {
+    auto& p=*impl_;
+    if(!p.visible||p.busy()||!p.discovery()||
+       (id!=F::recovery_center&&id!=F::recovery_width)||!p.f(id).enabled)return;
+    p.f(id).text=std::move(value);
+    p.preview(false);
+}
 void Controller::toggle(F id,bool checked) {
     auto& p=*impl_;
-    if(!p.visible||id!=F::recovery_probe||!p.f(id).enabled||p.armed()==checked)return;
+    if(!p.visible||p.discovery()||(id!=F::recovery_probe&&id!=F::recovery_maintain)||!p.f(id).enabled||
+       p.f(id).checked==checked)return;
     if(p.busy()) {stop();return;}
-    p.f(id).checked=checked;p.preview();
+    p.f(id).checked=checked;
+    // Changing the run duration always requires an explicit re-arm.
+    if(id==F::recovery_maintain)p.f(F::recovery_probe).checked=false;
+    p.preview();
 }
 void Controller::activate(C c) {
     if(!enabled(c))return;
@@ -456,7 +580,7 @@ std::string Controller::survey_caption() const {
 std::uint64_t Controller::map_revision() const {return impl_->map.revision();}
 void Controller::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t rev,bool right) {
     auto& p=*impl_;
-    if(!p.visible||p.busy()||!p.map.fresh(rev))return;
+    if(!p.visible||p.discovery()||p.busy()||!p.map.fresh(rev))return;
     if(right) {
         if(p.saveable) {
             p.receipt="Open Predictions to save or discard unsaved observations before changing station.";
@@ -471,9 +595,10 @@ void Controller::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
 }
 void Controller::map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t rev,bool motion) {
     auto& p=*impl_;
-    if(p.visible&&p.map.drag(x,y,w,h,rev,motion,false))++p.revision;
+    if(p.visible&&!p.discovery()&&p.map.drag(x,y,w,h,rev,motion,false))++p.revision;
 }
 std::string Controller::caption() const {
+    if(impl_->discovery())return "Receive-only frequency search · downlink evidence cannot identify a relay";
     return "Current prediction only · click to select · right-click for local site · simulation uses independent arcs";
 }
 }

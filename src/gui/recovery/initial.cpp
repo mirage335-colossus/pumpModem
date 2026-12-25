@@ -12,7 +12,7 @@ using satellite::Site;
 constexpr double pi=std::numbers::pi,rad=pi/180.,turn=2*pi,day=86400.;
 constexpr double mu=398600.8,earth=6378.135,light=299792.458,j2=.001082616;
 constexpr double low=11.5,high=16.35;
-constexpr unsigned max_arcs=10,points=9;
+constexpr unsigned max_arcs=maximum_arcs,points=9;
 using Params=std::array<double,6>; // mean latitude, rev/day, i, node, e cos w, e sin w
 constexpr Params scales{1.,.005,2.,3.,.004,.004};
 struct Seed {double score;Params q;};
@@ -45,9 +45,10 @@ Projected project(Anchor s,double cos_lat,double sin_lat,double ci,double si,
 // alternatives. Test intermediate arcs, including Earth rotation and secular
 // nodal motion, before the expensive full SGP4 refinements. The seed plane
 // spans both directions and every azimuth at the first station.
-std::vector<Seed> seeds(Site site,double ref,std::span<const Arc> arcs,std::stop_token stop) {
+std::vector<Seed> seeds(Site site,BandsHz refs,std::span<const Arc> arcs,std::stop_token stop) {
     std::vector<Anchor> centers;
     for(const auto& arc:arcs) {
+        const auto ref=refs[arc.front().band];
         const auto& p=*std::ranges::min_element(arc,{},[&](auto a){return std::abs(a.hz-ref);});
         centers.push_back({p.utc,Orbit::sidereal_rad(p.utc)+site.longitude_deg*rad,(ref-p.hz)*light/ref});
     }
@@ -94,7 +95,7 @@ std::vector<Seed> seeds(Site site,double ref,std::span<const Arc> arcs,std::stop
                     const double offset=std::remainder(phase+dt*rate-a.angle,turn);
                     if(std::abs(offset)>.30||a.range>std::sqrt(axis*axis-earth*earth)+800.) {outside=true;break;}
                     const auto& arc=arcs[j];
-                    const double slope=(arc.front().hz-arc.back().hz)*light/ref/(arc.back().utc-arc.front().utc);
+                    const double slope=(arc.front().hz-arc.back().hz)*light/refs[arc.front().band]/(arc.back().utc-arc.front().utc);
                     const double scale=std::max(.004,slope);
                     score+=std::pow(offset/.03,2)+std::pow(std::log(a.rate*rate/scale)/.40,2);
                 }
@@ -108,7 +109,7 @@ std::vector<Seed> seeds(Site site,double ref,std::span<const Arc> arcs,std::stop
     for(const auto& candidate:ranked) {
         const auto& q=candidate.q;
         if(std::ranges::any_of(result,[&](const Seed& s){
-            return std::abs(q[1]-s.q[1])<.04&&std::abs(q[2]-s.q[2])<3.5&&
+            return std::abs(q[1]-s.q[1])<std::min(.04,.35*day/duration)&&std::abs(q[2]-s.q[2])<3.5&&
                 std::abs(std::remainder(q[3]-s.q[3],360.))<5.&&
                 std::abs(std::remainder(q[0]-s.q[0],360.))<4.;
         }))continue;
@@ -119,9 +120,10 @@ std::vector<Seed> seeds(Site site,double ref,std::span<const Arc> arcs,std::stop
 }
 
 struct Residual {
-    std::array<double,max_arcs*points+3> r{};
+    std::array<double,max_arcs*points+4> r{};
     unsigned n=0;
-    double bias=0,cost=0,rms=0;
+    BandsHz bias{};
+    double cost=0,rms=0;
     bool visible=true;
     void push(double x) {r[n++]=x;cost+=x*x;}
 };
@@ -129,7 +131,9 @@ struct Residual {
 struct Fit {
     int id;
     Site site;
-    double reference,epoch;
+    BandsHz refs;
+    double epoch;
+    unsigned mask=0;
     std::vector<Reading> data;
     Orbit orbit(const Params& q) const {
         const double w=std::atan2(q[5],q[4])/rad;
@@ -142,21 +146,25 @@ struct Fit {
         try {
             auto o=orbit(q);
             std::array<double,max_arcs*points> errors;
-            double sum=0;
+            BandsHz sum{};
+            std::array<unsigned,2> count{};
             unsigned n=0;
             for(const auto& p:data) {
                 const auto pos=o.at(p.utc,site);
                 if(!pos||pos->elevation_deg<-16)return false;
                 out.visible&=pos->elevation_deg>=-1.;
+                const double reference=refs[p.band];
                 const double error=p.hz-reference+pos->range_rate_km_s*reference/light;
-                sum+=error;errors[n++]=error;
+                sum[p.band]+=error;++count[p.band];errors[n++]=error;
             }
-            // Variable projection of one stable carrier offset. Weak priors
-            // restrain eccentricity and RF offset when an arc is very short.
-            out.bias=sum/n;
-            for(unsigned i=0;i<n;++i)out.push(errors[i]-out.bias);
+            // Project out one offset per transponder. An unchecked
+            // free offset on every short arc would hide cycle aliases.
+            for(unsigned b=0;b<count.size();++b)
+                if(count[b])out.bias[b]=sum[b]/count[b];
+            for(unsigned i=0;i<n;++i)out.push(errors[i]-out.bias[data[i].band]);
             out.rms=std::sqrt(out.cost/n);
-            out.push(out.bias*.1);
+            for(unsigned b=0;b<count.size();++b)
+                if(count[b])out.push(out.bias[b]*.1);
             out.push(500.*q[4]);out.push(500.*q[5]);
             return std::isfinite(out.cost);
         } catch(const std::invalid_argument&) {return false;}
@@ -214,31 +222,37 @@ std::optional<InitialOrbit> refine(const Fit& fit,Params q,std::stop_token stop)
             damping=std::max(1.e-8,damping*.25);
         } else if((damping*=10.)>1.e8)break;
     }
-    if(stop.stop_requested()||!current.visible||current.rms>65.||std::abs(current.bias)>600.)return {};
-    return InitialOrbit{fit.orbit(q),current.bias,current.rms};
+    if(stop.stop_requested()||!current.visible||current.rms>65.||std::ranges::any_of(current.bias,[](double b){return std::abs(b)>600.;}))return {};
+    return InitialOrbit{fit.orbit(q),current.bias,current.rms,fit.mask};
 }
 }
 
-std::vector<InitialOrbit> fit_initial(int norad,Site site,double ref,std::span<const Arc> arcs,std::stop_token stop) {
-    if(arcs.size()<4||arcs.size()>max_arcs||!std::isfinite(ref)||ref<1.e7||ref>1.e9||
+std::vector<InitialOrbit> fit_initial(int norad,Site site,BandsHz refs,std::span<const Arc> arcs,std::stop_token stop) {
+    if(arcs.size()<4||arcs.size()>max_arcs||!std::isfinite(site.altitude_m)||
        !std::isfinite(site.latitude_deg)||std::abs(site.latitude_deg)>90||
        !std::isfinite(site.longitude_deg)||std::abs(site.longitude_deg)>180)return {};
-    Fit fit{norad,site,ref,0,{}};
+    Fit fit{norad,site,refs,0,0,{}};
     double previous=0;
     for(const auto& arc:arcs) {
         if(arc.size()<2||arc.size()>128||arc.front().utc<previous+1200.)return {};
+        const auto b=arc.front().band;
+        if(b>=refs.size()||!std::isfinite(refs[b])||refs[b]<1.e7||refs[b]>1.e9||
+           arc.back().utc-arc.front().utc>2400.)return {};
+        fit.mask|=1u<<b;
+        const auto ref=refs[b];
         for(const auto& p:arc) {
-            if(!std::isfinite(p.utc)||p.utc<=previous||p.utc>7.e9||
+            if(p.band!=b||!std::isfinite(p.utc)||p.utc<=previous||p.utc>7.e9||
                !std::isfinite(p.hz)||std::abs(p.hz-ref)>ref*35.e-6)return {};
             previous=p.utc;
         }
         const auto n=std::min<unsigned>(points,arc.size());
         for(unsigned i=0;i<n;++i)fit.data.push_back(arc[(arc.size()-1)*i/(n-1)]);
     }
-    if(previous-fit.data.front().utc>7*day||previous-fit.data.front().utc<6*3600.)return {};
+    if(previous-fit.data.front().utc>arc_history_seconds||previous-fit.data.front().utc<6*3600.)return {};
+    const double ref=refs[arcs.front().front().band];
     fit.epoch=std::ranges::min_element(arcs.front(),{},[&](Reading r){return std::abs(r.hz-ref);})->utc;
     std::vector<InitialOrbit> solutions;
-    for(auto seed:seeds(site,ref,arcs,stop)) {
+    for(auto seed:seeds(site,refs,arcs,stop)) {
         if(stop.stop_requested())return {};
         if(auto candidate=refine(fit,seed.q,stop))solutions.push_back(*candidate);
     }
