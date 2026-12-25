@@ -124,7 +124,7 @@ void automatic_file_saving_control() {
         return control.field==F::automatic_file_saving;
     });
     check(found!=controls.end());
-    check(!app.field(F::automatic_file_saving).checked&&app.control(*found).visible&&
+    check(app.field(F::automatic_file_saving).checked&&app.control(*found).visible&&
           app.control(*found).enabled&&!app.field(F::developer_mode).checked);
     for(const int width:{880,1040,1244,1456,1700,1920}) {
         const auto frame=app.control_layout(*found,width,760).frame;
@@ -145,16 +145,39 @@ void automatic_file_saving_control() {
                   frame.x+frame.w<=other.x||other.x+other.w<=frame.x);
         }
     }
-    app.toggle(F::automatic_file_saving,true);
-    check(app.field(F::automatic_file_saving).checked);
+    // Check the policy that actually reached the Legacy writer, separately
+    // from the stored preference shown on Screensaver.
+    const auto check_policy=[](gui::Application& session,bool enabled) {
+        session.select(F::fast_mode,"legacy");
+        check(!session.field(F::legacy_receive_keys).checked);
+        session.toggle(F::legacy_receive_keys,true);
+        check(session.field(F::legacy_key_notice).text.find(enabled?"saved automatically":"stay in memory")
+              !=std::string::npos);
+        session.toggle(F::legacy_receive_keys,false);
+    };
+    app.toggle(F::automatic_file_saving,false);
     app.select(F::fast_mode,"fast");
     check(app.page()==P::console&&!app.control(*found).visible);
-    app.toggle(F::automatic_file_saving,false);
+    app.toggle(F::automatic_file_saving,true); // Hidden controls are inert.
+    check_policy(app,false);
+    app.select(F::fast_mode,"screensaver");
+    check(app.control(*found).visible&&!app.field(F::automatic_file_saving).checked);
+    app.toggle(F::automatic_file_saving,true);
+    app.select(F::fast_mode,"unavailable");
+    check(app.page()==P::screensaver);
+    check_policy(app,true);
     app.select(F::fast_mode,"screensaver");
     check(app.control(*found).visible&&app.field(F::automatic_file_saving).checked);
+    app.toggle(F::automatic_file_saving,false);
+    check_policy(app,false);
     gui::Application fresh({});
-    check(!fresh.field(F::automatic_file_saving).checked&&fresh.control(*found).visible);
-    app.close();fresh.close();
+    check(fresh.field(F::automatic_file_saving).checked&&fresh.control(*found).visible);
+    check_policy(fresh,true);
+    gui::Application direct({.page=P::matrix_satellite});
+    check_policy(direct,false);
+    direct.select(F::fast_mode,"screensaver");
+    check_policy(direct,true);
+    app.close();fresh.close();direct.close();
 }
 
 void matrix_gpu_preference() {

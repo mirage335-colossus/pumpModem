@@ -3449,6 +3449,64 @@ void sidetone_device() {
     controller.close();until(controller,"closing sidetone controller",[&]{return controller.ready_to_close();});
     clear_output();
 }
+void screensaver_key_saving() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    namespace fs=std::filesystem;
+    TemporaryKeys temporary;
+    legacy::auth::Keyring sender(temporary.path/"sender");
+    const auto peer=sender.generate("W1SAVE");
+    const auto destination=temporary.path/"receiver";
+    const auto file=destination/(peer.id+".SQIsign-I--v3.0_2026.pub");
+    // The synthetic announcement is signed at injection time. Use the
+    // signed-mode fixture's 10x capture pace to finish within 30 seconds.
+    replace_input({});fixture::signed_modes=true;
+    Application app({});
+    const auto wait=[&](auto done,const char* issue) {
+        const auto deadline=std::chrono::steady_clock::now()+20s;
+        while(!done()) {
+            app.tick();
+            if(std::chrono::steady_clock::now()>=deadline) {
+                std::lock_guard lock(fixture::mutex);
+                throw std::runtime_error(std::string(issue)+" input="+std::to_string(fixture::position)+
+                    "/"+std::to_string(fixture::input.size())+" "+app.field(F::legacy_verification).text+
+                    " "+app.field(F::legacy_key_notice).text);
+            }
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    app.start();
+    check(app.field(F::automatic_file_saving).checked,"Expected checked Screensaver preference");
+    app.toggle(F::automatic_file_saving,false);
+    app.select(F::fast_mode,"legacy");
+    app.select(F::legacy_profile,"bpsk125");
+    const auto utf8=destination.u8string();
+    const std::string folder(utf8.begin(),utf8.end());
+    app.edit(F::legacy_keys_directory,folder);
+    check(app.field(F::legacy_keys_directory).text==folder,"Mock key store was not selected");
+    app.toggle(F::legacy_receive_keys,true);
+    wait([]{return fixture::inputs==1;},"No mock receiver for the saving check");
+    const auto wire=legacy::auth::on_air(sender.sign_public_key(peer.id,peer.id));
+    auto samples=waveform({legacy::Mode::bpsk125,1500},"\n\n\n"+wire+"\n\n\n");
+    samples.resize(samples.size()+8000);
+    replace_input(std::move(samples));
+    wait([&]{return app.enabled(C::legacy_approve_key);},"No offer from the simulated public-key transmission");
+    app.activate(C::legacy_approve_key);
+    wait([&]{return !app.field(F::legacy_key_list).records.empty();},"Public key was not admitted");
+    check(!fs::exists(destination),"Opting out before departure created a key directory");
+    app.select(F::fast_mode,"screensaver");
+    app.toggle(F::automatic_file_saving,true);
+    app.select(F::fast_mode,"unavailable");
+    wait([]{return !fixture::inputs;},"Screensaver did not release mock capture");
+    app.tick();
+    check(app.page()==ui::Page::screensaver&&!fs::exists(destination),
+          "Checking the preference on Screensaver wrote a pending public key");
+    app.select(F::fast_mode,"legacy");
+    check(fs::is_regular_file(file)&&fs::file_size(file)==166,
+          "Leaving Screensaver missed an eligible key received earlier in the session");
+    app.close();
+    wait([&]{return app.finished()&&!fixture::inputs;},"Closing key saving workflow");
+    fixture::signed_modes=false;replace_input({});
+}
 void signed_live() {
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
     TemporaryKeys temporary;
@@ -3960,6 +4018,10 @@ void signed_mode_roundtrips() {
 int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==1||(argc==2&&std::string_view(argv[1])=="--saving")) {
+            screensaver_key_saving();
+            if(argc==2)return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--cross-modem-clear") {
             cross_modem_clear_spots();
             std::cout<<"Cross-modem map clearing checks passed\n";

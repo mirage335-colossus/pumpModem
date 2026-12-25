@@ -18,7 +18,6 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
-
 Automatic File Saving
 ========================================
 This may be actually already implemented. The prompt text is kept here because the stakes are high.
@@ -28,6 +27,25 @@ This may be actually already implemented. The prompt text is kept here because t
 If the nature of the files that will be saved - public keys and satellite predictions - are limited to very strictly sanitized files (eg. the public keys being hexadecimal or other alphanumeric wrapped encoding strictly filtered to only save valid alphanumeric characters, the satellite predictions being derived from numeric data provided by either the user or sanitized numeric data from satellite improvement calculation and not third party content, etc) - and there is no possibility of such file saving to begin before explicitly switching away from the Screensaver (with the opportunity to disable automatic file saving first), then automatic file saving may be enabled by default.
 
 Please ensure these conditions, etc, are appropriately documented in the repository, and if appropriate, implement changes accordingly.
+
+
+
+
+
+
+
+
+
+
+Automatic File Saving
+========================================
+This should already be implemented, but may be a worthwhile prompt to run from time to time.
+
+---
+
+Accepting third party content and saving that to disk automatically would be an unacceptable malware risk. As an example public keys must be saved in the alphanumeric coded format such as would be received, with strict filtering to ensure any transmitted other characters (eg. ';') are not saved to disk.
+
+Regarding such third party content as public keys wrapped by alphanumeric encoding: nor should the wrapped data be processed by algorithms other than the basic signature verification, processing of such data should be done in a minimal way to minimize malware exploitation risk.
 
 
 

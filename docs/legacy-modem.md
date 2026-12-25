@@ -268,10 +268,11 @@ do not qualify. A weak, silent or unavailable beacon may give no update.
 
 Legacy applies a successful fit to the local forecast and subsequent
 Doppler tracking. It retains new evidence in memory while the station,
-receiver and local prediction source stay the same. To save validated
-updates across launches, enable **Automatic File Saving - Satellite
-Predictions and Web of Trust** on **Screensaver**. This setting starts
-off each session. Enabling it also saves eligible updates already in memory.
+receiver and local prediction source stay the same.
+**Automatic File Saving - Satellite Predictions and Web of Trust** starts
+checked on **Screensaver**. Choosing a modem from there with the box
+checked saves eligible updates already in memory and enables future saves.
+Returning to Screensaver pauses automatic saving.
 The prediction files can include direct beacon measurements
 and the local station and receiver information needed to apply them.
 Observations of relayed traffic stay in memory. Passive updates never
@@ -1202,13 +1203,14 @@ audio, simulated channels and physical speaker-to-microphone reception.
    new public key automatically. Review and quarantine a conflicting public
    file before accepting a replacement. A received announcement can never
    replace a private-key identity.
-5. To keep admitted public keys in the current keys directory,
-   enable **Automatic File Saving - Satellite Predictions and Web of Trust**
-   on **Screensaver**. It starts off each session. Turning it on saves
-   previously accepted public keys still in memory and any accepted while
-   it stays on. Pending offers still require review. Trust decisions stay
-   in memory. If a file conflicts, resolve the conflict and toggle saving
-   off and on to retry. Changing directories starts a different keyring.
+5. To keep admitted public keys in the current keys directory, leave
+   **Automatic File Saving - Satellite Predictions and Web of Trust**
+   checked on **Screensaver**, then choose a modem. This also saves eligible
+   keys already in memory. A direct launch into a modem keeps saving off
+   until you make that choice on Screensaver. Pending offers still require
+   review. Trust decisions stay in memory. If a file conflicts, resolve the
+   conflict, return to Screensaver and choose a modem again with saving
+   checked. Changing directories starts a different keyring.
 6. To organize a local group, prefix the names of selected `DPLKEY1` public
    files with `party-`. **Filter** starts off with the disabled pattern `party-*`.
    Enable it to edit the case-sensitive glob. `*` matches any sequence and

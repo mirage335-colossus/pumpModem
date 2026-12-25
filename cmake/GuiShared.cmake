@@ -21,7 +21,7 @@ if(NOT TARGET datapump_gui_application)
     COMMENT "Checking offline satellite and serial control boundary" VERBATIM)
   add_dependencies(datapump_satellite datapump_satellite_offline)
   target_include_directories(datapump_satellite PUBLIC include PRIVATE third_party/sgp4)
-  target_link_libraries(datapump_satellite PRIVATE datapump_legacy datapump_local_access)
+  target_link_libraries(datapump_satellite PRIVATE datapump_legacy datapump_local_access OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp

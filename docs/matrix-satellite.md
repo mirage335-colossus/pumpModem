@@ -1945,21 +1945,23 @@ element epoch yourself. A checksum cannot establish authenticity or freshness.
 
 ### Save, reload or undo changes
 
-The application reads local predictions at startup. Automatic saving is
-off at every launch. To retain updates from passive listening, open
-**Screensaver** and check **Automatic File Saving - Satellite Predictions
-and Web of Trust** beside **Developer mode**. This also permits Legacy to
+The application reads local predictions at startup. On Screensaver,
+**Automatic File Saving - Satellite Predictions and Web of Trust** starts
+checked. No automatic writes occur on Screensaver. Choosing a modem from
+there with the box checked saves eligible live updates already in memory
+and enables future saves. This also permits Legacy to
 [save accepted public keys](legacy-modem.md#sign-text-and-exchange-public-keys).
+Launching directly into a modem keeps saving off until you make that choice
+on Screensaver. Returning to Screensaver pauses saving. Uncheck the box
+before leaving to keep updates in memory.
+
 When a later pass confirms or retires a live direct-beacon fit, the
-satellite panel can save the changes using the same prediction files as
-an explicit save. Turning the option on also saves validated updates still
-in memory, including the station context needed to reuse a fit. Changing
-the station or receiver invalidates earlier fits. A station edit alone,
-an unsaved orbit import, simulated results and relayed traffic are excluded.
-Both satellite panels skip an identical update already on disk.
-Check the station and elements first. The receiver
-needs that context to reuse the correction. Unchecking the box stops
-future automatic saves and leaves previous files intact.
+satellite panel can save the changes using the same prediction files as an
+explicit save. A station edit alone, an unsaved orbit import, simulated
+results and relayed traffic are excluded. Both satellite panels skip an
+identical update already on disk. Check the station and elements first.
+Changing the station or receiver invalidates earlier fits. Turning saving
+off pauses future automatic writes and leaves existing files intact.
 
 **Save predictions** in Matrix's **Gpredict** panel or Legacy's **Setup**
 appends only changes since that panel last loaded or saved. In Legacy,
@@ -1968,9 +1970,19 @@ learning go into separate files, so one save can create several. Saving
 again with no changes writes nothing. Simulation results stay out of the
 files. The first line identifies the kind of update. `DATAPUMP-SATELLITES 1`
 holds published elements or an older snapshot, `DATAPUMP-STATION 1` stores a
-station, and `DATAPUMP-LEARNING 1` stores local corrections or resets.
-Keep station, learning and older snapshot files private. They can contain coordinates,
-receiver fingerprints and observation history.
+station, and `DATAPUMP-LEARNING 2` stores local corrections or resets. The
+reader also accepts older `DATAPUMP-LEARNING 1` files.
+Older binaries that only support version 1 will skip version 2 corrections.
+
+Learning files contain bounded numeric station and receiver context, local
+direct-beacon frequency observations, and numeric prediction adjustments.
+Each satellite's learning record names its parent NORAD catalog number and
+contains a locally computed SHA-256 digest of the exact two 69-character
+parent TLE lines concatenated without a separator. Learning events do not copy
+TLE text or third-party names, labels or metadata. Published element files
+and explicit imports remain separate and can contain the TLE lines selected
+by the operator. Keep station, learning and older snapshot files private.
+They can contain coordinates, receiver fingerprints and observation history.
 
 On load, Data Pump starts with the bundled elements and applies valid files
 in UTC filename order, `YYYY-MM-DD-HH_MM.satpred`, then `-001.satpred`,
@@ -1983,7 +1995,8 @@ a unit. Older complete snapshots remain readable.
 - A changed TLE invalidates that satellite's earlier fits and observations.
   Repeating the identical pair in a publication preserves them.
 - A learning file replaces the saved history for each changed satellite and
-  records its exact parent TLE. A later save can include earlier samples.
+  records the numeric NORAD ID and digest of its exact parent TLE. A later
+  save can include earlier samples.
   It cannot install an orbit. Removing the parent publication leaves
   incompatible corrections unused. A different station, radius or identified
   receiver invalidates incompatible learning across satellites. The reader

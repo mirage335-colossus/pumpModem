@@ -30,14 +30,19 @@ peak. Use the timeline to browse the next 24 hours or return to live time.
 Screensaver defers device discovery until a modem is selected.
 
 **Automatic File Saving - Satellite Predictions and Web of Trust** sits
-beside **Developer mode** on Screensaver. It starts unchecked on every
-launch. Enabling it saves eligible
-[passive prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
+beside **Developer mode** on Screensaver. It starts checked on every launch.
+**Uncheck it before choosing a modem to keep updates in memory.** Changing
+the box on Screensaver never writes files. Selecting a modem while it is
+checked saves eligible [passive prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
 and [accepted Legacy public keys](legacy-modem.md#sign-text-and-exchange-public-keys)
-already in memory. It also saves new ones while checked. Turning it off
-leaves existing files in place.
-This permission excludes received messages, attachments, signatures,
-trust decisions and sender metadata. The optional
+already in memory and enables future saves. Returning to Screensaver pauses
+saving and leaves existing files in place. A direct launch into a modem
+stays memory-only until the operator visits Screensaver and explicitly
+chooses a modem with the box checked.
+
+Automatic saving leaves Legacy key reception and offer approval under
+separate controls. It excludes received messages, attachments,
+signatures, trust decisions and sender metadata. The optional
 [GNSS-community file](legacy-world-map.md#optional-gnss-community-file)
 has its own independent permission.
 

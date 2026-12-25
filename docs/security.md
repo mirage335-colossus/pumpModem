@@ -1,18 +1,35 @@
 # Security boundaries
 
 Data Pump does not execute received data or use it to choose a network
-endpoint or command. File saving is off by default. Saving or copying received
-content requires an operator action for that specific item. Clicking an
+endpoint or command. Saving or copying a received message or attachment
+requires an operator action for that specific item. Clicking an
 eligible Fast message requests a copy of that message. Merely receiving it
 does not. A file export requires a locally chosen destination.
 
 On **Screensaver**, **Automatic File Saving - Satellite Predictions and Web of Trust**
-allows saving validated satellite prediction updates and admitted
-[Legacy public keys](#legacy-signatures-and-key-admission) for this session.
-This includes eligible items already held in memory when the operator opts in.
-It grants no permission to save messages, attachments, signatures or message
-metadata. The separate optional community position
-output has its own opt-in control.
+is checked at launch. The checked state is a preference. It does not permit
+writes while Screensaver is active. Saving becomes active only after the
+operator explicitly selects another modem while the box is checked. On
+returning to Screensaver, automatic writes pause. Changing the box there
+alone does not write files. Leaving Screensaver with the box unchecked keeps
+saving disabled. An application launched directly into a modem does not arm
+saving until the operator visits Screensaver and explicitly leaves while the
+box is checked. The next eligible changes, and eligible data already in
+memory, may then be saved.
+
+This permission covers only validated satellite prediction updates and
+admitted [Legacy public keys](#legacy-signatures-and-key-admission). It grants
+no permission to save messages, attachments, signatures, trust decisions or
+received message metadata. The separate optional community position output
+has its own opt-in control.
+
+[Automatic prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
+use bounded, validated numeric station and receiver data and locally collected
+direct-beacon measurements. A learning event identifies its parent orbit by
+catalog number and a locally computed fingerprint. It contains no TLE text,
+third-party names, labels or message metadata. Station coordinates and
+observation times can still identify a location. Keep these files private.
+Manual prediction import and export are separate operator actions.
 
 Format, authentication, and completion guarantees
 are specific to each maintained service. See [Matrix](#matrix-messages),
@@ -389,17 +406,19 @@ public encoding, fingerprint and signature. No decoded key or signature is
 interpreted as a chat message, location, time cue or file container.
 The keyring keeps the original signed bytes private during pending review.
 The interface uses the checked short name and fingerprint for that review.
+This receive control remains off by default. Automatic file saving does not
+enable key reception or accept pending offers.
 
-Enabling automatic saving writes previously admitted public keys still held
-in memory and saves new ones as they are admitted. This uses the accepted
-key bytes without replaying signed announcements or changing their receipt
-times. Pending offers and quarantined keys are excluded. Each saved public
-file in the local keys directory takes its name from the computed SHA-256
-fingerprint and a fixed suffix. Its entire content is exactly 166 lowercase
-hexadecimal characters encoding the key. The writer uses no received path,
-alias, signature or other message fields. It publishes without replacing an
-existing file and verifies the contents. Concurrent writers can still
-encounter conflicts. Resolve conflicting files explicitly.
+Once saving is active, previously admitted public keys still held in memory
+and newly admitted keys are eligible. Saving uses the accepted key bytes
+without replaying the signed announcement or changing its receipt time.
+Pending offers and quarantined keys are excluded.
+Each saved public file in the local keys directory takes its name from the
+computed SHA-256 fingerprint and a fixed suffix. Its entire content is exactly
+166 lowercase hexadecimal characters encoding the key. The writer uses no
+received path, alias, signature or other message fields. It publishes without
+replacing an existing file and verifies the contents. Concurrent writers can
+still encounter conflicts. Resolve conflicting files explicitly.
 
 On reload a saved received key alone conveys no trust. Trust decisions on
 received keys and endorsements stay in the current keyring. Data Pump uses

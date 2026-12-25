@@ -350,7 +350,13 @@ struct Application::Impl {
     std::map<std::pair<ui::ScreenScope,std::uint64_t>,std::uint64_t> service_completion_routes;
     std::map<std::uint64_t,ServiceRoute> service_routes;
     ui::Page page=ui::Page::console;
+    // The checkbox is a preference. The controllers start read-only, even
+    // for a launch that goes directly to a modem and bypasses Screensaver.
     ui::FieldState automatic_file_saving;
+    void allow_automatic_saving(bool enabled) {
+        legacy_controller.set_automatic_file_saving(enabled);
+        matrix_controller.set_automatic_file_saving(enabled);
+    }
 };
 const Application::Impl::Modem Application::Impl::modems[]={
     {"fast","Fast Modem",[](const Impl& app){return app.fast_controller.simulation_startup();}},
@@ -362,6 +368,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     :launch(std::move(options)),impl_(std::make_unique<Impl>(launch,std::move(hardware))) {
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
+    impl_->automatic_file_saving.checked=true;
     impl_->fast_controller.set_developer_mode(launch.smoke);
     impl_->legacy_controller.set_developer_mode(launch.smoke);
     impl_->shellcode_mode.visible=launch.smoke;
@@ -638,6 +645,8 @@ void Application::select(ui::Field field,std::string id) {
         }
         dismiss_overlay();++impl_->mode_generation;
         impl_->revoke_clipboard();
+        const bool leaving_screensaver=impl_->screensaver();
+        if(id=="screensaver")impl_->allow_automatic_saving(false);
         // A received-content exception must be explicitly enabled in Matrix.
         const bool leave_station=id=="screensaver"||id=="recovery";
         if(impl_->matrix_selected()||id=="matrix"||leave_station)impl_->set_shellcode(false);
@@ -657,6 +666,10 @@ void Application::select(ui::Field field,std::string id) {
         }
         impl_->page=destination;
         impl_->fast_mode.selected=std::move(id);
+        // Only an accepted selector change can activate the two writers.
+        // Enabling them also saves eligible work accumulated in memory.
+        if(leaving_screensaver&&impl_->automatic_file_saving.checked&&!launch.smoke)
+            impl_->allow_automatic_saving(true);
         impl_->next=impl_->next_presentation={};
         impl_->sync_matrix_key();
         // Both standalone maps relinquish the shared tuner, including any
@@ -715,8 +728,6 @@ void Application::toggle(ui::Field field,bool value) {
         if(field==ui::Field::automatic_file_saving&&impl_->screensaver()) {
             if(impl_->automatic_file_saving.checked!=value) {
                 impl_->automatic_file_saving.checked=value;
-                impl_->legacy_controller.set_automatic_file_saving(value);
-                impl_->matrix_controller.set_automatic_file_saving(value);
                 ++impl_->presentation_revision;
             }
             return;

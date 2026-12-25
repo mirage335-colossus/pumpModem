@@ -140,9 +140,14 @@ void prediction_history() {
     current.observations[44909] = {{435605000, now, 435605050, 888}};
     const auto learned = save_prediction_changes(tmp.path, current, baseline, now);
     const auto text = contents(learned);
-    require(text.starts_with("DATAPUMP-LEARNING 1\n") && text.find("PARENT 44909\n") != text.npos &&
-            text.find("TLE ") == text.npos && text.find("PARENT 43803") == text.npos,
-            "Learning file published an orbit or copied another satellite");
+    const auto parent=text.find("PARENT 44909 ");
+    require(text.starts_with("DATAPUMP-LEARNING 2\n") && parent!=text.npos &&
+            text.find("TLE ") == text.npos && text.find("PARENT 43803") == text.npos &&
+            text.find(tle1)==text.npos && text.find(tle2)==text.npos,
+            "Learning file published an orbit or copied TLE text");
+    // sha256sum of the two historical RS-44 lines above, without separators.
+    require(text.find("PARENT 44909 7af36c6b1c512b47325b6d3d3f6dfc5571cad7239d178bef0dca4b5255bc5050\n")==parent,
+            "Learning parent did not identify the exact published orbit");
     require(save_prediction_changes(tmp.path, current, baseline, now).empty(), "No-op save wrote history");
     const auto repeat = save_predictions(tmp.path, rs, now);
     auto loaded = load_latest(tmp.path);
@@ -219,8 +224,11 @@ void validated_auto_learning() {
     require(!path.empty(),"Opting in missed a fit completed before Screensaver");
     const auto text=contents(path);
     const auto restored=load_latest(tmp.path);
-    require(text.starts_with("DATAPUMP-LEARNING 1\n")&&text.find("PARENT 44909\n")!=text.npos&&
+    const auto parent=text.find("PARENT 44909 ");
+    require(text.starts_with("DATAPUMP-LEARNING 2\n")&&parent!=text.npos&&
             text.find("RELAY")==text.npos&&text.find("TLE ")==text.npos&&
+            text.find(live.elements.at(44909).line1)==text.npos&&
+            text.find(live.elements.at(44909).line2)==text.npos&&
             restored.site==live.site&&restored.adjustments==live.adjustments&&
             restored.observations==live.observations&&restored.relay_observations.empty()&&
             restored.validations.empty(),"Automatic publication lost context or saved non-beacon data");
@@ -237,6 +245,70 @@ void validated_auto_learning() {
     live.finish_validation(44909,std::nullopt);
     require(!save_validated_prediction_learning(tmp.path,live,baseline,now+180).empty()&&
             load_latest(tmp.path).adjustments.empty(),"Validated retirement did not survive a restart");
+}
+
+void learning_fingerprint_format() {
+    TemporaryDirectory tmp;
+    constexpr double now=1700000000;
+    auto baseline=load_latest(tmp.path);
+    auto live=baseline;
+    live.site=Site{30,-97,150};
+    live.receiver_tag=123;
+    live.adjustments[44909]={.25,.001,now};
+    live.adjustments[43803]={.5,.001,now};
+    live.observations[44909]={{435605000,now,435605010,123}};
+    const auto path=save_prediction_changes(tmp.path,live,baseline,now);
+    auto contents_text=contents(path);
+    const auto& orbit=live.elements.at(44909);
+    require(contents_text.find(orbit.line1)==contents_text.npos&&contents_text.find(orbit.line2)==contents_text.npos,
+            "A learning event contains original orbit lines");
+
+    // A fingerprint mismatch makes the learning event inapplicable. Preserve
+    // the rest of the numeric record and verify a fresh catalog orbit remains.
+    const auto parent=contents_text.find("PARENT 44909 ");
+    require(parent!=contents_text.npos,"Learning event omitted its parent fingerprint");
+    const auto digit=parent+std::string_view("PARENT 44909 ").size();
+    contents_text[digit]=contents_text[digit]=='0'?'1':'0';
+    std::ofstream(path,std::ios::binary|std::ios::trunc)<<contents_text;
+    const auto mismatched=load_latest(tmp.path);
+    require(!mismatched.adjustments.contains(44909)&&!mismatched.observations.contains(44909)&&
+            mismatched.adjustments.at(43803)==live.adjustments.at(43803)&&!mismatched.warnings.empty(),
+            "A stale parent fingerprint was applied or dropped unrelated valid learning");
+    contents_text[digit]=';';
+    std::ofstream(path,std::ios::binary|std::ios::trunc)<<contents_text;
+    const auto malformed=load_latest(tmp.path);
+    require(malformed.adjustments.empty()&&!malformed.warnings.empty(),
+            "An invalid fingerprint did not reject the entire malformed event");
+
+    // Version 1 remains readable for existing user data. Its TLE association
+    // must match the current catalog element before its numeric fit is used.
+    std::ostringstream old;
+    old<<"DATAPUMP-LEARNING 1\nSITE 30 -97 150\nRADIUS 5\nRECEIVER 123\n"
+       <<"PARENT 44909\n"<<orbit.line1<<'\n'<<orbit.line2<<'\n'
+       <<"ADJUST 44909 0.25 0.001 "<<now<<"\n"
+       <<"OBSCTX 44909\n"<<orbit.line1<<'\n'<<orbit.line2<<'\n'
+       <<"SITE 30 -97 150\nRADIUS 5\n"
+       <<"OBSRX 435605000 "<<now<<" 435605010 123\nENDOBS\nEND\n";
+    std::ofstream(path,std::ios::binary|std::ios::trunc)<<old.str();
+    const auto legacy=load_latest(tmp.path);
+    require(legacy.adjustments.contains(44909)&&legacy.observations.contains(44909),
+            "Previously saved version 1 learning data is no longer readable");
+
+    TemporaryDirectory invalid_tmp;
+    auto invalid_baseline=load_latest(invalid_tmp.path);
+    auto invalid_live=invalid_baseline;
+    invalid_live.site=Site{30,-97,150};
+    invalid_live.observations[44909]={{435605000,now,std::numeric_limits<double>::quiet_NaN(),0}};
+    invalid_live.finish_validation(44909,Adjustment{.25,.001,now});
+    require_error([&] {
+        save_validated_prediction_learning(invalid_tmp.path,invalid_live,invalid_baseline,now);
+    },"A nonfinite learned prediction was automatically saved");
+    invalid_live.observations.clear();
+    invalid_live.finish_validation(44909,Adjustment{.25,.001,253402300800.});
+    require_error([&] {
+        save_validated_prediction_learning(invalid_tmp.path,invalid_live,invalid_baseline,now);
+    },"An out-of-range fit time was automatically saved");
+    require(fs::is_empty(invalid_tmp.path),"Rejected numeric prediction created a file");
 }
 
 void paths() {
@@ -698,7 +770,8 @@ int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--check-updater") check_updater(argv[2]);
         else {
-            paths(); mixed_beacons(); radii(); exercise(); prediction_history(); validated_auto_learning(); receiver_history();
+            paths(); mixed_beacons(); radii(); exercise(); prediction_history(); validated_auto_learning();
+            learning_fingerprint_format(); receiver_history();
             relay_persistence(); tagged_observations(); receiver_binding();
         }
     }

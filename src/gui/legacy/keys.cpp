@@ -131,7 +131,7 @@ struct Keys::Impl {
                        (count==1?"key.":"keys."));
         } catch(const std::exception& error) {
             notice("Automatic public key save failed. "+received_row_text(error.what())+
-                   " Resolve the problem and turn automatic saving off and on to retry.");
+                   " Resolve the problem, return to Screensaver and choose a modem with saving checked to retry.");
         }
     }
     void notice(std::string text) {f(F::legacy_key_notice).text=std::move(text);}
@@ -350,7 +350,12 @@ bool Keys::toggle(F field,bool value) {
     if(field==F::legacy_signature&&value&&(!p.available||!p.can_sign||!p.signer_ready()))return true;
     p.cancel_confirmation();p.f(field).checked=value;
     if(field==F::legacy_filter||field==F::legacy_not_filter)p.rebuild();
-    if(field==F::legacy_receive_keys&&!value) {p.offers.clear();p.notice("Receiving signed public keys is disabled.");}
+    if(field==F::legacy_receive_keys) {
+        if(!value) {p.offers.clear();p.notice("Receiving signed public keys is disabled.");}
+        else p.notice(p.automatic_file_saving&&p.available?
+            "Accepted public keys will be saved automatically.":
+            "Accepted public keys will stay in memory.");
+    }
     p.refresh();return true;
 }
 bool Keys::enabled(C command) const {
