@@ -1477,7 +1477,7 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
                 const auto& mode=catalog()[*target_];
                 const auto [model,fit]=survey_.reception(predictions_,orbits_.at(mode.norad),d.utc);
                 const auto pos=adjusted_position(model,d.utc,site_,fit);
-                if(pos&&pos->elevation_deg>=0&&downlink_candidate(mode,r.dial_hz+d.audio_hz,
+                if(!model.receive_only()&&pos&&pos->elevation_deg>=0&&downlink_candidate(mode,r.dial_hz+d.audio_hz,
                    1.-pos->range_rate_km_s/299792.458,false))
                     clock_->observe(d,pos->range_km,utc);
             }

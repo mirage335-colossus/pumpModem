@@ -138,10 +138,13 @@ struct Fit {
     std::vector<Reading> data;
     const Params* prior=nullptr;
     double bstar=0.;
+    bool transient=false;
     Orbit orbit(const Params& q) const {
         const double w=std::atan2(q[5],q[4])/rad;
-        return Orbit::from_observed_elements(id,epoch,{q[2],wrap(q[3]),std::hypot(q[4],q[5]),
-            wrap(w),wrap(q[0]-w),q[1]},bstar);
+        const satellite::MeanElements elements{q[2],wrap(q[3]),std::hypot(q[4],q[5]),
+            wrap(w),wrap(q[0]-w),q[1]};
+        return transient?Orbit::receive_curve(id,epoch,elements,bstar):
+                         Orbit::from_observed_elements(id,epoch,elements,bstar);
     }
     bool evaluate(const Params& q,Residual& out) const {
         if(!std::ranges::all_of(q,[](double x){return std::isfinite(x);})||
@@ -247,7 +250,10 @@ std::optional<InitialOrbit> refine(const Fit& fit,Params q,std::stop_token stop)
 }
 
 std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
-        std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed) {
+        std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed,
+        std::optional<ReceiveCurve>* receive) {
+    if(receive)receive->reset();
+    if(parent.receive_only()||(seed&&seed->receive_only()))return {};
     if(stop.stop_requested()||samples.size()>96||samples.size()<18||
        !(ref>=1.e7&&ref<=1.e9)||!(std::abs(site.latitude_deg)<=90)||
        !(std::abs(site.longitude_deg)<=180)||!(site.altitude_m>=-1000&&site.altitude_m<=10000)||
@@ -335,32 +341,48 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
     // Require four training passes over days, including an interior arc.
     // Estimate one bounded BSTAR by differentiating the training residuals
     // *after* reoptimizing the six elements and removing the carrier bias.
-    // This costs at most two extra local fits, never another phase sweep.
-    const auto fit_drag=[&]() -> std::optional<InitialOrbit> {
-        if(train<4||last-first<2.*day||!std::ranges::any_of(fit.data,[&](const auto& p) {
-            return std::abs(p.utc-epoch)<.3*(last-first);
-        }))return {};
-        const auto q=parameters(best->orbit.mean_elements());
-        Residual base,offset;
-        if(!fit.evaluate(q,base))return {};
+    // A signed effective term can also represent a short-lived change
+    // in motion. Never interpret it as a physical negative drag or persist
+    // it. Estimate it from training only, before opening either holdout.
+    const auto fit_drag=[&](bool transient) -> std::optional<InitialOrbit> {
+        if(train<4||last-first<(transient?.25:2.)*day||
+           !std::ranges::any_of(fit.data,[&](const auto& p) {
+               return std::abs(p.utc-epoch)<(transient?.45:.3)*(last-first);
+           }))return {};
+        Fit curve=fit;
+        curve.transient=transient;
+        auto q=parameters(best->orbit.mean_elements());
         constexpr double step=5.e-5;
-        fit.bstar=step;
-        auto trial=refine(fit,q,stop);
-        if(!trial||!fit.evaluate(parameters(trial->orbit.mean_elements()),offset))return {};
-        double slope=0.,norm=0.;
-        for(std::size_t i=0;i<fit.data.size();++i) {
-            const double delta=offset.r[i]-base.r[i];
-            slope+=delta*base.r[i];
-            norm+=delta*delta;
+        std::optional<InitialOrbit> result;
+        for(unsigned iteration=0;iteration<(transient?3u:1u);++iteration) {
+            Residual base,offset;
+            if(!curve.evaluate(q,base))return {};
+            const double previous=curve.bstar;
+            curve.bstar+=step;
+            auto trial=refine(curve,q,stop);
+            if(!trial||!curve.evaluate(parameters(trial->orbit.mean_elements()),offset))return {};
+            double slope=0.,norm=0.;
+            for(std::size_t i=0;i<curve.data.size();++i) {
+                const double delta=offset.r[i]-base.r[i];
+                slope+=delta*base.r[i];
+                norm+=delta*delta;
+            }
+            if(!(norm>1.e-6))return {};
+            curve.bstar=previous-step*slope/norm;
+            if(transient?!(std::abs(curve.bstar)<=Orbit::max_receive_bstar):
+                         !(curve.bstar>0.&&curve.bstar<=Orbit::max_observed_bstar))return {};
+            result=refine(curve,q,stop);
+            if(!result||!plausible(*result))return {};
+            if(std::abs(curve.bstar-previous)<1.e-6)break;
+            q=parameters(result->orbit.mean_elements());
         }
-        if(!(norm>1.e-6))return {};
-        fit.bstar=-step*slope/norm;
-        if(!(fit.bstar>0.&&fit.bstar<=Orbit::max_observed_bstar))return {};
-        auto result=refine(fit,q,stop);
-        if(!result||!plausible(*result)||result->rms_hz+.025>=.9*best->rms_hz)return {};
+        if(!result||result->rms_hz+.025>=.9*best->rms_hz)return {};
+        if(transient&&(std::abs(curve.bstar)<=Orbit::max_observed_bstar||
+           result->rms_hz+.1>=.65*best->rms_hz))return {};
         return result;
     };
-    auto drag=fit_drag();
+    auto drag=fit_drag(false);
+    auto transient=receive&&!drag&&best->rms_hz>.5?fit_drag(true):std::nullopt;
     if(stop.stop_requested())return {};
     // The two checks use the frozen training intercept and compare the
     // propagated parent on exactly the same observations. Poor geometry,
@@ -393,8 +415,20 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
             if(!(error<=15.&&error+1.<original&&error+.5<.9*zero))drag.reset();
             else drag->rms_hz=std::max(drag->rms_hz,error);
         }
+        if(transient) {
+            const double error=rms(transient->orbit,transient->bias_hz[0]);
+            if(!(error<=15.&&error+1.<original&&error+1.<.75*zero))transient.reset();
+            else transient->rms_hz=std::max(transient->rms_hz,error);
+        }
     }
     if(drag)return drag;
+    if(!zero_ok&&transient&&receive) {
+        // Permit a long inter-pass gap only for exceptional matches and
+        // never extrapolate farther than the observed training baseline.
+        const double horizon=transient->rms_hz<3.?std::min(.75*day,last-first):
+                                                  std::min(.25*day,.25*(last-first));
+        receive->emplace(ReceiveCurve{transient->orbit,transient->bias_hz[0],previous,previous+horizon});
+    }
     return zero_ok?best:std::nullopt;
 }
 

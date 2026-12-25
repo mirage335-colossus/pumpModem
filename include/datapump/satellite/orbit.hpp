@@ -61,6 +61,10 @@ public:
     static constexpr double max_observed_bstar=2.e-4;
     static Orbit from_observed_elements(int norad, double epoch_utc,
                                         MeanElements elements, double bstar);
+    // Short-lived local curvature hypothesis, ineligible for TLE export.
+    static constexpr double max_receive_bstar=.01;
+    static Orbit receive_curve(int norad,double epoch_utc,MeanElements elements,double bstar);
+    bool receive_only() const;
     // Greenwich mean sidereal angle in radians, normalized to [-pi, pi].
     // Uses UTC as an UT1 approximation and zero polar motion.
     static double sidereal_rad(double unix_utc);

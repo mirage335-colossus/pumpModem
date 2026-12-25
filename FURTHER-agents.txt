@@ -68,7 +68,7 @@ Keyfile used by Fast Modem, Matrix Modem, etc, should be used for Satellite Tunn
 
 Controls for the keyfile may be similar to that of Fast Modem.
 
-Authentication requirements to save files, etc, are similar to that of Fast Modem. Signature rules for which asymmetric signatures should be used, are similar, with the exception that
+Authentication requirements to save files, etc, are similar to that of Fast Modem. Signature rules for which asymmetric signatures should be used, are similar, with the exception that SQIsign-I, version 3.0 (2026), is strictly mandatory to count as authenticated for Satellite Tunnel - symmetric authentication and ECC, etc, other post-quantum signatures, are never considered sufficient without SQIsign-I, version 3.0 (2026) .
 
 Satellite Tunnel uses only confidentiality encryption, only an AES+Serpent cascade, and must as usual, have dedicated entropy for Serpent.
 
@@ -82,7 +82,7 @@ Satellite Tunnel uses only confidentiality encryption, only an AES+Serpent casca
 
 
 
-Satellite Tunnel implements both a 'Transmit' and 'Transmit noise' feature.
+Satellite Tunnel implements both a 'Transmit' and 'Transmit noise' feature. Transmit noise however, does not obstruct the constructed 'packet', only generating a properly random paylod.
 
 
 
@@ -105,7 +105,14 @@ At above the default rate and higher, Satellite Tunnel should use a computationa
 
 
 
-TX power is a static control, and the default is Max . Similar to FM satellites, digipeater satellites are not fragile, using limiter input circuitry.
+TX power is a static control, and the default is Max . Similar to FM satellites, digipeater satellites are not fragile, using limiter, AGC, etc, input circuitry, with their output transmit power demand is unrelated to input transmission power.
+
+
+
+
+Downlink loss, is the Satellite Tunnel equivalent of Path loss, used for auto configuration, etc, of the search/synchronous receivers. Uplink to the digipeater is, due to the digital nature, assumed 0dB path loss.
+
+Downlink antenna gain should default to 0dB. Downlink margin should default to 13dB . Indoor loss should have options for 0dB , 10dB , 13dB , 20dB, 23dB .
 
 
 
@@ -128,7 +135,18 @@ Ground 'satellites' must never be added to the other satellite tabs (and is not 
 
 
 
-A Developer mode Live / Test tab must be provided for Satellite Tunnel. Due to the delayed simplex retransmit, Live testing does not involve full duplex, but only causes the receiver to break up the transmission between 'packets', to receive the simplex digipeater repeats, and the receiver is not ignored for the simplex reply, etc.
+A Developer mode Live / Test tab must be provided for Satellite Tunnel.
+
+Due to the delayed simplex retransmit, Live testing does not involve full duplex, but only causes the receiver to break up the transmission between 'packets', to receive the simplex digipeater repeats, and the receiver is not ignored for the simplex reply, etc.
+
+Each satellite must have its own simulation test suite button, to test every rate divider and at least 10 downlink loss options within across better than best case to worse than worst case plausible range of path loss with Pass use of Shortest, 10%, 25%, 50%, 75% .
+
+A test suites button to test all satellites, etc, should be available, as well as a Test to Fail checkbox, and as usual an adequately detailed Test suites results to diagnose reception and computational utilization, etc, issues.
+
+
+
+
+For simulation purposes, a spread of HF Best should usually be assumed, a spread declaration of None should also be available for Satellite tunnel. No other spread declarations are expected relevant.
 
 
 
@@ -136,6 +154,20 @@ A Developer mode Live / Test tab must be provided for Satellite Tunnel. Due to t
 
 Transmitted messages, etc, are not saved as a means of avoiding receiving the echo, rather, either the receiver is simply disabled during the last 'packet' retransmit to ignore the echo, or a bogus random noise trailing 'packet' is transmitted, or preferably both.
 
+
+
+
+At default rate and lower, Satellite Tunnel should show a Matrix Modem FSK style waterfall plot. At higher rate, a simple Fast Modem waterfall style plot should be shown.
+
+
+
+
+Usual CPU/GPU assignment and utilization plots, TX Volume dropdown, should be at the bottom right corner for Satellite Tunnel.
+
+
+
+
+Message, attachment, transmit, signals, files list, etc, should be similar to Fast Modem controls, rather than Matrix Modem, as this will not be used for such very short few-bits messages, and may be used with larger files.
 
 
 

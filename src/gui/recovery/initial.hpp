@@ -30,13 +30,21 @@ struct InitialOrbit {
     unsigned trained_mask;
 };
 
+// Separate output for an unusually fast apparent change in mean motion.
+// Its validity is local and short. Never put it in a saved or TX model.
+struct ReceiveCurve {
+    satellite::Orbit orbit;
+    double bias_hz,verified,expires;
+};
+
 // One screened reference, in chronological {UTC, absolute RF Hz} order.
 // Fit only to earlier arcs. A result has passed two later passes with a
 // frozen frequency intercept. An optional earlier orbit can initialize the
 // search, but the independent checks still compare to the active parent.
 std::optional<InitialOrbit> refresh_orbit(const satellite::Orbit& parent,satellite::Site site,
     double reference_hz,std::span<const std::pair<double,double>> samples,
-    std::stop_token stop={},const satellite::Orbit* seed=nullptr);
+    std::stop_token stop={},const satellite::Orbit* seed=nullptr,
+    std::optional<ReceiveCurve>* receive=nullptr);
 
 std::vector<InitialOrbit> fit_initial(int norad,satellite::Site site,BandsHz reference_hz,
                                       std::span<const Arc> arcs,std::stop_token stop={});

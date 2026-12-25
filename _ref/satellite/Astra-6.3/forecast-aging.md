@@ -409,3 +409,89 @@ four-second 20 dB fade. This does not measure detection probability in
 the fade, identify a spacecraft or establish recovery from arbitrary
 voice or packet signals. For the distinct paging and clock conditions,
 see the [Auto clock tests](../../../docs/legacy-clock.md#automatic-satellite-clock-adjustments).
+
+### Short-lived changes in apparent rate and intermittent reception
+
+The 70-day shared-radio replay above exposed a second failure after
+acquisition. The ISS could be in the filter with usable training arcs
+while both later checks disagreed with a constant-rate extrapolation.
+In this archive the hidden element at day 20212.83262328 uses a fitted
+BSTAR of −0.0030319. The replay propagates that one bulletin for nearly
+a week. [Vallado et al., *Revisiting Spacetrack Report #3*, p. 4](https://celestrak.org/publications/aiaa/2006-6753/aiaa-2006-6753.pdf#page=4)
+describe how a negative fitted term can absorb force-model errors.
+The sign does not establish physical negative drag. Reproducing the
+archive cannot demonstrate prediction of an unobserved maneuver.
+
+The receiver can now test curvature outside the normal local drag range.
+The fit needs four training arcs over at least six hours with interior
+observations. It reoptimizes the six mean elements and frequency bias as
+the signed term changes, then freezes them before opening either later
+arc. Absolute BSTAR is bounded by 0.01. Each independent check must
+stay within 15 Hz RMS, beat the parent by over 1 Hz and beat 75% of
+the zero-drag error by over 1 Hz. Only a failed ordinary forecast can
+yield this temporary alternative. A separate seventh-pass test in
+`test_gui_recovery_refresh` removes the term from the parent at the
+same epoch. It checks the prediction within its lifetime, a constant
+frequency offset control, a damaged validation pass and the prohibition
+on export or reuse as a fitting seed.
+
+Results from `test_satellite_passive_year --fleet` use the same unobserved
+weekly checks and the same single radio as above.
+
+| Satellite | Mean rise error (s) | Mean rise Doppler error (Hz) | Worst rise error (s) | Worst Doppler error (Hz) |
+| --- | ---: | ---: | ---: | ---: |
+| RS-44 | 0.163 | 0.98 | 0.404 | 2.67 |
+| FO-29 | 0.231 | 0.61 | 0.515 | 1.83 |
+| AO-7 A | 0.110 | 0.15 | 0.241 | 0.41 |
+| JO-97 | 0.611 | 2.39 | 2.482 | 6.14 |
+| AO-73 | 0.182 | 0.44 | 0.354 | 0.85 |
+| TO-108 | 0.116 | 0.52 | 0.447 | 1.11 |
+| SO-50 | 0.441 | 1.73 | 1.755 | 4.46 |
+| ISS | 0.152 | 4.01 | 0.419 | 20.94 |
+
+Giving a blind channel another visit after only three minutes away
+cost two ISS checks. The survey now reserves a dwell after three minutes
+of silent predicted visits only for a channel that has waited 45 minutes.
+The first replay then met both margins on all 72 checks. Repeating it
+with `--fleet-shifted` moved the FM dropout pattern by seven two-second
+samples and the TO-108 emission by half a cycle. That exposed one remaining
+ISS miss of 734.087 seconds and 19,601 Hz. Only two observations fell
+in the radio filter on day 36 and none on days 37 through 41. There
+was no new six-pass fit to reject in that interval.
+
+A previously checked trajectory could keep control of the dial through
+a large change. A typed FM or BPSK measurement more than 150 Hz from
+the checked intercept now triggers an early trial on another dial.
+The same independent audio movement and RF checks apply. In the
+shifted diagnostic replay, days 37 through 41 then supplied 532
+in-filter ISS observations. The day 42 check missed by only 0.51 Hz.
+The ordinary schedule still used its own validated trajectory.
+
+The final **two runs each met both margins on 72 of 72 checks**.
+Each used one temporary ISS estimate. The table shows the original
+dropout pattern. The shifted repeat had worst ISS errors of 0.391 s
+and 20.18 Hz, and worst rise error across the fleet of 2.817 s on JO-97.
+These repeats share the same orbital history. They test sensitivity to
+when the radio listens, with no claim of independent flight trials.
+The test now enforces 15 seconds and 250 Hz for every check, including
+the ISS.
+
+**Audio controls.** The fleet scores start from synthetic detections.
+Separately, `test_satellite_detector` used 24 seconds of generated USB
+audio at 14 dB desired signal to noise before fading, with a fixed
+interferer at 1,700 or 1,423.375 Hz and a four-second 20 dB fade.
+Both directions of frequency motion and two interference levels gave
+eight usable centers on each side of the fade and one in the central
+interval. Worst reported errors across those trials were 11.91 Hz for
+pulse-shaped BPSK and 1.83 Hz for narrow FM. A weaker phase-coherence
+check had allowed a BPSK error over 200 Hz during a fade. The FM test
+also accepts a −180 Hz/s modulated signal while rejecting a plain
+sweep and an abrupt frequency change.
+
+In `test_satellite_passive`, six 1.05-second FM audio bursts six seconds
+apart steered a subsequent visit to a simulated SO-50 pass displaced
+by 1,000 seconds on 90-day-old elements. This exercises the detector,
+receiver dial and search hint through gaps. The single arc did not
+produce a checked or saved orbit. Actual filter response, competition
+for radio time, unmodeled interference and long transmitter outages
+remain limits on unattended operation.

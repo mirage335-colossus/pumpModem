@@ -192,10 +192,47 @@ void buffered_step() {
     add(evidence,burst(1,1,-1500));
     check(evidence.has_observations(),"post-step burst was blocked");
 }
+void holdover() {
+    for(int sign:{-1,1}) {
+        SatelliteClockEvidence evidence;
+        // Four stations every hour, with an independent 40 ppm clock.
+        // FT8 disambiguates the first observation close to the FT4 wrap.
+        for(int pass=0;pass<4;++pass)for(int i=0;i<4;++i)
+            add(evidence,burst(i+1,pass*240+i,sign*(3800+144*pass+i),false));
+        const double last=epoch+3*3600.+75.;
+        const auto initial=evidence.proposal(last);
+        check(initial&&std::abs(*initial-sign*4234)<=5,"lost the pre-gap FT8 phase");
+        for(int hours:{1,4,7}) {
+            const auto now=last+hours*3600.;
+            const auto phase=evidence.receive_ms(now);
+            check(!evidence.proposal(now)&&phase&&std::abs(*phase-sign*(4234+144*hours))<=8,
+                  "an FT outage dropped receive alignment or enabled an excessive system step");
+        }
+        check(!evidence.receive_ms(last+8*3600.),"stale drift persisted indefinitely");
+        auto stepped=evidence;
+        const auto corrected=last+.001*initial.value();
+        stepped.adjusted(corrected,*initial);
+        check(!stepped.proposal(corrected+3600.)&&
+              std::abs(stepped.receive_ms(corrected+3600.).value_or(0)-sign*144)<=3,
+              "a completed adjustment reused phase or discarded the confirmed oscillator rate");
+        stepped.reset(corrected+3600.);
+        check(!stepped.receive_ms(corrected+7200.)&&!stepped.has_observations(),
+              "Clear received retained the post-adjustment projection");
+        // A second credible population vetoes the fresh solution AND
+        // any fallback to the previously successful timing fit.
+        for(int i=0;i<4;++i)add(evidence,burst(i+10,3*240+5+i,sign*1500,false));
+        check(!evidence.receive_ms(last+120.)&&!evidence.receive_ms(last+6*3600.),
+              "receive holdover bypassed conflicting callers");
+    }
+    SatelliteClockEvidence unstable;
+    for(int pass=0;pass<4;++pass)for(int i=0;i<4;++i)
+        add(unstable,burst(i+1,pass*240+i,1200+310*pass));
+    check(!unstable.receive_ms(epoch+8*3600.),"an implausible oscillator rate enabled holdover");
+}
 }
 
 int main() try {
-    consensus();boundaries();clear_buffered_bursts();slot_ambiguity();returning_callers();buffered_step();
+    consensus();boundaries();clear_buffered_bursts();slot_ambiguity();returning_callers();buffered_step();holdover();
     calibrated_caller(true);calibrated_caller(false);
     return 0;
 } catch(const std::exception& e) {

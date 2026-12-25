@@ -243,7 +243,7 @@ Result replay(int id,const std::vector<Published>& series,int days,int silence_s
 // receiver gets only in-aperture synthetic beacon observations after each
 // retune. Later archive elements are used solely for truth and holdout scoring.
 void constellation_replay(const std::map<int,std::vector<Published>>& rows,
-                          std::span<const int> ids,bool fleet=false) {
+                          std::span<const int> ids,bool fleet=false,bool shifted=false) {
     std::map<int,std::size_t> indexes;
     std::map<int,Orbit> parents,operational;
     std::map<int,std::vector<ScorePoint>> scores;
@@ -317,7 +317,7 @@ void constellation_replay(const std::map<int,std::vector<Published>>& rows,
         int checked=0,improved=0,missing=0,observations=0,missed_rises=0;
         double raw=0,kept=0,raw_rise=0,kept_rise=0;
         double worst_rf=0,worst_rise=0;
-        int outside=0,restored=0;
+        int outside=0,restored=0,short_term=0;
     };
     std::map<int,Score> totals;
     PassiveSurvey survey;
@@ -356,6 +356,11 @@ void constellation_replay(const std::map<int,std::vector<Published>>& rows,
                 const auto reference=heldout.at(point.utc,station);
                 const auto raw=parents.at(id).at(point.utc,station);
                 const auto [updated,phase]=survey.reception(data,parents.at(id),point.utc);
+                check(!operational.at(id).receive_only(),"temporary RX curve changed the scheduled orbit");
+                if(updated.receive_only()) {
+                    ++totals[id].short_term;
+                    check(!survey.receive_orbit(id,point.utc),"short-term curve became a checked orbit");
+                }
                 const auto kept=adjusted_position(updated,point.utc,station,phase);
                 if(!reference||!raw||!kept) {++totals[id].missing;continue;}
                 const double scale=mode.downlink_hz/c;
@@ -422,9 +427,9 @@ void constellation_replay(const std::map<int,std::vector<Published>>& rows,
             // TO-108's reported carrier is intermittent on a seconds-scale
             // cycle. Model only a sparse received carrier observation here;
             // this is not an RF waveform or a decoded FT4/telemetry packet.
-            const bool emission_window=id!=44881||std::fmod(utc+1.25,7.)<2.;
+            const bool emission_window=id!=44881||std::fmod(utc+(shifted?4.75:1.25),7.)<2.;
             // Deterministic weak-signal dropout, independent of orbital truth.
-            const auto phase=static_cast<unsigned>(std::fmod(std::floor(utc/2.),17.));
+            const auto phase=static_cast<unsigned>(std::fmod(std::floor(utc/2.)+(shifted?7.:0.),17.));
             const bool faded=fleet&&((id==25544&&phase%5!=0)||(id==27607&&phase%4==0));
             if(position&&position->elevation_deg>=5.&&!scripted_gap&&!faded&&emission_window&&utc-dwell_start>=2.&&
                utc-last_signal[id]>=1.) {
@@ -474,7 +479,7 @@ void constellation_replay(const std::map<int,std::vector<Published>>& rows,
                  <<result.kept_rise/std::max(1,result.checked-result.missed_rises)<<" s · "
                  <<result.missed_rises<<" missed rises · "<<result.missing<<" invalid · worst "
                  <<result.worst_rf<<" Hz / "<<result.worst_rise<<" s · outside 250 Hz or 15 s "
-                 <<result.outside<<" · later recovered "<<result.restored<<'\n';
+                 <<result.outside<<" · later recovered "<<result.restored<<" · short-term "<<result.short_term<<'\n';
     }
     std::cout<<"shared-radio overlapping pass opportunities · "<<overlap_windows
              <<" intervals · "<<overlap_seconds<<" sampled seconds\n";
@@ -488,14 +493,7 @@ void constellation_replay(const std::map<int,std::vector<Published>>& rows,
         const bool accurate=fleet&&result.worst_rf<1.&&result.worst_rise<1.;
         const bool improved=result.improved>result.checked/2&&result.kept<result.raw&&
                             result.kept_rise<result.raw_rise;
-        if(fleet) {
-            // Sparse ISS operation and abrupt orbit changes can defeat
-            // individual forecasts. Demand actual reacquisition after a
-            // miss and count those misses even when a nominal rise exists.
-            if(id==25544)check(result.outside*3<=result.checked&&
-                (!result.outside||result.restored),"lost the ISS without recovering");
-            else check(!result.outside,"a held-out LEO pass was outside the tuning or time margin");
-        }
+        if(fleet)check(!result.outside,"a held-out LEO pass was outside the tuning or time margin");
         check(result.missing==0&&result.missed_rises==0&&(accurate||improved),
               (fleet?"all-satellite passive surveys did not maintain a trajectory":
                      "competing passive surveys did not maintain an orbit"));
@@ -523,9 +521,10 @@ int main(int argc,char** argv) try {
         constellation_replay(rows,ids);
         return 0;
     }
-    if(argc>1&&std::string_view(argv[1])=="--fleet") {
+    const bool shifted=argc>1&&std::string_view(argv[1])=="--fleet-shifted";
+    if(shifted||(argc>1&&std::string_view(argv[1])=="--fleet")) {
         constexpr std::array ids{44909,24278,7530,43803,39444,44881,27607,25544};
-        constellation_replay(rows,ids,true);
+        constellation_replay(rows,ids,true,shifted);
         return 0;
     }
     // The short default exercises long aging and outage without turning the

@@ -74,6 +74,10 @@ int main() {
     refuses([&]{writer.save(root,data,{{slow,invalid}},now);});
     invalid=a;invalid.orbit=Orbit(data.elements.at(slow));
     refuses([&]{writer.save(root,data,{{slow,invalid}},now);});
+    // Even a short-term hypothesis numerically inside the ordinary drag
+    // bounds must never be published to the shared predictions directory.
+    invalid.orbit=Orbit::receive_curve(slow,a.orbit.epoch_utc(),a.orbit.mean_elements(),a.orbit.gp().bstar);
+    refuses([&]{writer.save(root,data,{{slow,invalid}},now);});
     refuses([&]{writer.save(root,data,{{fast,b}},now+2.*day);});
     require(!fs::exists(root/"observed"),"Rejected input left files");
     const auto tle=writer.save(root,data,{{slow,a},{fast,b}},now);

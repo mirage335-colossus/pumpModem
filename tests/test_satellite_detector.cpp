@@ -285,15 +285,45 @@ void center_probes() {
     std::mt19937 noise_rng(0x2012);
     std::normal_distribution<float> noise_sample(0,.15f);
     for(auto& sample:noise)sample=noise_sample(noise_rng);
-    auto noise_only=run(CenterProbe::bpsk,std::move(noise),0);
+    auto noise_only=run(CenterProbe::bpsk,noise,0);
     check(std::none_of(noise_only.begin(),noise_only.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
           "noise-only audio qualified as BPSK");
+    auto fm_noise=run(CenterProbe::fm,noise,0);
+    check(std::none_of(fm_noise.begin(),fm_noise.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "noise-only audio qualified as FM");
+    for(std::size_t i=0;i<noise.size();++i)
+        noise[i]+=.6f*static_cast<float>(std::cos(2*std::numbers::pi*1698.375*i/fs));
+    for(auto probe:{CenterProbe::bpsk,CenterProbe::fm}) {
+        const auto spur=run(probe,noise,0);
+        check(std::none_of(spur.begin(),spur.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+              "stationary spur plus noise qualified as a modulated source");
+    }
     auto fm=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1410,2,false,250),90);
     auto hit=std::find_if(fm.begin(),fm.end(),[](const auto& d){return d.center_probe==CenterProbe::fm;});
     check(hit!=fm.end()&&std::abs(hit->audio_hz-1500)<8,"narrow FM center or correction was not measured");
+    for(double deviation:{50.,100.,650.}) {
+        const auto narrow=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1410,2,false,deviation),0);
+        check(std::any_of(narrow.begin(),narrow.end(),[](const auto& d){
+            return d.center_probe==CenterProbe::fm&&std::abs(d.audio_hz-1410)<8;
+        }),"clean FM modulation lost its carrier center");
+    }
     auto plain=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1500,2,true),0);
     check(std::none_of(plain.begin(),plain.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
           "unmodulated tone qualified as monitored FM");
+    const auto fast=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1700,2,false,250,-180.),0);
+    check(std::ranges::any_of(fast,[](const auto& d) {
+        return d.center_probe==CenterProbe::fm&&std::abs(d.audio_hz-1610.)<4.;
+    }),"fast falling FM did not produce the correct center");
+    auto chirp=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1700,2,true,250,-180.),0);
+    check(std::ranges::none_of(chirp,[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "rapid Doppler alone qualified as modulated FM");
+    auto jump=center_probe_signal(CenterProbe::fm,1600,1);
+    const auto other=center_probe_signal(CenterProbe::fm,1520,1);
+    std::copy(other.begin()+fs/2,other.end(),jump.begin()+fs/2);
+    jump.resize(fs+400);
+    const auto changed=run(CenterProbe::fm,std::move(jump),0);
+    check(std::ranges::none_of(changed,[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "a sudden channel change qualified as rapid Doppler");
     auto switched=run(CenterProbe::bpsk,center_probe_signal(CenterProbe::bpsk,500,1),0);
     check(std::none_of(switched.begin(),switched.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
           "out-of-band probe produced a center");
@@ -332,6 +362,61 @@ void center_probes() {
             if(t<=8.5)++before;else ++after;
         }
         check(before>=4&&after>=4,"typed Doppler probes did not track both sides of a fade");
+    }
+
+    // Repeat the same visit with a stronger, unrelated fixed CW line and a
+    // 14 dB desired-signal SNR. The line stays fixed while the spacecraft
+    // carrier moves in either direction, and the desired carrier still
+    // receives the 20 dB fade. Include a fractional-bin line and the
+    // original .40-amplitude interference case alongside the stronger one.
+    // Require useful center reports on both sides, reject reports pulled to
+    // the interferer, and keep every reported center tied to the Doppler path.
+    for(auto probe:{CenterProbe::bpsk,CenterProbe::fm})for(bool reversed:{false,true})
+    for(double cw_amplitude:{.40,.60}) {
+        constexpr int seconds=24;
+        constexpr double snr_db=14.;
+        const bool bpsk=probe==CenterProbe::bpsk;
+        const int rate=bpsk?9600:fs;
+        const double drift=(bpsk?-8.:-21.)*(reversed?-1.:1.),initial=1550.-drift*seconds/2;
+        const double cw_hz=reversed?1423.375:1700.;
+        auto pcm=bpsk?pulse_shaped_bpsk(initial,seconds,drift):
+                      center_probe_signal(probe,initial,seconds,false,250,drift);
+        double energy=0;
+        for(float x:pcm)energy+=x*x;
+        const double sigma=std::sqrt(energy/pcm.size())*std::pow(10.,-snr_db/20.);
+        std::mt19937 rng(0x5c31);
+        auto uniform=[&]{return (rng()+.5)/(rng.max()+1.);};
+        for(std::size_t i=0;i<pcm.size();++i) {
+            const double t=double(i)/rate;
+            const double gain=.1+.9*std::clamp(std::abs(t-12.)-2.,0.,1.);
+            const double radius=sigma*std::sqrt(-2.*std::log(uniform()));
+            const double noise=radius*std::cos(2*std::numbers::pi*uniform());
+            const double cw=cw_amplitude*std::cos(2*std::numbers::pi*cw_hz*t+.27);
+            pcm[i]=static_cast<float>(gain*pcm[i]+cw+noise);
+        }
+        const auto events=run(probe,std::move(pcm),0,rate);
+        unsigned before=0,after=0,inside=0;double maximum_error=0,fade_error=0;
+        for(const auto& d:events)if(d.center_probe==probe) {
+            const double t=d.utc-epoch;
+            const double error=std::abs(d.audio_hz-(initial+drift*t));
+            if(t>8.5&&t<15.5){++inside;fade_error=std::max(fade_error,error);}
+            else maximum_error=std::max(maximum_error,error);
+            // Truth can cross the interferer. Allow the full 12 Hz
+            // accuracy tolerance before requiring separation from it.
+            check(std::abs(initial+drift*t-cw_hz)<=25.+12.||std::abs(d.audio_hz-cw_hz)>25.,
+                  "typed Doppler center was attracted to the stronger CW interferer");
+            check(error<12.,"interfered probe reported an inaccurate center");
+            if(t>8.5&&t<15.5)continue; // no continuity requirement inside the fade
+            check(d.kind==satellite::Detection::power&&t>0&&t<seconds&&
+                  std::abs(d.audio_hz-(initial+drift*t))<12.,
+                  "interfered Doppler center missed the desired carrier");
+            if(t<=8.5)++before;else ++after;
+        }
+        check(before>=3&&after>=3,
+              "interfered typed Doppler probe lost center continuity around a fade");
+        std::cout<<(bpsk?"BPSK":"FM")<<" interfered "<<(reversed?"rising":"falling")
+                 <<" CW "<<cw_amplitude<<" centers "<<before<<" / "<<inside<<" / "<<after
+                 <<", max error "<<maximum_error<<" Hz, fade reports "<<fade_error<<" Hz\n";
     }
 }
 void spectrum_history() {

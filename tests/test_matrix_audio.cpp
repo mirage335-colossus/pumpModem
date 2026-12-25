@@ -2765,6 +2765,13 @@ void require_live_satellite_tuning() {
     };
     const auto early= paging(+4000,-4000,+4000);
     const auto late = paging(-4000,+4000,-4000);
+    // During a gap the receiving clock can pass the OS step ceiling.
+    // A local drift projection still dates the next page in either direction.
+    for(int sign:{-1,1}) {
+        const auto coast=paging(sign*4000,-sign*5500,sign*5500);
+        if(coast.first!=std::vector<std::uint16_t>{0x2a5}||!coast.second)
+            throw std::runtime_error("Matrix lost a page during receive-only clock holdover");
+    }
     const auto early_uncorrected=paging(+4000,-4000,0);
     const auto late_uncorrected=paging(-4000,+4000,0);
     // Restart on host time after rejecting a +4 s estimate. Reusing it

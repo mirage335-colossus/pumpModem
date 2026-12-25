@@ -1302,14 +1302,18 @@ the default six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/
 With [satellite Auto clock](legacy-clock.md#automatic-satellite-clock-adjustments)
 enabled, **Track Matrix** can date a new receive stream using the local
 FT phase estimate. Each tuning generation latches one signed correction
-of at most 4.32 seconds. The dial timeline and sample rate remain on
+of at most six seconds, including a bounded projection through gaps in
+FT reception. The automatic system adjustment remains limited to 4.32
+seconds. The dial timeline and sample rate remain on
 their original clocks. The receiver still tries the full UTC search and
 requires physical quiet to close the message. In the native
 `test_matrix_audio --live-satellite-tuning` fixture, two clocks four
 seconds either side of UTC put the page eight seconds from the original
 search center. Applying the local four-second estimate recovered the
 coded MFSK word in both directions and completed after five quiet slots.
-The uncorrected controls missed that word. This tests date alignment
+The uncorrected controls missed that word. The same test also recovered
+both signs of a 5.5-second receive correction with a peer four seconds
+the other way, a 9.5-second initial separation. This tests date alignment
 with generated audio. It assumes an available estimate and says nothing
 about the strength or availability of the satellite downlink.
 

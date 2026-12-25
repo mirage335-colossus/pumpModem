@@ -116,8 +116,14 @@ the system clock as it currently stands.
   A slow clock can reach the daily limit a few seconds late. If only
   extrapolation puts the estimate up to 5 ms outside the limit, a new
   in-range quorum in the last 15 minutes within 50 ms of that forecast
-  can support the maximum 4.32-second step. Larger measured offsets
-  never qualify. Data Pump rechecks the latest receipt immediately
+  can support the maximum 4.32-second step. When callers arrive on
+  separate passes, their independently checked rates can instead support
+  an estimate with at most 50 ms of spread and an agreeing observation
+  within two hours. The estimate at the mean observation time must be
+  in range. Only the extrapolation can straddle the limit, by at most
+  half the spread plus 6 ppm of elapsed time and 1 ms of rounding,
+  capped at 20 ms. Larger measured offsets never qualify. Neither
+  allowance increases the step. Data Pump rechecks the latest receipt immediately
   before requesting the change.
   The timestamped `-clock.txt` file in the predictions directory contains
   only the adjusted UTC in Unix milliseconds and signed change in
@@ -135,6 +141,17 @@ stream. The mapping stays fixed through the message and its quiet slots.
 The one-second threshold and notice govern changes to the system clock.
 The receive estimate does not move a scheduled launch, set the radio's
 transmit frequency or generate a reply.
+
+**RX only** can appear during gaps between passes. A corroborated
+drift estimate and agreeing observations within 100 ms can keep the
+receiver aligned for up to eight hours after the last supporting sample.
+The estimate expires sooner if the measured spread plus 6 ppm of
+elapsed time exceeds 250 ms or the projected correction exceeds six
+seconds. These are engineering bounds. A temperature change can alter
+the actual drift sooner. A successful clock step removes all old votes
+and can retain only the rate for the remainder of the original interval.
+This projection alone can never authorize a system adjustment. **Clear
+received** also discards it.
 
 The native `test_matrix_audio --live-satellite-tuning` check sends two
 simulated pages through one open audio stream. It changes the receive
@@ -157,9 +174,13 @@ step. Before cross-pass drift estimation, the slow-clock trial produced
 none. Buffered signals from before a clock step cannot vote on the new
 time base.
 
-At 50 ppm the entire daily allowance is already consumed. A separate
-stress trial with alternating callers, +50 ppm and jitter stalled after
-two updates. The clock error can cross 4.32 seconds before another change
+At 50 ppm the entire daily allowance is already consumed. The original
+alternating-caller test with jitter stalled after two updates at +50 ppm
+and one at −50 ppm. With the separate-pass check both signs produced
+seven steps in seven days, each within 8 ms immediately after adjustment.
+In a separate ±40 ppm test the receiver projected the time through
+seven silent hours within 8 ms, without permitting a system adjustment.
+The clock error can still cross 4.32 seconds before another change
 is permitted. Longer outages, delays for protected radio work or an
 incorrect initial clock can likewise leave the station outside the allowed
 range. Check UTC independently in this case. A beacon's Doppler curve alone

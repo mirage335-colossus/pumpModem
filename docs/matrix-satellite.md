@@ -2167,7 +2167,12 @@ signal can extend it to 68 seconds. Matrix can interrupt any visit. Repeated mis
 search while retaining regular visits near the expected frequency. If
 the forecast has aged enough to put visibility in doubt, gaps between
 predicted passes also allow fixed-dial searches across the Doppler range.
-A visible pass preempts a silent blind search. The receiver keeps separate
+A visible pass normally preempts a silent blind search. If predicted
+visits produce three minutes of uninterrupted silence, one complete
+blind visit can check a frequency that has waited at least 45 minutes.
+This lets the receiver look beyond stale forecasts even during
+overlapping passes. Protected Matrix work still preempts the search.
+The receiver keeps separate
 positions in its predicted and blind sweeps. Blind passband visits step
 through absolute downlink frequencies at most 1.8 kHz apart, including
 the Doppler limits and known relay displacement. This avoids repeatedly
@@ -2190,6 +2195,14 @@ possible sources of moving FM centers. Availability depends on the station's
 operating mode. No packets or images are needed, and the additional receive
 frequencies do not create transmit presets.
 
+The FM and BPSK monitors analyze one second of USB audio at a time.
+They can remove a dominant steady tone before estimating the center.
+FM tracking compares four quarter-second measurements to distinguish
+rapid, smooth Doppler from a sudden change of channel. A gap starts
+a new measurement, so a short burst can be useful without a continuous
+transmission. A center is evidence of motion only after checks across
+multiple measurements. It cannot establish the identity of the emitter.
+
 **Unverified search only** is a temporary way to aim the survey when a
 predicted pass is badly displaced. A measured FM or BPSK center can guide
 the current dwell. The tuner moves the expected tone 250 Hz to the
@@ -2197,6 +2210,12 @@ opposite side of the filter midpoint. A later reading must move by at
 least 32 Hz in audio in the expected direction. This prevents a fixed
 audio artifact from following the dial and imitating Doppler. The measured
 RF must also agree before the survey can try that timing again.
+A checked orbit can become inaccurate before its expiry. When a new
+FM or BPSK center differs by more than 150 Hz from that same reference's
+checked prediction, including its measured frequency bias, the survey
+tries this test while the signal is still in the filter. A successful
+test can guide the next visit. The receiver keeps checking the original
+forecast as well. A single burst cannot replace a validated orbit.
 A separate search fits a unique falling arc
 while allowing a constant frequency bias. Such hints expire within a day.
 They cannot move a scheduled pass, set the clock or update a saved orbit.
@@ -2229,6 +2248,18 @@ an effective drag term, retaining it only with additional improvement on
 both checks. Two fresh passes can confirm a good trajectory again. Poor
 agreement can retire it sooner. Without validation it expires after seven
 days for RS-44, AO-7 and FO-29, or two days for the other LEOs.
+
+**Short-term RX fit** helps the receiver keep listening through a rapid
+change in apparent orbital rate. When ordinary fits fail, four training
+passes spanning at least six hours can support a temporary signed
+curvature estimate. Both later passes must independently improve on the
+published and zero-drag predictions. The estimate lasts at most one
+quarter of the training span or six hours, whichever is shorter. With
+less than 3 Hz RMS on the training data and each check, it can last
+up to the training span, capped at 18 hours. Three bad checks at least
+four seconds apart on that reference retire it early. It stays in memory
+and cannot become a saved orbit, seed the next fit, authorize a clock
+adjustment or change transmit scheduling.
 
 See the [cold-start and shared-radio tests](../_ref/satellite/Astra-6.3/forecast-aging.md#cold-start-and-mixed-signal-replays)
 for the measured limits of this strategy, including large ISS changes.

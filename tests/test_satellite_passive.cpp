@@ -3,10 +3,12 @@
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/observed.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 
@@ -93,6 +95,31 @@ void overlap() {
     }
     for(auto i:allowed)check(visits.contains({i,PassiveSource::cw})&&visits.contains({i,PassiveSource::ft}),
                               "overlapping targets did not each get beacon and FT opportunities");
+}
+void silent_predictions() {
+    Station s;
+    const double epoch=s.orbits.at(44909).epoch_utc(),t=epoch+90*day;
+    const std::array allowed{index_of(44909),index_of(25544)};
+    for(int id:{44909,25544}) {
+        auto orbit=Orbit::from_mean_elements(id,epoch,82.,180.,.002,70.,id==44909?290.:110.,12.8);
+        s.data.elements[id]=orbit.tle(id);
+        s.orbits.insert_or_assign(id,Orbit(s.data.elements.at(id)));
+    }
+    const auto p=s.orbits.at(44909).at(t+170.,s.site).value();
+    s.data.site=s.site={p.latitude_deg,p.longitude_deg,0};
+    int blind=0;
+    bool resumed=false;
+    for(int dt=0;dt<330;++dt) {
+        check(s.orbits.at(44909).at(t+dt,s.site)->elevation_deg>5.&&
+              s.orbits.at(25544).at(t+dt,s.site)->elevation_deg<0.,"unexpected silent overlap geometry");
+        const auto w=s.step(t+dt,allowed);
+        check(w.has_value(),"idle during a silent predicted pass");
+        if(w->index==allowed[1]) {
+            check(dt>=180&&w->blind,"blind acquisition consumed the initial predicted opportunity");
+            ++blind;
+        } else if(blind)resumed=true;
+    }
+    check(blind==16&&resumed,"silent predictions starved the blind FM dwell or failed to resume");
 }
 void crowded_blind_sweep() {
     Station s;
@@ -274,9 +301,100 @@ void provisional_telemetry(bool fixed_audio=false) {
     check(nominal&&!nominal->blind&&nominal->position.elevation_deg>=5.,
           "a speculative phase suppressed the original pass");
 }
+void fm_audio_follow() {
+    // One-second bursts, separated by capture gaps. Feed real PCM through
+    // the typed detector and model the monitor's piecewise virtual dial.
+    Station s;
+    const auto& orbit=s.orbits.at(27607);
+    const std::array allowed{index_of(27607)};
+    const double t=orbit.epoch_utc()+90*day;
+    const Adjustment displaced{1000.,0.,t};
+    const auto peak=adjusted_position(orbit,t,s.site,displaced).value();
+    s.data.site=s.site={peak.latitude_deg,peak.longitude_deg,0};
+    Detector detector;
+    const auto freq=catalog()[allowed.front()].downlink_hz;
+    auto rf=[&](double at) {
+        return freq*(1.-adjusted_position(orbit,at,s.site,displaced)->range_rate_km_s/light);
+    };
+    const auto first=s.step(t,allowed);
+    check(first&&first->blind&&first->reference_hz==freq,"no initial FM center");
+    constexpr int fs=8000;
+    constexpr double tau=2*std::numbers::pi;
+    for(int i=1;i<33;i+=6) {
+        const double start=t+i;
+        const auto w=s.step(start,allowed);
+        check(w&&w->reference_hz==freq,"missed FM dwell through sparse audio");
+        const auto dial=w->plan.rx_dial_hz;
+        const double initial=rf(start)-dial,rate=rf(start+1.)-rf(start);
+        std::array<float,8400> pcm;
+        for(std::size_t n=0;n<pcm.size();++n) {
+            const double dt=double(n)/fs;
+            pcm[n]=float(.32*std::cos(tau*dt*(initial+.5*rate*dt)+2.*std::sin(tau*120*dt)));
+            if(w->slope_hz_s==0)pcm[n]+=float(.5*std::cos(tau*1700.375*dt));
+        }
+        int hits=0;
+        for(std::size_t n=0;n<pcm.size();n+=600) {
+            const auto dt=double(n)/fs;
+            for(auto d:detector.push(std::span(pcm).subspan(n,600),fs,start+dt,0.,
+                                     -dt*w->slope_hz_s,-w->slope_hz_s,0.,w->probe)) {
+                const double virtual_dial=dial+w->slope_hz_s*(d.utc-start);
+                check(d.center_probe==CenterProbe::fm&&std::abs(d.audio_hz+virtual_dial-rf(d.utc))<8.,
+                      "FM audio lost its absolute RF through the virtual retune");
+                s.scan.observe({w->index,virtual_dial,d,w->slope_hz_s},start+1.05);
+                ++hits;
+            }
+        }
+        check(hits==1,"a short FM burst was lost after a gap or during rapid Doppler");
+        s.step(start+1.05,allowed);
+    }
+    const auto next=s.step(t+70.,allowed);
+    check(next&&!next->blind&&next->position.elevation_deg>5.&&
+          s.scan.export_summary(s.data,t+70.).empty()&&!s.scan.receive_orbit(27607,t+70.),
+          "FM waveform did not steer the next visit or published an unverified orbit");
+}
+void challenge_checked_orbit() {
+    namespace fs=std::filesystem;
+    Station s;
+    constexpr int id=25544;
+    const std::array allowed{index_of(id)};
+    const auto& parent=s.orbits.at(id);
+    const double t=parent.epoch_utc()+60.;
+    const auto p=parent.at(t,s.site).value();
+    s.data.site=s.site={p.latitude_deg,p.longitude_deg,0};
+    s.data.radius_miles=0;
+    const auto root=fs::temp_directory_path()/("datapump-displaced-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root),"create temporary prediction directory");
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup(){std::error_code ignored;fs::remove_all(root,ignored);}
+    } cleanup{root};
+    const auto checked=Orbit::from_observed_elements(id,parent.epoch_utc(),parent.mean_elements(),0.);
+    constexpr double reference=437800000.;
+    ObservedStore{}.save(root,s.data,{{id,{checked,t-30.,reference,0.}}},t);
+    auto operational=s.orbits;
+    check(s.scan.schedule(root,s.data,s.orbits,operational,t,false,true)&&
+          !operational.at(id).published(),"checked ISS trajectory missing");
+    const auto w=s.step(t,allowed);
+    check(w&&w->reference_hz==reference&&w->probe==CenterProbe::fm,"missing repeater visit");
+    // A rapidly changing trajectory can take a previously reliable center
+    // out of the filter before its scheduled expiration. One suspect burst
+    // merits a new physical dial, never an operational correction.
+    const double rf=reference*(1.-checked.at(t+1.,s.site)->range_rate_km_s/light)+320.;
+    Detection d{Detection::power,t+1.,rf-w->plan.rx_dial_hz,14.};
+    d.center_probe=CenterProbe::fm;
+    s.scan.observe({allowed[0],w->plan.rx_dial_hz,d,{}},t+1.);
+    const auto trial=s.step(t+1.,allowed);
+    check(trial&&trial->plan.rx_dial_hz!=w->plan.rx_dial_hz&&
+          s.scan.status().find("Unverified search only")!=std::string::npos,
+          "prior validation blocked or mislabelled a displaced search");
+    check(!s.scan.schedule(root,s.data,s.orbits,operational,t+2.,false,true)&&
+          s.scan.reception(s.data,parent,t+2.).first.same_propagator(operational.at(id)),
+          "one displaced burst changed the checked orbit");
+}
 void eligibility() {
     std::vector<BeaconSample> reference;
-    for(bool removed:{false,true})for(double correction:{0.,-4.,4.}) {
+    for(bool removed:{false,true})for(double correction:{0.,-4.,4.,-5.5,5.5}) {
         Station s;
         const auto& orbit=s.orbits.at(44909);
         const double t=orbit.epoch_utc()+100.;
@@ -435,5 +553,5 @@ void reacquire() {
     check(!s.scan.step(s.data,s.orbits,s.site,allowed,t+1201,5,999),"unbound receiver was used");
 }
 }
-int main() try {survey();reacquire();overlap();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);telemetry();clock_transition();}
+int main() try {survey();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

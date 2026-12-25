@@ -1632,7 +1632,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                                 // Freeze the date mapping through DATA and quiet. Never
                                 // move a dial boundary or change the PCM sample clock.
                                 const int ms = segment->capture_correction_ms;
-                                capture_correction_ms = ms >= -4320 && ms <= 4320 ? ms : 0;
+                                constexpr int limit = audio::max_capture_correction_ms;
+                                capture_correction_ms = ms >= -limit && ms <= limit ? ms : 0;
                             }
                             if (new_stream || (first == 0 && item->date)) {
                                 // After a skipped interval IQ sample zero is

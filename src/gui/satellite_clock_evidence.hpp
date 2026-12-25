@@ -18,9 +18,8 @@ public:
     std::optional<int> proposal(double utc) const;
     // Only the observing station's estimate of physical time. Hardware
     // acknowledgements, slot evidence and scheduled TX keep host timestamps.
-    double observation_utc(double host) const {
-        return host+.001*proposal(host).value_or(0);
-    }
+    std::optional<int> receive_ms(double host) const;
+    double observation_utc(double host) const {return host+.001*receive_ms(host).value_or(0);}
     void reset(double discard_through_utc=0.) {
         *this={};
         discard_through_=discard_through_utc;
@@ -41,15 +40,25 @@ private:
         double latest=0,disputed_until=0;
     };
     std::array<Sender,32> senders_{};
-    struct Point {double utc=0;int ms=0;};
+    struct Point {
+        double utc=0;
+        int ms=0;
+        double newest=0;
+        int spread=0;
+        bool outside_deadband=false;
+    };
     // Independent, short consensus intervals give the clock rate without
     // extrapolating from any one caller's successive transmissions.
     std::array<Point,16> history_{};
     Point anchor_{};
+    // Snapshot of the last corroborated phase and slope. Never a vote.
+    Point coast_{};
+    double coast_rate_=0;
     double discard_through_=0;
     double slope_=0; // milliseconds per second of host time
     bool repeated_rate_=false;
     std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
+    void update_coast(double utc,const Sample&);
     void track(double utc,const Sample& latest);
     void track_returning_callers(double utc,const Sample& latest);
 };

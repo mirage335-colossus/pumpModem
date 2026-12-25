@@ -92,7 +92,9 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
     const auto next=evidence.proposal(utc);
     if(!next||*next==0||*next< -4320||*next>4320) {
         clear_notice();
-        if(remaining<=0)status_="Waiting for FT4/FT8 agreement";
+        if(const auto phase=evidence.receive_ms(utc))
+            status_="RX only "+amount(*phase)+" · Clear received resets";
+        else if(remaining<=0)status_="Waiting for FT4/FT8 agreement";
         else if(!status_.starts_with("Applied "))status_="Daily limit · already adjusted";
         return;
     }

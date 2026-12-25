@@ -6,6 +6,10 @@
 
 namespace datapump::audio {
 
+// A receive-only adjustment to the center of the existing UTC search.
+// Never used as permission to change the host clock or launch a message.
+inline constexpr int max_capture_correction_ms=6000;
+
 // Local receive oscillator relative to the agreed audio center, evaluated
 // at the first sample's UTC. A positive offset mixes a high signal down.
 // The segment ends at the next physical dial step or prediction boundary.

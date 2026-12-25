@@ -128,12 +128,85 @@ void check_drag(double bstar) {
         check(rejected,"out-of-bound local drag accepted");
     }
 }
+
+void check_receive_curve() {
+    // A real archived ISS element set with a large negative effective BSTAR.
+    // Keep its epoch and mean elements, but remove drag from the public parent.
+    // Use only the new element's observations from the early archived replay.
+    // Include modest-elevation passes to retain six consecutive independent arcs.
+    constexpr int id=25544;
+    constexpr double ref=437800000.;
+    const Orbit truth(
+        "1 25544U 98067A   20212.83262328 -.00164390  00000-0 -30319-2 0  9994",
+        "2 25544  51.6425 132.4421 0000250 112.5544 351.4034 15.49071156238788");
+    auto parent_gp=truth.gp();
+    parent_gp.bstar=0.;
+    const Orbit parent(parent_gp);
+    auto passes=predict_passes(parent,site,truth.epoch_utc()+.1*day,9*day);
+    std::erase_if(passes,[](const Pass& p){return p.peak_elevation_deg<5.;});
+    check(passes.size()>=7,"missing spaced ISS curvature test passes");
+    std::vector<std::pair<double,double>> readings;
+    for(std::size_t i=0;i<6;++i) {
+        const auto& pass=passes[i];
+        for(int k=-4;k<=4;++k) {
+            const double t=pass.peak_utc+14.*k;
+            const auto p=truth.at(t,site);
+            check(p&&p->elevation_deg>0.,"ISS curvature sample below horizon");
+            readings.emplace_back(t,ref*(1.-p->range_rate_km_s/c)-78.);
+        }
+    }
+    const auto error=[&](const Orbit& o,double t) {
+        return ref*std::abs(o.at(t,site)->range_rate_km_s-truth.at(t,site)->range_rate_km_s)/c;
+    };
+    const auto heldout=passes[6].peak_utc;
+    std::optional<datapump::gui::recovery_ui::ReceiveCurve> curve;
+    const auto ordinary=refresh_orbit(parent,site,ref,readings,{},nullptr,&curve);
+    check(!ordinary&&curve.has_value(),"signed curvature did not produce an RX-only hypothesis");
+    check(curve->orbit.receive_only()&&!curve->orbit.published()&&curve->expires>curve->verified&&
+          curve->expires-curve->verified<=.75*day&&std::abs(curve->bias_hz+78.)<8.,
+          "receive hypothesis scope, lifetime or intercept is invalid");
+    check(heldout>curve->verified&&heldout<=curve->expires&&
+          error(curve->orbit,heldout)<error(parent,heldout)*.7,
+          "short receive curve did not improve the independent held-out pass");
+    bool export_refused=false;
+    try { (void)curve->orbit.tle(id); }
+    catch(const std::invalid_argument&) { export_refused=true; }
+    check(export_refused,"receive-only curvature could be exported as an orbit");
+    std::optional<datapump::gui::recovery_ui::ReceiveCurve> false_seed;
+    check(!refresh_orbit(curve->orbit,site,ref,readings)&&
+          !refresh_orbit(parent,site,ref,readings,{},&curve->orbit,&false_seed)&&!false_seed,
+          "receive-only result was used as a parent or training seed");
+
+    // A constant carrier offset must not generate curvature by itself.
+    auto constant_gp=truth.gp();
+    constant_gp.bstar=0.;
+    const Orbit constant_truth(constant_gp);
+    std::vector<std::pair<double,double>> constant;
+    for(std::size_t i=0;i<6;++i)for(int k=-4;k<=4;++k) {
+        const double t=passes[i].peak_utc+14.*k;
+        const auto p=constant_truth.at(t,site);
+        constant.emplace_back(t,ref*(1.-p->range_rate_km_s/c)-78.);
+    }
+    std::optional<datapump::gui::recovery_ui::ReceiveCurve> false_curve;
+    const auto constant_fit=refresh_orbit(constant_truth,site,ref,constant,{},nullptr,&false_curve);
+    check(!constant_fit&&!false_curve,"constant carrier offset became a recovered orbit");
+
+    // Corrupt a later validation arc. The receive estimate must retain both
+    // independent checks and reject the candidate even when its training fit
+    // is unchanged.
+    auto bad=readings;
+    for(std::size_t i=4*9;i<5*9;++i)bad[i].second+=160.;
+    std::optional<datapump::gui::recovery_ui::ReceiveCurve> rejected;
+    (void)refresh_orbit(parent,site,ref,bad,{},nullptr,&rejected);
+    check(!rejected,"a changed held-out pass was accepted as receive curvature");
+}
 }
 int main() try {
     check_recovery(44909,435605000.,-2600.,365.);
     check_recovery(44881,145910000.,57.,28.);
     check_drag(0.);
     check_drag(.0001);
+    check_receive_curve();
     const Orbit geo(builtin_elements().at(43700));
     check(!geo.mean_elements_at(geo.epoch_utc()),"deep-space orbit got a local LEO seed");
     check(!Orbit(builtin_elements().at(44909)).mean_elements_at(NAN),"bad seed time");

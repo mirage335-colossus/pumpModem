@@ -229,5 +229,6 @@ int main() try {
     reject_during_preparation();
     drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
     drifting(35,true,true);drifting(-35,true,true);
+    drifting(50,true,true);drifting(-50,true,true);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

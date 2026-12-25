@@ -418,8 +418,16 @@ class CenterEstimator {
         double weight=0,frequency=0,frequency2=0,amplitude=0;
         std::array<double,rate/2> phase_steps{};
         unsigned count=0,phase_count=0;
+        unsigned first_count=0;
+        double first_sum=0.;
         void clear() {
             phase={};weight=frequency=frequency2=amplitude=0;count=phase_count=0;
+            first_count=0;first_sum=0.;
+        }
+        // Center displacement between consecutive quarters of a second.
+        double motion() const {
+            if(first_count<150||count-first_count<150)return NAN;
+            return first_sum/first_count-(frequency-first_sum)/(count-first_count);
         }
     };
     CenterProbe mode_=CenterProbe::off;
@@ -428,9 +436,47 @@ class CenterEstimator {
     double start_=0;
     unsigned samples_=0;
     std::array<Half,2> halves_{};
+    std::array<std::complex<float>,rate> audio_{};
+
+    void suppress_line() {
+        // A narrow stationary interferer can dominate an otherwise valid
+        // modulated source. Find a coherent line independently of the
+        // requested center and remove only a dominant, full-visit sinusoid.
+        constexpr std::size_t size=8192;
+        std::array<std::complex<double>,size> bins{};
+        static const auto twiddle=[] {
+            std::array<std::complex<double>,size/2> result{};
+            for(std::size_t i=0;i<result.size();++i)result[i]=std::polar(1.,-tau*i/size);
+            return result;
+        }();
+        double energy=0;
+        for(unsigned i=0;i<audio_.size();++i) {
+            energy+=std::norm(audio_[i]);
+            bins[i]=std::complex<double>(audio_[i])*(.5-.5*std::cos(tau*i/(rate-1)));
+        }
+        if(energy<=0)return;
+        transform(bins,twiddle);
+        const unsigned low=650*size/rate,high=2350*size/rate;
+        unsigned peak=low;
+        for(unsigned i=low+1;i<=high;++i)if(std::norm(bins[i])>std::norm(bins[peak]))peak=i;
+        const auto power=[&](unsigned i){return std::log(std::max(1e-30,std::norm(bins[i])));};
+        const double a=power(peak-1),b=power(peak),c=power(peak+1);
+        const double curvature=a-2*b+c;
+        if(curvature>=-1e-12)return;
+        const double delta=std::clamp(.5*(a-c)/curvature,-.5,.5);
+        const double frequency=(peak+delta)*rate/size;
+        std::complex<double> line{};
+        const auto step=std::polar(1.,-tau*frequency/rate);
+        std::complex<double> phase{1.,0.};
+        for(const auto z:audio_){line+=std::complex<double>(z)*phase;phase*=step;}
+        line/=rate;
+        if(std::norm(line)*rate<.40*energy)return;
+        phase={1.,0.};
+        for(auto& z:audio_){z-=std::complex<float>(line*std::conj(phase));phase*=step;}
+    }
 
     static std::optional<double> bpsk_frequency(const Half& h) {
-        if(h.count<300||h.weight<=0||std::abs(h.phase)/h.weight<.60)return {};
+        if(h.count<300||h.weight<=0||std::abs(h.phase)/h.weight<.75)return {};
         double f=std::arg(h.phase)*rate/(4*std::numbers::pi);
         if(f<0)f+=4000.;
         if(f<700||f>2300)return {};
@@ -447,9 +493,14 @@ class CenterEstimator {
         return f;
     }
     static std::optional<double> fm_frequency(const Half& h) {
-        if(h.count<300||h.amplitude<.015)return {};
+        if(h.count<300||h.amplitude<.015||h.weight<=0||std::abs(h.phase)/h.weight<.85)return {};
         const double mean=h.frequency/h.count;
-        const double variance=std::max(0.,h.frequency2/h.count-mean*mean);
+        const auto shift=h.motion();
+        if(!std::isfinite(shift))return {};
+        // Removing the between-quarter variation avoids mistaking a fast
+        // unmodulated Doppler sweep for FM deviation.
+        const double ratio=double(h.first_count)/h.count;
+        const double variance=std::max(0.,h.frequency2/h.count-mean*mean-ratio*(1.-ratio)*shift*shift);
         const double deviation=std::sqrt(variance);
         if(mean<700||mean>2300||deviation<20||deviation>900)return {};
         return mean;
@@ -466,44 +517,56 @@ public:
             reset(mode);return {};
         }
         if(!samples_)start_=utc;
-        const auto index=std::min(1u,samples_/static_cast<unsigned>(rate/2));
-        auto& h=halves_[index];
-        if(have_previous_) {
-            const std::complex<double> a{z.real(),z.imag()},b{previous_.real(),previous_.imag()};
-            const double amp=std::abs(a)*std::abs(b);
-            if(amp>1e-5) {
-                const auto delta=a*std::conj(b);
-                const double phase=std::arg(delta);
-                if(mode==CenterProbe::bpsk) {
-                    const auto squared=delta*delta;
-                    const double norm=std::abs(squared);
-                    // Weight the squared phase by envelope energy. Pulse
-                    // shaping drives the analytic envelope near zero at
-                    // symbol transitions; their phase is ill-defined and
-                    // should not pull the center estimate toward noise.
-                    if(norm>0) {h.phase+=amp*squared/norm;h.weight+=amp;}
-                    if(h.phase_count<h.phase_steps.size())
-                        h.phase_steps[h.phase_count++]=phase;
-                    ++h.count;
-                } else {
-                    const double f=phase*rate/(2*std::numbers::pi);
-                    if(f>=300&&f<=3200) {
-                        h.frequency+=f;h.frequency2+=f*f;h.amplitude+=amp;++h.count;
+        audio_[samples_++]=z;
+        if(samples_<audio_.size())return {};
+        suppress_line();
+        have_previous_=false;
+        for(unsigned i=0;i<audio_.size();++i) {
+            z=audio_[i];
+            auto& h=halves_[std::min(1u,i/static_cast<unsigned>(rate/2))];
+            if(have_previous_) {
+                const std::complex<double> a{z.real(),z.imag()},b{previous_.real(),previous_.imag()};
+                const double amp=std::abs(a)*std::abs(b);
+                if(amp>1e-5) {
+                    const auto delta=a*std::conj(b);
+                    const double phase=std::arg(delta);
+                    if(mode==CenterProbe::bpsk) {
+                        const auto squared=delta*delta;
+                        const double norm=std::abs(squared);
+                        // Ignore ill-defined phase at shaped symbol zeros.
+                        if(norm>0) {h.phase+=amp*squared/norm;h.weight+=amp;}
+                        if(h.phase_count<h.phase_steps.size())h.phase_steps[h.phase_count++]=phase;
+                        ++h.count;
+                    } else {
+                        h.phase+=delta;h.weight+=amp;
+                        const double f=phase*rate/(2*std::numbers::pi);
+                        if(f>=300&&f<=3200) {
+                            h.frequency+=f;h.frequency2+=f*f;h.amplitude+=amp;++h.count;
+                            if(i%(rate/2)<rate/4){h.first_sum+=f;++h.first_count;}
+                        }
                     }
                 }
             }
+            previous_=z;have_previous_=true;
         }
-        previous_=z;have_previous_=true;
-        if(++samples_<static_cast<unsigned>(rate))return {};
         const auto f0=mode==CenterProbe::bpsk?bpsk_frequency(halves_[0]):fm_frequency(halves_[0]);
         const auto f1=mode==CenterProbe::bpsk?bpsk_frequency(halves_[1]):fm_frequency(halves_[1]);
         std::optional<Detection> event;
-        if(f0&&f1&&std::abs(*f0-*f1)<(mode==CenterProbe::bpsk?8.:35.)) {
+        // A blind UHF visit can see well over 70 Hz/s at culmination.
+        // Admit fast downward motion only if both halves independently
+        // show the expected slope. A sudden tone change is not an arc.
+        const auto consistent=[&](double drop) {
+            if(mode==CenterProbe::bpsk)return std::abs(drop)<8.;
+            if(std::abs(drop)<35.)return true;
+            return drop>=35.&&drop<=110.&&std::abs(halves_[0].motion()-drop*.5)<10.&&
+                   std::abs(halves_[1].motion()-drop*.5)<10.;
+        };
+        if(f0&&f1&&consistent(*f0-*f1)) {
             Detection d{Detection::power,start_+.5,(*f0+*f1)*.5,0.};
             d.center_probe=mode;event=d;
         }
-        // Restart on the last sample so arbitrary capture block sizes do
-        // not create an unbounded queue or a growing estimator delay.
+        // Non-overlapping one-second blocks keep storage and estimator
+        // delay bounded regardless of the capture callback block sizes.
         samples_=0;start_=utc;
         for(auto& half:halves_)half.clear();
         return event;
@@ -708,13 +771,11 @@ std::vector<Detection> Detector::push(std::span<const float> samples,int sample_
         impl_->reset();return out;
     }
     if(samples.empty())return out;
-    if(impl_->center_probe!=probe) {
+    const double expected=impl_->epoch+double(impl_->input_count)/sample_rate;
+    if(impl_->center_probe!=probe||bool(impl_->cw)!=(beacon_audio_hz!=0)||
+       impl_->input_rate!=sample_rate||std::abs(first_utc-expected)>std::max(.001,2./sample_rate)) {
         impl_->reset();impl_->center_probe=probe;impl_->center.reset(probe);
         impl_->input_rate=sample_rate;impl_->epoch=first_utc;impl_->resampler.reset(sample_rate);
-    }
-    const double expected=impl_->epoch+double(impl_->input_count)/sample_rate;
-    if(bool(impl_->cw)!=(beacon_audio_hz!=0)||impl_->input_rate!=sample_rate||std::abs(first_utc-expected)>std::max(.001,2./sample_rate)) {
-        impl_->reset();impl_->input_rate=sample_rate;impl_->epoch=first_utc;impl_->resampler.reset(sample_rate);
     }
     if(beacon_audio_hz!=0&&!impl_->cw)impl_->cw=std::make_unique<detail::BeaconCw>();
     impl_->output=&out;

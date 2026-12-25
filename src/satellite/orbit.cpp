@@ -230,7 +230,7 @@ struct Orbit::Impl {
     double epoch,half_ndot;
     MeanElements mean;
     GeneralPerturbations full;
-    bool export_alpha5=false;
+    bool export_alpha5=false,receive_only=false;
     // Present only for an orbit parsed from a catalog TLE. Fit trials avoid
     // allocating or carrying source-record strings.
     std::shared_ptr<const Elements> source_tle;
@@ -322,6 +322,17 @@ Orbit Orbit::from_observed_elements(int norad, double when, MeanElements m, doub
         m.mean_anomaly_deg, m.revs_per_day, bstar, 0., 0.));
 }
 
+Orbit Orbit::receive_curve(int norad,double when,MeanElements m,double bstar) {
+    if(norad<=0||norad>99999||!(when>=-2208988800.&&when<=7258118400.)||
+       !(std::abs(bstar)<=max_receive_bstar))invalid();
+    auto impl=std::make_shared<Impl>(norad,std::to_string(norad),when,m.inclination_deg,
+        m.node_deg,m.eccentricity,m.perigee_deg,m.mean_anomaly_deg,m.revs_per_day,bstar,0.,0.);
+    impl->receive_only=true;
+    return Orbit(std::move(impl));
+}
+
+bool Orbit::receive_only() const {return impl_->receive_only;}
+
 double Orbit::sidereal_rad(double unix_utc) {
     if (!std::isfinite(unix_utc) || std::abs(unix_utc) > 1.e11)
         throw std::invalid_argument("Invalid UTC for sidereal angle");
@@ -360,6 +371,7 @@ GeneralPerturbations Orbit::gp() const { return impl_->full; }
 bool Orbit::published() const {return impl_->source_tle||impl_->export_alpha5;}
 
 Elements Orbit::tle(int number) const {
+    if(receive_only())invalid();
     if (impl_->source_tle) {
         if (number != impl_->id) invalid();
         return *impl_->source_tle;
