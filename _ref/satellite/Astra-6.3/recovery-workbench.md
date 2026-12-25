@@ -6,6 +6,10 @@ workflow. These experiments separate detection, association, prediction
 and successful communication. The last of those requires independent
 evidence of delivery. No new over-the-air experiment was performed here.
 
+The [no-prediction experiments](cold-recovery.md) extend the original
+imposed revisit schedule below with continuous SGP4 trajectories and
+independent later reception tests.
+
 ## What a single receiver can infer
 
 A relay receiver sees a sum of downlink range rate, translated uplink

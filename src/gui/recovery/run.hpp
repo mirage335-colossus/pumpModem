@@ -4,6 +4,7 @@
 #include "radio.hpp"
 #include "simulation.hpp"
 #include "tracker.hpp"
+#include "cold_track.hpp"
 #include "datapump/satellite/storage.hpp"
 
 namespace datapump::gui::recovery_ui {
@@ -40,6 +41,9 @@ struct Report {
     std::vector<SweepRow> rows;
     std::string status,events,progress;
     std::shared_ptr<const satellite::Predictions> learned;
+    std::map<int,satellite::Orbit> recovered; // Local RX candidates only, never shared elements.
+    double simulated_utc=0;
+    std::map<unsigned,ColdProgress> cold;
     std::string survey() const;
 };
 BitmapSource plot(std::vector<SweepRow>);

@@ -143,10 +143,28 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
     std::string last;
     double previous_end=0;
     Sky sky=s.sky;
+    const bool cold=!s.live&&no_orbit(s.scenario);
+    std::map<unsigned,ColdChannel> channels;
+    std::map<unsigned,Acquisition> blind;
+    std::map<unsigned,legacy::Ft4Recovery> validation;
+    if(cold) {
+        // Withhold every prior even for callers outside the GUI. Only
+        // the channel generator can read its private propagation model.
+        sky.orbits.clear();sky.adjustments.clear();
+        for(const auto id:s.targets)
+            channels.try_emplace(id,id,sky.site,s.scenario,s.antenna,s.watts,1);
+    }
+    for(const auto id:s.targets) {
+        const auto& m=satellite::catalog()[id];
+        const auto parent=sky.orbits.find(m.norad);
+        if(cold||(s.live&&!m.geostationary()&&(parent==sky.orbits.end()||
+           std::abs(parent->second.epoch_utc()-now())>14*86400.)))
+            blind.try_emplace(id,id,sky.site);
+    }
     Recurrence repeat;
     std::optional<Beacon> beacon;
     std::optional<Relay> relay;
-    satellite::Predictions seed=s.seed;
+    satellite::Predictions seed=s.live?s.seed:satellite::Predictions{};
     std::vector<unsigned> ordinary(satellite::catalog().size());
     std::optional<unsigned> extra;
     unsigned remaining=0;
@@ -155,6 +173,16 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
     auto check_clock=[&] {
         if(s.live&&std::abs(now()-monotonic()-epoch)>.5)
             throw std::runtime_error("Station clock changed · restart with a stable time reference");
+    };
+    auto progress=[&](double utc) {
+        std::ostringstream info;
+        for(auto target:s.targets) {
+            info<<name(target)<<" · "<<repeat.summary(target,utc)<<'\n';
+            if(auto f=blind.find(target);f!=blind.end())info<<"  "<<f->second.summary(utc)<<'\n';
+            if(beacon)info<<"  "<<beacon->summary(target,utc)<<"\n  "
+                          <<relay->summary(target,utc)<<'\n';
+        }
+        report.progress=info.str();
     };
     try {
         while(!token.stop_requested()) {
@@ -186,8 +214,38 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             if(token.stop_requested())break;
             const auto id=extra.value_or(search.target());
             const double t=now();
+            if(cold)report.simulated_utc=t;
+            auto track=blind.find(id);
+            std::optional<double> intercept;
+            if(!blind.empty()) {
+                report.recovered.clear();
+                for(auto& [target,acquisition]:blind) {
+                    acquisition.advance(t,token);
+                    if(token.stop_requested())break;
+                    const auto& fit=acquisition.preferred();
+                    report.cold[target]=fit.progress();
+                    if(cold&&fit.best()) {
+                        const auto norad=satellite::catalog()[target].norad;
+                        // Modes on one spacecraft share a pin. Prefer
+                        // an independently checked fit for that pin.
+                        if(fit.progress().checked)report.recovered.insert_or_assign(norad,fit.best()->orbit);
+                        else report.recovered.try_emplace(norad,fit.best()->orbit);
+                    }
+                }
+                if(token.stop_requested())break;
+                if(track!=blind.end())intercept=track->second.aim(t+7.5);
+                progress(t);
+                if(cold&&std::ranges::all_of(blind,[](const auto& entry) {
+                    return entry.second.preferred().progress().checked>0;
+                })) {
+                    report.status="Simulation · reacquired all selected relays on later passes.\n"
+                                  "See Predictions for local forecasts and measured errors.";
+                    publish(report);
+                    break;
+                }
+            }
             if(previous_end&&(t<previous_end-1||t>previous_end+120)) {
-                receiver.reset();tracker.clear();
+                receiver.reset();tracker.clear();validation.clear();
                 log("Clock or capture discontinuity · fragment history reset");
             }
             for(auto& row:report.rows)row.forecast=tracker.predict(row.target,t+7.5);
@@ -207,6 +265,11 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             auto visit=cw?Visit{id,beacon->dial(id,t).value_or(last_dial),VisitKind::nominal}:
                 search.next(pos?pos->range_rate_km_s:NAN,
                     row.forecast?std::optional<double>(row.forecast->tone0_hz):repeat.hint(id,t+7.5));
+            // Validate using a separate decoder and a frozen forecast,
+            // with no steering from hits on the evaluation pass.
+            const bool testing=!cw&&intercept.has_value()&&(cold||visit.kind!=VisitKind::sweep);
+            if(testing)visit={id,std::round(*intercept)-1500.,VisitKind::predicted};
+            if(!intercept)validation.erase(id);
             row.dial=visit.dial_hz;
             std::ostringstream status;
             status<<source<<" · "<<stamp(t)<<(s.live?" UTC":" sim UTC")<<" · "<<name(id)<<" · "<<(cw?"CW reference":kind(visit.kind))
@@ -218,11 +281,16 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             status<<"\n"<<last;
             report.status=status.str();
             publish(report);
+            if(token.stop_requested())break;
             Recording audio;
             if(s.live) {
                 const auto lo=satellite::catalog()[id].geostationary()?s.lo_hz:0.;
                 audio=radio.capture(id,row.dial-lo,token);
                 audio.usb_dial_hz+=lo;
+            } else if(cold) {
+                auto sim=channels.at(id).visit(scene,row.dial);
+                audio={scene,row.dial,std::move(sim.pcm)};
+                scene+=15.;
             } else {
                 auto sim=simulate(id,s.scenario,s.antenna,s.watts,scene,row.dial,1);
                 audio={scene,row.dial,std::move(sim.pcm)};
@@ -234,7 +302,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             }
             if(token.stop_requested())break;
             check_clock();
-            auto hits=receiver.analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,id);
+            auto hits=(testing?validation[id]:receiver).analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,id);
             previous_end=audio.start_utc+15.;
             bool moving=false;
             if(s.live) {
@@ -267,13 +335,8 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             }
             tracker.observe(id,hits);
             repeat.observe(id,hits);
-            std::ostringstream info;
-            for(auto target:s.targets) {
-                info<<name(target)<<" · "<<repeat.summary(target,previous_end)<<'\n';
-                if(beacon)info<<"  "<<beacon->summary(target,previous_end)<<"\n  "
-                              <<relay->summary(target,previous_end)<<'\n';
-            }
-            report.progress=info.str();
+            if(track!=blind.end())track->second.observe(hits,testing);
+            if(blind.empty()||token.stop_requested())progress(previous_end);
             ++visits;++row.visits;
             unsigned strength=1;
             // Keep verified messages above the (possibly numerous) weak hypotheses.
@@ -293,7 +356,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             if(cw) {
                 if(!--remaining)extra.reset();
             } else {
-                search.complete(visit,tracker.predict(id,previous_end+7.5).has_value());
+                search.complete(visit,!testing&&tracker.predict(id,previous_end+7.5).has_value());
                 // Two or more separated captures can establish motion on
                 // the same pass. Follow a blind moving carrier even outside
                 // the predicted horizon. Bound time away from FT4.

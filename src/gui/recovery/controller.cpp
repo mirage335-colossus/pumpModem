@@ -41,6 +41,10 @@ struct Controller::Impl {
     ui::FieldState& f(F id) {return fields.at(index(id));}
     const std::string& choice(F id) const {return fields.at(index(id)).selected;}
     bool live() const {return choice(F::recovery_source)=="radio";}
+    bool cold() const {
+        const auto& id=choice(F::recovery_scenario);
+        return id=="cold"||id=="cold_random"||id=="cold_moved"||id=="cold_fixed";
+    }
     bool armed() {return f(F::recovery_probe).checked;}
     Bands bands() const {
         const auto& id=choice(F::recovery_range);
@@ -55,13 +59,15 @@ struct Controller::Impl {
     std::string next_passes,progress,receipt;
     void predictions(bool force=false) {
         const double utc=wall_utc(hardware);
-        if(force||std::abs(utc-last_prediction)>60.) {
+        if((!cold()||live())&&(force||std::abs(utc-last_prediction)>60.)) {
             last_prediction=utc;
             next_passes=outlook(sky,targets,learned.radius_miles,utc);
         }
         auto& text=f(F::recovery_predictions).text;
-        text=live()?"Local observations · only validated direct beacon corrections change pass geometry.\n":
-                    "Simulation · no observations are saved. Forecast below uses the actual station and local orbital files.\n";
+        if(cold()&&!live())
+            text="No-orbit simulation · local forecasts use receiver observations only.\n";
+        else text=live()?"Local observations · only validated direct beacon corrections change pass geometry.\n":
+                         "Simulation · no observations are saved. Forecast below uses the actual station and local orbital files.\n";
         if(live()&&receiver&&baseline.receiver_tag&&receiver!=baseline.receiver_tag)
             text+="Different receiver · previous receiver measurements excluded.\n";
         if(live()&&saveable) {
@@ -75,7 +81,7 @@ struct Controller::Impl {
         if(!receipt.empty())text+=receipt+"\n";
         if(!progress.empty())text+=progress+"\n";
         else if(live())text+="Start search to collect FT4 and direct carrier measurements across passes.\n";
-        text+=next_passes;
+        if(!cold()||live())text+=next_passes;
         ++revision;
     }
     void station_site(satellite::Site site,unsigned radius) {
@@ -100,6 +106,8 @@ struct Controller::Impl {
     std::optional<unsigned> focus;
     std::vector<unsigned> targets;
     std::vector<SweepRow> rows;
+    std::map<int,satellite::Orbit> cold_orbits;
+    double simulated_utc=0;
     std::string cq;
     double lo_hz=0,last_map=0;
     bool visible=false,available=false;
@@ -131,7 +139,9 @@ struct Controller::Impl {
         options(F::recovery_projection,"flat",{{"flat","Map"},{"globe","Globe"}});
         options(F::recovery_duty,"1",{{"0.25","0.25%"},{"0.5","0.5%"},{"1","1%"},{"2","2%"},{"5","5%"}});
         options(F::recovery_scenario,"intermittent",{{"stable","Continuous"},{"displaced","Displaced orbit"},
-            {"intermittent","Periodic gaps"},{"random","Random gaps"},{"silent","Silent relay"},{"interference","Collision"}});
+            {"intermittent","Periodic gaps"},{"random","Random gaps"},{"silent","Silent relay"},
+            {"interference","Collision"},{"cold","No orbit"},{"cold_random","No orbit · gaps"},
+            {"cold_moved","No orbit · moved"},{"cold_fixed","No orbit · fixed TX"}});
         options(F::recovery_antenna,"omni",{{"omni","Omni"},{"fixed","Fixed beam"},{"random","Random aim"}});
         power_options();
         for(unsigned i=0;i<satellite::catalog().size();++i)
@@ -143,12 +153,25 @@ struct Controller::Impl {
             const auto& opts=f(id).options;
             return std::ranges::find(opts,choice(id),&ui::Option::id)-opts.begin();
         };
-        return {sky,targets,bands(),Scenario(ordinal(F::recovery_scenario)),Antenna(ordinal(F::recovery_antenna)),
+        Settings result{sky,targets,bands(),live()?Scenario::intermittent:Scenario(ordinal(F::recovery_scenario)),
+            Antenna(ordinal(F::recovery_antenna)),
             number(choice(F::recovery_span)),number(choice(F::recovery_power)),number(choice(F::recovery_duty)),
             lo_hz,live(),learned,armed()?cq:std::string{}};
+        if(!result.live&&no_orbit(result.scenario)) {
+            result.sky.orbits.clear();
+            result.sky.adjustments.clear();
+            result.seed={};
+            result.seed.site=result.sky.site;
+            result.seed.radius_miles=learned.radius_miles;
+        }
+        return result;
     }
     bool can_probe() const {
         return !cq.empty()&&std::ranges::any_of(targets,[&](auto i){return probe_allowed(i,bands());});
+    }
+    void project_map() {
+        if(cold()&&!live())map.projection(choice(F::recovery_projection)=="globe",sky.site,cold_orbits,{});
+        else map.projection(choice(F::recovery_projection)=="globe",sky.site,sky.orbits,sky.adjustments);
     }
     std::string problem() {
         if(!available)return "Waiting for the previous modem to release the station.";
@@ -182,10 +205,17 @@ struct Controller::Impl {
         status.text=live()?"IC-7100 USB · ":"Simulation · ";
         status.text+=armed()?"Single CQ probes enabled · shared duty\n":"Receive only\n";
         if(!issue.empty())status.text+=issue+"\n";
-        if(!live())status.text+="Synthetic pass arcs · fixed power is remote EIRP.\n";
+        if(!live())status.text+=cold()?"Synthetic no-orbit search · only RF band, site and clock are provided.\n":
+                                          "Synthetic pass arcs · fixed power is remote EIRP.\n";
         if(!can_probe())status.text+=cq.empty()?"For probes, set callsign and grid in Legacy → Templates.\n":"No probe-capable target selected.\n";
         status.text+="Search continues outside predicted passes.";
         if(clear) {
+            if(cold()&&!live()&&!cold_orbits.empty()) {
+                // Invalidate the old pins before sampling tracks from
+                // the now-empty orbit set. The projection hasn't changed.
+                cold_orbits.clear();simulated_utc=0.;
+                redraw(true);
+            }
             progress.clear();
             predictions(true);
             const Report r(settings());
@@ -194,7 +224,8 @@ struct Controller::Impl {
         }
     }
     void redraw(bool force) {
-        const double t=wall_utc(hardware);
+        const bool cold_sim=cold()&&!live();
+        const double t=cold_sim?simulated_utc:wall_utc(hardware);
         if(!force&&std::abs(last_map-t)<3.)return;
         last_map=t;
         if(force)map.invalidate();
@@ -202,23 +233,29 @@ struct Controller::Impl {
         auto& records=f(F::recovery_targets).records;
         records.clear();
         for(unsigned i=0;i<satellite::catalog().size();++i) {
-            if(!eligible(i,bands()))continue;
+            if(!eligible(i,bands())||(cold_sim&&satellite::catalog()[i].geostationary()))continue;
             const auto& m=satellite::catalog()[i];
             const bool on=std::ranges::find(targets,i)!=targets.end();
-            const auto pos=sky.at(i,t);
+            const auto orbit=cold_orbits.find(m.norad);
+            const auto pos=cold_sim?
+                (orbit==cold_orbits.end()?std::optional<satellite::Position>{}:orbit->second.at(t,sky.site)):
+                sky.at(i,t);
             if(pos)locations.push_back({i,*pos,on});
             std::ostringstream line;
             line<<(on?"[x] ":"[ ] ")<<m.name;
             if(!probe_allowed(i,bands()))line<<"  RX only";
             std::ostringstream detail;
             detail<<std::fixed<<std::setprecision(3)<<m.downlink_hz/1.e6<<" MHz · ";
-            if(pos)detail<<std::setprecision(0)<<pos->elevation_deg<<"° · TLE "<<std::setprecision(1)
-                         <<(t-sky.orbits.at(m.norad).epoch_utc())/86400<<" d";
-            else detail<<"no position";
+            if(pos) {
+                detail<<std::setprecision(0)<<pos->elevation_deg<<"° · ";
+                if(cold_sim)detail<<"fit · sim UTC";
+                else detail<<"TLE "<<std::setprecision(1)<<(t-sky.orbits.at(m.norad).epoch_utc())/86400<<" d";
+            } else detail<<(cold_sim?"no recovered orbit":"no position");
             records.push_back({std::to_string(i),{{line.str(),5,0,-5,19,13,on?Tone::positive:Tone::normal},
                                                   {detail.str(),5,18,-5,20,12,Tone::muted}}});
         }
-        map.update(t,sky.site,0.,locations,sky.orbits,sky.adjustments,focus,false,true);
+        if(cold_sim)map.update(t,sky.site,0.,locations,cold_orbits,{},focus,false,true);
+        else map.update(t,sky.site,0.,locations,sky.orbits,sky.adjustments,focus,false,true);
         ++revision;
     }
     void change_target(unsigned id) {
@@ -256,6 +293,11 @@ struct Controller::Impl {
         }
         if(sample) {
             progress=std::move(sample->progress);
+            if(cold()&&!live()) {
+                cold_orbits=std::move(sample->recovered);
+                simulated_utc=sample->simulated_utc;
+                redraw(true);
+            }
             bool refreshed=false;
             if(live()&&sample->learned&&(sample->learned->receiver_tag!=learned.receiver_tag||
                                          learning_changed(*sample->learned,learned))) {
@@ -308,7 +350,11 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
         try {p.sky.orbits.try_emplace(id,e.line1,e.line2);}
         catch(const std::invalid_argument&) {} // A missing orbit cannot disable blind search.
     }
-    p.map.projection(p.choice(F::recovery_projection)=="globe",p.sky.site,p.sky.orbits,p.sky.adjustments);
+    p.cold_orbits.clear();p.simulated_utc=0.;
+    if(p.cold()&&!p.live())
+        std::erase_if(p.targets,[](unsigned target){return satellite::catalog()[target].geostationary();});
+    p.map.invalidate();
+    p.project_map();
     p.redraw(true);p.preview();
 }
 void Controller::poll(bool available) {
@@ -321,7 +367,7 @@ void Controller::poll(bool available) {
     }
     if(p.busy()&&p.collect())stop();
     p.redraw(false);
-    if(std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
+    if((p.live()||!p.cold())&&std::abs(p.last_prediction-p.last_map)>60.)p.predictions(true);
 }
 bool Controller::running() const {return impl_->busy();}
 void Controller::stop() {
@@ -346,15 +392,26 @@ void Controller::select(F id,std::string value) {
     if(value==field.selected||!std::ranges::any_of(field.options,[&](auto& x){return x.enabled&&value==x.id;}))return;
     field.selected=std::move(value);
     if(id==F::recovery_projection) {
-        p.map.projection(field.selected=="globe",p.sky.site,p.sky.orbits,p.sky.adjustments);
+        p.project_map();
         ++p.revision;return;
     }
-    if(id==F::recovery_source) {p.power_options();p.targets.clear();p.focus.reset();}
+    if(id==F::recovery_source) {
+        p.power_options();p.targets.clear();p.focus.reset();p.cold_orbits.clear();p.simulated_utc=0.;
+    }
+    if(id==F::recovery_scenario) {
+        p.cold_orbits.clear();p.simulated_utc=0.;p.progress.clear();p.receipt.clear();
+        p.focus.reset();
+        if(p.cold()&&!p.live())
+            std::erase_if(p.targets,[](unsigned target){return satellite::catalog()[target].geostationary();});
+    }
     if(id==F::recovery_range) {
         std::erase_if(p.targets,[&](unsigned id){return !eligible(id,p.bands());});
         p.focus.reset();
     }
     p.f(F::recovery_probe).checked=false;
+    if(id==F::recovery_source||id==F::recovery_scenario) {
+        p.map.invalidate();p.project_map();
+    }
     p.preview();p.redraw(true);
 }
 void Controller::edit(F,std::string) {} // No free-form transmitter input.

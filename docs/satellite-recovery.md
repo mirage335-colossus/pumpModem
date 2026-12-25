@@ -14,7 +14,7 @@ scheduled Matrix send.
    search target, including when the published orbit places it below the
    horizon. Click either the list or a map pin. AO-7 A and B share a pin
    and have separate list entries. Choose **Globe** and drag to rotate.
-   The map uses current local predictions and geometric visibility. It
+   Outside **No orbit** experiments the map uses current local predictions and geometric visibility. It
    cannot confirm a signal, the relay's power state or the orbit of an
    unidentified transmitter.
 2. Check the station on **Predictions**. The page uses the Legacy station,
@@ -29,8 +29,9 @@ scheduled Matrix send.
    callers and an independent short arc. Fixed power is the simulated
    remote station's omnidirectional EIRP. Compare **Omni**, **Fixed beam**
    and **Random aim**, then try **Displaced orbit**, **Random gaps**,
-   **Collision**, **Continuous** or **Silent relay**. The map and ordinary
-   pass forecast always show the real catalog, never the artificial orbit.
+   **Collision**, **Continuous** or **Silent relay**. These short exercises
+   leave the ordinary map and forecast on the real catalog. For a full
+   multi-day experiment use [No orbit](#recover-a-pass-without-predictions).
 4. For live reception, choose **IC-7100 USB**, then select targets again.
    This resets the radio power choice to 5 W and clears the probe checkbox.
    Leave **FT4 probes** off. **Start search** claims the paired serial port
@@ -43,6 +44,46 @@ scheduled Matrix send.
    the coming day above 5°, local listening hints, progress toward better
    predictions and available corrections. Stop before changing targets or
    radio settings. Save useful live observations before leaving the page.
+
+## Recover a pass without predictions
+
+Choose **Simulation**, select **TO-108** alone and set **No orbit · fixed TX**.
+Leave **FT4 probes** off. Choose **Omni**, 150 W simulated remote EIRP and
+±25 km/s. Use Cedar Park, Texas for the documented example. Press **Start
+search** and watch **Predictions**. This exercise needs no radio. The
+simulation runs as fast as the receiver can process the visits.
+
+The receiver knows the site, UTC and the relay's radio plan. Its initial
+map has no satellite pins. It searches even while the spacecraft is below
+the horizon. An *arc* is a group of distinct checked FT4 measurements
+that move together during one passage. The receiver needs at least four
+separated arcs, 12 readings and six hours of data to try a fit. It can
+need considerably more. The map then shows a **candidate**. Its location
+is a model estimate, including while verification is pending.
+
+To check the fit, the receiver freezes the orbit and frequency bias and
+aims a fresh decoder on a later pass. **Later reception verified** requires
+at least two distinct checked slots on that forecast with no more than
+350 Hz worst disagreement on the accepted moving sequence. The display
+reports the period, training error, later error, next available local
+window above 3° and predicted FT4 tone-zero RF at its peak. A competing
+solution can prevent steering. A contradiction can retire the estimate.
+Once every selected relay has a checked prediction the simulation stops
+for inspection. Press **Stop** yourself if reception remains inadequate.
+
+| Scenario | What the simulated receiver must find |
+|---|---|
+| No orbit | A hidden catalog trajectory with distant transmitters correcting their uplinks. TO-108 has a weakened relay and periodic interruptions. |
+| No orbit · gaps | A similar search with irregular bursts and missing openings. |
+| No orbit · moved | An invented inclined orbit, independent of all element files. The distant transmitters compensate for motion. |
+| No orbit · fixed TX | An invented orbit and nearby transmitters without Doppler correction. Neither end has predictions. The receiver tests both uplink models in every scenario. |
+
+These experiments model linear LEO relays with frequent FT4 traffic.
+The fitted orbit can help aim a receiver for a day after the fit. A
+successful check at one site does not establish satellite identity,
+worldwide positional accuracy, or a safe uplink. The estimates stay in
+the recovery session. **Save predictions** cannot publish them. See the
+[measured examples and limitations](../_ref/satellite/Astra-6.3/cold-recovery.md).
 
 ## Reading the evidence
 
@@ -95,6 +136,10 @@ with full tile coverage.
   three minutes, while separate arcs require at least 20 minutes of
   separation. The estimate suggests one future listening opportunity.
   Both forecasts are temporary.
+* **Blind LEO** also runs during live searches for a missing element set
+  or one more than 14 days from its epoch. It can steer local FT4 receive
+  visits while retaining sweep visits. The ordinary live map and shared
+  orbital files remain separate. This mode has simulation coverage only.
 * **FT4 relay learning** requires a compatible LEO orbit and station radius
   at most five miles. A second decode of the original audio measures drift
   and its uncertainty. A qualifying multi-caller, five-pass fit can

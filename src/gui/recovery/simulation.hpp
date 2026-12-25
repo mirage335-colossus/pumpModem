@@ -1,10 +1,17 @@
 #pragma once
 
+#include "datapump/satellite/orbit.hpp"
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace datapump::gui::recovery_ui {
 
-enum class Scenario { stable, displaced, intermittent, random, silent, interference };
+enum class Scenario { stable, displaced, intermittent, random, silent, interference,
+                      cold, cold_random, cold_moved, cold_fixed };
+constexpr bool no_orbit(Scenario s) {
+    return s==Scenario::cold||s==Scenario::cold_random||s==Scenario::cold_moved||s==Scenario::cold_fixed;
+}
 enum class Antenna { omni, fixed, random };
 
 // One receiver visit. Only pcm, the actual dial and capture time belong in
@@ -19,5 +26,30 @@ struct SimAudio {
 // watts is the simulated remote caller's EIRP, never the local radio setting.
 SimAudio simulate(unsigned target, Scenario scenario, Antenna antenna, double watts,
                   double start_utc, double usb_dial_hz, unsigned seed);
+
+// Continuous hidden-orbit truth for blind acquisition experiments. The
+// ordinary recovery scheduler gets only visit(). truth() is an offline
+// test oracle and must never inform search, tracking, candidate association
+// or prediction code.
+class ColdChannel {
+public:
+    ColdChannel(unsigned target,satellite::Site receiver_site,Scenario scenario,
+                Antenna antenna,double remote_eirp_w,unsigned seed);
+    ColdChannel(unsigned target,satellite::Orbit hidden_orbit,satellite::Site receiver_site,
+                Scenario scenario,Antenna antenna,double remote_eirp_w,unsigned seed);
+    ~ColdChannel();
+    ColdChannel(ColdChannel&&) noexcept;
+    ColdChannel& operator=(ColdChannel&&) noexcept;
+    ColdChannel(const ColdChannel&)=delete;
+    ColdChannel& operator=(const ColdChannel&)=delete;
+    // One 15-second radio visit. A quiet, out-of-passband visit may return
+    // empty PCM as a fast ideal noise-only capture.
+    SimAudio visit(double start_utc,double usb_dial_hz) const;
+    // Scoring oracle for a private simulation test; never pass to the modem.
+    std::optional<satellite::Position> truth(double utc) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 }

@@ -5,6 +5,8 @@
 The [Satellite Recovery experiments](recovery-workbench.md) connect
 blind scans and fragment association to local revisit forecasts and
 held-out beacon and FT4 measurements.
+The [no-prediction experiment](cold-recovery.md) follows a continuous
+hidden orbit from the first blind audio visit through later reacquisition.
 
 The [FT4/FT8 call and grid study](ft-catalog/README.md) documents the
 offline Community GNSS reference sample, IC-7100 replay and limits of

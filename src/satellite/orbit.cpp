@@ -142,7 +142,22 @@ struct Orbit::Impl {
     elsetrec record{};
     int id;
     double epoch,half_ndot;
+
+    Impl(int number, const std::string& label, double when, double inc, double node,
+         double ecc, double arg, double anomaly, double motion, double bstar, double ndot, double nddot)
+        : id(number), epoch(when), half_ndot(ndot) {
+        if (!(inc >= 0 && inc <= 180 && node >= 0 && node < 360 && arg >= 0 && arg < 360 &&
+              anomaly >= 0 && anomaly < 360 && ecc >= 0 && ecc < 1 && motion > 0 && motion <= 20 &&
+              std::abs(bstar) <= 100)) invalid();
+        constexpr double xpdotp = 1440.0 / (2*pi);
+        const bool ok = SGP4Funcs::sgp4init(wgs72, 'i', label.c_str(), when/seconds_day + 7306.0,
+            bstar, ndot/(xpdotp*1440.0), nddot/(xpdotp*1440.0*1440.0),
+            ecc, arg*rad, inc*rad, anomaly*rad, motion/xpdotp, node*rad, record);
+        if (!ok || record.error || !std::isfinite(record.no_unkozai) || record.no_unkozai <= 0) invalid();
+    }
 };
+
+Orbit::Orbit(std::shared_ptr<const Impl> impl) : impl_(std::move(impl)) {}
 
 Orbit::Orbit(std::string_view line1, std::string_view line2) {
     auto a = checked_line(line1, '1'), b = checked_line(line2, '2');
@@ -165,21 +180,23 @@ Orbit::Orbit(std::string_view line1, std::string_view line2) {
     double arg = decimal(b.substr(34,8));
     double anomaly = decimal(b.substr(43,8));
     double motion = decimal(b.substr(52,11));
-    if (inc < 0 || inc > 180 || node < 0 || node >= 360 || arg < 0 || arg >= 360 ||
-        anomaly < 0 || anomaly >= 360 || ecc < 0 || ecc >= 1 || motion <= 0 || motion > 20 ||
-        std::abs(bstar) > 100) invalid();
-    auto model = std::make_shared<Impl>();
-    model->id = id;
-    model->epoch = when;
-    model->half_ndot = ndot;
-    constexpr double xpdotp = 1440.0 / (2*pi);
-    std::string label(a.substr(2,5));
-    bool ok = SGP4Funcs::sgp4init(wgs72, 'i', label.c_str(), when/seconds_day + 7306.0,
-        bstar, ndot/(xpdotp*1440.0), nddot/(xpdotp*1440.0*1440.0),
-        ecc, arg*rad, inc*rad, anomaly*rad, motion/xpdotp, node*rad, model->record);
-    if (!ok || model->record.error || !std::isfinite(model->record.no_unkozai) ||
-        model->record.no_unkozai <= 0) invalid();
-    impl_ = std::move(model);
+    impl_ = std::make_shared<Impl>(id, std::string(a.substr(2,5)), when, inc, node, ecc,
+                                  arg, anomaly, motion, bstar, ndot, nddot);
+}
+
+Orbit Orbit::from_mean_elements(int norad, double when, double inc, double node,
+                                double ecc, double arg, double anomaly, double motion) {
+    // Numeric labels here do not imply that any element set was loaded.
+    if (norad <= 0 || norad > 99999 || !std::isfinite(when) ||
+        when < -2208988800.0 || when > 7258118400.0) invalid();
+    return Orbit(std::make_shared<Impl>(norad, std::to_string(norad), when, inc, node,
+                                        ecc, arg, anomaly, motion, 0., 0., 0.));
+}
+
+double Orbit::sidereal_rad(double unix_utc) {
+    if (!std::isfinite(unix_utc) || std::abs(unix_utc) > 1.e11)
+        throw std::invalid_argument("Invalid UTC for sidereal angle");
+    return sidereal(unix_utc);
 }
 
 int Orbit::norad() const { return impl_->id; }

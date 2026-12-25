@@ -7,6 +7,13 @@ foreach(_target IN LISTS _targets)
   endif()
 endforeach()
 set(_aliases
+  "gui_recovery_cold_gaps=test_gui_recovery_cold"
+  "gui_recovery_cold_controller=test_gui_recovery_search"
+  "gui_recovery_cold_moved=test_gui_recovery_cold_fixed"
+  "gui_recovery_cold_fixed_jo97=test_gui_recovery_cold_fixed"
+  "gui_recovery_cold_fixed_rs44=test_gui_recovery_cold_fixed"
+  "gui_recovery_cold_jo97=test_gui_recovery_cold"
+  "gui_recovery_cold_rs44=test_gui_recovery_cold"
   "gui_document_layout=test_document_layout"
   "gui_record_reconciliation=test_record_reconciliation"
   "gui_document_presentation=test_document_presentation"

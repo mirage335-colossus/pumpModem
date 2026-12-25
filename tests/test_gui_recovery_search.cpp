@@ -5,6 +5,7 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace datapump;
@@ -92,6 +93,44 @@ void actions() {
     c.show(false);
 }
 
+void cold_controller() {
+    Controller c({},true);
+    c.show(true);c.poll(true);
+    const auto& scenarios=c.field(F::recovery_scenario).options;
+    require(std::ranges::any_of(scenarios,[](const auto& o){return o.id=="cold"&&o.label=="No orbit";}),
+            "No-orbit scenario is missing");
+    require(std::ranges::any_of(scenarios,[](const auto& o){return o.id=="cold_random";}),
+            "No-orbit gaps scenario is missing");
+
+    c.select(F::recovery_range,"microwave");
+    const auto geo=std::ranges::find_if(satellite::catalog(),[](const auto& m){return m.geostationary();});
+    require(geo!=satellite::catalog().end(),"No GEO catalog entry for cold-mode boundary check");
+    const auto geo_id=unsigned(geo-satellite::catalog().begin());
+    require(std::ranges::any_of(c.field(F::recovery_targets).records,
+                                [&](const auto& r){return r.id==std::to_string(geo_id);}),
+            "Ordinary simulation unexpectedly hides GEO");
+
+    c.select(F::recovery_scenario,"cold");
+    const auto& cold_records=c.field(F::recovery_targets).records;
+    require(std::ranges::none_of(cold_records,[&](const auto& r){return r.id==std::to_string(geo_id);}),
+            "No-orbit scenario exposes GEO");
+    require(!cold_records.empty(),"No-orbit scenario removed every LEO target");
+    for(const auto& r:cold_records) {
+        require(r.cells.size()>1&&r.cells[1].text.find("no recovered orbit")!=std::string::npos,
+                "No-orbit forecast exposed a stale position or TLE");
+        require(r.cells[1].text.find("TLE")==std::string::npos,
+                "No-orbit forecast exposed TLE age");
+    }
+    require(c.field(F::recovery_predictions).text.find("No-orbit simulation")!=std::string::npos,
+            "No-orbit forecast warning is missing");
+
+    c.select(F::recovery_scenario,"intermittent");
+    require(std::ranges::any_of(c.field(F::recovery_targets).records,
+                                [&](const auto& r){return r.id==std::to_string(geo_id);}),
+            "Leaving no-orbit mode did not restore normal GEO forecasts");
+    c.show(false);
+}
+
 void integrated() {
     Settings cfg;
     cfg.targets={0,1};
@@ -117,6 +156,33 @@ void integrated() {
     });
     require(found&&!own&&probes==2&&live.next==789.,"Simulation echoed a probe, lost callers or touched station budget");
 }
+void cold_run_and_clear() {
+    Controller c({},false);
+    c.show(true,satellite::Site{30.503322,-97.801092,275},5);
+    c.poll(true);
+    c.select(F::recovery_scenario,"cold_fixed");
+    c.select(F::recovery_power,"150");
+    c.activate(C::recovery_start);
+    require(c.running(),"No-orbit search failed to start");
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(265);
+    while(c.running()&&std::chrono::steady_clock::now()<deadline) {
+        c.poll(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    require(!c.running()&&!c.enabled(C::recovery_save)&&
+        c.field(F::recovery_predictions).text.find("Later reception verified")!=std::string::npos,
+        "No-orbit controller did not stop with a verified simulated forecast");
+    const auto& records=c.field(F::recovery_targets).records;
+    require(std::ranges::any_of(records,[](const auto& row) {
+        return row.cells.at(1).text.find("fit · sim UTC")!=std::string::npos;
+    }),"Cold map did not receive a fitted orbit");
+    c.select(F::recovery_projection,"globe");
+    c.activate(C::recovery_clear);
+    c.select(F::recovery_projection,"flat");
+    require(!records.empty()&&std::ranges::all_of(records,[](const auto& row) {
+        return row.cells.at(1).text.find("no recovered orbit")!=std::string::npos;
+    }),"Clearing the search retained a recovered position");
+}
 void displaced() {
     // No TLE or reference dial from the generator. Allow one complete
     // blind sweep, including the receiver's normal higher-priority visits.
@@ -141,7 +207,10 @@ void displaced() {
     require(found,"Did not acquire displaced JO-97 in a blind sweep");
 }
 }
-int main() {
-    try {sweep();duty();actions();integrated();displaced();}
+int main(int argc,char** argv) {
+    try {
+        if(argc==2&&std::string_view(argv[1])=="--cold-controller")cold_run_and_clear();
+        else {sweep();duty();actions();cold_controller();integrated();displaced();}
+    }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

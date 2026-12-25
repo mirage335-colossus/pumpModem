@@ -35,6 +35,17 @@ class Orbit {
 public:
     // Throws std::invalid_argument for malformed, unsupported, or invalid TLEs.
     Orbit(std::string_view line1, std::string_view line2);
+    // Initialize SGP4 directly from full-precision mean elements. This does
+    // not create or serialize a TLE. Rates and BSTAR are zero. Angles are
+    // degrees, epoch is Unix UTC seconds, and motion is revolutions/day.
+    // The supported element bounds match the ordinary SGP4 parser.
+    static Orbit from_mean_elements(int norad, double epoch_utc,
+                                    double inclination_deg, double node_deg,
+                                    double eccentricity, double perigee_deg,
+                                    double mean_anomaly_deg, double revs_per_day);
+    // Greenwich mean sidereal angle in radians, normalized to [-pi, pi].
+    // Uses UTC as an UT1 approximation and zero polar motion.
+    static double sidereal_rad(double unix_utc);
     // Copies of one initialized SGP4 object may share a computed solar history.
     bool same_propagator(const Orbit& other) const {return impl_==other.impl_;}
     int norad() const;
@@ -46,6 +57,7 @@ public:
     std::optional<Position> at(double unix_utc, Site site) const;
 private:
     struct Impl;
+    explicit Orbit(std::shared_ptr<const Impl> impl);
     std::shared_ptr<const Impl> impl_;
 };
 

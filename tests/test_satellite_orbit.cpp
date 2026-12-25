@@ -78,6 +78,50 @@ void deep() {
     near(again->range_km,ref->range_km,1e-9,"deep order independence");
     near(again->range_rate_km_s,ref->range_rate_km_s,1e-12,"deep state independence");
 }
+void direct_elements() {
+    Orbit from_tle(geo1,geo2);
+    Orbit direct=Orbit::from_mean_elements(25954,from_tle.epoch_utc(),
+        0.0004,243.8136,0.0001765,15.5294,22.7134,1.00271289);
+    check(direct.norad()==from_tle.norad(),"direct element catalog number");
+    near(direct.epoch_utc(),from_tle.epoch_utc(),1e-9,"direct element epoch");
+    near(direct.period_seconds(),from_tle.period_seconds(),1e-9,"direct element period");
+    for(double dt:{0.,120.,7200.}) {
+        auto a=from_tle.at(from_tle.epoch_utc()+dt,{40,-90,0});
+        auto b=direct.at(direct.epoch_utc()+dt,{40,-90,0});
+        check(a&&b,"direct element propagation");
+        near(a->range_km,b->range_km,1e-8,"direct element range parity");
+        near(a->range_rate_km_s,b->range_rate_km_s,1e-11,"direct element range-rate parity");
+        near(a->azimuth_deg,b->azimuth_deg,1e-10,"direct element azimuth parity");
+    }
+    const auto angle=Orbit::sidereal_rad(direct.epoch_utc());
+    check(std::isfinite(angle)&&angle>=-3.141592653589793&&angle<=3.141592653589793,
+          "sidereal angle range");
+    for(double t:{std::numeric_limits<double>::quiet_NaN(),
+                  std::numeric_limits<double>::infinity(),1.e12}) {
+        try { (void)Orbit::sidereal_rad(t); }
+        catch(const std::invalid_argument&) { continue; }
+        throw std::runtime_error("invalid sidereal time accepted");
+    }
+}
+void invalid_direct_elements() {
+    const double epoch=1588221908.077824;
+    const auto reject=[](auto call) {
+        try { call(); }
+        catch(const std::invalid_argument&) { return; }
+        throw std::runtime_error("invalid direct elements accepted");
+    };
+    reject([&]{(void)Orbit::from_mean_elements(0,epoch,98,20,.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(100000,epoch,98,20,.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,NAN,98,20,.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,181,20,.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,360,.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,-.01,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,1.,20,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,.01,360,20,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,.01,20,-1,14);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,.01,20,20,0);});
+    reject([&]{(void)Orbit::from_mean_elements(44909,epoch,98,20,.01,20,20,20.1);});
+}
 void parsing() {
     std::string a=rs1,b=rs2;
     a[68]='0'; reject(a,b);
@@ -108,7 +152,7 @@ void parsing() {
 }
 }
 int main() {
-    try { leo(); deep(); parsing(); }
+    try { leo(); deep(); direct_elements(); invalid_direct_elements(); parsing(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Satellite orbit checks passed\n";
 }
