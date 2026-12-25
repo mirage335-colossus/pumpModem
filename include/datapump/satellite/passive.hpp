@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/passive_references.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <map>
 #include <memory>
@@ -8,7 +9,6 @@
 
 namespace datapump::satellite {
 
-enum class PassiveSource { cw, telemetry, carrier, fm, ft, passband };
 struct PassiveWindow {
     std::size_t index;
     RigPlan plan;

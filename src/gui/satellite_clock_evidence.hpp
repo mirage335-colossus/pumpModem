@@ -27,7 +27,7 @@ public:
     }
     bool has_observations() const;
     // A completed step is a phase reference, never a new caller vote.
-    void adjusted(double utc);
+    void adjusted(double utc,int step_ms=0);
 private:
     void record(bool ft4,std::uint32_t caller,double midpoint_utc,double range_km,double utc);
     struct Sample {
@@ -48,8 +48,10 @@ private:
     Point anchor_{};
     double discard_through_=0;
     double slope_=0; // milliseconds per second of host time
+    bool repeated_rate_=false;
     std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
-    void track(double utc);
+    void track(double utc,const Sample& latest);
+    void track_returning_callers(double utc,const Sample& latest);
 };
 
 } // namespace datapump::gui

@@ -60,7 +60,7 @@ public:
     bool disputed(double utc) const {return utc<ambiguous_until_;}
     bool recent(double utc) const {return bias(utc)&&utc-bias_utc_<window;}
 
-    // First measured peak of the newly confirmed narrow arc. Preserve
+    // First measured peak of the newly confirmed arc. Preserve
     // short-pass coverage without accepting an isolated early detection.
     std::optional<std::pair<double,double>> onset() const {return onset_;}
 
@@ -121,13 +121,17 @@ public:
                    moving.expected_span>=excursion &&
                    moving.rf_span>=excursion && moving.interior()) {
             result=Motion::moving;
-            if(!wide_scan && utc-last_moving_>window && allowed_bias(now.residual()))
+            if(utc-last_moving_>window && (wide_scan||allowed_bias(now.residual())))
                 onset_={{moving.earliest.utc,moving.earliest.rf}};
             last_moving_=utc;
             if (!wide_scan && moving.count>=4 && allowed_bias(now.residual()))
                 learn(utc,moving.median());
-        } else if (wide_scan && falling_arc(now)) {
-            result=Motion::moving;
+        } else if (wide_scan) {
+            if (auto first=falling_arc(now)) {
+                result=Motion::moving;
+                if (utc-last_moving_>window) onset_={{first->utc,first->rf}};
+                last_moving_=utc;
+            }
         }
         if (history_.size()>=max_samples) history_.pop_front();
         history_.push_back(now);
@@ -277,13 +281,16 @@ private:
             record_pass(utc,center);
         }
     }
-    bool falling_arc(Sample now) const {
+    const Sample* falling_arc(Sample now) const {
         // A stale prediction can put the pass on the wrong part of the
         // Doppler curve. During wide search also accept a short falling RF
         // arc with two independent interior hits. Do not learn an offset.
         for (auto first=history_.rbegin();first!=history_.rend();++first) {
             const double span=now.utc-first->utc, drop=first->rf-now.rf;
-            if (span>20.) break;
+            // Four independent hits from a two-on, five-off reference can
+            // span 21 s, or 28 s with one missed cycle. Keep the same
+            // absolute line-fit tolerance and resolved interior requirement.
+            if (span>30.) break;
             if (span<3. || drop<excursion || drop/span>500.) continue;
             double last=now.utc;
             unsigned interior=0;
@@ -294,10 +301,10 @@ private:
                 if (std::abs(it->rf-expected)>tolerance) continue;
                 last=it->utc;
                 if (it->rf-now.rf>tolerance && first->rf-it->rf>tolerance) resolved=true;
-                if (++interior>=2 && resolved) return true;
+                if (++interior>=2 && resolved) return &*first;
             }
         }
-        return false;
+        return nullptr;
     }
 
     int norad_=0;

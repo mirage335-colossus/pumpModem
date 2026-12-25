@@ -18,26 +18,123 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
-Tunnel Modem
+Satellite Tunnel
 ==================================================
 
+Satellite Tunnel.
+
 Satellite only modem (there is no Console tab, only a Satellite tab).
+
+The Satellite Tunnel modem selection dropdown option is after Fast Modem.
 
 Data Pump does NOT itself receive or process received packets, packet headers, etc, due to the anti-malware primary purpose.
 
 However, certain highly valuable repeaters are (in a good way that hopefully but not assuredly should make them less likely to suffer permanent disablement) somewhat dumb, replaying a correctly received packets.
 
 
+Tunneling can place a block of data within a standard packet (eg. APRS). Satellite Tunnel only generates a valid packet, and never receives a packet. Rather, Satellite Tunnel completely ignores all other information, receiving a fixed size block of pure ciphertext data.
+
+Unlike all other non-Legacy Data Pump transmission formats, this necessarily involves some plaintext (the digipeater accepted packet). Thus, there may be a clearly recognizable plaintext synchronization pattern, plaintext LDPC, etc. Only the actual data, and Reed-Solomon error correction, authentication, etc, must be pure ciphertext in this unique case.
+
+Also unlike all other Data Pump transmission formats, Satellite Tunnel does not use time synchronized keystreams, only a simpler combination of UTC timestamp, a discarded random initialization
 
 
 
-SONATE-2, AO-129, are the digipeater satellites to add.
+Satellite Tunnel must not actually attempt to receive the packet header at all. Rather, Satellite Tunnel will use analog constellation decoding on the raw analog symbols that will have been retransmitted as the payload of the packet.
 
-These digipeater satellites may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
 
-A few ground digipeaters in the technologically notable Cedar Park, TX, and Austin, TX, area, may be worth adding, if largely covering the entire Austin to Cedar Park region (as does, as an example, the N5OAK FM repeater), operates in a receive-then-transmit delayed veifiable retransmit, and/or is listened to by a publicly available SDR, etc. These would be filtered as a 'Ground' addition to the 'LEO/GEO' dropdown, uniquely with a coverage area and location shown on the satellite map, unlike other satellite maps.
 
-Ground 'satellites' must never be added to the other satellite tabs. Normally Legacy Modem would be used with repeaters instead, digipeaters are given unique treatment due to the shared tunneling requirement and verification capabilities.
+Fading, etc, may necessitate appropriate interleaving, redundant blocks, sufficiently long blocks, etc.
+
+
+
+All Satellite Tunnel satellites are expected to have special requirements (eg. due to satellite tumbling). Simulations must account for each satellite's special requirements, and both transmitter and receiver must be in agreement on a satellite specific format meeting those special requirements.
+
+
+
+No other Data Pump feature other than Satellite Tunnel is allowed to so much as generate, much less receive, any kind of packet. These Satellite Tunnel packets are used ONLY to cause the digipeater to retransmit payloads using an entirely different, safer, data format.
+
+
+
+Satellite Tunnel has only one form of 'addressing', a 'channel' defined by an exclusively 1-5 lowercase letters or 1-5 digits title, with the dropdown options '0 (default)', 1 through 10, and Suggest , the latter generates a random five-digit number 10000 to 99999 .
+
+This channel does change the encryption key derivation used for the messages, etc, causing Satellite Tunnel to not receive any wrong-channel message, etc, but the channel definition intentionally does not have enough entropy to provide actual confidentiality between participants with the same keyfile (or between participants with an AMATEUR zeros key set).
+
+This is group messaging, not delivered to a single participant, and intentionally not capable of routing.
+
+
+
+Keyfile used by Fast Modem, Matrix Modem, etc, should be used for Satellite Tunnel.
+
+Controls for the keyfile may be similar to that of Fast Modem.
+
+Authentication requirements to save files, etc, are similar to that of Fast Modem. Signature rules for which asymmetric signatures should be used, are similar, with the exception that
+
+Satellite Tunnel uses only confidentiality encryption, only an AES+Serpent cascade, and must as usual, have dedicated entropy for Serpent.
+
+
+
+
+
+
+
+
+
+
+
+Satellite Tunnel implements both a 'Transmit' and 'Transmit noise' feature.
+
+
+
+
+A rate divider, should divide packet symbols down to a lower rate, usually Auto configuration. If something other than 1x, satellites which do not support this (eg. possibly digipeater satellites using complicated modulation), will be 'greyed out', and not used on schedule. If set to 2x, this the paylod blocks will be transmitted such that the effective rate, is equivalent to half the baud of APRS (ie. 2x is equivalent to 600baud APRS SNR requirements). Options should be offered: 1x, 2x, 3x, 5x, 10x, 100x .
+
+A status message should express the effective rate in Hz (eg. 240Hz symbol rate).
+
+Default rate divider should be 5x (ie. 240Hz rate) .
+
+It is indeed default that digipeaters not supporting this rate divider be disabled by default.
+
+Satellite Tunnel receiver should be able to effectively receive at SNR as low as FSK would be expected to receive at the divided rate.
+
+
+At the default rate or lower, Satellite Tunnel should use a the computationally intnsive high-sensitivity historical search receiver decoder used for Matrix Modem FSK and FT8/FT4 , albeit again with synchronization, error correction, etc, as different from Matrix Modem FSK as is FT8/FT4.
+
+At above the default rate and higher, Satellite Tunnel should use a computationally cheap low-sensitivity synchronous receiver similar to Fast Modem .
+
+
+
+
+TX power is a static control, and the default is Max . Similar to FM satellites, digipeater satellites are not fragile, using limiter input circuitry.
+
+
+
+
+Digipeater satellites are received and relayed to the internet. The outer packet used to activate the digipeater satellite should be constructed to also activate internet reception as well, possibly as a fallback, definitely as a diagnostic. However, only the payload that would be decoded by the Data Pump analog modem should be provided, there is no additional payload or other accommodation for receiving the payload without processing as an analog equivalent.
+
+
+
+
+SONATE-2, AO-129, ISS, are the digipeater satellites to add.
+
+These digipeater satellites, visualizations, passes, etc, may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
+
+The ISS may share satellite predictions improvements, etc.
+
+A few ground digipeaters in the technologically notable Cedar Park, TX, and Austin, TX, area, may be worth adding, if largely covering the entire Austin to Cedar Park region (as does, as an example, the N5OAK FM repeater), operates in a receive-then-transmit delayed veifiable retransmit, and/or is listened to by a publicly available SDR, etc. These would be filtered as a 'Tunnel Ground' addition to the 'LEO, GEO, Tunnel LEO' dropdown, uniquely with a coverage area and location shown on the satellite map, unlike other satellite maps.
+
+Ground 'satellites' must never be added to the other satellite tabs (and is not shown on the Screensaver). Normally Legacy Modem would be used with repeaters instead, digipeaters are given unique treatment due to the shared tunneling requirement and verification capabilities.
+
+
+
+
+A Developer mode Live / Test tab must be provided for Satellite Tunnel. Due to the delayed simplex retransmit, Live testing does not involve full duplex, but only causes the receiver to break up the transmission between 'packets', to receive the simplex digipeater repeats, and the receiver is not ignored for the simplex reply, etc.
+
+
+
+
+
+Transmitted messages, etc, are not saved as a means of avoiding receiving the echo, rather, either the receiver is simply disabled during the last 'packet' retransmit to ignore the echo, or a bogus random noise trailing 'packet' is transmitted, or preferably both.
 
 
 

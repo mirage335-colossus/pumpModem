@@ -2677,7 +2677,9 @@ void require_live_satellite_tuning() {
     // The receiver's local correction removes only its own four seconds.
     // Keep physical tuning on host UTC and correct the capture's UTC label.
     const auto saved_iq_rate=fixture_iq_rate;
-    const auto paging = [&](int tx_clock_ms, int rx_clock_ms, int correction_ms) {
+    enum class Handoff { none, new_generation, clock_step };
+    const auto paging = [&](int tx_clock_ms, int rx_clock_ms, int correction_ms,
+                            Handoff handoff=Handoff::none) {
         constexpr std::uint16_t page_word=0x2a5;
         constexpr std::size_t quiet_slots=5;
         // Match the common Satellite Auto rate and spacing with actual
@@ -2696,6 +2698,24 @@ void require_live_satellite_tuning() {
         captured.assign(lead+signal.size()+paging_profile.audio_samples(
             (paging_profile.receive_tail_slots(1,quiet_slots)+1)*paging_profile.block_samples()),0.f);
         std::copy(signal.begin(),signal.end(),captured.begin()+static_cast<std::ptrdiff_t>(lead));
+        // Keep one PCM stream open for two independently scheduled pages.
+        // The second sender runs four seconds slow. With a new generation
+        // the receiver still runs four seconds fast and needs the new -4 s
+        // estimate. With a host clock step it is now on UTC and must drop
+        // the old +4 s estimate. Either stale mapping misses page two.
+        std::optional<double> handoff_utc;
+        if(handoff!=Handoff::none) {
+            const auto next=utc_data_start_at_or_after(paging_start+seconds(1+captured.size()/rate),paging_profile);
+            const auto step=handoff==Handoff::clock_step?seconds(4):seconds(0);
+            const auto next_host=next+milliseconds(rx_clock_ms+4000)+step-milliseconds(250);
+            const auto first=static_cast<std::size_t>(std::llround(duration<double>(next_host-host_capture-step).count()*rate));
+            if(first<captured.size())throw std::runtime_error("Overlapping Matrix paging fixture");
+            if(handoff==Handoff::clock_step)capture_segments.push_back({first,next_host});
+            handoff_utc=duration<double>(next_host.time_since_epoch()).count();
+            const auto next_signal=modulate_audio(paging_profile,expected_utc_schedule(paging_profile,key,next,0),0x135,.22f);
+            captured.resize(first+captured.size(),0.f);
+            std::copy(next_signal.begin(),next_signal.end(),captured.begin()+static_cast<std::ptrdiff_t>(first+lead));
+        }
         // Use identical receiver noise before, during and after each page.
         // A stream of exact zeroes can also mean disconnected capture.
         std::mt19937 page_rng(8251);
@@ -2705,23 +2725,42 @@ void require_live_satellite_tuning() {
         Search page_search=search;
         page_search.quiet_slots=quiet_slots;
         std::vector<std::uint16_t> page_data;
-        bool completed=false;
+        unsigned completed=0,quiet=0;
+        std::uint64_t gaps=0;
         const audio::ReceiveTuning page_tuning=[&](double host_utc)->std::optional<audio::TuningSegment> {
+            if(handoff_utc&&host_utc>=*handoff_utc) {
+                if(handoff==Handoff::new_generation)return audio::TuningSegment{0.,0.,host_utc+1.,8,-4000};
+                return audio::TuningSegment{0.,0.,host_utc+1.,7,0};
+            }
             // This is the dial model. It receives the local host timestamp,
             // while capture correction is applied once by the audio path.
             // Changing the suggestion within one tuning generation must not
             // move the already established sample-to-UTC mapping.
             const int suggested=host_utc<duration<double>(host_capture.time_since_epoch()).count()+.35?
                 correction_ms:correction_ms+(correction_ms>0?-2000:2000);
-            return audio::TuningSegment{0.,0.,host_utc+1.,7,suggested};
+            return audio::TuningSegment{0.,0.,std::min(host_utc+1.,handoff_utc.value_or(host_utc+1.)),7,suggested};
         };
+        const auto before=captures_started.load();
         listen(paging_profile,key,page_search,"fixture",[&](SessionUpdate update) {
             processed_iq_samples.store(update.processing.received);
+            gaps=update.processing.input_gaps;
             for(const auto& receipt:update.receipts) {
                 if(receipt.decision==Decision::data&&receipt.payload)page_data.push_back(*receipt.payload);
-                completed|=receipt.decision==Decision::complete;
+                if(receipt.decision==Decision::quiet)++quiet;
+                if(receipt.decision==Decision::complete) {
+                    const auto generation=completed&&handoff==Handoff::new_generation?8u:7u;
+                    if(quiet+1!=quiet_slots||update.capture_tuning_generation!=generation||gaps!=completed)
+                        throw std::runtime_error("Matrix paging changed timing across DATA and quiet slots");
+                    ++completed;
+                    quiet=0;
+                }
             }
         },{},{},{},{},false,page_tuning);
+        if(handoff!=Handoff::none&&(captures_started.load()!=before+1||gaps!=1||completed!=2||
+                                   page_data!=std::vector<std::uint16_t>{page_word,0x135}))
+            throw std::runtime_error(handoff==Handoff::new_generation?
+                "Matrix paging did not adopt a fresh capture correction on a new generation":
+                "Matrix paging did not return to host UTC after the clock step");
         return std::pair{page_data,completed};
     };
     const auto early= paging(+4000,-4000,+4000);
@@ -2732,6 +2771,8 @@ void require_live_satellite_tuning() {
     // would put this page eight seconds from the receiver's UTC label.
     const auto stale_phase=paging(-4000,0,+4000);
     const auto restarted=paging(-4000,0,0);
+    paging(+4000,+4000,0,Handoff::new_generation);
+    paging(+4000,-4000,+4000,Handoff::clock_step);
     capture_segments.clear();
     captured.clear();
     fixture_iq_rate=saved_iq_rate;

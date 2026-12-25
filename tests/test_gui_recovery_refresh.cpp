@@ -53,10 +53,18 @@ void check_recovery(int id,double ref,double bias,double age) {
              <<error(parent)<<" -> "<<error(result->orbit)<<" Hz\n";
     check(error(result->orbit)<12.&&error(result->orbit)<error(parent),"no next-pass benefit");
     check(!refresh_orbit(truth,site,ref,readings),"replaced an accurate parent");
+    // A formerly validated local fit can seed the plane and rate after
+    // expiry. It cannot weaken either independent check, or justify a
+    // change when the active publication is already preferable.
+    const auto resumed=refresh_orbit(parent,site,ref,readings,{},&seed);
+    check(resumed&&error(resumed->orbit)<12.&&
+          !refresh_orbit(truth,site,ref,readings,{},&seed),
+          "search seed replaced the independent validation baseline");
     for(int i:{4,5}) {
         auto changed=readings;
         for(int k=0;k<11;++k)changed[i*11+k].second+=80.;
         check(!refresh_orbit(parent,site,ref,changed),"one bad validation pass was averaged away");
+        check(!refresh_orbit(parent,site,ref,changed,{},&seed),"search seed bypassed a bad later pass");
     }
     auto invalid=readings;
     invalid[1].first=invalid[0].first;

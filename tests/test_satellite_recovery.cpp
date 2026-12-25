@@ -484,6 +484,23 @@ void long_passes() {
         }
     }
     check(r.ready_passes()==2,"counted one long pass twice");
+    // A single orphaned arc may help steer another survey, but cannot
+    // supply an operational phase or bypass any holdout.
+    for(double delta:{0.,-280.,315.}) {
+        Recovery lost;
+        const double arc=1797821084.+590.-delta;
+        for(int j=0;j<8;++j) {
+            const double utc=arc+8.*j;
+            const auto p=adjusted_position(orbit,utc,site,{delta,0.,arc});
+            check(p&&p->elevation_deg>5.,"lost-pass fixture");
+            const double rf=435605000.*(1.-p->range_rate_km_s/299792.458)-2600.;
+            check(!lost.prepare(orbit,site,435605000.,utc,rf),"one arc authorized a correction");
+        }
+        const auto hint=lost.search_phase(orbit,arc);
+        check(delta==0?!hint:hint&&std::abs(*hint-delta)<.2,
+              "unambiguous missing pass did not guide the receiver");
+        check(!lost.search_phase(orbit,arc+48.),"partial arc authorized search steering");
+    }
 }
 void restored_rejection() {
     const auto el=builtin_elements().at(44909);
@@ -567,6 +584,16 @@ void persistence() {
     check(r.samples().size()==1 && r.ready_passes()==0,"changed site resets history");
     r.reset();
     check(r.samples().empty(),"reset clears persisted samples");
+    for(int pass=0;pass<10;++pass)
+        for(int j=0;j<(pass%2?2:4);++j)
+            r.seed(orbit,site,beacon,t+pass*6000+j*8,beacon-5*j);
+    const auto complete=r.samples(Recovery::History::complete);
+    check(r.ready_passes()==5&&complete.size()==20&&r.samples().size()==22&&
+          complete.front().first==t&&complete.back().first==t+8*6000+24,
+          "brief glimpses displaced usable training or validation passes");
+    check(bool(r.prepare(orbit,site,beacon,t+9*6000+16,beacon-10,{},5))&&
+          r.ready_passes()==6&&r.samples(Recovery::History::complete)==r.samples(),
+          "open partial pass could not mature into a fresh holdout");
 }
 void relay_learning() {
     // Real JO-97 geometry, with controlled, decoded-like slope measurements.

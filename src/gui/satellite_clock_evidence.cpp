@@ -56,7 +56,7 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
     const auto middle_ms=legacy::FtSlot::offset(mode).count()+half_ms;
     const double boundary=midpoint_utc*1000.-middle_ms-2000.*range_km/299792.458;
     auto slot=std::llround(boundary/period)*period;
-    if(ft4) {
+    if(ft4||anchor_.utc) {
         // Caller diversity cannot disambiguate a whole slot shared by
         // every sender. Start conservatively. Once anchored, allow a
         // crossing only if exactly one branch fits elapsed clock drift.
@@ -68,7 +68,7 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
             const double distance=std::abs(near-boundary-anchor_.ms);
             if(period-distance<=tolerance)return;
             if(distance<=tolerance)slot=near;
-            else if(std::abs(slot-boundary)>3000.)return;
+            else if(ft4&&std::abs(slot-boundary)>3000.)return;
             // A contrary, unambiguous small vote still counts against
             // consensus. Dropping such votes would conceal disagreement.
         }
@@ -93,33 +93,97 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
         }
         return;
     }
-    auto oldest=std::ranges::min_element(sender->samples,{},&Sample::utc);
-    if(midpoint_utc<=oldest->utc)return;
-    *oldest={midpoint_utc,slot,ms};
+    auto replace=std::ranges::min_element(sender->samples,{},&Sample::utc);
+    if(midpoint_utc<=replace->utc)return;
+    // Do not let five CQs on one visit erase all leverage from an
+    // earlier orbit. Prefer the older of two nearby samples over a
+    // solitary pass, independent of the correction's sign and value.
+    if(replace->utc&&utc-replace->utc<=lifetime) {
+        double gap=600.;
+        for(auto i=sender->samples.begin();i!=sender->samples.end();++i) {
+            if(i->utc>=midpoint_utc)continue;
+            for(const auto& j:sender->samples)
+                if(j.utc>i->utc&&j.utc-i->utc<gap) {
+                    replace=i;
+                    gap=j.utc-i->utc;
+                }
+        }
+    }
+    *replace={midpoint_utc,slot,ms};
     sender->latest=std::max(sender->latest,midpoint_utc);
-    track(utc);
+    track(utc,*replace);
 }
 
 bool SatelliteClockEvidence::has_observations() const {
     return std::ranges::any_of(senders_,[](const Sender& sender){return sender.caller!=0;});
 }
 
-void SatelliteClockEvidence::adjusted(double utc) {
-    reset();
+void SatelliteClockEvidence::adjusted(double utc,int step_ms) {
+    // A delayed burst can still carry the original system timestamp.
+    // On a backward step the old clock was ahead of the new one.
+    reset(utc+.001*std::max(0.,-double(step_ms)));
     if(sane(utc))anchor_={utc,0};
 }
 
-void SatelliteClockEvidence::track(double utc) {
+void SatelliteClockEvidence::track_returning_callers(double utc,const Sample& latest) {
+    // Sparse passes can see only one or two transmitters each. Differences
+    // within a caller cancel fixed transmitter latency. Each returning
+    // caller gets one median rate regardless of its transmission count.
+    if(latest.utc<=anchor_.utc)return;
+    std::array<double,std::tuple_size_v<decltype(senders_)>> votes{};
+    unsigned n=0;
+    for(const auto& sender:senders_) {
+        if(!sender.caller||sender.disputed_until>utc)continue;
+        constexpr auto size=std::tuple_size_v<decltype(sender.samples)>;
+        std::array<double,size*(size-1)/2> pairs{};
+        unsigned count=0;
+        for(const auto& a:sender.samples) {
+            if(!a.utc||utc-a.utc>lifetime)continue;
+            for(const auto& b:sender.samples)if(b.utc<=utc&&b.utc-a.utc>=3600.) {
+                pairs[count++]=(b.ms-a.ms)/(b.utc-a.utc);
+                for(auto j=count-1;j&&pairs[j]<pairs[j-1];--j)std::swap(pairs[j],pairs[j-1]);
+            }
+        }
+        if(!count)continue;
+        votes[n++]=(pairs[(count-1)/2]+pairs[count/2])/2.;
+    }
+    if(n<3)return;
+    std::sort(votes.begin(),votes.begin()+n);
+    const double median=(votes[(n-1)/2]+votes[n/2])/2.;
+    if(std::abs(median)>drift+.005)return;
+    const double rate=std::clamp(median,-drift,drift);
+    const auto agree=std::count_if(votes.begin(),votes.begin()+n,[&](double v){
+        return std::abs(v-rate)<=.006;
+    });
+    if(agree<3||agree*3<2*n)return;
+    // A plausible slope alone cannot supply the time. Require the normal
+    // caller and slot quorum after projection, including this new burst.
+    const auto fit=consensus(utc,lifetime,rate,false);
+    if(!fit)return;
+    const int ms=fit->ms-int(std::lround(rate*(utc-latest.utc)));
+    if(std::abs(ms-latest.ms)>spread_ms/2||
+       (anchor_.utc&&std::abs(ms-anchor_.ms)>spread_ms+drift*(latest.utc-anchor_.utc)))return;
+    anchor_={latest.utc,ms};
+    slope_=rate;
+    repeated_rate_=true;
+}
+
+void SatelliteClockEvidence::track(double utc,const Sample& latest) {
     // At 50 ppm a ten-minute group moves at most 30 ms. Fit only
     // non-overlapping groups, with at least an hour of leverage.
     auto sample=consensus(utc,600.,0.,false);
-    if(!sample||sample->utc<=anchor_.utc)return;
+    if(!sample) {
+        if(!slope_||repeated_rate_||utc-anchor_.utc>fresh)track_returning_callers(utc,latest);
+        return;
+    }
+    if(sample->utc<=anchor_.utc)return;
     if(anchor_.utc&&std::abs(sample->ms-anchor_.ms)>spread_ms+drift*(sample->utc-anchor_.utc))return;
     anchor_=*sample;
     if(history_.back().utc&&sample->utc-history_.back().utc<1800.)return;
     std::shift_left(history_.begin(),history_.end(),1);
     history_.back()=*sample;
     slope_=0.;
+    repeated_rate_=false;
     constexpr auto capacity=std::tuple_size_v<decltype(history_)>;
     std::array<double,capacity*(capacity-1)/2> slopes{};
     std::size_t count=0;
@@ -128,7 +192,12 @@ void SatelliteClockEvidence::track(double utc) {
         for(const auto& q:history_)if(q.utc-p.utc>=1800.)
             slopes[count++]=(q.ms-p.ms)/(q.utc-p.utc);
     }
-    if(count<3)return;
+    if(count<3) {
+        // A single busy pass does not yet establish an independent rate.
+        // Keep using qualified cross-pass differences during that handoff.
+        track_returning_callers(utc,latest);
+        return;
+    }
     std::sort(slopes.begin(),slopes.begin()+count);
     const double rate=(slopes[(count-1)/2]+slopes[count/2])/2.;
     if(std::abs(rate)>drift+.005)return;

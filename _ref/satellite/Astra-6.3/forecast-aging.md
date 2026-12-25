@@ -292,3 +292,120 @@ duty cycles, simultaneous on-air users, receiver oscillator faults or the
 availability of FO-29. Separate tests exercise source rotation, overlapping
 passes, missed signals and Matrix handoffs. The year replay establishes
 neither indefinite operation nor accuracy away from the observing site.
+
+## Cold start and mixed signal replays
+
+These tests use the [archived elements](measurements/forecast-aging.tle)
+above and the same Cedar Park station. Only the test harness sees the
+subsequent publications. They are proxies for the orbit. The receiver
+gets local tuning opportunities and simulated measurements. The survey
+uses no network, transmission, received packet content or TLE updates.
+
+```sh
+cmake --build build/dev --target test_satellite_passive_year test_satellite_relay_maintenance test_satellite_detector
+build/dev/test_satellite_passive_year --cold
+build/dev/test_satellite_passive_year --fleet
+build/dev/test_satellite_relay_maintenance
+build/dev/test_satellite_detector
+```
+
+**Cold start.** Start with a 330-day-old publication and no observation
+history. Listen for 29 days, scoring the first suitable rise at each of
+four weekly checks before taking observations from that pass. Require the
+synthetic CW signal within 360 Hz of the actual search center. Earlier
+wide sweeps could skip a narrow carrier, then lose a moving signal before
+measuring a useful arc. FO-29 improved on none of four checks and three
+exceeded the 1,200 Hz center allowance. Overlapping CW windows and
+following measured RF recovered all four on each target. In one run
+mean absolute rise errors fell from 50.72 to 0.067 seconds on RS-44 and
+135.15 to 0.107 seconds on FO-29. The separate year experiment with a
+three-day silence retained 51 RS-44 and 47 FO-29 rise checks inside
+the 1,200 Hz window. Neither result implies that an unpowered or
+unobservable satellite would have been recovered.
+
+**Shared radio.** Start with the latest available publication for each
+target at the common start epoch, day 177.431 of 2020. Run for 70 days,
+taking one future pass per target per week. The extra targets include
+both AO-7 modes sharing one orbit. The trial supplies no FT traffic. One
+USB dial has two seconds to settle on a new reference. For CW the
+accepted center lies within 360 Hz of mid-filter. For other signals the
+audio must be between 700 and 2,300 Hz. An unobserved source cannot
+inform the estimator. In particular, trying a different ISS frequency
+does not generate activity there.
+
+The fixed transmitter offsets include −2,600 Hz for RS-44 and −460 Hz
+for TO-108, with another 2.5 Hz sinusoidal wander over 31 days. AO-7,
+FO-29, AO-73 and TO-108 have scheduled outages. TO-108 emits for two
+seconds in seven. SO-50 and the ISS lose observations under fixed,
+different dropout patterns. Most ISS samples are absent. These are
+post-detection tests, with no attempt to infer a physical link budget
+from the simulated SNR. A rise can exist in the prediction and still be
+unusable. Count >15 seconds of rise error **or** >250 Hz of Doppler
+error as outside the test margin.
+
+The earlier survey lost most of its ISS opportunities after an abrupt
+change. In one run just two of nine Doppler checks improved. A tentative
+center estimate helped, but a control that held the detected audio at
+1,550 Hz across dial changes also steered the next search. That was
+receiver feedback. The [regression](../../../tests/test_satellite_passive.cpp)
+now exercises both a displaced BPSK source and fixed audio. A deliberate
+off-center retune tests for independent audio motion. In the first
+implementation of this check six of nine ISS forecasts exceeded the
+margin, despite all 63 other checks staying inside it. The survey has to
+cover missing modes quickly and allow time for intermittent bursts to
+confirm a real signal.
+
+A second hazard is fitting source wander when a publication is already
+excellent. In an early run AO-7 mean rise error went from 0.12 to
+0.29 seconds despite improved Doppler. The revised fit retains a
+publication accurate to half a spectrum bin on either later pass.
+Keeping all nine forecasts within one second and one hertz counts as
+a useful result even without a strict improvement on most passes.
+
+The diagnostic replay lost the third ISS check with zero rejections
+by the physical-audio test throughout the run. Between checks three
+and four only two additional detections entered the receiver. The
+change was to widen a stale FM search earlier after repeated misses,
+spend 16 seconds on a silent tile and allow a candidate up to 65 seconds
+to establish motion. Applying the deliberate displacement just until
+the first independent audio movement gave the same fleet scores.
+The receiver keeps checking during the provisional visit. The final test
+waits for each fit to finish before advancing simulated time, and
+recalculates the scoring opportunity if a new archived element set
+became effective before the chosen pass.
+
+| Satellite | Mean rise error, original → maintained (s) | Mean rise Doppler error, original → maintained (Hz) | Within both margins |
+| --- | ---: | ---: | ---: |
+| RS-44 | 1.731 → 0.127 | 11.55 → 0.72 | 9/9 |
+| FO-29 | 5.514 → 0.240 | 44.01 → 0.48 | 9/9 |
+| AO-7 A | 0.126 → 0.110 | 0.16 → 0.15 | 9/9 |
+| JO-97 | 27.739 → 0.594 | 101.61 → 2.13 | 9/9 |
+| AO-73 | 4.486 → 0.178 | 13.86 → 0.49 | 9/9 |
+| TO-108 | 2.014 → 0.116 | 7.53 → 0.45 | 9/9 |
+| SO-50 | 1.895 → 0.436 | 26.46 → 1.72 | 9/9 |
+| ISS | 306.49 → 127.17 | 9,169 → 4,357 | 7/9 |
+
+There were 502 overlapping intervals. **70 of 72** checks fell within
+both margins. The ISS had two large misses, the worst by 734 seconds
+and 19.6 kHz. Two later checks recovered. This is a single replay with
+sparse weekly orbit changes, not a probability of success. Maneuvers,
+clock errors, interference and loss of all usable emitters can defeat
+maintenance. LASARsat lacks the same archive coverage. A separate
+catalog test verifies that the survey visits its beacon. A nearly
+stationary GEO carrier cannot supply the LEO Doppler geometry.
+
+**Independent checks.** In a JO-97 test with silent telemetry, an
+89.9-second orbital displacement and a 2.25-second receive clock
+correction, 123 of 407 simulated FT4 slots on eight passes fit the
+physical dial and settling requirements. The next pass's Doppler error
+fell from 2,864.46 to 1.73 Hz. This uses synthetic decoded measurements
+and only changes reception. It supplies no evidence of successful uplink.
+
+The separate audio detector test generated 24-second pulse-shaped BPSK
+and narrow tone-modulated FM visits with falling centers of 8 and 21 Hz/s
+respectively. At 22 dB SNR over the sampled audio band before fading,
+both gave at least four detections within 10 Hz on each side of a
+four-second 20 dB fade. This does not measure detection probability in
+the fade, identify a spacecraft or establish recovery from arbitrary
+voice or packet signals. For the distinct paging and clock conditions,
+see the [Auto clock tests](../../../docs/legacy-clock.md#automatic-satellite-clock-adjustments).

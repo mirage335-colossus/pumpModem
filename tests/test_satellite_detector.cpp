@@ -194,13 +194,14 @@ void power_and_reset() {
     check(detector.push(pcm,1000,epoch+6,0).empty(),"invalid sample rate accepted");
 }
 std::vector<float> center_probe_signal(satellite::CenterProbe probe,double center,
-                                       int seconds,bool stable_tone=false,double deviation=250) {
+                                       int seconds,bool stable_tone=false,double deviation=250,
+                                       double drift=0) {
     constexpr int fs=8000;
     std::vector<float> pcm(static_cast<std::size_t>(fs*seconds));
     std::uint32_t state=0x92341;
     for(int n=0;n<static_cast<int>(pcm.size());++n) {
         const double t=double(n)/fs;
-        double phase=2*std::numbers::pi*center*t;
+        double phase=2*std::numbers::pi*(center+.5*drift*t)*t;
         if(probe==satellite::CenterProbe::fm&&!stable_tone)
             phase+=deviation/120.*std::sin(2*std::numbers::pi*120*t);
         if(probe==satellite::CenterProbe::bpsk&&!stable_tone) {
@@ -211,7 +212,7 @@ std::vector<float> center_probe_signal(satellite::CenterProbe probe,double cente
     }
     return pcm;
 }
-std::vector<float> pulse_shaped_bpsk(double center,int seconds) {
+std::vector<float> pulse_shaped_bpsk(double center,int seconds,double drift=0) {
     // 1200 baud, alpha=.35, eight samples/symbol root-raised-cosine source.
     // The detector resamples this ordinary USB audio to its 8 kHz analysis
     // rate; keeping the generated signal band-limited avoids relying on
@@ -245,7 +246,8 @@ std::vector<float> pulse_shaped_bpsk(double center,int seconds) {
             const int ti=n-k*sps+half;
             if(ti>=0&&ti<static_cast<int>(taps.size())) shaped+=data[static_cast<std::size_t>(k)]*taps[static_cast<std::size_t>(ti)];
         }
-        pcm[static_cast<std::size_t>(n)]=.30f*static_cast<float>(shaped*std::cos(2*std::numbers::pi*center*n/fs));
+        const double t=double(n)/fs;
+        pcm[static_cast<std::size_t>(n)]=.30f*static_cast<float>(shaped*std::cos(2*std::numbers::pi*(center+.5*drift*t)*t));
     }
     return pcm;
 }
@@ -295,6 +297,42 @@ void center_probes() {
     auto switched=run(CenterProbe::bpsk,center_probe_signal(CenterProbe::bpsk,500,1),0);
     check(std::none_of(switched.begin(),switched.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
           "out-of-band probe produced a center");
+
+    // One 24 s visit, falling RF and a four-second, 20 dB power fade
+    // with one-second ramps. Pre-fade SNR is 22 dB over the full sampled
+    // audio bandwidth. The FM source is a narrow, tone-modulated proxy.
+    // These exercise center acquisition, not telemetry decoding or identity.
+    for(auto probe:{CenterProbe::bpsk,CenterProbe::fm}) {
+        constexpr int seconds=24;
+        constexpr double snr_db=22.;
+        const bool bpsk=probe==CenterProbe::bpsk;
+        const int rate=bpsk?9600:fs;
+        const double drift=bpsk?-8.:-21.,initial=1550.-drift*seconds/2;
+        auto pcm=bpsk?pulse_shaped_bpsk(initial,seconds,drift):
+                      center_probe_signal(probe,initial,seconds,false,250,drift);
+        double energy=0;
+        for(float x:pcm)energy+=x*x;
+        const double sigma=std::sqrt(energy/pcm.size())*std::pow(10.,-snr_db/20.);
+        std::mt19937 rng(0x942a);
+        auto uniform=[&]{return (rng()+.5)/(rng.max()+1.);};
+        for(std::size_t i=0;i<pcm.size();++i) {
+            const double t=double(i)/rate;
+            const double gain=.1+.9*std::clamp(std::abs(t-12.)-2.,0.,1.);
+            const double radius=sigma*std::sqrt(-2.*std::log(uniform()));
+            pcm[i]=static_cast<float>(gain*pcm[i]+radius*std::cos(2*std::numbers::pi*uniform()));
+        }
+        const auto events=run(probe,std::move(pcm),0,rate);
+        unsigned before=0,after=0;
+        for(const auto& d:events)if(d.center_probe==probe) {
+            const double t=d.utc-epoch;
+            if(t>8.5&&t<15.5)continue; // no accuracy claim inside the fade
+            check(d.kind==satellite::Detection::power&&t>0&&t<seconds&&
+                  std::abs(d.audio_hz-(initial+drift*t))<10.,
+                  "noisy Doppler center outside reference tolerance");
+            if(t<=8.5)++before;else ++after;
+        }
+        check(before>=4&&after>=4,"typed Doppler probes did not track both sides of a fade");
+    }
 }
 void spectrum_history() {
     satellite::Detector detector;

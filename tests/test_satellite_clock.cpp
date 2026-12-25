@@ -80,6 +80,8 @@ void invalidation() {
     check(!f.attempts&&f.clock.status().find("5 min")!=std::string::npos,"hidden page counted as notice");
     f.jump=.5;f.tick(10801);
     check(!f.clock.evidence.proposal(epoch+10802),"external clock jump reused stale votes");
+    f.feed(epoch+10800.);
+    check(!f.clock.can_clear(),"buffered FT reports restored a proposal after an external clock step");
     f.feed(epoch+10815.);f.tick(10815);
     f.clock.cancel();
     check(f.clock.status()=="Off"&&!f.clock.evidence.proposal(epoch+10816),"cancellation lost");
@@ -172,7 +174,7 @@ void reject_during_preparation() {
           f.clock.status()=="Waiting for FT4/FT8 agreement","cancelled preparation wrote or retried");
 }
 
-void drifting(int ppm,bool sparse=false) {
+void drifting(int ppm,bool sparse=false,bool alternating=false) {
     Fixture f;
     f.clock.cancel();
     std::atomic<int> applied=0;
@@ -185,16 +187,18 @@ void drifting(int ppm,bool sparse=false) {
     };
     // Boundary case with regular reports and a daily two-hour interruption.
     // Also try sparse 97-minute opportunities, unequal transmitter timing,
-    // one outlier, and skipped passes. No true time enters the estimator.
+    // one outlier, and skipped passes. The alternating case sees only two
+    // callers per pass. No true time enters the estimator.
     const int interval=sparse?97*60:900;
     for(int t=0;t<=7*86400;t+=5) {
         if(t)offset+=ppm*1.e-6*5.;
         const double utc=epoch+t+offset;
         if(t%interval==0&&(t%86400<51000||t%86400>=58200)) {
-            for(unsigned i=1;i<=(sparse?5u:4u);++i) {
-                const double error=!sparse?0.:i==5?.65:.014*(i-2.5)+.004*std::sin(t+i);
+            for(unsigned i=1;i<=(alternating?2u:sparse?5u:4u);++i) {
+                const auto caller=alternating?i+2*((t/interval)%2):i;
+                const double error=!sparse?0.:i==5?.65:.014*(i-(alternating?1.5:2.5))+.004*std::sin(t+i);
                 const double middle=utc-i*7.5+2.972+2.*1500./299792.458+error;
-                f.clock.evidence.observe_legacy(true,i,middle,30.,1500.,utc);
+                f.clock.evidence.observe_legacy(true,caller,middle,30.,1500.,utc);
             }
         }
         const auto tick=[&] {
@@ -205,7 +209,8 @@ void drifting(int ppm,bool sparse=false) {
         if(!f.clock.status().starts_with("Applying"))continue;
         for(int i=0;i<1000&&!applied;++i)std::this_thread::sleep_for(1ms);
         const int step=applied.exchange(0);
-        std::cout<<"drift "<<ppm<<" ppm at "<<t<<" s, "<<step<<" ms, prior offset "<<offset<<" s\n";
+        std::cout<<(alternating?"alternating pairs ":"")<<"drift "<<ppm<<" ppm at "<<t
+                 <<" s, "<<step<<" ms, prior offset "<<offset<<" s\n";
         check(t-previous>=86400&&announced>=0&&t-announced>=10800,"notice or daily guard was bypassed");
         check(step*ppm<0&&std::abs(step)>=1000&&std::abs(step)<=4320,"FT4 wrap reversed or exceeded adjustment");
         offset+=step*.001;
@@ -223,5 +228,6 @@ int main() try {
     update();below_threshold();invalidation();denied();reject_notice();reject_keeps_daily_limit();
     reject_during_preparation();
     drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
+    drifting(35,true,true);drifting(-35,true,true);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

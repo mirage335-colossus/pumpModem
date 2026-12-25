@@ -1,5 +1,5 @@
 #include "datapump/satellite/observed.hpp"
-#include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/passive_references.hpp"
 #include "datapump/satellite/orbital_files.hpp"
 
 #include <algorithm>
@@ -27,8 +27,9 @@ bool bound(const Predictions& data) {
 bool reference(int id,double hz) {
     return hz>0&&std::ranges::any_of(catalog(),[&](const Mode& mode) {
         if(mode.geostationary()||id!=mode.norad)return false;
-        if(mode.fm_only)return hz==mode.downlink_hz||hz==mode.downlink_hz+alternate_fm_shift_hz(mode);
-        return hz==mode.beacon_hz||hz==mode.auxiliary_beacon_hz;
+        bool found=false;
+        visit_references(mode,[&](PassiveSource,double f){found|=f==hz;});
+        return found;
     });
 }
 std::string stamp(double utc) {

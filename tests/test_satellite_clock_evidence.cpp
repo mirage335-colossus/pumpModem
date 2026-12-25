@@ -138,12 +138,65 @@ void slot_ambiguity() {
         check(!evidence.proposal(epoch+27*3600+90.),"lost FT4 slot count produced a reversed step");
         for(int i=0;i<4;++i)add(evidence,burst(i+1,slots+i,sign*4050,false));
         check(evidence.proposal(epoch+27*3600+90.)==sign*4050,"FT8 did not restore an unambiguous phase");
+        // Three days without a reference can lose an entire FT8 slot too.
+        evidence.adjusted(epoch);
+        constexpr int gap=3*86400/15;
+        for(int i=0;i<4;++i)add(evidence,burst(i+1,gap+i,sign*12960,false));
+        check(!evidence.has_observations(),"multi-day FT8 alias reversed a clock correction");
     }
+}
+
+void returning_callers() {
+    // Two callers per pass from alternating sites cannot form a single
+    // three-way fix. Repeated measurements one orbit apart constrain the
+    // rate. Deliberately vary the absolute phase of each caller.
+    constexpr int interval=97*60/15;
+    const auto run=[&](int outliers,bool split,bool anonymous){
+        SatelliteClockEvidence evidence;
+        for(int pass=0;pass<4;++pass)for(int n=0;n<2;++n) {
+            const int sender=2*(pass%2)+n;
+            const int phase=800+pass*245+sender*8;
+            const bool jump=pass>=2&&sender<outliers;
+            const auto caller=anonymous?2*pass+n+1:sender+1;
+            add(evidence,burst(caller,pass*interval+n,phase+(jump?680:0),pass<2));
+            if(split)add(evidence,burst(caller+10,pass*interval+n,phase-1450,pass<2));
+        }
+        const auto result=evidence.proposal(epoch+4*97*60.);
+        check(!evidence.proposal(epoch+11*3600.),"expired cross-pass timing was extrapolated");
+        return result;
+    };
+    const auto fit=run(0,false,false);
+    check(fit&&std::abs(*fit-1792)<=4,"staggered FT4 and FT8 observations lost clock rate");
+    const auto one_bad=run(1,false,false);
+    check(one_bad&&std::abs(*one_bad-1796)<=4,"one changed transmitter skewed the repeated-caller fit");
+    check(!run(2,false,false),"two returning callers established a clock rate");
+    check(!run(0,true,false),"agreeing drift hid two contradictory phase populations");
+    check(!run(0,false,true),"different callers' offsets were mistaken for oscillator drift");
+    SatelliteClockEvidence busy;
+    for(int pass=0;pass<4;++pass)for(int i=0;i<12;++i) {
+        const unsigned caller=1+2*(pass%2)+i%2;
+        add(busy,burst(caller,pass*interval+i,800+pass*245+int(std::lround(i*.63))));
+    }
+    const auto projected=busy.proposal(epoch+4*97*60.);
+    check(projected&&std::abs(*projected-1780)<4,
+          "repeated CQs on one pass displaced the previous orbit's timing baseline");
+}
+
+void buffered_step() {
+    SatelliteClockEvidence evidence;
+    evidence.adjusted(epoch,-4000);
+    // A pre-step FT4 could have started on the ahead clock. Its fitted
+    // timestamp is later than the new UTC even though it is old evidence.
+    add(evidence,burst(1,0,-1500));
+    check(!evidence.has_observations(),"pre-step burst reused after a backward clock step");
+    add(evidence,burst(1,1,-1500));
+    check(evidence.has_observations(),"post-step burst was blocked");
 }
 }
 
 int main() try {
-    consensus();boundaries();clear_buffered_bursts();slot_ambiguity();calibrated_caller(true);calibrated_caller(false);
+    consensus();boundaries();clear_buffered_bursts();slot_ambiguity();returning_callers();buffered_step();
+    calibrated_caller(true);calibrated_caller(false);
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';return 1;

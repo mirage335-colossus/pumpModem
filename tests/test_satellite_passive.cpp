@@ -1,5 +1,6 @@
 #include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include <algorithm>
@@ -54,6 +55,9 @@ void survey() {
         if(m.beacon_hz)check(refs.contains(m.beacon_hz),"primary skipped");
         if(m.auxiliary_beacon_hz)check(refs.contains(m.auxiliary_beacon_hz),"auxiliary skipped");
         if(m.norad==27607)check(refs.contains(m.downlink_hz+5000),"FM alternate skipped");
+        if(m.norad==25544)
+            check(refs==std::set<double>{145800000.,145825000.,437550000.,437800000.,437825000.}&&
+                  types==std::set{PassiveSource::fm},"incomplete or unsafe ISS survey");
         if(!m.receive_only())check(types.contains(PassiveSource::ft)&&types.contains(PassiveSource::passband),
                                   "traffic starved when beacon silent");
         check(s.data.adjustments.empty()&&s.data.observations.empty(),"silence generated orbital evidence");
@@ -127,18 +131,79 @@ void full_band() {
     const auto& mode=catalog()[allowed[0]];
     const auto& orbit=s.orbits.at(mode.norad);
     const auto band=blind_downlink(mode,500.);
-    std::set<double> centers;
+    std::set<double> centers,beacons;
     // One complete stale-orbit sweep, interrupted by predicted passes.
     const auto start=orbit.epoch_utc()+90*day;
     for(double utc=start;utc<start+6*3600.;utc+=35.) {
         const auto w=s.step(utc,allowed);
         if(w&&w->blind&&w->source==PassiveSource::passband)
             centers.insert(w->plan.rx_dial_hz+1550.);
+        if(w&&w->blind&&w->source==PassiveSource::cw)
+            beacons.insert(w->plan.rx_dial_hz+1550.);
     }
     check(!centers.empty()&&*centers.begin()<=band.low+1.&&*centers.rbegin()>=band.high-1.,
           "absolute passband sweep omitted a shifted edge");
     for(auto it=std::next(centers.begin());it!=centers.end();++it)
         check(*it-*std::prev(it)<=1801.,"gap in overlapping absolute receiver windows");
+    const double f=mode.beacon_hz;
+    check(!beacons.empty()&&*beacons.begin()<=f*(1.-30e-6)+beacon_search_low_hz(mode.norad,f)+1.&&
+          *beacons.rbegin()>=f*(1.+30e-6)+beacon_search_radius_hz-1.,
+          "blind search skipped a displaced beacon edge");
+    for(auto it=std::next(beacons.begin());it!=beacons.end();++it)
+        check(*it-*std::prev(it)<=701.,"gap in narrow beacon acquisition");
+}
+void follow_blind_arc() {
+    Station s;
+    const auto& orbit=s.orbits.at(44909);
+    const std::array allowed{index_of(44909)};
+    const double t=orbit.epoch_utc()+90*day;
+    auto p=orbit.at(t,s.site).value();
+    s.data.site=s.site={-p.latitude_deg,std::remainder(180+p.longitude_deg,360.),0};
+    const auto w=s.step(t,allowed);
+    check(w&&w->blind&&w->source==PassiveSource::cw,"no blind carrier window");
+    const auto dial=w->plan.rx_dial_hz;
+    double previous=dial;
+    int retunes=0;
+    for(int j=1;j<=42;++j) {
+        const auto visit=s.step(t+j,allowed);
+        check(visit&&visit->source==PassiveSource::cw,"lost moving beacon dwell");
+        const double here=visit->plan.rx_dial_hz;
+        if(previous!=here) {previous=here;++retunes;continue;} // actual tuning gap
+        const double audio=dial+1550.+100.-42.*j-here;
+        if(std::abs(audio-1550.)<=360.)
+            s.scan.observe({allowed[0],here,{Detection::power,t+j,audio,15.}},t+j);
+    }
+    const auto& arc=s.data.observations.at(44909);
+    check(retunes>=3&&retunes<=10&&arc.size()>=6&&arc.back().utc-arc.front().utc>=30.,
+          "carrier crossed the blind tile before a usable arc was measured");
+    for(const auto& sample:arc)
+        check(!sample.receiver_tag&&std::abs(sample.received_rf_hz-(dial+1650.-42.*(sample.utc-t)))<.01,
+              "blind following changed an absolute sample or learned a trim");
+    check(s.data.adjustments.empty(),"single blind arc authorized an orbit change");
+}
+void intermittent_reference() {
+    Station s;
+    const auto& orbit=s.orbits.at(44881);
+    const std::array allowed{index_of(44881)};
+    const double t=orbit.epoch_utc()+90*day;
+    auto p=orbit.at(t,s.site).value();
+    s.data.site=s.site={-p.latitude_deg,std::remainder(180+p.longitude_deg,360.),0};
+    const auto w=s.step(t,allowed);
+    check(w&&w->blind&&w->source==PassiveSource::carrier,"no intermittent reference");
+    // One measurable center per burst, a long first wait and a lost cycle.
+    // Before the fifth burst a fit has only two usable samples (onset
+    // and confirmation). The survey must keep listening to complete it.
+    for(int j=1;j<=56;++j) {
+        const auto visit=s.step(t+j,allowed);
+        check(visit&&visit->reference_hz==w->reference_hz,"left the interrupted reference early");
+        if(j%7!=0||j==21)continue;
+        const auto dial=visit->plan.rx_dial_hz;
+        const double audio=w->reference_hz+230.-8.*j-dial;
+        if(std::abs(audio-1550.)<360.)
+            s.scan.observe({allowed[0],dial,{Detection::power,t+j,audio,14.}},t+j);
+    }
+    check(s.scan.status().find("1 usable arcs")!=std::string::npos&&s.data.observations.empty()&&
+          s.data.adjustments.empty(),"missed a sparse arc or promoted it to direct CW evidence");
 }
 void preempt_blind() {
     Station s;
@@ -152,6 +217,62 @@ void preempt_blind() {
     check(w&&w->blind,"blind preemption fixture did not start out of view");
     for(int dt=-9;dt<=8;++dt)w=s.step(pass->start_utc+dt,allowed);
     check(w&&!w->blind&&w->position.elevation_deg>=5.,"blind dwell blocked a rising satellite");
+}
+void provisional_telemetry(bool fixed_audio=false) {
+    Station s;
+    const auto index=index_of(39444);
+    const std::array only{index};
+    const std::array both{index,index_of(44909)};
+    const auto& orbit=s.orbits.at(39444);
+    const double t=orbit.epoch_utc()+90*day;
+    const Adjustment displaced{1000.,0.,t};
+    const auto peak=adjusted_position(orbit,t,s.site,displaced).value();
+    s.data.site=s.site={peak.latitude_deg,peak.longitude_deg,0};
+    // Make another eligible target visible as soon as we add it to the
+    // allowed set, halfway through the measured telemetry arc.
+    auto other=orbit.mean_elements_at(t+1000.).value();
+    other.node_deg+=1000.*360./86164.;
+    const auto competitor=Orbit::from_observed_elements(44909,t,other,0.);
+    s.data.elements[44909]=competitor.tle(44909);
+    s.orbits.insert_or_assign(44909,Orbit(s.data.elements.at(44909)));
+    check(s.orbits.at(44909).at(t+12.,s.site)->elevation_deg>5.,"missing competing pass");
+    const auto first=s.step(t,only);
+    check(first&&first->blind&&first->probe==CenterProbe::bpsk,"expected blind BPSK channel");
+    for(int dt:{1,7,13,19,25,31}) {
+        if(fixed_audio&&dt>19)break;
+        const auto w=dt<13||fixed_audio?s.step(t+dt,only):s.step(t+dt,both);
+        check(w&&w->index==index&&w->probe==CenterProbe::bpsk,
+              "another predicted survey cut a productive blind arc short");
+        const auto p=adjusted_position(orbit,t+dt,s.site,displaced).value();
+        const double audio=fixed_audio?1550.:w->reference_hz*(1.-p.range_rate_km_s/light)-w->plan.rx_dial_hz;
+        check(audio>700.&&audio<2300.,"lost a sparse center outside the original filter");
+        Detection d{Detection::power,t+dt,audio,14.};
+        d.center_probe=w->probe;
+        s.scan.observe({index,w->plan.rx_dial_hz,d,{}},t+dt);
+        s.step(t+dt+.5,only);
+    }
+    check(s.scan.status().find("Unverified search only")!=std::string::npos,
+          "provisional telemetry was not identified");
+    if(fixed_audio) {
+        check(s.scan.status().find("0 usable arcs")!=std::string::npos,
+              "a fixed audio center manufactured a moving arc across retunes");
+        const auto next=s.step(t+70.,only);
+        check(next&&next->blind&&s.data.adjustments.empty()&&s.scan.export_summary(s.data,t+70.).empty(),
+              "a fixed audio center steered a later search");
+        return;
+    }
+    const auto follow=s.step(t+70.,only);
+    check(follow&&!follow->blind&&follow->position.elevation_deg>5.,
+          "confirmed motion did not guide passive acquisition");
+    const auto [operational,fit]=s.scan.reception(s.data,orbit,t+70.);
+    check(operational.same_propagator(orbit)&&fit==Adjustment{}&&
+          s.data.adjustments.empty()&&s.scan.export_summary(s.data,t+70.).empty(),
+          "one telemetry arc changed operational predictions");
+    const auto blind=s.step(t+500.,only);
+    check(blind&&blind->blind,"a provisional hint hid the independent blind search");
+    const auto nominal=s.step(t+1000.,only);
+    check(nominal&&!nominal->blind&&nominal->position.elevation_deg>=5.,
+          "a speculative phase suppressed the original pass");
 }
 void eligibility() {
     std::vector<BeaconSample> reference;
@@ -314,5 +435,5 @@ void reacquire() {
     check(!s.scan.step(s.data,s.orbits,s.site,allowed,t+1201,5,999),"unbound receiver was used");
 }
 }
-int main() try {survey();reacquire();overlap();crowded_blind_sweep();full_band();eligibility();preempt_blind();telemetry();clock_transition();}
+int main() try {survey();reacquire();overlap();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);telemetry();clock_transition();}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

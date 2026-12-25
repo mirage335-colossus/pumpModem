@@ -457,7 +457,15 @@ struct Recovery::Impl {
                 p.erase(p.begin() + remove);
             }
         }
-        if (passes.size() > 6) passes.erase(passes.begin(), passes.end() - 6);
+        // A fleeting detection during an overlap or a fade must not keep
+        // evicting entire training passes. Preserve the open pass so it can
+        // still mature. Never discard a complete but disagreeing holdout
+        // in preference to another complete pass.
+        while (passes.size() > 6) {
+            const auto open=std::prev(passes.end());
+            auto partial=std::find_if(passes.begin(),open,[](const Pass& p){return !p.ready();});
+            passes.erase(partial==open?passes.begin():partial);
+        }
         return true;
     }
 };
@@ -478,15 +486,40 @@ void Recovery::seed(const Orbit& orbit, Site site, double frequency, double utc,
         impl_->last_attempt = latest.samples.back().utc;
 }
 
-std::vector<std::pair<double, double>> Recovery::samples() const {
+std::vector<std::pair<double, double>> Recovery::samples(History selection) const {
     std::vector<std::pair<double, double>> out;
-    for (const auto& pass : impl_->passes)
+    for (const auto& pass : impl_->passes) {
+        if (selection==History::complete&&!pass.ready()) continue;
         for (auto s : pass.samples) out.emplace_back(s.utc, s.rf);
+    }
     return out;
 }
 
 std::size_t Recovery::ready_passes() const {
     return static_cast<std::size_t>(std::ranges::count_if(impl_->passes, &Pass::ready));
+}
+
+std::optional<double> Recovery::search_phase(const Orbit& orbit,double since) const {
+    const auto& d=*impl_;
+    if(d.parent!=orbit.gp()||d.passes.empty()||!std::isfinite(since))return {};
+    const auto& samples=d.passes.back().samples;
+    Pass arc;
+    for(auto s:samples)if(s.utc>=since)arc.samples.push_back(s);
+    const auto period=orbit.period_seconds();
+    if(!(period>=3000.&&period<=9000.)||!arc.ready()||
+       arc.samples.front().rf-arc.samples.back().rf<100.)return {};
+    // Search only after a material miss. The spacecraft and receiver
+    // contribute an unknown common bias, just as for a multi-pass fit.
+    const std::vector<Pass> one{arc};
+    if(score(orbit,d.site,d.frequency,one,1,{}).rms<30.)return {};
+    std::optional<double> unique;
+    for(double x:phase_seeds(orbit,d.site,d.frequency,arc,period)) {
+        const auto result=score(orbit,d.site,d.frequency,one,1,{x,0.,arc.middle()});
+        if(result.rms>15.)continue;
+        if(unique)return {};
+        unique=x;
+    }
+    return unique;
 }
 
 std::optional<Recovery::Spread> Recovery::spread(const Orbit& orbit,Adjustment a,unsigned radius) const {

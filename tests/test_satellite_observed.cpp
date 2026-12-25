@@ -50,6 +50,20 @@ int main() {
     ObservedStore writer,reader;
     const auto root=tmp.path;
     require(reader.read(root,data,now).empty()&&!fs::exists(root/"observed"),"Read created files");
+    {
+        Temp other;
+        ObservedStore store;
+        auto iss=fit(data,25544,now,145800000.,15.);
+        for(double hz:{145800000.,145825000.,437550000.,437800000.,437825000.}) {
+            iss.reference_hz=hz;
+            store.save(other.path,data,{{25544,iss}},iss.verified);
+            require(store.read(other.path,data,iss.verified,true).at(25544).reference_hz==hz,
+                    "lost a surveyed ISS reference on restart");
+            iss.verified+=60.;
+        }
+        iss.reference_hz=145990000.;
+        refuses([&]{store.save(other.path,data,{{25544,iss}},iss.verified);});
+    }
     auto unbound=data;
     unbound.receiver_tag=0;
     refuses([&]{writer.save(root,unbound,{{slow,a}},now);});

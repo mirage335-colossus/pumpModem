@@ -489,6 +489,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_satellite_clock_evidence PRIVATE datapump_gui_application datapump_legacy_ftx datapump_legacy)
   target_link_libraries(test_satellite_clock_receipt PRIVATE datapump_gui_application)
   target_link_libraries(test_satellite_passive PRIVATE datapump_gui_application)
+  target_link_libraries(test_satellite_relay_maintenance PRIVATE datapump_gui_application)
   target_link_libraries(test_satellite_passive_year PRIVATE datapump_gui_application)
   target_link_libraries(test_satellite_cw PRIVATE datapump_legacy_ftx datapump_legacy)
   # Fixed-time geometry tests link their own dated element snapshot. The

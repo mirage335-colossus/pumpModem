@@ -2153,23 +2153,60 @@ automatic file saving.
 
 The survey visits each source separately. Priority depends on visibility,
 time since the last visit, orbit uncertainty, elevation and recent activity.
-An ordinary visit lasts up to 24 seconds for a reference or 33 seconds for
-an FT window. A moving signal or decode can extend it to 65 or 68 seconds
-respectively. Matrix can interrupt any visit. Repeated misses widen the
+An ordinary visit lasts up to 24 seconds for CW or telemetry, 38 seconds
+for intermittent carriers, 45 seconds for FM and 33 seconds for an FT
+window. A blind FM search tries the next tile after 16 seconds of silence.
+When predicted displacement exceeds 8 km, two missed FM visits also
+trigger this shorter dwell and every third visit can search the full
+Doppler range, one tile at a time.
+The survey revisits recently heard FM frequencies more often while
+continuing to check the other modes. The longer visits allow several
+bursts despite an interruption.
+A detected reference can extend a visit to 65 seconds and a decoded FT
+signal can extend it to 68 seconds. Matrix can interrupt any visit. Repeated misses widen the
 search while retaining regular visits near the expected frequency. If
 the forecast has aged enough to put visibility in doubt, gaps between
 predicted passes also allow fixed-dial searches across the Doppler range.
-A visible pass preempts this blind search. The receiver keeps separate
+A visible pass preempts a silent blind search. The receiver keeps separate
 positions in its predicted and blind sweeps. Blind passband visits step
 through absolute downlink frequencies at most 1.8 kHz apart, including
 the Doppler limits and known relay displacement. This avoids repeatedly
 missing the same strips of spectrum when passes interrupt the sweep.
+Blind CW visits use overlapping centers at most 700 Hz apart, including
+the full displaced RS-44 range. On a confirmed falling arc, the tuner can
+move the filter to keep the carrier in view. The fitter still receives the
+original measured RF. The search displacement never becomes a saved trim.
 
 | Signals | What can improve |
 | --- | --- |
 | RS-44, AO-7 A and B, FO-29 and LASARsat CW | A moving reference can support a [direct-beacon correction](#passive-recovery) and a local orbit estimate. |
-| AO-73 and historical JO-97 BPSK, TO-108 at 145.910 and 145.890 MHz, ISS and SO-50 FM including SO-50's alternate channel | Each frequency has its own motion history. A stable center can support a local receive estimate. The receiver does not need to interpret telemetry packets. Modulation, intermittent operation and the narrow USB filter can prevent a usable measurement. |
+| AO-73 and historical JO-97 BPSK, TO-108 at 145.910 and 145.890 MHz, ISS and SO-50 FM including SO-50's alternate channel | Each frequency has its own motion history. A stable center can support a local receive estimate. Modulation, intermittent operation and the narrow USB filter can prevent a usable measurement. |
 | FT4 and FT8 on linear relays | The survey revisits the usual calling window and steps across the rest of the passband in overlapping windows. [Independent caller tracks](#learn-from-other-stations-without-a-beacon) can support a local timing correction even if the spacecraft beacon is silent. |
+
+The survey also visits the [ARISS downlinks](https://www.ariss.org/contact-the-iss.html)
+at 145.800 MHz for voice, 145.825 and 437.825 MHz for packet, and
+437.550 MHz for SSTV, alongside the 437.800 MHz repeater. These are
+possible sources of moving FM centers. Availability depends on the station's
+operating mode. No packets or images are needed, and the additional receive
+frequencies do not create transmit presets.
+
+**Unverified search only** is a temporary way to aim the survey when a
+predicted pass is badly displaced. A measured FM or BPSK center can guide
+the current dwell. The tuner moves the expected tone 250 Hz to the
+opposite side of the filter midpoint. A later reading must move by at
+least 32 Hz in audio in the expected direction. This prevents a fixed
+audio artifact from following the dial and imitating Doppler. The measured
+RF must also agree before the survey can try that timing again.
+A separate search fits a unique falling arc
+while allowing a constant frequency bias. Such hints expire within a day.
+They cannot move a scheduled pass, set the clock or update a saved orbit.
+The original forecast and independent blind sweeps remain available.
+A productive blind visit can finish its short arc when another survey
+target rises. A protected Matrix reception or transmit window takes
+priority over either survey visit.
+Brief glimpses remain available to complete a pass. When the six-pass
+history fills, an incomplete older pass gives way ahead of a complete one,
+regardless of how well any observation agrees with a prediction.
 
 **Checked RX orbit** means the receiver has tested a new local trajectory.
 For **Exact site** or a **5 mile** radius, the native fitter can refine
@@ -2177,11 +2214,25 @@ six orbital elements from five or six passes of one moving reference.
 It estimates a constant frequency bias on the training passes, then checks
 both later passes without adjusting the bias. Each check must improve the
 previous prediction by more than 1 Hz and have at most 15 Hz RMS error.
-With four training passes spanning at least two days it can also test
+When either check already fits a published orbit within half a spectrum
+bin (about 3.9 Hz), the survey retains the published elements. This limits
+the effect of small transmitter frequency changes on the orbit fit.
+For up to 14 days after local verification, an expired or rejected orbit
+can still suggest where to listen and provide starting values for a new
+fit. It cannot extend the validity of the operational predictions.
+The fitter checks both later passes against the active forecast. A change
+of receiver, site, publication or time reference invalidates the search
+history for affected satellites.
+
+With four training passes spanning at least two days the fitter can also test
 an effective drag term, retaining it only with additional improvement on
 both checks. Two fresh passes can confirm a good trajectory again. Poor
 agreement can retire it sooner. Without validation it expires after seven
 days for RS-44, AO-7 and FO-29, or two days for the other LEOs.
+
+See the [cold-start and shared-radio tests](../_ref/satellite/Astra-6.3/forecast-aging.md#cold-start-and-mixed-signal-replays)
+for the measured limits of this strategy, including large ISS changes.
+See [Auto clock](legacy-clock.md) for the separate timing requirements.
 
 Both live schedulers prefer a current, independently checked whole orbit
 for the same parent, station, radius and receiver. The replacement already

@@ -1,6 +1,9 @@
 #include "datapump/satellite/relay_tracking.hpp"
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/passive.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -52,6 +55,88 @@ void pass(RelayTracking& track,const Orbit& orbit,const Mode& mode,Site site,
         track.observe(orbit,site,mode,5,d,dial,rf);
     }
     track.advance(peak+2400.);
+}
+
+// Inject only complete FT4 detections which fit the actual single-radio
+// schedule. The survey has to find callers between telemetry and passband
+// visits. It gets neither a beacon nor the transmitter's nominal tone.
+void survey_without_beacon() {
+    constexpr std::size_t index=1; // JO-97, with its optional telemetry silent.
+    const auto& mode=catalog()[index];
+    const Site site{30.5129,-97.8187,0};
+    Predictions data;
+    data.site=site;
+    data.bind_receiver(45);
+    data.elements=builtin_elements();
+    const Orbit parent(data.elements.at(mode.norad));
+    const std::map<int,Orbit> orbits{{mode.norad,parent}};
+    const auto times=peaks(parent,site,9);
+    PassiveSurvey survey;
+    constexpr double shift=89.9,slot=7.5,clock=2.25;
+    // One FT4 transmission at most per slot, three alternating callers
+    // per pass and a receiver clock that runs 2.25 seconds behind UTC.
+    unsigned traffic=0,received=0;
+    bool telemetry=false,passband=false;
+    for(unsigned i=0;i<8;++i) {
+        const auto peak=times[i];
+        double dial=0,held_since=0;
+        for(double now=slot*std::floor((peak-360.)/slot);now<peak+360.;now+=.5) {
+            const auto w=survey.step(data,orbits,site,std::array{index},now-clock,5.,45,clock);
+            check(!w||(w->plan.receive_only&&!w->plan.tx_dial_hz&&!w->plan.tx_power_watts),
+                  "passive FT survey enabled transmit");
+            if(!w) {dial=0;continue;}
+            telemetry|=w->source==PassiveSource::telemetry;
+            passband|=w->source==PassiveSource::passband;
+            if(w->plan.rx_dial_hz!=dial) {
+                dial=w->plan.rx_dial_hz;
+                held_since=now;
+            }
+            if(std::fmod(now,slot)!=6.)continue;
+            const auto seq=static_cast<unsigned>(now/slot);
+            if(seq%5==0)continue; // intermittent traffic
+            const unsigned caller=seq%3;
+            const double t=now-3.,tone=145857000.+180.*caller;
+            const auto truth=[&](double dt) {
+                return adjusted_position(parent,t+dt,site,{shift,0,t});
+            };
+            const auto mid=truth(0),left=truth(-2.),right=truth(2.),start=truth(-3.),finish=truth(3.);
+            check(mid&&left&&right&&start&&finish,"FT survey truth propagation failed");
+            if(std::min(start->elevation_deg,finish->elevation_deg)<5.)continue;
+            ++traffic;
+            // A held physical USB dial must pass the whole modulation
+            // after settling. Disallow slots straddling a radio retune.
+            const auto audio=[&](const Position& p){return tone*(1-p.range_rate_km_s/c)-dial;};
+            if(now-held_since<6.||audio(*finish)<400.||audio(*start)>2515.)continue;
+            const double measured=(audio(*right)-audio(*left))/4.+.02*std::sin(t);
+            Detection d{Detection::ft4,t-clock,audio(*mid),0,Site{30.5,-97.,0}};
+            d.track=FrequencyTrack{measured-w->slope_hz_s,.04,20.,4.,100+3*i+caller};
+            survey.observe({index,dial,d,w->slope_hz_s},now-clock);
+            ++received;
+        }
+        const auto end=peak+3000.;
+        survey.step(data,orbits,site,std::array{index},end-clock,5.,45,clock);
+        const auto fit=survey.receive_fit(mode.norad,end);
+        if(i+1<RelayTracking::required_passes)
+            check(!fit,"relay traffic was promoted before the validation passes");
+    }
+    check(telemetry&&passband&&received>0&&received<traffic,"fixture did not exercise competing survey visits");
+    const auto t=times[8];
+    const auto [orbit,fit]=survey.reception(data,parent,t);
+    check(orbit.same_propagator(parent)&&std::abs(fit.shift_seconds-shift)<=.5,
+          "scheduled FT4 alone did not correct a stale receive forecast");
+    const auto raw=parent.at(t,site);
+    const auto corrected=adjusted_position(orbit,t,site,fit);
+    const auto actual=adjusted_position(parent,t,site,{shift,0,t});
+    check(raw&&corrected&&actual,"held-out pass propagation failed");
+    const auto error=[&](const Position& p) {
+        return mode.downlink_hz*std::abs(p.range_rate_km_s-actual->range_rate_km_s)/c;
+    };
+    check(error(*raw)>100.&&error(*corrected)<10.,"FT4 survey failed to improve later Doppler");
+    std::cout<<"Silent beacon · JO-97 · FT4 slots captured "<<received<<'/'<<traffic
+             <<" · later Doppler error "<<error(*raw)<<" -> "<<error(*corrected)<<" Hz\n";
+    check(data.adjustments.empty()&&data.observations.empty()&&!survey.take_changed()&&
+          !survey.receive_orbit(mode.norad,t)&&survey.take_receive_change(),
+          "FT-only forecast must change listening only");
 }
 
 void wide_and_renew() {
@@ -133,6 +218,7 @@ void reject_weak_evidence() {
 }
 int main() try {
     wide_and_renew();
+    survey_without_beacon();
     reject_weak_evidence();
     std::cout<<"Satellite relay maintenance checks passed\n";
 } catch(const std::exception& e) {

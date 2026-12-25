@@ -83,7 +83,9 @@ the system clock as it currently stands.
   follow drift across a slot boundary if only one slot fits the elapsed
   drift allowance and 200 ms tolerance. If a long gap makes two slots
   possible, it waits for unambiguous evidence. FT8 can cover the full
-  allowance. Start with the computer clock within a few seconds of UTC.
+  allowance, but a long enough outage can lose even the 15-second
+  slot count. Check the host UTC against an independent source after a
+  long interruption. Start with the computer clock within a few seconds of UTC.
 - The receiver compares fitted burst midpoints with the local slot
   schedule and estimates both propagation legs using the local slant
   range. It needs at least three distinct callers and two different
@@ -100,6 +102,15 @@ the system clock as it currently stands.
   at least two thirds of them. A fit projects the votes to now at up to
   50 ppm. This keeps an ordinary slow change from repeatedly restarting
   the notice. An abrupt revision still starts a fresh notice.
+- With too few callers in one pass, the receiver also compares each
+  returning caller's measurements at least an hour apart. Within-caller
+  differences cancel a constant transmitter delay. Each caller contributes
+  one median drift estimate. At least three and at least two thirds of
+  the returning callers must agree within 6 ppm of the fitted rate.
+  When the five readings for a caller fill up, repeated CQs within ten
+  minutes give way to observations from separate passes. The normal
+  independent caller, phase, slot and age checks still apply. No single
+  transmitter can set the clock.
 - The limit is one successful adjustment per rolling 24 hours. Data Pump
   can display the three-hour notice during the daily waiting period.
   A slow clock can reach the daily limit a few seconds late. If only
@@ -125,15 +136,34 @@ The one-second threshold and notice govern changes to the system clock.
 The receive estimate does not move a scheduled launch, set the radio's
 transmit frequency or generate a reply.
 
+The native `test_matrix_audio --live-satellite-tuning` check sends two
+simulated pages through one open audio stream. It changes the receive
+timing between pages, then separately models the host clock taking over
+a four-second correction. Both pages decoded in each case and completed
+after five quiet slots. Keeping the stale correction on the second page
+failed the corresponding single-page control. This tests timing handoff
+with generated audio. It does not establish reception through a real relay.
+
 The native `satellite_clock` test advances a simulated station by seven
 days with a fake clock setter. The ±50 ppm cases use four regularly
 heard callers. The ±35 ppm cases use 97-minute opportunities, varying
 caller errors and a fifth caller 650 ms off time. Both include daily
 reception gaps. All four cases made seven adjustments with less than
 15 ms residual error immediately after each step. This is a test of the
-estimator under those assumptions. At 50 ppm the entire daily allowance
-is already consumed. Longer outages, delays for protected radio work or
-an incorrect initial clock can leave the station outside the allowed range.
+estimator under those assumptions. A second ±35 ppm test alternates two
+pairs of callers every 97 minutes with two hours of silence each day.
+Each sign produced seven adjustments, within 7 ms immediately after each
+step. Before cross-pass drift estimation, the slow-clock trial produced
+none. Buffered signals from before a clock step cannot vote on the new
+time base.
+
+At 50 ppm the entire daily allowance is already consumed. A separate
+stress trial with alternating callers, +50 ppm and jitter stalled after
+two updates. The clock error can cross 4.32 seconds before another change
+is permitted. Longer outages, delays for protected radio work or an
+incorrect initial clock can likewise leave the station outside the allowed
+range. Check UTC independently in this case. A beacon's Doppler curve alone
+cannot supply the missing UTC slot count.
 
 FT timing is unauthenticated. It estimates the nearest slot using the
 host's date and time. Whole-slot errors, correlated sender errors,

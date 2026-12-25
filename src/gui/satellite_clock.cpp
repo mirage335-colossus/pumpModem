@@ -45,7 +45,7 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
             const bool recorded=worker_.get();
             status_="Applied "+amount(applying_)+(recorded?" · daily limit":" · clock receipt failed");
             success_=now;receipt_=utc;checked_=true;
-            evidence.adjusted(utc);clear_notice();
+            evidence.adjusted(utc,applying_);clear_notice();
             last_tick_=now;last_utc_=utc;
             return;
         } catch(const std::exception&) {
@@ -60,9 +60,12 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
     if(!std::isfinite(utc)||utc<1||utc>253402300799.) {cancel();return;}
     const double elapsed=last_tick_?duration<double>(now-*last_tick_).count():0.;
     const bool jumped=discontinuity(now,utc);
+    const double old_utc=last_utc_.value_or(utc)+elapsed;
     last_tick_=now;last_utc_=utc;
     if(jumped) {
-        evidence.reset();clear_notice();checked_=false;
+        // Discard pre-step decoder output. A large manual rollback must
+        // not suppress new observations beyond the 90 s decode horizon.
+        evidence.reset(std::clamp(old_utc,utc,utc+90.));clear_notice();checked_=false;
         status_="Clock changed · collecting new timing";
         return;
     }

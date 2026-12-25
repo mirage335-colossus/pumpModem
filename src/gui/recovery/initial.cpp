@@ -247,7 +247,7 @@ std::optional<InitialOrbit> refine(const Fit& fit,Params q,std::stop_token stop)
 }
 
 std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
-        std::span<const std::pair<double,double>> samples,std::stop_token stop) {
+        std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed) {
     if(stop.stop_requested()||samples.size()>96||samples.size()<18||
        !(ref>=1.e7&&ref<=1.e9)||!(std::abs(site.latitude_deg)<=90)||
        !(std::abs(site.longitude_deg)<=180)||!(site.altitude_m>=-1000&&site.altitude_m<=10000)||
@@ -272,7 +272,8 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
     const double first=arcs.front().front().utc,last=arcs[train-1].back().utc;
     if(last-first<2*3600.)return {};
     const double epoch=(first+last)*.5;
-    const auto mean=parent.mean_elements_at(epoch);
+    if(seed&&seed->norad()!=parent.norad())return {};
+    const auto mean=(seed?*seed:parent).mean_elements_at(epoch);
     if(!mean||mean->revs_per_day<low||mean->revs_per_day>high)return {};
     const auto parameters=[](const satellite::MeanElements& m) {
         return Params{wrap(m.mean_anomaly_deg+m.perigee_deg),m.revs_per_day,m.inclination_deg,m.node_deg,
@@ -377,6 +378,11 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
             return std::sqrt(error/arcs[i].size());
         };
         const double original=parent_visible?rms(parent,parent_bias):1.e9;
+        // A transmitter wandering by a few hertz can mimic an orbital
+        // change, particularly at HF. Retain a publication already within
+        // half a power-spectrum bin on either check. A rolling observed
+        // orbit still needs its independent renewal checks.
+        if(parent.published()&&original<7.8125/2.)return {};
         const double zero=rms(best->orbit,best->bias_hz[0]);
         zero_ok&=zero<=15.&&zero+1.<original;
         best->rms_hz=std::max(best->rms_hz,zero);

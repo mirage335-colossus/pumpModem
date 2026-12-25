@@ -57,10 +57,15 @@ public:
     // is treated as already used. A partial group can still be completed.
     void seed(const Orbit&, Site, double beacon_hz, double utc,
               double received_rf_hz);
-    // Chronologically sorted retained {UTC, absolute RF Hz}, at most 96.
-    std::vector<std::pair<double, double>> samples() const;
+    // Snapshots retain partial passes. Orbit fitting uses the same complete
+    // passes as the phase estimator, without selecting on fit residuals.
+    enum class History { all, complete };
+    std::vector<std::pair<double, double>> samples(History = History::all) const;
     // Pass groups with enough time coverage and samples for validation.
     std::size_t ready_passes() const;
+    // Unverified phase from the last arc. Only to point a passive search
+    // at a repeated opportunity. Never a forecast or a validated update.
+    std::optional<double> search_phase(const Orbit&,double since) const;
     // Local phase and rate sensitivity of a validated correction, after
     // removing a constant RF intercept. Requires retained direct-beacon
     // measurements through the validation pass. No covariance is inferred.
