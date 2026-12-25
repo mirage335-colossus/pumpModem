@@ -23,6 +23,9 @@ public:
     };
     static constexpr auto minimum=std::chrono::seconds(30),maximum=std::chrono::seconds(180);
     static constexpr double drift_factor=2.25;
+    // A catalog-backed vector may replace a valid all-traffic vector only
+    // when it is independently better constrained and grossly different.
+    static bool catalog_can_override(const Result& ordinary,const Result& catalog);
     void begin(Time now,ScanStation site,double shift_ppm=.5,double baseband_ppm=50);
     void clear() {*this=FtMotion{};}
     bool recording() const {return state_==State::parked;}
@@ -33,7 +36,7 @@ public:
     bool observe(const legacy::FtxCalibration&,std::uint64_t dial,bool ft4,
                  std::int64_t slot_ms,Time measured,Time now,std::uint64_t segment=1,
                  double shift_hz=0,double sample_ppm=0,bool catalog_matched=false);
-    // Withdraw one caller after a contradictory identity/grid observation.
+    // Withdraw one caller after a contradictory same-slot identity/grid collision.
     void exclude(std::uint32_t station);
     std::optional<Result> estimate(Time now) const;
     std::string status(Time now) const;
@@ -60,8 +63,14 @@ private:
     std::array<Source,capacity> sources_{};
     unsigned size_=0;
     double parked_drift_=0,span_=0;
-    bool catalog_locked_=false;
-    std::optional<Result> previous_,candidate_,confirmed_;
+    struct FitTrack {
+        std::optional<Result> previous,current;
+        std::int64_t current_slot=0;
+    };
+    FitTrack ordinary_,catalog_;
+    bool ordinary_baseline_valid_=false,catalog_baseline_valid_=false;
+    double catalog_parked_drift_=0,catalog_span_=0;
+    std::optional<Result> confirmation(const FitTrack&) const;
     bool qualified(const Source&,Time now) const;
     std::optional<Result> fit(Time now,bool baseline,bool catalog_only=false) const;
     void end(State state) {clear();state_=state;}

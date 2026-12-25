@@ -51,7 +51,7 @@ struct Scene {
     }
     CommunityGnss::Snapshot snapshot() const {return CommunityGnss::measure(survey,now,pair());}
     bool feed(Claim claim,int slot,int ms,Relay relay={},bool mobile=false,
-              std::string_view source="radio",unsigned hz=144174000) {
+              std::string_view source="radio",unsigned hz=144174000,double ppm=-3.,double timing_samples=40.) {
         using namespace legacy;
         const auto mode=relay?Mode::ft4:Mode::ft8;
         const auto t=slot*FtSlot::period(mode);
@@ -60,7 +60,7 @@ struct Scene {
         Detection hit{{mode,1500,1,false},"not a GNSS input"};
         hit.ft_start_utc=date+t+FtSlot::offset(mode)-milliseconds(ms);
         hit.sample_end=ftx_waveform_samples(mode);
-        hit.ft_calibration=FtxCalibration{claim.station,0,40,-3,1,1500,0,claim.grid};
+        hit.ft_calibration=FtxCalibration{claim.station,0,timing_samples,ppm,1,1500,0,claim.grid};
         hit.ft_calibration->catalog_ineligible=mobile;
         return survey.observe(hit,row,source,0.,now,pair(),relay?std::optional{0.}:std::nullopt,relay);
     }
@@ -80,18 +80,137 @@ void preference() {
     check(hint&&hint->site==result.area->site&&hint->local,"scanner region bypassed catalog preference");
     CommunityGnss out;
     out.update(s.survey,s.now,s.pair(),false);
-    check(out.status(s.now,false).find("Grid matches")!=std::string::npos,"preference invisible");
+    check(out.status(s.now,false).find("Catalog comparison used")!=std::string::npos,"preference invisible");
     const auto file=result.record(s.now,s.pair().wall_us/1000);
     check(file.size()<1024&&file.find("12668254")==file.npos&&file.find("not a GNSS input")==file.npos&&
         file.find("\"offset_ms\":40.0")!=file.npos,"export disclosed station or replaced measured time");
-    // Explicitly matching, but incompatible, *independent* local and
-    // timing groups. Even the six vs five imbalance cannot settle this.
+    // Two incompatible groups of matching calls disable the cross-check.
+    // This must not veto either ordinary majority.
     for(unsigned i=0;i<5;++i)s.feed(northeast[i],8+i/3,-600);
     const auto conflict=s.snapshot();
-    check(conflict.conflict&&!conflict.phase&&!conflict.area&&!s.survey.region.estimate(s.now),
-          "two viable catalog groups were resolved by station count");
+    check(!conflict.conflict&&conflict.phase&&!conflict.phase->catalog_supported&&
+          conflict.phase->value==-600&&conflict.area&&!conflict.area->catalog_supported&&
+          conflict.area->site.longitude_deg> -85&&s.survey.region.estimate(s.now),
+          "ambiguous comparison suppressed ordinary majorities");
     s.now+=16min;
     check(!s.snapshot().phase&&!s.snapshot().area,"catalog outlived live evidence");
+}
+void ordinary_first() {
+    Scene s;
+    for(unsigned i=0;i<6;++i)s.feed(southwest[i],i/3,40);
+    for(unsigned i=0;i<8;++i)
+        s.feed({300+i,southwest[i%6].grid},2+i/4,120,{},false,"radio",144174000,4.);
+    const auto mixed=s.snapshot();
+    const auto audio=s.survey.frequency.result();
+    check(mixed.phase&&!mixed.phase->catalog_supported&&mixed.phase->count==14&&
+          std::abs(mixed.phase->value-1200./14)<.01&&mixed.area&&mixed.area->senders==14&&
+          !mixed.area->catalog_supported&&audio.count==14&&!audio.catalog_supported&&
+          std::abs(audio.value-1.)<.001,"matching calls monopolized a compatible live fit");
+
+    // About 770 km between centers. Both regions have a 200 mi radius,
+    // leaving a small gap. Even disjoint majority groups deserve tolerance.
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)s.feed(southwest[i],i/3,40);
+    for(unsigned i=0;i<10;++i)
+        s.feed({400+i,std::uint16_t(southwest[i%6].grid+40)},2+i/5,-460,{},false,"radio",144174000,20.);
+    const auto near=s.snapshot();
+    check(near.area&&!near.area->catalog_supported&&near.area->senders==10&&
+          near.area->site.longitude_deg> -92&&near.phase&&!near.phase->catalog_supported&&
+          near.phase->value==-460&&!s.survey.frequency.result().catalog_supported,
+          "a modest spatial gap or 500 ms separation overruled the ordinary estimate");
+
+    // Neither a sparse comparison nor a substantially noisier one can
+    // overrule a tighter live majority, even with large phase separation.
+    for(unsigned n:{3u,6u}) {
+        s.survey.clear();
+        for(unsigned i=0;i<n;++i)s.feed(southwest[i],i%2,n==3?40:40+int(i)*15);
+        for(unsigned i=0;i<10;++i)
+            s.feed({500+i,northeast[i%5].grid},2+i/5,-600,{},false,"radio",144174000,40.);
+        const auto live=s.snapshot();
+        check(live.phase&&!live.phase->catalog_supported&&live.phase->value==-600&&live.area&&
+              live.area->catalog_supported==(n==6)&&s.survey.frequency.result().catalog_supported==(n==6),
+              "independent timing, location and scale confidence gates failed");
+    }
+
+    // Several matching callers spread thinly over too few slots
+    // cannot take over. Corroborated multi-band live evidence wins too.
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)s.feed(southwest[i],i==5?1:0,40);
+    for(unsigned i=0;i<10;++i)s.feed({600+i,northeast[i%5].grid},2+i/5,-600);
+    const auto sparse=s.snapshot();
+    check(sparse.phase&&!sparse.phase->catalog_supported&&sparse.area&&!sparse.area->catalog_supported,
+          "one caller supplied all temporal corroboration for an override");
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)s.feed(southwest[i],i/3,40);
+    for(unsigned i=0;i<24;++i)
+        s.feed({700+i,northeast[i%5].grid},2+i/4,55,{},false,"radio",i<12?144174000:432174000);
+    const auto broad=s.survey.region.estimate(s.now);
+    check(broad&&broad->corroborated&&!broad->catalog_supported&&broad->senders==24,
+          "a single-band comparison displaced a corroborated local region");
+
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)s.feed(southwest[i],i/3,40);
+    for(unsigned i=0;i<6;++i)s.feed({600+i,northeast[i%5].grid},2+i/3,-600);
+    const auto tie=s.snapshot();
+    check(tie.area&&tie.area->catalog_supported&&tie.phase&&tie.phase->catalog_supported,
+          "no fallback for disjoint tied groups");
+    gui::ui::FieldState list;
+    s.survey.time.publish(list);
+    check(list.records.size()==6&&s.survey.time.toggle(list.records[0].id)&&
+          s.survey.time.result().count==5&&s.snapshot().phase->count==6,
+          "manual review disappeared or altered the independent GNSS solution");
+}
+void timing_uncertainty() {
+    Scene s;
+    auto coarse=[&](unsigned i,int ms) {
+        return s.feed({1200+i,0},i/3,ms,{},false,"radio",7074000,-3.,1280.);
+    };
+    for(unsigned i=0;i<6;++i)coarse(i,i==5?-250:-80);
+    auto phase=s.snapshot().phase;
+    check(phase&&phase->count==5&&phase->value==-80&&phase->error==160,
+          "uncertain timing fringe hid a usable majority");
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)coarse(i,i<3?-80:-280);
+    check(!s.snapshot().phase&&!s.survey.time.result().count,"coarse outliers voted themselves a majority");
+
+    // Both groups have 235 ms error allowances. Even a 600 ms gap
+    // falls inside the combined guard, despite exceeding the 500 ms floor.
+    s.survey.clear();
+    for(unsigned i=0;i<6;++i)
+        s.feed(southwest[i],i/3,i<3?115:-35,{},false,"radio",7074000,-3.,1280.);
+    for(unsigned i=0;i<10;++i)
+        s.feed({1300+i,0},2+i/5,i<5?-485:-635,{},false,"radio",7074000,-3.,1280.);
+    phase=s.snapshot().phase;
+    check(phase&&!phase->catalog_supported&&phase->count==10&&phase->value==-560&&phase->error==235,
+          "fixed separation threshold ignored overlapping uncertainty allowances");
+}
+void independent_paths() {
+    Scene s;
+    for(unsigned i=0;i<6;++i)s.feed({900+i,southwest[i].grid},i/3,40);
+    // An ordinary local majority remains usable even when the relay
+    // reference is disjoint, or when that reference contradicts itself.
+    for(bool conflicting:{false,true}) {
+        s.survey.footprints.clear();
+        for(int i=0;i<4;++i)
+            s.survey.footprints.observe(44909,1000+i,10000+7500*i,
+                {30,i==3?-100.:70.+i*4,600,0,60,680,0},origin+30s*i,i<3||conflicting);
+        s.now=origin+95s;
+        const auto r=s.snapshot();
+        check(r.area&&!r.area->satellite&&!r.area->catalog_supported&&!r.conflict&&
+              r.phase&&r.phase->count==6,"comparison-only relay vetoed independent position or timing");
+    }
+    // Conversely an uncontested live visibility area should survive a
+    // pair of geographically incompatible matching terrestrial groups.
+    s.survey.clear();
+    for(unsigned i=0;i<5;++i)s.feed(southwest[i],i/3,30);
+    for(unsigned i=0;i<5;++i)s.feed(northeast[i],2+i/3,30);
+    for(int i=0;i<3;++i)
+        s.survey.footprints.observe(44909,1100+i,10000+7500*i,
+            {30,-102.+i*4,600,0,60,680,0},origin+35s*i);
+    s.now=origin+80s;
+    const auto r=s.snapshot();
+    check(r.area&&r.area->satellite&&!r.conflict&&r.phase&&r.phase->count==10,
+          "ambiguous terrestrial comparison vetoed ordinary visibility area");
 }
 void identities() {
     Scene s;
@@ -101,16 +220,21 @@ void identities() {
     s.feed(southwest[5],1,-600);
     check(s.survey.disputes(s.now)==1&&s.snapshot().phase&&s.snapshot().phase->count==5,
           "same-slot identity collision favored the first frame");
-    for(unsigned i=0;i<6;++i) {
+    check(!s.feed({southwest[5].station,0},2,300),"a timing collision immediately regained a vote");
+    for(unsigned i=0;i<5;++i) {
         const auto id=southwest[i].station;
-        s.feed({id,northeast[i%5].grid},2,300);
-        check(!s.feed({id,0},3,300),"gridless report restored disputed identity");
+        check(s.feed({id,northeast[i].grid},3+i/3,300),"live relocation was quarantined");
     }
-    check(!s.snapshot().phase&&!s.snapshot().area&&s.survey.disputes(s.now)==6&&
-          !s.survey.frequency.count(),"early votes survived a contradiction");
+    for(unsigned i=0;i<5;++i)
+        check(s.feed({southwest[i].station,0},5,300),"gridless report excluded after relocation");
+    const auto moved=s.snapshot();
+    check(moved.phase&&moved.phase->count==5&&moved.area&&!moved.area->catalog_supported&&
+          moved.area->site.longitude_deg> -85&&s.survey.disputes(s.now)==1&&s.survey.frequency.count()==5,
+          "catalog overruled live relocation or retained old evidence");
     s.now+=15min;
     check(!s.survey.disputes(s.now)&&s.feed(southwest[0],65,30),"expired dispute did not clear");
-    s.feed({southwest[0].station,10342},66,30);
+    s.feed(southwest[0],65,-600);
+    check(s.survey.disputes(s.now)==1,"second timing collision not recorded");
     check(s.feed(southwest[0],67,30,{},false,"other")&&!s.survey.disputes(s.now),
           "dispute crossed receiver identities");
     s.survey.clear();
@@ -139,19 +263,26 @@ void identities() {
 void relays() {
     Scene s;
     auto subpoint=[](double lon) {return satellite::Position{30,lon,600,0,60,680,0};};
-    check(!s.feed(southwest[0],0,60,subpoint(70))&&!s.survey.time.count(),
-          "implausible cataloged uplink supported a false relay");
+    for(unsigned i=0;i<3;++i)s.feed(southwest[i],i*5,60,subpoint(70.+4*i));
+    s.feed({808,0},16,-300,subpoint(-98));
+    check(!s.snapshot().area&&s.snapshot().phase&&!s.snapshot().phase->catalog_supported,
+          "impossible uplink strengthened comparison or suppressed ordinary timing");
+    s.survey.clear();
     for(unsigned i=0;i<3;++i)s.feed(southwest[i],i*5,60,subpoint(-101.+4*i));
     const auto first=s.snapshot();
-    check(first.area&&first.area->satellite&&first.area->catalog_supported&&first.phase&&
-          first.phase->catalog_supported,"valid matched satellite path missing");
+    check(first.area&&first.area->satellite&&!first.area->catalog_supported&&first.phase&&
+          !first.phase->catalog_supported,"valid ordinary satellite path missing");
     s.feed({808,0},16,-300,subpoint(80));
-    check(first.area==s.snapshot().area,"unmatched footprint invalidated supported satellite geometry");
-    s.feed({southwest[0].station,10342},17,60,subpoint(-98));
+    auto fallback=s.snapshot().area;
+    check(fallback&&fallback->catalog_supported&&first.area->site==fallback->site,
+          "infeasible all-cap intersection prevented supported satellite fallback");
+    const auto before=s.now;
+    s.feed(southwest[2],10,-600,subpoint(-93));
+    s.now=before;
     check(!s.snapshot().area,"withdrawn satellite identity retained a cached footprint");
 }
 }
 int main() {
-    try {catalog();preference();identities();relays();std::cout<<"FT historical locator checks passed\n";}
+    try {catalog();preference();ordinary_first();timing_uncertainty();independent_paths();identities();relays();std::cout<<"FT historical locator checks passed\n";}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

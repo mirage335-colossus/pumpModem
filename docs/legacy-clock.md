@@ -373,10 +373,22 @@ Satellite FT4 search preset contribute. Repeated
 messages, multiple bands and the raw and Doppler-corrected versions of
 a slot cannot give one station extra votes. A **grid match** identifies
 agreement with the [historical call/grid catalog](legacy-world-map.md#historical-callsign-and-grid-checks).
-Automatic selection first tests the explicit matches alone. If too few
-agree across slots, it tests the ordinary population including unlisted
-and gridless reports. A catalog conflict removes that station from these
-lists. A matching grid supplies no clock measurement by itself.
+Automatic selection uses all eligible callers first. A separate pool
+with the same limits retains explicit matches for comparison. Unknown,
+relocated and gridless callers can contribute to the ordinary solution.
+A matching grid supplies no clock measurement by itself.
+
+A qualified comparison can supply a missing estimate. To replace a
+usable ordinary estimate it needs five matching senders across at least
+three grids, including two slots each with at least two senders. Its
+error allowance must be no larger than the ordinary one. The difference
+must exceed both 1.5 times the sum of the allowances and a minimum of
+500 ms for slot time or 32 ppm for audio scale. Competing separated
+matching groups disqualify the comparison alone. A gross timing split
+from one sender on the same dial, mode, relay and slot instead excludes
+that sender for 15 minutes under the same timing separation test.
+A manual selection stays on the list being reviewed. Community GNSS
+always recomputes the automatic estimates independently.
 
 Within the population under consideration, we use each station's median,
 then look for a unique group of at least three senders from at least two
@@ -388,7 +400,11 @@ senders, keeping the less certain relay estimates available for review.
 A terrestrial scale measurement supersedes a relay estimate for the same
 sender. If equally large groups overlap, only their shared senders
 can qualify and they must still form a strict majority. Disjoint ties
-and small samples stay unchecked.
+and small samples stay unchecked. For automatic timing, each sender's
+measurement allowance plus its distance from the proposed mean must
+stay within 250 ms. Data Pump removes all failing senders together,
+recalculates the mean and repeats until stable. The remaining senders
+still need two slots and a strict majority of the original population.
 These are engineering screens. A valid check sequence and sender number
 cannot authenticate a station or rule out shared clock errors or spoofing.
 

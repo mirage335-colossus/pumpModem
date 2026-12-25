@@ -31,10 +31,14 @@ class FtRegion {
         struct Slot {std::int64_t id;Time measured;};
         std::array<Slot,5> slots{};
         unsigned nslots=0;
-        bool matched=false;
     };
-    std::array<Row,capacity> rows_{};
-    unsigned size_=0;
+    // Never reserve room for listed callers in the ordinary population.
+    // Keep a separate bounded VHF/UHF comparison even on crowded bands.
+    struct History {
+        std::array<Row,capacity> rows{};
+        unsigned size=0;
+    };
+    History all_,matched_;
 
 public:
     static std::optional<satellite::Site> center(std::uint16_t grid) noexcept {
@@ -59,7 +63,8 @@ public:
         return 2*earth*std::asin(std::sqrt(std::clamp(h,0.,1.)));
     }
 private:
-    void expire(Time now) noexcept {
+    static void expire(History& history,Time now) noexcept {
+        auto& [rows_,size_]=history;
         for(unsigned i=0;i<size_;) {
             if(now<rows_[i].measured||now-rows_[i].measured>=lifetime) {
                 std::move(rows_.begin()+i+1,rows_.begin()+size_,rows_.begin()+i);--size_;
@@ -75,25 +80,49 @@ public:
         bool corroborated=false;
         Time oldest{},newest{};
         bool catalog_supported=false;
+        bool repeated=false;
     };
-    void clear() noexcept {size_=0;}
+    void clear() noexcept {all_.size=matched_.size=0;}
     void exclude(std::uint32_t station) noexcept {
+        remove(all_,station);remove(matched_,station);
+    }
+private:
+    static void remove(History& history,std::uint32_t station) noexcept {
+        auto& [rows_,size_]=history;
         for(unsigned i=0;i<size_;++i)if(rows_[i].station==station) {
             std::move(rows_.begin()+i+1,rows_.begin()+size_,rows_.begin()+i);--size_;return;
         }
     }
+public:
     void observe(std::uint32_t station,std::uint16_t grid4,std::uint64_t dial_hz,
                  std::int64_t slot_ms,Time now,bool matched=false) noexcept {
         if(!station||station>=(1u<<28)||!center(grid4)||slot_ms<=0||now==Time{})return;
         const bool vhf=dial_hz>=144000000ULL&&dial_hz<1000000000ULL;
         const bool hf=dial_hz>=1800000ULL&&dial_hz<30000000ULL;
         if(!vhf&&!hf)return;
+        add(all_,station,grid4,dial_hz,slot_ms,now,vhf);
+        if(matched&&vhf)add(matched_,station,grid4,dial_hz,slot_ms,now,true);
+        else if(!matched) {
+            // A later live relocation retires that older local comparison
+            // vote. It does not silence the operator or veto other reports.
+            for(unsigned i=0;i<matched_.size;++i) {
+                const auto& r=matched_.rows[i];
+                if(r.station==station&&slot_ms>r.slot&&grid4!=r.grid) {
+                    remove(matched_,station);break;
+                }
+            }
+        }
+    }
+private:
+    static void add(History& history,std::uint32_t station,std::uint16_t grid4,
+                    std::uint64_t dial_hz,std::int64_t slot_ms,Time now,bool vhf) noexcept {
+        auto& [rows_,size_]=history;
         // Independent senders in one slot can arrive out of timestamp
         // order. Do not evict a newer grid on a slightly earlier decode.
         auto latest=now;
         for(unsigned i=0;i<size_;++i)latest=std::max(latest,rows_[i].measured);
         if(latest-now>=lifetime)return;
-        expire(latest);
+        expire(history,latest);
         auto end=rows_.begin()+size_;
         auto it=std::find_if(rows_.begin(),end,[&](const auto& r){return r.station==station;});
         if(it==end) {
@@ -105,30 +134,28 @@ public:
                 const auto n=std::count_if(rows_.begin(),end,local);
                 const bool evict_local=n>capacity/2||(n==capacity/2&&vhf);
                 it=std::min_element(rows_.begin(),end,[&](const auto& a,const auto& b) {
-                    if(local(a)==local(b)&&a.matched!=b.matched)return !a.matched;
                     return local(a)!=local(b)?local(a)==evict_local:a.measured<b.measured;
                 });
-                if(it->matched&&!matched&&local(*it)==vhf)return;
             } else it=rows_.begin()+size_++;
             *it=Row{};it->station=station;
         }
         auto& row=*it;
         if(row.nslots&&slot_ms<=row.slot)return;
-        if(row.nslots&&row.matched&&!matched)return;
-        if(row.nslots&&((row.grid!=grid4)||row.matched!=matched||
+        if(row.nslots&&((row.grid!=grid4)||
            ((row.dial>=144000000ULL)!=(dial_hz>=144000000ULL)))) {
             row.nslots=0;
         }
         row.grid=grid4;row.dial=dial_hz;row.slot=slot_ms;row.measured=now;
-        row.matched=matched;
         if(row.nslots==row.slots.size()) {
             std::move(row.slots.begin()+1,row.slots.end(),row.slots.begin());--row.nslots;
         }
         row.slots[row.nslots++]={slot_ms,now};
     }
+public:
     std::optional<Estimate> estimate(Time now,bool* conflict=nullptr) const noexcept {
         if(conflict)*conflict=false;
         if(now==Time{})return {};
+        const auto& [rows_,size_]=all_;
         std::array<const Row*,capacity> vhf{},hf{};
         unsigned nv=0,nh=0;
         for(unsigned i=0;i<size_;++i) {
@@ -165,6 +192,7 @@ public:
                     core[n++]=candidates[i];
             std::array<std::uint16_t,capacity> grids{};unsigned ng=0;
             std::array<std::int64_t,capacity*5> slots{};unsigned ns=0;
+            std::array<unsigned,capacity*5> votes{};
             std::array<unsigned,10> bands{};
             double x=0,y=0,z=0,max_km=0;
             for(unsigned i=0;i<n;++i) {
@@ -179,9 +207,10 @@ public:
                 ++bands[band];
                 for(unsigned j=0;j<core[i]->nslots;++j) {
                     const auto& slot=core[i]->slots[j];
-                    if(now>=slot.measured&&now-slot.measured<lifetime&&
-                       std::find(slots.begin(),slots.begin()+ns,slot.id)==slots.begin()+ns)
-                        slots[ns++]=slot.id;
+                    if(now<slot.measured||now-slot.measured>=lifetime)continue;
+                    const auto pos=std::find(slots.begin(),slots.begin()+ns,slot.id);
+                    if(pos==slots.begin()+ns)slots[ns++]=slot.id;
+                    ++votes[pos-slots.begin()];
                 }
             }
             if(ng<min_grids||ns<min_slots)return {};
@@ -206,14 +235,19 @@ public:
                     if(now>=ts&&now-ts<lifetime)oldest=std::min(oldest,ts);
                 }
             }
-            return Estimate{site,radius,local,n,corroborated,oldest,newest};
+            const bool repeated=std::count_if(votes.begin(),votes.begin()+ns,[](unsigned k){return k>=2;})>=2;
+            return Estimate{site,radius,local,n,corroborated,oldest,newest,false,repeated};
         };
+        const auto ordinary=cluster(vhf,nv,250.,5,3,2,true);
         // Search the same geometry independently on explicit grid matches.
         // Test for competing local quorums before the majority rule, so
         // extra invented stations cannot resolve a geographic contradiction.
         std::array<const Row*,capacity> known{};
         unsigned nk=0;
-        for(unsigned i=0;i<nv;++i)if(vhf[i]->matched)known[nk++]=vhf[i];
+        for(unsigned i=0;i<matched_.size;++i) {
+            const auto& r=matched_.rows[i];
+            if(now>=r.measured&&now-r.measured<lifetime)known[nk++]=&r;
+        }
         if(nk>=10) {
             std::array<satellite::Site,capacity> candidates{};unsigned nc=0;
             for(unsigned i=0;i<nk;++i) {
@@ -233,24 +267,28 @@ public:
                 }
                 if(count<5||grids<3||!diverse)continue;
                 for(unsigned j=0;j<nc;++j)if(distance_km(candidates[j],origin)>500.) {
+                    if(ordinary)return ordinary;
                     if(conflict)*conflict=true;
-                    return {};
+                    return cluster(hf,nh,1800.,12,6,3,false);
                 }
                 candidates[nc++]=origin;
             }
         }
         if(auto v=cluster(known,nk,250.,5,3,2,true)) {
+            if(ordinary) {
+                // Require an uncovered gap beyond BOTH coarse radii.
+                // A tighter, corroborated live region deserves priority.
+                const double gap=distance_km(v->site,ordinary->site)-
+                    (v->radius_miles+ordinary->radius_miles)*1.609344;
+                if(v->senders<6||!v->repeated||v->radius_miles>ordinary->radius_miles||
+                   (ordinary->corroborated&&!v->corroborated)||
+                   gap<=std::max(250.,.5*v->radius_miles*1.609344))return ordinary;
+            }
             v->catalog_supported=true;return v;
         }
-        if(auto v=cluster(vhf,nv,250.,5,3,2,true))return v;
-        // HF heard-station geography is only a propagation-shaped advisory.
-        // Requiring substantial sender, grid, slot and band diversity keeps
-        // a single DX opening from looking like a receiver position.
-        nk=0;
-        for(unsigned i=0;i<nh;++i)if(hf[i]->matched)known[nk++]=hf[i];
-        if(auto h=cluster(known,nk,1800.,12,6,3,false)) {
-            h->catalog_supported=true;return h;
-        }
+        if(ordinary)return ordinary;
+        // HF geography is only a propagation-shaped advisory, never a
+        // receiver position against which to disqualify other solutions.
         return cluster(hf,nh,1800.,12,6,3,false);
     }
 };

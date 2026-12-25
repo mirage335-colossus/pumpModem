@@ -105,6 +105,10 @@ service are needed.
 
 ## Threat model and evidence
 
+The following records the first implementation at `7b3ac95e`. The
+[revised comparison](#live-traffic-first) below supersedes its preference
+rules, conflict handling and replay results.
+
 The [WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
 describes operator-entered grids and standard messages. A valid
 [FT codeword](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf) supplies a
@@ -159,3 +163,80 @@ six slots, without a known receiver-position truth test. These checks
 demonstrate overlap with real traffic and continued decoding. They do
 not measure spoof rejection rates or an improvement in absolute UTC,
 position or speed accuracy.
+
+
+## Live traffic first
+
+**24 December 2026 revision.** The hypothesis to test is whether a
+separate set of live callers with historical grid matches can identify
+a grossly misleading result. The alternative is a robust estimate
+from everyone heard, including those same callers. These samples overlap.
+Their difference cannot be interpreted as the difference between two
+independent Gaussian observations. The comparison uses deliberately
+large engineering allowances and counts of distinct senders, grids
+and slots. It provides no probability that a particular signal is false.
+
+The [operating rules](../../../../docs/legacy-world-map.md#historical-callsign-and-grid-checks)
+and [clock thresholds](../../../../docs/legacy-clock.md#ft-time-and-ft-frequency)
+describe the current decisions. The comparison cannot fill in missing
+measurements. It can rescue a component that does not have a usable
+ordinary estimate. Replacing a usable component takes stronger evidence.
+Separate, equally bounded histories keep catalog membership out of
+ordinary timing, sample-scale and terrestrial position admission. Timing
+and scale have 16 callers per population, with five frames per caller.
+The two terrestrial region histories each hold up to 64 callers.
+Motion and satellite geometry use common bounded observations, with
+independent qualification of the subset. Slot repetition by one station
+does not demonstrate geographic diversity.
+
+### Why location is a limited check on time
+
+The [WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
+describes operator-entered locations and synchronized transmit periods.
+A grid does not establish when the remote radio actually keyed. As a
+scale check, half Earth's circumference at 6,371 km radius divided by
+299,792 km/s gives about 67 ms. This is a geometric reference for a
+short path along Earth's surface, **not** a bound on RF propagation,
+long paths, station timing or processing delay. An FT slot phase cannot
+locate the receiver from these calls. The 500 ms minimum separation for
+a phase override allows much larger errors. Even a 600 ms difference
+does not qualify if each allowance is 235 ms, since 1.5 × (235 + 235)
+is 705 ms. For relayed FT4 we can separately check whether a sender
+could see the satellite, given the predicted subpoint and orbital height.
+Received signal strength alone cannot establish transmitter power,
+antenna pattern, the number of physical transmitters or their distribution.
+
+### Decision and replay checks
+
+The [synthetic cases](../../../../tests/test_gui_legacy_ft_catalog.cpp)
+include the previous six versus 36 example. The large phase and
+geographic discrepancies still trigger the comparison. A second
+disjoint qualifying group of listed stations now makes the comparison
+ambiguous and leaves the ordinary majorities available. Smaller gaps,
+a noisier reference, weak diversity, a corroborated multi-band area,
+a relocated station and an unlisted majority with compatible timing
+exercise different reasons to keep the ordinary estimate. A copied
+identity can still pass. False same-slot collisions can suppress real
+callers. Neither an empty list nor an arbitrarily crowded one is
+evidence that the model is correct.
+
+Replaying the same retained recordings with the revised estimator gave
+the following results. The allowance is the largest retained caller's
+fit allowance plus its own absolute residual, maximized over callers.
+It is not a confidence interval.
+
+| FT8 input | Population used | Callers | Add to host | Allowance |
+|---|---|---:|---:|---:|
+| 3.573 MHz | All eligible | 5 | −59 ms | 208 ms |
+| 7.074 MHz | All eligible | 9 | −104 ms | 244 ms |
+| 3.573 MHz holdout | All eligible | 7 | −99 ms | 206 ms |
+| 7.074 MHz holdout | Matching subset | 9 | −119 ms | 240 ms |
+
+The crowded 7.074 MHz holdout initially lost its estimate. Some coarse
+160 ms measurements near the edge of the phase cluster exceeded the
+250 ms total allowance. Removing all failing edges together and
+rechecking the original majority and slot requirements recovered a
+usable subset. The 250 ms limit stayed fixed. Both background captures
+again supplied no calibration. The six RS-44 FT4 slots again yielded 14
+timing frames. These recordings contain no independently labeled spoofing
+or navigation truth. None supplied a qualified audio-scale correction.

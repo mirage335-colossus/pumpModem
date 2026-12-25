@@ -74,25 +74,117 @@ void catalog_supported_motion_and_exclusion() {
     moving_epoch(preferred,origin+45s,24,-11,1.7);
     moving_epoch(preferred,origin+60s,24,-11,1.7);
     const auto selected=preferred.estimate(origin+75s);
-    check(selected&&selected->catalog_supported&&selected->senders==5,
-          "supported five-caller cohort did not take precedence over an unknown caller");
+    check(selected&&!selected->catalog_supported&&selected->senders==6,
+          "compatible broader motion cohort was discarded for catalog membership");
 
+    // One matching identity group remains self-consistent while the lone
+    // unlisted station reports a physically inconsistent vector. The
+    // catalog cohort may be used only after it independently confirms.
+    FtMotion split;
+    split.begin(origin,site());
+    parked_epoch(split,origin,0,5);
+    auto epoch=[&](int t) {
+        const auto start=origin+seconds(t);
+        const auto slot=duration_cast<milliseconds>(start.time_since_epoch()).count();
+        for(unsigned i=0;i<6;++i) {
+            const double east=i<5?24.:-48.;
+            const double north=i<5?-11.:38.;
+            const double baseline=400.+ids[i]*3.0+160.*i;
+            const double delta=projection(grids[i],east,north)*dial/c;
+            split.observe(fit(ids[i],grids[i],baseline+delta),dial,false,slot,
+                start,start+14s,1,0,0,i<5);
+        }
+        split.advance(start+14s);
+    };
+    epoch(45);check(!split.estimate(origin+59s),"catalog vector accepted after one epoch");
+    epoch(60);
+    const auto rescued=split.estimate(origin+74s);
+    check(rescued&&rescued->catalog_supported&&rescued->senders==5&&
+          std::abs(rescued->east_m_s-24)<3&&std::abs(rescued->north_m_s+11)<3,
+          "independent matched motion did not rescue a grossly inconsistent broad fit");
+
+    FtMotion excluded;
+    excluded.begin(origin,site());
+    parked_epoch(excluded,origin,0,6);
+    moving_epoch(excluded,origin+45s,24,-11,1.7);
+    moving_epoch(excluded,origin+60s,24,-11,1.7);
+    const auto initial=excluded.estimate(origin+75s);
+    check(initial&&!initial->catalog_supported&&initial->senders==6,
+          "ordinary traffic did not remain the selected solution");
+    excluded.exclude(ids[0]);
+    check(!excluded.estimate(origin+75s),"contradicted caller left a published motion estimate");
+    moving_epoch(excluded,origin+75s,24,-11,1.7);
+    moving_epoch(excluded,origin+90s,24,-11,1.7);
+    const auto recovered=excluded.estimate(origin+105s);
+    check(recovered&&!recovered->catalog_supported&&recovered->senders==5,
+          "excluding one contradicted caller erased unrelated motion evidence");
+}
+
+void catalog_override_requires_independent_quality() {
+    FtMotion::Result ordinary{24,-11,0,0,2,1,30,2.25,6,origin,origin+60s,false};
+    FtMotion::Result catalog{-24,11,0,0,3,1,30,2.25,5,origin,origin+60s,true};
+    check(!FtMotion::catalog_can_override(ordinary,catalog),
+          "gross catalog disagreement overrode an ordinary fit with worse uncertainty");
+    catalog.uncertainty_m_s=1.5;
+    check(FtMotion::catalog_can_override(ordinary,catalog),
+          "independently better constrained gross catalog disagreement was ignored");
+    catalog.east_m_s=ordinary.east_m_s+1;
+    catalog.north_m_s=ordinary.north_m_s;
+    check(!FtMotion::catalog_can_override(ordinary,catalog),
+          "a small catalog disagreement replaced the ordinary solution");
+}
+
+void same_slot_update_preserves_independent_confirmation() {
     FtMotion m;
     m.begin(origin,site());
-    parked_epoch(m,origin,0,6);
-    check(!m.recording(),"independent catalog-supported parked subset was not accepted");
+    parked_epoch(m,origin,0,5);
+    check(!m.recording(),"parked baseline did not complete");
+
+    auto five_then_six=[&](int t) {
+        const auto start=origin+seconds(t);
+        const auto slot=duration_cast<milliseconds>(start.time_since_epoch()).count();
+        auto add=[&](unsigned i) {
+            const double baseline=400.+ids[i]*3.0+160.*i;
+            const double delta=(1.7+projection(grids[i],24,-11))*dial/c;
+            m.observe(fit(ids[i],grids[i],baseline+delta),dial,false,slot,
+                start,start+14s,1,0,0,i<5);
+        };
+        for(unsigned i=0;i<5;++i)add(i);
+        m.advance(start+14s);
+        // A later caller in the same FT slot refreshes the candidate; it must
+        // not rotate it into the independent previous-epoch position.
+        add(5);
+        m.advance(start+14s);
+    };
+    five_then_six(45);
+    check(!m.estimate(origin+59s),"a single epoch was accepted without confirmation");
+    five_then_six(60);
+    const auto result=m.estimate(origin+74s);
+    check(result&&!result->catalog_supported&&result->senders==6&&
+          std::abs(result->east_m_s-24)<3&&std::abs(result->north_m_s+11)<3,
+          "same-slot caller update erased or corrupted the independent confirmation");
+}
+
+void sparse_slot_preserves_each_population_candidate() {
+    FtMotion m;
+    m.begin(origin,site());
+    parked_epoch(m,origin,0,5);
     moving_epoch(m,origin+45s,24,-11,1.7);
-    moving_epoch(m,origin+60s,24,-11,1.7);
-    const auto initial=m.estimate(origin+75s);
-    check(initial&&initial->catalog_supported,
-          "motion result did not preserve catalog-supported cohort provenance");
-    m.exclude(ids[0]);
-    check(!m.estimate(origin+75s),"contradicted catalog caller left a published motion estimate");
+    check(!m.estimate(origin+59s),"first complete motion epoch was accepted alone");
+
+    const auto sparse=origin+60s;
+    const auto sparse_slot=duration_cast<milliseconds>(sparse.time_since_epoch()).count();
+    const double baseline=400.+ids[5]*3.0+160.*5;
+    auto lone=fit(ids[5],grids[5],baseline+projection(grids[5],-40,30)*dial/c);
+    m.observe(lone,dial,false,sparse_slot,sparse,sparse+14s);
+    m.advance(sparse+14s);
+    check(!m.estimate(sparse+14s),"a sparse intervening slot created a motion result");
+
     moving_epoch(m,origin+75s,24,-11,1.7);
-    moving_epoch(m,origin+90s,24,-11,1.7);
-    const auto recovered=m.estimate(origin+105s);
-    check(recovered&&recovered->catalog_supported&&recovered->senders==5,
-          "excluding one contradicted caller erased unrelated supported motion evidence");
+    const auto result=m.estimate(origin+89s);
+    check(result&&!result->catalog_supported&&result->senders==6&&
+          std::abs(result->east_m_s-24)<3&&std::abs(result->north_m_s+11)<3,
+          "sparse slot erased ordinary or catalog confirmation history");
 }
 
 void moving_epoch(FtMotion& m,FtMotion::Time slot_start,double east,double north,double common) {
@@ -126,6 +218,7 @@ void estimate_motion_and_reject_common_shift() {
           "estimate omitted independent callers or the parked span");
     check(std::abs(result->course_deg_true-114.6)<12,"true course is inconsistent with the vector");
     check(!m.estimate(origin+seconds(106)),"stale motion estimate remained available");
+    check(m.advance(origin+106s)&&!m.advance(origin+107s),"motion expiry was not reported exactly once");
 
     FtMotion alternating;
     alternating.begin(origin,site());
@@ -375,6 +468,9 @@ int main() {
     try {
         estimate_motion_and_reject_common_shift();
         catalog_supported_motion_and_exclusion();
+        catalog_override_requires_independent_quality();
+        same_slot_update_preserves_independent_confirmation();
+        sparse_slot_preserves_each_population_candidate();
         enforce_parked_window_and_threshold();
         continuing_stationary_drift();
         reject_bad_geometry_retune_and_bad_quality();

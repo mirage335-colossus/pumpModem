@@ -62,9 +62,12 @@ over an HF path can be thousands of miles away.
   depends on the orbit, clock and relay identification. Shared frequencies
   can make identification ambiguous. A single pass often leaves a very
   large region. Relayed callers' grids never count as local reports.
-* If both methods yield regions, the smaller one is shown when they
-  overlap. Disjoint regions withhold position. The radii and thresholds
-  are engineering estimates without a statistical coverage guarantee.
+* When the two ordinary estimates overlap, the smaller region is shown.
+  Disjoint ordinary regions withhold position. The same rule applies if
+  both estimates need the historical comparison. If only one needs it,
+  the ordinary estimate takes priority. A geographic disagreement alone
+  leaves independent time and motion estimates available. The radii are
+  engineering estimates without a statistical coverage guarantee.
 * **FT slot** shows the offset to add to the host clock and approximate
   UTC. It requires [automatic agreement](legacy-clock.md#ft-time-and-ft-frequency)
   among at least three callers over two slots. Manual checkmarks do
@@ -84,35 +87,47 @@ transmitting. The GNSS panel never sets the system clock or starts TX.
 
 ### Historical callsign and grid checks
 
-**Grid matches** identifies the estimates for which the receiver found
-enough independent live reports matching the built-in FT4/FT8 catalog.
-The catalog contains coarse transmitter locations reported in past
-contests. Data Pump never downloads a list, fills in an absent grid, or
-uses a catalog entry alone as a vote. The published file keeps its
-existing numeric fields. Individual calls and the review flags stay out
-of the file.
+Data Pump starts with **all eligible live traffic**, including calls
+absent from the catalog, stations that have moved and senders whose
+messages omit their grid. Each estimate still needs the measured fields
+it uses. A missing grid supplies no location. A second calculation uses
+only explicit matches to historical transmitter grids. **Catalog
+comparison used** identifies which estimates came from this second
+calculation. The exported file keeps its numeric fields and omits the
+individual calls and review flags.
 
-* A standard sender with an explicit matching locator can contribute to
-  a preferred group. Unknown, gridless, portable and rover reports
-  receive no preference. An entry loses influence after 730 days.
-  A host date before the observation also makes that entry neutral.
-* A different grid for a recent listed call or two incompatible slot
-  phases from the same caller on one dial can mean a move, a decoding
-  error, delay or impersonation. Data Pump removes the affected votes
-  and shows the number excluded. A bounded list remembers up to 128
-  disputed identities for 15 minutes. Ordinary received text and dots
-  remain visible. **Clear received** clears this history too.
-* The preferred group must satisfy the full checks for its particular
-  estimate. For example, three matching calls cannot produce a local
-  position. For satellite FT4 the transmitting grid must also be
-  plausibly above the satellite's horizon to count as a match. The
-  receiving area still comes from satellite geometry. During parked
-  calibration the preferred cohort must independently supply five
-  stations with the necessary bearing diversity.
-* When matches are sparse, the ordinary estimates can still use
-  eligible unlisted traffic. Competing, well-separated groups of
-  matching calls can withhold the disputed estimate. Check the host
-  date, propagation and receiver location before applying a result.
+The comparison can fill a missing estimate if it independently passes
+the same checks. Replacing a usable live estimate requires much stronger
+evidence. For example, two 200-mile regions whose centers are 450 miles
+apart leave a 50-mile gap. Data Pump keeps the ordinary region even
+though those circles do not touch.
+
+* **Local position** requires at least six matching callers for an
+  override, with at least two callers in each of two slots. The gap
+  beyond both radii must exceed 250 km and half the comparison radius.
+  A wider comparison cannot win. A region corroborated on multiple
+  bands can only lose to another corroborated region. Competing distant
+  groups of matching callers disable the comparison.
+* **FT4 visibility** keeps a feasible all-traffic intersection. If it
+  fails, the comparison requires the same diversity and elapsed time.
+  A matching sender grid must also be within the predicted satellite
+  horizon plus 250 km. An uncertain uplink does not erase a live clock
+  observation.
+* **Slot time and baseband** use separate [agreement and uncertainty
+  checks](legacy-clock.md#ft-time-and-ft-frequency). **Motion** compares
+  independently qualified parked references and confirmed vectors. A
+  replacement must have no greater estimated uncertainty and differ by
+  more than 10 m/s and 1.5 times the sum of both uncertainties and both
+  drift thresholds.
+
+The compiled catalog contains past contest reports. It is used offline.
+Portable, rover, missing-grid and unknown claims cannot strengthen the
+comparison. Entries dated after the host-derived slot or at least 730
+days old have no influence. A different live grid alone never gets a
+caller excluded. **Timing collisions excluded** counts callers with
+grossly incompatible phases on the same dial, mode, relay and slot.
+A bounded list remembers up to 128 such callers for 15 minutes. Received
+text and dots remain visible. **Clear received** clears the history.
 
 **A copied callsign and grid can pass these checks.** Several coordinated
 signals could create a false position or phase. A spoofed contradiction

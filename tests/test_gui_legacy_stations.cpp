@@ -458,14 +458,15 @@ void ft_capture_review(const std::filesystem::path& root) {
         const auto time=review.time.result(),frequency=review.frequency.result();
         std::cout<<input.file<<" decodes "<<decodes<<" identified "<<identified<<" fine "<<fine
                  <<" scale "<<scale<<" grids "<<located<<" matched "<<matched<<" disputed "<<disputed
-                 <<" selected "<<time.count<<" ("<<time.value<<" ms) / "
+                 <<" selected "<<time.count<<" ("<<time.value<<" ms, allowance "<<time.error
+                 <<(time.catalog_supported?" ms, catalog":" ms, ordinary")<<") / "
                  <<frequency.count<<" ("<<frequency.value<<" ppm)\n";
         if(input.active) {
             check(identified>=3&&review.time.count()>=2,"Real FT8 slot evidence disappeared");
-            if(time.count>=3&&time.diverse&&std::abs(time.value)<400)++agreements;
+            if(time.usable_phase()&&std::abs(time.value)<400)++agreements;
         } else check(!review.time.count()&&!review.frequency.count(),"Background-only capture created a calibration");
     }
-    check(agreements>=3,"Failed to find multi-sender slot agreement on active IC-7100 recordings");
+    check(agreements==4,"Missing bounded multi-sender phase on an active IC-7100 recording");
 
     // These isolated FT4 downlinks already include Doppler correction.
     // Check live-branch timing extraction only. They cannot stand in for

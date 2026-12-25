@@ -89,6 +89,33 @@ void one_sender_and_future_only() {
     accepted_caps(future,{point(15,179),point(0,164),point(-15,179),point(0,-166)},start);
     check(!future.estimate(start-std::chrono::seconds(1)),"Future-only observations supplied a position");
 }
+void ordinary_candidate_has_priority() {
+    FtFootprints estimate;
+    const auto start=FtFootprints::Time{}+std::chrono::hours(500);
+    const std::array points{point(0,-4),point(0,-2),point(0,0),point(0,2),point(0,4),point(1,0)};
+    for(unsigned i=0;i<points.size();++i)
+        check(estimate.observe(25544,100+i%3,3000000+7500*i,points[i],
+              start+std::chrono::seconds(30*i),i<3),"Compatible footprint was rejected");
+    const auto ordinary=estimate.estimate(start+std::chrono::seconds(151));
+    check(ordinary&&ordinary->senders==3&&!ordinary->catalog_supported,
+          "A qualified all-traffic region was replaced by a smaller catalog subset");
+}
+void catalog_is_fallback_after_combined_caps_fail() {
+    FtFootprints estimate;
+    const auto start=FtFootprints::Time{}+std::chrono::hours(600);
+    const std::array matched{point(0,-3),point(0,-1),point(0,1),point(0,3)};
+    for(unsigned i=0;i<matched.size();++i)
+        check(estimate.observe(25544,100+i%2,4000000+7500*i,matched[i],
+              start+std::chrono::seconds(30*i),true),"Catalog-supported footprint was rejected");
+    check(estimate.observe(25544,300,4030000,point(0,120),start+std::chrono::seconds(120)),
+          "Ordinary conflicting footprint was rejected at intake");
+    bool conflict=false;
+    const auto fallback=estimate.estimate(start+std::chrono::seconds(121),&conflict);
+    check(fallback&&fallback->catalog_supported&&fallback->senders==2&&!conflict,
+          "A qualified catalog subset was not used after the combined caps failed");
+    check(!estimate.estimate(start+std::chrono::minutes(17),&conflict)&&!conflict,
+          "Expired fallback was retained or reported as a conflict");
+}
 }
 int main() {
     try {
@@ -97,6 +124,8 @@ int main() {
         insufficient_or_impossible_geometry();
         duplicate_invalid_and_expired();
         one_sender_and_future_only();
+        ordinary_candidate_has_priority();
+        catalog_is_fallback_after_combined_caps_fail();
         std::cout<<"Conditional FT satellite footprint estimates passed\n";
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n';return 1;

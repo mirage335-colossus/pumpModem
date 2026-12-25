@@ -26,32 +26,30 @@ CommunityGnss::CommunityGnss(Writer writer):writer_(writer) {}
 CommunityGnss::Snapshot CommunityGnss::measure(const FtSurvey& survey,Time now,legacy::TimeCorrection pair) {
     Snapshot result;
     const auto timing=survey.time.consensus(now,pair);
-    if(timing.count>=3&&timing.diverse&&pair.wall_us>0&&
-       std::isfinite(timing.value)&&std::abs(timing.value)<=1000&&
-       std::isfinite(timing.error)&&timing.error<=250)
-        result.phase=timing;
+    if(pair.wall_us>0&&timing.usable_phase())result.phase=timing;
     // HF grids are remote sender locations. Relay grids are never local
     // even if the radio happens to be listening on VHF.
     bool land_conflict=false,sky_conflict=false;
     const auto local=survey.region.estimate(now,&land_conflict);
     const auto footprint=survey.footprints.estimate(now,&sky_conflict);
-    if(land_conflict||sky_conflict) {
-        result.conflict=true;
-        return result;
-    }
     if(local&&local->local)
         result.area=Area{local->site,local->radius_miles,local->senders,local->oldest,local->newest,
                          false,local->catalog_supported};
     if(footprint) {
-        if(result.area&&FtRegion::distance_km(result.area->site,footprint->site)>
-                (result.area->radius_miles+footprint->radius_miles)*1.609344) {
+        // An ambiguous or conflicting catalog-only alternative cannot
+        // veto an independent solution using the ordinary population.
+        const bool same=result.area&&result.area->catalog_supported==footprint->catalog_supported;
+        if(same&&FtRegion::distance_km(result.area->site,footprint->site)>
+                 (result.area->radius_miles+footprint->radius_miles)*1.609344) {
             result.conflict=true;
             result.area.reset();
-        } else if(!result.area||footprint->radius_miles<result.area->radius_miles)
+        } else if(!result.area||(same?footprint->radius_miles<result.area->radius_miles:
+                                      !footprint->catalog_supported))
             result.area=Area{footprint->site,footprint->radius_miles,footprint->senders,
                              footprint->oldest,footprint->newest,true,footprint->catalog_supported};
     }
-    if(!result.conflict)result.motion=survey.motion.estimate(now);
+    if(!result.area&&(land_conflict||sky_conflict))result.conflict=true;
+    result.motion=survey.motion.estimate(now);
     return result;
 }
 std::optional<ScanStation> CommunityGnss::Snapshot::station(Time now) const {
@@ -85,7 +83,7 @@ std::string CommunityGnss::Snapshot::record(Time now,std::int64_t wall_ms) const
              ",\"senders\":"+std::to_string(phase->count)+ages(phase->oldest,phase->newest);
     } else out+="null";
     out+=",\"motion\":";
-    if(motion&&!conflict&&now>=motion->measured&&now<motion->expires) {
+    if(motion&&now>=motion->measured&&now<motion->expires) {
         const auto& v=*motion;
         out+="{\"reference\":\"parked\",\"east_m_s\":"+decimal(v.east_m_s,2)+
              ",\"north_m_s\":"+decimal(v.north_m_s,2)+",\"speed_m_s\":"+decimal(v.speed_m_s,2)+
@@ -149,8 +147,8 @@ std::string CommunityGnss::status(Time now,bool scanning) const {
     if(current_.area&&current_.area->catalog_supported)matched+=" position";
     if(current_.phase&&current_.phase->catalog_supported)matched+=" time";
     if(current_.motion&&current_.motion->catalog_supported)matched+=" motion";
-    if(!matched.empty())out+="\nGrid matches ·"+matched+" (unauthenticated)";
-    if(disputes_)out+="\nGrid or timing conflicts excluded · "+std::to_string(disputes_);
+    if(!matched.empty())out+="\nCatalog comparison used ·"+matched+" (unauthenticated)";
+    if(disputes_)out+="\nTiming collisions excluded · "+std::to_string(disputes_);
     if(enabled_)out+=retry_!=Time{}?"\nWrite failed · retrying":
         written_?"\nGNSS-community updated":"\nWaiting for a result to write.";
     return out;

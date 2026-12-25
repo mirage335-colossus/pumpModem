@@ -64,30 +64,25 @@ bool FtMotion::observe(const legacy::FtxCalibration& f,std::uint64_t dial,bool f
     if(it==end_it) {
         if(!recording()||!ft_bearing(site_,f.grid4,0))return false;
         if(size_==capacity) {
-            if(!catalog_matched)return false;
+            // The bounded pool is traffic-neutral. A catalog flag must not
+            // evict a valid ordinary caller or reserve capacity in advance.
             it=std::min_element(sources_.begin(),end_it,[](const auto& a,const auto& b) {
-                if(a.catalog_matched!=b.catalog_matched)return !a.catalog_matched;
                 return a.measured<b.measured;
             });
-            if(it->catalog_matched)return false;
         } else ++size_;
         *it=Source{};
         it->id=f.station_id;it->grid=f.grid4;it->first=measured;it->initial=it->low=it->high=hz;
-        it->catalog_matched=catalog_matched&&f.grid4!=0;
     }
     auto& s=*it;
     if((f.grid4&&f.grid4!=s.grid)||s.slot>=slot||(s.count&&measured<=s.measured))return false;
-    if(catalog_matched&&f.grid4)s.catalog_matched=true;
+    // Membership is frozen at parked acquisition. A location learned later
+    // cannot retroactively qualify the calibration baseline.
+    if(recording()&&catalog_matched&&f.grid4)s.catalog_matched=true;
     if(!dial_) {dial_=dial;segment_=segment;ft4_=ft4;shift_hz_=shift_hz;sample_ppm_=sample_ppm;}
     if(recording()) {
         s.low=std::min(s.low,hz-.5*excursion);s.high=std::max(s.high,hz+.5*excursion);
         s.excursion=s.high-s.low;
         s.reference=hz;s.reference_error=f.carrier_error_hz;s.reference_at=measured;
-    } else if(slot>slot_) {
-        // Opposite-parity replies may be sparse. Only a complete epoch
-        // replaces (or invalidates) the previous independent fit.
-        if(candidate_)previous_=candidate_;
-        candidate_.reset();
     }
     s.measured=measured;s.slot=slot;++s.count;
     s.carrier=hz;s.error=f.carrier_error_hz+.5*excursion;
@@ -117,7 +112,8 @@ std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline,bool catalo
         const auto& s=sources_[i];
         if(s.slot!=slot_||now-s.measured>=freshness)continue;
         const double rf=double(dial_)+s.reference;
-        if(baseline&&(!qualified(s,now)||(catalog_only&&!s.catalog_matched)))continue;
+        if(baseline&&!qualified(s,now))continue;
+        if(catalog_only&&!s.catalog_matched)continue;
         const auto bearing=ft_bearing(site_,s.grid,travel);
         if(!bearing)continue;
         if(std::none_of(rows.begin(),rows.begin()+n,[&](auto& r){return r.grid==s.grid;}))++grids;
@@ -159,12 +155,38 @@ std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline,bool catalo
         squared+=allowance*allowance;
     }
     const double error=std::sqrt(squared/weakest);
-    const double gate=drift_factor*std::max(parked_drift_,projected);
+    const double baseline_drift=catalog_only?catalog_parked_drift_:parked_drift_;
+    const double baseline_span=catalog_only?catalog_span_:span_;
+    const double gate=drift_factor*std::max(baseline_drift,projected);
     if(error>=.75*speed||speed-error<=gate)return {};
     double course=std::atan2(east,north)*180./std::numbers::pi;
     if(course<0)course+=360.;
-    return Result{east,north,speed,course,error,parked_drift_,span_,gate,n,measured,
-                  std::min(measured+freshness,locked_+lifetime),catalog_locked_};
+    return Result{east,north,speed,course,error,baseline_drift,baseline_span,gate,n,measured,
+                  std::min(measured+freshness,locked_+lifetime),catalog_only};
+}
+
+std::optional<FtMotion::Result> FtMotion::confirmation(const FitTrack& track) const {
+    if(!track.current)return {};
+    if(track.previous) {
+        const auto& a=*track.previous;const auto& b=*track.current;
+        const auto dt=b.measured-a.measured;
+        if(dt>=seconds(5)&&dt<=seconds(40)&&
+           std::hypot(a.east_m_s-b.east_m_s,a.north_m_s-b.north_m_s)<=std::max(1.5,.25*b.speed_m_s))
+            return b;
+    }
+    return {};
+}
+
+bool FtMotion::catalog_can_override(const Result& ordinary,const Result& catalog) {
+    const auto separation=std::hypot(ordinary.east_m_s-catalog.east_m_s,
+                                    ordinary.north_m_s-catalog.north_m_s);
+    // These are engineering allowances, not calibrated probabilities. A
+    // historical grid may replace the broader fit only for a large vector
+    // separation that exceeds both fits' uncertainty and parked drift.
+    const auto allowance=std::max(10.,1.5*(ordinary.uncertainty_m_s+
+        catalog.uncertainty_m_s+ordinary.drift_gate_m_s+catalog.drift_gate_m_s));
+    return catalog.senders>=5&&catalog.uncertainty_m_s<=ordinary.uncertainty_m_s&&
+        separation>allowance;
 }
 
 bool FtMotion::advance(Time now) {
@@ -173,18 +195,23 @@ bool FtMotion::advance(Time now) {
     if(recording()) {
         if(dirty_&&now<=began_+maximum&&now>=began_+minimum) {
             dirty_=false;
-            auto base=fit(now,true,true);
-            const bool catalog=bool(base);
-            if(!base)base=fit(now,true,false);
-            if(base) {
-                // Freeze the last common parked slot. Each contributing
-                // station must independently span the minimum interval.
-                const auto last=std::remove_if(sources_.begin(),sources_.begin()+size_,[&](const Source& s) {
-                    return !qualified(s,now)||(catalog&&!s.catalog_matched);
-                });
+            // All stable callers share the parked baseline. Catalog
+            // membership never shrinks the usable reference population.
+            auto base=fit(now,true,false);
+            auto catalog_base=fit(now,true,true);
+            if(base||catalog_base) {
+                const auto last=std::remove_if(sources_.begin(),sources_.begin()+size_,
+                    [&](const Source& s){return !qualified(s,now);});
                 size_=static_cast<unsigned>(last-sources_.begin());
-                parked_drift_=base->parked_drift_m_s;span_=base->parked_span_s;
-                catalog_locked_=catalog;
+                ordinary_baseline_valid_=base.has_value();
+                catalog_baseline_valid_=catalog_base.has_value();
+                if(base) {
+                    parked_drift_=base->parked_drift_m_s;span_=base->parked_span_s;
+                }
+                if(catalog_base) {
+                    catalog_parked_drift_=catalog_base->parked_drift_m_s;
+                    catalog_span_=catalog_base->parked_span_s;
+                }
                 locked_=now;state_=State::tracking;return true;
             }
         }
@@ -192,24 +219,31 @@ bool FtMotion::advance(Time now) {
         return false;
     }
     if(now<locked_||now>=locked_+lifetime) {end(State::expired);return true;}
-    const auto old=confirmed_;
-    if(confirmed_&&now>=confirmed_->expires)confirmed_.reset();
-    if(!dirty_)return old!=confirmed_;
+    bool expiry_event=false;
+    auto retire_expired=[&](FitTrack& track) {
+        const auto result=confirmation(track);
+        if(result&&now>=result->expires) {track={};expiry_event=true;}
+    };
+    retire_expired(ordinary_);retire_expired(catalog_);
+    if(!dirty_)return expiry_event;
+    const auto old=estimate(now);
     dirty_=false;
-    if(std::count_if(sources_.begin(),sources_.begin()+size_,
-        [&](const auto& s){return s.slot==slot_;})>=5) {
-        candidate_=fit(now,false);
-        if(!candidate_) {previous_.reset();confirmed_.reset();}
-        else if(previous_) {
-            const auto& a=*previous_;const auto& b=*candidate_;
-            const auto dt=b.measured-a.measured;
-            if(dt>=seconds(5)&&dt<=seconds(40)&&
-               std::hypot(a.east_m_s-b.east_m_s,a.north_m_s-b.north_m_s)<=std::max(1.5,.25*b.speed_m_s))
-                confirmed_=b;
-            else confirmed_.reset();
-        }
-    }
-    return old!=confirmed_;
+    auto update=[&](FitTrack& track,bool catalog_only) {
+        // Sparse opposite-parity slots provide no test. A full but
+        // inconsistent slot withdraws only this population's vector.
+        const auto count=std::count_if(sources_.begin(),sources_.begin()+size_,[&](const Source& s) {
+            return s.slot==slot_&&now-s.measured<freshness&&(!catalog_only||s.catalog_matched);
+        });
+        if(count<5)return;
+        const auto next=fit(now,false,catalog_only);
+        if(!next) {track={};return;}
+        if(track.current&&track.current_slot!=slot_)track.previous=track.current;
+        track.current=next;
+        track.current_slot=slot_;
+    };
+    if(ordinary_baseline_valid_)update(ordinary_,false);
+    if(catalog_baseline_valid_)update(catalog_,true);
+    return expiry_event||old!=estimate(now);
 }
 
 void FtMotion::exclude(std::uint32_t station) {
@@ -217,15 +251,24 @@ void FtMotion::exclude(std::uint32_t station) {
     for(unsigned i=0;i<size_;++i)if(sources_[i].id==station) {
         std::move(sources_.begin()+i+1,sources_.begin()+size_,sources_.begin()+i);
         --size_;
-        candidate_.reset();previous_.reset();confirmed_.reset();
+        ordinary_={};catalog_={};
         dirty_=state_==State::tracking;
         return;
     }
 }
 
 std::optional<FtMotion::Result> FtMotion::estimate(Time now) const {
-    if(confirmed_&&now>=confirmed_->measured&&now<confirmed_->expires)return confirmed_;
-    return {};
+    const auto live=[&](const FitTrack& track) {
+        auto v=confirmation(track);
+        if(v&&(now<v->measured||now>=v->expires))v.reset();
+        return v;
+    };
+    const auto ordinary=live(ordinary_),catalog=live(catalog_);
+    if(!ordinary)return catalog;
+    // A different epoch may reflect a real turn or acceleration.
+    if(catalog&&ordinary_.current_slot==catalog_.current_slot&&
+       catalog_can_override(*ordinary,*catalog))return catalog;
+    return ordinary;
 }
 std::string FtMotion::status(Time now) const {
     switch(state_) {
@@ -242,11 +285,17 @@ std::string FtMotion::status(Time now) const {
             " s left · "+std::to_string(usable)+" local callers\n"+std::to_string(ready)+
             " spanning ≥30 s · need 5 across bearings.";
     }
-    case State::tracking:
-        return "Parked reference ready · "+tenths(span_)+" s · "+std::to_string(size_)+
-            " callers\nDrift floor ×2.25 ≈ "+tenths(parked_drift_*drift_factor)+" m/s"+
-            (catalog_locked_?"\nReference callers match the station catalog.":"")+
-            (estimate(now)?"":"\nNeed matching motion in 2 later slots.");
+    case State::tracking: {
+        const auto vector=estimate(now);
+        const bool comparison=vector?vector->catalog_supported:!ordinary_baseline_valid_;
+        const auto span=comparison?catalog_span_:span_;
+        const auto drift=comparison?catalog_parked_drift_:parked_drift_;
+        const auto count=comparison?std::count_if(sources_.begin(),sources_.begin()+size_,
+            [](const Source& s){return s.catalog_matched;}):size_;
+        return "Parked reference ready · "+tenths(span)+" s · "+std::to_string(count)+
+            " callers\nDrift floor ×2.25 ≈ "+tenths(drift*drift_factor)+" m/s"+
+            (vector?"":"\nNeed consistent motion in 2 later slots.");
+    }
     }
     return {};
 }

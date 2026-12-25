@@ -119,8 +119,7 @@ public:
             }
         if(size_==capacity) {
             const auto oldest=std::min_element(rows_.begin(),rows_.end(),
-                [](const auto& a,const auto& b){return a.matched!=b.matched?!a.matched:a.measured<b.measured;});
-            if(oldest->matched&&!matched)return false;
+                [](const auto& a,const auto& b){return a.measured<b.measured;});
             std::move(oldest+1,rows_.begin()+size_,oldest);
             --size_;
         }
@@ -148,14 +147,17 @@ public:
             if(now<t)valid_until_=std::min(valid_until_,t);
             else if(now-t<lifetime)valid_until_=std::min(valid_until_,t+lifetime);
         }
+        // Keep the all-traffic candidate whenever its existing geometry and
+        // diversity checks pass. The catalog is a fallback for a population
+        // whose combined caps cannot produce a usable result.
         incompatible_=false;
-        cached_=intersection(now,true);
-        if(!cached_&&!incompatible_)cached_=intersection(now,false);
+        cached_=intersection(now,false);
+        if(!cached_)cached_=intersection(now,true);
         if(conflict)*conflict=incompatible_;
         return cached_;
     }
 private:
-    std::optional<Estimate> intersection(Time now,bool preferred) const noexcept {
+    std::optional<Estimate> intersection(Time now,bool catalog_only) const noexcept {
         std::array<const Cap*,capacity> valid_rows{};
         unsigned count=0,sender_count=0,slot_count=0;
         std::array<std::uint32_t,capacity> senders{};
@@ -163,7 +165,7 @@ private:
         Time oldest=Time::max(),newest{};
         for(unsigned i=0;i<size_;++i) {
             const auto& r=rows_[i];
-            if(preferred&&!r.matched)continue;
+            if(catalog_only&&!r.matched)continue;
             if(now<r.measured||now-r.measured>=lifetime)continue;
             valid_rows[count++]=&r;
             oldest=std::min(oldest,r.measured);newest=std::max(newest,r.measured);
@@ -216,7 +218,7 @@ private:
         };
         Vec sum{};unsigned nc=0;
         visit_candidates([&](Vec p){sum=add(sum,p);++nc;});
-        if(nc==0){incompatible_=preferred;return {};}
+        if(nc==0){incompatible_=catalog_only;return {};}
         const auto center=unit(sum);if(!center)return {};
         double extent=0;
         visit_candidates([&](Vec p){extent=std::max(extent,angle(*center,p));});
@@ -245,7 +247,7 @@ private:
         }
         const auto radius_miles=std::ceil(miles(extent)+pad_miles);
         if(!std::isfinite(radius_miles)||radius_miles>100000)return {};
-        return Estimate{to_site(*center),static_cast<unsigned>(radius_miles),sender_count,oldest,newest,preferred};
+        return Estimate{to_site(*center),static_cast<unsigned>(radius_miles),sender_count,oldest,newest,catalog_only};
     }
 };
 

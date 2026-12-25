@@ -26,8 +26,8 @@ class FtSurvey {
     using Anchor=legacy::TimeCorrection;
     static constexpr auto lifetime=std::chrono::minutes(15);
     static constexpr unsigned capacity=16;
-    // Hold a contradiction for the same interval as an ordinary vote.
-    // Otherwise an immediately following gridless report could restore it.
+    // Only a gross same-slot timing collision can trigger this hold.
+    // A historical locator is never grounds for quarantining a sender.
     struct Dispute {std::uint32_t station=0;Time at{};};
     std::array<Dispute,128> disputes_{};
     struct Frame {
@@ -39,6 +39,7 @@ class FtSurvey {
         bool ft4=false;
         double value,error;
         bool matched=false;
+        std::uint16_t grid=0;
     };
     struct Row {
         std::uint32_t station=0;
@@ -48,16 +49,6 @@ class FtSurvey {
         bool selected=false;
         std::optional<bool> manual;
         const Frame& last() const {return frames[n-1];}
-        bool matched() const {
-            return std::any_of(frames.begin(),frames.begin()+n,[](const auto& f){return f.matched;});
-        }
-        Row evidence(bool preferred) const {
-            if(!preferred||!matched())return *this;
-            Row copy=*this;
-            copy.n=0;
-            for(unsigned i=0;i<n;++i)if(frames[i].matched)copy.frames[copy.n++]=frames[i];
-            return copy;
-        }
         Frame median() const {
             auto sorted=frames;
             for(unsigned i=1;i<n;++i)
@@ -75,6 +66,7 @@ class FtSurvey {
         char buf[40];std::snprintf(buf,sizeof(buf),"%+.2f",x);return buf;
     }
 public:
+    static constexpr double max_phase_error_ms=250.;
     struct Result {
         double value=0,error=0;
         Time oldest=Time::max();
@@ -82,27 +74,34 @@ public:
         bool diverse=false;
         Time newest=Time::min();
         bool catalog_supported=false;
+        bool usable_phase() const {
+            return count>=3&&diverse&&std::isfinite(value)&&std::abs(value)<=1000&&
+                   std::isfinite(error)&&error<=max_phase_error_ms;
+        }
         bool operator==(const Result&) const =default;
     };
-    class List {
+private:
+    class Pool {
         std::array<Row,capacity> rows_{};
         unsigned size_=0;
         std::uint64_t serial_=0;
         const bool audio_;
-        bool preferred_=false;
+        const bool catalog_;
         // Compare station medians. A strict majority must occupy one
         // compact interval, without choosing between disjoint tied groups.
-        void suggest(bool preferred=true) {
-            std::array<double,capacity> values{};
-            for(unsigned i=0;i<size_;++i)values[i]=rows_[i].evidence(preferred).median().value;
+        void suggest() {
+            std::array<double,capacity> values{},errors{};
+            for(unsigned i=0;i<size_;++i) {
+                const auto m=rows_[i].median();
+                values[i]=m.value;errors[i]=m.error;
+            }
             // Downlink correction cannot remove the unknown uplink
             // velocity. A satellite pass must not swamp better local
             // sample-scale evidence from terrestrial callers.
             const auto terrestrial=std::count_if(rows_.begin(),rows_.begin()+size_,
                 [](const auto& r){return !r.last().relay;});
             const auto eligible=[&](unsigned i) {
-                return (!preferred||rows_[i].matched())&&
-                    (!audio_||terrestrial<3||!rows_[i].last().relay);
+                return !audio_||terrestrial<3||!rows_[i].last().relay;
             };
             std::array<double,capacity> sorted{};
             unsigned count=0;
@@ -118,12 +117,11 @@ public:
             for(unsigned i=0;i<count;++i) {
                 unsigned j=i+1;
                 while(j<count&&sorted[j]-sorted[i]<=span)++j;
-                if(preferred&&j-i>=3) {
+                if(catalog_&&j-i>=3) {
                     std::int64_t first=0;
                     bool diverse=false;
                     for(unsigned k=0;k<size_;++k)if(eligible(k)&&values[k]>=sorted[i]&&values[k]<=sorted[j-1]) {
                         for(unsigned m=0;m<rows_[k].n;++m) {
-                            if(!rows_[k].frames[m].matched)continue;
                             const auto slot=rows_[k].frames[m].slot;
                             if(first&&first!=slot)diverse=true;
                             first=slot;
@@ -143,33 +141,83 @@ public:
                     low=std::max(low,sorted[i]);high=std::min(high,sorted[j-1]);
                 }
             }
+            // A coarse symbol-time estimate can be inside the majority
+            // interval yet too uncertain at its edge. Remove all such
+            // fringes symmetrically, then recheck the original denominator,
+            // slot diversity and the new mean. No alternate cluster search.
+            std::array<bool,capacity> core{};
+            for(unsigned i=0;i<size_;++i)core[i]=eligible(i)&&values[i]>=low&&values[i]<=high;
+            if(!audio_)for(unsigned pass=0;pass<size_;++pass) {
+                double sum=0;unsigned n=0;
+                for(unsigned i=0;i<size_;++i)if(core[i]) {sum+=values[i];++n;}
+                if(n<3||n*2<=count)break;
+                const double mean=sum/n;
+                bool changed=false;
+                for(unsigned i=0;i<size_;++i)if(core[i]&&errors[i]+std::abs(values[i]-mean)>max_phase_error_ms) {
+                    core[i]=false;changed=true;
+                }
+                if(!changed)break;
+            }
             std::int64_t first=0;
             bool multiple=false;
             unsigned agreement=0;
-            for(unsigned i=0;i<size_;++i)if(eligible(i)&&values[i]>=low&&values[i]<=high) {
+            for(unsigned i=0;i<size_;++i)if(core[i]) {
                 ++agreement;
                 for(unsigned j=0;j<rows_[i].n;++j) {
-                    if(preferred&&!rows_[i].frames[j].matched)continue;
                     const auto slot=rows_[i].frames[j].slot;
                     if(first&&first!=slot)multiple=true;
                     first=slot;
                 }
             }
             const bool consensus=!conflict&&agreement>=3&&agreement*2>count&&multiple;
-            if(preferred&&!consensus&&!first_high)return suggest(false);
-            preferred_=preferred;
             for(unsigned i=0;i<size_;++i) {
                 auto& row=rows_[i];
-                row.selected=row.manual.value_or(consensus&&eligible(i)&&values[i]>=low&&values[i]<=high);
+                row.selected=row.manual.value_or(consensus&&core[i]);
             }
         }
     public:
-        explicit List(bool audio):audio_(audio) {}
+        Pool(bool audio,bool catalog):audio_(audio),catalog_(catalog) {}
+        bool manual() const {
+            return std::any_of(rows_.begin(),rows_.begin()+size_,[](const Row& r){return r.manual.has_value();});
+        }
+        unsigned terrestrial() const {
+            return std::count_if(rows_.begin(),rows_.begin()+size_,[](const Row& r){return !r.last().relay;});
+        }
+        // The ordinary quorum is sufficient for a fallback. Overriding
+        // a usable majority requires additional independent evidence.
+        bool strong() const {
+            std::array<std::uint16_t,capacity> grids{};
+            std::array<std::int64_t,capacity*5> slots{};
+            std::array<unsigned,capacity*5> votes{};
+            unsigned ng=0,ns=0,n=0;
+            for(unsigned i=0;i<size_;++i)if(rows_[i].selected) {
+                const auto& r=rows_[i];++n;
+                const auto grid=r.last().grid;
+                if(grid&&std::find(grids.begin(),grids.begin()+ng,grid)==grids.begin()+ng)grids[ng++]=grid;
+                for(unsigned j=0;j<r.n;++j) {
+                    const auto slot=r.frames[j].slot;
+                    auto pos=std::find(slots.begin(),slots.begin()+ns,slot);
+                    if(pos==slots.begin()+ns)slots[ns++]=slot;
+                    ++votes[pos-slots.begin()];
+                }
+            }
+            return n>=5&&ng>=3&&std::count_if(votes.begin(),votes.begin()+ns,[](unsigned k){return k>=2;})>=2;
+        }
+        std::string id(const Row& r) const {
+            return (catalog_?"ft-grid-":"ft-")+std::to_string(r.id);
+        }
         void clear() {size_=0;}
         void exclude(std::uint32_t station) {
             for(unsigned i=0;i<size_;++i)if(rows_[i].station==station) {
                 std::move(rows_.begin()+i+1,rows_.begin()+size_,rows_.begin()+i);
                 --size_;suggest();return;
+            }
+        }
+        void retire_old_grid(std::uint32_t station,const Frame& f) {
+            for(unsigned i=0;i<size_;++i)if(rows_[i].station==station) {
+                const auto& last=rows_[i].last();
+                if(last.slot<f.slot&&last.grid!=f.grid)exclude(station);
+                return;
             }
         }
         unsigned count() const {return size_;}
@@ -180,15 +228,12 @@ public:
                 if(size_==capacity) {
                     it=std::min_element(rows_.begin(),end,[](auto& a,auto& b) {
                         if(bool(a.manual)!=bool(b.manual))return !a.manual;
-                        if(a.matched()!=b.matched())return !a.matched();
                         return a.last().measured<b.last().measured;
                     });
-                    if(it->manual||(!f.matched&&it->matched()))return false;
-                    const bool upgrade=f.matched&&!it->matched();
-                    if(!upgrade&&it->last().slot>=f.slot)return false;
+                    if(it->manual||it->last().slot>=f.slot)return false;
                     // A single crowded slot must not evict every station
                     // from the previous slot and destroy time diversity.
-                    if(!upgrade&&std::count_if(rows_.begin(),end,[&](const auto& r) {
+                    if(std::count_if(rows_.begin(),end,[&](const auto& r) {
                            return r.last().slot==f.slot;
                        })>=capacity/2)return false;
                 } else ++size_;
@@ -200,12 +245,7 @@ public:
                 if(f.relay)return false;
                 r.n=0;
             }
-            // Store gridless replies for the ordinary estimate. Only
-            // explicit grid-bearing frames enter the preferred estimate.
-            if(r.n&&r.last().slot==f.slot) {
-                if(!f.matched||r.last().matched)return false;
-                --r.n;
-            }
+            if(r.n&&r.last().slot==f.slot)return false;
             if(r.n==r.frames.size()) {
                 std::move(r.frames.begin()+1,r.frames.end(),r.frames.begin());--r.n;
             }
@@ -229,7 +269,7 @@ public:
             return changed;
         }
         bool toggle(std::string_view id) {
-            for(unsigned i=0;i<size_;++i)if(id=="ft-"+std::to_string(rows_[i].id)) {
+            for(unsigned i=0;i<size_;++i)if(id==this->id(rows_[i])) {
                 auto& r=rows_[i];r.selected=!r.selected;r.manual=r.selected;return true;
             }
             return false;
@@ -240,7 +280,7 @@ public:
                 for(unsigned j=0;j<r.n;++j) {
                     const auto& g=r.frames[j];
                     if(g.slot==f.slot&&g.ft4==f.ft4&&g.dial==f.dial&&g.relay==f.relay&&
-                       std::abs(g.value-f.value)>200.)return true;
+                       std::abs(g.value-f.value)>std::max(500.,1.5*(g.error+f.error)))return true;
                 }
             }
             return false;
@@ -249,7 +289,7 @@ public:
             Result out;
             std::int64_t first=0;
             for(unsigned i=0;i<size_;++i)if(rows_[i].selected) {
-                const auto r=rows_[i].evidence(preferred_);const auto m=r.median();
+                const auto& r=rows_[i];const auto m=r.median();
                 out.value+=m.value;++out.count;
                 out.oldest=std::min(out.oldest,r.frames[0].measured);
                 out.newest=std::max(out.newest,r.last().measured);
@@ -260,27 +300,21 @@ public:
             }
             if(!out.count)return out;
             out.value/=out.count;
-            out.catalog_supported=true;
+            out.catalog_supported=catalog_;
             for(unsigned i=0;i<size_;++i)if(rows_[i].selected) {
-                const auto m=rows_[i].evidence(preferred_).median();
-                if(!m.matched)out.catalog_supported=false;
+                const auto m=rows_[i].median();
                 out.error=std::max(out.error,m.error+std::abs(m.value-out.value));
             }
             return out;
         }
-        // GNSS always uses the automatic majority on fresh observations.
-        // Clock-review clicks are neither grounds for an export nor a veto.
-        Result consensus(Time now,Anchor pair) const {
-            auto copy=*this;
-            for(unsigned i=0;i<copy.size_;++i)copy.rows_[i].manual.reset();
-            copy.expire(now,pair);
-            copy.suggest();
-            return copy.result();
+        void automatic() {
+            for(unsigned i=0;i<size_;++i)rows_[i].manual.reset();
+            suggest();
         }
         std::span<const Anchor> selection(std::array<Anchor,capacity>& dst) const {
             unsigned n=0;
             if(!audio_)for(unsigned i=0;i<size_;++i)if(rows_[i].selected) {
-                const auto m=rows_[i].evidence(preferred_).median();
+                const auto m=rows_[i].median();
                 auto a=m.anchor;
                 a.delta_us=std::llround(1000*m.value);
                 dst[n++]=a;
@@ -290,8 +324,8 @@ public:
         void publish(ui::FieldState& field) const {
             field.records.clear();field.selected.clear();
             for(unsigned i=0;i<size_;++i) {
-                const auto r=rows_[i].evidence(preferred_);const auto m=r.median();
-                ui::Record row;row.id="ft-"+std::to_string(r.id);
+                const auto& r=rows_[i];const auto m=r.median();
+                ui::Record row;row.id=id(r);
                 row.cells.push_back({std::string(r.selected?"[x] ":"[ ] ")+(m.ft4?"FT4":"FT8")+" · "+
                     number(m.value)+(audio_?" ppm":" ms")+" · #"+std::to_string(r.station),5,0,-5,17,12,
                     r.selected?ui::TextTone::positive:ui::TextTone::normal});
@@ -309,6 +343,64 @@ public:
             if(!r.count)return text+"\nNo selection · need agreement from\n3 senders across 2 or more slots.";
             return text+"\n"+number(r.value)+(audio_?" ppm":" ms")+" · "+std::to_string(r.count)+
                 " selected\n"+(audio_?"Estimated ±"+number(r.error).substr(1)+" ppm":"Includes station and path delay.");
+        }
+    };
+public:
+    class List {
+        // Both pools have the ordinary per-sender, slot and time limits.
+        // A crowded band cannot erase the comparison sample or reserve
+        // seats in the ordinary population merely by copying listed calls.
+        Pool all_,matched_;
+        const bool audio_;
+        bool use_catalog() const {
+            if(all_.manual())return false;
+            if(matched_.manual())return true;
+            const auto broad=all_.result(),reference=matched_.result();
+            const auto usable=[&](const Result& x) {
+                if(!audio_)return x.usable_phase();
+                return x.count>=3&&x.diverse&&std::isfinite(x.value)&&std::isfinite(x.error)&&x.error<50;
+            };
+            if(!usable(reference))return false;
+            if(audio_&&all_.terrestrial()>=3&&matched_.terrestrial()<3)return false;
+            if(!usable(broad))return true;
+            // Historical QTH cannot establish a sender clock. Allow for
+            // scheduling, channel delay and the uncertainty of both fits.
+            const double limit=std::max(audio_?32.:500.,1.5*(broad.error+reference.error));
+            return std::abs(broad.value-reference.value)>limit&&reference.error<=broad.error&&
+                   matched_.strong();
+        }
+        const Pool& active() const {return use_catalog()?matched_:all_;}
+    public:
+        explicit List(bool audio):all_(audio,false),matched_(audio,true),audio_(audio) {}
+        void clear() {all_.clear();matched_.clear();}
+        void exclude(std::uint32_t id) {all_.exclude(id);matched_.exclude(id);}
+        unsigned count() const {return active().count();}
+        bool add(std::uint32_t id,const Frame& f) {
+            const bool ordinary=all_.add(id,f);
+            if(f.grid&&!f.matched)matched_.retire_old_grid(id,f);
+            return (f.matched&&matched_.add(id,f))||ordinary;
+        }
+        bool expire(Time now,Anchor pair) {
+            const bool ordinary=all_.expire(now,pair);
+            return matched_.expire(now,pair)||ordinary;
+        }
+        bool conflicting_phase(std::uint32_t id,const Frame& f) const {
+            return all_.conflicting_phase(id,f)||matched_.conflicting_phase(id,f);
+        }
+        bool toggle(std::string_view id) {return (use_catalog()?matched_:all_).toggle(id);}
+        Result result() const {return active().result();}
+        Result consensus(Time now,Anchor pair) const {
+            auto copy=*this;
+            copy.expire(now,pair);
+            copy.all_.automatic();copy.matched_.automatic();
+            return copy.result();
+        }
+        std::span<const Anchor> selection(std::array<Anchor,capacity>& dst) const {
+            return active().selection(dst);
+        }
+        void publish(ui::FieldState& field) const {active().publish(field);}
+        std::string preview() const {
+            return active().preview()+(use_catalog()?"\nCatalog comparison used.":"");
         }
     };
     List time{false},frequency{true};
@@ -367,12 +459,18 @@ public:
                 unsigned(row.satellite_norad),mode==legacy::Mode::ft4,delta*.001,
                 std::max(sat?50.:25.,fit.timing_error_samples/8.)};
         const auto agreement=ft_agreement(fit.station_id,fit.grid4,f.slot,fit.catalog_ineligible);
+        f.grid=fit.grid4;
         f.matched=agreement==FtAgreement::match;
+        // Relayed frames cannot strengthen the comparison unless the
+        // claimed sender could plausibly see the satellite at this slot.
+        // A bad orbit or grid still leaves ordinary timing available.
+        if(sat&&f.matched&&(!relay||!FtFootprints::reachable(*relay,*FtRegion::center(fit.grid4))))
+            f.matched=false;
         const auto id=fit.station_id;
         auto dispute=std::find_if(disputes_.begin(),disputes_.end(),[&](const auto& r){
             return r.station==id;
         });
-        if(agreement==FtAgreement::conflict||time.conflicting_phase(id,f)) {
+        if(time.conflicting_phase(id,f)) {
             if(dispute==disputes_.end())dispute=std::min_element(disputes_.begin(),disputes_.end(),
                 [](const auto& a,const auto& b){return a.at<b.at;});
             *dispute={id,now};
@@ -381,8 +479,6 @@ public:
             return true;
         }
         if(dispute!=disputes_.end()&&now>=dispute->at&&now-dispute->at<lifetime)return false;
-        if(sat&&f.matched&&(!relay||!FtFootprints::reachable(*relay,*FtRegion::center(fit.grid4))))
-            return false;
         if(!sat&&fit.grid4)region.observe(id,fit.grid4,row.dial_hz,f.slot,f.measured,f.matched);
         bool added=time.add(fit.station_id,f);
         if(motion.active()&&!sat&&!d.ft_corrected&&row.radio_mode=="USB"&&!fit.catalog_ineligible)
