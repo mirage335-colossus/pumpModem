@@ -117,6 +117,47 @@ std::string digits(unsigned value, std::size_t width) {
     return std::string(width-text.size(),'0')+text;
 }
 
+std::string catalog_field(int number) {
+    if (number<1||number>339999) invalid();
+    if (number<=99999) return digits(static_cast<unsigned>(number),5);
+    constexpr std::string_view alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const int block=number/10000-10;
+    if (block<0||block>=static_cast<int>(alphabet.size())) invalid();
+    return std::string(1,alphabet[static_cast<std::size_t>(block)])+
+        digits(static_cast<unsigned>(number%10000),4);
+}
+
+std::string compact_field(double value) {
+    if (!std::isfinite(value)) invalid();
+    if (value==0) return " 00000-0";
+    const bool negative=value<0;
+    double magnitude=std::abs(value);
+    int exponent=static_cast<int>(std::floor(std::log10(magnitude)))+1;
+    exponent=std::max(-9,exponent);
+    if(exponent > 9) invalid();
+    long long mantissa=std::llround(std::pow(10.0,5-exponent)*magnitude);
+    if (!mantissa) return " 00000-0";
+    if (mantissa>=100000) {mantissa=10000; ++exponent;}
+    if (mantissa<0||mantissa>99999||exponent < -9||exponent > 9) invalid();
+    std::string result(1,negative?'-':' ');
+    result+=digits(static_cast<unsigned>(mantissa),5);
+    result+=exponent<0?'-':'+';
+    result+=static_cast<char>('0'+std::abs(exponent));
+    return result;
+}
+
+std::string ndot_field(double value) {
+    if (!std::isfinite(value)||std::abs(value)>1.0) invalid();
+    std::array<char,64> buffer{};
+    auto written=std::to_chars(buffer.data(),buffer.data()+buffer.size(),std::abs(value),
+                               std::chars_format::fixed,8);
+    if (written.ec!=std::errc{}) invalid();
+    std::string magnitude(buffer.data(),written.ptr);
+    if (magnitude.size()<2||magnitude.front()!='0') invalid();
+    magnitude.erase(magnitude.begin());
+    return std::string(1,value<0?'-':' ')+magnitude;
+}
+
 std::string epoch_field(double utc) {
     using namespace std::chrono;
     // from_mean_elements bounds UTC to 1900–2200. Round to the nearest
@@ -188,13 +229,16 @@ struct Orbit::Impl {
     int id;
     double epoch,half_ndot;
     MeanElements mean;
+    GeneralPerturbations full;
+    bool export_alpha5=false;
     // Present only for an orbit parsed from a catalog TLE. Fit trials avoid
     // allocating or carrying source-record strings.
     std::shared_ptr<const Elements> source_tle;
 
     Impl(int number, const std::string& label, double when, double inc, double node,
          double ecc, double arg, double anomaly, double motion, double bstar, double ndot, double nddot)
-        : id(number), epoch(when), half_ndot(ndot),mean{inc,node,ecc,arg,anomaly,motion} {
+        : id(number), epoch(when), half_ndot(ndot),mean{inc,node,ecc,arg,anomaly,motion},
+          full{number,when,inc,node,ecc,arg,anomaly,motion,bstar,ndot,nddot} {
         if (!(inc >= 0 && inc <= 180 && node >= 0 && node < 360 && arg >= 0 && arg < 360 &&
               anomaly >= 0 && anomaly < 360 && ecc >= 0 && ecc < 1 && motion > 0 && motion <= 20 &&
               std::abs(bstar) <= 100)) invalid();
@@ -231,8 +275,36 @@ Orbit::Orbit(std::string_view line1, std::string_view line2) {
     double motion = decimal(b.substr(52,11));
     auto impl = std::make_shared<Impl>(id, std::string(a.substr(2,5)), when, inc, node, ecc,
                                       arg, anomaly, motion, bstar, ndot, nddot);
-    impl->source_tle = std::make_shared<const Elements>(Elements{std::string(a),std::string(b)});
+    impl->source_tle = std::make_shared<const Elements>(Elements{std::string(a),std::string(b),{}});
     impl_ = std::move(impl);
+}
+
+Orbit::Orbit(const GeneralPerturbations& gp) {
+    if (gp.norad<1||gp.norad>339999||!std::isfinite(gp.epoch_utc)||
+        gp.epoch_utc < -2208988800.0||gp.epoch_utc>7258118400.0||
+        !(std::abs(gp.half_ndot)<1)||!(std::abs(gp.sixth_nddot)<1.e9)||
+        !(gp.revs_per_day>=1.e-8)) invalid();
+    auto impl=std::make_shared<Impl>(gp.norad,catalog_field(gp.norad),gp.epoch_utc,
+        gp.inclination_deg,gp.node_deg,gp.eccentricity,gp.perigee_deg,
+        gp.mean_anomaly_deg,gp.revs_per_day,gp.bstar,gp.half_ndot,gp.sixth_nddot);
+    impl->export_alpha5=true;
+    impl_=std::move(impl);
+}
+
+Orbit::Orbit(const Elements& elements) {
+    if (elements.precise) {
+        Orbit exact(*elements.precise);
+        const auto rounded=exact.tle(exact.norad());
+        // Compare dynamical fields at the actual TLE resolution, including
+        // angular wrap through zero and the exponent-dependent drag step.
+        if (Orbit(elements.line1,elements.line2).gp()!=Orbit(rounded.line1,rounded.line2).gp())
+            invalid();
+        auto copy=std::make_shared<Impl>(*exact.impl_);
+        copy->source_tle=std::make_shared<const Elements>(Elements{elements.line1,elements.line2,{}});
+        impl_=std::move(copy);
+    } else {
+        *this=Orbit(elements.line1,elements.line2);
+    }
 }
 
 Orbit Orbit::from_mean_elements(int norad, double when, double inc, double node,
@@ -255,20 +327,21 @@ double Orbit::epoch_utc() const { return impl_->epoch; }
 double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
 MeanElements Orbit::mean_elements() const { return impl_->mean; }
+GeneralPerturbations Orbit::gp() const { return impl_->full; }
 
 Elements Orbit::tle(int number) const {
     if (impl_->source_tle) {
         if (number != impl_->id) invalid();
         return *impl_->source_tle;
     }
-    if (number < 1 || number > 99999) invalid();
+    if (number < 1 || number > (impl_->export_alpha5?339999:99999)) invalid();
 
     const auto& m = impl_->mean;
-    const auto id=digits(number,5);
-    // No assigned international designator, fitted drag, derivatives or
-    // absolute revolution count. Use element set 1 and revolution 0.
+    const auto id=catalog_field(number);
     std::string line1="1 "+id+"U          "+epoch_field(impl_->epoch)
-                    +"  .00000000  00000-0  00000-0 0    1";
+                    +" "+ndot_field(impl_->full.half_ndot)
+                    +" "+compact_field(impl_->full.sixth_nddot)
+                    +" "+compact_field(impl_->full.bstar)+" 0    1";
     const auto motion=fixed_number(m.revs_per_day,8,11);
     if(decimal(motion)<=0)invalid();
     std::string line2="2 "+id+" "+angle_field(m.inclination_deg)+" "+angle_field(m.node_deg)

@@ -198,13 +198,13 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::action,Field::count,"Predictions",
             "Review evidence for improving future passes and what measurements are still needed.",Command::recovery_show_predictions);
         recovery(Kind::action,Field::count,"TLE export",
-            "Preview and save a standard two-line element set for a selected recovered orbit.",Command::recovery_show_tle);
+            "Preview a recovered TLE and export it together with the full-precision GP KVN orbit.",Command::recovery_show_tle);
         recovery(Kind::action,Field::count,"Save predictions",
             "Save checked predictions locally. Simulations go to a separate folder for review and never update live tracking.",Command::recovery_save);
         recovery(Kind::action,Field::count,"Discard unsaved",
             "Revert unsaved observations for this station to the last loaded or saved history. No files are removed.",Command::recovery_discard);
         recovery(Kind::action,Field::count,"Save TLE",
-            "Write the selected standard TLE to the separate local exports folder. The preview shows its assigned temporary number.",Command::recovery_export_tle);
+            "Save a standard TLE and full-precision GP KVN in the separate local exports folder. The preview shows its assigned temporary number.",Command::recovery_export_tle);
         auto& recovery_map=recovery(Kind::bitmap,Field::count,"Predicted positions",
             "Click a satellite to change the search selection. Drag the globe to rotate. Actual positions may differ substantially.");
         recovery_map.bitmap=Bitmap::legacy_sat_map;

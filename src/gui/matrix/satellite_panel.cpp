@@ -516,7 +516,7 @@ void SatellitePanel::initialize() {
 }
 void SatellitePanel::rebuild() {
     std::map<int,Orbit> next;
-    for(const auto& [id,el]:predictions_.elements)next.try_emplace(id,el.line1,el.line2);
+    for(const auto& [id,el]:predictions_.elements)next.try_emplace(id,el);
     orbits_=std::move(next);
     restore_history(now());
 }
@@ -1263,7 +1263,8 @@ bool SatellitePanel::activate(C command) {
             // Do not replace them with a partially seeded or simulated survey.
             const auto path=save_prediction_changes(prediction_directory(),predictions_,prediction_baseline_,now());
             error((path.empty()?std::string("No prediction changes to save."):
-                  "Saved "+path.filename().string())+(simulating_?" · simulated observations excluded":""));
+                  "Saved "+path.filename().string()+(path.extension()==".tle"?" + matching KVN":""))+
+                  (simulating_?" · simulated observations excluded":""));
         } else if(command==C::satellite_load)import(field(F::satellite_import).text);
         return true;
     } catch(const std::filesystem::filesystem_error& e) {error("Prediction file error · "+e.code().message());}

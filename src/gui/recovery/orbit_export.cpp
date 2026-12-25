@@ -1,4 +1,5 @@
 #include "orbit_export.hpp"
+#include "datapump/satellite/gp.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -90,5 +91,8 @@ TleFile::TleFile(const satellite::Orbit& orbit,int number,bool simulation,std::s
     text_=simulation?"SIM ":"LOCAL ";
     text_+=label;
     text_+='\n'+lines.line1+'\n'+lines.line2+'\n';
+    auto gp=orbit.gp();
+    gp.norad=number;
+    precise_text_=satellite::gp_kvn(gp);
 }
 }

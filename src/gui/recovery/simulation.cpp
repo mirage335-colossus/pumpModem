@@ -425,7 +425,7 @@ ColdChannel::ColdChannel(unsigned target,satellite::Site site,Scenario scenario,
         const auto found=elements.find(id);
         if(found==elements.end())
             throw std::invalid_argument("No hidden builtin orbit for cold simulation target");
-        return satellite::Orbit(found->second.line1,found->second.line2);
+        return satellite::Orbit(found->second);
     }(),site,scenario,antenna,watts,seed) {}
 
 ColdChannel::ColdChannel(unsigned target,satellite::Orbit hidden,satellite::Site site,

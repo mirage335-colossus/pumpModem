@@ -44,6 +44,10 @@ class Orbit {
 public:
     // Throws std::invalid_argument for malformed, unsupported, or invalid TLEs.
     Orbit(std::string_view line1, std::string_view line2);
+    // Initializes SGP4 directly from a validated mean-elements record. If the
+    // companion TLE is present it is checked as the rounded representation.
+    explicit Orbit(const Elements&);
+    explicit Orbit(const GeneralPerturbations&);
     // Initialize SGP4 directly from full-precision mean elements. This does
     // not create or serialize a TLE. Rates and BSTAR are zero. Angles are
     // degrees, epoch is Unix UTC seconds, and motion is revolutions/day.
@@ -61,12 +65,15 @@ public:
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period
     MeanElements mean_elements() const;
+    // Mean elements as supplied/parsed, including the TLE derivative
+    // conventions used by the SGP4 initializer.
+    GeneralPerturbations gp() const;
     // Standard fixed-column, 69-character TLE records (without line endings).
     // Catalog-derived orbits preserve their validated source records and may
     // only be exported under that same catalog number. Directly recovered
     // mean elements are rounded to the TLE field precision and use `number`.
     // Throws std::invalid_argument when the requested number or fields cannot
-    // be represented by an ordinary five-digit, unclassified TLE.
+    // be represented. GP inputs allow Alpha-5, recovered fits use five digits.
     Elements tle(int number) const;
     // TLE field 1.9, half the first derivative in revolutions/day².
     // Available to sensitivity experiments. SGP4 does not integrate it.

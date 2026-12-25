@@ -1,9 +1,11 @@
 #include "datapump/satellite/orbit.hpp"
 
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -174,6 +176,87 @@ void parsing() {
     near(p->range_km,q->range_km,1e-9,"blank exponent value");
     a=qo1; a[59]='X'; reject(checksum(a),qo2);
 }
+void full_precision_gp() {
+    GeneralPerturbations gp{44909,1588221908.077824,82.52401234,27.37871234,
+        .02174314567,339.65341234,19.60001234,12.79706684567,
+        .0000924834123,1.23456789e-7,-2.3456789e-8};
+    Orbit exact(gp);
+    check(exact.gp()==gp,"numeric GP fields changed during initialization");
+    const auto rounded=exact.tle(44909);
+    check(rounded.line1.size()==69&&rounded.line2.size()==69,"numeric GP TLE widths");
+    check(rounded.line1.substr(33,10)==" .00000012"&&
+          rounded.line1.substr(44,8)=="-23457-7"&&
+          rounded.line1.substr(53,8)==" 92483-4",
+          "numeric GP rates or BSTAR were not represented in the TLE");
+    Orbit from_tle(rounded.line1,rounded.line2);
+    check(from_tle.gp()!=exact.gp(),"GP export unexpectedly retained excess TLE precision");
+    Orbit through_pair(Elements{rounded.line1,rounded.line2,gp});
+    check(through_pair.gp()==gp,"paired GP did not drive propagation");
+    for(double dt:{0.,120.,86400.,7.*86400.}) {
+        const auto a=exact.at(gp.epoch_utc+dt,{40,-90,0});
+        const auto b=through_pair.at(gp.epoch_utc+dt,{40,-90,0});
+        check(a&&b,"numeric GP propagation failed");
+        near(a->range_km,b->range_km,1e-12,"paired GP propagation differs");
+        near(a->range_rate_km_s,b->range_rate_km_s,1e-13,"paired GP rate differs");
+    }
+    const auto alpha=exact.tle(100001);
+    check(alpha.line1.substr(2,5)=="A0001"&&alpha.line2.substr(2,5)=="A0001",
+          "Alpha-5 export catalog fields");
+    check(Orbit(alpha.line1,alpha.line2).norad()==100001,"Alpha-5 export identity");
+
+    auto mismatched=gp;
+    mismatched.node_deg+=.001;
+    bool rejected=false;
+    try { (void)Orbit(Elements{rounded.line1,rounded.line2,mismatched}); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"mismatched GP/TLE pair accepted");
+    auto invalid=gp;
+    invalid.bstar=std::numeric_limits<double>::quiet_NaN();
+    rejected=false;
+    try { (void)Orbit(invalid); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"non-finite GP field accepted");
+    auto recovered=Orbit::from_mean_elements(44909,gp.epoch_utc,gp.inclination_deg,
+        gp.node_deg,gp.eccentricity,gp.perigee_deg,gp.mean_anomaly_deg,gp.revs_per_day);
+    rejected=false;
+    try { (void)recovered.tle(100001); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    check(rejected,"legacy recovered orbit unexpectedly gained Alpha-5 export");
+}
+
+void published_precision() {
+    // Numeric inputs from AMSAT-GeneralPerturbations.kvn on 2026-12-25.
+    // Compare representations of one fit at the same instant. Neither
+    // trajectory is independent truth about the actual satellite.
+    constexpr GeneralPerturbations samples[]{
+        {44909,1798163468.927423954,82.52,212.8551,.02183292,58.1763,304.0393,
+         12.79751085,9.1172455e-05,3.5e-07,0},
+        {43803,1798154071.456032038,97.3894,62.9989,.0003884,316.0696,44.024,
+         15.39642864,.00036531546,.00014334,0}
+    };
+    auto enu=[](const Orbit& orbit,double utc) {
+        const auto p=orbit.at(utc,{30.5,-97.8,0});
+        check(p.has_value(),"Published GP propagation failed");
+        const double az=p->azimuth_deg*std::numbers::pi/180;
+        const double el=p->elevation_deg*std::numbers::pi/180;
+        const double r=p->range_km*1000;
+        return std::array{r*std::cos(el)*std::sin(az),r*std::cos(el)*std::cos(az),r*std::sin(el)};
+    };
+    for(const auto& gp:samples) {
+        auto elements=Orbit(gp).tle(gp.norad);
+        const Orbit rounded(elements);
+        elements.precise=gp;
+        const Orbit precise(elements);
+        for(int day:{0,7,30}) {
+            const auto t=gp.epoch_utc+day*86400.;
+            const auto a=enu(precise,t), b=enu(rounded,t);
+            const double meters=std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+            std::cout<<gp.norad<<" day "<<day<<" TLE rounding separation "<<meters<<" m\n";
+            check(std::isfinite(meters)&&meters<1000,"Unexpected GP/TLE propagation difference");
+            if(day==30)check(meters>.01,"Extra published precision was lost");
+        }
+    }
+}
 void tle_epoch_and_rounding() {
     using namespace std::chrono;
     const auto unix_seconds=[](int y,unsigned m,unsigned d,double seconds=0.0) {
@@ -214,7 +297,7 @@ void tle_epoch_and_rounding() {
 }
 }
 int main() {
-    try { leo(); deep(); direct_elements(); invalid_direct_elements(); parsing(); tle_epoch_and_rounding(); }
+    try { leo(); deep(); direct_elements(); invalid_direct_elements(); parsing(); full_precision_gp(); published_precision(); tle_epoch_and_rounding(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Satellite orbit checks passed\n";
 }

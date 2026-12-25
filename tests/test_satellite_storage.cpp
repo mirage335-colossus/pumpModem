@@ -57,8 +57,9 @@ void check_updater(const fs::path& file) {
     if (!loaded.warnings.empty()) throw std::runtime_error(loaded.warnings.front());
     for (const int id : {44909, 43803}) {
         const auto& el = loaded.elements.at(id);
-        require(text.find("TLE " + std::to_string(id) + "\n" + el.line1 + "\n" + el.line2 + "\n")
+        require(text.find(el.line1 + "\n" + el.line2 + "\n")
                 != std::string::npos, "Native loader did not use the updater's TLE");
+        require(el.precise.has_value(), "Native loader dropped the larger GP precision");
     }
     require(!loaded.site && loaded.observations.empty(), "Updater set a station or observations");
 }
@@ -153,14 +154,20 @@ void prediction_history() {
     auto loaded = load_latest(tmp.path);
     require(loaded.adjustments == current.adjustments && loaded.observations == current.observations,
             "Identical published TLE reset passive work");
-    fs::remove(repeat);
-    fs::remove(orbit);
+    const auto remove_pair = [](const fs::path& path) {
+        auto name = path.filename().string();
+        require(name.ends_with("-TLE.tle"), "Expected a paired orbital event");
+        name.replace(name.size()-8, 8, "-OMM.kvn");
+        require(fs::remove(path) && fs::remove(path.parent_path()/name), "Missing orbital companion");
+    };
+    remove_pair(repeat);
+    remove_pair(orbit);
     loaded = load_latest(tmp.path);
     require(loaded.elements == initial.elements && loaded.adjustments == initial.adjustments &&
             loaded.observations == initial.observations && !loaded.warnings.empty(),
             "Orphaned observations reinstalled a deleted orbit");
     const auto next = save_predictions(tmp.path, rs, now);
-    require(next.filename() == "2023-11-14-22_13-003.satpred" && fs::exists(first),
+    require(next.filename() == "2023-11-14-22_13-005-TLE.tle" && fs::exists(first),
             "Deleted suffix was reused ahead of a surviving event");
     loaded = load_latest(tmp.path);
     require(!loaded.adjustments.contains(44909), "Skipped observations applied to a later publication");
@@ -175,7 +182,7 @@ void prediction_history() {
     baseline = load_latest(tmp.path);
     current = baseline;
     current.adjustments[44909] = {6, 0, now};
-    fs::remove(next);
+    remove_pair(next);
     require_error([&] { save_prediction_changes(tmp.path, current, baseline, now); },
                   "Stale panel saved observations for a replaced orbit");
     require(!baseline.adjustments.contains(44909), "Failed save advanced the panel baseline");
@@ -424,11 +431,10 @@ void radii() {
     require_error([&] { save_predictions(tmp.path, p, 1700000000); }, "Invalid radius saved");
     const auto latest = save_predictions(tmp.path, [&] { auto copy = p; copy.radius_miles = 5; return copy; }(),
                                          1700000300);
-    std::ifstream input(latest);
-    std::string old{std::istreambuf_iterator<char>(input), {}};
-    const auto radius_line = old.find("RADIUS 5\n");
-    require(radius_line != old.npos, "Missing station radius");
-    old.erase(radius_line, std::string("RADIUS 5\n").size());
+    require(contents(latest).find("RADIUS 5\n") != std::string::npos, "Missing station radius");
+    const std::string old = "DATAPUMP-SATELLITES 1\nSITE 40 -78 123.5\nTLE 44909\n"
+        + el.line1 + "\n" + el.line2 + "\nOBSCTX 44909\n" + el.line1 + "\n" + el.line2
+        + "\nSITE 40 -78 123.5\nOBS 435605000 1700000000 435605100\nENDOBS\nEND\n";
     // Older snapshots have no radius record and retain their original site
     // and observation context. Malformed new snapshots must be skipped.
     {
@@ -436,7 +442,7 @@ void radii() {
         legacy << old;
     }
     auto restored = load_latest(tmp.path);
-    require(restored.radius_miles == 5 && restored.site &&
+    require(restored.warnings.empty() && restored.radius_miles == 5 && restored.site &&
             restored.observations.at(44909).size() == 1, "Legacy snapshot radius");
     unsigned minute = 1;
     for (const std::string value : {"-4294967291", "501", "5 extra", "5\nRADIUS 10", "+5", "0"}) {
@@ -484,7 +490,7 @@ void exercise() {
     require_error([&] { import_elements(p, std::string(tle1) + "\n" + tle2 + "\n" +
                                            tle1 + "\n" + tle2); }, "Duplicate ID accepted");
     auto first = save_predictions(tmp.path, p, 1700000000.0);
-    require(first.filename() == "2023-11-14-22_13.satpred", "UTC filename mismatch");
+    require(first.filename() == "2023-11-14-22_13-002.satpred", "UTC filename mismatch");
     auto restarted = load_latest(tmp.path);
     require(restarted.observations.at(44909).size() == 2 &&
             restarted.observations.at(44909)[1].received_rf_hz == 435605095,
@@ -625,11 +631,13 @@ void relay_persistence() {
               <<"RADIUS 5\nRELAY "<<prior.utc<<' '<<prior.rf_drift_hz_s<<' '
               <<prior.uncertainty_hz_s<<' '<<prior.caller<<' '
               <<(prior.kind==Detection::ft4?4:8)<<" 0\nENDRELAY\n";
-    auto legacy=original;
-    legacy.insert(legacy.rfind("END\n"),old_record.str());
+    std::ostringstream legacy;
+    legacy << "DATAPUMP-SATELLITES 1\nSITE " << site.latitude_deg << ' ' << site.longitude_deg << ' '
+           << site.altitude_m << "\nRADIUS 5\nTLE " << mode.norad << '\n'
+           << elements.line1 << '\n' << elements.line2 << '\n' << old_record.str() << "END\n";
     {
         std::ofstream out(tmp.path/"2099-01-01-00_00.satpred");
-        out<<legacy;
+        out<<legacy.str();
     }
     require(load_latest(tmp.path).relay_observations.contains(key),
             "Older prediction file format with relay observations is no longer readable");

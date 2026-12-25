@@ -67,6 +67,8 @@ LEO amateur radio satellites in good condition on a high elliptical orbit could 
 
 If transferring large files over continental distances is rarely urgent, then driving a car to a mountain, or using a local repeater, may be offer a better bitrate throughput and not require specialized equipment (eg. directional antennas at both ends).
 
+Never forget, the most reliable and easily tracked satellite for such larger data transfer is Earth Moon Earth.
+
 ---
 
 Sending Fast Modem transmissions through a linear transponder amateur radio satellite could be extremely useful for amateur radio operators to safely and reliably receive updated software directly.

@@ -26,7 +26,9 @@ for catalog targets or a separate operator-selected transmit interval.
 [Unknown transponder](satellite-recovery.md#search-without-a-catalog-entry)
 fits anonymous LEO tracks from repeated downlinks and displays and saves
 later-checked local pass predictions. [TLE export](satellite-recovery.md#export-a-recovered-orbit)
-shows and saves checked fits for other tracking and modem software.
+shows checked fits and saves matching TLE and full-precision GP KVN files.
+[Offline prediction updates](matrix-satellite.md#import-and-save-local-predictions)
+work with either file alone or the pair.
 
 ## Matrix Modem
 

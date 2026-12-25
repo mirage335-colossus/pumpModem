@@ -458,10 +458,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,557,386,73});
     auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
-        "Save creates this directory. At first use Matrix opens the newest valid snapshot. ~/ means your home directory.");
+        "Save creates this directory. Matrix loads the latest valid update for each satellite. ~/ means your home directory.");
     dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;
     add(dir,{814,426,386,28});
-    auto paste=matrix_page(Kind::text,F::satellite_import,C::none,page,0,"Paste Gpredict .sat or TLE");
+    auto paste=matrix_page(Kind::text,F::satellite_import,C::none,page,0,"Paste .sat, TLE or GP KVN");
     paste.multiline=paste.scrollable=paste.tab_navigation=true;paste.byte_limit=1024*1024;
     paste.purpose=ControlPurpose::setup;
     add(paste,{814,480,386,76});
@@ -469,9 +469,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Clear the current source’s learned offsets, observations and fits after a clock or radio calibration change. Keep your station, elements and saved files.");
     button(C::satellite_reload,{1007,561,193,28},"Reload predictions",
         "Load the shared local prediction files. Replaces unsaved local prediction and station edits.");
-    button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat or TLE file.");
+    button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat, TLE or GP KVN file.");
     button(C::satellite_load,{931,594,122,28},"Import paste","Validate pasted text and update matching satellites.");
-    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed elements, station and live corrections to the shared directory.");
+    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed orbits as TLE and GP KVN pairs. Station and local corrections are saved separately.");
     auto note=readout(F::satellite_feedback,"Prediction file status",page,0);
     note.hide_label=note.scrollable=true;
     add(note,{814,631,386,52});

@@ -57,12 +57,14 @@ on Linux by default. Run [the standalone Bash updater](update-satellite-predicti
 yourself from the repository root. Data Pump never invokes it.
 
 ```bash
-./update-satellite-predictions.sh                 # Download published TLEs from AMSAT
+./update-satellite-predictions.sh                 # Download orbital elements from AMSAT
 ./update-satellite-predictions.sh one-satellite.tle  # Import a local file offline
 ```
 
-Each run adds a timestamped file. A one-satellite update leaves all other
-orbits in place. See [reloading and undoing updates](docs/matrix-satellite.md#import-and-save-local-predictions)
+Each run writes a timestamped pair, `-TLE.tle` for exchange and `-OMM.kvn`
+for full available precision. Either file can update a single satellite
+independently. The script uses the installed or built orbital helper, or a
+C++20 compiler in a source checkout. See [reloading and undoing updates](docs/matrix-satellite.md#import-and-save-local-predictions)
 for both modems, offline transfer and saved observations.
 
 ## Build and run

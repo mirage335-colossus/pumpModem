@@ -1903,8 +1903,8 @@ establishes a unique spacecraft identity or permission to transmit.
 
 ## Import and save local predictions
 
-Choose **Gpredict** and **Open file…** for a local Gpredict `.sat` file or a
-collection of two- or three-line elements. Alternatively paste text and
+Choose **Gpredict** and **Open file…** for a local Gpredict `.sat` file,
+two- or three-line elements, or an AMSAT GP KVN file. Alternatively paste text and
 choose **Import paste**. Only cataloged objects are updated. Invalid input
 is rejected without replacing the existing set. The tab warns when elements are more
 than seven days old or in the future. A fresh TLE is generally preferable to
@@ -1924,24 +1924,63 @@ Avoid network drives, automounted shares and redirected home directories.
 
 ### Get published elements or import a single satellite
 
-Run the [standalone Bash script](../update-satellite-predictions.sh) from the
-repository root on Linux or macOS. Choose one command.
+Run the [standalone Bash script](../update-satellite-predictions.sh) on
+Linux or macOS. Choose one command.
 
 ```bash
-./update-satellite-predictions.sh                 # Download the AMSAT TLE feed
-./update-satellite-predictions.sh received.tle    # Local file, no download
-./update-satellite-predictions.sh - < received.tle  # Read from standard input
+./update-satellite-predictions.sh                    # Download AMSAT GP KVN
+./update-satellite-predictions.sh received.tle       # Local TLE file
+./update-satellite-predictions.sh received.kvn       # Local GP KVN file
+./update-satellite-predictions.sh - < received.tle   # Standard input
 ```
 
-Only the no-argument command uses the network. It needs `curl` and uses
-[AMSAT's published orbital elements](https://orbdata.amsat.org/). Follow
-AMSAT's download guidance. Data Pump never starts the script, schedules
-downloads or contacts the publisher. For an isolated machine, bring over
-just the TLE file and run the local command there. A single pair of intact
-69-character TLE lines, optionally preceded by a name, suffices after an HF
-transfer. The script checks line lengths, catalog IDs and checksums.
-The application validates the orbits before use. Check the source and
-element epoch yourself. A checksum cannot establish authenticity or freshness.
+Only the no-argument command uses the network. It needs `curl`. Follow
+[AMSAT's download guidance](https://orbdata.amsat.org/). Data Pump never
+starts the script or contacts the publisher. Keep the script beside
+the installed `datapump-orbit-update` helper or run it at the repository
+root. It can use the `build/dev` helper or compile the same local parser
+in a temporary directory with a C++20 compiler. No GUI is needed.
+
+For a single satellite received over HF, place the two intact 69-character
+lines with checksums in a plain text file. A name line is optional. Run the
+local command above to generate both formats, or put the file directly in
+the predictions directory as `2026-12-25-18_03-TLE.tle`, substituting the
+actual UTC update time. A standalone `2026-12-25-18_03-OMM.kvn` works too.
+Use a new stem for a different update. Only matching companions should
+share one stem. Check the source and element epoch yourself. A checksum
+cannot establish authenticity or freshness.
+
+The updater discards names and descriptive fields and regenerates both
+files from validated numbers. Limits include 4 MiB per file, 8,192
+records and one entry per catalog number. AMSAT placeholders with
+`None` for every orbital field supply no orbit and are skipped. A partial
+record, duplicate ID, bad checksum, unsupported theory or empty result
+fails the update before publication.
+
+### Precision and its limits
+
+The `-OMM.kvn` file uses the [AMSAT GP key/value format](https://orbdata.amsat.org/)
+with OMM keywords, Earth, TEME, UTC and SGP4. This is a numeric subset.
+Software that requires a complete CCSDS message with descriptive metadata
+may need the TLE instead. The same SGP4 model uses the available numeric
+precision directly, including the epoch and BSTAR drag term. Converting
+a TLE to KVN cannot recreate missing digits. The pair must be representable
+as TLE, including its 1957–2056 epoch convention and numeric or Alpha-5
+catalog number through 339999.
+
+The [orbit test](../tests/test_satellite_orbit.cpp) compares two AMSAT
+records obtained on 2026-12-25 with the same records rounded to TLE.
+The table gives the distance between the two SGP4 positions at identical
+UTC instants, measured in the same local Cartesian frame.
+
+| Satellite | At epoch | After 7 days | After 30 days |
+|---|---:|---:|---:|
+| RS-44 | 0.27 m | 0.19 m | 0.27 m |
+| JO-97 | 0.00 m | 3.77 m | 70.24 m |
+
+This quantifies only rounding. Neither trajectory is a measured position.
+Atmospheric drag changes, maneuvers and uncertainty in the original fit
+remain. These examples give no basis for lengthening the update interval.
 
 ### Save, reload or undo changes
 
@@ -1968,44 +2007,46 @@ appends only changes since that panel last loaded or saved. In Legacy,
 apply pending edits first. Published elements, station changes and live
 learning go into separate files, so one save can create several. Saving
 again with no changes writes nothing. Simulation results stay out of the
-files. The first line identifies the kind of update. `DATAPUMP-SATELLITES 1`
-holds published elements or an older snapshot, `DATAPUMP-STATION 1` stores a
-station, and `DATAPUMP-LEARNING 2` stores local corrections or resets. The
-reader also accepts older `DATAPUMP-LEARNING 1` files.
-Older binaries that only support version 1 will skip version 2 corrections.
+files. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
+companions. Station changes and local corrections remain separate
+`.satpred` events, marked `DATAPUMP-STATION 1` or `DATAPUMP-LEARNING 2`.
+The reader also accepts older `DATAPUMP-SATELLITES 1` snapshots and
+`DATAPUMP-LEARNING 1` files. Older programs that only scan for `.satpred`
+files can import the new TLE manually.
 
-Learning files contain bounded numeric station and receiver context, local
-direct-beacon frequency observations, and numeric prediction adjustments.
-Each satellite's learning record names its parent NORAD catalog number and
-contains a locally computed SHA-256 digest of the exact two 69-character
-parent TLE lines concatenated without a separator. Learning events do not copy
-TLE text or third-party names, labels or metadata. Published element files
-and explicit imports remain separate and can contain the TLE lines selected
-by the operator. Keep station, learning and older snapshot files private.
-They can contain coordinates, receiver fingerprints and observation history.
+A direct-beacon adjustment estimates a local time shift and rate against
+one orbit. These measurements alone cannot supply a replacement set
+of orbital elements. Learning files retain their full numeric precision,
+station and receiver context, and bounded direct-beacon observations.
+They bind to the catalog number and a local SHA-256 digest of the exact
+parent orbit. The digest uses the canonical GP KVN when extra digits are
+available and the concatenated 69-character lines for ordinary TLEs.
+This prevents reuse of a correction for another fit even when the two
+orbits round to the same TLE. Learning never publishes orbital text.
+Keep station, learning and older snapshot files private. They can contain
+coordinates, receiver fingerprints and observation history. For complete
+orbits fitted from observations, see [Recovery exports](satellite-recovery.md#export-a-recovered-orbit).
 
-On load, Data Pump starts with the bundled elements and applies valid files
-in UTC filename order, `YYYY-MM-DD-HH_MM.satpred`, then `-001.satpred`,
-`-002.satpred` and so on within the same minute. It ignores filesystem
-modification times. The last published pair for **each NORAD ID** wins,
-even if its element epoch is older. For example, a file containing only
-RS-44 leaves JO-97 on its previous elements. An invalid file is skipped as
-a unit. Older complete snapshots remain readable.
+On load, Data Pump starts with bundled elements and replays updates in
+UTC filename order. Within a minute the stem `YYYY-MM-DD-HH_MM` comes
+first, then `YYYY-MM-DD-HH_MM-001`, `YYYY-MM-DD-HH_MM-002` and so on.
+Modification times have no effect. The last valid update for **each
+NORAD ID** wins even if its element epoch is older. A later RS-44 TLE
+supersedes an older precise RS-44 orbit and leaves JO-97 alone.
 
-- A changed TLE invalidates that satellite's earlier fits and observations.
-  Repeating the identical pair in a publication preserves them.
-- A learning file replaces the saved history for each changed satellite and
-  records the numeric NORAD ID and digest of its exact parent TLE. A later
-  save can include earlier samples.
-  It cannot install an orbit. Removing the parent publication leaves
-  incompatible corrections unused. A different station, radius or identified
-  receiver invalidates incompatible learning across satellites. The reader
-  keeps one receiver history. If old files contain measurements with no
-  receiver identity, they cannot be combined with another satellite's
-  identified measurements. The identified history takes precedence and the
-  loader warns about the skipped observations. Both orbits remain available.
-- To undo a bad update, move that file outside the directory. To supersede
-  it, add a later update for the affected satellite. Keep earlier files
+- Matching companions form one event. The precise record drives propagation
+  if it rounds to the TLE orbital fields. Either member works alone.
+  A malformed file is skipped with a warning. If both files are valid
+  but disagree, that satellite retains its earlier orbit and the other
+  satellites still update. Check the warning before choosing which file to keep.
+- A changed orbit invalidates earlier fits for that satellite. Repeating
+  the same orbit preserves them. A learning event replaces the affected
+  satellite's history and cannot install an orbit. A station, radius or
+  receiver change invalidates incompatible observations. Identified
+  measurements take precedence over older ones without a receiver binding.
+- To undo a publication, move both companions outside the directory. To
+  test one representation, move only its sibling. To supersede a bad
+  update, add a later file for the affected satellite. Keep earlier files
   needed by other satellites. The newest file alone is generally incomplete.
 
 To see changes made elsewhere, use **Gpredict → Reload predictions** in
@@ -2061,8 +2102,8 @@ on each validation pass after accounting for frequency bias estimated on trainin
 data. Reloading an already complete validation group waits for another pass
 before trying again. A retained fit keeps its original expiration. The **TLE** age always
 counts from the original element epoch, even with a validated local correction.
-Learning records keep the original TLE as context for measurements and
-a validated correction. With automatic USB control,
+Learning records identify the original orbit by its fingerprint. Keep
+that publication alongside the correction. With automatic USB control,
 **Save predictions** can also preserve recent moving peaks for the same
 receiver. At Exact site or 5 miles, the app can reconstruct a center
 from these observations on restart. Look for **(restored)**. This requires

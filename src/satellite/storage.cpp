@@ -1,5 +1,7 @@
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/gp.hpp"
+#include "datapump/satellite/orbital_files.hpp"
 #include "datapump/satellite/region.hpp"
 #include <openssl/evp.h>
 
@@ -28,8 +30,8 @@
 
 namespace datapump::satellite {
 namespace {
-constexpr std::size_t max_bytes = 4 * 1024 * 1024;
-constexpr std::size_t max_records = 8192;
+constexpr std::size_t max_bytes = max_orbit_bytes;
+constexpr std::size_t max_records = max_orbit_records;
 constexpr std::size_t max_samples = 96;
 constexpr std::size_t max_relay_samples = 9 * 32;
 constexpr std::size_t max_relay_total = 8192;
@@ -216,12 +218,12 @@ int validated_id(std::string_view a, std::string_view b) {
     return Orbit(a, b).norad();
 }
 
-// Bind local measurements to the exact two fixed-width lines without
-// republishing a single line of imported text. This identifies a revision,
-// not the trustworthiness of the publisher.
+// Preserve v2 fingerprints for ordinary TLEs. Higher precision parents use
+// the complete numeric revision. Two such parents may have identical TLEs.
+// No imported name, label or orbital text is written to the learning file.
 std::string parent_fingerprint(const Elements& e) {
     if (e.line1.size()!=69 || e.line2.size()!=69) invalid("Invalid prediction parent length");
-    const auto lines=e.line1+e.line2;
+    const auto lines=e.precise ? gp_kvn(*e.precise) : e.line1+e.line2;
     std::array<unsigned char,32> digest{};
     unsigned size=0;
     if (EVP_Digest(lines.data(),lines.size(),digest.data(),&size,EVP_sha256(),nullptr)!=1 ||
@@ -305,7 +307,7 @@ Snapshot parse_snapshot(std::string_view text, const Predictions& published) {
         } else if (fingerprinted && tag == "PARENT") {
             int id = 0;
             std::string digest;
-            if (!(in >> id >> digest) || (in >> extra) || id<=0 || id>99999 ||
+            if (!(in >> id >> digest) || (in >> extra) || id<=0 || id>339999 ||
                 digest.size()!=64 || digest.find_first_not_of("0123456789abcdef")!=digest.npos ||
                 parents.size()>=max_records || !parents.emplace(id,std::move(digest)).second)
                 invalid("Invalid or duplicate satellite parent fingerprint");
@@ -461,14 +463,13 @@ std::string serialize(const Predictions& p, Event kind) {
         p.adjustments.size() > max_records || p.observations.size() > max_records ||
         p.relay_observations.size() > max_records)
         invalid("Invalid satellite count");
-    if (!p.site && (kind != Event::elements || has_learned_data(p)))
-        invalid("Satellite adjustments and observations require a ground station");
+    if (!p.site || kind == Event::elements)
+        invalid("Local prediction data require a ground station");
     if (!valid_radius(p.radius_miles)) invalid("Invalid station radius");
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
-    out << (kind == Event::station ? station_magic :
-            kind == Event::learning ? learning_magic : magic) << '\n';
+    out << (kind == Event::station ? station_magic : learning_magic) << '\n';
     if (p.site) {
         validate_site(*p.site);
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
@@ -478,10 +479,8 @@ std::string serialize(const Predictions& p, Event kind) {
     if (const auto tag = effective_receiver_tag(p); tag && has_learned_data(p))
         out << "RECEIVER " << tag << '\n';
     for (const auto& [id, e] : p.elements) {
-        if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
-        if (kind == Event::learning)
-            out << "PARENT " << id << ' ' << parent_fingerprint(e) << '\n';
-        else out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
+        if (Orbit(e).norad() != id) invalid("Satellite ID does not match orbit");
+        out << "PARENT " << id << ' ' << parent_fingerprint(e) << '\n';
     }
     for (const auto& [id, a] : p.adjustments) {
         if (!p.elements.contains(id)) invalid("Adjustment has no matching TLE");
@@ -492,9 +491,7 @@ std::string serialize(const Predictions& p, Event kind) {
     for (const auto& [id, samples] : p.observations) {
         if (!p.elements.contains(id)) invalid("Observation has no matching TLE");
         validate_samples(id, samples);
-        const auto& e = p.elements.at(id);
         out << "OBSCTX " << id << '\n';
-        if (kind != Event::learning) out << e.line1 << '\n' << e.line2 << '\n';
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
             << ' ' << p.site->altitude_m << '\n';
         if (std::any_of(samples.begin(), samples.end(), [](const auto& s) { return s.receiver_tag != 0; }))
@@ -517,8 +514,9 @@ std::string serialize(const Predictions& p, Event kind) {
 // Return the lexicographic date plus numeric collision suffix. Only names
 // in the event naming convention participate in replay.
 std::optional<std::pair<std::string, int>> snapshot_name(std::string_view s) {
-    if (!s.ends_with(".satpred")) return {};
-    s.remove_suffix(8);
+    if (s.ends_with(".satpred") || s.ends_with("-TLE.tle") || s.ends_with("-OMM.kvn"))
+        s.remove_suffix(8);
+    else return {};
     if (s.size() != 16 && s.size() != 20) return {};
     if (s[4] != '-' || s[7] != '-' || s[10] != '-' || s[13] != '_') return {};
     auto number = [&](std::size_t start, std::size_t count) {
@@ -572,9 +570,10 @@ std::string read_snapshot(const std::filesystem::path& path) {
 }
 
 struct Staging {
-    std::filesystem::path dir, file;
+    std::filesystem::path dir, file, companion;
     ~Staging() {
         std::error_code ec;
+        if (!companion.empty()) std::filesystem::remove(companion, ec);
         if (!file.empty()) std::filesystem::remove(file, ec);
         if (!dir.empty()) std::filesystem::remove(dir, ec);
     }
@@ -802,32 +801,67 @@ Predictions load_latest(const std::filesystem::path& dir) {
         if (ec) result.warnings.push_back("Cannot inspect satellite directory: " + ec.message());
         return result;
     }
-    std::vector<std::pair<std::pair<std::string, int>, std::filesystem::path>> files;
+    struct EventFiles { std::filesystem::path tle, kvn, local; };
+    std::map<std::pair<std::string, int>, EventFiles> files;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (auto key = snapshot_name(it->path().filename().string()))
-            files.emplace_back(*key, it->path());
+        const auto name = it->path().filename().string();
+        if (auto key = snapshot_name(name)) {
+            auto& group = files[*key];
+            if (name.ends_with("-TLE.tle")) group.tle = it->path();
+            else if (name.ends_with("-OMM.kvn")) group.kvn = it->path();
+            else group.local = it->path();
+        }
     }
     if (ec) result.warnings.push_back("Cannot list satellite directory: " + ec.message());
-    std::sort(files.begin(), files.end());
-    for (const auto& [key, path] : files) {
-        (void)key;
+    auto warn = [&](std::string message) {
+        if (result.warnings.size() < 32) result.warnings.push_back(std::move(message));
+    };
+    auto read = [&](const std::filesystem::path& path, auto process) {
+        if (path.empty()) return;
         try {
             if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)) || ec)
                 invalid("Expected a regular local file");
-            const auto event = parse_snapshot(read_snapshot(path), result);
-            if ((!apply_event(result, event.data, event.kind) || !event.compatible) && result.warnings.size() < 32)
-                result.warnings.push_back("Skipped incompatible observations in " + path.filename().string());
+            process(read_snapshot(path));
         } catch (const std::exception& e) {
-            if (result.warnings.size() < 32)
-                result.warnings.push_back("Skipped " + path.filename().string() + ": " + e.what());
+            warn("Skipped " + path.filename().string() + ": " + e.what());
         }
+    };
+    for (const auto& [key, group] : files) {
+        // Merge companions before applying anything. Replaying a rounded TLE
+        // and then its precise twin separately would reset valid learning.
+        Predictions event;
+        read(group.tle, [&](const auto& bytes) { event.elements = parse_tle_file(bytes); });
+        read(group.kvn, [&](const auto& bytes) {
+            auto precise = parse_gp_kvn(bytes);
+            for (auto& [id, orbit] : precise) {
+                auto it = event.elements.find(id);
+                if (it == event.elements.end()) {
+                    event.elements.emplace(id, std::move(orbit));
+                    continue;
+                }
+                // Compare both representations at TLE precision. Descriptive
+                // fields may differ. Never pick between conflicting orbits.
+                if (Orbit(it->second).gp() != Orbit(orbit.line1, orbit.line2).gp()) {
+                    event.elements.erase(it);
+                    warn("Conflicting TLE and KVN for satellite " + std::to_string(id) +
+                         " in " + group.kvn.filename().string());
+                } else it->second.precise = orbit.precise;
+            }
+        });
+        if (!event.elements.empty()) apply_event(result, event, Event::elements);
+        read(group.local, [&](const auto& bytes) {
+            const auto local = parse_snapshot(bytes, result);
+            if (!apply_event(result, local.data, local.kind) || !local.compatible)
+                warn("Skipped incompatible observations in " + group.local.filename().string());
+        });
     }
     return result;
 }
 
 namespace {
 std::filesystem::path publish(const std::filesystem::path& dir,
-                              const std::string& data, double utc) try {
+                              const std::string& data, double utc,
+                              const std::string& kvn = {}) try {
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
     const auto base = timestamp(utc);
     std::filesystem::create_directories(dir);
@@ -847,17 +881,22 @@ std::filesystem::path publish(const std::filesystem::path& dir,
         if (ec) throw std::filesystem::filesystem_error("Create satellite staging directory", candidate, ec);
     }
     if (stage.dir.empty()) throw std::runtime_error("Cannot allocate satellite staging directory");
-    stage.file = stage.dir / "snapshot";
-    {
-        std::ofstream out(stage.file, std::ios::binary | std::ios::trunc);
-        out << data;
+    auto stage_file = [](const std::filesystem::path& path, const std::string& bytes) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << bytes;
         out.close();
         if (!out) throw std::runtime_error("Cannot write satellite snapshot");
-    }
 #ifndef _WIN32
-    std::filesystem::permissions(stage.file, std::filesystem::perms::owner_read |
-        std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+        std::filesystem::permissions(path, std::filesystem::perms::owner_read |
+            std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
 #endif
+    };
+    stage.file = stage.dir / "snapshot";
+    stage_file(stage.file, data);
+    if (!kvn.empty()) {
+        stage.companion = stage.dir / "kvn";
+        stage_file(stage.companion, kvn);
+    }
     // Hard links provide atomic publication without replacement. Fail safely on
     // filesystems that cannot create them.
     int next = 0;
@@ -869,23 +908,54 @@ std::filesystem::path publish(const std::filesystem::path& dir,
         std::ostringstream suffix;
         suffix.imbue(std::locale::classic());
         if (i) suffix << '-' << std::setfill('0') << std::setw(3) << i;
-        auto dest = dir / (base + suffix.str() + ".satpred");
+        const auto stem = base + suffix.str();
+        const auto dest = dir / (stem + (kvn.empty() ? ".satpred" : "-TLE.tle"));
         std::error_code ec;
         std::filesystem::create_hard_link(stage.file, dest, ec);
-        if (!ec) return dest;
-        if (ec != std::errc::file_exists) throw std::filesystem::filesystem_error(
-            "Publish satellite snapshot", stage.file, dest, ec);
+        if (ec == std::errc::file_exists) continue;
+        if (ec) throw std::filesystem::filesystem_error("Publish satellite snapshot", stage.file, dest, ec);
+        if (!kvn.empty()) {
+            const auto other = dir / (stem + "-OMM.kvn");
+            std::filesystem::create_hard_link(stage.companion, other, ec);
+            if (ec) {
+                if (std::filesystem::equivalent(stage.file, dest)) std::filesystem::remove(dest);
+                if (ec == std::errc::file_exists) continue;
+                throw std::filesystem::filesystem_error("Publish satellite KVN", other, ec);
+            }
+        }
+        return dest;
     }
     throw std::runtime_error("Too many satellite snapshots in one minute");
 } catch (const std::filesystem::filesystem_error& e) {
     // filesystem_error::what() embeds full paths, including user names.
     throw std::runtime_error("Cannot save satellite predictions: " + e.code().message());
 }
+
+// Validate every output before the first publication. Station and learning
+// events have their own timestamps and can never install a parent orbit.
+std::filesystem::path write_events(const std::filesystem::path& dir,
+                                   const std::map<int, Elements>& publication,
+                                   const Predictions* station, const Predictions* learning, double utc) {
+    const auto pair = publication.empty() ? OrbitalFiles{} : orbital_files(publication, false);
+    const auto site = station ? serialize(*station, Event::station) : std::string{};
+    const auto fits = learning ? serialize(*learning, Event::learning) : std::string{};
+    std::filesystem::path last;
+    if (!pair.tle.empty()) last = publish(dir, pair.tle, utc, pair.kvn);
+    if (!site.empty()) last = publish(dir, site, utc);
+    if (!fits.empty()) last = publish(dir, fits, utc);
+    return last;
+}
 } // namespace
 
 std::filesystem::path save_predictions(const std::filesystem::path& dir,
                                        const Predictions& p, double utc) {
-    return publish(dir, serialize(prediction_file_data(p), Event::elements), utc);
+    auto safe = prediction_file_data(p);
+    if (safe.elements.empty() || (!safe.site && has_learned_data(safe)) || !valid_radius(safe.radius_miles))
+        invalid("Invalid satellite snapshot or missing ground station");
+    Predictions station;
+    station.site = safe.site;
+    station.radius_miles = safe.radius_miles;
+    return write_events(dir, safe.elements, safe.site ? &station : nullptr, safe.site ? &safe : nullptr, utc);
 }
 
 std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
@@ -934,14 +1004,8 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
             invalid("Observations changed on disk. Reload predictions before saving.");
     }
 
-    // Validate every part before publishing. Each file can be removed
-    // independently. Only the element event can replace a published orbit.
-    std::vector<std::string> events;
-    if (!publication.elements.empty()) events.push_back(serialize(publication, Event::elements));
-    if (moved) events.push_back(serialize(station, Event::station));
-    if (!learning.elements.empty()) events.push_back(serialize(learning, Event::learning));
-    std::filesystem::path last;
-    for (const auto& data : events) last = publish(dir, data, utc);
+    const auto last = write_events(dir, publication.elements, moved ? &station : nullptr,
+                                   learning.elements.empty() ? nullptr : &learning, utc);
     baseline = safe_current;
     return last;
 }
@@ -1000,14 +1064,9 @@ std::filesystem::path save_validated_prediction_learning(const std::filesystem::
 }
 
 int import_elements(Predictions& p, std::string_view text) {
-    const auto ls = lines(text);
+    const bool kvn = is_gp_kvn(text);
+    const auto ls = kvn ? std::vector<std::string_view>{} : lines(text);
     std::map<int, Elements> incoming;
-    auto add = [&](std::string_view a, std::string_view b) {
-        const int id = validated_id(a, b);
-        if (incoming.contains(id)) invalid("Duplicate satellite ID in imported TLEs");
-        if (incoming.size() >= max_records) invalid("Too many imported satellite records");
-        incoming.emplace(id, Elements{std::string(a), std::string(b)});
-    };
     bool gpredict = false;
     for (auto l : ls) if (trim(l) == "[Satellite]") gpredict = true;
     if (gpredict) {
@@ -1036,19 +1095,8 @@ int import_elements(Predictions& p, std::string_view text) {
             }
         }
         if (!a || !b) invalid("Gpredict Satellite section lacks TLE1 or TLE2");
-        add(*a, *b);
-    } else {
-        for (std::size_t i = 0; i < ls.size(); ++i) {
-            if (ls[i].starts_with("1 ")) {
-                if (i + 1 >= ls.size() || !ls[i + 1].starts_with("2 "))
-                    invalid("TLE line 1 must be followed by line 2");
-                add(ls[i], ls[i + 1]);
-                ++i;
-            } else if (ls[i].starts_with("2 ")) {
-                invalid("TLE line 2 has no preceding line 1");
-            }
-        }
-    }
+        incoming.emplace(validated_id(*a, *b), Elements{std::string(*a), std::string(*b)});
+    } else incoming = kvn ? parse_gp_kvn(text) : parse_tle_file(text);
     int count = 0, matched = 0;
     const auto modes = catalog();
     for (auto& [id, e] : incoming) {
@@ -1057,15 +1105,13 @@ int import_elements(Predictions& p, std::string_view text) {
         })) continue;
         ++matched;
         auto old = p.elements.find(id);
-        if (old == p.elements.end() || old->second.line1 != e.line1 ||
-            old->second.line2 != e.line2) {
+        if (old == p.elements.end() || old->second != e) {
             p.elements[id] = std::move(e);
             clear_learning(p, id);
             ++count;
         }
     }
-    if (incoming.empty()) invalid("No TLE records found");
-    if (!matched) invalid("No TLE for a known satellite was found");
+    if (!matched) invalid("No elements for a known satellite were found");
     return count;
 }
 } // namespace datapump::satellite

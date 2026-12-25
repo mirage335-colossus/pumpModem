@@ -498,7 +498,7 @@ void SatellitePanel::reload() {
     for(const auto& m:catalog()) {
         const auto it=predictions_.elements.find(m.norad);
         if(it==predictions_.elements.end())continue;
-        try {orbits_.try_emplace(m.norad,it->second.line1,it->second.line2);}
+        try {orbits_.try_emplace(m.norad,it->second);}
         catch(const std::exception&) {predictions_.warnings.push_back("Invalid elements for "+std::string(m.name));}
     }
 }
@@ -509,7 +509,7 @@ void SatellitePanel::save_predictions() {
             std::chrono::system_clock::now().time_since_epoch()).count();
         const auto path=save_prediction_changes(prediction_directory(),predictions_,baseline_,utc);
         error_=path.empty()?"No new predictions to save":
-            "Predictions saved · "+path.filename().string();
+            "Predictions saved · "+path.filename().string()+(path.extension()==".tle"?" + matching KVN":"");
     } catch(const std::exception& e) {
         error_=std::string("Could not save predictions · ")+e.what();
     }

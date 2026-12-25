@@ -24,7 +24,7 @@ Beacon::Beacon(Predictions seed,double now):predictions_(std::move(seed)) {
         const auto it=predictions_.elements.find(mode.norad);
         if(!direct_carrier(mode)||it==predictions_.elements.end())continue;
         try {
-            const Orbit orbit(it->second.line1,it->second.line2);
+            const Orbit orbit(it->second);
             if(orbit.norad()!=mode.norad)continue;
             auto& arc=arcs_.emplace(id,Arc{orbit,{},BeaconTrack(mode.norad,mode.beacon_hz),
                 BeaconTrack(mode.norad,mode.beacon_hz),correction(mode.norad,now)}).first->second;

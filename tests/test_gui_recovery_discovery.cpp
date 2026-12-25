@@ -1,6 +1,7 @@
 #include "../src/gui/recovery/discovery.hpp"
 #include "../src/gui/recovery/run.hpp"
 #include "../src/gui/recovery/discovery_fit.hpp"
+#include "datapump/satellite/gp.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -160,6 +161,12 @@ void trial() {
                 auto choice=std::ranges::find(choices,"unknown-"+std::to_string(f.id),&ExportChoice::key);
                 check(choice!=choices.end(),"checked anonymous orbit missing from TLE export");
                 TleFile file(choice->orbit,choice->suggested_number,true,choice->label);
+                const auto precise=satellite::parse_gp_kvn(file.precise_text());
+                check(precise.size()==1&&precise.begin()->first==choice->suggested_number&&
+                      precise.begin()->second.precise&&
+                      precise.begin()->second.precise->mean_anomaly_deg==f.orbit.mean_elements().mean_anomaly_deg&&
+                      file.precise_text().find("SIM") == std::string::npos,
+                      "simulated full precision companion contains incorrect or third-party metadata");
                 std::istringstream data(file.text());
                 std::string title,line1,line2;
                 std::getline(data,title);std::getline(data,line1);std::getline(data,line2);

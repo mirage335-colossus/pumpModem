@@ -31,6 +31,18 @@ third-party names, labels or message metadata. Station coordinates and
 observation times can still identify a location. Keep these files private.
 Manual prediction import and export are separate operator actions.
 
+The [standalone updater](../update-satellite-predictions.sh) runs outside
+Data Pump. Its optional HTTPS download goes directly to the offline numeric
+parser. Input names, comments, URLs, identifiers supplied as free text and
+raw responses never become files or filenames. It writes new checksummed
+TLE lines and GP KVN records from bounded orbital values and fixed local
+fields. An explicit editor save can preserve a validated pair of TLE
+lines. Automatic learning writes neither those lines nor KVN source text.
+An observation can supply exportable elements only after a full orbit
+fit. Frequency and timing adjustments remain local. The updater and the
+application do not authenticate orbital data. Verify the publication
+source before using it for scheduling.
+
 Format, authentication, and completion guarantees
 are specific to each maintained service. See [Matrix](#matrix-messages),
 [Fast](fast-mode.md), [Legacy](legacy-modem.md) and [cryptography](crypto.md).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,8 +45,19 @@ inline bool direct_carrier(const Mode& m) {
     return m.beacon_hz>0 && (m.beacon_only||m.norad==44909||m.norad==7530||m.norad==24278);
 }
 
+struct GeneralPerturbations {
+    int norad=0;
+    double epoch_utc=0,inclination_deg=0,node_deg=0,eccentricity=0,
+           perigee_deg=0,mean_anomaly_deg=0,revs_per_day=0,bstar=0,
+           half_ndot=0,sixth_nddot=0;
+    bool operator==(const GeneralPerturbations&) const = default;
+};
+
 struct Elements {
     std::string line1, line2;
+    // Optional full precision SGP4 mean elements from a numeric GP source.
+    // The ordinary TLE remains available for interoperable exchange.
+    std::optional<GeneralPerturbations> precise{};
     bool operator==(const Elements&) const = default;
 };
 

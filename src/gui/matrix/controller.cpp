@@ -3865,7 +3865,7 @@ void Controller::complete_service(ui::ServiceResult result) {
                 if(!satellite::local_path(path))throw Error("Select a local satellite file");
                 constexpr auto limit=4u*1024u*1024u;
                 if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>limit)
-                    throw Error("Select a local Gpredict or TLE file up to 4 MiB");
+                    throw Error("Select a local Gpredict, TLE or GP KVN file up to 4 MiB");
                 std::ifstream file(path,std::ios::binary);
                 if(!file)throw Error("Cannot read satellite elements");
                 const auto bytes=read_bounded(file,limit);
@@ -5604,7 +5604,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(command==Command::satellite_open) {
             impl_->satellite_open_id=++impl_->next_service;
             impl_->pending_file=ui::ServiceRequest{impl_->satellite_open_id,ui::ServiceKind::open_file,
-                "Open local Gpredict .sat or TLE file (up to 4 MiB)",{}};
+                "Open local Gpredict .sat, TLE or GP KVN file (up to 4 MiB)",{}};
             impl_->file_requests.push_back(*impl_->pending_file);
         } else {
             const auto confirmation=command==Command::satellite_set_site?

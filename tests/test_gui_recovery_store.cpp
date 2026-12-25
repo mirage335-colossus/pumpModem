@@ -4,6 +4,8 @@
 #include "../src/gui/recovery/orbit_export.hpp"
 #include "../src/gui/recovery/simulation_store.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/gp.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -135,24 +137,24 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
     std::filesystem::remove(dir);
     controller.activate(C::recovery_export_tle);
 #if defined(__linux__) || defined(__APPLE__)
-    // This isolated test process can write the first 32 bytes only. Exercise
-    // the actual short-write path for both formats without filling a disk.
-    {
+    // At 32 bytes the TLE fails. At 256 it fits and only the KVN fails,
+    // exercising rollback of the first member without filling a disk.
+    for(const rlim_t bytes:{32,256}) {
         struct Limit {
             rlimit saved{};
             using Handler=void(*)(int);
             Handler handler;
-            Limit() {
+            explicit Limit(rlim_t bytes) {
                 check(getrlimit(RLIMIT_FSIZE,&saved)==0,"Cannot read test file limit");
                 handler=std::signal(SIGXFSZ,SIG_IGN);
-                rlimit small{32,saved.rlim_max};
+                rlimit small{bytes,saved.rlim_max};
                 check(handler!=SIG_ERR&&setrlimit(RLIMIT_FSIZE,&small)==0,"Cannot inject partial write");
             }
             ~Limit() {
                 if(setrlimit(RLIMIT_FSIZE,&saved)!=0)std::abort();
                 std::signal(SIGXFSZ,handler);
             }
-        } limit;
+        } limit(bytes);
         const auto old=preview;
         controller.activate(C::recovery_export_tle);
         check(status.find("Save failed")!=status.npos&&controller.enabled(C::recovery_export_tle)&&
@@ -162,20 +164,36 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
         check(rejected,"Short discovery write reported success");
     }
     for(const auto& file:std::filesystem::directory_iterator(root/"discovery"))
-        check(file.path().extension()==".orbit"&&file.path().filename().string().find("-77-")==std::string::npos,
+        check((file.path().extension()==".orbit"||file.path().extension()==".tle"||
+               file.path().extension()==".kvn")&&file.path().filename().string().find("-77-")==std::string::npos,
               "Short discovery write left a partial record");
 #endif
     controller.activate(C::recovery_export_tle);
     check(status.find("Saved recovered-")!=status.npos&&status.find(directory+"/exports/")!=status.npos,
-          "Missing TLE filename or output directory after save");
-    unsigned count=0;
+          "Missing paired orbit filenames or output directory after save");
+    unsigned tle_count=0,omm_count=0;
+    std::vector<std::string> tle_stems,omm_stems;
     for(const auto& file:std::filesystem::directory_iterator(dir)) {
         std::ifstream data(file.path(),std::ios::binary);
         const std::string contents((std::istreambuf_iterator<char>(data)),{});
-        check(file.path().extension()==".tle"&&contents==preview,"Saved TLE differs from preview");
-        ++count;
+        if(file.path().extension()==".tle") {
+            check(contents==preview&&file.path().filename().string().ends_with("-TLE.tle"),
+                  "Saved TLE differs from preview or has no format suffix");
+            tle_stems.push_back(file.path().filename().string().substr(0,file.path().filename().string().size()-8));
+            ++tle_count;
+        } else if(file.path().extension()==".kvn") {
+            const auto parsed=satellite::parse_gp_kvn(contents);
+            check(file.path().filename().string().ends_with("-OMM.kvn")&&parsed.size()==1&&
+                  parsed.begin()->first==93210&&
+                  satellite::Orbit(parsed.begin()->second).gp().mean_anomaly_deg==fit.orbit.mean_elements().mean_anomaly_deg,
+                  "Saved full precision companion is malformed or rounded");
+            omm_stems.push_back(file.path().filename().string().substr(0,file.path().filename().string().size()-8));
+            ++omm_count;
+        } else check(false,"Unexpected recovery export file");
     }
-    check(count==2&&!satellite::load_latest(root).elements.contains(93210)&&load_discoveries(root,now).size()==1,
+    std::ranges::sort(tle_stems);std::ranges::sort(omm_stems);
+    check(tle_count==2&&omm_count==2&&tle_stems==omm_stems&&
+          !satellite::load_latest(root).elements.contains(93210)&&load_discoveries(root,now).size()==1,
           "Export overwrote another file or affected the active predictions");
     controller.select(F::recovery_projection,"globe");
     controller.edit(F::recovery_center,"145826000");
@@ -199,7 +217,7 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
     now+=29.*86400.;
     controller.activate(C::recovery_export_tle);
     check(preview.empty()&&!controller.enabled(C::recovery_export_tle)&&
-          std::distance(std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{})==2,
+          std::distance(std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{})==4,
           "Click after expiry exported an obsolete prediction");
     controller.poll(true);
     check(rows.empty()&&forecast.find("Unknown #"+id)==forecast.npos,"Expired discovery stayed in the forecast");
@@ -237,6 +255,16 @@ int main() try {
     const auto first=save_discovery(root,c,now);
     check(std::filesystem::exists(first)&&first.parent_path().filename()=="discovery",
           "unknown prediction was not isolated in the discovery subdirectory");
+    const auto stem=first.stem().string();
+    std::ifstream kvn(first.parent_path()/(stem+"-OMM.kvn"));
+    const auto records=satellite::parse_gp_kvn(std::string(std::istreambuf_iterator<char>(kvn),{}));
+    std::ifstream tle(first.parent_path()/(stem+"-TLE.tle"));
+    std::string name,l1,l2;
+    std::getline(tle,name);std::getline(tle,l1);std::getline(tle,l2);
+    check(name.starts_with("LOCAL UNKNOWN ")&&records.size()==1&&
+          records.begin()->second.line1==l1&&records.begin()->second.line2==l2&&
+          satellite::Orbit(records.begin()->second).gp().mean_anomaly_deg==c.orbit.gp().mean_anomaly_deg,
+          "Discovery save omitted the paired portable orbit or changed its fit");
     const auto loaded=load_discoveries(root,now);
     check(loaded.size()==1&&loaded.front().id==c.id&&loaded.front().ft8&&
           loaded.front().arcs==4&&loaded.front().checks==4&&

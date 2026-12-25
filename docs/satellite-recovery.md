@@ -28,11 +28,13 @@ scheduled Matrix send.
    number for later revisions of the same track.
 4. Copy the preview or click **Save TLE**. **Export status** always shows
    the folder, normally `~/.local/share/datapump/satellites-predictions/exports/`.
-   Each click writes a separate UTC-stamped `.tle` file. Its first line
-   begins with `LOCAL` for a radio observation or `SIM` for a simulation.
-   Simulations also use a `simulation-` filename. Keep those files for
-   tests. The normal prediction loader ignores the exports folder.
-   On POSIX systems the destination must support hard links to publish
+   Each click writes a UTC-stamped pair with the same temporary number.
+   The `-TLE.tle` file starts with `LOCAL` for a radio observation or `SIM`
+   for a simulation. The `-OMM.kvn` companion carries the full fitted
+   SGP4 numbers using [GP keywords](matrix-satellite.md#precision-and-its-limits).
+   It has no title. Keep the `simulation-` prefix on both simulation files
+   and use them only for tests. The normal prediction loader ignores
+   the exports folder. The destination must support hard links to publish
    completed files without overwriting earlier exports. If saving fails,
    the preview remains available to copy or retry.
 5. Import the file into a tracker that accepts local SGP4 elements.
@@ -41,7 +43,7 @@ scheduled Matrix send.
    in that software. Compare the next rise, peak and Doppler with Recovery
    at the same site and UTC. Verify a new pass before scheduling around it.
 
-The file contains orbital geometry. It omits receiver coordinates, decoded
+Both files contain orbital geometry. They omit receiver coordinates, decoded
 traffic, radio offsets, operating schedules and fit errors. A fitted
 reference frequency can include oscillator and uplink errors. Drag is
 unmeasured and modeled as zero. Recheck old fits, especially after long
@@ -151,7 +153,13 @@ the receiving site and UTC clock stable. The search runs until **Stop**.
   discovery. Up to 32 are displayed. Fits over 28 days old are excluded.
   Move an unwanted file out of this directory and reopen the source to
   fall back to an older valid record. The records include the receiver
-  coordinates. Simulation and provisional fits cannot be saved here.
+  coordinates. Each new `.orbit` record also has `-TLE.tle` and `-OMM.kvn`
+  companions with the same stem and a proposed local tracker number.
+  Use those two files for sharing geometry and keep the `.orbit` record
+  private. Recovery reads the private record for identity, validation and
+  site context. Check the proposed number for collisions before use, or
+  choose another number in **TLE export**. Simulation and provisional fits
+  cannot be saved here.
   They never become catalog entries or scheduled transmission targets.
 
 The orbit search needs recurring, individually decoded, moving signals

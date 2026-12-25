@@ -15,7 +15,7 @@
 namespace datapump::satellite {
 
 // A calibrated direct-beacon measurement. Its context is the enclosing
-// satellite's exact TLE and the snapshot's ground station.
+// satellite's exact orbit and the snapshot's ground station.
 struct BeaconSample {
     double beacon_hz = 0;
     double utc = 0;
@@ -36,7 +36,7 @@ struct Predictions {
     // Clear these and adjustments when the site changes.
     std::map<int, std::vector<BeaconSample>> observations;
     // Key is {NORAD, nominal downlink Hz}. These records are RX-only.
-    // The snapshot binds them to its exact TLE, site and radius.
+    // The snapshot binds them to its exact orbit, site and radius.
     std::map<std::pair<int, std::int64_t>, std::vector<RelayObservation>> relay_observations;
     std::optional<Site> site;
     // Station position uncertainty in statute miles. The center remains
@@ -84,8 +84,8 @@ std::string display_path(const std::filesystem::path& path, const std::filesyste
 std::string display_prediction_directory();
 // Replay timestamped files in order per satellite, with built-ins as the base.
 Predictions load_latest(const std::filesystem::path& dir);
-// Publish numeric orbital and direct-beacon prediction data as an immutable,
-// self-contained file. The local receiver binding keeps calibration scoped to
+// Publish the full set as a TLE/KVN pair and separate immutable local events.
+// Returns the last published path. The receiver binding keeps calibration scoped to
 // the correct receiver. Relayed-signal observations remain memory-only, even
 // on an explicit save.
 // Use save_prediction_changes for interactive edits and passive observations.
@@ -103,7 +103,7 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
 std::filesystem::path save_validated_prediction_learning(const std::filesystem::path& dir,
                                                          const Predictions& current,
                                                          Predictions& baseline, double utc);
-// Accepts a Gpredict [Satellite] .sat file or a collection of plain TLEs.
+// Accepts a Gpredict [Satellite] .sat file, plain TLEs or AMSAT GP KVN.
 // Only known catalog IDs are replaced. Invalid input leaves the object intact.
 int import_elements(Predictions&, std::string_view text);
 }

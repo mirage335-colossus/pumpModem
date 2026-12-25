@@ -171,8 +171,32 @@ bool create_exclusive(const std::filesystem::path& path,std::string_view payload
 #endif
     throw std::runtime_error("Cannot finish orbit file. Check disk space and folder permissions.");
 }
+// Keep our staging inode until the complete set is published. A failed
+// companion must never remove a pre-existing file or another writer's data.
+struct OrbitMember {
+    std::filesystem::path stage,target;
+    bool staged=false,rollback=false;
+    bool publish(std::string_view bytes) {
+        staged=create_exclusive(stage,bytes);
+        if(!staged)return false;
+        std::error_code ec;
+        std::filesystem::create_hard_link(stage,target,ec);
+        if(ec==std::errc::file_exists)return false;
+        if(ec)throw std::runtime_error("Cannot publish paired orbit file");
+        rollback=true;
+        return true;
+    }
+    ~OrbitMember() {
+        if(!staged)return;
+        std::error_code ec;
+        if(rollback&&std::filesystem::equivalent(stage,target,ec))
+            std::filesystem::remove(target,ec);
+        std::filesystem::remove(stage,ec);
+    }
+};
 std::filesystem::path append_record(const std::filesystem::path& dir,const std::string& prefix,
-                                    int id,double now,const char* suffix,std::string_view payload) {
+                                    int id,double now,const char* suffix,std::string_view payload,
+                                    const TleFile* pair=nullptr) {
     if(!(now>0&&now<7.e9))throw std::invalid_argument("Invalid save time");
     std::error_code ec;
     if(!std::filesystem::exists(dir,ec)) {
@@ -184,9 +208,20 @@ std::filesystem::path append_record(const std::filesystem::path& dir,const std::
         throw std::invalid_argument("Orbit directory must be a local non-symlink directory");
     for(unsigned i=0;i<64;++i) {
         const auto sequence=serial.fetch_add(1,std::memory_order_relaxed);
-        auto path=dir/(prefix+stamp(now)+"-"+std::to_string(id)+"-"+
-                       std::to_string(sequence)+suffix);
-        if(create_exclusive(path,payload))return path;
+        const auto stem=prefix+stamp(now)+"-"+std::to_string(id)+"-"+std::to_string(sequence);
+        const auto path=dir/(stem+suffix);
+        if(!pair) {
+            if(create_exclusive(path,payload))return path;
+            continue;
+        }
+        const auto stage=".datapump-pair-"+std::to_string(sequence);
+        OrbitMember tle{dir/(stage+"-TLE"),dir/(stem+"-TLE.tle")};
+        OrbitMember kvn{dir/(stage+"-OMM"),dir/(stem+"-OMM.kvn")};
+        if(!tle.publish(pair->text())||!kvn.publish(pair->precise_text()))continue;
+        // A private discovery record becomes visible only after both exports.
+        if(!payload.empty()&&!create_exclusive(path,payload))continue;
+        tle.rollback=kvn.rollback=false;
+        return payload.empty()?tle.target:path;
     }
     throw std::runtime_error("Could not allocate unique orbit filename");
 }
@@ -334,13 +369,17 @@ std::optional<SimulationSnapshot> decode_simulation(const std::filesystem::path&
 }
 }
 
-std::filesystem::path save_discovery(const std::filesystem::path& root,const DiscoveryOrbit& c,double now) {
-    if(!verified_discovery(c,now))throw std::invalid_argument("Unknown orbit is not independently verified or is outside supported LEO bounds");
-    return append_record(folder(root),"unknown-",c.id,now,".orbit",encode(c));
+std::filesystem::path save_discovery(const std::filesystem::path& root,const DiscoveryOrbit& c,
+                                     double now,int temporary_number) {
+    const auto choices=export_choices({&c,1},{},false,now);
+    if(choices.empty())throw std::invalid_argument("Unknown orbit is not independently verified or is outside supported LEO bounds");
+    const auto& fit=choices.front();
+    const TleFile pair(fit.orbit,temporary_number?temporary_number:fit.suggested_number,false,fit.label);
+    return append_record(folder(root),"unknown-",c.id,now,".orbit",encode(c),&pair);
 }
 
 std::filesystem::path TleFile::save(const std::filesystem::path& root,double now) const {
-    return append_record(root/"exports",simulation_?"simulation-":"recovered-",number_,now,".tle",text_);
+    return append_record(root/"exports",simulation_?"simulation-":"recovered-",number_,now,"",{},this);
 }
 
 std::vector<DiscoveryOrbit> load_discoveries(const std::filesystem::path& root,double now) {

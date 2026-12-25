@@ -212,6 +212,7 @@ struct Controller::Impl {
         if(aged)info<<"Last check over a day ago. Search a wider window until checked again.\n";
         if(it->separate)info<<"Independent mode fit · no shared orbit assumed.\n";
         info<<"Identity unconfirmed. SGP4 with zero drag. Verify the next pass before relying on this fit.\n"
+            <<"Saving also writes the full-precision GP KVN companion.\n"
             <<"Set station and radio frequencies separately in the receiving software.\n";
         status.text+=info.str();
         status.text_tone=simulation||aged?Tone::caution:Tone::data;
@@ -224,7 +225,10 @@ struct Controller::Impl {
         if(tle&&preview==tle->text()) {
             try {
                 const auto path=tle->save(satellite::prediction_directory(),wall_utc(hardware));
-                tle_receipt="Saved "+path.filename().string();
+                auto precise=path.filename().string();
+                if(precise.ends_with("-TLE.tle"))
+                    precise.replace(precise.size()-8,8,"-OMM.kvn");
+                tle_receipt="Saved "+path.filename().string()+" + "+precise;
             } catch(const std::exception& e) {tle_receipt="Save failed · "+std::string(e.what());}
             refresh_tle();
         } else if(tle) {
@@ -329,13 +333,17 @@ struct Controller::Impl {
             }
             if(discovery()) {
                 unsigned count=0;
+                const auto utc=wall_utc(hardware);
+                const auto choices=export_choices(found,{},false,utc);
                 for(const auto& fit:found)if(unsaved(fit)) {
-                    save_discovery(satellite::prediction_directory(),fit,wall_utc(hardware));
+                    const auto choice=std::ranges::find(choices,"unknown-"+std::to_string(fit.id),&ExportChoice::key);
+                    if(choice==choices.end())throw std::invalid_argument("Discovery is no longer exportable");
+                    save_discovery(satellite::prediction_directory(),fit,utc,choice->suggested_number);
                     std::erase_if(saved,[&](const auto& f){return f.id==fit.id;});
                     saved.push_back(fit);++count;
                 }
                 restore_unsaved();
-                receipt="Saved "+std::to_string(count)+" checked predictions in "+satellite::display_prediction_directory()+"/discovery";
+                receipt="Saved "+std::to_string(count)+" checked predictions + TLE/KVN (temporary numbers) in "+satellite::display_prediction_directory()+"/discovery";
                 predictions(true);
                 return;
             }
@@ -758,7 +766,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
     p.station_site(site.value_or(p.baseline.site.value_or(satellite::Site{30.503322,-97.801092,275})),
                    site&&radius?*radius:p.baseline.radius_miles);
     for(const auto& [id,e]:p.baseline.elements) {
-        try {p.sky.orbits.try_emplace(id,e.line1,e.line2);}
+        try {p.sky.orbits.try_emplace(id,e);}
         catch(const std::invalid_argument&) {} // A missing orbit cannot disable blind search.
     }
     p.cold_orbits.clear();p.simulated_utc=0.;

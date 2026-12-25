@@ -41,7 +41,7 @@ Relay::Relay(Predictions seed,double now):data_(std::move(seed)),states_(catalog
         const auto tle=data_.elements.find(mode.norad);
         if(mode.receive_only()||mode.geostationary()||tle==data_.elements.end())continue;
         auto& s=states_[i];
-        try {s.parent.emplace(tle->second.line1,tle->second.line2);}
+        try {s.parent.emplace(tle->second);}
         catch(const std::invalid_argument&) {continue;}
         if(s.parent->norad()!=mode.norad||s.parent->period_seconds()>7200.) {
             s.parent.reset();

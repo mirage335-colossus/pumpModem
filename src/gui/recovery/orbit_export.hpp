@@ -22,16 +22,19 @@ struct CheckedOrbit {
 void append_checked(std::vector<CheckedOrbit>&,const Acquisition&,std::span<const unsigned> targets);
 
 // Only locally generated ASCII names and numerical orbital fields enter
-// the file. Keep station positions, RF observations and fit quality local.
+// the paired standard TLE and full precision GP KVN files. Keep station
+// positions, RF observations and fit quality local.
 class TleFile {
 public:
     TleFile(const satellite::Orbit&,int number,bool simulation,std::string_view label);
     const std::string& text() const {return text_;}
+    const std::string& precise_text() const {return precise_text_;}
+    // Saves both formats at a shared timestamp/sequence. Returns the TLE path.
     std::filesystem::path save(const std::filesystem::path& root,double now) const;
 private:
     int number_;
     bool simulation_;
-    std::string text_;
+    std::string text_,precise_text_;
 };
 struct ExportChoice {
     std::string key,label;
