@@ -37,6 +37,38 @@ void settled(legacy_ui::Keys& keys) {
     }
 }
 std::string text_path(const std::filesystem::path& path) {auto value=path.u8string();return {value.begin(),value.end()};}
+void saving_admitted_keys_after_enable() {
+    namespace fs=std::filesystem;
+    Scratch scratch;
+    legacy::auth::Keyring sender(scratch.directory/"sender");
+    const auto root=sender.generate("K1ROOT"),child=sender.generate("K2CHILD");
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    const auto destination=scratch.directory/"created only when enabled";
+    const auto root_path=destination/(root.id+".SQIsign-I--v3.0_2026.pub");
+    const auto child_path=destination/(child.id+".SQIsign-I--v3.0_2026.pub");
+    keys.edit(F::legacy_keys_directory,text_path(destination));
+    keys.toggle(F::legacy_receive_keys,true);
+    keys.received(keys.ring()->receive(sender.sign_public_key(root.id,root.id),true));
+    keys.activate(C::legacy_approve_key);settled(keys);
+    check(keys.trusted(root.id)&&!fs::exists(destination),"Session-only approval created a key folder");
+    keys.set_automatic_file_saving(true);
+    check(keys.trusted(root.id)&&fs::file_size(root_path)==166,"Enabling saving missed the earlier root");
+
+    keys.set_automatic_file_saving(false);
+    keys.received(keys.ring()->receive(sender.sign_public_key(root.id,child.id),true));
+    settled(keys);
+    check(keys.trusted(child.id)&&!fs::exists(child_path),"An endorsed key was lost or saved while disabled");
+    std::ofstream(child_path,std::ios::binary)<<"conflict";
+    keys.set_automatic_file_saving(true);
+    check(field(fields,F::legacy_key_notice).text.find("save failed")!=std::string::npos&&
+          fs::file_size(child_path)==8&&keys.trusted(child.id),"A save conflict was hidden or changed the key");
+    fs::remove(child_path);
+    keys.set_automatic_file_saving(false);
+    keys.set_automatic_file_saving(true);
+    check(keys.trusted(child.id)&&fs::file_size(child_path)==166&&
+          std::distance(fs::directory_iterator(destination),fs::directory_iterator{})==2,
+          "Retry did not save just the missing key");
+}
 template<class Predicate>void observed(legacy_ui::Keys& keys,Predicate predicate) {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
     while(!predicate()) {
@@ -1173,6 +1205,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();stale_signed_utc_is_not_authenticated();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {saving_admitted_keys_after_enable();ui_workflow();corrected_framing();stale_signed_utc_is_not_authenticated();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

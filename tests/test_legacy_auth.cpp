@@ -220,6 +220,64 @@ void web_of_trust() {
     check(!quarantined.offer&&!quarantined.key_imported,"Quarantined key was silently reoffered");
     no_auth_state_files(observer.directory());
 }
+void save_existing_keys() {
+    using namespace std::chrono;
+    Temporary tmp;
+    const auto folder=tmp.path/"new store";
+    auth::Keyring sender(tmp.path/"sender"),memory;
+    const auto alice=sender.generate("K1ONE"),bob=sender.generate("K2TWO");
+    const auto pending=sender.generate("K3WAIT"),removed=sender.generate("K4GONE");
+    const auto when=auth::utc_now()-hours(1);
+    const auto first=sender.sign_public_key(alice.id,alice.id,when);
+    const auto second=sender.sign_public_key(alice.id,bob.id,when);
+    const auto path=[&](const auto& key) {return folder/(key.id+".SQIsign-I--v3.0_2026.pub");};
+    const auto saved=[&](const auto& key) {
+        std::ifstream in(path(key),std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>{in},{});
+    };
+    const auto waiting=self_offer(sender,pending,memory);
+    memory.set_automatic_file_saving(true,folder);
+    check(!fs::exists(folder),"A pending offer caused automatic folder creation");
+    memory.set_automatic_file_saving(false,folder);
+    const auto review=memory.receive(first,true,when);
+    check(review.offer&&memory.approve(*review.offer).trusted,"On-time root was not admitted");
+    check(memory.receive(second,true,when).key_imported,"On-time endorsement was not admitted");
+    memory.approve(self_offer(sender,removed,memory));
+    memory.quarantine(removed.id);
+    check(!fs::exists(folder),"Disabled saving created the target folder");
+    memory.set_automatic_file_saving(true,folder);
+    check(saved(alice)==wire_field(first,5)&&saved(bob)==wire_field(second,5)&&
+          !fs::exists(path(removed))&&!fs::exists(path(pending))&&
+          std::distance(fs::directory_iterator(folder),fs::directory_iterator{})==2,
+          "Enabling saving did not publish exactly the admitted keys already in memory");
+    const auto stamp=fs::last_write_time(path(alice));
+    memory.set_automatic_file_saving(false,folder);
+    memory.set_automatic_file_saving(true,folder);
+    memory.reload();
+    check(info(memory,alice.id).trusted&&info(memory,bob.id).trusted&&
+          fs::last_write_time(path(alice))==stamp,"Saving again changed session trust or rewrote a key");
+    auth::Keyring restarted(folder);
+    check(!info(restarted,alice.id).trusted&&!info(restarted,bob.id).trusted,
+          "Backfilled keys carried session trust to another receiver");
+    // A second operator already has these bytes in RAM when a partial
+    // file arrives from an external writer. Other keys must still save.
+    auth::Keyring concurrent;
+    const auto repeated=concurrent.receive(first,true,when);
+    check(repeated.offer&&concurrent.approve(*repeated.offer).trusted,"Concurrent root was not admitted");
+    check(concurrent.receive(second,true,when).key_imported,"Concurrent endorsement was not admitted");
+    const auto other=tmp.path/"partially populated";
+    fs::create_directory(other);
+    const auto conflict=other/path(alice).filename(),ok=other/path(bob).filename();
+    std::ofstream(conflict,std::ios::binary)<<"partial";
+    rejects([&]{concurrent.set_automatic_file_saving(true,other);},"Partial file was ignored");
+    check(fs::file_size(conflict)==7&&fs::file_size(ok)==166&&info(concurrent,alice.id).trusted,
+          "One conflict blocked another key or changed the original");
+    fs::remove(conflict);
+    check(concurrent.set_automatic_file_saving(true,other)==1&&fs::file_size(conflict)==166,
+          "Retry did not save just the remaining key");
+    check(memory.approve(waiting).trusted&&fs::exists(path(pending)),
+          "Saving earlier keys invalidated a pending review or stopped later saves");
+}
 void shared_directory() {
     Temporary tmp;auth::Keyring sender(tmp.path/"sender"),second_sender(tmp.path/"second"),third_sender(tmp.path/"third");
     const auto root=sender.generate("K1SHARED","2026-12-18");
@@ -299,6 +357,16 @@ void shared_directory() {
           "Turning off file saving failed to keep a new endorsement in memory only");
     check(std::distance(fs::directory_iterator(shared),fs::directory_iterator{})==3,
           "Automatic saving left unexpected files or staging data");
+    const auto target=shared/(volatile_key.id+".SQIsign-I--v3.0_2026.pub");
+    std::ofstream(target,std::ios::binary)<<"conflict";
+    rejects([&]{first.set_automatic_file_saving(true);},"A conflicting public-key file was ignored");
+    check(info(first,volatile_key.id).trusted&&fs::file_size(target)==8,
+          "A failed save replaced the conflicting file or discarded the in-memory key");
+    fs::remove(target);
+    first.set_automatic_file_saving(false);
+    first.set_automatic_file_saving(true);
+    check(fs::file_size(target)==166&&info(first,volatile_key.id).trusted,
+          "Retry after a conflict failed to save a session-only endorsement");
     const auto pending=tmp.path/"pending directory";
     check(!auth::Keyring::discover(pending)&&!fs::exists(pending),"Automatic key discovery created a directory");
     fs::create_directory(pending);
@@ -306,6 +374,6 @@ void shared_directory() {
 }
 }
 int main() {
-    try {public_validation();filenames_and_containers();messages_and_private_collisions();web_of_trust();shared_directory();std::cout<<"Legacy authentication and trust checks passed\n";}
+    try {public_validation();filenames_and_containers();messages_and_private_collisions();web_of_trust();save_existing_keys();shared_directory();std::cout<<"Legacy authentication and trust checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -54,11 +54,22 @@ struct Predictions {
     // whose orbit and saved learning have not changed since the last load.
     void retain_session_learning(const Predictions& session, const Predictions& baseline);
 
+    // Session-only provenance for automatic saves. A receiver reset, an
+    // edited station or new samples alone cannot qualify as a validation.
+    struct Validation {
+        std::optional<Adjustment> fit;
+        Site station;
+        unsigned radius_miles;
+        std::uint64_t receiver_tag;
+    };
+    std::map<int, Validation> validations;
+
     // Only call for a completed fit against this exact site and orbit.
     // A rejected later validation retires a previously accepted trajectory.
     bool finish_validation(int norad, std::optional<Adjustment> result) {
-        if (!result) return adjustments.erase(norad) != 0;
-        adjustments.insert_or_assign(norad, *result);
+        if (result) adjustments.insert_or_assign(norad, *result);
+        else if (!adjustments.erase(norad)) return false;
+        if (site) validations[norad] = {result, *site, radius_miles, receiver_tag};
         return true;
     }
 };
@@ -87,6 +98,11 @@ std::filesystem::path save_predictions(const std::filesystem::path& dir,
 std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
                                               const Predictions& current,
                                               Predictions& baseline, double utc);
+// Save completed live validations for unchanged orbits, with their station
+// context. Never publish a station edit alone, raw traffic or imported orbits.
+std::filesystem::path save_validated_prediction_learning(const std::filesystem::path& dir,
+                                                         const Predictions& current,
+                                                         Predictions& baseline, double utc);
 // Accepts a Gpredict [Satellite] .sat file or a collection of plain TLEs.
 // Only known catalog IDs are replaced. Invalid input leaves the object intact.
 int import_elements(Predictions&, std::string_view text);

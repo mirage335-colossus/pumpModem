@@ -367,6 +367,24 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     setup_visibility();
 }
 
+void SatellitePanel::set_automatic_file_saving(bool enabled) {
+    if(automatic_file_saving_==enabled)return;
+    automatic_file_saving_=enabled;
+    save_validated_learning();
+}
+
+void SatellitePanel::save_validated_learning() {
+    if(!automatic_file_saving_||!baseline_valid_||predictions_.validations.empty())return;
+    try {
+        const double utc=std::chrono::duration<double>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto path=save_validated_prediction_learning(prediction_directory(),predictions_,baseline_,utc);
+        if(!path.empty())error_="Validated satellite prediction saved · "+path.filename().string();
+    } catch(const std::exception& e) {
+        error_=std::string("Automatic prediction save failed · ")+e.what();
+    }
+}
+
 GeoConverters SatellitePanel::station_converters() const {
     auto converters=geo_;
     if(!converters.tx_gain_db)converters.tx_gain_db=std::stod(f(F::legacy_sat_gain).selected);
@@ -1314,16 +1332,7 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
             if(recovery_.collect(predictions_)) {
                 forecast_.reset();
                 map_.invalidate();
-                if(automatic_file_saving_&&baseline_valid_) {
-                    try {
-                        const double save_utc=std::chrono::duration<double>(
-                            std::chrono::system_clock::now().time_since_epoch()).count();
-                        const auto path=save_prediction_changes(prediction_directory(),predictions_,baseline_,save_utc);
-                        if(!path.empty())error_="Validated satellite prediction saved · "+path.filename().string();
-                    } catch(const std::exception& e) {
-                        error_=std::string("Automatic prediction save failed · ")+e.what();
-                    }
-                }
+                save_validated_learning();
             }
         } catch(const std::exception& e) {
             error_=std::string("Passive fit failed · ")+e.what();

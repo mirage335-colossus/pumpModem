@@ -70,7 +70,7 @@ const std::vector<Control>& console_screen() {
                 "Show advanced controls, inspection tabs and Satellite Recovery. Turning this off stops recovery and disarms its probes."),
             shared(Kind::toggle,Field::automatic_file_saving,Command::none,
                 "Automatic File Saving - Satellite Predictions and Web of Trust",Slot::automatic_file_saving,
-                "Allow validated numeric satellite prediction updates and received public keys to be saved automatically. Message text, signatures and received metadata are never saved automatically."),
+                "Save accepted public keys and validated satellite prediction updates already in memory and those received later this session. Message text, signatures and received metadata are never saved automatically."),
             shared(Kind::toggle,Field::shellcode_mode,Command::none,"Shellcode mode",Slot::shellcode_mode,
                 "Allow printable English ASCII in received text. Newlines are allowed in both modes; other controls and non-ASCII bytes remain underscores. Turning Developer mode off resets this exception."),
             transceiver(Kind::text,Field::transceiver_tuning,Slot::transceiver_tuning,"Satellite Tuning",

@@ -380,10 +380,12 @@ struct Keyring::Impl {
             }
         }
         // A refresh must not drop volatile keys or resurrect removed files.
-        for(const auto& e:entries)if(e.file.empty()&&
-            std::ranges::none_of(next,[&](const auto& disk) {
-                return disk.info.id==e.info.id||disk.info.filename==e.info.filename;
-            }))next.push_back(e);
+        for(const auto& e:entries)if(e.file.empty()) {
+            if(std::ranges::any_of(next,[&](const auto& disk){return disk.info.id==e.info.id;}))continue;
+            if(std::ranges::any_of(next,[&](const auto& disk){return disk.info.filename==e.info.filename;}))
+                fail("A local file conflicts with an in-memory Legacy public key");
+            next.push_back(e);
+        }
         std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.info.filename<b.info.filename;});
         if(next.size()>key_limit)fail("Legacy keyring exceeds 512 public keys");
         entries=std::move(next);private_files=std::move(privates);
@@ -442,7 +444,9 @@ struct Keyring::Impl {
     }
     // Attaching a first local store must not discard volatile approvals or
     // pending offers. Discovery is read-only and requires actual key material.
-    bool attach(const fs::path& directory,bool discover_only=false) {
+    enum class Attach { open,discover,save_existing };
+    bool attach(const fs::path& directory,Attach mode=Attach::open) {
+        const bool discover_only=mode==Attach::discover;
         if(!discover_only) {
             if(directory.empty())fail("Choose a Legacy keys directory");
             if(!path_exists(directory))fs::create_directories(directory);
@@ -463,7 +467,9 @@ struct Keyring::Impl {
             return true;
         }
         dir=path;opened=true;
-        try {load(discover_only);}
+        // A partial public file must not block publication of unrelated
+        // keys. save_public checks every actual destination individually.
+        try {load(mode!=Attach::open);}
         catch(...) {opened=false;dir.clear();throw;}
         if(discover_only&&private_files.empty()&&
            std::ranges::none_of(entries,[](const auto& entry){return !entry.file.empty();})) {
@@ -565,7 +571,7 @@ void Keyring::open(const fs::path& directory) {
 std::shared_ptr<Keyring> Keyring::discover(const fs::path& directory,std::shared_ptr<Keyring> store) {
     if(!store)store=std::make_shared<Keyring>();
     std::lock_guard lock(store->impl_->mutex);
-    return store->impl_->attach(directory,true)?store:nullptr;
+    return store->impl_->attach(directory,Impl::Attach::discover)?store:nullptr;
 }
 void Keyring::reload() {
     std::lock_guard lock(impl_->mutex);impl_->require_open();impl_->load();
@@ -600,10 +606,34 @@ KeyInfo Keyring::generate(std::string_view callsign,std::string_view date) {
     catch(...) {std::error_code ec;fs::remove(p.dir/priv,ec);throw;}
     p.load();return p.entry(pub).info;
 }
-void Keyring::set_automatic_file_saving(bool enabled,const fs::path& destination) {
-    std::lock_guard lock(impl_->mutex);
-    impl_->destination=destination;
-    impl_->automatic_file_saving=enabled;
+std::size_t Keyring::set_automatic_file_saving(bool enabled,const fs::path& destination) {
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;
+    p.destination=destination;
+    p.automatic_file_saving=enabled;
+    const auto unsaved=[&](const Impl::Entry& e) {
+        return e.received&&e.file.empty()&&!e.info.has_private&&!p.revoked.contains(e.info.id);
+    };
+    if(!enabled||std::ranges::none_of(p.entries,unsaved))return 0;
+    // Admission already checked the original receipt time and signature.
+    // Attaching can replace entries with identical keys already on disk.
+    if(!p.opened)p.attach(destination,Impl::Attach::save_existing);
+    else p.load_current(true);
+    std::size_t saved=0,failed=0;
+    std::string reason;
+    for(auto& e:p.entries)if(unsaved(e)) {
+        try {
+            if(p.paired_private(e.info.filename,e.info.id))
+                fail("A private key now protects this Legacy identity");
+            e.file=p.save_public(e.key);
+            ++saved;
+        } catch(const std::exception& error) {
+            if(!failed)reason=error.what();
+            ++failed;
+        }
+    }
+    if(failed)fail("Saved "+std::to_string(saved)+" Legacy public keys. "+
+                   std::to_string(failed)+" still in memory only. "+reason);
+    return saved;
 }
 std::string Keyring::sign_text(std::string_view signer,std::string_view text,std::chrono::sys_seconds completion) {
     std::lock_guard lock(impl_->mutex);impl_->require_open();impl_->load();

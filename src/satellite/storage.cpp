@@ -126,10 +126,12 @@ bool has_learned_data(const Predictions& p) {
 Predictions prediction_file_data(const Predictions& source) {
     Predictions result=source;
     result.relay_observations.clear();
+    result.validations.clear();
     return result;
 }
 
 void clear_station_learning(Predictions& p) {
+    p.validations.clear();
     p.adjustments.clear();
     p.observations.clear();
     p.relay_observations.clear();
@@ -656,6 +658,7 @@ bool has_learning(const Predictions& p, int id) {
 }
 
 void clear_learning(Predictions& p, int id) {
+    p.validations.erase(id);
     p.adjustments.erase(id);
     p.observations.erase(id);
     const auto rows = relay_range(p, id);
@@ -723,6 +726,8 @@ void Predictions::retain_session_learning(const Predictions& session, const Pred
         if (!same_entry(elements, session.elements, id) ||
             !same_learning(*this, baseline, id) || same_learning(*this, session, id)) continue;
         replace_learning(*this, session, id);
+        if (const auto it = session.validations.find(id); it != session.validations.end())
+            validations.insert(*it);
         receiver_tag = session.receiver_tag;
     }
 }
@@ -878,6 +883,52 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
     for (const auto& data : events) last = publish(dir, data, utc);
     baseline = safe_current;
     return last;
+}
+
+std::filesystem::path save_validated_prediction_learning(const std::filesystem::path& dir,
+                                                         const Predictions& current,
+                                                         Predictions& baseline, double utc) {
+    if (!current.site || current.validations.empty()) return {};
+    auto eligible = prediction_file_data(baseline);
+    const bool moved = !same_station(current, baseline);
+    if (moved) clear_station_learning(eligible);
+    else eligible.bind_receiver(current.receiver_tag);
+    eligible.site = current.site;
+    eligible.radius_miles = current.radius_miles;
+    eligible.receiver_tag = current.receiver_tag;
+    bool changed = false;
+    for (const auto& [id, validation] : current.validations) {
+        if (validation.station != *current.site || validation.radius_miles != current.radius_miles ||
+            validation.receiver_tag != current.receiver_tag || !baseline.elements.contains(id) ||
+            !same_entry(current.elements, baseline.elements, id)) continue;
+        const auto fit = current.adjustments.find(id);
+        if (validation.fit) {
+            if (fit == current.adjustments.end() || *validation.fit != fit->second) continue;
+        } else if (fit != current.adjustments.end() || moved) continue;
+        if (!moved && same_entry(current.adjustments, baseline.adjustments, id)) continue;
+        replace_learning(eligible, current, id);
+        changed = true;
+    }
+    if (!changed) return {};
+    eligible.relay_observations.clear();
+    // The other panel may already have saved some or all of these results.
+    // Advance only matching entries. The normal writer checks conflicts.
+    const auto disk = prediction_file_data(load_latest(dir));
+    auto previous = prediction_file_data(baseline);
+    if (same_station(disk, eligible) && disk.receiver_tag == eligible.receiver_tag) {
+        if (moved) {
+            clear_station_learning(previous);
+            previous.site = eligible.site;
+            previous.radius_miles = eligible.radius_miles;
+        }
+        for (const auto& [id, validation] : current.validations) {
+            if (same_entry(disk.elements, eligible.elements, id) && same_learning(disk, eligible, id))
+                replace_learning(previous, disk, id);
+        }
+    }
+    const auto path = save_prediction_changes(dir, eligible, previous, utc);
+    baseline = prediction_file_data(eligible);
+    return path;
 }
 
 int import_elements(Predictions& p, std::string_view text) {

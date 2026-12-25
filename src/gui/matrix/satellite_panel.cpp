@@ -475,6 +475,18 @@ void SatellitePanel::place_options(F changed) {
         picker.options.insert(picker.options.end(),cities.begin(),cities.end());
     }
 }
+void SatellitePanel::set_automatic_file_saving(bool enabled) {
+    if(automatic_file_saving_==enabled)return;
+    automatic_file_saving_=enabled;
+    if(!enabled||simulation_||!baseline_valid_||predictions_.validations.empty())return;
+    try {
+        const auto path=save_validated_prediction_learning(
+            prediction_directory(),predictions_,prediction_baseline_,now());
+        if(!path.empty())error("Validated satellite prediction saved · "+path.filename().string());
+    } catch(const std::exception& e) {
+        error(std::string("Automatic prediction save failed · ")+e.what());
+    }
+}
 void SatellitePanel::initialize() {
     if(initialized_)return;
     predictions_.elements=builtin_elements();
@@ -1765,8 +1777,9 @@ void SatellitePanel::collect_fit() {
                 " · later fit rejected. Reverted to original elements");
             if(automatic_file_saving_&&!simulation_&&baseline_valid_) {
                 try {
-                    const auto path=save_prediction_changes(prediction_directory(),predictions_,prediction_baseline_,now());
-                    message+=path.empty()?" · prediction update already saved":" · auto-saved "+path.filename().string();
+                    const auto path=save_validated_prediction_learning(
+                        prediction_directory(),predictions_,prediction_baseline_,now());
+                    message+=path.empty()?" · no eligible prediction changes":" · auto-saved "+path.filename().string();
                 } catch(const std::exception& e) {
                     message+=" · automatic save failed: "+std::string(e.what());
                 }

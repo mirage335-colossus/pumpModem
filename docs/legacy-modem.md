@@ -271,7 +271,8 @@ Doppler tracking. It retains new evidence in memory while the station,
 receiver and local prediction source stay the same. To save validated
 updates across launches, enable **Automatic File Saving - Satellite
 Predictions and Web of Trust** on **Screensaver**. This setting starts
-off each session. The prediction files can include direct beacon measurements
+off each session. Enabling it also saves eligible updates already in memory.
+The prediction files can include direct beacon measurements
 and the local station and receiver information needed to apply them.
 Observations of relayed traffic stay in memory. Passive updates never
 schedule a message or key the radio. A later failed comparison can retire a
@@ -1199,11 +1200,13 @@ audio, simulated channels and physical speaker-to-microphone reception.
    new public key automatically. Review and quarantine a conflicting public
    file before accepting a replacement. A received announcement can never
    replace a private-key identity.
-5. To keep newly admitted public keys, open the desired keys directory and
+5. To keep admitted public keys in the current keys directory,
    enable **Automatic File Saving - Satellite Predictions and Web of Trust**
-   on **Screensaver**. This permission starts off each session. Leaving it
-   off keeps received keys in memory. Turning it on leaves earlier decisions
-   in memory and applies to subsequent admissions.
+   on **Screensaver**. It starts off each session. Turning it on saves
+   previously accepted public keys still in memory and any accepted while
+   it stays on. Pending offers still require review. Trust decisions stay
+   in memory. If a file conflicts, resolve the conflict and toggle saving
+   off and on to retry. Changing directories starts a different keyring.
 6. To organize a local group, prefix the names of selected `DPLKEY1` public
    files with `party-`. **Filter** starts off with the disabled pattern `party-*`.
    Enable it to edit the case-sensitive glob. `*` matches any sequence and

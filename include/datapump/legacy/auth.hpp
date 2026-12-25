@@ -72,10 +72,11 @@ public:
     // Empty unless exactly one eligible private key file is present.
     std::string inferred_callsign() const;
     KeyInfo generate(std::string_view callsign,std::string_view date={});
+    // Enabling also publishes admitted, session-only public keys. An empty
+    // ring or a pending review alone never creates the destination.
+    // Returns the number published. Failed entries stay eligible for retry.
+    std::size_t set_automatic_file_saving(bool enabled,const std::filesystem::path& destination={});
     // Handles accept either the fingerprint or an eligible short filename.
-    // Session permission for subsequent admissions only.
-    // An unopened ring creates the operator's destination only on first admission.
-    void set_automatic_file_saving(bool enabled,const std::filesystem::path& destination={});
     std::string sign_text(std::string_view signer,std::string_view text,
                           std::chrono::sys_seconds completion=utc_now());
     std::string sign_public_key(std::string_view signer,std::string_view target,

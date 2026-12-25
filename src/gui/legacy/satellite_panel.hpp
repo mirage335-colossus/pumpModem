@@ -106,7 +106,7 @@ public:
             (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&!hardware_.monitor->transmit_ready()));
     }
     void save_predictions();
-    void set_automatic_file_saving(bool enabled) { automatic_file_saving_=enabled; }
+    void set_automatic_file_saving(bool enabled);
     bool edit(ui::Field,std::string_view);
     bool select(ui::Field,std::string_view);
     void preset(const legacy::Frequency&);
@@ -260,6 +260,7 @@ private:
     bool visible_=false,observing_=false,external_operator_=false,tracking_=true,screensaver_=false;
     bool initialized_=false,dirty_=false,ready_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;
+    void save_validated_learning();
     struct LivePass;
     std::shared_ptr<LivePass> lease_;
     struct TxHistory;

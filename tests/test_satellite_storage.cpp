@@ -1,6 +1,7 @@
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -185,6 +186,57 @@ void prediction_history() {
     fs::remove(station);
     require(load_latest(tmp.path).observations == initial.observations,
             "Removing station change did not restore observations");
+}
+
+void validated_auto_learning() {
+    TemporaryDirectory tmp;
+    constexpr double now=1700000000;
+    auto baseline=load_latest(tmp.path);
+    auto live=baseline;
+    live.site=Site{30,-97,150};
+    live.receiver_tag=123;
+    live.observations[44909]={{435605000,now,435605010,123}};
+    live.relay_observations[{44909,435612000}].push_back(
+        {now,-1,.1,123,Detection::ft4,Site{40,-78,0},435612010});
+    require(save_validated_prediction_learning(tmp.path,live,baseline,now).empty()&&fs::is_empty(tmp.path),
+            "Station or observation-only changes triggered automatic saving");
+    live.finish_validation(44909,Adjustment{.25,.001,now});
+    auto moved=live;
+    moved.site->latitude_deg+=1;
+    auto edited=live;
+    edited.elements[44909]={tle1,tle2};
+    require(save_validated_prediction_learning(tmp.path,moved,baseline,now).empty()&&
+            save_validated_prediction_learning(tmp.path,edited,baseline,now).empty()&&fs::is_empty(tmp.path),
+            "Saving reused a validation under a different station or orbit");
+
+    // Legacy refreshes the local store on entry to Screensaver. Keep the
+    // completed validation with the observations across this transition.
+    auto refreshed=load_latest(tmp.path);
+    refreshed.site=live.site;
+    refreshed.retain_session_learning(live,baseline);
+    auto other_panel=baseline;
+    const auto path=save_validated_prediction_learning(tmp.path,refreshed,baseline,now+60);
+    require(!path.empty(),"Opting in missed a fit completed before Screensaver");
+    const auto text=contents(path);
+    const auto restored=load_latest(tmp.path);
+    require(text.starts_with("DATAPUMP-LEARNING 1\n")&&text.find("PARENT 44909\n")!=text.npos&&
+            text.find("RELAY")==text.npos&&text.find("TLE ")==text.npos&&
+            restored.site==live.site&&restored.adjustments==live.adjustments&&
+            restored.observations==live.observations&&restored.relay_observations.empty()&&
+            restored.validations.empty(),"Automatic publication lost context or saved non-beacon data");
+    require(save_validated_prediction_learning(tmp.path,live,baseline,now+61).empty()&&
+            save_validated_prediction_learning(tmp.path,live,other_panel,now+62).empty()&&
+            other_panel.adjustments==live.adjustments,"A panel duplicated published learning");
+    live.observations[44909].push_back({435605000,now+120,435605020,123});
+    require(save_validated_prediction_learning(tmp.path,live,baseline,now+120).empty(),
+            "New observations reused a previous validation");
+    auto different_receiver=live;
+    different_receiver.bind_receiver(321);
+    require(save_validated_prediction_learning(tmp.path,different_receiver,baseline,now+122).empty()&&
+            load_latest(tmp.path).adjustments==live.adjustments,"Changing receivers retired a valid fit");
+    live.finish_validation(44909,std::nullopt);
+    require(!save_validated_prediction_learning(tmp.path,live,baseline,now+180).empty()&&
+            load_latest(tmp.path).adjustments.empty(),"Validated retirement did not survive a restart");
 }
 
 void paths() {
@@ -646,7 +698,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--check-updater") check_updater(argv[2]);
         else {
-            paths(); mixed_beacons(); radii(); exercise(); prediction_history(); receiver_history();
+            paths(); mixed_beacons(); radii(); exercise(); prediction_history(); validated_auto_learning(); receiver_history();
             relay_persistence(); tagged_observations(); receiver_binding();
         }
     }

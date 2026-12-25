@@ -7,8 +7,9 @@ eligible Fast message requests a copy of that message. Merely receiving it
 does not. A file export requires a locally chosen destination.
 
 On **Screensaver**, **Automatic File Saving - Satellite Predictions and Web of Trust**
-permits subsequent validated satellite prediction updates and admitted
+allows saving validated satellite prediction updates and admitted
 [Legacy public keys](#legacy-signatures-and-key-admission) for this session.
+This includes eligible items already held in memory when the operator opts in.
 It grants no permission to save messages, attachments, signatures or message
 metadata. The separate optional community position
 output has its own opt-in control.
@@ -379,8 +380,11 @@ key fingerprint. It rejects malformed public encodings. Private identities
 remain protected, including public aliases. The store accepts up to 512
 public entries and 4096 distinct endorsement edges.
 
-With automatic saving enabled, an admitted key can create one public file
-under the local keys directory. Its name comes from the computed SHA-256
+Enabling automatic saving writes previously admitted public keys still held
+in memory and saves new ones as they are admitted. This uses the accepted
+key bytes without replaying signed announcements or changing their receipt
+times. Pending offers and quarantined keys are excluded. Each saved public
+file in the local keys directory takes its name from the computed SHA-256
 fingerprint and a fixed suffix. Its entire content is exactly 166 lowercase
 hexadecimal characters encoding the key. The writer uses no received path,
 alias, signature or other message fields. It publishes without replacing an

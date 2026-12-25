@@ -1952,7 +1952,12 @@ and Web of Trust** beside **Developer mode**. This also permits Legacy to
 [save accepted public keys](legacy-modem.md#sign-text-and-exchange-public-keys).
 When a later pass confirms or retires a live direct-beacon fit, the
 satellite panel can save the changes using the same prediction files as
-an explicit save. Check the station and elements first. The receiver
+an explicit save. Turning the option on also saves validated updates still
+in memory, including the station context needed to reuse a fit. Changing
+the station or receiver invalidates earlier fits. A station edit alone,
+an unsaved orbit import, simulated results and relayed traffic are excluded.
+Both satellite panels skip an identical update already on disk.
+Check the station and elements first. The receiver
 needs that context to reuse the correction. Unchecking the box stops
 future automatic saves and leaves previous files intact.
 

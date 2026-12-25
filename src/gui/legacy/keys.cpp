@@ -118,8 +118,20 @@ struct Keys::Impl {
         if(worker.joinable())worker.join();if(scanner.joinable())scanner.join();
     }
     void apply_save_policy() {
-        ring->set_automatic_file_saving(available&&automatic_file_saving,
-            path_from_text(f(F::legacy_keys_directory).text));
+        if(!available||!automatic_file_saving) {
+            ring->set_automatic_file_saving(false);
+            return;
+        }
+        try {
+            const auto count=ring->set_automatic_file_saving(true,
+                path_from_text(f(F::legacy_keys_directory).text));
+            if(count&&offers.empty())
+                notice("Saved "+std::to_string(count)+" previously accepted Legacy public "+
+                       (count==1?"key.":"keys."));
+        } catch(const std::exception& error) {
+            notice("Automatic public key save failed. "+received_row_text(error.what())+
+                   " Resolve the problem and turn automatic saving off and on to retry.");
+        }
     }
     void notice(std::string text) {f(F::legacy_key_notice).text=std::move(text);}
     void cancel_confirmation() {
@@ -421,9 +433,10 @@ void Keys::set_available(bool available) {
 }
 void Keys::set_automatic_file_saving(bool enabled) {
     auto& p=*impl_;
+    ++p.mutation; // A pending discovery may predate attachment of the first store.
     p.automatic_file_saving=enabled;
-    p.apply_save_policy();
     p.show_offer();
+    p.apply_save_policy();
 }
 bool Keys::poll(bool watch_directory) {
     auto& p=*impl_;std::optional<Impl::Result> completed;
@@ -437,9 +450,9 @@ bool Keys::poll(bool watch_directory) {
             if(completed->ring) {
                 if(p.ring!=completed->ring) {
                     p.offers.clear();p.checked.clear();p.hovered.clear();p.f(F::legacy_identity).selected.clear();p.f(F::legacy_hovered_key).text.clear();
+                    p.ring=std::move(completed->ring);
+                    p.apply_save_policy();
                 }
-                p.ring=std::move(completed->ring);
-                p.apply_save_policy();
                 p.keys=std::move(completed->keys);p.directory=std::move(completed->directory);
                 if(!completed->selected.empty()) {
                     p.f(F::legacy_identity).selected=completed->selected;
@@ -480,8 +493,11 @@ bool Keys::poll(bool watch_directory) {
             if(different) {
                 p.refresh_identity=false;
                 const bool initially_opened=p.directory.empty();
-                p.cancel_confirmation();p.ring=std::move(update.ring);
-                p.apply_save_policy();
+                p.cancel_confirmation();
+                if(p.ring!=update.ring) {
+                    p.ring=std::move(update.ring);
+                    p.apply_save_policy();
+                }
                 p.keys=std::move(update.keys);
                 p.directory=std::move(update.directory);p.rebuild();changed=true;
                 if(p.f(F::legacy_callsign).text.empty()&&!update.inferred.empty()) {
