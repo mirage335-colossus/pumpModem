@@ -15,6 +15,7 @@ public:
         unsigned radius_miles,senders;
         Time oldest,newest;
         bool satellite;
+        bool catalog_supported=false;
         bool operator==(const Area&) const =default;
     };
     struct Snapshot {
@@ -41,6 +42,7 @@ private:
     std::optional<Snapshot> written_;
     Time retry_{};
     std::int64_t host_ms_=0;
+    unsigned disputes_=0;
     bool enabled_=false;
 };
 

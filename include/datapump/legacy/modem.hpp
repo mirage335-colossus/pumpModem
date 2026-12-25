@@ -31,6 +31,10 @@ struct FtxCalibration {
     std::uint16_t grid4=0;
     // Refined midpoint carrier uncertainty in Hz. Zero means unavailable.
     double carrier_error_hz=0;
+    // The decoded sender used an extended callsign or non-standard message
+    // type. The numeric station ID remains useful to existing calibration,
+    // but must not receive compiled-catalog location preference.
+    bool catalog_ineligible=false;
 };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;

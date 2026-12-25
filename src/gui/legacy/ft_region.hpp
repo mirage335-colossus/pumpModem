@@ -31,6 +31,7 @@ class FtRegion {
         struct Slot {std::int64_t id;Time measured;};
         std::array<Slot,5> slots{};
         unsigned nslots=0;
+        bool matched=false;
     };
     std::array<Row,capacity> rows_{};
     unsigned size_=0;
@@ -73,10 +74,16 @@ public:
         unsigned senders=0;
         bool corroborated=false;
         Time oldest{},newest{};
+        bool catalog_supported=false;
     };
     void clear() noexcept {size_=0;}
+    void exclude(std::uint32_t station) noexcept {
+        for(unsigned i=0;i<size_;++i)if(rows_[i].station==station) {
+            std::move(rows_.begin()+i+1,rows_.begin()+size_,rows_.begin()+i);--size_;return;
+        }
+    }
     void observe(std::uint32_t station,std::uint16_t grid4,std::uint64_t dial_hz,
-                 std::int64_t slot_ms,Time now) noexcept {
+                 std::int64_t slot_ms,Time now,bool matched=false) noexcept {
         if(!station||station>=(1u<<28)||!center(grid4)||slot_ms<=0||now==Time{})return;
         const bool vhf=dial_hz>=144000000ULL&&dial_hz<1000000000ULL;
         const bool hf=dial_hz>=1800000ULL&&dial_hz<30000000ULL;
@@ -98,24 +105,29 @@ public:
                 const auto n=std::count_if(rows_.begin(),end,local);
                 const bool evict_local=n>capacity/2||(n==capacity/2&&vhf);
                 it=std::min_element(rows_.begin(),end,[&](const auto& a,const auto& b) {
+                    if(local(a)==local(b)&&a.matched!=b.matched)return !a.matched;
                     return local(a)!=local(b)?local(a)==evict_local:a.measured<b.measured;
                 });
+                if(it->matched&&!matched&&local(*it)==vhf)return;
             } else it=rows_.begin()+size_++;
             *it=Row{};it->station=station;
         }
         auto& row=*it;
         if(row.nslots&&slot_ms<=row.slot)return;
-        if(row.nslots&&((row.grid!=grid4)||
+        if(row.nslots&&row.matched&&!matched)return;
+        if(row.nslots&&((row.grid!=grid4)||row.matched!=matched||
            ((row.dial>=144000000ULL)!=(dial_hz>=144000000ULL)))) {
             row.nslots=0;
         }
         row.grid=grid4;row.dial=dial_hz;row.slot=slot_ms;row.measured=now;
+        row.matched=matched;
         if(row.nslots==row.slots.size()) {
             std::move(row.slots.begin()+1,row.slots.end(),row.slots.begin());--row.nslots;
         }
         row.slots[row.nslots++]={slot_ms,now};
     }
-    std::optional<Estimate> estimate(Time now) const noexcept {
+    std::optional<Estimate> estimate(Time now,bool* conflict=nullptr) const noexcept {
+        if(conflict)*conflict=false;
         if(now==Time{})return {};
         std::array<const Row*,capacity> vhf{},hf{};
         unsigned nv=0,nh=0;
@@ -196,10 +208,49 @@ public:
             }
             return Estimate{site,radius,local,n,corroborated,oldest,newest};
         };
+        // Search the same geometry independently on explicit grid matches.
+        // Test for competing local quorums before the majority rule, so
+        // extra invented stations cannot resolve a geographic contradiction.
+        std::array<const Row*,capacity> known{};
+        unsigned nk=0;
+        for(unsigned i=0;i<nv;++i)if(vhf[i]->matched)known[nk++]=vhf[i];
+        if(nk>=10) {
+            std::array<satellite::Site,capacity> candidates{};unsigned nc=0;
+            for(unsigned i=0;i<nk;++i) {
+                const auto origin=*center(known[i]->grid);
+                unsigned count=0,grids=0;
+                std::array<std::uint16_t,capacity> squares{};
+                bool diverse=false;
+                for(unsigned j=0;j<nk;++j) {
+                    const auto& r=*known[j];
+                    if(distance_km(origin,*center(r.grid))>250.)continue;
+                    ++count;
+                    if(std::find(squares.begin(),squares.begin()+grids,r.grid)==squares.begin()+grids)
+                        squares[grids++]=r.grid;
+                    for(unsigned k=0;k<r.nslots;++k)
+                        if(now>=r.slots[k].measured&&now-r.slots[k].measured<lifetime&&
+                           r.slots[k].id!=known[i]->slot)diverse=true;
+                }
+                if(count<5||grids<3||!diverse)continue;
+                for(unsigned j=0;j<nc;++j)if(distance_km(candidates[j],origin)>500.) {
+                    if(conflict)*conflict=true;
+                    return {};
+                }
+                candidates[nc++]=origin;
+            }
+        }
+        if(auto v=cluster(known,nk,250.,5,3,2,true)) {
+            v->catalog_supported=true;return v;
+        }
         if(auto v=cluster(vhf,nv,250.,5,3,2,true))return v;
         // HF heard-station geography is only a propagation-shaped advisory.
         // Requiring substantial sender, grid, slot and band diversity keeps
         // a single DX opening from looking like a receiver position.
+        nk=0;
+        for(unsigned i=0;i<nh;++i)if(hf[i]->matched)known[nk++]=hf[i];
+        if(auto h=cluster(known,nk,1800.,12,6,3,false)) {
+            h->catalog_supported=true;return h;
+        }
         return cluster(hf,nh,1800.,12,6,3,false);
     }
 };

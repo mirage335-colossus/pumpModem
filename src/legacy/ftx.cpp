@@ -518,6 +518,14 @@ private:
                     }
                     measurement->station_id=call;
                     measurement->grid4=decoded.grid4;
+                    // In standard messages bit 57 is the sender's extension
+                    // flag. i3 distinguishes /R from /P, while the single
+                    // flag says either extension is present. The recipient
+                    // may independently be extended without affecting this
+                    // sender-side check. Non-standard recognized message
+                    // types are measurements, not catalogue location claims.
+                    measurement->catalog_ineligible=
+                        type!=FTX_MESSAGE_TYPE_STANDARD||bits(57,1)!=0;
                 }
             }
             calibration_(config,decoded.text,decoded.start,decoded.standard_grid,measurement);

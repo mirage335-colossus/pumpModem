@@ -2,6 +2,10 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+The [FT4/FT8 call and grid study](ft-catalog/README.md) documents the
+offline Community GNSS reference sample, IC-7100 replay and limits of
+using historical locations to screen misleading signals.
+
 **[Operating requirements for all 11 radio plans](operating-requirements.md)**
 compares the spacecraft, mode restrictions, access tones, telemetry,
 power and frequency plans. It separates long-term guidance from the

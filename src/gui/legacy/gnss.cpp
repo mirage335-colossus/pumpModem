@@ -32,10 +32,16 @@ CommunityGnss::Snapshot CommunityGnss::measure(const FtSurvey& survey,Time now,l
         result.phase=timing;
     // HF grids are remote sender locations. Relay grids are never local
     // even if the radio happens to be listening on VHF.
-    const auto local=survey.region.estimate(now);
-    const auto footprint=survey.footprints.estimate(now);
+    bool land_conflict=false,sky_conflict=false;
+    const auto local=survey.region.estimate(now,&land_conflict);
+    const auto footprint=survey.footprints.estimate(now,&sky_conflict);
+    if(land_conflict||sky_conflict) {
+        result.conflict=true;
+        return result;
+    }
     if(local&&local->local)
-        result.area=Area{local->site,local->radius_miles,local->senders,local->oldest,local->newest,false};
+        result.area=Area{local->site,local->radius_miles,local->senders,local->oldest,local->newest,
+                         false,local->catalog_supported};
     if(footprint) {
         if(result.area&&FtRegion::distance_km(result.area->site,footprint->site)>
                 (result.area->radius_miles+footprint->radius_miles)*1.609344) {
@@ -43,7 +49,7 @@ CommunityGnss::Snapshot CommunityGnss::measure(const FtSurvey& survey,Time now,l
             result.area.reset();
         } else if(!result.area||footprint->radius_miles<result.area->radius_miles)
             result.area=Area{footprint->site,footprint->radius_miles,footprint->senders,
-                             footprint->oldest,footprint->newest,true};
+                             footprint->oldest,footprint->newest,true,footprint->catalog_supported};
     }
     if(!result.conflict)result.motion=survey.motion.estimate(now);
     return result;
@@ -95,6 +101,7 @@ std::string CommunityGnss::Snapshot::record(Time now,std::int64_t wall_ms) const
 }
 void CommunityGnss::update(const FtSurvey& survey,Time now,legacy::TimeCorrection pair,bool enabled) {
     current_=measure(survey,now,pair);
+    disputes_=survey.disputes(now);
     host_ms_=pair.wall_us/1000;
     enabled_=enabled;
     if(!enabled) {
@@ -138,6 +145,12 @@ std::string CommunityGnss::status(Time now,bool scanning) const {
     if(const auto& v=current_.motion)
         out+="\n~"+decimal(v->speed_m_s,1)+" ±"+decimal(v->uncertainty_m_s,1)+
              " m/s · "+decimal(v->course_deg_true,1)+"° true · "+age(v->measured);
+    std::string matched;
+    if(current_.area&&current_.area->catalog_supported)matched+=" position";
+    if(current_.phase&&current_.phase->catalog_supported)matched+=" time";
+    if(current_.motion&&current_.motion->catalog_supported)matched+=" motion";
+    if(!matched.empty())out+="\nGrid matches ·"+matched+" (unauthenticated)";
+    if(disputes_)out+="\nGrid or timing conflicts excluded · "+std::to_string(disputes_);
     if(enabled_)out+=retry_!=Time{}?"\nWrite failed · retrying":
         written_?"\nGNSS-community updated":"\nWaiting for a result to write.";
     return out;

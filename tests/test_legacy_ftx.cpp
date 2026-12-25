@@ -124,11 +124,11 @@ std::vector<float> fixture(const char* filename) {
     return result;
 }
 void numeric_grid_calibration() {
-    struct Seen {std::string text;std::uint16_t grid=0;Mode mode=Mode::ft8;};
+    struct Seen {std::string text;std::uint16_t grid=0;Mode mode=Mode::ft8;bool catalog_ineligible=false;};
     std::vector<Seen> seen;
     FtxBrowser browser(false,[&](Config config,std::string_view text,std::int64_t,bool,
                                   std::optional<FtxCalibration> fit) {
-        if(fit)seen.push_back({std::string(text),fit->grid4,config.mode});
+        if(fit)seen.push_back({std::string(text),fit->grid4,config.mode,fit->catalog_ineligible});
     });
     browser.calibration_enabled(true);
     const auto add=[&](Mode mode,std::string_view text,double carrier) {
@@ -143,12 +143,24 @@ void numeric_grid_calibration() {
     };
     add(Mode::ft8,"CQ K1ABC FN42",1512.5);
     check(std::ranges::any_of(seen,[](const Seen& item) {
-        return item.text=="CQ K1ABC FN42"&&item.grid==10343&&item.mode==Mode::ft8;
+        return item.text=="CQ K1ABC FN42"&&item.grid==10343&&item.mode==Mode::ft8&&
+            !item.catalog_ineligible;
     }),"FT8 calibration did not carry its validated numeric Maidenhead grid");
+    for(const auto mode:{Mode::ft8,Mode::ft4}) {
+        for(const auto suffix:{"/P","/R"}) {
+            browser.reset();seen.clear();
+            const std::string message=std::string("CQ K1ABC")+suffix+" FN42";
+            add(mode,message,1512.5);
+            check(std::ranges::any_of(seen,[&](const Seen& item) {
+                return item.text==message&&item.grid==10343&&item.mode==mode&&item.catalog_ineligible;
+            }),"Portable or repeater-suffixed FT sender was eligible for catalog preference");
+        }
+    }
     seen.clear();browser.reset();
     add(Mode::ft4,"CQ K1ABC -10",1731.5);
     check(std::ranges::any_of(seen,[](const Seen& item) {
-        return item.text=="CQ K1ABC -10"&&item.grid==0&&item.mode==Mode::ft4;
+        return item.text=="CQ K1ABC -10"&&item.grid==0&&item.mode==Mode::ft4&&
+            !item.catalog_ineligible;
     }),"FT report was misclassified as a numeric Maidenhead grid");
 }
 void independent_audio() {

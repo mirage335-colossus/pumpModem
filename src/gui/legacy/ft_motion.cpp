@@ -43,7 +43,8 @@ bool FtMotion::capture_changed(std::uint64_t segment) {
 }
 
 bool FtMotion::observe(const legacy::FtxCalibration& f,std::uint64_t dial,bool ft4,
-        std::int64_t slot,Time measured,Time now,std::uint64_t segment,double shift_hz,double sample_ppm) {
+        std::int64_t slot,Time measured,Time now,std::uint64_t segment,double shift_hz,double sample_ppm,
+        bool catalog_matched) {
     if(!active())return false;
     if(now<began_||(recording()?now>began_+maximum:now>=locked_+lifetime))return advance(now);
     if(!std::isfinite(shift_hz)||!std::isfinite(sample_ppm)||!segment)return false;
@@ -61,12 +62,22 @@ bool FtMotion::observe(const legacy::FtxCalibration& f,std::uint64_t dial,bool f
     auto end_it=sources_.begin()+size_;
     auto it=std::find_if(sources_.begin(),end_it,[&](const auto& s){return s.id==f.station_id;});
     if(it==end_it) {
-        if(!recording()||size_==capacity||!ft_bearing(site_,f.grid4,0))return false;
-        *it=Source{};++size_;
+        if(!recording()||!ft_bearing(site_,f.grid4,0))return false;
+        if(size_==capacity) {
+            if(!catalog_matched)return false;
+            it=std::min_element(sources_.begin(),end_it,[](const auto& a,const auto& b) {
+                if(a.catalog_matched!=b.catalog_matched)return !a.catalog_matched;
+                return a.measured<b.measured;
+            });
+            if(it->catalog_matched)return false;
+        } else ++size_;
+        *it=Source{};
         it->id=f.station_id;it->grid=f.grid4;it->first=measured;it->initial=it->low=it->high=hz;
+        it->catalog_matched=catalog_matched&&f.grid4!=0;
     }
     auto& s=*it;
     if((f.grid4&&f.grid4!=s.grid)||s.slot>=slot||(s.count&&measured<=s.measured))return false;
+    if(catalog_matched&&f.grid4)s.catalog_matched=true;
     if(!dial_) {dial_=dial;segment_=segment;ft4_=ft4;shift_hz_=shift_hz;sample_ppm_=sample_ppm;}
     if(recording()) {
         s.low=std::min(s.low,hz-.5*excursion);s.high=std::max(s.high,hz+.5*excursion);
@@ -95,7 +106,7 @@ bool FtMotion::qualified(const Source& s,Time now) const {
 // Fit radial speed = east * sin(bearing) + north * cos(bearing) + common.
 // Centering eliminates a common fractional receiver offset even when it is
 // larger than the road speed. Require angular diversity after centering.
-std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline) const {
+std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline,bool catalog_only) const {
     struct Row {FtBearing direction;double speed,error;std::uint16_t grid;};
     std::array<Row,capacity> rows{};
     unsigned n=0,grids=0;
@@ -106,7 +117,7 @@ std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline) const {
         const auto& s=sources_[i];
         if(s.slot!=slot_||now-s.measured>=freshness)continue;
         const double rf=double(dial_)+s.reference;
-        if(baseline&&!qualified(s,now))continue;
+        if(baseline&&(!qualified(s,now)||(catalog_only&&!s.catalog_matched)))continue;
         const auto bearing=ft_bearing(site_,s.grid,travel);
         if(!bearing)continue;
         if(std::none_of(rows.begin(),rows.begin()+n,[&](auto& r){return r.grid==s.grid;}))++grids;
@@ -134,7 +145,7 @@ std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline) const {
     }
     const double weakest=.5*(xx+yy-std::hypot(xx-yy,2*xy));
     if(weakest<.12*n)return {};
-    if(baseline)return Result{0,0,0,0,0,drift,span,0,n,measured,now};
+    if(baseline)return Result{0,0,0,0,0,drift,span,0,n,measured,now,catalog_only};
     const double det=xx*yy-xy*xy;
     const double east=(xz*yy-yz*xy)/det,north=(yz*xx-xz*xy)/det;
     const double speed=std::hypot(east,north),common=z-east*x-north*y;
@@ -153,7 +164,7 @@ std::optional<FtMotion::Result> FtMotion::fit(Time now,bool baseline) const {
     double course=std::atan2(east,north)*180./std::numbers::pi;
     if(course<0)course+=360.;
     return Result{east,north,speed,course,error,parked_drift_,span_,gate,n,measured,
-                  std::min(measured+freshness,locked_+lifetime)};
+                  std::min(measured+freshness,locked_+lifetime),catalog_locked_};
 }
 
 bool FtMotion::advance(Time now) {
@@ -162,14 +173,18 @@ bool FtMotion::advance(Time now) {
     if(recording()) {
         if(dirty_&&now<=began_+maximum&&now>=began_+minimum) {
             dirty_=false;
-            if(auto base=fit(now,true)) {
+            auto base=fit(now,true,true);
+            const bool catalog=bool(base);
+            if(!base)base=fit(now,true,false);
+            if(base) {
                 // Freeze the last common parked slot. Each contributing
                 // station must independently span the minimum interval.
                 const auto last=std::remove_if(sources_.begin(),sources_.begin()+size_,[&](const Source& s) {
-                    return !qualified(s,now);
+                    return !qualified(s,now)||(catalog&&!s.catalog_matched);
                 });
                 size_=static_cast<unsigned>(last-sources_.begin());
                 parked_drift_=base->parked_drift_m_s;span_=base->parked_span_s;
+                catalog_locked_=catalog;
                 locked_=now;state_=State::tracking;return true;
             }
         }
@@ -197,6 +212,17 @@ bool FtMotion::advance(Time now) {
     return old!=confirmed_;
 }
 
+void FtMotion::exclude(std::uint32_t station) {
+    if(!station)return;
+    for(unsigned i=0;i<size_;++i)if(sources_[i].id==station) {
+        std::move(sources_.begin()+i+1,sources_.begin()+size_,sources_.begin()+i);
+        --size_;
+        candidate_.reset();previous_.reset();confirmed_.reset();
+        dirty_=state_==State::tracking;
+        return;
+    }
+}
+
 std::optional<FtMotion::Result> FtMotion::estimate(Time now) const {
     if(confirmed_&&now>=confirmed_->measured&&now<confirmed_->expires)return confirmed_;
     return {};
@@ -219,6 +245,7 @@ std::string FtMotion::status(Time now) const {
     case State::tracking:
         return "Parked reference ready · "+tenths(span_)+" s · "+std::to_string(size_)+
             " callers\nDrift floor ×2.25 ≈ "+tenths(parked_drift_*drift_factor)+" m/s"+
+            (catalog_locked_?"\nReference callers match the station catalog.":"")+
             (estimate(now)?"":"\nNeed matching motion in 2 later slots.");
     }
     return {};

@@ -51,17 +51,48 @@ legacy::FtxCalibration fit(std::uint32_t id,std::uint16_t locator,double carrier
     return f;
 }
 
-void parked_epoch(FtMotion& m,FtMotion::Time slot_start,double shift) {
+void moving_epoch(FtMotion& m,FtMotion::Time slot_start,double east,double north,double common);
+
+void parked_epoch(FtMotion& m,FtMotion::Time slot_start,double shift,unsigned catalog_senders=0) {
     for(int q=0;q<3;++q) {
         const auto measured=slot_start+seconds(15*q);
         const auto slot=duration_cast<milliseconds>(measured.time_since_epoch()).count();
         for(unsigned i=0;i<6;++i) {
             const double initial=400.+ids[i]*3.0+160.*i;
             auto f=fit(ids[i],grids[i],initial+shift);
-            m.observe(f,dial,false,slot,measured,measured+seconds(14),1,0,0);
+            m.observe(f,dial,false,slot,measured,measured+seconds(14),1,0,0,i<catalog_senders);
         }
         m.advance(measured+seconds(14));
     }
+}
+
+void catalog_supported_motion_and_exclusion() {
+    FtMotion preferred;
+    preferred.begin(origin,site());
+    parked_epoch(preferred,origin,0,5);
+    check(!preferred.recording(),"independent five-caller catalog cohort was not accepted");
+    moving_epoch(preferred,origin+45s,24,-11,1.7);
+    moving_epoch(preferred,origin+60s,24,-11,1.7);
+    const auto selected=preferred.estimate(origin+75s);
+    check(selected&&selected->catalog_supported&&selected->senders==5,
+          "supported five-caller cohort did not take precedence over an unknown caller");
+
+    FtMotion m;
+    m.begin(origin,site());
+    parked_epoch(m,origin,0,6);
+    check(!m.recording(),"independent catalog-supported parked subset was not accepted");
+    moving_epoch(m,origin+45s,24,-11,1.7);
+    moving_epoch(m,origin+60s,24,-11,1.7);
+    const auto initial=m.estimate(origin+75s);
+    check(initial&&initial->catalog_supported,
+          "motion result did not preserve catalog-supported cohort provenance");
+    m.exclude(ids[0]);
+    check(!m.estimate(origin+75s),"contradicted catalog caller left a published motion estimate");
+    moving_epoch(m,origin+75s,24,-11,1.7);
+    moving_epoch(m,origin+90s,24,-11,1.7);
+    const auto recovered=m.estimate(origin+105s);
+    check(recovered&&recovered->catalog_supported&&recovered->senders==5,
+          "excluding one contradicted caller erased unrelated supported motion evidence");
 }
 
 void moving_epoch(FtMotion& m,FtMotion::Time slot_start,double east,double north,double common) {
@@ -343,6 +374,7 @@ void through_survey_and_file() {
 int main() {
     try {
         estimate_motion_and_reject_common_shift();
+        catalog_supported_motion_and_exclusion();
         enforce_parked_window_and_threshold();
         continuing_stationary_drift();
         reject_bad_geometry_retune_and_bad_quality();

@@ -371,9 +371,16 @@ slots per sender for 15 minutes. A new receiver identity starts a new set.
 Only recent live decodes on a verified scan dial or a tracked Legacy
 Satellite FT4 search preset contribute. Repeated
 messages, multiple bands and the raw and Doppler-corrected versions of
-a slot cannot give one station extra votes. We use each station's median,
+a slot cannot give one station extra votes. A **grid match** identifies
+agreement with the [historical call/grid catalog](legacy-world-map.md#historical-callsign-and-grid-checks).
+Automatic selection first tests the explicit matches alone. If too few
+agree across slots, it tests the ordinary population including unlisted
+and gridless reports. A catalog conflict removes that station from these
+lists. A matching grid supplies no clock measurement by itself.
+
+Within the population under consideration, we use each station's median,
 then look for a unique group of at least three senders from at least two
-slot times that includes more than half the senders. The full span may
+slot times that includes more than half the eligible senders. The full span may
 be at most 200 ms for time or 16 ppm for baseband. The proposed average
 gives those stations equal weight. Once three terrestrial baseband
 references are present, the automatic frequency comparison uses those

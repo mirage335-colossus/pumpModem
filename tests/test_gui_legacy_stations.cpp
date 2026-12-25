@@ -429,6 +429,7 @@ void ft_capture_review(const std::filesystem::path& root) {
         const legacy::Frequency row{"FT8","fixture",input.dial,"USB",1500,M::ft8,""};
         FtSurvey review;
         unsigned decodes=0,identified=0,fine=0,scale=0;
+        unsigned located=0,matched=0,disputed=0;
         auto now=origin;
         legacy::FtxBrowser browser(false,[&](legacy::Config c,std::string_view,std::int64_t first,
                                               bool,std::optional<legacy::FtxCalibration> fit) {
@@ -442,6 +443,11 @@ void ft_capture_review(const std::filesystem::path& root) {
             d.ft_calibration=fit;d.ft_start_utc=origin+125us*first;
             const auto steady=OscillatorAccess::Time{}+1h+(now-origin);
             const auto stamp=duration_cast<microseconds>(now.time_since_epoch()).count();
+            if(fit->grid4) {
+                ++located;
+                const auto a=ft_agreement(fit->station_id,fit->grid4,stamp/1000,fit->catalog_ineligible);
+                matched+=a==FtAgreement::match;disputed+=a==FtAgreement::conflict;
+            }
             review.observe(d,row,"fixture",0,steady,{0,steady,stamp});
             if(fit->sample_error_ppm>0&&fit->sample_error_ppm<=20&&std::abs(fit->sample_ppm)<=50)++scale;
         },true,false);
@@ -451,7 +457,8 @@ void ft_capture_review(const std::filesystem::path& root) {
         }
         const auto time=review.time.result(),frequency=review.frequency.result();
         std::cout<<input.file<<" decodes "<<decodes<<" identified "<<identified<<" fine "<<fine
-                 <<" scale "<<scale<<" selected "<<time.count<<" ("<<time.value<<" ms) / "
+                 <<" scale "<<scale<<" grids "<<located<<" matched "<<matched<<" disputed "<<disputed
+                 <<" selected "<<time.count<<" ("<<time.value<<" ms) / "
                  <<frequency.count<<" ("<<frequency.value<<" ppm)\n";
         if(input.active) {
             check(identified>=3&&review.time.count()>=2,"Real FT8 slot evidence disappeared");

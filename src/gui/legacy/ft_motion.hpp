@@ -18,6 +18,7 @@ public:
         double parked_drift_m_s,parked_span_s,drift_gate_m_s;
         unsigned senders;
         Time measured,expires;
+        bool catalog_supported=false;
         bool operator==(const Result&) const =default;
     };
     static constexpr auto minimum=std::chrono::seconds(30),maximum=std::chrono::seconds(180);
@@ -31,7 +32,9 @@ public:
     bool hold(std::uint64_t dial,Time now) const;
     bool observe(const legacy::FtxCalibration&,std::uint64_t dial,bool ft4,
                  std::int64_t slot_ms,Time measured,Time now,std::uint64_t segment=1,
-                 double shift_hz=0,double sample_ppm=0);
+                 double shift_hz=0,double sample_ppm=0,bool catalog_matched=false);
+    // Withdraw one caller after a contradictory identity/grid observation.
+    void exclude(std::uint32_t station);
     std::optional<Result> estimate(Time now) const;
     std::string status(Time now) const;
 private:
@@ -51,14 +54,16 @@ private:
         std::int64_t slot=0;
         double low=0,high=0,excursion=0,reference=0,reference_error=0,initial=0;
         double carrier=0,error=0;
+        bool catalog_matched=false;
     };
     static constexpr unsigned capacity=32;
     std::array<Source,capacity> sources_{};
     unsigned size_=0;
     double parked_drift_=0,span_=0;
+    bool catalog_locked_=false;
     std::optional<Result> previous_,candidate_,confirmed_;
     bool qualified(const Source&,Time now) const;
-    std::optional<Result> fit(Time now,bool baseline) const;
+    std::optional<Result> fit(Time now,bool baseline,bool catalog_only=false) const;
     void end(State state) {clear();state_=state;}
 };
 

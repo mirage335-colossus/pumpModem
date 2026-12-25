@@ -24,6 +24,7 @@ public:
         unsigned senders=0;
         Time oldest{};
         Time newest{};
+        bool catalog_supported=false;
     };
 
 private:
@@ -41,11 +42,13 @@ private:
         Vec center{};
         double cosine=0;
         double angle=0;
+        bool matched=false;
     };
     std::array<Cap,capacity> rows_{};
     unsigned size_=0;
     mutable Time computed_{},valid_until_{};
     mutable std::optional<Estimate> cached_;
+    mutable bool incompatible_=false;
 
     static Vec add(Vec a,Vec b) noexcept {return {a.x+b.x,a.y+b.y,a.z+b.z};}
     static Vec mul(Vec a,double v) noexcept {return {a.x*v,a.y*v,a.z*v};}
@@ -87,9 +90,21 @@ private:
         }
     }
 public:
+    static bool reachable(const satellite::Position& p,satellite::Site site) noexcept {
+        // Include the half diagonal of a four-character locator plus
+        // allowance for orbit, time and horizon errors. No range fix.
+        return valid(p)&&angle(to_vec(p.latitude_deg,p.longitude_deg),
+            to_vec(site.latitude_deg,site.longitude_deg))<=
+            std::acos(earth_km/(earth_km+p.altitude_km))+250./earth_km;
+    }
     void clear() noexcept {size_=0;valid_until_={};}
+    void exclude(std::uint32_t station) noexcept {
+        auto end=rows_.begin()+size_;
+        auto last=std::remove_if(rows_.begin(),end,[&](const auto& r){return r.station==station;});
+        if(last!=end){size_=static_cast<unsigned>(last-rows_.begin());valid_until_={};}
+    }
     bool observe(unsigned norad,std::uint32_t station,std::int64_t slot_ms,
-                 const satellite::Position& position,Time measured) noexcept {
+                 const satellite::Position& position,Time measured,bool matched=false) noexcept {
         if(!norad||norad>999999||!station||station>=(1u<<28)||slot_ms<=0||
            measured==Time{}||!valid(position))return false;
         Time newest=measured;
@@ -98,11 +113,14 @@ public:
         valid_until_={};
         expire(newest);
         for(unsigned i=0;i<size_;++i)
-            if(rows_[i].norad==norad&&rows_[i].station==station&&rows_[i].slot==slot_ms)
-                return false;
+            if(rows_[i].norad==norad&&rows_[i].station==station&&rows_[i].slot==slot_ms) {
+                if(!matched||rows_[i].matched)return false;
+                rows_[i].matched=true;return true;
+            }
         if(size_==capacity) {
             const auto oldest=std::min_element(rows_.begin(),rows_.end(),
-                [](const auto& a,const auto& b){return a.measured<b.measured;});
+                [](const auto& a,const auto& b){return a.matched!=b.matched?!a.matched:a.measured<b.measured;});
+            if(oldest->matched&&!matched)return false;
             std::move(oldest+1,rows_.begin()+size_,oldest);
             --size_;
         }
@@ -112,13 +130,17 @@ public:
         const auto radius=std::acos(1./(1.+h));
         auto& row=rows_[size_++];
         row={norad,station,slot_ms,measured,to_vec(position.latitude_deg,
-            position.longitude_deg),std::cos(radius),radius};
+            position.longitude_deg),std::cos(radius),radius,matched};
         return true;
     }
 
-    std::optional<Estimate> estimate(Time now) const noexcept {
+    std::optional<Estimate> estimate(Time now,bool* conflict=nullptr) const noexcept {
+        if(conflict)*conflict=false;
         if(now==Time{}||size_<3)return {};
-        if(now>=computed_&&now<valid_until_)return cached_;
+        if(now>=computed_&&now<valid_until_) {
+            if(conflict)*conflict=incompatible_;
+            return cached_;
+        }
         computed_=now;
         valid_until_=Time::max();
         for(unsigned i=0;i<size_;++i) {
@@ -126,11 +148,14 @@ public:
             if(now<t)valid_until_=std::min(valid_until_,t);
             else if(now-t<lifetime)valid_until_=std::min(valid_until_,t+lifetime);
         }
-        cached_=intersection(now);
+        incompatible_=false;
+        cached_=intersection(now,true);
+        if(!cached_&&!incompatible_)cached_=intersection(now,false);
+        if(conflict)*conflict=incompatible_;
         return cached_;
     }
 private:
-    std::optional<Estimate> intersection(Time now) const noexcept {
+    std::optional<Estimate> intersection(Time now,bool preferred) const noexcept {
         std::array<const Cap*,capacity> valid_rows{};
         unsigned count=0,sender_count=0,slot_count=0;
         std::array<std::uint32_t,capacity> senders{};
@@ -138,6 +163,7 @@ private:
         Time oldest=Time::max(),newest{};
         for(unsigned i=0;i<size_;++i) {
             const auto& r=rows_[i];
+            if(preferred&&!r.matched)continue;
             if(now<r.measured||now-r.measured>=lifetime)continue;
             valid_rows[count++]=&r;
             oldest=std::min(oldest,r.measured);newest=std::max(newest,r.measured);
@@ -190,7 +216,7 @@ private:
         };
         Vec sum{};unsigned nc=0;
         visit_candidates([&](Vec p){sum=add(sum,p);++nc;});
-        if(nc==0)return {};
+        if(nc==0){incompatible_=preferred;return {};}
         const auto center=unit(sum);if(!center)return {};
         double extent=0;
         visit_candidates([&](Vec p){extent=std::max(extent,angle(*center,p));});
@@ -219,7 +245,7 @@ private:
         }
         const auto radius_miles=std::ceil(miles(extent)+pad_miles);
         if(!std::isfinite(radius_miles)||radius_miles>100000)return {};
-        return Estimate{to_site(*center),static_cast<unsigned>(radius_miles),sender_count,oldest,newest};
+        return Estimate{to_site(*center),static_cast<unsigned>(radius_miles),sender_count,oldest,newest,preferred};
     }
 };
 
