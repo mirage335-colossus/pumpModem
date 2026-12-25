@@ -3389,6 +3389,12 @@ void Controller::activate(C command) {
             // clearing, so the next poll cannot recreate that cleared row.
             p.observe_snapshot(p.session.poll());
             p.session.clear_received();p.snapshot.file.reset();p.snapshot.sent_file.reset();
+            // A row click authorizes that copy only while it is pending.
+            // Clear also retracts copies the frontend has not collected yet.
+            std::erase_if(p.services,[&](const auto& request) {
+                if(request.kind!=ui::ServiceKind::clipboard)return false;
+                p.pending.erase(request.id);return true;
+            });
             p.history.clear();p.current_history.clear();p.f(F::fast_history).selected.clear();p.f(F::fast_files).selected.clear();
             p.refresh_history();p.status_message="Signals and files cleared from memory.";break;
         case C::fast_save: {

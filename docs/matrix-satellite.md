@@ -1945,6 +1945,17 @@ element epoch yourself. A checksum cannot establish authenticity or freshness.
 
 ### Save, reload or undo changes
 
+The application reads local predictions at startup. Automatic saving is
+off at every launch. To retain updates from passive listening, open
+**Screensaver** and check **Automatic File Saving - Satellite Predictions
+and Web of Trust** beside **Developer mode**. This also permits Legacy to
+[save accepted public keys](legacy-modem.md#sign-text-and-exchange-public-keys).
+When a later pass confirms or retires a live direct-beacon fit, the
+satellite panel can save the changes using the same prediction files as
+an explicit save. Check the station and elements first. The receiver
+needs that context to reuse the correction. Unchecking the box stops
+future automatic saves and leaves previous files intact.
+
 **Save predictions** in Matrix's **Gpredict** panel or Legacy's **Setup**
 appends only changes since that panel last loaded or saved. In Legacy,
 apply pending edits first. Published elements, station changes and live
@@ -2065,7 +2076,8 @@ this check. An adjustment only applies from its reference time onward.
 Changing the station or
 importing revised elements invalidates
 incompatible observations. Corrections expire after seven days or on
-rejection by a completed later fit. Save again to persist a change. Relayed FT
+rejection by a completed later fit. With automatic saving off, use
+**Save predictions** to keep the change. Relayed FT
 signals have unknown sender frequency and are not treated as direct beacons.
 This procedure cannot in general recover a unique new TLE or guarantee
 contact from a month-old prediction. Oscillator error, beacon drift, timing,
@@ -2098,15 +2110,15 @@ It must then improve on the original prediction and a constant drift
 estimate on **each of two later passes**, with independent caller support.
 **RX only** gives the accepted shift in seconds. A conflicting pass can
 withdraw it. It expires within 24 hours of the last validating observation.
-A current direct beacon correction takes priority. **Save predictions**
-can retain up to seven days of qualifying live burst observations for each
-mode, including UTC, measured drift, received RF when available,
-uncertainty, a caller fingerprint and any reported grid. Treat these
-records, station coordinates and the receiver fingerprint as private.
-Neither message text nor a trusted FT correction is saved.
-On load the receiver checks the exact parent elements, site, radius and
-mode, then repeats the pass validation. Reopening the app does not refresh
-an expired result. This affects automatic listening only. Transmit tuning,
+A current direct beacon correction takes priority. New FT observations
+and their corrections stay in memory. Even an explicit **Save predictions**
+omits the burst times, drift, received RF, caller fingerprints and reported
+grids. Relay observations alone never create a prediction file.
+
+Older files can contain private FT observations. The receiver can still
+read them, check the exact parent elements, site, radius and mode, and
+repeat pass validation. Reopening the app does not refresh an expired
+result. This affects automatic listening only. Transmit tuning,
 scheduled contacts, the map and the TLE epoch stay unchanged. Simulation
 has its own history and cannot train or save a live correction.
 

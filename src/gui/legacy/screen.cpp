@@ -188,7 +188,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
     button(C::legacy_sat_save,{1000,280,180,28},"Save predictions",
-        "Append applied station settings and validated passive observations to the shared local predictions directory. Nothing is saved automatically.");
+        "Save station settings and numeric predictions. Screensaver can also enable saving after validated beacon fits. Relayed traffic stays in memory.");
     readout(F::legacy_sat_detail,{644,280,352,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
@@ -324,9 +324,9 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_callsign,"Amateur Radio Callsign",Slot::legacy_callsign,
             Page::console,"Required for Legacy key generation and signed transmissions.");c.byte_limit=32;return c;}(),
         placed(Kind::toggle,Field::legacy_signature,"Signature",Slot::legacy_signature,Page::console,
-            "Sign PSK or Olivia text with the selected Legacy private key. Contestia, Morse, FT8 and FT4 remain unsigned."),
+            "Sign PSK or Olivia text and expected completion UTC. Keep both clocks within 30 seconds. Contestia, Morse, FT8 and FT4 remain unsigned."),
         placed(Kind::toggle,Field::legacy_receive_keys,"Receive Signed Public Keys",Slot::legacy_receive_keys,Page::console,
-            "Allow verified Legacy key announcements and endorsements to be considered for import."),
+            "Review signed announcements and accept keys endorsed by trusted signers. Received keys stay in memory unless automatic saving is enabled on Screensaver."),
         placed(Kind::toggle,Field::legacy_sos_notifications,"SOS Notifications",Slot::legacy_sos_notifications,Page::console,
             "Show possible Morse SOS calls from any carrier in received text with UTC time and flag the modem header. "
             "Turn off to limit notifications to the Legacy carrier. The waterfall still shows other calls. "
@@ -378,7 +378,7 @@ const std::vector<Control>& screen() {
             c.help="Hover over a verified message for the public key filename. SOS identifies an unverified Morse pattern and has no key.";
             c.read_only=true;c.byte_limit=256;return c;}(),
         action(Command::legacy_quarantine_key,"Quarantine Public Key",Slot::legacy_quarantine_key,Page::console,
-            "Move the displayed public key and keys trusted exclusively through it into .quarantine. Keys with private counterparts are protected."),
+            "Revoke the displayed key and keys trusted exclusively through it. Only existing public files move to .quarantine. Private identities are protected."),
         placed(Kind::choice,Field::legacy_squelch,"Squelch",Slot::legacy_squelch),
         placed(Kind::choice,Field::legacy_volume,"TX volume",Slot::legacy_volume,Page::console,
             "100% preserves normal modem audio. Lower settings reduce drive and higher settings can clip. Use RF power to set output. Direct IC-7100 playback can temporarily raise a weak paired mixer level."),
@@ -402,8 +402,8 @@ const std::vector<Control>& screen() {
         action(Command::legacy_check_all,"Check All",Slot::legacy_check_all,Page::legacy_trust),
         action(Command::legacy_uncheck_all,"Uncheck All",Slot::legacy_uncheck_all,Page::legacy_trust),
         action(Command::legacy_quarantine_all,"Quarantine All",Slot::legacy_quarantine_all,Page::legacy_trust,
-            "Review and confirm the matching public-only keys before moving them to .quarantine."),
-        placed(Kind::list,Field::legacy_key_list,"Public keyfiles",Slot::legacy_key_list,Page::legacy_trust,
+            "Review and revoke the matching public-only keys. Only existing files move to .quarantine."),
+        placed(Kind::list,Field::legacy_key_list,"Public keys",Slot::legacy_key_list,Page::legacy_trust,
             "Select public keys to endorse. Use the check buttons to change the selection."),
         [] {auto c=placed(Kind::text,Field::legacy_key_notice,"Received key / trust status",Slot::legacy_key_notice,Page::legacy_trust);
             c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),

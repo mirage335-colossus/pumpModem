@@ -29,6 +29,17 @@ Selecting a satellite on either map highlights it. Selecting a pass previews its
 peak. Use the timeline to browse the next 24 hours or return to live time.
 Screensaver defers device discovery until a modem is selected.
 
+**Automatic File Saving - Satellite Predictions and Web of Trust** sits
+beside **Developer mode** on Screensaver. It starts unchecked on every
+launch. Enabling it lets Legacy and Matrix save
+[passive prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
+and lets Legacy store [accepted public keys](legacy-modem.md#sign-text-and-exchange-public-keys)
+in strictly hexadecimal form. Turning it off leaves existing files in place.
+This permission excludes received messages, attachments, signatures,
+trust decisions and sender metadata. The optional
+[GNSS-community file](legacy-world-map.md#optional-gnss-community-file)
+has its own independent permission.
+
 Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
 opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite
 using the corresponding modem's settings and controller. An explicit
@@ -316,6 +327,13 @@ a browser overrun the two time origins can differ, so use the current
 display row for browser batches with uncertain timing. The display reflects decoder
 observations. [QPSK traceback](legacy-psk.md#qpsk63-and-qpsk125) and
 [Olivia block decoding](legacy-mfsk.md) limit exact alignment.
+
+Verify each complete signed telegram independently, including identical
+repeats in one batch. When both decoders verify the same capture, present
+one verified copy and start waterfall replay once. Pair only opposite
+decoders on the same input segment, within three seconds on the sample
+clock, with matching signer, displayed text and compatible tuning. This
+pairing affects the display only. Legacy uses signed UTC for freshness.
 
 Keep the packet completion time independent of verification delay. Carry
 the readable prefix and its line identifiers from the same decoder assembly
@@ -1100,6 +1118,14 @@ labels and rendered details within a combined 128 MiB budget.
 
 Fast uses its own bounded Signals and Files history. Both the Matrix browser
 and Fast history apply the shared received-content presentation restrictions.
+Clicking a completed Fast text message in **Signals** requests a clipboard
+copy of that specific message, subject to the same limits as **Copy selected**.
+Reception, automatic selection and redraw alone never request a copy.
+Saving a received attachment requires choosing that attachment and its
+destination. **Clear received** removes the in-app history and cancels
+pending clipboard requests. It cannot recall copies already handed to
+another application.
+
 Retained-workspace charging is distinct from total process or transient RSS.
 
 ## Audio and lifecycle

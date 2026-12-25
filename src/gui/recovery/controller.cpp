@@ -292,10 +292,11 @@ struct Controller::Impl {
                          "Simulation · forecast from local orbital files. Use No orbit to recover a prediction to save.\n";
         text+=simulation_status;
         if(live())text+=directory.empty()?"Prediction folder unavailable.\n":"Prediction folder · "+directory+"/\n";
+        if(live())text+="FT relay measurements stay in memory for this session.\n";
         if(live()&&receiver&&baseline.receiver_tag&&receiver!=baseline.receiver_tag)
             text+="Different receiver · previous receiver measurements excluded.\n";
         if(live()&&saveable) {
-            text+="New observations ready to save for this station. ";
+            text+="Direct beacon changes ready to save for this station. ";
             if(learned.site!=baseline.site||learned.radius_miles!=baseline.radius_miles)
                 text+="Saving also updates the shared site and retires observations from the old site. ";
             if(baseline.receiver_tag&&learned.receiver_tag!=baseline.receiver_tag)
@@ -697,8 +698,7 @@ struct Controller::Impl {
                     redraw(true);
                 }
                 bool refreshed=false;
-                if(live()&&sample->learned&&(sample->learned->receiver_tag!=learned.receiver_tag||
-                                             learning_changed(*sample->learned,learned))) {
+                if(live()&&sample->learned&&session_learning_changed(*sample->learned,learned)) {
                     refreshed=sky.adjustments!=sample->learned->adjustments;
                     learned=*sample->learned;
                     receiver=learned.receiver_tag;
@@ -708,7 +708,7 @@ struct Controller::Impl {
                     comparable.bind_receiver(receiver);
                     if(learned.site!=baseline.site||learned.radius_miles!=baseline.radius_miles)
                         comparable={};
-                    saveable=learning_changed(learned,comparable);
+                    saveable=prediction_learning_changed(learned,comparable);
                     sky.adjustments=learned.adjustments;
                     if(refreshed)redraw(true);
                 }

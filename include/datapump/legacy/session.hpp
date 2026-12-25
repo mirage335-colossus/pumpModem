@@ -111,6 +111,8 @@ struct TextEvent {
     // Locally measured pattern, supplied by the monitor for presentation.
     // No received text or key contributes to a distress label.
     std::optional<SosMatch> sos={};
+    // Local decoder time, independent of GUI polling and verification delay.
+    std::chrono::sys_seconds received_utc=auth::utc_now();
 };
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;

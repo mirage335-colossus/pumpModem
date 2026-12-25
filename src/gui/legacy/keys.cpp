@@ -79,7 +79,7 @@ struct Keys::Impl {
     std::deque<legacy::auth::KeyOffer> offers;
     std::string hovered,signature_issue;
     bool available=true,allow_mutation=true,can_sign=true,closing=false,working=false,dirty=false,verifying=false;
-    bool refresh_identity=false;
+    bool refresh_identity=false,automatic_file_saving=false;
     bool scanning=false;
     std::chrono::steady_clock::time_point next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
     std::uint64_t mutation=0;
@@ -116,6 +116,10 @@ struct Keys::Impl {
     ~Impl() {
         worker.request_stop();scanner.request_stop();
         if(worker.joinable())worker.join();if(scanner.joinable())scanner.join();
+    }
+    void apply_save_policy() {
+        ring->set_automatic_file_saving(available&&automatic_file_saving,
+            path_from_text(f(F::legacy_keys_directory).text));
     }
     void notice(std::string text) {f(F::legacy_key_notice).text=std::move(text);}
     void cancel_confirmation() {
@@ -155,8 +159,9 @@ struct Keys::Impl {
         std::string text="Received public key "+received_row_text(offer.filename)+" from "+
             received_row_text(offer.signer_filename.empty()?offer.signer_id:offer.signer_filename)+". ";
         if(offer.protected_key)text+="This key is protected by a private key and cannot be replaced.";
-        else if(offer.collision)text+="A different public key uses this filename. Accept explicitly replaces that public file.";
-        else text+="Accept makes this key a locally trusted root. Verify its fingerprint before accepting.";
+        else if(offer.collision)text+="Another key uses this name. Quarantine any conflicting file before accepting.";
+        else text+="Accept trusts this key for this session. Verify the fingerprint first.";
+        text+=automatic_file_saving?" Automatic public key saving is on.":" Memory only.";
         text+=" Fingerprint "+received_row_text(offer.id)+".";
         if(offers.size()>1)text+=" "+std::to_string(offers.size()-1)+" more key offers await review.";
         notice(std::move(text));
@@ -244,7 +249,7 @@ struct Keys::Impl {
                         if(unopened) {
                             // Automatic startup discovers an existing store. It
                             // never creates a directory or opens a folder viewer.
-                            if(auto opened=legacy::auth::Keyring::discover(candidate))snapshot(out.result,opened);
+                            if(auto opened=legacy::auth::Keyring::discover(candidate,source))snapshot(out.result,opened);
                         } else {
                             source->rescan();snapshot(out.result,source);
                         }
@@ -277,7 +282,7 @@ struct Keys::Impl {
             try {moved=source->quarantine_selected(selected);}
             catch(const std::exception& error) {out.error=error.what();}
             snapshot(out,source);
-            out.notice="Quarantined "+std::to_string(moved.size())+" public key files in .quarantine.";
+            out.notice="Quarantined "+std::to_string(moved.size())+" public keys. Only existing files move to .quarantine.";
         });
     }
 };
@@ -296,12 +301,14 @@ bool Keys::edit(F field,std::string value) {
         p.next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(300);
         // Never display a new path while signing, receiving keys or reviewing
         // an offer under the previous directory's trust policy.
-        if(!p.directory.empty()) {
-            p.directory.clear();p.keys.clear();p.ring=std::make_shared<legacy::auth::Keyring>();
+        p.ring=std::make_shared<legacy::auth::Keyring>();
+        if(!p.directory.empty()||!p.keys.empty()||!p.offers.empty()) {
+            p.directory.clear();p.keys.clear();
             p.checked.clear();p.hovered.clear();p.offers.clear();p.dirty=false;
             p.f(F::legacy_hovered_key).text.clear();p.f(F::legacy_receive_keys).checked=false;
             p.rebuild();
         }
+        p.apply_save_policy();
         p.notice("Looking for Legacy keys. Use Open Keys Directory to create or check this folder.");
     }
     if(field==F::legacy_filter_text)p.rebuild();
@@ -357,8 +364,8 @@ bool Keys::activate(C command) {
     switch(command) {
     case C::legacy_open_keys: {
         auto directory=path_from_text(p.f(F::legacy_keys_directory).text);
-        p.launch("Opening Legacy keys directory…",[directory=std::move(directory)](Impl::Result& out,std::stop_token stop) {
-            auto source=std::make_shared<legacy::auth::Keyring>(directory);
+        p.launch("Opening Legacy keys directory…",[source=p.ring,directory=std::move(directory)](Impl::Result& out,std::stop_token stop) {
+            source->open(directory);
             if(stop.stop_requested())return;
             Impl::snapshot(out,source);out.folder=out.directory;out.infer_callsign=true;
             out.notice="Loaded "+std::to_string(out.keys.size())+" Legacy public keys.";
@@ -367,8 +374,8 @@ bool Keys::activate(C command) {
     case C::legacy_generate_keys: {
         auto directory=path_from_text(p.f(F::legacy_keys_directory).text);
         auto callsign=legacy::auth::normalize_callsign(p.f(F::legacy_callsign).text);
-        p.launch("Generating SQIsign-I--v3.0_2026 Legacy key pair…",[directory=std::move(directory),callsign=std::move(callsign)](Impl::Result& out,std::stop_token stop) {
-            auto source=std::make_shared<legacy::auth::Keyring>(directory);
+        p.launch("Generating SQIsign-I--v3.0_2026 Legacy key pair…",[source=p.ring,directory=std::move(directory),callsign=std::move(callsign)](Impl::Result& out,std::stop_token stop) {
+            source->open(directory);
             if(stop.stop_requested())return;
             const auto key=source->generate(callsign);
             Impl::snapshot(out,source);out.selected=key.id;out.infer_callsign=true;
@@ -389,8 +396,8 @@ bool Keys::activate(C command) {
         p.launch("Accepting the reviewed Legacy public key…",[source,offer](Impl::Result& out,std::stop_token stop) {
             if(stop.stop_requested())return;
             source->approve(offer,offer.collision,true);Impl::snapshot(out,source);
-            out.reviewed_offer=offer.wire;
-            out.notice="Accepted public key "+received_row_text(offer.filename)+" as a local trust root.";
+            out.reviewed_offer=offer.wire();
+            out.notice="Accepted public key "+received_row_text(offer.filename)+" as a trust root for this session.";
         });break;
     }
     default:break;
@@ -408,8 +415,15 @@ void Keys::refresh(bool allow_mutation,bool can_sign) {
 }
 void Keys::set_available(bool available) {
     auto& p=*impl_;p.available=available;
+    p.apply_save_policy();
     if(!available)p.notice("Legacy keyfiles require a host with local filesystem access.");
     p.refresh();
+}
+void Keys::set_automatic_file_saving(bool enabled) {
+    auto& p=*impl_;
+    p.automatic_file_saving=enabled;
+    p.apply_save_policy();
+    p.show_offer();
 }
 bool Keys::poll(bool watch_directory) {
     auto& p=*impl_;std::optional<Impl::Result> completed;
@@ -421,10 +435,12 @@ bool Keys::poll(bool watch_directory) {
         p.working=false;changed=true;
         if(!p.closing) {
             if(completed->ring) {
-                if(p.directory!=completed->directory) {
+                if(p.ring!=completed->ring) {
                     p.offers.clear();p.checked.clear();p.hovered.clear();p.f(F::legacy_identity).selected.clear();p.f(F::legacy_hovered_key).text.clear();
                 }
-                p.ring=std::move(completed->ring);p.keys=std::move(completed->keys);p.directory=std::move(completed->directory);
+                p.ring=std::move(completed->ring);
+                p.apply_save_policy();
+                p.keys=std::move(completed->keys);p.directory=std::move(completed->directory);
                 if(!completed->selected.empty()) {
                     p.f(F::legacy_identity).selected=completed->selected;
                     if(const auto* key=p.find(completed->selected))p.f(F::legacy_callsign).text=key->callsign;
@@ -435,7 +451,7 @@ bool Keys::poll(bool watch_directory) {
                 p.rebuild();
             }
             if(!completed->reviewed_offer.empty())
-                std::erase_if(p.offers,[&](const auto& offer){return offer.wire==completed->reviewed_offer;});
+                std::erase_if(p.offers,[&](const auto& offer){return offer.wire()==completed->reviewed_offer;});
             if(!completed->error.empty())p.notice("Legacy key operation failed. "+received_row_text(completed->error));
             else {p.notice(std::move(completed->notice));p.show_offer();}
             if(completed->folder&&completed->error.empty()) {
@@ -464,7 +480,9 @@ bool Keys::poll(bool watch_directory) {
             if(different) {
                 p.refresh_identity=false;
                 const bool initially_opened=p.directory.empty();
-                p.cancel_confirmation();p.ring=std::move(update.ring);p.keys=std::move(update.keys);
+                p.cancel_confirmation();p.ring=std::move(update.ring);
+                p.apply_save_policy();
+                p.keys=std::move(update.keys);
                 p.directory=std::move(update.directory);p.rebuild();changed=true;
                 if(p.f(F::legacy_callsign).text.empty()&&!update.inferred.empty()) {
                     p.f(F::legacy_callsign).text=update.inferred;
@@ -514,7 +532,7 @@ std::string Keys::trusted_filename(std::string_view id) const {
 }
 bool Keys::update_inventory(std::vector<KeyInfo> current) {
     auto& p=*impl_;
-    if(p.closing||p.working||p.directory.empty()||p.same_inventory(current))return false;
+    if(p.closing||p.working||p.same_inventory(current))return false;
     // The normal scan also infers the callsign from private files and
     // updates airtime estimates. Let it do that even if the list now agrees.
     p.refresh_identity=true;

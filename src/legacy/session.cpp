@@ -253,18 +253,68 @@ struct Session::Impl {
             // An accepted send owns its cleanup even if removed from the
             // queue before the worker first gets to run.
             if(stop.stop_requested())return;
+            using namespace std::chrono;
+            // Reserve the FT opening before signing. Signed UTC represents the
+            // expected end of the complete on-air waveform, so a slow PSK or
+            // Olivia message remains fresh when its last samples arrive.
+            // At 19200 baud the IC-7100 took 0.64 s for full split
+            // readback and 0.67 s to verify the final pre-PTT state.
+            // Allow a pending dial step, audio open and PTT confirmation.
+            const auto lead=s.playback_ready?FtSlot::radio_lead:s.ft_slot?FtSlot::audio_lead:milliseconds(0);
+            std::optional<system_clock::time_point> slot_start;
+            const auto check_clock=[&] {
+                if(s.ft_slot&&!s.ft_slot->clock_valid(system_clock::now(),steady_clock::now()))
+                    throw std::runtime_error("Legacy clock moved before FT playback");
+            };
+            if(is_ft(s.config.mode)) {
+                slot_start=s.ft_slot?s.ft_slot->utc:FtSlot::audio_start(s.config.mode,system_clock::now()+lead);
+            }
+            const auto planned_start=slot_start.value_or(system_clock::now()+lead);
+            std::chrono::sys_seconds signed_completion{};
+            const auto signed_body=[&](system_clock::time_point completion) {
+                if(!signing)return text;
+                const auto utc=floor<seconds>(completion);
+                signed_completion=utc;
+                const auto canonical=announce?
+                    s.signing.ring->sign_public_key(s.signing.signer,s.signing.public_keys[part],utc):
+                    s.signing.ring->sign_text(s.signing.signer,text,utc);
+                return auth::on_air(canonical);
+            };
             std::string body=text;
+            const bool lines=carries_signed_text(s.config.mode)||is_contestia(s.config.mode);
+            std::uint64_t total=0;
             if(signing) {
                 update([&](auto& out){out.status="Signing "+std::to_string(part+1)+" of "+std::to_string(count);});
-                const auto canonical=announce?
-                    s.signing.ring->sign_public_key(s.signing.signer,s.signing.public_keys[part]):
-                    s.signing.ring->sign_text(s.signing.signer,text);
-                body=auth::on_air(canonical);
+                // Varicode makes the exact duration depend on the signature
+                // symbols. Begin with the bounded structural estimate, then
+                // make at most two measured corrections before playback.
+                auto estimate=auth::estimated_attachment(
+                    announce?s.signing.public_keys[part]:text,announce);
+                if(lines)estimate="\n\n\n"+estimate+"\n\n\n";
+                const auto estimated_samples=transmit_samples(s.config,estimate);
+                auto completion=planned_start+duration_cast<system_clock::duration>(
+                    duration<double>(double(estimated_samples)/sample_rate));
+                bool bounded=false;
+                for(unsigned attempt=0;attempt<3;++attempt) {
+                    body=signed_body(completion);
+                    if(lines)body="\n\n\n"+body+"\n\n\n";
+                    total=transmit_samples(s.config,body);
+                    const auto actual_completion=floor<seconds>(planned_start+
+                        duration_cast<system_clock::duration>(duration<double>(double(total)/sample_rate)));
+                    if(abs(actual_completion-signed_completion)<=seconds(10)) {
+                        bounded=true;
+                        break;
+                    }
+                    completion=actual_completion;
+                }
+                if(!bounded)
+                    throw std::runtime_error("Could not predict Legacy signed-message completion within 10 seconds");
             }
-            const bool lines=carries_signed_text(s.config.mode)||is_contestia(s.config.mode);
-            if(lines)body="\n\n\n"+body+(signing?"\n\n\n":"\n");
+            else {
+                if(lines)body="\n\n\n"+body+"\n";
+                total=transmit_samples(s.config,body);
+            }
             const auto wire_size=body.size();
-            const auto total=transmit_samples(s.config,body);
             update([&](auto& out){
                 out.tx_samples=total;out.generated_samples=0;out.tx_part=part+1;out.tx_parts=count;
             });
@@ -283,19 +333,8 @@ struct Session::Impl {
                     update([&](auto& out){out.status=action+" · "+std::to_string(percent)+"% encoded";});
                 }
             },s.ft_tone_hz);
-            using namespace std::chrono;
-            std::optional<system_clock::time_point> slot_start;
-            // At 19200 baud the IC-7100 took 0.64 s for full split
-            // readback and 0.67 s to verify the final pre-PTT state.
-            // Allow a pending dial step, audio open and PTT confirmation.
-            const auto lead=s.playback_ready?FtSlot::radio_lead:s.ft_slot?FtSlot::audio_lead:milliseconds(0);
-            const auto check_clock=[&] {
-                if(s.ft_slot&&!s.ft_slot->clock_valid(system_clock::now(),steady_clock::now()))
-                    throw std::runtime_error("Legacy clock moved before FT playback");
-            };
             if(is_ft(s.config.mode)) {
                 // Never roll a reserved handoff into a later slot.
-                slot_start=s.ft_slot?s.ft_slot->utc:FtSlot::audio_start(s.config.mode,system_clock::now()+lead);
                 update([](auto& out){out.status="Waiting for UTC transmit slot…";});
                 while(!stop.stop_requested()&&system_clock::now()<*slot_start-lead) {
                     check_clock();
@@ -309,6 +348,8 @@ struct Session::Impl {
             update([&](auto& out){out.status=signing?action+" · 0% encoded":action;});
             const auto opened=[&](const audio::StreamFormat& format) {
                 check_format(s,format);
+                if(signing&&abs(system_clock::now()-planned_start)>seconds(10))
+                    throw std::runtime_error("Legacy signed UTC became stale before playback");
                 if(!s.playback_ready&&!s.ft_slot)return;
                 if(gate.ready)throw std::runtime_error("Legacy playback device reopened during transmission");
                 check_clock();

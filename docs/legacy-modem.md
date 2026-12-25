@@ -268,10 +268,15 @@ do not qualify. A weak, silent or unavailable beacon may give no update.
 
 Legacy applies a successful fit to the local forecast and subsequent
 Doppler tracking. It retains new evidence in memory while the station,
-receiver and local prediction source stay the same. It does not rewrite
-elements, save observations automatically, schedule a message or key the
-radio. A later failed comparison can retire a correction. Otherwise it
-expires seven days after validation. A new launch starts from local files.
+receiver and local prediction source stay the same. To save validated
+updates across launches, enable **Automatic File Saving - Satellite
+Predictions and Web of Trust** on **Screensaver**. This setting starts
+off each session. The prediction files can include direct beacon measurements
+and the local station and receiver information needed to apply them.
+Observations of relayed traffic stay in memory. Passive updates never
+schedule a message or key the radio. A later failed comparison can retire a
+correction. Otherwise it expires seven days after validation. A new launch
+starts from local files.
 
 **FT8 search** and **FT4 search** start at 1500 Hz. Selecting a satellite row in
 **Frequencies** prepares the same target. See the
@@ -1186,36 +1191,48 @@ audio, simulated channels and physical speaker-to-microphone reception.
    Return to Console and choose **Transmit Signed Selected Public Keys** to
    sign and send the checked identities, one at a time. Endorse only public
    keys that you have independently checked.
-4. **Receive Signed Public Keys** is off by default. Enable it after opening
-   the desired directory. Self-announcements and conflicts appear on **Web of
+4. **Receive Signed Public Keys** is off by default. Enable it to receive
+   offers. Self-announcements and conflicts appear on **Web of
    trust** for review. Verify the displayed fingerprint independently before
-   accepting a new trust root. A verified endorsement by an already trusted
-   key can admit a new public key automatically. A different existing public
-   file requires explicit replacement approval. A private-key identity can
-   never be replaced by a received announcement. The receive setting is held
-   through each admitted verification and disk transaction.
-5. To organize a local group, prefix selected public filenames with
-   `party-`. **Filter** starts off with the disabled pattern `party-*`.
+   choosing **Accept Received Key**. This trusts the key for the current
+   session. A verified endorsement by an already trusted key can admit a
+   new public key automatically. Review and quarantine a conflicting public
+   file before accepting a replacement. A received announcement can never
+   replace a private-key identity.
+5. To keep newly admitted public keys, open the desired keys directory and
+   enable **Automatic File Saving - Satellite Predictions and Web of Trust**
+   on **Screensaver**. This permission starts off each session. Leaving it
+   off keeps received keys in memory. Turning it on leaves earlier decisions
+   in memory and applies to subsequent admissions.
+6. To organize a local group, prefix the names of selected `DPLKEY1` public
+   files with `party-`. **Filter** starts off with the disabled pattern `party-*`.
    Enable it to edit the case-sensitive glob. `*` matches any sequence and
    `?` matches one character. **!NOT Filter** inverts the match. The prefix
    is an organizational aid and supplies no proof of identity. Received names
    with a group prefix require explicit review even from a trusted endorser.
-6. **Quarantine All** uses the current pattern and inversion even while the
+7. **Quarantine All** uses the current pattern and inversion even while the
    full list is displayed. **Quarantine Public Key** targets the last hovered
    signer. Review the proposed operation and confirm with the same button.
-   Public aliases and keys whose only remaining trust paths use a removed
-   signer move under `.quarantine`. A second independent trusted path
+   Quarantine removes public aliases and keys whose only remaining trust
+   paths use a removed signer. Existing files move under `.quarantine`.
+   Memory-only keys leave no file. A second independent trusted path
    preserves a key. Private-key identities are protected. Quarantine also
    withdraws the affected messages' authenticated styling.
 
-New filenames have the exact forms
+Locally generated filenames have the exact forms
 `CALLSIGN-YYYY-MM-DD.SQIsign-I--v3.0_2026.key` and
 `CALLSIGN-YYYY-MM-DD.SQIsign-I--v3.0_2026.pub`. The date is UTC. A portable
 callsign slash becomes `%2F` within the short name. The private file contains
 secret material **without encryption**. Restrict access to the directory and
 share only public files. A manually installed original public file is a local
-trust decision. Keep the directory and its `.legacy-trust-v1` state together.
-Other modems' credentials are incompatible even if renamed.
+trust decision. Other modems' credentials are incompatible even if renamed.
+
+An automatically saved public key uses the filename
+`FINGERPRINT.SQIsign-I--v3.0_2026.pub`. Keep the 64-digit hexadecimal
+fingerprint intact. The file contains only the key in lowercase hexadecimal.
+The sender's name, signature and trust path stay in memory. After a restart,
+a saved received key by itself is untrusted. Review a fresh announcement
+or obtain a new endorsement from a trusted key.
 
 Running native instances check the selected directory about once a second
 after Legacy is selected. A new valid key appears without reopening the
@@ -1226,8 +1243,8 @@ create or check an empty store. An empty callsign field can be filled from a sin
 An existing operator choice is preserved. Each instance can select its own
 signer. A partially copied file is ignored while the other keys remain
 available for display. Wait for both halves of a new pair to finish copying
-before signing. Apps sharing the directory also share trust and quarantine
-decisions.
+before signing. Instances sharing a directory can see each other's file
+changes. Each keeps its own trust decisions.
 
 An ordinary PSK or Olivia receiver can read the chat before the signature
 arrives. The transmission starts with `-signed- SQIsign`, followed by the
@@ -1245,6 +1262,14 @@ Treat the orange text and its labels as unverified. The receiver appends
 the independently recovered message, even if it matches the preview.
 Only a verified message from a trusted key gets the blue and white style.
 **Block Unsigned** hides received wire text while keeping that verified copy.
+
+Check both stations' UTC clocks before signing. The signed time is when the
+sender expects the transmission to finish, so even a long transmission can
+arrive on time. A difference of more than 30 seconds in either direction
+prevents verification. This applies to chat and key announcements. Legacy
+keeps no replay history. The same signed message can verify again within
+the time window. A key offer received on time can wait for your review.
+Both stations need the version that signs completion UTC.
 
 The readout below the transcript keeps the last signature check with
 its mode and audio frequency. A verified result names the public key.

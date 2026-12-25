@@ -32,6 +32,7 @@ std::string satellite_tx_plan_text(const SatelliteTransfer&,satellite::Site,doub
 class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware={});
+    void set_automatic_file_saving(bool enabled) { automatic_file_saving_=enabled; }
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
@@ -325,7 +326,8 @@ private:
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
     SatelliteAcquisition acquisition_;
-    bool dirty_=true,initialized_=false,monitoring_=false;
+    bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false;
+    bool automatic_file_saving_=false;
     bool height_edited_=false,location_edited_=false;
     bool native_mixer_=false,drive_eligible_=false;
     std::shared_ptr<satellite::Monitor> monitor_;

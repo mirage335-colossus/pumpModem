@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/legacy/sqi.hpp"
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -17,18 +18,32 @@ inline constexpr std::size_t wire_limit=18000;
 std::string normalize_callsign(std::string_view);
 std::string public_filename(std::string_view callsign,std::string_view date);
 bool matches_filter(std::string_view filename,std::string_view glob);
+// Long signed records can take minutes to send. The UTC field names the
+// expected end of the on-air record. Only the local clock dates reception.
+inline std::chrono::sys_seconds utc_now() {
+    return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+}
+bool fresh(std::chrono::sys_seconds completion,std::chrono::sys_seconds received) noexcept;
+std::chrono::sys_seconds completion_utc(std::string_view canonical);
 
 struct KeyInfo {
     std::string id,filename,callsign;
     bool has_private=false,trusted=false;
 };
 struct KeyOffer {
-    // The entire signed offer is retained so approval rechecks its signature.
-    std::string wire,id,filename,callsign,signer_id,signer_filename;
+    std::string id,filename,callsign,signer_id,signer_filename;
     bool collision=false,protected_key=false;
+    const std::string& wire() const {return wire_;}
+private:
+    friend class Keyring;
+    // Only the pending operator review holds the signed bytes. A different
+    // directory or keyring cannot approve an offer it never received.
+    struct Session {};
+    std::weak_ptr<Session> session_;
+    std::string wire_;
 };
 struct ReceiveResult {
-    bool protocol=false,authenticated=false,duplicate=false,key_imported=false;
+    bool protocol=false,authenticated=false,key_imported=false;
     // Text always requires the common received-content presentation filter.
     // A well-formed T record can provide unauthenticated text when its signer
     // is unavailable or verification fails. Those results carry no key ID.
@@ -46,7 +61,8 @@ public:
     void open(const std::filesystem::path& directory);
     // Probe an existing store without creating anything in an intermediate
     // path. Require a complete Legacy key before attaching to the directory.
-    static std::shared_ptr<Keyring> discover(const std::filesystem::path& directory);
+    static std::shared_ptr<Keyring> discover(const std::filesystem::path& directory,
+                                             std::shared_ptr<Keyring> session={});
     void reload();
     // Polling callers use a bounded metadata scan. Invalid or incomplete new
     // containers are ignored until a later change. Returns visible changes.
@@ -57,14 +73,21 @@ public:
     std::string inferred_callsign() const;
     KeyInfo generate(std::string_view callsign,std::string_view date={});
     // Handles accept either the fingerprint or an eligible short filename.
-    std::string sign_text(std::string_view signer,std::string_view text);
-    std::string sign_public_key(std::string_view signer,std::string_view target);
-    ReceiveResult receive(std::string_view line,bool receive_keys);
+    // Session permission for subsequent admissions only.
+    // An unopened ring creates the operator's destination only on first admission.
+    void set_automatic_file_saving(bool enabled,const std::filesystem::path& destination={});
+    std::string sign_text(std::string_view signer,std::string_view text,
+                          std::chrono::sys_seconds completion=utc_now());
+    std::string sign_public_key(std::string_view signer,std::string_view target,
+                                std::chrono::sys_seconds completion=utc_now());
+    // received_at must come from a local clock, never the wire.
+    ReceiveResult receive(std::string_view line,bool receive_keys,
+                          std::chrono::sys_seconds received_at=utc_now());
     // Called only after explicit operator approval. A protected private-key
     // identity cannot be overwritten even when allow_overwrite is true.
     KeyInfo approve(const KeyOffer&,bool allow_overwrite=false,bool trust_root=true);
     void trust(std::string_view handle);
-    // Returns moved short filenames. All aliases and exclusively dependent
+    // Returns removed display names. All aliases and exclusively dependent
     // accepted keys move together. Private-key identities are always retained.
     std::vector<std::string> quarantine(std::string_view handle);
     // One reachability pass over the exact operator-confirmed fingerprints.

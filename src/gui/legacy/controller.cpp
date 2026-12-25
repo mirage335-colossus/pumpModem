@@ -2535,6 +2535,10 @@ void Controller::select(F field,std::string value) {
     if(p.satellites.visible()&&field==F::legacy_profile)p.satellites.profile(config.mode);
     p.settings.config=config;p.f(field).selected=std::move(value);p.changed_settings();
 }
+void Controller::set_automatic_file_saving(bool enabled) {
+    impl_->satellites.set_automatic_file_saving(enabled);
+    impl_->keys.set_automatic_file_saving(enabled);
+}
 void Controller::set_ft_intensive(bool value) {
     auto& p=*impl_;
     if(p.closing||p.settings.config.historical_search==value)return;

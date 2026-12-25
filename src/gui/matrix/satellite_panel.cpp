@@ -483,6 +483,7 @@ void SatellitePanel::initialize() {
     try {
         field(F::satellite_directory).text=display_prediction_directory();
         predictions_=load_latest(prediction_directory());
+        baseline_valid_=true;
         if(!predictions_.warnings.empty())notice_=predictions_.warnings.front();
     } catch(const std::filesystem::filesystem_error& e) {notice_=e.code().message();}
       catch(const std::exception& e) {notice_=e.what();}
@@ -1232,7 +1233,7 @@ bool SatellitePanel::activate(C command) {
             reset_observations();
             predictions_=std::move(loaded);
             predictions_.elements.merge(builtin_elements());
-            prediction_baseline_=predictions_;
+            prediction_baseline_=predictions_;baseline_valid_=true;
             site_chosen_.reset(); // Legacy reloads the current saved station at scan start.
             field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
             if(predictions_.site)set_site(*predictions_.site);
@@ -1759,9 +1760,18 @@ void SatellitePanel::collect_fit() {
                     entries_[i].beacon_slot=-1;
                 }
             forecasts_.clear();
-            error(std::string(catalog()[fit_mode_].name)+(result?
-                " · later pass supports a local correction. Save to keep it.":
-                " · later fit rejected. Reverted to original elements. Save to keep this change."));
+            std::string message=std::string(catalog()[fit_mode_].name)+(result?
+                " · later pass supports a local correction":
+                " · later fit rejected. Reverted to original elements");
+            if(automatic_file_saving_&&!simulation_&&baseline_valid_) {
+                try {
+                    const auto path=save_prediction_changes(prediction_directory(),predictions_,prediction_baseline_,now());
+                    message+=path.empty()?" · prediction update already saved":" · auto-saved "+path.filename().string();
+                } catch(const std::exception& e) {
+                    message+=" · automatic save failed: "+std::string(e.what());
+                }
+            } else message+=". Save to keep it.";
+            error(std::move(message));
         }
     } catch(const std::exception& e) {
         if(current)error(std::string("Passive fit failed · ")+e.what());

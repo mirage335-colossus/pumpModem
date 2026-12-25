@@ -8,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -479,50 +480,35 @@ void relay_persistence() {
     p.relay_observations[key] = live.observations();
     const auto file = save_predictions(tmp.path, p, now);
     const auto loaded = load_latest(tmp.path);
-    require(loaded.relay_observations.at(key).size() == p.relay_observations.at(key).size() &&
-            loaded.adjustments.empty(), "Relay evidence did not round trip independently");
-    RelayTracking replay;
-    replay.seed(orbit, site, mode, 5, loaded.relay_observations.at(key), now);
-    require(replay.correction(now) && replay.correction(now)->shift_seconds == 5,
-            "Restored evidence did not pass independent validation");
-    replay.seed(orbit, site, mode, 5, loaded.relay_observations.at(key), now + 8*86400.);
-    require(!replay.correction(now + 8*86400.), "Expired relay evidence restored");
-    auto incomplete = loaded.relay_observations.at(key);
-    incomplete.erase(std::remove_if(incomplete.begin(), incomplete.end(),
-        [&](const auto& r) { return r.utc > peaks[3]+500; }), incomplete.end());
-    replay.seed(orbit, site, mode, 5, incomplete, now);
-    require(!replay.correction(now), "Single holdout restored a correction");
-
-    auto invalid = p;
-    invalid.relay_observations[key][0].rf_drift_hz_s = std::numeric_limits<double>::quiet_NaN();
-    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Nonfinite relay saved");
-    invalid = p;
-    invalid.relay_observations[key][0].caller = 0;
-    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Unknown relay caller saved");
-    invalid = p;
-    invalid.relay_observations[{mode.norad, 1}] = invalid.relay_observations.at(key);
-    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Unknown relay mode saved");
-    invalid = p;
-    invalid.relay_observations[key].resize(289, invalid.relay_observations[key].back());
-    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Excess relay samples saved");
+    require(!loaded.relay_observations.contains(key) && loaded.adjustments.empty(),
+            "Relayed station metadata was written to disk");
+    auto baseline=p;
+    auto current=p;
+    current.relay_observations[key].front().caller+=1;
+    require(save_prediction_changes(tmp.path,current,baseline,now+60).empty(),
+            "A relayed-signal metadata change caused a prediction file write");
 
     std::ifstream input(file);
     const std::string original{std::istreambuf_iterator<char>(input), {}};
-    const auto ctx = original.find("RELAYCTX ");
-    require(ctx != original.npos, "Missing relay context");
-    for (const auto& marker : {elements.line1, std::string("SITE "), std::string("RADIUS 5")}) {
-        auto corrupt = original;
-        const auto pos = corrupt.find(marker, ctx);
-        require(pos != corrupt.npos, "Missing bound relay context");
-        corrupt[pos] = corrupt[pos] == 'X' ? 'Y' : 'X';
-        {
-            std::ofstream bad(tmp.path / "2099-01-01-00_00.satpred");
-            bad << corrupt;
-        }
-        const auto fallback = load_latest(tmp.path);
-        require(!fallback.warnings.empty() && fallback.relay_observations.contains(key),
-                "Changed relay context was not rejected");
+    require(original.find("RELAY") == original.npos && original.find("QTH") == original.npos,
+            "Saved prediction file contains relayed-signal metadata");
+    const auto prior_samples=live.observations();
+    const auto& prior=prior_samples.front();
+    std::ostringstream old_record;
+    old_record<<"RELAYCTX "<<mode.norad<<' '<<static_cast<std::int64_t>(mode.downlink_hz)<<'\n'
+              <<elements.line1<<'\n'<<elements.line2<<'\n'
+              <<"SITE "<<site.latitude_deg<<' '<<site.longitude_deg<<' '<<site.altitude_m<<'\n'
+              <<"RADIUS 5\nRELAY "<<prior.utc<<' '<<prior.rf_drift_hz_s<<' '
+              <<prior.uncertainty_hz_s<<' '<<prior.caller<<' '
+              <<(prior.kind==Detection::ft4?4:8)<<" 0\nENDRELAY\n";
+    auto legacy=original;
+    legacy.insert(legacy.rfind("END\n"),old_record.str());
+    {
+        std::ofstream out(tmp.path/"2099-01-01-00_00.satpred");
+        out<<legacy;
     }
+    require(load_latest(tmp.path).relay_observations.contains(key),
+            "Older prediction file format with relay observations is no longer readable");
 }
 
 void receiver_binding() {
@@ -543,7 +529,7 @@ void receiver_binding() {
     const auto file = save_predictions(tmp.path, p, 1700000100);
     auto loaded = load_latest(tmp.path);
     require(loaded.receiver_tag == 42 && !loaded.adjustments.empty() &&
-            !loaded.observations.empty() && !loaded.relay_observations.empty(),
+            !loaded.observations.empty() && loaded.relay_observations.empty(),
             "Independent receiver binding did not round trip");
     require(!loaded.bind_receiver(42) && loaded.bind_receiver(43) && loaded.receiver_tag == 43 &&
             loaded.adjustments.empty() && loaded.observations.empty() &&
@@ -613,31 +599,21 @@ void tagged_observations() {
     const auto key = std::pair{43803, std::int64_t{145865000}};
     p.relay_observations[key] = {{1700000010, -.5, .1, 123, Detection::ft4, Site{40,-78,0}, 145865123.5},
                                  {1700000020, -.4, .1, 456, Detection::ft8, {}, {}}};
-    const auto rs = std::pair{44909, std::int64_t{435640000}};
-    const double field_edge=(435610000.-2642.)*(1.-30e-6);
-    p.relay_observations[rs]={{1700000010, -.5, .1, 123, Detection::ft4, {}, field_edge}};
     const auto file = save_predictions(tmp.path, p, 1700000100);
     const auto loaded = load_latest(tmp.path);
-    require(loaded.relay_observations.at(rs).front().rf_hz==field_edge,
-            "Lower RS-44 edge lost in relay observation storage");
+    require(loaded.relay_observations.empty(), "Relayed-signal metadata was persisted");
     require(loaded.observations.at(44909)[0].receiver_tag == 0 &&
             loaded.observations.at(44909)[1].receiver_tag == UINT64_MAX &&
-            loaded.relay_observations.at(key)[0].rf_hz == 145865123.5 &&
-            !loaded.relay_observations.at(key)[1].rf_hz, "Tagged observation round trip");
+            loaded.receiver_tag==UINT64_MAX, "Tagged numeric calibration context did not round trip");
     auto invalid = p;
     invalid.observations[43700] = {{10489500000., 1700000000, 10489500100., 1}};
     require_error([&] { save_predictions(tmp.path, invalid, 1700000100); }, "Ground-fed beacon tagged");
-    invalid = p;
-    for (double rf : {0., 145900000., std::numeric_limits<double>::quiet_NaN()}) {
-        invalid.relay_observations[key][0].rf_hz = rf;
-        require_error([&] { save_predictions(tmp.path, invalid, 1700000100); }, "Invalid relay RF saved");
-    }
     std::ifstream input(file);
     const std::string original{std::istreambuf_iterator<char>(input), {}};
     const auto obs = original.find("OBSRX ");
     const auto ctx = original.find("OBSCTX 44909");
-    const auto relay = original.find("RELAYRF ");
-    require(obs != original.npos && ctx != original.npos && relay != original.npos, "Missing tagged rows");
+    require(obs != original.npos && ctx != original.npos && original.find("RELAY") == original.npos,
+            "Missing numeric observations or found relayed-signal metadata");
     auto rejected = [&](std::string bad) {
         {
             std::ofstream out(tmp.path / "2099-01-01-00_00.satpred");
@@ -645,7 +621,7 @@ void tagged_observations() {
         }
         const auto fallback = load_latest(tmp.path);
         require(!fallback.warnings.empty() && fallback.observations.at(44909)[1].receiver_tag == UINT64_MAX &&
-                fallback.relay_observations.at(key)[0].rf_hz == 145865123.5,
+                fallback.relay_observations.empty(),
                 "Malformed tagged snapshot accepted");
     };
     for (const std::string tag : {"0", "-1", "+1", "18446744073709551616", "1 extra", ""}) {
@@ -661,13 +637,6 @@ void tagged_observations() {
         const auto pos = bad.find("RADIUS 25", ctx);
         require(pos != bad.npos && pos < obs, "Missing beacon radius");
         bad.replace(pos, std::string("RADIUS 25").size() + (replacement.empty() ? 1 : 0), replacement);
-        rejected(bad);
-    }
-    for (const std::string suffix : {"0", "145900000", "NaN", "145865123.5 extra"}) {
-        auto bad = original;
-        const auto end = bad.find('\n', relay);
-        const auto last = bad.rfind(' ', end);
-        bad.replace(last + 1, end - last - 1, suffix);
         rejected(bad);
     }
 }

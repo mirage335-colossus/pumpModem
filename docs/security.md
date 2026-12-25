@@ -1,10 +1,19 @@
 # Security boundaries
 
 Data Pump does not execute received data or use it to choose a network
-endpoint or command. Saving original received bytes requires an explicit
-local path. The [Legacy key store](#legacy-signatures-and-key-admission)
-can admit validated short names within a locally chosen directory under
-an explicit receive policy. Format, authentication, and completion guarantees
+endpoint or command. File saving is off by default. Saving or copying received
+content requires an operator action for that specific item. Clicking an
+eligible Fast message requests a copy of that message. Merely receiving it
+does not. A file export requires a locally chosen destination.
+
+On **Screensaver**, **Automatic File Saving - Satellite Predictions and Web of Trust**
+permits subsequent validated satellite prediction updates and admitted
+[Legacy public keys](#legacy-signatures-and-key-admission) for this session.
+It grants no permission to save messages, attachments, signatures or message
+metadata. The separate optional community position
+output has its own opt-in control.
+
+Format, authentication, and completion guarantees
 are specific to each maintained service. See [Matrix](#matrix-messages),
 [Fast](fast-mode.md), [Legacy](legacy-modem.md) and [cryptography](crypto.md).
 Robust Modem has been retired. Its historical security limits are recorded
@@ -319,12 +328,13 @@ immune to malware.
 
 ## Legacy signatures and key admission
 
-Legacy accepts only its own `DPLKEY1` containers and versioned short filenames.
-It shares the pinned SQIsign level-I implementation with Fast. Credentials,
-signature input domains and key admission are separate. The 48-byte seed is
-stored locally without encryption. The public representation is 83 bytes.
-The 200-byte signature covers the Legacy domain, record type, signer
-fingerprint, random 128-bit nonce and the message or offered name and key.
+Legacy uses `DPLKEY1` containers for locally generated credentials. It shares
+the pinned SQIsign level-I implementation with Fast. Credentials, signature
+input domains and key admission are separate. The 48-byte seed is stored
+locally without encryption. The public representation is 83 bytes.
+The 200-byte signature covers the Legacy `UTC-end-v1` domain, record type,
+signer fingerprint, expected completion UTC, a 64-bit random value and
+the message or offered name and key. Earlier signatures are incompatible.
 The text, callsign and public key are readable on air. The FEC checksum,
 carrier and date provide no proof of identity or physical origin.
 The human-readable prefix and periodic labels can be forged independently.
@@ -334,6 +344,23 @@ bytes as unverified observations. Neither an exact match nor successful
 error correction confers trust on them. A separate verified copy carries
 the trusted identity. A signature does not prove a map position or the truth of a QTH.
 
+Signed PSK and Olivia transmissions can take minutes. The sender estimates
+when the waveform will finish and checks that estimate against the encoded
+waveform before playback. The receiver compares the signed UTC second with
+the local completion time. A difference greater than 30 seconds in either
+direction prevents authentication and key admission. The GUI also checks
+current UTC before verification. This requires a reliable local clock.
+The operator may review a key offer later. Approval rechecks the signature
+on the exact offer admitted while fresh.
+
+Legacy uses the signed UTC check alone to limit replays. It keeps no
+authentication replay history in memory or on disk. Each complete repeat
+within the window can authenticate again if the signature and trust checks
+still pass. A verified message therefore gives no assurance of a unique
+transmission. Signature bytes are also unsuitable as a unique record ID
+because [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf) does
+not claim strong unforgeability. A wrong local clock can defeat the time check.
+
 A key's SHA-256 fingerprint identifies it across public aliases. A valid
 self-signature shows possession of the signing key. It does not establish
 control of a callsign. Verify a new root independently. Inclusion through
@@ -342,28 +369,28 @@ of any accepted signer can admit further identities while key reception is
 enabled. A filename filter does not restrict this authority. Quarantining
 an identity recomputes reachability from the surviving roots, so cycles
 without a root cannot preserve trust. Keep the local directory under the
-operator's control. Someone able to modify its keys or state can alter trust.
+operator's control. Manually installed original public keys are local trust
+decisions. Someone able to install those credentials can alter trust.
 
-Reception of keys is opt-in. A verified endorsement can create a public
-file only under the configured directory. The parser checks the entire
-short name, version, normalized callsign, calendar date and public encoding.
-It does not honor received paths. Replacing a different public file requires
-operator approval and preserves the displaced file in quarantine. Private
-identities remain protected, including public aliases. The store accepts
-up to 512 public files and 4096 distinct endorsement edges. It retains the
-last 1024 verified signer and nonce pairs. Record identity is independent
-of signature bytes because [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf)
-does not claim strong unforgeability. Replay after eviction, state rollback
-or state loss remains possible. There is no guarantee of freshness.
+**Receive Signed Public Keys** enables key reception. Admission and trust
+work in memory. The receiver checks the complete versioned short name,
+including either the normalized callsign and calendar date or the matching
+key fingerprint. It rejects malformed public encodings. Private identities
+remain protected, including public aliases. The store accepts up to 512
+public entries and 4096 distinct endorsement edges.
 
-Native instances watching one directory serialize key and trust transactions
-through the local `.legacy-lock-v1` file and recheck the shared state during
-admission. Leave this file in place. Automatic discovery applies the same
-local trust policy to manually added keys, so only trusted users should be
-able to write there. A new instance seeds its replay history from disk.
-Already open instances may each display a new signed text once. Key reception
-and duplicate key admission use the shared replay state. This protects
-cooperating local instances and assumes a filesystem with working locks.
+With automatic saving enabled, an admitted key can create one public file
+under the local keys directory. Its name comes from the computed SHA-256
+fingerprint and a fixed suffix. Its entire content is exactly 166 lowercase
+hexadecimal characters encoding the key. The writer uses no received path,
+alias, signature or other message fields. It publishes without replacing an
+existing file and verifies the contents. Concurrent writers can still
+encounter conflicts. Resolve conflicting files explicitly.
+
+On reload a saved received key alone conveys no trust. Trust decisions on
+received keys and endorsements stay in the current keyring. Data Pump uses
+no lock files and ignores old `.legacy-trust-v1`
+and `.legacy-lock-v1` files. Existing files from older versions remain on disk.
 
 Only verified text from a currently trusted key receives the blue and white
 presentation. Well-formed text with an unknown, untrusted or failing signer

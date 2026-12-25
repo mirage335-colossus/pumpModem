@@ -160,7 +160,7 @@ std::string readable_text(std::string_view text) {
 std::string estimated_attachment(std::string_view content,bool key) {
     if(key&&(content.empty()||content.size()>180))invalid();
     std::string result=key?"-pubkey- "+std::string(content)+"\n":readable_text(content);
-    // Three header bytes, 32-byte identity, 16-byte nonce, data and 200-byte
+    // Three header bytes, 32-byte identity, 16-byte UTC and salt, data and 200-byte
     // signature. A key announcement also includes the 83-byte public key.
     std::size_t remaining=251+content.size()+(key?83:0),group=0,position=0;
     result+="DPF1";

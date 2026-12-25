@@ -30,8 +30,9 @@ EMSCRIPTEN_KEEPALIVE int datapump_web_set_executable_sha256(const char* checksum
 });}
 EMSCRIPTEN_KEEPALIVE int datapump_web_create() {return mutate([]{
     if(runtime)throw std::runtime_error("only one application per Wasm Worker is allowed");
-    const std::filesystem::path workspace="/datapump-private";std::filesystem::create_directory(workspace);
-    runtime=std::make_unique<datapump::host::Runtime>(workspace);
+    // Runtime creates its private MEMFS staging directory only after the host
+    // explicitly selects a file import or export.
+    runtime=std::make_unique<datapump::host::Runtime>(std::filesystem::path{});
 });}
 EMSCRIPTEN_KEEPALIVE int datapump_web_feed(const unsigned char* bytes,unsigned size) {return mutate([&]{
     if(!runtime||!bytes||!size)throw std::runtime_error("invalid Wasm input");

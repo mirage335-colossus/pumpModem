@@ -25,6 +25,7 @@ public:
     std::string label(ui::Command) const;
     void refresh(bool allow_mutation,bool can_sign);
     void set_available(bool);
+    void set_automatic_file_saving(bool);
     void set_verifying(bool);
     bool poll(bool watch_directory=true);
     bool busy() const;

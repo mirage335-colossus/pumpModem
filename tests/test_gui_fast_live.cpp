@@ -1,4 +1,5 @@
 #include "fast/controller.hpp"
+#include "fast/screen.hpp"
 #include "application.hpp"
 #include "bitmap.hpp"
 #include "theme.hpp"
@@ -1452,7 +1453,17 @@ void application_loopback() {
           "Verified loopback text did not appear once in Application Signals with its provenance");
     const auto first_id=rows.front().id;
     check(app.field(F::fast_text).text=="fox","Loopback reception changed the Console draft");
+    check(app.take_services().empty(),"Receiving a Fast message requested clipboard or disk access");
     app.select(F::fast_history,first_id);
+    check(app.take_services().empty(),"A programmatic selection copied a Fast message");
+    const auto& controls=fast_ui::screen();
+    const auto signal=std::ranges::find(controls,F::fast_history,&ui::Control::field);
+    check(signal!=controls.end()&&signal->activate_on_select,"Fast row click no longer requests a copy");
+    app.activate_record(*signal,first_id);
+    const auto clicked=app.take_services();
+    check(clicked.size()==1&&clicked.front().kind==ui::ServiceKind::clipboard&&clicked.front().value=="fox",
+          "Fast row click did not copy exactly the selected message");
+    app.complete_service({clicked.front().id,false,{},{}});
     check(app.enabled(C::fast_copy_signal)&&app.enabled(C::fast_paste_signal)&&!app.enabled(C::fast_save),
           "Application Signals did not expose safe text actions for verified loopback text");
     app.toggle(F::shellcode_mode,true);
@@ -1631,6 +1642,15 @@ void application_loopback() {
     check(successful_rows()==2,"Cancelled loopback was published as a completed received signal");
     wait([&]{return fixture::capture_active==1&&app.bitmap(waterfall).title=="Live RX waterfall";},
          "Application did not return to its live monitor after cancellation",20s);
+
+    app.activate_record(*signal,first_id);
+    const auto delayed_copy=app.take_services();
+    check(delayed_copy.size()==1&&delayed_copy.front().valid&&*delayed_copy.front().valid,
+          "Fast row click did not issue a revocable clipboard request");
+    app.activate_record(*signal,first_id);
+    app.activate(C::fast_clear_received);
+    check(!*delayed_copy.front().valid&&app.take_services().empty()&&app.field(F::fast_history).records.empty(),
+          "Clear received retained a pending copy or a message");
 
     // Exercise the explicit local audio exception. The short profile used
     // above must refuse the same public attachment even in Shellcode mode.

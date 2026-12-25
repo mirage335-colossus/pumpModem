@@ -20,9 +20,12 @@ std::string recovery_utc(double utc) {
         <<clock.minutes().count()<<':'<<std::setw(2)<<clock.seconds().count();
     return text.str();
 }
-bool learning_changed(const satellite::Predictions& a,const satellite::Predictions& b) {
-    return a.observations!=b.observations||a.relay_observations!=b.relay_observations||
-           a.adjustments!=b.adjustments;
+bool prediction_learning_changed(const satellite::Predictions& a,const satellite::Predictions& b) {
+    return a.observations!=b.observations||a.adjustments!=b.adjustments;
+}
+bool session_learning_changed(const satellite::Predictions& a,const satellite::Predictions& b) {
+    return a.receiver_tag!=b.receiver_tag||a.relay_observations!=b.relay_observations||
+           prediction_learning_changed(a,b);
 }
 
 std::string simulation_outlook(const SimulationSnapshot& snapshot) {

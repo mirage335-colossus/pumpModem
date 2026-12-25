@@ -1314,6 +1314,16 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
             if(recovery_.collect(predictions_)) {
                 forecast_.reset();
                 map_.invalidate();
+                if(automatic_file_saving_&&baseline_valid_) {
+                    try {
+                        const double save_utc=std::chrono::duration<double>(
+                            std::chrono::system_clock::now().time_since_epoch()).count();
+                        const auto path=save_prediction_changes(prediction_directory(),predictions_,baseline_,save_utc);
+                        if(!path.empty())error_="Validated satellite prediction saved · "+path.filename().string();
+                    } catch(const std::exception& e) {
+                        error_=std::string("Automatic prediction save failed · ")+e.what();
+                    }
+                }
             }
         } catch(const std::exception& e) {
             error_=std::string("Passive fit failed · ")+e.what();

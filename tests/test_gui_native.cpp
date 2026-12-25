@@ -116,6 +116,47 @@ void supported_modem_launch_and_selection() {
     desktop.close();
 }
 
+void automatic_file_saving_control() {
+    using P=gui::ui::Page;
+    gui::Application app({});
+    const auto& controls=gui::ui::console_screen();
+    const auto found=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
+        return control.field==F::automatic_file_saving;
+    });
+    check(found!=controls.end());
+    check(!app.field(F::automatic_file_saving).checked&&app.control(*found).visible&&
+          app.control(*found).enabled&&!app.field(F::developer_mode).checked);
+    for(const int width:{880,1040,1244,1456,1700,1920}) {
+        const auto frame=app.control_layout(*found,width,760).frame;
+        check(frame.x>=gui::ui::margin&&frame.y<app.page_bounds(width,760).y&&frame.w>0&&frame.h>0);
+        const auto developer=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
+            return control.field==F::developer_mode;
+        });
+        const auto dev=app.control_layout(*developer,width,760).frame;
+        check(frame.y==dev.y&&frame.x>=dev.x+dev.w&&frame.w>=510);
+        const auto selector=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
+            return control.field==F::fast_mode;
+        });
+        const auto mode=app.control_layout(*selector,width,760).frame;
+        check((frame.x>=mode.x+mode.w||frame.y>=mode.y+mode.h)&&frame.x+frame.w<=width-gui::ui::margin);
+        for(const auto& c:controls)if(c.page==P::screensaver&&app.control(c).visible) {
+            const auto other=app.control_layout(c,width,760).frame;
+            check(frame.y+frame.h<=other.y||other.y+other.h<=frame.y||
+                  frame.x+frame.w<=other.x||other.x+other.w<=frame.x);
+        }
+    }
+    app.toggle(F::automatic_file_saving,true);
+    check(app.field(F::automatic_file_saving).checked);
+    app.select(F::fast_mode,"fast");
+    check(app.page()==P::console&&!app.control(*found).visible);
+    app.toggle(F::automatic_file_saving,false);
+    app.select(F::fast_mode,"screensaver");
+    check(app.control(*found).visible&&app.field(F::automatic_file_saving).checked);
+    gui::Application fresh({});
+    check(!fresh.field(F::automatic_file_saving).checked&&fresh.control(*found).visible);
+    app.close();fresh.close();
+}
+
 void matrix_gpu_preference() {
     const auto& controls=gui::ui::console_screen();
     const auto gpu=std::find_if(controls.begin(),controls.end(),[](const auto& control) {
@@ -386,6 +427,7 @@ int main() {
     try {
         editor_and_key_utilities();
         supported_modem_launch_and_selection();
+        automatic_file_saving_control();
         matrix_gpu_preference();
         modem_drafts_and_hidden_actions();
         matrix_received_content_boundary();

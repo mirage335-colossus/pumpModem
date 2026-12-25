@@ -119,6 +119,16 @@ bool has_learned_data(const Predictions& p) {
     return !p.adjustments.empty() || !p.observations.empty() || !p.relay_observations.empty();
 }
 
+// Numeric orbit and direct-beacon calibration is eligible for prediction
+// files. The local receiver binding preserves calibration applicability.
+// Relayed traffic contains details about other stations and remains in memory,
+// including when prediction saving is explicitly enabled.
+Predictions prediction_file_data(const Predictions& source) {
+    Predictions result=source;
+    result.relay_observations.clear();
+    return result;
+}
+
 void clear_station_learning(Predictions& p) {
     p.adjustments.clear();
     p.observations.clear();
@@ -434,28 +444,7 @@ std::string serialize(const Predictions& p, Event kind) {
         }
         out << "ENDOBS\n";
     }
-    std::size_t relay_total = 0;
-    for (const auto& [key, samples] : p.relay_observations) {
-        const auto [id, downlink] = key;
-        if (!p.elements.contains(id) || samples.size() > max_relay_total - relay_total)
-            invalid("Invalid satellite relay count or missing TLE");
-        relay_total += samples.size();
-        validate_relay(key, samples);
-        const auto& e = p.elements.at(id);
-        out << "RELAYCTX " << id << ' ' << downlink << '\n' << e.line1 << '\n' << e.line2 << '\n';
-        out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg << ' '
-            << p.site->altitude_m << '\n';
-        out << radius_line(p.radius_miles) << '\n';
-        for (const auto& r : samples) {
-            out << (r.rf_hz ? "RELAYRF " : "RELAY ") << r.utc << ' ' << r.rf_drift_hz_s << ' ' << r.uncertainty_hz_s
-                << ' ' << r.caller << ' ' << (r.kind == Detection::ft4 ? 4 : 8)
-                << ' ' << (r.qth ? 1 : 0);
-            if (r.qth) out << ' ' << r.qth->latitude_deg << ' ' << r.qth->longitude_deg;
-            if (r.rf_hz) out << ' ' << *r.rf_hz;
-            out << '\n';
-        }
-        out << "ENDRELAY\n";
-    }
+    // Existing RELAY rows are accepted by the reader for compatibility only.
     out << "END\n";
     auto result = out.str();
     if (result.size() > max_bytes) invalid("Satellite snapshot is too large");
@@ -830,27 +819,29 @@ std::filesystem::path publish(const std::filesystem::path& dir,
 
 std::filesystem::path save_predictions(const std::filesystem::path& dir,
                                        const Predictions& p, double utc) {
-    return publish(dir, serialize(p, Event::elements), utc);
+    return publish(dir, serialize(prediction_file_data(p), Event::elements), utc);
 }
 
 std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
                                               const Predictions& current,
                                               Predictions& baseline, double utc) {
+    const auto safe_current=prediction_file_data(current);
+    const auto safe_baseline=prediction_file_data(baseline);
     Predictions publication, station, learning;
-    const bool moved = !same_station(current, baseline);
-    station.site = learning.site = current.site;
-    station.radius_miles = learning.radius_miles = current.radius_miles;
-    learning.receiver_tag = effective_receiver_tag(current);
-    for (const auto& [id, elements] : current.elements) {
-        const bool changed = !same_entry(current.elements, baseline.elements, id);
+    const bool moved = !same_station(safe_current, safe_baseline);
+    station.site = learning.site = safe_current.site;
+    station.radius_miles = learning.radius_miles = safe_current.radius_miles;
+    learning.receiver_tag = effective_receiver_tag(safe_current);
+    for (const auto& [id, elements] : safe_current.elements) {
+        const bool changed = !same_entry(safe_current.elements, safe_baseline.elements, id);
         if (changed) publication.elements.emplace(id, elements);
         // Changing station or elements already invalidates the old evidence.
         // Otherwise an empty replacement explicitly retires a rejected fit.
-        const bool save_learning = (changed || moved) ? has_learning(current, id) :
-            !same_learning(current, baseline, id);
+        const bool save_learning = (changed || moved) ? has_learning(safe_current, id) :
+            !same_learning(safe_current, safe_baseline, id);
         if (save_learning) {
             learning.elements.emplace(id, elements);
-            replace_learning(learning, current, id);
+            replace_learning(learning, safe_current, id);
         }
     }
     if (publication.elements.empty() && !moved && learning.elements.empty()) return {};
@@ -858,20 +849,22 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
     // A second panel or a separate updater may have written since we loaded.
     // Leave unrelated changes alone. Require a reload for conflicting edits.
     const auto disk = load_latest(dir);
+    const auto safe_disk=prediction_file_data(disk);
     if (moved || !learning.elements.empty()) {
-        if (!same_station(disk, baseline) && !same_station(disk, current))
+        if (!same_station(safe_disk, safe_baseline) && !same_station(safe_disk, safe_current))
             invalid("Station changed on disk. Reload predictions before saving.");
     }
-    if (has_learned_data(learning) && disk.receiver_tag && disk.receiver_tag != baseline.receiver_tag &&
-        disk.receiver_tag != learning.receiver_tag)
+    if (has_learned_data(learning) && safe_disk.receiver_tag &&
+        safe_disk.receiver_tag != safe_baseline.receiver_tag &&
+        safe_disk.receiver_tag != learning.receiver_tag)
         invalid("Receiver changed on disk. Reload predictions before saving.");
-    for (const auto& [id, elements] : current.elements) {
+    for (const auto& [id, elements] : safe_current.elements) {
         if (!publication.elements.contains(id) && !learning.elements.contains(id)) continue;
-        if (!same_entry(disk.elements, baseline.elements, id) &&
-            !same_entry(disk.elements, current.elements, id))
+        if (!same_entry(safe_disk.elements, safe_baseline.elements, id) &&
+            !same_entry(safe_disk.elements, safe_current.elements, id))
             invalid("Orbit changed on disk. Reload predictions before saving.");
         if (learning.elements.contains(id) && !moved && !publication.elements.contains(id) &&
-            !same_learning(disk, baseline, id) && !same_learning(disk, current, id))
+            !same_learning(safe_disk, safe_baseline, id) && !same_learning(safe_disk, safe_current, id))
             invalid("Observations changed on disk. Reload predictions before saving.");
     }
 
@@ -883,7 +876,7 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
     if (!learning.elements.empty()) events.push_back(serialize(learning, Event::learning));
     std::filesystem::path last;
     for (const auto& data : events) last = publish(dir, data, utc);
-    baseline = current;
+    baseline = safe_current;
     return last;
 }
 

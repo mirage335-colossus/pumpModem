@@ -94,7 +94,10 @@ void authenticated_roundtrip() {
     } temporary;
     Keyring sender(temporary.directory/"sender"),receiver(temporary.directory/"receiver");
     const auto key=sender.generate("N0FEC","2026-12-18");
-    const auto announcement=sender.sign_public_key(key.id,key.id);
+    // Offline decoding time varies with CPU load. Use one local test clock
+    // for the simulated receptions, independent of the bytes on the wire.
+    const auto completion=utc_now();
+    const auto announcement=sender.sign_public_key(key.id,key.id,completion);
     check(estimated_attachment(key.filename,true).size()==on_air(announcement).size(),
           "Estimated signed key framing diverged from its on-air size");
     const auto check_air=[](const std::string& record,std::string_view label) {
@@ -120,10 +123,10 @@ void authenticated_roundtrip() {
     longest.resize(signed_text_limit);
     check_air(sender.sign_text(key.id,longest),"-signature-");
     auto damaged=groups(protect(announcement));damaged[2].erase(10,1);damaged[4].insert(12,"a");
-    auto offer=receiver.receive(recover(assemble(damaged)),true);
+    auto offer=receiver.receive(recover(assemble(damaged)),true,completion);
     check(offer.offer.has_value()&&!offer.authenticated,"Corrected key skipped explicit trust approval");
     receiver.approve(*offer.offer);
-    const auto signed_text=sender.sign_text(key.id,"CQ N0FEC corrected signed text");
+    const auto signed_text=sender.sign_text(key.id,"CQ N0FEC corrected signed text",completion);
     // A plain station can copy the message and see the periodic labels
     // before a Legacy receiver interprets any of the attachment.
     using namespace datapump::legacy;
@@ -189,15 +192,11 @@ void authenticated_roundtrip() {
                 if(end==std::string::npos)continue;
                 const auto canonical=recover(std::string_view(observation.text).substr(start+1,end-start-1));
                 check(canonical==signed_text,"Browser attachment changed the canonical signed message");
-                Keyring browser_keys(temporary.directory/("browser-"+std::to_string(static_cast<int>(mode))));
-                const auto browser_offer=browser_keys.receive(announcement,true);
-                check(browser_offer.offer.has_value(),"Browser fixture omitted the sender's key offer");
-                browser_keys.approve(*browser_offer.offer);
-                const auto result=browser_keys.receive(canonical,false);
+                const auto result=receiver.receive(canonical,false,completion);
                 check(result.authenticated&&result.key_id==key.id&&result.text=="CQ N0FEC corrected signed text",
                       "Browser decoded a signed message without actual trusted verification");
                 Keyring unknown(temporary.directory/"unknown");
-                const auto untrusted=unknown.receive(canonical,false);
+                const auto untrusted=unknown.receive(canonical,false,completion);
                 check(!untrusted.authenticated&&untrusted.key_id.empty(),"An unknown browser signer acquired authentication");
                 verified=true;
                 break;
@@ -206,7 +205,7 @@ void authenticated_roundtrip() {
         }
     }
     damaged=groups(protect(signed_text));damaged[1].erase(8,1);damaged[3][14]='!';
-    const auto received=receiver.receive(recover(assemble(damaged)),false);
+    const auto received=receiver.receive(recover(assemble(damaged)),false,completion);
     check(received.authenticated&&received.text=="CQ N0FEC corrected signed text"&&received.key_id==key.id,
         "Corrected signed text failed actual keyring signature verification");
 }
@@ -233,6 +232,8 @@ std::string compact_reference(std::string_view canonical) {
 void measure(const char* fixture=nullptr) {
     using namespace datapump::legacy;
     const auto started=std::chrono::steady_clock::now();
+    // Reproduce the historical coding comparison in docs/legacy-fec.md.
+    // This fixed, pre-UTC signature fixture is never admitted to live RX.
     const std::string message="CQ N0CALL signed radio check";
     sqi::Public pub{};sqi::Signature signature{};std::string original;
     std::ifstream saved;if(fixture)saved.open(fixture);

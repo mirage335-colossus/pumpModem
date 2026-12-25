@@ -583,7 +583,7 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                 // Compare with the last published state so retirement of
                 // the last new observation also reaches the map and Save.
                 const auto& previous=report.learned?*report.learned:s.seed;
-                if(fresh.receiver_tag!=previous.receiver_tag||learning_changed(fresh,previous))
+                if(session_learning_changed(fresh,previous))
                     report.learned=std::make_shared<const satellite::Predictions>(std::move(fresh));
             }
             tracker.observe(id,hits);

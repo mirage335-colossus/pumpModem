@@ -20,6 +20,17 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 Fast Modem Satellite
 ========================================
+In practice, this is shelved for good reason.
+
+GEO amateur radio satellites are already as usable with Fast Modem as generic SSB, and cover half the world.
+
+LEO amateur radio satellites in good condition on a high elliptical orbit could work well for Fast Modem. However, available LEO amateur radio satellites seem to have significant compromises or issues - such as transmit power, interruptions, or FM (eg. the ISS).
+
+
+If transferring large files over continental distances is rarely urgent, then driving a car to a mountain, or using a local repeater, may be offer a better bitrate throughput and not require specialized equipment (eg. directional antennas at both ends).
+
+---
+
 Sending Fast Modem transmissions through a linear transponder amateur radio satellite could be extremely useful for amateur radio operators to safely and reliably receive updated software directly.
 
 Unfortunately, despite the low 'spread', most if not all amateur radio satellites apparently have severe fading, to the point of actual interruptions.
@@ -28,7 +39,21 @@ At best, this would seem to require development of yet another satellite modem, 
 
 Simulations should be able to demonstrate much of the necessary short preamble and interruption tolerance, etc.
 
-Please comprehensively implement a satellite modem tab for Fast Modem. This should wisely allocate satellite frequencies for each satellite, as Matrix Modem was allocated dedicated satellite frequencies, and should demonstrate simulations maximizing bandwidth with excellent SNR margins (at least 10dB and 20dB, dropdown selectable) for each satellite.
+Please add a satellite modem tab for Fast Modem. This should wisely allocate satellite frequencies for each satellite, as Matrix Modem was allocated dedicated satellite frequencies, and should demonstrate simulations maximizing bandwidth with excellent SNR margins (at least 10dB and 20dB, dropdown selectable) for each satellite.
+
+The actual Fast Modem SNR used should be auto configured from these margins, antenna gain, expected altitude from the pass, etc.
+
+High-gain directional antennas can be assumed at both ends. Default should be a three element Yagi for VHF, and a five element Yagi for UHF. Satellite output power demand can be 80% for this rare and special use case.
+
+If the Fast Modem satellite tab is used, FORCE: Fast Modem, must be forced.
+
+In addition to the Fast Modem satellite tab, Fast Modem can also be used through the Console with satellites selected by Legacy Modem satellite tab. Unlike other modems however, the selected satellite must force Fast Modem to use the appropriate Channel profile for that specific satellite.
+
+
+Please comprehensively implement the Fast Modem satellite tab and Fast Modem channel profiles for each of the amateur radio satellites based on known interruptions, etc.
+
+
+
 
 
 

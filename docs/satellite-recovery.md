@@ -214,7 +214,8 @@ return with a second receiver or independent observer. See
    signals. **Predictions** shows the next two predicted opportunities in
    the coming day above 5°, local listening hints, progress toward better
    predictions and available corrections. Stop before changing targets or
-   radio settings. Save useful live observations before leaving the page.
+   radio settings. Save useful direct-beacon measurements or checked
+   discovery orbits before leaving the page.
 
 ## Recover a pass without predictions
 
@@ -323,7 +324,7 @@ simulation without maintenance starts over. Closing Data Pump discards
 the in-memory search estimates. [Save the simulation](#save-and-review-a-simulation)
 or [export the checked fit](#export-a-recovered-orbit) before clearing the
 search, changing targets or leaving Recovery. For named radio searches,
-**Save predictions** applies only to supported live learning tied to
+**Save predictions** applies only to direct-beacon learning tied to
 existing elements. It never publishes a blind estimate.
 See the [multi-day simulation results](../_ref/satellite/Astra-6.3/ao7-dormant-recovery.md)
 and the [original no-orbit trials](../_ref/satellite/Astra-6.3/cold-recovery.md).
@@ -394,16 +395,17 @@ with full tile coverage.
   at most five miles. A second decode of the original audio measures drift
   and its uncertainty. A qualifying multi-caller, five-pass fit can
   correct local receive timing within a small ±12 s neighborhood for up
-  to a day. It cannot retarget a transmitter. Matrix Listen can replay the
-  saved measurements against the same parent. A missing relay fit can
-  coexist with many good FT4 messages.
+  to a day. It cannot retarget a transmitter. Relay observations, including
+  caller fingerprints, burst times and grids, stay in memory. A missing
+  relay fit can coexist with many good FT4 messages.
 * **Direct beacon learning** is available on RS-44, AO-7 A/B and FO-29.
   A phase and phase-rate estimate must survive separate later passes.
   Expect at least four passes for an exact site or five for an area.
   An accepted correction changes the future forecast and the map. Its
   lifetime is seven days from validation. These corrections can be used
   with the same elements and station by both satellite modems.
-* **Save predictions** appends new live learning to the shared local
+* For a named satellite, **Save predictions** appends live direct-beacon
+  learning to the shared local
   [predictions directory](matrix-satellite.md), normally
   `~/.local/share/datapump/satellites-predictions`. Save before a fit is
   complete to continue a multi-pass collection later. The file retains

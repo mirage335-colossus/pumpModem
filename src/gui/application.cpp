@@ -350,6 +350,7 @@ struct Application::Impl {
     std::map<std::pair<ui::ScreenScope,std::uint64_t>,std::uint64_t> service_completion_routes;
     std::map<std::uint64_t,ServiceRoute> service_routes;
     ui::Page page=ui::Page::console;
+    ui::FieldState automatic_file_saving;
 };
 const Application::Impl::Modem Application::Impl::modems[]={
     {"fast","Fast Modem",[](const Impl& app){return app.fast_controller.simulation_startup();}},
@@ -711,6 +712,15 @@ void Application::select(const ui::Control& declaration,std::string id) {
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
+        if(field==ui::Field::automatic_file_saving&&impl_->screensaver()) {
+            if(impl_->automatic_file_saving.checked!=value) {
+                impl_->automatic_file_saving.checked=value;
+                impl_->legacy_controller.set_automatic_file_saving(value);
+                impl_->matrix_controller.set_automatic_file_saving(value);
+                ++impl_->presentation_revision;
+            }
+            return;
+        }
         if(impl_->recovering()&&(field==ui::Field::recovery_probe||field==ui::Field::recovery_maintain||
            field==ui::Field::recovery_no_hf)&&this->field(field).enabled)
             impl_->recovery.toggle(field,value);
@@ -788,7 +798,7 @@ void Application::activate(ui::Command command) {
     if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
        command==ui::Command::fast_clear_received) {
         if(!enabled(command))return;
-        if(command==ui::Command::legacy_clear_received)impl_->revoke_clipboard();
+        if(command!=ui::Command::matrix_clear_received)impl_->revoke_clipboard();
         if(command!=ui::Command::matrix_clear_received)impl_->matrix_controller.clear_map_spots();
         if(command!=ui::Command::legacy_clear_received)impl_->legacy_controller.clear_map_spots();
     }
@@ -1053,10 +1063,15 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
-    if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||declaration.field==ui::Field::fast_mode)) {
+    if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||
+       declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving)) {
         const int left=width<1131?ui::margin:169;
-        const auto frame=declaration.field==ui::Field::fast_mode?
-            ui::Rect{left,12,175,28}:ui::Rect{left+181,12,130,28};
+        const bool wrap=impl_->screensaver()&&width<1700;
+        const int toggles=wrap?ui::margin:left+181;
+        const int y=wrap?48:12;
+        const auto frame=declaration.field==ui::Field::fast_mode?ui::Rect{left,12,175,28}:
+            declaration.field==ui::Field::developer_mode?ui::Rect{toggles,y,150,24}:
+            ui::Rect{toggles+156,y,530,24};
         return ui::control_content_layout(declaration,control(declaration).state,frame);
     }
     if(declaration.page==ui::Page::recovery)
@@ -1088,7 +1103,10 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                               impl_->station.satellite(),impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
-    if(impl_->map_mode())return {ui::margin,54,width-2*ui::margin,height-54};
+    if(impl_->map_mode()) {
+        const int top=impl_->screensaver()&&width<1700?78:54;
+        return {ui::margin,top,width-2*ui::margin,height-top};
+    }
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
     if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
@@ -1166,10 +1184,13 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         !recovery_visible(declaration,impl_->recovery_view,
           impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_"))))||
        (impl_->map_mode()&&declaration.slot!=ui::Slot::header&&declaration.page!=page()&&
-       declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode))
+       declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode&&
+       declaration.field!=ui::Field::automatic_file_saving))
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(declaration.field==ui::Field::automatic_file_saving)
+        view.visible=view.enabled=impl_->screensaver();
     if(declaration.bitmap==ui::Bitmap::satellite_tuning_bar)
         view.visible=view.enabled=impl_->station.satellite();
     const bool station_cancel=declaration.scope==ui::ScreenScope::shared&&declaration.command==ui::Command::matrix_cancel;
@@ -1292,6 +1313,11 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(recovery_field(field)) {
         static const ui::FieldState inactive{.enabled=false,.visible=false};
         return impl_->recovering()?impl_->recovery.field(field):inactive;
+    }
+    if(field==ui::Field::automatic_file_saving) {
+        impl_->automatic_file_saving.visible=impl_->screensaver();
+        impl_->automatic_file_saving.enabled=impl_->screensaver();
+        return impl_->automatic_file_saving;
     }
     if(impl_->screensaver()&&viewer_field(field))return impl_->viewer_fields[std::size_t(field)];
     if(Transceiver::owns(field))return impl_->station.field(field);

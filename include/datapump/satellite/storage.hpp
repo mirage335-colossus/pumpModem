@@ -73,7 +73,10 @@ std::string display_path(const std::filesystem::path& path, const std::filesyste
 std::string display_prediction_directory();
 // Replay timestamped files in order per satellite, with built-ins as the base.
 Predictions load_latest(const std::filesystem::path& dir);
-// Publish exactly the supplied records as an immutable, self-contained file.
+// Publish numeric orbital and direct-beacon prediction data as an immutable,
+// self-contained file. The local receiver binding keeps calibration scoped to
+// the correct receiver. Relayed-signal observations remain memory-only, even
+// on an explicit save.
 // Use save_prediction_changes for interactive edits and passive observations.
 // Uses a UTC YYYY-MM-DD-HH_MM name. Throws on
 // invalid data or I/O failure. Concurrent saves do not replace existing files.

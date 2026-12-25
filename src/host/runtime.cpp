@@ -9,11 +9,47 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <vector>
+#if defined(__linux__)
+#include <cstdlib>
+#endif
 
 namespace datapump::host {
 namespace {
 using protocol::Frame;using protocol::Type;using protocol::Reader;using protocol::Writer;
 constexpr std::uint64_t max_file_bytes=256ULL*1024*1024,max_workspace_bytes=1024ULL*1024*1024;
+// A supplied workspace belongs to the host. Only remove a private directory
+// that this runtime created exclusively, after its streams and application close.
+struct Workspace {
+    std::filesystem::path path;
+    bool owned=false;
+    explicit Workspace(std::filesystem::path supplied):path(std::move(supplied)) {}
+    Workspace(const Workspace&)=delete;
+    Workspace& operator=(const Workspace&)=delete;
+    ~Workspace() {
+        if(owned) {
+            std::error_code ignored;
+            std::filesystem::remove_all(path,ignored);
+        }
+    }
+    const std::filesystem::path& get() {
+        if(!path.empty())return path;
+#if defined(__EMSCRIPTEN__)
+        static std::uint64_t next=0;
+        const auto candidate=std::filesystem::path("/datapump-private-"+std::to_string(++next));
+        if(!std::filesystem::create_directory(candidate))throw Error("private Wasm workspace already exists");
+        path=candidate;
+#elif defined(__linux__)
+        auto pattern=(std::filesystem::temp_directory_path()/"datapump-worker-XXXXXX").string();
+        if(!::mkdtemp(pattern.data()))throw Error("cannot create private worker file workspace");
+        path=pattern;
+#else
+        throw Error("private file workspace is unavailable on this platform");
+#endif
+        owned=true;
+        return path;
+    }
+};
 double epoch_now(){return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();}
 gui::web::Event read_event(Reader& in) {
     gui::web::Event e;e.version=in.u32();e.generation=in.u64();e.sequence=in.u64();e.target=in.u64();
@@ -41,9 +77,9 @@ struct Runtime::Impl {
     struct Save {std::uint64_t target;std::filesystem::path path;std::string name;};
     struct DownloadFile {std::string name;std::ifstream file;std::uint64_t size=0,sent=0;};
     struct Download {std::uint64_t target;DownloadFile file;std::optional<DownloadFile> companion;bool started=false;};
+    Workspace workspace;
     gui::Application application;
     gui::web::Bridge bridge;
-    std::filesystem::path workspace;
     std::deque<Output> queue;
     std::optional<Upload> upload;
     std::map<std::uint64_t,Save> saves;
@@ -54,12 +90,12 @@ struct Runtime::Impl {
     int width=1000,height=760;
     bool force_snapshot=true,closed_sent=false;
     explicit Impl(std::filesystem::path path,bool simulation,bool simulation_only)
-        :application([&] {
+        :workspace(std::move(path)),application([&] {
             gui::Launch launch;
             launch.simulation=simulation||simulation_only;
             launch.simulation_only=simulation_only;
             return launch;
-        }()),bridge(application),workspace(std::move(path)) {application.start();}
+        }()),bridge(application) {application.start();}
     void send(Type type,Writer body={}) {send_frame({type,std::move(body.bytes)});}
     void send_frame(Frame frame) {
         // Coalesce only complete unsent snapshots. Never remove an audio packet
@@ -80,16 +116,16 @@ struct Runtime::Impl {
     void error(const std::string& value) {application.report_error(value);Writer out;out.text(value);send(Type::error,std::move(out));force_snapshot=true;}
     void file_end(std::uint64_t target,const std::string& error) {Writer out;out.u64(target);out.text(error);send(Type::file_end,std::move(out));}
     std::optional<gui::ui::ServiceRequest> service(const gui::web::Event& event,gui::ui::ServiceKind kind) {
-        if(event.kind!=gui::web::EventKind::service || event.version!=1 || event.generation!=bridge.generation() || event.sequence<=bridge.last_sequence())throw Error("stale file service event");
+        if(event.kind!=gui::web::EventKind::service || event.cancelled || !event.error.empty() || event.version!=1 || event.generation!=bridge.generation() || event.sequence<=bridge.last_sequence())throw Error("stale file service event");
         auto request=bridge.service(event.target);
         if(!request || request->kind!=kind || (request->valid && !*request->valid))throw Error("file service is no longer available");
         return request;
     }
     std::filesystem::path new_path(const std::string& name) {
         if(object>=4096)throw Error("worker file object quota exhausted");
-        const auto directory=workspace/("object-"+std::to_string(++object));
-        if(!std::filesystem::create_directory(directory))throw Error("private file object already exists");
         const auto safe=filename(name);
+        const auto directory=workspace.get()/("object-"+std::to_string(++object));
+        if(!std::filesystem::create_directory(directory))throw Error("private file object already exists");
         return directory/std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(safe.data()),safe.size()));
     }
     void accept_event(gui::web::Event event,bool file_authority) {

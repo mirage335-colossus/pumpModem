@@ -138,6 +138,7 @@ enum class Slot {
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_satellites, legacy_ft_cal_scan,
     legacy_gnss_write, legacy_gnss_status, legacy_gnss_apply, legacy_gnss_park,
+    automatic_file_saving,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving

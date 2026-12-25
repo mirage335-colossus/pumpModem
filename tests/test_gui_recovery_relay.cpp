@@ -1,4 +1,5 @@
 #include "../src/gui/recovery/relay.hpp"
+#include "../src/gui/recovery/outlook.hpp"
 #include "datapump/modem.hpp"
 #include "datapump/resampler.hpp"
 #include <array>
@@ -11,6 +12,8 @@
 namespace {
 using namespace datapump::satellite;
 using datapump::gui::recovery_ui::Relay;
+using datapump::gui::recovery_ui::prediction_learning_changed;
+using datapump::gui::recovery_ui::session_learning_changed;
 using datapump::legacy::Ft4Evidence;
 void check(bool value,const char* why) {
     if(!value)throw std::runtime_error(why);
@@ -56,6 +59,16 @@ void recordings() {
           std::abs(hits.front().utc-t-.464)<.03&&hits.front().observations==1&&
           std::abs(hits.front().rf_hz-dial-1060.)<4.,"RS-44 hit missing or not at frame start");
     const auto& records=r.data().relay_observations.at(key(rs));
+    check(session_learning_changed(r.data(),seed)&&!prediction_learning_changed(r.data(),seed),
+          "a relay-only change must reach the session without enabling Save predictions");
+    auto mixed=r.data();
+    mixed.observations[catalog()[rs].norad].push_back({435605000.,t,435605001.,seed.receiver_tag});
+    check(prediction_learning_changed(mixed,r.data())&&session_learning_changed(mixed,r.data()),
+          "a direct beacon observation must enable Save predictions even with relay evidence");
+    auto corrected=mixed;
+    corrected.adjustments[catalog()[rs].norad]={5.,0.,t};
+    check(prediction_learning_changed(mixed,corrected)&&session_learning_changed(mixed,corrected),
+          "retiring a validated fit must remain saveable");
     check(records.size()==1&&records[0].caller&&records[0].uncertainty_hz_s<=.20&&
           std::abs(records[0].rf_drift_hz_s+14.8)<.15&&records[0].rf_hz&&
           std::abs(*records[0].rf_hz-dial-1023.)<4.&&std::abs(records[0].utc-t-2.984)<.03&&
@@ -71,7 +84,7 @@ void recordings() {
           "duplicate detector pass counted again");
     Relay resumed(r.data(),t+60.);
     check(resumed.data().relay_observations==r.data().relay_observations,
-          "restart lost current, site-bound samples");
+          "resuming the same session lost current, site-bound samples");
     resumed.advance(t+4000.);
     check(resumed.data().relay_observations.empty()&&!resumed.correction(rs,t+4000.),
           "a single-caller pass entered later training");
@@ -89,7 +102,7 @@ void recordings() {
 
 void held_out() {
     // Replay controlled numeric measurements on the dated JO-97 geometry.
-    // This tests persistence and future use independently of RF reception.
+    // This tests in-memory reuse independently of RF reception.
     const auto jo=target(43803);
     const auto& mode=catalog()[jo];
     Predictions seed;
@@ -116,7 +129,7 @@ void held_out() {
     check(fit&&fit->shift_seconds==5.&&r.data().adjustments.empty()&&
           !r.correction(target(44909),now),"RX phase missing, shared or persisted as a beacon fit");
     Relay resumed(r.data(),now);
-    check(resumed.correction(jo,now)==fit,"saved evidence failed to reproduce the later correction");
+    check(resumed.correction(jo,now)==fit,"session evidence failed to reproduce the later correction");
     resumed.advance(now+86400.);
     check(!resumed.correction(jo,now+86400.),"expired receive phase survived");
     seed.radius_miles=25;

@@ -12,6 +12,9 @@ import tempfile
 from pathlib import Path
 
 worker = sys.argv[1]
+worker_tmp = tempfile.TemporaryDirectory(prefix="datapump-worker-private-")
+worker_env = os.environ.copy()
+worker_env["TMPDIR"] = worker_tmp.name
 
 
 def frame(kind, payload=b""):
@@ -40,7 +43,8 @@ def read_frame(process, deadline=8):
 
 
 def launch():
-    return subprocess.Popen([worker, "--simulation"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    return subprocess.Popen([worker, "--simulation"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, bufsize=0, env=worker_env)
 
 
 checked = subprocess.run([worker, "--self-check"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
@@ -75,6 +79,8 @@ process = launch()
 try:
     kind, value = read_frame(process)
     assert kind == 101
+    assert not list(Path(worker_tmp.name).iterdir()), \
+        "idle worker created filesystem storage before an explicit file service"
     snapshot = json.loads(value)
     assert isinstance(snapshot, dict)
     process.stdin.write(frame(3, struct.pack("<QI", 1, 48000)))
@@ -338,7 +344,7 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
     file_read, file_write = os.pipe()
     process = subprocess.Popen([worker, "--simulation", "--file-events-fd", str(file_read)],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               pass_fds=(file_read,), bufsize=0)
+                               pass_fds=(file_read,), bufsize=0, env=worker_env)
     os.close(file_read)
     try:
         snapshot = None
@@ -419,8 +425,27 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
         wait_for(lambda: snapshot.get("service", {}).get("kind") == "open_file" if snapshot.get("service") else False)
         event(13, snapshot["service"]["id"], str(source), trusted=True)
         wait_for(lambda: control("Source file") is not None and control("Source file")["text"].endswith("a.bin"))
+        assert not list(Path(worker_tmp.name).iterdir()), \
+            "a host-picked local file unnecessarily created staging storage"
         assert not control("Cancel")["enabled"], "file import started a transmission"
         assert not control("Files in memory")["records"], "file import manufactured received content"
+        event(4, control("Use text")["id"])
+
+        # Staging is only needed when the host transfers file bytes over its
+        # separate file channel. The private workspace belongs to this worker.
+        event(4, control("Attach file…")["id"])
+        wait_for(lambda: (snapshot.get("service") or {}).get("kind") == "open_file")
+        target = int(snapshot["service"]["id"])
+        payload = (struct.pack("<IQQQIII", 1, int(snapshot["generation"]), int(snapshot["ack"]) + 1,
+                               target, 13, 0, 0) + string("staged.bin") + string("") +
+                   struct.pack("<Q", len(fixture)))
+        packet = (frame(10, payload) + frame(11, struct.pack("<QQI", target, 0, len(fixture)) + fixture)
+                  + frame(12, struct.pack("<Q", target)))
+        assert os.write(file_write, packet) == len(packet)
+        wait_for(lambda: control("Source file") is not None and control("Source file")["text"].endswith("staged.bin"))
+        staged, = Path(worker_tmp.name).glob("datapump-worker-*/object-*/staged.bin")
+        assert staged.read_bytes() == fixture
+        assert not control("Cancel")["enabled"]
         event(4, control("Use text")["id"])
 
         event(2, control("Security")["id"], "amateur_auth")
@@ -465,6 +490,8 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
             except AssertionError:
                 break
         assert process.wait(timeout=10) == 0, process.stderr.read()
+        assert not list(Path(worker_tmp.name).iterdir()), "worker left private staging files after shutdown"
+        assert source.read_bytes() == fixture, "worker changed the direct host-selected source"
     finally:
         if file_write is not None:
             os.close(file_write)

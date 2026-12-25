@@ -3,8 +3,18 @@
 Signed chat sends readable plaintext followed by a printable `DPF1` attachment.
 The attachment includes the complete canonical `DPL1` authentication
 message, so damage to the readable copy need not prevent verified reception.
-The receiver corrects the attachment and then verifies the original SQIsign
-signature. Correction, labels and CRC checks never confer authenticated status.
+The receiver corrects the attachment, checks the signed completion time
+against local UTC and verifies the original SQIsign signature. Correction,
+labels and CRC checks never confer authenticated status.
+
+The `DPL1` nonce field still occupies 16 bytes before hexadecimal encoding.
+Its first eight bytes are the expected end of transmission in big-endian
+UTC seconds since the Unix epoch. The other eight are random. The new
+`UTC-end-v1` signing domain prevents accepting earlier signatures. The
+receiver allows at most 30 seconds of difference in either direction.
+Each repeat inside that window is eligible for verification. This leaves
+the FEC geometry unchanged. See the
+[signed UTC check](security.md#legacy-signatures-and-key-admission).
 
 ## What an ordinary receiver prints
 
@@ -58,7 +68,7 @@ A stalled decoder can look idle, so this only schedules work. It cannot
 declare transmission completion or grant trust. Each line gets at most
 two such attempts, with additional bytes required before the second.
 The original delimiter check still applies when more data arrives.
-The worker must recover the canonical record and verify the signature
+The worker must recover a fresh canonical record and verify the signature
 against a trusted key to produce a blue copy. An audio gap, loss of the
 literal prefix, or consecutive interior line breaks can still prevent
 delivery. The original comparisons below exclude the
@@ -177,6 +187,8 @@ The second matrices took 11.46 and 14.05 seconds under concurrent builds.
 Those wall times are execution receipts and provide no isolated throughput
 or real-time capacity qualification.
 
+This historical comparison uses the original pre-UTC signature domain.
+Its public fixture exercises coding and cannot authenticate on a live receiver.
 Reproduce the bounded comparison using the `test_legacy_fec --measure`
 entry point. An optional path records or reuses a public fixture so variants
 use the identical signature. The ordinary test covers maximum-sized text,
@@ -240,7 +252,7 @@ These finite software cases do not qualify a particular microphone,
 speaker, resampler, room, fading path or general success probability.
 
 The permanent `test_legacy_fec` check exercises both modes through the
-automatic browser using independent stores and the same gain, echo and
+automatic browser using one receiving keyring and the same gain, echo and
 filter coefficients, with 20 dB band-limited noise from the existing
 400–3400 Hz fixture. It verifies the recovered canonical bytes against the
 accepted public key and confirms that an unknown key receives no
@@ -248,9 +260,9 @@ authentication. The carrier association uses the existing browser test's
 80 Hz radius. An initial 10 Hz assertion incorrectly rejected a complete
 Olivia frame whose estimated center was 1489.7 Hz. The complete record
 was byte-exact. That assertion failure was unrelated to signature recovery.
-Another early assertion reused the identical packet in one receiver and
-expected a second text presentation. Each mode now uses a separate
-receiver store so the check preserves the intended replay suppression.
+Both modes authenticate the same record within one simulated UTC window.
+The test clock is independent of the received data and of CPU time spent
+decoding the fixtures.
 The new tests establish waveform transport and verification for their
 sampled inputs. They do not establish the cause of a separate physical
 audio or GUI failure.

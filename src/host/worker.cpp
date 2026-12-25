@@ -31,10 +31,6 @@ public:
     int status;
 };
 
-struct Workspace {
-    std::filesystem::path path;
-    ~Workspace(){if(!path.empty()){std::error_code ignored;std::filesystem::remove_all(path,ignored);}}
-};
 #if defined(__linux__)
 void nonblocking(int fd) {
     const int flags=fcntl(fd,F_GETFL);if(flags<0 || fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0)throw datapump::Error("cannot make worker pipe nonblocking");
@@ -44,11 +40,9 @@ int run(int file_fd,bool simulation,bool simulation_only) {
     verify_anonymous_pipe(STDIN_FILENO,true);verify_anonymous_pipe(STDOUT_FILENO,false);
     if(file_fd>=0)verify_anonymous_pipe(file_fd,true);
     nonblocking(STDIN_FILENO);nonblocking(STDOUT_FILENO);if(file_fd>=0)nonblocking(file_fd);
-    // Private backing files never choose a server pathname. The trusted host
-    // may instead complete file selectors using its separate capability pipe.
-    std::array<char,40> name{};const std::string pattern="/tmp/datapump-worker-XXXXXX";std::copy(pattern.begin(),pattern.end(),name.begin());
-    auto* created=mkdtemp(name.data());if(!created)throw Error("cannot create private worker file workspace");Workspace workspace{created};
-    Runtime runtime(workspace.path,simulation,simulation_only);protocol::Decoder input,files;
+    // File backing is created by Runtime only after a validated explicit host
+    // import or export service. Ordinary launch and idle operation stay disk-free.
+    Runtime runtime({},simulation,simulation_only);protocol::Decoder input,files;
     bool input_open=true,files_open=file_fd>=0;
     using Clock=std::chrono::steady_clock;
     std::optional<Clock::time_point> blocked_output_since;

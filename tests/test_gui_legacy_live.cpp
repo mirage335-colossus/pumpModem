@@ -3505,7 +3505,9 @@ void signed_live() {
     const auto start=partial.text.size();
     fixture::accelerated=true;clear_output();
     const std::string signed_text="CQ signed 42";
-    controller.edit(F::legacy_text,signed_text);controller.transmit();
+    controller.edit(F::legacy_text,signed_text);
+    const auto chat_requested=std::chrono::system_clock::now();
+    controller.transmit();
     until(controller,"sending signed chat",[&] {
         return controller.field(F::legacy_text).text.empty()&&fixture::inputs==1&&controller.command_label()=="Transmit";
     },60s);
@@ -3530,13 +3532,23 @@ void signed_live() {
     check(wrong_rate.empty()&&browser_chat.find(signed_text)!=browser_chat.npos&&
           browser_chat.find("DPF1.-signature-.")!=browser_chat.npos,
           "Signed BPSK125 was missed or also printed as BPSK31");
-    auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500},signed_text,"-signature-"),false);
+    const auto signed_canonical=recover_frame(pcm,{legacy::Mode::bpsk125,1500},signed_text,"-signature-");
+    // Mock playback is accelerated. Use the independently projected wall time
+    // from request time and actual PCM sample count for this crypto round trip.
+    // Never use the timestamp recovered from the frame as the validation clock.
+    const auto chat_received=std::chrono::floor<std::chrono::seconds>(chat_requested+
+        std::chrono::duration<double>(double(pcm.size())/legacy::sample_rate));
+    const auto chat_signed_at=legacy::auth::completion_utc(signed_canonical);
+    check(std::chrono::abs(chat_signed_at-chat_received)<=10s,
+          "Signed UTC was more than ten seconds from independently measured playback completion");
+    auto verified=remote.receive(signed_canonical,false,chat_received);
     check(verified.authenticated&&verified.key_id==own.id&&verified.text==signed_text,
           "Actual transmitted signed chat did not verify");
     clear_output();
     controller.edit(F::legacy_text,"unrelated draft");
     check(controller.enabled(C::legacy_send_key),"Signed public-key send was unavailable");
     const auto starts=fixture::capture_starts.load();
+    const auto key_requested=std::chrono::system_clock::now();
     controller.activate(C::legacy_send_key);
     until(controller,"sending signed public key",[&] {
         return fixture::capture_starts>starts&&fixture::inputs==1&&!recorded_output().empty();
@@ -3545,7 +3557,13 @@ void signed_live() {
     const auto keys_sent=controller.field(F::legacy_transcript).text;
     check(keys_sent.find("-pubkey- "+own.filename+"\nDPF1.-pubkey-.")!=keys_sent.npos&&
           keys_sent.rfind("-pubkey-")>keys_sent.find("DPF1.-pubkey-")+5,"Encoded public key was hidden on transmit");
-    auto announcement=remote.receive(recover_frame(recorded_output(),{legacy::Mode::bpsk125,1500},own.filename,"-pubkey-"),true);
+    const auto key_pcm=recorded_output();
+    const auto key_canonical=recover_frame(key_pcm,{legacy::Mode::bpsk125,1500},own.filename,"-pubkey-");
+    const auto key_received=std::chrono::floor<std::chrono::seconds>(key_requested+
+        std::chrono::duration<double>(double(key_pcm.size())/legacy::sample_rate));
+    check(std::chrono::abs(legacy::auth::completion_utc(key_canonical)-key_received)<=10s,
+          "Public-key signed UTC was more than ten seconds from independent playback completion");
+    auto announcement=remote.receive(key_canonical,true,key_received);
     check(announcement.protocol&&announcement.authenticated&&announcement.offer&&announcement.offer->id==own.id,
           "Actual transmitted public-key announcement did not verify");
 
@@ -3783,7 +3801,9 @@ void signed_mode_roundtrips() {
         until(tx,"loading sender signing key",[&]{return tx.field(F::legacy_identity).selected==sender.id&&fixture::inputs==1;},60s);
         tx.toggle(F::legacy_signature,true);
         check(tx.field(F::legacy_signature).checked,"Signed mode could not enable the sender key");
-        tx.edit(F::legacy_text,body);tx.transmit();
+        tx.edit(F::legacy_text,body);
+        const auto requested=std::chrono::system_clock::now();
+        tx.transmit();
         until(tx,"transmitting signed mode",[&]{
             return tx.field(F::legacy_text).text.empty()&&fixture::inputs==1&&tx.command_label()=="Transmit";
         },60s);
@@ -3792,8 +3812,23 @@ void signed_mode_roundtrips() {
         const auto& outgoing=tx.field(F::legacy_transcript).text;
         const auto header=outgoing.find("DPF1.-signature-.");
         check(header!=outgoing.npos,"TX had no signature attachment");
-        const auto wire=received_row_text(outgoing.substr(header,outgoing.find_first_of("\r\n",header)-header));
+        const legacy::Config config{std::string_view(profile)=="qpsk63"?
+            legacy::Mode::qpsk63:legacy::Mode::olivia4_2000,1500};
+        const auto received=std::chrono::floor<std::chrono::seconds>(requested+
+            std::chrono::duration<double>(double(pcm.size())/legacy::sample_rate));
+        pcm.resize(pcm.size()+24000);
+        const auto canonical=recover_frame(pcm,config,body,"-signature-");
+        const auto checked=receiver_keys.receive(canonical,false,received);
+        check(checked.authenticated&&checked.text==body&&checked.key_id==sender.id&&
+              std::chrono::abs(legacy::auth::completion_utc(canonical)-received)<=10s,
+              "Signed GUI PCM failed authentication at its measured on-air completion");
         tx.close();until(tx,"closing signed sender",[&]{return tx.ready_to_close();},60s);
+
+        // The simulated microphone runs at 10x. Re-sign the same payload for
+        // its accelerated local receipt, keeping the real GUI UTC gate intact.
+        const auto live_frame=legacy::auth::on_air(sender_keys.sign_text(sender.id,body));
+        const auto wire=received_row_text(live_frame.substr(live_frame.find("DPF1.")));
+        pcm=waveform(config,"\n\n\n"+live_frame+"\n\n\n");
 
         // Begin between callback boundaries. Include enough quiet audio for
         // both the tuned decoder and the independent signal browser to drain.

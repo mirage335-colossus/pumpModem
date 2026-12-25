@@ -145,6 +145,29 @@ void corrected_framing() {
     }
 }
 
+void stale_signed_utc_is_not_authenticated() {
+    using namespace std::chrono_literals;
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"K1TIME");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    const auto expired=legacy::auth::on_air(keys.ring()->sign_text(
+        signer,"CQ stale",legacy::auth::utc_now()-31s));
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    legacy::Snapshot audio;audio.events={{1,false,expired+"\n\n\n",{}}};
+    traffic.consume(audio,{legacy::Mode::qpsk63,1500});
+    const auto deadline=std::chrono::steady_clock::now()+10s;
+    while(traffic.verification().empty()&&std::chrono::steady_clock::now()<deadline) {
+        execution::pump();traffic.present(transcript,draft,status,false);
+        execution::sleep_for(1ms);
+    }
+    check(traffic.verification().find("UTC")!=std::string::npos&&
+          std::ranges::none_of(transcript.spans,[&](const auto& span){return span.key==signer;})&&
+          transcript.text.find("CQ stale")!=std::string::npos,
+          "Expired signed UTC gained authenticated presentation");
+}
+
 void verification_between_directory_scans() {
     Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
     const auto directory=scratch.directory/"rx";
@@ -263,8 +286,30 @@ void unterminated_attachment() {
     check(std::ranges::count(transcript.spans,signer,&ui::TextSpan::key)==1&&
           std::ranges::count(traffic.annotations(false),signer,&legacy_ui::Annotation::key)==1,
           "Late terminators replayed a verified message");
+    audio.events={{4,false,wire+"\n\n\n",{}},{5,false,wire+"\n\n\n",{}}};
+    traffic.consume(audio,config);probe();
+    // Adjacent verified rows from one signer share a presentation span.
+    check(transcript.spans.back().key==signer&&
+          transcript.text.substr(transcript.spans.back().begin)=="CQ lost tail\nCQ lost tail\n"&&
+          std::ranges::count(traffic.annotations(false),signer,&legacy_ui::Annotation::key)==3,
+          "Fresh repeats of a signed telegram in the same batch lost a verified copy");
     traffic.clear_received(transcript);
     check(traffic.verification().empty(),"Clear received retained the preceding signature result");
+    // The tuned and browser decoders can finish independently on one PCM
+    // capture. One physical reception should only start one visual replay.
+    audio.audio_segment=9;
+    legacy::MonitorSnapshot monitor;
+    monitor.active=true;monitor.segment=monitor.capture_segment=1;
+    for(unsigned i=0;i<2;++i) {
+        const auto sample=800000u*(i+1);
+        audio.events={{6+i,false,wire+"\n\n\n",{},0,sample}};
+        monitor.detections={{config,wire+"\n\n\n",false,sample+256}};
+        auto tuned=[&]{traffic.consume(audio,config);probe();};
+        auto browser=[&]{traffic.consume(monitor,config,true,audio.audio_segment);probe();};
+        if(i==0) {tuned();browser();} else {browser();tuned();}
+        check(std::ranges::count(traffic.annotations(false),signer,&legacy_ui::Annotation::key)==i+1,
+              "Two decoders of one capture triggered separate verified replays");
+    }
 }
 
 void readable_attachment() {
@@ -1024,6 +1069,34 @@ void ui_workflow() {
     // A separate station's standard self-announcement needs explicit acceptance.
     legacy::auth::Keyring remote(scratch.directory/"remote");
     const auto other=remote.generate("W2REMOTE");
+    // The Screensaver preference alone creates nothing. The first reviewed
+    // admission can use a previously nonexistent local store.
+    for(const bool save:{false,true}) {
+        legacy_ui::Keys::Fields fresh_fields;legacy_ui::Keys fresh(fresh_fields);
+        const auto folder=scratch.directory/(save?"opted-in":"volatile");
+        fresh.set_automatic_file_saving(save);
+        fresh.edit(F::legacy_keys_directory,text_path(folder));
+        fresh.toggle(F::legacy_receive_keys,true);
+        fresh.received(fresh.ring()->receive(remote.sign_public_key(other.id,other.id),true));
+        check(!std::filesystem::exists(folder)&&fresh.enabled(C::legacy_approve_key),
+              "Viewing a fresh offer wrote a file or required a directory");
+        fresh.activate(C::legacy_approve_key);settled(fresh);
+        check(fresh.trusted(other.id)&&std::filesystem::exists(folder)==save,
+              "First review failed to honor the Screensaver permission");
+        if(!save) {
+            legacy::auth::Keyring local(folder);
+            const auto owner=local.generate("K2STORE");
+            observed(fresh,[&]{return fresh.trusted(owner.id);});
+            check(fresh.trusted(other.id),"Directory discovery discarded volatile trust");
+            fresh.activate(C::legacy_open_keys);settled(fresh);
+            check(fresh.trusted(other.id)&&!std::filesystem::exists(folder/other.filename),
+                  "Opening the same store dropped or persisted a volatile key");
+        } else {
+            const auto entry=std::filesystem::directory_iterator(folder);
+            check(entry!=std::filesystem::directory_iterator{}&&entry->path().filename().string().starts_with(other.id)&&
+                  entry->file_size()==166,"First saved public key was not a fingerprint-bound hex key");
+        }
+    }
     const auto offer=keys.ring()->receive(remote.sign_public_key(other.id,other.id),true);
     check(offer.offer.has_value(),"Unknown signed public key did not produce an operator offer");
     keys.received(offer);
@@ -1062,8 +1135,8 @@ void ui_workflow() {
           "Changing hovered identity retained an unsafe confirmation");
     keys.hover(other.id);keys.activate(C::legacy_quarantine_key);keys.activate(C::legacy_quarantine_key);settled(keys);
     check(!keys.trusted(other.id)&&keys.ring()->keys().size()==1&&
-          std::filesystem::exists(directory/".quarantine"/other.filename),
-          "Confirmed quarantine did not move the public key and revoke current trust");
+          !std::filesystem::exists(directory/".quarantine")&&!std::filesystem::exists(directory/other.filename),
+          "Session-only quarantine wrote a file or retained current trust");
 
     // Loading the directory again infers a single private key and requests an
     // escaped file URI. It does not issue shell commands or read other modems.
@@ -1100,6 +1173,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();stale_signed_utc_is_not_authenticated();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

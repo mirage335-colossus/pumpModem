@@ -5,6 +5,7 @@
 #include "stations.hpp"
 #include "datapump/legacy/monitor.hpp"
 #include "datapump/execution.hpp"
+#include <chrono>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -47,6 +48,12 @@ private:
         std::string wire;
         std::vector<Part> parts;
     };
+    enum class Source {independent,tuned,browser};
+    struct Receipt {
+        std::chrono::sys_seconds utc{};
+        Annotation::Arrival arrival{};
+        Source source=Source::independent;
+    };
     struct Line {
         std::string bytes;
         std::string report;
@@ -61,6 +68,7 @@ private:
         std::size_t tail=0,plotted_from=0;
         std::size_t probed_bytes=0;
         unsigned idle_probes=0;
+        Receipt receipt;
         std::uint64_t last=0,annotation=0;
         std::uint64_t map_generation=0;
     };
@@ -69,6 +77,7 @@ private:
         std::string wire;
         std::shared_ptr<legacy::auth::Keyring> ring;
         Waterfall::Clock::time_point received_at;
+        Receipt receipt;
         bool unterminated=false;
         Preview readable;
         std::uint64_t map_generation=0;
@@ -82,8 +91,8 @@ private:
         bool unterminated=false;
         Preview readable;
         std::uint64_t map_generation=0;
+        Receipt receipt;
     };
-    enum class Source {independent,tuned,browser};
     struct Unpaired {
         std::uint64_t serial;
         Source source;
@@ -102,13 +111,15 @@ private:
         Waterfall::Clock::time_point seen;
     };
     // The plot consumes the arrival list once. Keep the last sample date
-    // for matching an independently discovered historical SOS later.
-    struct Message : Annotation {Arrival last{};};
+    // to align an SOS or two decoders of the same physical signal.
+    struct Message : Annotation {Arrival last{};Source decoder=Source::independent;};
+    bool paired_verification(const Result& result);
     Copy duplicate_tuned(legacy::Config,std::string_view bytes,Annotation::Arrival,std::string_view preview={}) const;
     void remember_tuned(legacy::Config,std::string_view,Annotation::Arrival);
     void finish_copy(Line&,legacy::Config,Annotation::Arrival,bool force=false);
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={},
-              bool compare_tuned=false,bool map_allowed=true);
+              bool compare_tuned=false,bool map_allowed=true,
+              std::chrono::sys_seconds auth_received_utc={});
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
     void sos(legacy::Config,const legacy::SosMatch&,bool notify);
     std::uint64_t pending_sos_=0;
@@ -117,7 +128,7 @@ private:
               Source source=Source::independent);
     void trim_annotations();
     void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at,
-               const Preview* readable,std::uint64_t map_generation);
+               const Preview* readable,std::uint64_t map_generation,Receipt receipt);
     std::vector<Annotation::TimingSource> timing_sources(const Preview&,std::string_view) const;
     Keys& keys_;
     Stations& stations_;

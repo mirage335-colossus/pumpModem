@@ -4301,6 +4301,9 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::set_capture_observer(audio::CaptureMonitor observer) {
     impl_->capture_observer.set(std::move(observer));
 }
+void Controller::set_automatic_file_saving(bool enabled) {
+    impl_->satellites.set_automatic_file_saving(enabled);
+}
 void Controller::set_ft_intensive(bool enabled) {
     if(impl_->fields[index(Field::satellite_ft_intensive)].checked==enabled)return;
     impl_->satellites.set_ft_intensive(enabled);
