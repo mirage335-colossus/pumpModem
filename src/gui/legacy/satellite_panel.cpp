@@ -498,7 +498,7 @@ void SatellitePanel::reload() {
     for(const auto& m:catalog()) {
         const auto it=predictions_.elements.find(m.norad);
         if(it==predictions_.elements.end())continue;
-        try {orbits_.try_emplace(m.norad,it->second);}
+        try {orbits_.try_emplace(m.norad,predictions_.tracking_orbit(m.norad));}
         catch(const std::exception&) {predictions_.warnings.push_back("Invalid elements for "+std::string(m.name));}
     }
 }
@@ -1012,11 +1012,9 @@ std::optional<SatelliteMap::Location> SatellitePanel::ft_candidate(const legacy:
     const bool measured=fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&
         fit->second.current(utc+ft4_seconds);
     if(fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&!measured)return {};
-    // A live, validated passive adjustment can extend the useful interval
-    // for old elements. Otherwise require an element epoch within a week.
     const double age=utc-orbit->second.epoch_utc();
-    if(!std::isfinite(age)||age< -detail::ft4_prediction_future_tolerance_seconds||
-       (!measured&&age>detail::ft4_prediction_max_age_seconds))return {};
+    if(!detail::ft4_prediction_age(orbit->second,age,measured)||
+       !detail::ft4_prediction_age(orbit->second,age+ft4_seconds,measured))return {};
     const auto adjustment=measured?fit->second:Adjustment{};
     const auto minimum=std::stod(f(F::legacy_sat_minimum).selected);
     const auto start=adjusted_position(orbit->second,utc,station.site,adjustment);
@@ -1038,7 +1036,7 @@ std::optional<SatelliteMap::Location> SatellitePanel::ft_candidate(const legacy:
         if(!std::isfinite(error)||error<0)return result;
         max_error=std::max(max_error,error);
     }
-    result.compatible=detail::ft4_prediction_quality(age,measured,minimum,start->elevation_deg,
+    result.compatible=detail::ft4_prediction_quality(orbit->second,age,measured,minimum,start->elevation_deg,
                                                      end->elevation_deg,max_error);
     return result;
 }
@@ -1433,7 +1431,7 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
             else {
                 // A short physical hold separates a moving line from a
                 // fixed audio spur. The monitor follows continuous Doppler.
-                const double error=m.beacon_hz*region_bounds(*p,predictions_.radius_miles).rate_error_km_s/299792.458;
+                const double error=m.beacon_hz*rx_region_bounds(*p,predictions_.radius_miles).rate_error_km_s/299792.458;
                 const auto held=beacon_receive_center(orbit->second,site_,utc,m.beacon_hz,error,ref.parent);
                 candidate->rx_dial_hz=held.value_or(m.beacon_hz*q)+bias-1550.;
             }

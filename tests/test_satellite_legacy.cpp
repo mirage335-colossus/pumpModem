@@ -1127,6 +1127,7 @@ void test_pass_list() {
     const auto uncertainty=first_pass->cells.back().text;
     check(uncertainty.starts_with("Start ±")&&uncertainty.find("s")!=std::string::npos&&
           uncertainty.find("Doppler ±")!=std::string::npos&&uncertainty.find("Hz")!=std::string::npos&&
+          uncertainty.find("orbit ")!=std::string::npos&&uncertainty.find("site ")!=std::string::npos&&
           uncertainty.ends_with("TLE")&&satellite->cells.back().text==uncertainty,
           "Satellite and next-pass uncertainty must describe the same prediction");
     const auto status=field(F::legacy_sat_status).text;
@@ -1506,6 +1507,19 @@ void test_ft_scan_context() {
           "Leaving the FT scan failed to restore the operator satellite configuration");
     panel.end_ft_scan();
     check(!panel.tracking()&&!panel.scan_ready(),"FT scan re-enabled ordinary satellite tracking");
+    // Same receiver directly beneath the predicted path each time. A
+    // usable two-week forecast must reach both the map and the scanner.
+    for(int age:{14,18}) {
+        const auto at=utc+age*86400.;
+        const auto sub=orbit.at(at,{}).value();
+        const ScanStation under{{sub.latitude_deg,sub.longitude_deg,0},5,chosen};
+        panel.begin_ft_scan(under);
+        panel.update_ft_map(view,at,under,{},nullptr,chosen);
+        check(panel.ft_calibration_available(*rs,at)==(age==14)&&
+              (view.caption.find("RS-44")!=std::string::npos)==(age==14),
+              "FT4 scanner and map disagreed with the RS-44 listening horizon");
+        panel.end_ft_scan();
+    }
     panel.begin_ft_scan(ScanStation{{30,-97,0},500,chosen});
     panel.ft_region(ScanStation{{30,-97,0},200});
     check(panel.ft_station_label().starts_with("Matrix "),"Single-band estimate displaced configured area");

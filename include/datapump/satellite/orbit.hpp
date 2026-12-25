@@ -68,6 +68,17 @@ public:
     // Mean elements as supplied/parsed, including the TLE derivative
     // conventions used by the SGP4 initializer.
     GeneralPerturbations gp() const;
+    // Catalog publications can carry evidence about forecast disagreement.
+    // Blind fits can reuse a number, but do not inherit that object's history.
+    bool published() const;
+    // Receiver-side diagnostic only. Do not change the SGP4 state, exported
+    // elements, parent identity or the raw prediction on a later reload.
+    Orbit with_disagreement(double km_per_day) const {
+        Orbit copy=*this;
+        copy.disagreement_=km_per_day;
+        return copy;
+    }
+    double disagreement_km_day() const {return disagreement_;}
     // Standard fixed-column, 69-character TLE records (without line endings).
     // Catalog-derived orbits preserve their validated source records and may
     // only be exported under that same catalog number. Directly recovered
@@ -83,6 +94,7 @@ private:
     struct Impl;
     explicit Orbit(std::shared_ptr<const Impl> impl);
     std::shared_ptr<const Impl> impl_;
+    double disagreement_=0;
 };
 
 } // namespace datapump::satellite

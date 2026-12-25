@@ -766,7 +766,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
     p.station_site(site.value_or(p.baseline.site.value_or(satellite::Site{30.503322,-97.801092,275})),
                    site&&radius?*radius:p.baseline.radius_miles);
     for(const auto& [id,e]:p.baseline.elements) {
-        try {p.sky.orbits.try_emplace(id,e);}
+        try {p.sky.orbits.try_emplace(id,p.baseline.tracking_orbit(id));}
         catch(const std::invalid_argument&) {} // A missing orbit cannot disable blind search.
     }
     p.cold_orbits.clear();p.simulated_utc=0.;

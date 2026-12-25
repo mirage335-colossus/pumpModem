@@ -18,9 +18,18 @@ struct RegionBounds {
 // anywhere in a WGS-84 surface-distance disk. Assumes a stationary observer
 // at a common ellipsoid height |h| <= 10 km, an Earth-bound satellite with
 // inertial speed <= escape speed, and a time correction |rate| <= 0.003.
-// Bounds do not include satellite/clock/oscillator errors or observer motion.
+// These exclude satellite/clock/oscillator errors and observer motion.
 // Invalid inputs return infinity. Convert km/s to Hz with frequency/c.
 RegionBounds region_bounds(const Position& center, double radius_miles);
+
+// Common-height RX search only. Intersect the speed-only bound with the
+// Earth-fixed velocity projection when available. Uplink and overlap checks
+// keep the original region_bounds allowance.
+RegionBounds rx_region_bounds(const Position& center, double radius_miles);
+
+// Change in range rate due solely to the sight line rotating when either
+// endpoint is displaced within a 3-D ball. Assumes an unchanged velocity.
+double sight_rate_error_km_s(const Position&, double displacement_km);
 
 // Instantaneous radial-velocity change for a stationary receive area with
 // uncertain height (-1 to +10 km, including the center). The radius is an

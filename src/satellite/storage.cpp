@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <numbers>
 #include <ranges>
 #include <set>
 #include <sstream>
@@ -792,10 +793,65 @@ void Predictions::retain_session_learning(const Predictions& session, const Pred
     }
 }
 
+namespace {
+// Only publication events participate. Accumulate closely spaced epochs
+// until a comparison is meaningful and use one anchor per catalog object.
+void compare_publication(Predictions& data, std::map<int, Orbit>& anchors,
+                         int id, const Elements& elements) {
+    const auto current = data.elements.find(id);
+    if (current == data.elements.end() || current->second == elements) return;
+    const Orbit newer(elements), previous(current->second);
+    auto& anchor = anchors.try_emplace(id, previous).first->second;
+    const double utc = newer.epoch_utc();
+    const double days = (utc - anchor.epoch_utc()) / 86400.;
+    if (utc <= previous.epoch_utc() + .01 || days > 28.) {
+        // Rollback, conflicting replacement or a long gap starts a new series.
+        data.historical_disagreement.erase(id);
+        anchor = newer;
+        return;
+    }
+    if (days < .5) {
+        // A rapid publication is not an independent vote for low error.
+        const auto guard = data.historical_disagreement.find(id);
+        if (guard != data.historical_disagreement.end() && guard->second.elements == current->second)
+            guard->second.elements = elements;
+        return;
+    }
+    data.historical_disagreement.erase(id);
+    const auto prior = anchor;
+    anchor = newer;
+    // At the newer orbit's subpoint its entire range is vertical. The old
+    // forecast's horizontal distance and height difference give the full
+    // 3-D separation, independent of station position and beacon data.
+    const auto sub = newer.at(utc, {});
+    if (!sub) return;
+    const Site site{sub->latitude_deg, sub->longitude_deg, 0};
+    const auto old = prior.at(utc, site);
+    const auto now = newer.at(utc, site);
+    if (!old || !now) return;
+    const double el = old->elevation_deg * std::numbers::pi / 180.;
+    const double km = std::hypot(old->range_km * std::cos(el),
+                                 old->range_km * std::sin(el) - now->range_km);
+    if (std::isfinite(km) && km > 1.)
+        data.historical_disagreement.emplace(id, PredictionGuard{elements, std::min((km-1.)/days, 1000.)});
+}
+} // namespace
+
+Orbit Predictions::tracking_orbit(int norad) const {
+    const auto& element = elements.at(norad);
+    Orbit orbit(element);
+    if (const auto it = historical_disagreement.find(norad);
+        it != historical_disagreement.end() && it->second.elements == element &&
+        std::isfinite(it->second.km_per_day) && it->second.km_per_day > 0)
+        return orbit.with_disagreement(it->second.km_per_day);
+    return orbit;
+}
+
 Predictions load_latest(const std::filesystem::path& dir) {
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
     Predictions result;
     result.elements = builtin_elements();
+    std::map<int, Orbit> anchors;
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec)) {
         if (ec) result.warnings.push_back("Cannot inspect satellite directory: " + ec.message());
@@ -848,7 +904,11 @@ Predictions load_latest(const std::filesystem::path& dir) {
                 } else it->second.precise = orbit.precise;
             }
         });
-        if (!event.elements.empty()) apply_event(result, event, Event::elements);
+        if (!event.elements.empty()) {
+            for (const auto& [id, elements] : event.elements)
+                compare_publication(result, anchors, id, elements);
+            apply_event(result, event, Event::elements);
+        }
         read(group.local, [&](const auto& bytes) {
             const auto local = parse_snapshot(bytes, result);
             if (!apply_event(result, local.data, local.kind) || !local.compatible)
@@ -1107,6 +1167,7 @@ int import_elements(Predictions& p, std::string_view text) {
         auto old = p.elements.find(id);
         if (old == p.elements.end() || old->second != e) {
             p.elements[id] = std::move(e);
+            p.historical_disagreement.erase(id);
             clear_learning(p, id);
             ++count;
         }

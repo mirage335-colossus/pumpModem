@@ -78,9 +78,16 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
         const double hz=*estimate.rate_km_s*rf/299792.458;
         text+="±"+std::to_string(std::max(1L,std::lround(std::ceil(hz))))+" Hz";
         text+=now?" now":" peak";
+        if(estimate.orbit_rate_km_s&&estimate.site_rate_km_s) {
+            const auto component=[&](double rate) {
+                return std::max(0L,std::lround(std::ceil(std::abs(rate)*rf/299792.458)));
+            };
+            text+=" · orbit "+std::to_string(component(*estimate.orbit_rate_km_s))+" site "+
+                  std::to_string(component(*estimate.site_rate_km_s));
+        }
     } else text+="—";
     if(estimate.rate_km_s||estimate.start_seconds) {
-        text+=" · est. ";
+        text+=estimate.historical?" · hist. ":" · est. ";
         switch(estimate.source) {
         case PassUncertainty::elements:text+="TLE";break;
         case PassUncertainty::corrected:text+="Fit (age)";break;

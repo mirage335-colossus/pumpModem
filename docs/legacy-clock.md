@@ -469,10 +469,17 @@ pending station edits stay unapplied.
 
 Only direct LEO FT4 presets qualify. The scanner checks visibility and modeled downlink
 Doppler uncertainty at both ends of a 7.5 s interval, including a 250 Hz
-maximum uncertainty screen. Elements must be no more than seven days old
-and no more than a day in the future, or older elements must have a
-current validated local orbit adjustment. The receiver repeats the
-check at the observed transmission before admission. This screening
+maximum uncertainty screen. The elements can be at most a day in the
+future. Without a validated local correction covering the whole slot,
+the [estimated displacement](matrix-satellite.md#offline-forecast-uncertainty)
+must stay within 8 km at both ends. This preserves the original seven-day
+budget for generic elements. With matching orbital parameters it allows
+up to about 23 days for AO-7, 17 for RS-44 and 14 for FO-29. Recent
+disagreement or fast orbital changes can shorten the interval. For
+example, the higher-variability JO-97 and AO-73 scenarios reach the
+limit after about two days. This screen governs receive-only calibration.
+It does not change the general pass list or authorize any transmission.
+The receiver repeats the check at the observed transmission before admission. This screening
 cannot establish satellite identity, relay stability or actual accuracy.
 It does not download orbital elements.
 

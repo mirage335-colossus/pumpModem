@@ -1,4 +1,6 @@
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/region.hpp"
+#include "datapump/satellite/orbit_error.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -63,12 +65,19 @@ void estimated_receiver() {
         const auto o=orbit(m.norad);
         const double t=o.epoch_utc();
         const auto passes=predict_passes(o,site,t,86400);
-        const auto slots=[&](AreaVelocity model) {
+        const auto slots=[&](AreaVelocity model,bool old=false) {
             unsigned n=0;
             for(const auto& p:passes) {
                 const double start=std::ceil((std::max(t,p.start_utc)-.452)/7.5)*7.5+.452;
                 for(double slot=start;slot+7.5<=std::min(t+86400,p.end_utc);slot+=7.5) {
                     const auto fits=[&](double utc) {
+                        if(old) {
+                            // Before projection, even the site term alone
+                            // exceeded the screen at the nominal position.
+                            auto q=o.at(utc,site).value();
+                            q.fixed_speed_km_s=-1;
+                            return region_bounds(q,200).rate_error_km_s*m.downlink_hz/299792.458<=250.;
+                        }
                         const auto u=pass_uncertainty(o,site,utc,{},5,200,{}, {},model);
                         return u.rate_km_s&&*u.rate_km_s*m.downlink_hz/299792.458<=250.;
                     };
@@ -77,9 +86,11 @@ void estimated_receiver() {
             }
             return n;
         };
-        const auto before=slots(AreaVelocity::conservative),after=slots(AreaVelocity::projected_terrain);
-        std::cout<<m.name<<" qualifying regional FT4 intervals "<<before<<" -> "<<after<<'\n';
-        check(!before&&after>0,"No useful FT4 windows recovered for a 200-mile estimate");
+        const auto before=slots(AreaVelocity::conservative,true);
+        const auto common=slots(AreaVelocity::conservative),terrain=slots(AreaVelocity::projected_terrain);
+        std::cout<<m.name<<" qualifying regional FT4 intervals "<<before<<" -> "<<common
+                 <<" (unknown terrain "<<terrain<<")\n";
+        check(!before&&terrain>0&&common>=terrain,"Incorrect FT4 windows for a 200-mile estimate");
         const auto invalid=[&](Site s,Adjustment a) {
             return !pass_uncertainty(o,s,t,{},5,200,a,{},AreaVelocity::projected_terrain).rate_km_s;
         };
@@ -143,6 +154,14 @@ void uncertainty() {
     check(area.start_seconds&&area.rate_km_s&&
           *area.start_seconds>*parent.start_seconds&&*area.rate_km_s>*parent.rate_km_s,
           "station radius did not expand uncertainty");
+
+    check(area.historical&&area.orbit_rate_km_s==parent.rate_km_s&&parent.site_rate_km_s==0.&&
+          area.site_rate_km_s&&*area.site_rate_km_s>0&&
+          *area.rate_km_s==*area.orbit_rate_km_s+*area.site_rate_km_s,
+          "orbital and station components are not independent");
+    const auto guard=pass_uncertainty(o.with_disagreement(3.),site,now,raw.front(),5,0);
+    check(guard.rate_km_s&&*guard.rate_km_s>*parent.rate_km_s&&guard.start_seconds&&
+          *guard.start_seconds>*parent.start_seconds,"publication disagreement ignored");
 
     const Adjustment fit{30.,0.,now};
     const auto passes=predict_passes(o,site,now,7200,fit);

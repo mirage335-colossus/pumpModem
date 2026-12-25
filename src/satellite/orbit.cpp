@@ -328,6 +328,7 @@ double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
 MeanElements Orbit::mean_elements() const { return impl_->mean; }
 GeneralPerturbations Orbit::gp() const { return impl_->full; }
+bool Orbit::published() const {return impl_->source_tle||impl_->export_alpha5;}
 
 Elements Orbit::tle(int number) const {
     if (impl_->source_tle) {

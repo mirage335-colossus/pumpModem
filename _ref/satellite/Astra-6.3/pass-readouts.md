@@ -1,5 +1,10 @@
 # Reading raw Doppler uncertainty and controlling an uplink
 
+**Forecast update, 25 December 2026.** The [archive replay](forecast-aging.md)
+replaces the universal age scenario below for supported orbits and adds
+a separate projected station contribution. The earlier scenario remains
+the generic sensitivity comparison.
+
 **Uplink rule history.** The [mode-specific amplifier model](transponder-budget.md#how-automatic-drive-is-chosen) superseded the initial 4 W EIRP at 1,000 km example below. The [22 December mean demand calculation](automatic-demand.md) then replaced the earlier LEO drive targets and common 10 W EIRP cap. Under the [current station policy](ic7100-power.md#station-output-at-the-minimum-setting), values through 4 W specify a ceiling or declare effective output at the first step. **Auto** permits drive up to 100% with a gain-dependent floor. The independent orbital comparisons still apply.
 
 20 December 2026, Cedar Park local date. This implementation note accompanies the [orbital evidence review](orbit-forecasts.md), [whole-window sensitivity checks](pass-deficit.md), [IC-7100 register study](ic7100-power.md) and [station clock](station-time.md). These are provisional models for an offline station. Their numerical precision should not be confused with the accuracy of a physical prediction.

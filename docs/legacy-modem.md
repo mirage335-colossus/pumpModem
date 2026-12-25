@@ -159,8 +159,14 @@ uses the current geometry when there is no distinct peak to quote.
 
 These are [model estimates](../_ref/satellite/Astra-6.3/pass-readouts.md#legacy-pass-start-and-receive-doppler),
 including the site radius in the shared station settings (default 5 mi).
-**TLE** uses element age. **Fit** uses a local correction supported by
-beacon measurements. **Fit (age)** retains the correction with the
+**Orbit** and **site** separate the contributions in Hz. Each is rounded
+up for display, so their sum may exceed the displayed total by 1 Hz.
+If the site term dominates, improve the station coordinates and height
+before choosing a smaller radius. The receiver uses the actual projected
+velocity where available and retains a conservative fallback for warped
+trajectories. **TLE** uses element age. **Hist.** marks the
+[spacecraft-specific age scenario](matrix-satellite.md#offline-forecast-uncertainty).
+**Fit** uses a local correction supported by beacon measurements. **Fit (age)** retains the correction with the
 age-based allowance when the data cannot support a narrower estimate.
 **Fit/TLE** means the correction expires between rise and peak.
 

@@ -772,6 +772,67 @@ void tagged_observations() {
         rejected(bad);
     }
 }
+
+void published_disagreement() {
+    TemporaryDirectory tmp;
+    const Orbit original(tle1, tle2);
+    const double base_utc = original.epoch_utc();
+    auto make_update = [&](double elapsed_days, double phase_deg) {
+        auto gp = original.gp();
+        gp.epoch_utc = base_utc + elapsed_days * 86400.;
+        gp.mean_anomaly_deg = std::fmod(gp.mean_anomaly_deg +
+            gp.revs_per_day * elapsed_days * 360. + phase_deg, 360.);
+        const auto lines = Orbit(gp).tle(44909);
+        Predictions p;
+        p.elements.emplace(44909, lines);
+        return p;
+    };
+    constexpr double first_file = 1588291200.; // 2020-05-01 UTC
+    save_predictions(tmp.path, make_update(0., 0.), first_file);
+    save_predictions(tmp.path, make_update(.2, 2.), first_file + 3600.);
+    save_predictions(tmp.path, make_update(.7, 5.), first_file + 7200.);
+    auto loaded = load_latest(tmp.path);
+    require(loaded.historical_disagreement.contains(44909) &&
+            loaded.historical_disagreement.at(44909).km_per_day > 1.,
+            "Cumulative sub-half-day publications did not produce a disagreement guard");
+    const auto guarded = loaded.tracking_orbit(44909);
+    require(guarded.disagreement_km_day() ==
+                loaded.historical_disagreement.at(44909).km_per_day,
+            "Tracking orbit dropped its publication-history guard");
+    TemporaryDirectory fresh;
+    save_predictions(fresh.path, loaded, first_file + 9000.);
+    require(load_latest(fresh.path).tracking_orbit(44909).disagreement_km_day() == 0,
+            "Session-only disagreement was serialized into a prediction file");
+
+    save_predictions(tmp.path, make_update(.8, 5.), first_file + 8100.);
+    save_predictions(tmp.path, make_update(.8, 5.), first_file + 8400.);
+    require(load_latest(tmp.path).tracking_orbit(44909).disagreement_km_day() ==
+                guarded.disagreement_km_day(), "Fast or duplicate updates lost the last comparison");
+    save_predictions(tmp.path, make_update(32., 10.), first_file + 9600.);
+    require(load_latest(tmp.path).tracking_orbit(44909).disagreement_km_day() == 0,
+            "A publication gap longer than four weeks retained an old disagreement");
+    save_predictions(tmp.path, make_update(33., 20.), first_file + 9900.);
+    require(load_latest(tmp.path).tracking_orbit(44909).disagreement_km_day() > 1.,
+            "A comparable publication after a gap did not restore the guard");
+
+    // Replacing the exact element set invalidates the old bound even when a
+    // caller keeps the Prediction object instead of replaying the directory.
+    const auto before = loaded.historical_disagreement.at(44909).km_per_day;
+    const auto replacement = builtin_elements().at(44909);
+    require(import_elements(loaded, replacement.line1 + "\n" + replacement.line2) == 1,
+            "Changed publication fixture was not imported");
+    require(!loaded.historical_disagreement.contains(44909) &&
+            loaded.tracking_orbit(44909).disagreement_km_day() == 0 && before > 0,
+            "Replaced element set retained a stale disagreement guard");
+    // An epoch rollback retires the active pair and its diagnostic.
+    save_predictions(tmp.path, make_update(0., 0.), first_file + 10800.);
+    loaded = load_latest(tmp.path);
+    require(!loaded.historical_disagreement.contains(44909) &&
+            loaded.tracking_orbit(44909).disagreement_km_day() == 0,
+            "Epoch rollback retained a stale disagreement guard");
+    require(!loaded.historical_disagreement.contains(43803),
+            "One satellite's history leaked into another satellite");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -780,7 +841,7 @@ int main(int argc, char** argv) {
         else {
             paths(); mixed_beacons(); radii(); exercise(); prediction_history(); validated_auto_learning();
             learning_fingerprint_format(); receiver_history();
-            relay_persistence(); tagged_observations(); receiver_binding();
+            relay_persistence(); tagged_observations(); receiver_binding(); published_disagreement();
         }
     }
     catch (const std::exception& e) {

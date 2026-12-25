@@ -21,6 +21,54 @@ bool coordinates(double lat, double lon) {
     return std::isfinite(lat) && std::isfinite(lon) &&
         std::abs(lat) <= 90 && std::abs(lon) <= 180;
 }
+
+// Radial-velocity change over a disk for an Earth-fixed satellite velocity.
+// height_spread_km is zero when every receiver shares the center's ellipsoid
+// height, or 11 km when receiver height is unknown in [-1, +10] km.
+double projected_rate_error(const Position& p,double radius_miles,double height_spread_km) {
+    constexpr double inf=std::numeric_limits<double>::infinity();
+    const double speed=p.fixed_speed_km_s,radial=p.range_rate_km_s;
+    if(!std::isfinite(speed)||speed<0||!std::isfinite(radial)||
+       !std::isfinite(p.fixed_up_km_s)||!std::isfinite(p.elevation_deg)||
+       std::abs(p.elevation_deg)>90||!std::isfinite(p.range_km)||p.range_km<=0||
+       !std::isfinite(radius_miles)||radius_miles<0)return inf;
+
+    // Resolve velocity perpendicular to the sight line into geodetic
+    // vertical and horizontal components at the center of the area.
+    const double up=p.fixed_up_km_s-radial*std::sin(p.elevation_deg*rad);
+    const double horizontal2=speed*speed-radial*radial-up*up;
+    if(horizontal2< -1e-10||std::abs(p.fixed_up_km_s)>speed+1e-10)return inf;
+
+    // Bound the WGS-84 path length using a conservative 1.007 scale over the
+    // mean-radius Earth. The extra height spread is zero for region_bounds
+    // and 11 km for the independent unknown-terrain calibration bound.
+    const double arc=1.007*radius_miles*mile_km;
+    const double d=arc+height_spread_km;
+    if(d>=p.range_km)return 2*speed;
+    // A station displacement along the ellipsoid has little vertical
+    // component. Retain the tighter terrain-aware bound near the horizon.
+    const double nearest=p.range_km-d;
+    const double vertical=arc*arc/(2*6334.)+height_spread_km;
+    const double horizontal=std::sqrt(std::max(0.,horizontal2));
+    const double change=d/nearest;
+    const double surface=(horizontal*d+std::abs(up)*vertical)/nearest+
+        .5*std::abs(radial)*change*change;
+    return std::min(surface,sight_rate_error_km_s(p,d));
+}
+}
+
+double sight_rate_error_km_s(const Position& p,double d) {
+    const double speed=p.fixed_speed_km_s,radial=p.range_rate_km_s;
+    if(!std::isfinite(speed)||speed<0||!std::isfinite(radial)||std::abs(radial)>speed+1e-10||
+       !std::isfinite(p.range_km)||p.range_km<=0||!std::isfinite(d)||d<0)
+        return std::numeric_limits<double>::infinity();
+    if(d>=p.range_km)return 2*speed;
+    // The sight direction changes by at most asin(d/range). The transverse
+    // projection changes by sin(angle), the radial one by 1-cos(angle).
+    const double transverse=std::sqrt(std::max(0.,speed*speed-radial*radial));
+    const double sine=d/p.range_km;
+    return transverse*sine+
+        std::abs(radial)*sine*sine/(1+std::sqrt(std::max(0.,1.-sine*sine)));
 }
 
 std::optional<Position> reception_bound(const Position& p, Site center, unsigned radius_miles) {
@@ -108,34 +156,15 @@ RegionBounds region_bounds(const Position& center, double radius_miles) {
     return {speed * unit_change, elevation};
 }
 
+RegionBounds rx_region_bounds(const Position& center, double radius_miles) {
+    auto bound=region_bounds(center,radius_miles);
+    if(std::isfinite(bound.rate_error_km_s))
+        bound.rate_error_km_s=std::min(bound.rate_error_km_s,projected_rate_error(center,radius_miles,0.));
+    return bound;
+}
+
 double projected_rate_error_km_s(const Position& p, double radius_miles) {
-    constexpr double inf=std::numeric_limits<double>::infinity();
-    const double speed=p.fixed_speed_km_s, radial=p.range_rate_km_s;
-    if(!std::isfinite(speed)||speed<0||!std::isfinite(radial)||
-       !std::isfinite(p.fixed_up_km_s)||!std::isfinite(p.elevation_deg)||
-       std::abs(p.elevation_deg)>90||!std::isfinite(p.range_km)||p.range_km<=0||
-       !std::isfinite(radius_miles)||radius_miles<0)return inf;
-
-    // Resolve velocity perpendicular to the sight line into geodetic
-    // vertical and horizontal components at the center of the area.
-    const double up=p.fixed_up_km_s-radial*std::sin(p.elevation_deg*rad);
-    const double horizontal2=speed*speed-radial*radial-up*up;
-    if(horizontal2< -1e-10||std::abs(p.fixed_up_km_s)>speed+1e-10)return inf;
-    const double horizontal=std::sqrt(std::max(0.,horizontal2));
-
-    // At fixed height the normal-arc scale is at most 6410/6371.0088
-    // and the minimum curvature radius exceeds 6334 km. Bound the
-    // vertical sag of that arc, then allow for unequal station heights.
-    const double arc=1.007*radius_miles*mile_km;
-    const double d=arc+11., vertical=arc*arc/(2*6334.)+11.;
-    const double nearest=p.range_km-d;
-    if(nearest<=0)return 2*speed;
-    // Changing the sight unit vector u by du changes its projection
-    // along u by -|du|²/2. Its transverse part is the transverse station
-    // displacement divided by the new range. Keep both contributions.
-    const double change=d/nearest;
-    return std::min(2*speed,(horizontal*d+std::abs(up)*vertical)/nearest+
-                            .5*std::abs(radial)*change*change);
+    return projected_rate_error(p,radius_miles,11.);
 }
 
 bool same_region_click(Site previous, Site candidate, unsigned width, unsigned height) {

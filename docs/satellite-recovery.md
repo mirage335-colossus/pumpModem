@@ -8,6 +8,12 @@ further software development. Recovery starts in **Simulation**, with
 transmission off. Entering it releases the ordinary modems and cancels any
 scheduled Matrix send.
 
+For published orbits, **Predictions** separates the orbit and station
+contributions to peak receive Doppler uncertainty in Hz. **Historical
+sensitivity** uses [archived forecast comparisons](matrix-satellite.md#offline-forecast-uncertainty).
+A blind fit cannot inherit a catalog object's longer listening window
+from its number alone. Use its independent pass checks to assess it.
+
 ## Export a recovered orbit
 
 1. Open **TLE export** after a later pass has checked a blind orbital fit.

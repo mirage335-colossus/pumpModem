@@ -2,6 +2,11 @@
 
 This chapter assesses the preferred open-loop route for Matrix Modem on an amateur linear transponder. Public orbit data can remove most of the predictable motion. The accuracy of the remaining frequency and rate depends on the object, the age and provenance of the orbit, the observer, and the geometry of the pass. No independent precision ephemeris for the amateur transponders was found in the literature reviewed here. The examples below establish scales and failure mechanisms, with no universal age limit or promised acquisition probability.
 
+**25 December 2026 update.** The [dated SGP4 replay](forecast-aging.md)
+tests distinct age profiles and applies the projected velocity bound to
+ordinary receive estimates as well as the FT calibration scan. The
+transmit calculations keep the former bound.
+
 ## What the evidence measures
 
 Orbit position error, radial velocity error, predicted carrier error and message success are different quantities. A kilometre of position error can have very different frequency consequences depending on direction and geometry. The frequency of a received beacon also includes oscillator and propagation effects. An orbit study alone cannot establish the error of a transponder signal.

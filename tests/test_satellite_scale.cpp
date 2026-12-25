@@ -252,13 +252,21 @@ void check_matrix_window() {
 
 int main() try {
     using datapump::gui::legacy_ui::detail::ft4_prediction_quality;
-    check(ft4_prediction_quality(3600,false,10,25,24,180),
+    const auto elements=satellite::builtin_elements();
+    const satellite::Orbit jo(elements.at(43803)),rs(elements.at(44909));
+    check(ft4_prediction_quality(rs,14*86400,false,10,25,24,180)&&
+          !ft4_prediction_quality(rs,18*86400,false,10,25,24,180)&&
+          !ft4_prediction_quality(rs.with_disagreement(1.),14*86400,false,10,25,24,180)&&
+          !ft4_prediction_quality(rs,-86401,true,10,25,24,180)&&
+          !ft4_prediction_quality(rs,14*86400,false,10,25,24,251),
+          "extended FT4 listen window violated displacement, age or Doppler screen");
+    check(ft4_prediction_quality(jo,3600,false,10,25,24,180),
           "fresh LEO FT4 calibration window was rejected");
-    check(ft4_prediction_quality(20*86400,true,10,25,24,180),
+    check(ft4_prediction_quality(jo,20*86400,true,10,25,24,180),
           "validated passive prediction could not extend stale elements");
-    check(!ft4_prediction_quality(8*86400,false,10,25,24,180)&&
-          !ft4_prediction_quality(3600,false,10,25,24,251)&&
-          !ft4_prediction_quality(3600,false,10,25,9,180),
+    check(!ft4_prediction_quality(jo,8*86400,false,10,25,24,180)&&
+          !ft4_prediction_quality(jo,3600,false,10,25,24,251)&&
+          !ft4_prediction_quality(jo,3600,false,10,25,9,180),
           "stale, uncertain-Doppler or ending-below-horizon FT4 was admitted");
     check_grid();
     check_references();

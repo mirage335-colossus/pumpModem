@@ -26,11 +26,21 @@ struct BeaconSample {
     bool operator==(const BeaconSample&) const = default;
 };
 
+struct PredictionGuard {
+    Elements elements;
+    double km_per_day = 0;
+};
+
 struct Predictions {
     // Local receiver fingerprint for all learned evidence, including fits
     // and relay records without individual receiver tags. Zero is unknown.
     std::uint64_t receiver_tag = 0;
     std::map<int, Elements> elements;
+    // Session-only guard derived from disagreement between successive
+    // published element epochs. It is deliberately excluded from snapshots.
+    // A newer valid publication replaces the comparison. Waiting does not
+    // make an old pair appear more accurate.
+    std::map<int, PredictionGuard> historical_disagreement;
     std::map<int, Adjustment> adjustments;
     // At most 96 samples per object, in strictly increasing UTC order.
     // Clear these and adjustments when the site changes.
@@ -63,6 +73,10 @@ struct Predictions {
         std::uint64_t receiver_tag;
     };
     std::map<int, Validation> validations;
+
+    // Construct the currently selected element set with its same-session
+    // publication-history guard, if one has been observed.
+    Orbit tracking_orbit(int norad) const;
 
     // Only call for a completed fit against this exact site and orbit.
     // A rejected later validation retires a previously accepted trajectory.

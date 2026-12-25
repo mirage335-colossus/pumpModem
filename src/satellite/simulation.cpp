@@ -375,7 +375,7 @@ struct SurveyScene::Impl {
         // Use the same geometric envelope throughout one dwell. Changes in
         // an instantaneous error estimate must not cut a burst in half.
         const auto anchor=config.operation=="listen"?position(i,listening_anchor(t)):p;
-        const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
+        const auto error=rx_region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
         const double offset=config.operation=="listen"&&!beacon&&!config.monitor_hz?
             dwell.offset(m,error,t,config.ft_intensive):0.;
         const bool cw=!scan&&beacon&&direct_carrier(m);

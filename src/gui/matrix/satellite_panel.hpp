@@ -139,6 +139,10 @@ private:
         double beacon_slot=-1;
         std::optional<double> held_bias;
         satellite::Recovery recovery;
+        // Re-evaluate the direct-beacon residual only on new evidence or a
+        // changed correction, never at the radio-control refresh cadence.
+        satellite::Adjustment assessed_fit{};
+        std::optional<satellite::Recovery::Spread> residual;
         satellite::RelayTracking relay_track;
         satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
         double last_use=0;

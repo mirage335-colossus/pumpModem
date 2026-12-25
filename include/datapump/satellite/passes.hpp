@@ -20,16 +20,17 @@ struct Pass {
     bool continuous=false;
 };
 
-// Sensitivity to along-track error and station radius. Compare opposite
-// phase displacements about the forecast, not the correction magnitude.
+// Sensitivity to orbital error and station radius. Compare opposite phase
+// displacements and, where available, a 3-D displacement scenario.
 // Missing start means no reliable rising crossing of the selected cutoff.
 struct PassUncertainty {
     std::optional<double> start_seconds, rate_km_s;
     enum Source { elements, corrected, measured, mixed } source=elements;
+    std::optional<double> orbit_rate_km_s, site_rate_km_s;
+    bool historical=false; // archival sensitivity, not a probability
 };
-// The FT receive scan can bound a coarse estimated area using the actual
-// projected velocity and a terrain allowance. Other callers keep their
-// existing common-height, conservative LEO speed assumption.
+// Normal areas use common ellipsoid height and projected velocity where
+// known. Coarse FT location estimates additionally need a terrain allowance.
 enum class AreaVelocity { conservative, projected_terrain };
 // The downlink reference is culmination, or now for continuous visibility
 // and the no-pass fallback. Multiply rate by the mode RF / c to obtain Hz.

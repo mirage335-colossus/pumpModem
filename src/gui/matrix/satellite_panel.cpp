@@ -12,6 +12,7 @@
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/orbit_error.hpp"
+#include "datapump/satellite/passes.hpp"
 #include "../legacy/world_map.hpp"
 #include "datapump/matrix/modem.hpp"
 #include "datapump/satellite/region.hpp"
@@ -516,7 +517,7 @@ void SatellitePanel::initialize() {
 }
 void SatellitePanel::rebuild() {
     std::map<int,Orbit> next;
-    for(const auto& [id,el]:predictions_.elements)next.try_emplace(id,el);
+    for(const auto& [id,el]:predictions_.elements)next.try_emplace(id,predictions_.tracking_orbit(id));
     orbits_=std::move(next);
     restore_history(now());
 }
@@ -541,6 +542,7 @@ void SatellitePanel::restore_history(double utc) {
            saved!=predictions_.relay_observations.end())
             entries_[i].relay_track.seed(orbits_.at(mode.norad),*predictions_.site,mode,
                                          predictions_.radius_miles,saved->second,utc);
+        entries_[i].assessed_fit={};
         const auto found=predictions_.observations.find(mode.norad);
         if(found==predictions_.observations.end())continue;
         for(const auto& sample:found->second)if(sample.beacon_hz==mode.beacon_hz)
@@ -935,6 +937,7 @@ void SatellitePanel::reset_receiver(bool hardware_changed) {
     }
     for(auto& e:entries_) {
         if(hardware_changed)e.recovery.reset();
+        e.assessed_fit={};
         e.fit_result=ReferenceProgress::collecting;
         e.beacon_parent={};
         e.relay_track={};
@@ -957,7 +960,7 @@ void SatellitePanel::reset_observations() {
     simulated_={};
     release();
     for(auto& e:entries_) {
-        e.recovery.reset();e.beacon_slot=-1;
+        e.recovery.reset();e.assessed_fit={};e.beacon_slot=-1;
         e.relay_track={};e.beacon.reset();e.auxiliary.reset();e.restored_center=false;e.beacon_parent={};
         e.fit_result=ReferenceProgress::collecting;
     }
@@ -1866,6 +1869,7 @@ void SatellitePanel::observe(double utc) {
         }
         if(motion==BeaconTrack::Motion::moving&&reference_hz==m.beacon_hz&&direct_carrier(m)) {
             if(!scan&&e.beacon.bias(d.utc))e.restored_center=false;
+            e.assessed_fit={};
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
             auto fit=submit_beacon_measurement(e.recovery,predictions_,orbits_.at(m.norad),
                 *predictions_.site,m,trajectory,d.utc,rf,beacon_receiver_tag(receiver_serial_),scan,!fit_.valid());
@@ -2972,9 +2976,21 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const double tx_lo=m.norad==43700?tx_lo_:0.;
             const double scan_rf=scan?(beacon_tile_||m.beacon_only?scan_beacon_hz(m,scan_time_):scan_center_hz(m,scan_time_)):0.;
             const auto bounds=region_bounds(p,predictions_.radius_miles);
-            const double guard=down*bounds.rate_error_km_s/c;
+            const double guard=down*rx_region_bounds(p,predictions_.radius_miles).rate_error_km_s/c;
+            PassUncertainty uncertainty;
+            if(!scan&&!simulate&&!m.geostationary()) {
+                const auto& orbit=orbits_.at(m.norad);
+                const auto fit=correction(m.norad,utc);
+                auto& entry=entries_[i];
+                if(fit!=Adjustment{}&&fit!=entry.assessed_fit) {
+                    entry.residual=entry.recovery.spread(orbit,fit,predictions_.radius_miles);
+                    entry.assessed_fit=fit;
+                }
+                uncertainty=pass_uncertainty(orbit,station,utc,{},0,predictions_.radius_miles,fit,
+                    fit!=Adjustment{}?entry.residual:std::nullopt);
+            }
             const auto anchor=listen&&!beacon?position(i,listening_anchor(utc)):std::nullopt;
-            const double window_guard=anchor?down*region_bounds(*anchor,predictions_.radius_miles).rate_error_km_s/c:guard;
+            const double window_guard=anchor?down*rx_region_bounds(*anchor,predictions_.radius_miles).rate_error_km_s/c:guard;
             double extra=0;
             if(listen&&!beacon&&!survey_hz_) {
                 if(simulation_)extra=simulated_.listening_offset_hz;
@@ -3020,11 +3036,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(operation=="track"&&!m.receive_only()) {
                 if(controlled&&!transmitting&&!transfer_&&!configured.rx_hz&&!m.geostationary()&&
                    accepted_channel_==up&&matrix_radius_hz&&receiving_word_seconds>0&&(p.elevation_deg>=0||hold_rx)) {
-                    // Compare an age-based sensitivity case with the active
-                    // waveform's real aperture. A fit that is already in q is
-                    // not another independent error to charge.
-                    const auto scenario=orbit_error(orbits_.at(m.norad),station,utc,down);
-                    const double excess=.5e-6*(down+up)+guard+(!scenario?0.:scenario->hz)-*matrix_radius_hz;
+                    // Compare residual uncertainty around the tuned trajectory
+                    // with the waveform aperture. If phase is ambiguous, use
+                    // the full bounded sweep rather than assuming zero error.
+                    const double allowance=uncertainty.rate_km_s?
+                        down* *uncertainty.rate_km_s/c:18.* *matrix_radius_hz;
+                    const double excess=.5e-6*(down+up)+allowance-*matrix_radius_hz;
                     window=acquisition_.window(i,up,rx_trim,learned.has_value(),*matrix_radius_hz,
                                                receiving_word_seconds,excess,utc,
                                                applied_profile?applied_profile->mfsk_interleave_depth():1,hold_rx);
@@ -3308,6 +3325,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const double up_error=up*bounds.rate_error_km_s/c/(q*(q-bounds.rate_error_km_s/c));
             s<<'\n'<<predictions_.radius_miles<<" mi · site Doppler RX ±"<<number(std::ceil(guard))<<" Hz";
             if(!plan.receive_only)s<<" · TX ±"<<number(std::ceil(up_error))<<" Hz";
+            if(uncertainty.orbit_rate_km_s)
+                s<<" · orbit RX ±"<<number(std::ceil(down* *uncertainty.orbit_rate_km_s/c))
+                 <<" Hz "<<(uncertainty.source==PassUncertainty::measured?"fit":
+                            uncertainty.historical?"historical":"est.");
+            else if(!scan&&!simulate&&!m.geostationary())s<<" · orbit RX uncertain";
             if(p.elevation_deg<bounds.elevation_error_deg)s<<" · horizon varies";
             if(survey_hz_)s<<" · pinned "<<number(*survey_hz_)<<" Hz nominal";
             else if(listen&&!beacon&&window_guard>1000)s<<" · sweep "<<number(extra)<<" Hz";

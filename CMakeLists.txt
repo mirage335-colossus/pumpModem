@@ -457,7 +457,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     set_tests_properties(gui_legacy_${component} PROPERTIES LABELS "gui")
   endforeach()
   target_link_libraries(test_gui_legacy_ft_catalog PRIVATE datapump_legacy_ftx)
-  foreach(component legacy catalog detector cw beacon_track orbit gp orbital_events recovery rig usb mixer terrain storage monitor map panel capture live region traffic simulation passes link transfer interruptions station_time planning illumination health scale transceiver)
+  foreach(component longevity legacy catalog detector cw beacon_track orbit gp orbital_events recovery rig usb mixer terrain storage monitor map panel capture live region traffic simulation passes link transfer interruptions station_time planning illumination health scale transceiver)
     add_executable(test_satellite_${component} tests/test_satellite_${component}.cpp)
     target_link_libraries(test_satellite_${component} PRIVATE datapump_satellite)
     if(component STREQUAL "panel")
@@ -481,6 +481,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       set_tests_properties(satellite_updater PROPERTIES TIMEOUT 30)
     endif()
   endif()
+  target_compile_definitions(test_satellite_longevity PRIVATE
+    FORECAST_ARCHIVE="${CMAKE_CURRENT_SOURCE_DIR}/_ref/satellite/Astra-6.3/measurements/forecast-aging.tle")
   target_link_libraries(test_satellite_cw PRIVATE datapump_legacy_ftx datapump_legacy)
   # Fixed-time geometry tests link their own dated element snapshot. The
   # production definition lives in a separate static-library object, so it is

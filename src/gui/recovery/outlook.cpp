@@ -91,7 +91,13 @@ std::string outlook(const Sky& sky,std::span<const unsigned> targets,unsigned ra
             text<<"  "<<recovery_utc(p.start_utc)<<"  →  "<<recovery_utc(p.end_utc)<<" UTC   peak "<<p.peak_elevation_deg<<"°";
             const auto uncertainty=satellite::pass_uncertainty(orbit,sky.site,utc,p,5.,radius,a);
             if(uncertainty.start_seconds)text<<"   rise ±"<<*uncertainty.start_seconds<<" s est.";
-            if(uncertainty.rate_km_s)text<<"   RX ±"<<std::round(*uncertainty.rate_km_s*m.downlink_hz/299792.458)<<" Hz est.";
+            if(uncertainty.rate_km_s) {
+                text<<"   RX ±"<<std::round(*uncertainty.rate_km_s*m.downlink_hz/299792.458)<<" Hz est.";
+                if(uncertainty.orbit_rate_km_s&&uncertainty.site_rate_km_s)
+                    text<<" (orbit ±"<<std::round(*uncertainty.orbit_rate_km_s*m.downlink_hz/299792.458)
+                        <<" + site ±"<<std::round(*uncertainty.site_rate_km_s*m.downlink_hz/299792.458)<<" Hz)";
+                if(uncertainty.historical)text<<" · historical sensitivity";
+            }
             text<<'\n';
         }
     }

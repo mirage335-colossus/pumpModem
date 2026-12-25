@@ -163,7 +163,8 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
         // Allow both extrapolation of the measured rate error and fresh
         // along-track growth since validation. Keep the one-km floor.
         const double base=phase_seconds(orbit,p.altitude_km,0);
-        return std::max(base,spread->seconds)+dt*(spread->rate+base/86400.);
+        const double growth=phase_seconds(orbit,p.altitude_km,dt)-base;
+        return std::max(base,spread->seconds)+dt*spread->rate+growth;
     };
     const double t=pass&&!pass->continuous?pass->peak_utc:now;
     const auto peak=model(t);
@@ -172,26 +173,30 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
     if(!p)return result;
     const double seconds=phase(t,*p,peak);
     if(!(seconds>0&&seconds<orbit.period_seconds()/4))return result;
-    double rate=0;
+    const auto displacement=forecast_displacement(orbit,
+        peak!=Adjustment{}&&spread?std::abs(t-peak.reference_utc):t-orbit.epoch_utc());
+    result.historical=displacement.historical;
+    if(area==AreaVelocity::projected_terrain&&(site.altitude_m< -1000||site.altitude_m>10000))return result;
+    const auto regional=[&](const Position& position) {
+        return area==AreaVelocity::projected_terrain?
+            projected_rate_error_km_s(position,radius):rx_region_bounds(position,radius).rate_error_km_s;
+    };
+    double orbit_rate=spatial_rate_error_km_s(orbit,*p,displacement),site_rate=regional(*p);
     for(double sign:{-1.,1.}) {
         auto alternate=peak;
         alternate.shift_seconds+=sign*seconds;
-        auto q=adjusted_position(orbit,t,site,alternate);
+        const auto q=adjusted_position(orbit,t,site,alternate);
         if(!q)return result;
-        double regional;
-        if(area==AreaVelocity::projected_terrain) {
-            if(site.altitude_m< -1000||site.altitude_m>10000)return result;
-            regional=projected_rate_error_km_s(*q,radius);
-        } else {
-            // Keep the actual low speed for GEO.
-            if(orbit.period_seconds()<7200.*2)q->fixed_speed_km_s=-1;
-            regional=region_bounds(*q,radius).rate_error_km_s;
-        }
-        rate=std::max(rate,std::abs(q->range_rate_km_s-p->range_rate_km_s)+regional);
+        orbit_rate=std::max(orbit_rate,std::abs(q->range_rate_km_s-p->range_rate_km_s));
+        site_rate=std::max(site_rate,regional(*q));
     }
     // A rate error changes the line-of-sight speed even at the anchor.
-    if(peak!=Adjustment{}&&spread)rate+=spread->rate/phase_seconds(orbit,p->altitude_km,0);
-    if(std::isfinite(rate))result.rate_km_s=rate;
+    if(peak!=Adjustment{}&&spread)orbit_rate+=spread->rate/phase_seconds(orbit,p->altitude_km,0);
+    if(std::isfinite(orbit_rate+site_rate)) {
+        result.orbit_rate_km_s=orbit_rate;
+        result.site_rate_km_s=site_rate;
+        result.rate_km_s=orbit_rate+site_rate;
+    }
     if(!pass||pass->continuous)return result;
     const double rise=pass->start_utc;
     const auto start=model(rise);
@@ -203,15 +208,28 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
     const double span=std::min(900.,orbit.period_seconds()*.2);
     const double lo=rise-span,hi=std::min(rise+span,t);
     if(!(dt>0&&dt<span&&hi>rise))return result;
+    // Publication differences are 3-D. A cross-track error can move a
+    // shallow rise more than the same displacement along the orbit. Bound
+    // the sight angle at the nearest possible station and solve both edges.
+    // A measured local phase fit still uses its own time perturbations.
+    const bool spatial=start==Adjustment{}&&forecast_displacement(orbit,rise-orbit.epoch_utc()).spatial;
     double largest=0;
     for(double sign:{-1.,1.})for(double side:{-1.,1.}) {
+        if(spatial&&sign!=side)continue;
         auto trial=start;
-        trial.shift_seconds+=sign*dt;
+        if(!spatial)trial.shift_seconds+=sign*dt;
         bool valid=true;
         const auto elevation=[&](double utc) {
             const auto q=adjusted_position(orbit,utc,site,trial);
             if(!q){valid=false;return -90.;}
-            return q->elevation_deg+side*region_bounds(*q,radius).elevation_error_deg;
+            double angle=region_bounds(*q,radius).elevation_error_deg;
+            if(spatial) {
+                const double km=forecast_displacement(orbit,utc-orbit.epoch_utc()).km;
+                const double nearest=q->range_km-1.007*1.609344*radius;
+                if(!(nearest>km)){valid=false;return -90.;}
+                angle+=std::asin(km/nearest)*180./std::numbers::pi;
+            }
+            return q->elevation_deg+side*angle;
         };
         // A grazing pass may disappear under one perturbation. Do not
         // silently substitute the next orbit or display a precise start.
@@ -219,7 +237,7 @@ PassUncertainty pass_uncertainty(const Orbit& orbit,Site site,double now,std::op
         const double shifted=crossing(elevation,lo,hi,minimum,true);
         if(!valid||model(shifted)!=start)return result;
         largest=std::max(largest,std::abs(shifted-rise));
-        if(!radius)break;
+        if(!radius&&!spatial)break;
     }
     result.start_seconds=largest;
     return result;

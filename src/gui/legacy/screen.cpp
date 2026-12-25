@@ -155,11 +155,11 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     tab(C::legacy_sat_passes,{828,53,164,22},"Passes","Preview the next 24 hours. Use Pass list to filter by operation and target.");
     tab(C::legacy_sat_setup,{992,53,188,22},"Setup","Show station settings and operating notes.");
     auto list=placed(Kind::list,F::legacy_sat_list,"Satellites · click to select",Slot::none,page,
-        "Choose a satellite to follow. Elevation and RX dial (MHz) are live predictions. Start and RX Doppler are estimated uncertainties at rise and peak for the current or next pass in 24 h. Without a pass, Doppler is for now. Beacon observations can refine the orbit.");
+        "Choose a satellite to follow. Elevation and RX dial (MHz) are live predictions. Start and RX Doppler are estimated uncertainties at rise and peak for the current or next pass in 24 h. Without a pass, Doppler is for now. Orbit and site contributions are in Hz. Hist. uses archived orbit comparisons. Beacon observations can refine the orbit.");
     list.list_row_height=40;list.scrollable=list.hide_label=true;
     add(list,{644,78,536,237});
     auto passes=placed(Kind::list,F::legacy_sat_passes,"Predicted passes",Slot::none,page,
-        "Station time, peak, duration and wait. Estimated start and peak RX Doppler uncertainties include orbit and site radius. A dash means no reliable crossing. Select a pass to preview its peak. The radio stays live.");
+        "Station time, peak, duration and wait. Estimated start and peak RX Doppler uncertainties include orbit and site radius, shown separately in Hz. Hist. uses archived orbit comparisons. A dash means no reliable crossing. Select a pass to preview its peak. The radio stays live.");
     passes.list_row_height=40;passes.scrollable=passes.hide_label=true;
     passes.purpose=ControlPurpose::presentation;
     add(passes,{644,78,536,237});

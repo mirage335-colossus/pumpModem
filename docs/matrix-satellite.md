@@ -316,8 +316,9 @@ predictions clears this history. The scrollbar does not replay audio.
   indicates continuously visible qualifying geometry. **None** means no
   qualifying peak in the cached six-to-seven-day forecast.
 - **Orb ~** shows a [raw downlink Doppler sensitivity estimate](../_ref/satellite/Astra-6.3/pass-readouts.md).
-  Assume an along-track displacement of 1 km plus 1 km per day from the
-  element epoch. A current direct-reference correction replaces this label
+  The [offline age model](#offline-forecast-uncertainty) accounts for the
+  spacecraft and disagreement between recent local publications.
+  A current direct-reference correction replaces this label
   with **Fit**, the absolute difference between raw and adjusted Doppler.
   Both are evaluated at the common peak, or now if it has passed. Without
   common visibility the comparison uses the next local peak or now.
@@ -1575,10 +1576,13 @@ can stand in for a circle too small to draw. Use the mileage label for size.
 Save predictions to keep the center and radius. Snapshots without a radius
 assume 5 miles. Older versions may skip a snapshot saved with **Exact site**.
 
-The RX and TX ± values estimate how far Doppler can change across the area
-at the displayed instant. They assume a stationary operator at the same
-height. Terrain, clock and orbit errors, oscillators, the remote station and
-motion of the operator are additional uncertainties. If **horizon varies**
+The **site Doppler RX** and **TX** values estimate how far Doppler can
+change across the area at the displayed instant. They assume a stationary
+operator at the same height. The receiver uses the projected satellite
+velocity when available. The uplink keeps its conservative allowance.
+**Orbit RX** shows the separate orbital contribution for the active
+LEO downlink. Terrain, clock errors, oscillators, the remote station and
+motion of the operator add further uncertainty. If **horizon varies**
 appears, the center cannot establish visibility for everyone in the disk.
 Compare the RX value with the indicated Matrix carrier search while tracking.
 An area may exceed the available search even near the center of a pass.
@@ -1981,6 +1985,44 @@ UTC instants, measured in the same local Cartesian frame.
 This quantifies only rounding. Neither trajectory is a measured position.
 Atmospheric drag changes, maneuvers and uncertainty in the original fit
 remain. These examples give no basis for lengthening the update interval.
+
+### Offline forecast uncertainty
+
+A week-old orbit can be useful when the receiver knows where to look.
+[Replaying older publications against later ones](../_ref/satellite/Astra-6.3/forecast-aging.md)
+supports slower initial growth for AO-7, RS-44 and FO-29 within their
+observed orbital ranges. For example, at seven days the RS-44 scenario
+allows 2.13 km of displacement, down from 8 km. By four weeks it allows
+19 km. For JO-97, AO-73, TO-108 and SO-50, the same study found much
+larger excursions. Allow wider searches and refresh those elements often.
+The seven-day warning remains a prompt to check the source.
+
+Near rise and set, a small change in viewing direction can affect the
+received frequency even when moving the satellite along its track makes
+little difference. For the characterized orbits the receiver uses the
+larger of the phase estimate and an estimate allowing for displacement
+in any direction and a change in orbital velocity.
+
+A fresh local publication can show that the previous forecast was off.
+On loading the history, the receiver compares the two orbits at the
+later epoch. Disagreement can widen the allowance for that satellite
+alone. This comparison adds no file and makes no change to the published
+orbit. The built-in estimates work with no local history.
+
+**Orbit RX** uses the residual spread of a supported direct-beacon fit
+when available, including the error on later verification passes. The
+receiver already tunes to the fitted path. It does not charge the entire
+correction again as uncertainty. A missing or ambiguous estimate retains
+the bounded search. The **Fit** number in the satellite list still shows
+the difference from the raw orbit.
+
+These estimates guide listening. They give no probability of contact.
+Generic sensitivity uses 1 km at epoch plus 1 km per elapsed day.
+This can seriously underestimate errors after maneuvers, particularly
+for the ISS or a station-kept spacecraft such as QO-100. Check the latest
+published orbit before relying on visibility or planning an uplink.
+Neither the passive correction lifetime nor the transmit overlap checks
+are extended.
 
 ### Save, reload or undo changes
 

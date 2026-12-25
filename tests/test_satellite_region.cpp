@@ -95,6 +95,93 @@ void reception_containment() {
     check(!reception_bound(p,{0,0,0},0),"invalid range accepted");
 }
 
+void projected_common_height_bound() {
+    const auto elements=builtin_elements();
+    const auto& e=elements.at(44909);
+    const Orbit orbit(e.line1,e.line2);
+    const double t=orbit.epoch_utc()+600.;
+    const auto subpoint=orbit.at(t,{});
+    check(subpoint.has_value(),"missing projection fixture");
+    const Site sub{ subpoint->latitude_deg,subpoint->longitude_deg,0. };
+    bool tightened=false;
+    for(const double wanted_elevation:{89.,5.,.05}) {
+        // Walk east from the sub-satellite point to establish overhead, near
+        // horizon, and grazing geometries from actual propagated positions.
+        double lo=0.,hi=3000.;
+        for(;;) {
+            const Site candidate=reception_site(sub,hi/6371.0088,std::numbers::pi/2,0.);
+            const auto p=orbit.at(t,candidate);
+            check(p.has_value(),"missing elevation bracket position");
+            if(p->elevation_deg<=wanted_elevation)break;
+            hi*=1.5;
+            check(hi<19000.,"could not bracket requested elevation geometry");
+        }
+        Site center_site=sub;
+        for(int i=0;i<55;++i) {
+            const double distance=(lo+hi)*.5;
+            const Site candidate=reception_site(sub,distance/6371.0088, std::numbers::pi/2,0.);
+            const auto p=orbit.at(t,candidate);
+            check(p.has_value(),"missing sampled center");
+            if(p->elevation_deg>wanted_elevation)lo=distance;else hi=distance;
+            center_site=candidate;
+        }
+        const auto center=orbit.at(t,center_site);
+        if(!center||std::abs(center->elevation_deg-wanted_elevation)>=.1)
+            throw std::runtime_error("could not form requested elevation geometry: target="+
+                std::to_string(wanted_elevation)+" actual="+
+                std::to_string(center?center->elevation_deg:-999.));
+        for(const double radius:{5.,50.,200.}) {
+            const auto bound=rx_region_bounds(*center,radius);
+            check(std::isfinite(bound.rate_error_km_s),"common-height bound unavailable");
+            const double displacement=radius*mile_km*1.002;
+            const double change=displacement<center->range_km?
+                2*std::sin(.5*std::asin(displacement/center->range_km)):2.;
+            const double old=center->fixed_speed_km_s*change;
+            check(bound.rate_error_km_s<=old+1e-12&&
+                  std::abs(region_bounds(*center,radius).rate_error_km_s-old)<1e-12,
+                  "RX projection changed the conservative uplink bound");
+            tightened=tightened||bound.rate_error_km_s<old-1e-8;
+            for(const double fraction:{.5,1.})for(int bearing=0;bearing<360;bearing+=15) {
+                const Site site=reception_site(center_site,
+                    radius*mile_km/6410.*fraction,bearing*rad,center_site.altitude_m);
+                const auto actual=orbit.at(t,site);
+                check(actual&&std::abs(actual->range_rate_km_s-center->range_rate_km_s)<=
+                      bound.rate_error_km_s+1e-9,
+                      "common-height projected bound missed a sampled station");
+            }
+        }
+    }
+    check(tightened,"actual projections did not tighten any sampled geometry");
+
+    // Warped/missing ECEF velocity remains on the conservative speed-only
+    // path. Elevation is independent of that optimization.
+    auto fallback=*orbit.at(t,sub);
+    const double radius=50.;
+    const auto valid=rx_region_bounds(fallback,radius);
+    fallback.fixed_speed_km_s=-1.;
+    fallback.fixed_up_km_s=std::numeric_limits<double>::quiet_NaN();
+    const auto unavailable=rx_region_bounds(fallback,radius);
+    const double displacement=radius*mile_km*1.002;
+    constexpr double a=6378.137,e2=6.6943799901413165e-3;
+    const double lat=fallback.latitude_deg*rad;
+    const double n=a/std::sqrt(1-e2*std::sin(lat)*std::sin(lat));
+    const double satellite_r=std::hypot((n+fallback.altitude_km)*std::cos(lat),
+        (n*(1-e2)+fallback.altitude_km)*std::sin(lat));
+    const double min_curvature=a*(1-e2);
+    const double speed=1.003*std::sqrt(2*398600.4418/
+        std::max(min_curvature,satellite_r-6.))+
+        7.29211514670698e-5*(satellite_r+6.);
+    const double range=fallback.range_km-.5*speed;
+    const double change=displacement<range?
+        2*std::sin(.5*std::asin(displacement/range)):2.;
+    check(std::abs(unavailable.rate_error_km_s-speed*change)<1e-10,
+          "missing velocity did not retain the conservative fallback");
+    check(unavailable.elevation_error_deg==valid.elevation_error_deg,
+          "velocity availability changed visibility bound");
+    check(region_bounds(fallback,0).rate_error_km_s==0,
+          "exact site gained a nonzero Doppler uncertainty");
+}
+
 void clicks() {
     check(region_miles.front()==5 && region_miles.back()==500, "radius choices");
     check(same_region_click({0,179.99,0},{0,-179.99,100},2000,1000), "date line click");
@@ -216,6 +303,7 @@ int main() {
     try {
         clicks();
         reception_containment();
+        projected_common_height_bound();
         containment();
         courtesy();
         std::cout<<"Satellite region checks passed\n";
