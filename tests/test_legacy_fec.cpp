@@ -52,15 +52,40 @@ void vectors() {
         check(recover(wire)==original,"FEC canonical text round trip failed");
     }
     const auto original=canonical(64,true);
-    check(recover(protect(original))==original,"FEC canonical public-key round trip failed");
+    const auto key_wire=protect(original);
+    check(recover(key_wire)==original,"FEC canonical public-key round trip failed");
+    check(recover(key_wire,false).empty(),"Disabled key reception reconstructed a public-key envelope");
+    const auto signed_text=canonical(64);
+    check(recover(protect(signed_text),false)==signed_text,
+          "Disabled key reception suppressed signed text");
+    // Labels are display text. The corrected binary record type must control
+    // whether key contents are reconstructed.
+    auto mislabeled=key_wire;
+    mislabeled.insert(5,"-signature-.");
+    check(recover(mislabeled,false).empty(),"Untrusted key labels bypassed disabled key reception");
+    mislabeled=protect(signed_text);
+    mislabeled.insert(5,"-pubkey-.");
+    check(recover(mislabeled,false)==signed_text,"A forged label suppressed signed text");
     rejects([]{protect("DPL1.T.00");},"FEC accepted malformed DPL1");
     rejects([]{recover(std::string(protected_wire_limit+1,'a'));},"FEC accepted overlong wire");
-    rejects([]{recover("DPF1.");},"FEC accepted no codeword");
+    for(bool enabled:{false,true})
+        rejects([&]{recover("DPF1.",enabled);},"FEC accepted no codeword");
     auto uppercase=canonical(2);uppercase[7]='F';
     rejects([&]{protect(uppercase);},"FEC accepted noncanonical uppercase hex");
 }
 void disturbances() {
     const auto original=canonical(350),wire=protect(original);const auto pristine=groups(wire);
+    // Each full group ends in two unused bits. Changing only those bits
+    // leaves its decoded CRC intact, but must count as an erasure. Three
+    // such groups in one word exceed the 48-byte correction budget.
+    constexpr std::string_view alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/";
+    auto padded=pristine;
+    for(unsigned i=0;i<3;++i) {
+        const auto index=alphabet.find(padded[i].back());
+        check(padded[i].size()==39&&index<64&&index%4==0,"Expected a canonical full group");
+        padded[i].back()=alphabet[index+1];
+    }
+    rejects([&]{recover(assemble(padded));},"FEC accepted nonzero unused armor bits");
     // Two independently damaged 24-byte groups use the full 48 erasures.
     for(const auto first:{0u,3u,9u}) {
         auto damaged=pristine;damaged[first][8]='!';damaged[first+1][13]='!';

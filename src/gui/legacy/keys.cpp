@@ -89,7 +89,8 @@ struct Keys::Impl {
         std::shared_ptr<legacy::auth::Keyring> ring;
         std::vector<KeyInfo> keys;
         std::filesystem::path directory;
-        std::string inferred,selected,notice,error,reviewed_offer;
+        std::string inferred,selected,notice,error;
+        bool reviewed_offer=false;
         bool infer_callsign=false;
         std::optional<std::filesystem::path> folder;
     };
@@ -408,7 +409,7 @@ bool Keys::activate(C command) {
         p.launch("Accepting the reviewed Legacy public key…",[source,offer](Impl::Result& out,std::stop_token stop) {
             if(stop.stop_requested())return;
             source->approve(offer,offer.collision,true);Impl::snapshot(out,source);
-            out.reviewed_offer=offer.wire();
+            out.reviewed_offer=true;
             out.notice="Accepted public key "+received_row_text(offer.filename)+" as a trust root for this session.";
         });break;
     }
@@ -463,8 +464,9 @@ bool Keys::poll(bool watch_directory) {
                     for(const auto& key:p.keys)if(key.has_private&&key.callsign==completed->inferred) {p.f(F::legacy_identity).selected=key.id;break;}
                 p.rebuild();
             }
-            if(!completed->reviewed_offer.empty())
-                std::erase_if(p.offers,[&](const auto& offer){return offer.wire()==completed->reviewed_offer;});
+            // Only the front offer can be reviewed. While that job runs
+            // edits and rejections are disabled and new offers append.
+            if(completed->reviewed_offer&&!p.offers.empty())p.offers.pop_front();
             if(!completed->error.empty())p.notice("Legacy key operation failed. "+received_row_text(completed->error));
             else {p.notice(std::move(completed->notice));p.show_offer();}
             if(completed->folder&&completed->error.empty()) {

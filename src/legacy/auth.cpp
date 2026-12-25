@@ -33,6 +33,11 @@ constexpr std::string_view suffix=".SQIsign-I--v3.0_2026";
 // Distinguish old signatures over random nonces from UTC-bound signatures.
 constexpr std::string_view domain="DataPump Legacy authentication SQIsign-I--v3.0_2026 UTC-end-v1\n";
 constexpr std::string_view public_suffix=".SQIsign-I--v3.0_2026.pub";
+constexpr std::string_view key_prefix="DPL1.K.";
+constexpr std::size_t public_bytes=sqi::Public{}.size(),signature_bytes=sqi::Signature{}.size();
+// Signer, nonce, short filename, public key and signature in hex, plus dots.
+constexpr std::size_t key_wire_limit=key_prefix.size()+64+32+2*180+2*public_bytes+2*signature_bytes+4;
+constexpr std::string_view stale_utc="Legacy signed UTC outside the 30-second receive window";
 constexpr std::int64_t max_utc=253402300799; // Last second of UTC year 9999.
 [[noreturn]] void fail(std::string_view text) {throw std::runtime_error(std::string(text));}
 bool letter(char c) {return (c>='A'&&c<='Z')||(c>='a'&&c<='z');}
@@ -72,15 +77,14 @@ template<std::size_t N>std::array<unsigned char,N> bytes(std::string_view text) 
 bool fingerprint_ok(std::string_view id) {
     return id.size()==64&&std::all_of(id.begin(),id.end(),[](char c){return digit(c)||(c>='a'&&c<='f');});
 }
-std::vector<std::string_view> split(std::string_view text,char separator,std::size_t maximum) {
-    std::vector<std::string_view> out;
+std::span<const std::string_view> split(std::string_view text,char separator,std::span<std::string_view> out) {
+    std::size_t count=0;
     for(;;) {
-        if(out.size()==maximum)fail("Legacy record has too many fields");
-        const auto at=text.find(separator);out.push_back(text.substr(0,at));
-        if(at==std::string_view::npos)break;
+        if(count==out.size())fail("Legacy record has too many fields");
+        const auto at=text.find(separator);out[count++]=text.substr(0,at);
+        if(at==std::string_view::npos)return out.first(count);
         text.remove_prefix(at+1);
     }
-    return out;
 }
 void validate_date(std::string_view date) {
     if(date.size()!=10||date[4]!='-'||date[7]!='-')fail("Legacy key date must use YYYY-MM-DD");
@@ -195,19 +199,24 @@ struct File {
     Name name;sqi::Public key{};std::optional<sqi::Seed> seed;bool received=false;
     ~File(){if(seed)sqi::erase(*seed);}
 };
-File parse_file(std::string_view content,std::string_view filename) {
+File read_key_file(const fs::path& path,std::string_view filename) {
     if(fingerprint_name(filename)) {
-        File out;out.received=true;out.key=bytes<83>(content);
+        // A received key is one fixed hex field. Never try the local
+        // credential container parser, even if this file is malformed.
+        File out;out.received=true;
+        out.key=bytes<public_bytes>(read(path,2*public_bytes));
         if(!sqi::valid_public(out.key)||received_name(sqi::fingerprint(out.key))!=filename)
             fail("Received Legacy public key does not match its fingerprint");
         return out;
     }
-    const auto parts=split(content,'\n',10);
+    FileText contents{read(path,4096)};
+    std::array<std::string_view,9> storage;
+    const auto parts=split(contents.value,'\n',storage);
     File out;out.name=parse_name(filename);
     const auto count=out.name.private_key?9u:8u;
     if(parts.size()!=count||!parts.back().empty()||parts[0]!="DPLKEY1"||parts[1]!=scheme||parts[2]!=(out.name.private_key?"private":"public")||parts[3]!=out.name.callsign||parts[4]!=out.name.date||(parts[5]!="manual"&&parts[5]!="received"))fail("Not a valid Legacy SQIsign-I--v3.0_2026 key container");
     if(out.name.private_key&&parts[5]!="manual")fail("Received key containers cannot contain a private key");
-    out.received=parts[5]=="received";out.key=bytes<83>(parts[6]);
+    out.received=parts[5]=="received";out.key=bytes<public_bytes>(parts[6]);
     if(!sqi::valid_public(out.key))fail("Legacy SQIsign public key has an invalid encoding or selector");
     if(out.name.private_key) {out.seed=bytes<48>(parts[7]);if(sqi::derive(*out.seed)!=out.key)fail("Legacy private key does not match its public key");}
     return out;
@@ -218,26 +227,51 @@ std::string local_container(const Name& name,const sqi::Public& key,const sqi::S
     return out;
 }
 struct Wire {
-    char kind='T';std::string body,signer,nonce,text,filename;std::optional<sqi::Public> key;sqi::Signature signature{};
+    char kind='T';
+    std::string_view body;
+    std::string signer,text,filename,key_id,callsign;
+    bool original_name=true;
+    std::chrono::sys_seconds completion;
+    std::optional<sqi::Public> key;
+    sqi::Signature signature{};
 };
-Wire parse_wire(std::string_view line) {
-    if(line.size()>wire_limit||!line.starts_with("DPL1."))fail("Invalid Legacy signed-message prefix or size");
-    const auto fields=split(line,'.',8);
+// The body borrows the caller's exact signed bytes for this verification
+// only. Delayed operator review rechecks the immutable original separately.
+Wire parse_wire(std::string_view line,std::optional<std::chrono::sys_seconds> received_at) {
+    if(!line.starts_with("DPL1.")||line.size()>(line.starts_with(key_prefix)?key_wire_limit:wire_limit))
+        fail("Invalid Legacy signed-message prefix or size");
+    std::array<std::string_view,7> storage;
+    const auto fields=split(line,'.',storage);
     if(fields.size()<6||fields[0]!="DPL1"||(fields[1]!="T"&&fields[1]!="K")||!fingerprint_ok(fields[2])||fields[3].size()!=32)fail("Malformed Legacy signed message");
-    (void)bytes<16>(fields[3]);Wire out;out.kind=fields[1][0];out.signer=std::string(fields[2]);out.nonce=std::string(fields[3]);
-    if(out.kind=='T') {if(fields.size()!=6)fail("Malformed Legacy signed text");out.text=unhex(fields[4],signed_text_limit);if(out.text.empty()||out.text.find('\0')!=std::string::npos)fail("Invalid Legacy signed text");}
-    else {
-        if(fields.size()!=7)fail("Malformed Legacy signed public key");
+    Wire out;out.kind=fields[1][0];
+    if(fields.size()!=(out.kind=='K'?7u:6u))fail("Malformed Legacy signed record");
+    (void)bytes<16>(fields[3]);
+    out.completion=nonce_time(fields[3]);
+    if(out.kind=='K'&&received_at&&!fresh(out.completion,*received_at))fail(stale_utc);
+    out.signer=fields[2];
+    out.signature=bytes<signature_bytes>(fields.back());
+    out.body=line.substr(0,line.size()-fields.back().size()-1);
+    if(out.kind=='T') {
+        out.text=unhex(fields[4],signed_text_limit);
+        if(out.text.empty()||out.text.find('\0')!=std::string::npos)fail("Invalid Legacy signed text");
+    } else {
         out.filename=unhex(fields[4],180);
-        if(!fingerprint_name(out.filename)&&parse_name(out.filename).private_key)fail("Private keys cannot be transmitted");
-        out.key=bytes<83>(fields[5]);
-        if(fingerprint_name(out.filename)&&out.filename!=received_name(sqi::fingerprint(*out.key)))
-            fail("Received Legacy key name does not match its public key");
+        const bool by_id=fingerprint_name(out.filename);
+        if(!by_id) {
+            const auto name=parse_name(out.filename);
+            if(name.private_key)fail("Private keys cannot be transmitted");
+            out.callsign=name.callsign;
+            out.original_name=out.filename==public_filename(name.callsign,name.date);
+        }
+        out.key=bytes<public_bytes>(fields[5]);
         if(!sqi::valid_public(*out.key))fail("Received Legacy SQIsign public key has an invalid encoding or selector");
+        out.key_id=sqi::fingerprint(*out.key);
+        if(by_id&&out.filename!=received_name(out.key_id))
+            fail("Received Legacy key name does not match its public key");
     }
-    out.signature=bytes<200>(fields.back());out.body=std::string(line.substr(0,line.rfind('.')));return out;
+    return out;
 }
-std::string signed_domain(const Wire& wire) {return std::string(domain)+wire.body;}
+std::string signed_domain(const Wire& wire) {return std::string(domain).append(wire.body);}
 }
 
 bool fresh(std::chrono::sys_seconds completion,std::chrono::sys_seconds received) noexcept {
@@ -308,7 +342,7 @@ struct Keyring::Impl {
     bool verifies(const Wire& w) const {
         const auto* signer=find(w.signer);
         if(signer)return sqi::verify(signer->key,signed_domain(w),w.signature);
-        return w.kind=='K'&&w.key&&sqi::fingerprint(*w.key)==w.signer&&sqi::verify(*w.key,signed_domain(w),w.signature);
+        return w.kind=='K'&&w.key&&w.key_id==w.signer&&sqi::verify(*w.key,signed_domain(w),w.signature);
     }
     std::set<std::string> reachable(const std::set<std::string>& excluded={}) const {
         std::set<std::string> out;
@@ -359,12 +393,14 @@ struct Keyring::Impl {
             if(!std::string_view(name).ends_with(std::string(suffix)+".pub")&&!std::string_view(name).ends_with(std::string(suffix)+".key"))continue;
             if(++eligible>key_limit*2)fail("Legacy keys directory exceeds 512 public/private key pairs");
             std::optional<File> parsed;
+            const bool by_id=fingerprint_name(name);
             try {
-                FileText contents{read(item.path(),4096)};
-                parsed.emplace(parse_file(contents.value,name));
+                parsed.emplace(read_key_file(item.path(),name));
             } catch(const std::exception&) {if(!tolerate_incomplete)throw;skipped=true;}
             if(!parsed)continue;
-            const auto& file=*parsed;const auto id=sqi::fingerprint(file.key);
+            const auto& file=*parsed;
+            // read_key_file already verified the entire fingerprint filename.
+            const auto id=by_id?name.substr(0,64):sqi::fingerprint(file.key);
             if(file.name.private_key) {
                 if(privates.contains(id))fail("Duplicate Legacy private-key aliases require operator cleanup");
                 privates[id]=name;
@@ -372,7 +408,7 @@ struct Keyring::Impl {
                 Entry e{{id,name,file.name.callsign,false,false},file.key,file.received,name};
                 // The file has no peer metadata. Preserve a name learned
                 // locally only for this session and this exact public key.
-                if(fingerprint_name(name)) {
+                if(by_id) {
                     if(const auto* previous=find(id);previous&&previous->received)
                         e.info=previous->info;
                 }
@@ -397,8 +433,7 @@ struct Keyring::Impl {
     sqi::Seed signing_seed(std::string_view signer) const {
         const auto& e=entry(signer);const auto at=private_files.find(e.info.id);
         if(at==private_files.end())fail("A Legacy private key is required to sign");
-        FileText contents{read(dir/at->second,4096)};
-        const auto file=parse_file(contents.value,at->second);
+        const auto file=read_key_file(dir/at->second,at->second);
         if(!file.seed||file.key!=e.key)fail("Legacy private key changed; reload the keys directory");
         return *file.seed;
     }
@@ -414,10 +449,9 @@ struct Keyring::Impl {
         auto paired=name;paired.replace(paired.size()-3,3,"key");return path_exists(dir/paired);
     }
     KeyOffer offer(const Wire& w) const {
-        const auto id=sqi::fingerprint(*w.key);const auto* signer=find(w.signer);
-        const auto call=fingerprint_name(w.filename)?std::string{}:parse_name(w.filename).callsign;
+        const auto& id=w.key_id;const auto* signer=find(w.signer);
         KeyOffer out;
-        out.id=id;out.filename=w.filename;out.callsign=call;out.signer_id=w.signer;
+        out.id=id;out.filename=w.filename;out.callsign=w.callsign;out.signer_id=w.signer;
         if(signer)out.signer_filename=signer->info.filename;
         out.protected_key=paired_private(w.filename,id);
         for(const auto& e:entries)if(e.info.filename==w.filename&&e.info.id!=id) {
@@ -546,7 +580,7 @@ struct Keyring::Impl {
                 if(e.file.empty())continue;
                 if(!move_files)fail("Quarantine dependent public files before replacing this identity");
                 const auto from=dir/e.file;
-                if(parse_file(read(from,4096),e.file).key!=e.key)fail("Legacy key changed before quarantine");
+                if(read_key_file(from,e.file).key!=e.key)fail("Legacy key changed before quarantine");
                 moved.emplace_back(from,move_aside(from));
             }
         } catch(...) {
@@ -649,14 +683,14 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys,std::chro
     out.protocol=line.starts_with("DPL1.");
     if(!out.protocol) {out.text=std::string(line.substr(0,signed_text_limit));return out;}
     try {
-        const auto w=parse_wire(line);
-        if(w.kind=='K'&&!receive_keys) {
-            out.notice="Legacy signed public-key reception is disabled";
+        if(!receive_keys&&line.starts_with(key_prefix)) {
+            out.notice=keys_disabled;
             return out;
         }
-        if(!fresh(nonce_time(w.nonce),received_at)) {
-            out.notice="Legacy signed UTC outside the 30-second receive window";
-            if(w.kind=='T')out.text=w.text;
+        const auto w=parse_wire(line,received_at);
+        if(w.kind=='T'&&!fresh(w.completion,received_at)) {
+            out.notice=stale_utc;
+            out.text=w.text;
             return out;
         }
         if(p.opened)p.load_current(w.kind=='T');
@@ -673,12 +707,10 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys,std::chro
         if(w.kind=='T') {out.text=w.text;if(!out.authenticated)out.notice="Valid signature from an unaccepted Legacy key";}
         else if(receive_keys) {
             auto offered=p.offer(w);
-            const auto name=fingerprint_name(offered.filename)?Name{}:parse_name(offered.filename);
             // Remote endorsements cannot select a local group prefix such
             // as party- without an independent operator decision.
-            const bool original_name=name.callsign.empty()||offered.filename==public_filename(name.callsign,name.date);
             if(p.revoked.contains(offered.id))out.notice="Quarantined Legacy key announcement ignored";
-            else if(out.authenticated&&original_name&&w.signer!=offered.id&&!offered.collision&&!offered.protected_key) {
+            else if(out.authenticated&&w.original_name&&w.signer!=offered.id&&!offered.collision&&!offered.protected_key) {
                 p.import(w,false,false);out.key_imported=true;out.notice="Signed Legacy public key accepted through a trusted signer";
             } else {
                 out.offer=std::move(offered);
@@ -687,7 +719,7 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys,std::chro
                     "Review the Legacy public-key fingerprint before accepting";
                 // Review can take longer than the receive window. Only allow
                 // the identical frame admitted locally while it was fresh.
-                out.offer->wire_=line;
+                out.offer->wire_=std::make_shared<const std::string>(line);
                 out.offer->session_=p.session;
             }
         }
@@ -696,9 +728,10 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys,std::chro
 }
 KeyInfo Keyring::approve(const KeyOffer& offer,bool allow_overwrite,bool trust_root) {
     std::lock_guard lock(impl_->mutex);auto& p=*impl_;if(p.opened)p.load();
-    if(offer.session_.lock()!=p.session)fail("Legacy key offer belongs to a different receiving session");
-    const auto w=parse_wire(offer.wire());
-    if(w.kind!='K'||!w.key||!p.verifies(w)||sqi::fingerprint(*w.key)!=offer.id||w.filename!=offer.filename||w.signer!=offer.signer_id)fail("Legacy key offer changed or its signature is no longer valid");
+    if(offer.session_.lock()!=p.session||!offer.wire_)fail("Legacy key offer belongs to a different receiving session");
+    const auto w=parse_wire(*offer.wire_,std::nullopt);
+    if(w.kind!='K'||!w.key||w.key_id!=offer.id||w.filename!=offer.filename||
+       w.signer!=offer.signer_id||!p.verifies(w))fail("Legacy key offer changed or its signature is no longer valid");
     return p.import(w,allow_overwrite,trust_root);
 }
 void Keyring::trust(std::string_view handle) {

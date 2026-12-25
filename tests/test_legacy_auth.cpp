@@ -97,8 +97,28 @@ void messages_and_private_collisions() {
     check(!unknown.authenticated&&unknown.text=="readable unknown signer"&&unknown.key_id.empty()&&!unknown.offer&&!unknown.key_imported,"Unknown signer acquired a trusted identity or hid readable text");
     const auto announce=sender.sign_public_key(alice.id,alice.id);
     auto disabled=receiver.receive(announce,false);check(!disabled.offer&&receiver.keys().empty(),"Disabled receive imported a public key");
+    // A rejected envelope should never reach the key decoder. The broken
+    // public field would otherwise report a distinct encoding error.
+    auto bad_key=announce;
+    const auto key_at=bad_key.rfind('.',bad_key.rfind('.')-1)+1;
+    bad_key[key_at]=';';
+    const auto ignored=receiver.receive(bad_key,false);
+    check(ignored.protocol&&!ignored.offer&&!ignored.key_imported&&ignored.text.empty()&&
+          ignored.notice==disabled.notice&&ignored.notice.find("disabled")!=std::string::npos,
+          "Disabled key reception parsed the wrapped public key");
+    const auto late=receiver.receive(bad_key,true,auth::completion_utc(announce)+seconds(31));
+    check(late.notice.find("30-second")!=std::string::npos&&!late.offer&&late.text.empty(),
+          "An expired announcement decoded the public key before checking UTC");
+    auto truncated_key=bad_key;truncated_key.pop_back();
+    const auto incomplete=receiver.receive(truncated_key,true);
+    check(incomplete.notice.find("wrong size")!=std::string::npos&&!incomplete.offer&&
+          incomplete.text.empty(),"A truncated signature reached the key decoder");
+    check(receiver.receive(bad_key,true).notice.find("hexadecimal")!=std::string::npos,
+          "Malformed public key was not rejected when enabled");
     check(receiver.receive(announce,true).offer.has_value(),"Disabled key reception consumed a later opted-in announcement");
     const auto offer=self_offer(sender,alice,receiver);
+    auto changed_offer=offer;changed_offer.filename=auth::public_filename("K2OTHER","2026-12-18");
+    rejects([&]{receiver.approve(changed_offer);},"Edited review fields were accepted as the original key offer");
     rejects([&]{unopened.approve(offer);},"A different keyring accepted an offer without receiving it");
     const auto imported=receiver.approve(offer);
     check(imported.trusted&&!imported.has_private,"Approved key did not become an independent session trust root");
@@ -333,6 +353,12 @@ void shared_directory() {
     std::ofstream(mismatched/(wrong_id+".SQIsign-I--v3.0_2026.pub"),std::ios::binary)<<child_bytes;
     rejects([&]{auth::Keyring rejected(mismatched);},
         "A raw public-key file was accepted under a filename for a different fingerprint");
+    const auto invalid=tmp.path/"invalid raw field";fs::create_directory(invalid);
+    for(auto data:{child_bytes+"0",child_bytes.substr(1),";"+child_bytes.substr(1)}) {
+        std::ofstream(invalid/child_path.filename(),std::ios::binary)<<data;
+        rejects([&]{auth::Keyring rejected(invalid);},
+            "Received key reload accepted a noncanonical public field");
+    }
     const auto repeated=sender.sign_text(root.id,"repeat");
     check(first.receive(repeated,false).authenticated&&first.receive(repeated,false).authenticated&&
           second.receive(repeated,false).authenticated,"Repeated fresh telegrams must authenticate on either receiver");

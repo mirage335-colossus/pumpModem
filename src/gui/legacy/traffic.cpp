@@ -32,7 +32,11 @@ bool comparable_channel(Config detected,Config tuned) {
     return std::abs(detected.carrier_hz-tuned.carrier_hz)<=spacing/2;
 }
 bool possible_packet(std::string_view line) {
-    return coded.starts_with(line)||canonical.starts_with(line)||line.starts_with(coded)||line.starts_with(canonical);
+    // The readable key label is display-only. Even a forged label carrying
+    // a locator must stay out of the plain-text station report parser.
+    constexpr std::string_view key_label="-pubkey-";
+    return coded.starts_with(line)||canonical.starts_with(line)||key_label.starts_with(line)||
+           line.starts_with(coded)||line.starts_with(canonical)||line.starts_with(key_label);
 }
 std::string recent_wire(std::string_view preview,std::string_view bytes) {
     if(bytes.size()>=64)return std::string(bytes.substr(bytes.size()-64));
@@ -674,7 +678,10 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
                 Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated,
                               std::move(packet.readable),packet.map_generation,packet.receipt};
                 if(packet.wire.starts_with(coded)) {
-                    try {packet.wire=auth::recover(packet.wire);}
+                    try {
+                        packet.wire=auth::recover(packet.wire,receive_keys);
+                        if(packet.wire.empty())result.received.notice=auth::keys_disabled;
+                    }
                     catch(const std::exception&) {result.received.notice="Signature or key data is incomplete or damaged.";}
                 }
                 try {

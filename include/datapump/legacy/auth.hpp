@@ -12,6 +12,7 @@ namespace datapump::legacy::auth {
 inline constexpr std::string_view scheme="SQIsign-I--v3.0_2026";
 inline constexpr std::size_t signed_text_limit=8192;
 inline constexpr std::size_t wire_limit=18000;
+inline constexpr std::string_view keys_disabled="Legacy signed public-key reception is disabled";
 
 // A portable callsign slash is encoded as %2F in the short filename. Public
 // aliases may prepend a safe prefix such as party- to the canonical short name.
@@ -33,14 +34,13 @@ struct KeyInfo {
 struct KeyOffer {
     std::string id,filename,callsign,signer_id,signer_filename;
     bool collision=false,protected_key=false;
-    const std::string& wire() const {return wire_;}
 private:
     friend class Keyring;
     // Only the pending operator review holds the signed bytes. A different
     // directory or keyring cannot approve an offer it never received.
     struct Session {};
     std::weak_ptr<Session> session_;
-    std::string wire_;
+    std::shared_ptr<const std::string> wire_;
 };
 struct ReceiveResult {
     bool protocol=false,authenticated=false,key_imported=false;

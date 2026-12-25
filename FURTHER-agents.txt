@@ -18,6 +18,26 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+
+Automatic File Saving
+========================================
+This may be actually already implemented. The prompt text is kept here because the stakes are high.
+
+---
+
+If the nature of the files that will be saved - public keys and satellite predictions - are limited to very strictly sanitized files (eg. the public keys being hexadecimal or other alphanumeric wrapped encoding strictly filtered to only save valid alphanumeric characters, the satellite predictions being derived from numeric data provided by either the user or sanitized numeric data from satellite improvement calculation and not third party content, etc) - and there is no possibility of such file saving to begin before explicitly switching away from the Screensaver (with the opportunity to disable automatic file saving first), then automatic file saving may be enabled by default.
+
+Please ensure these conditions, etc, are appropriately documented in the repository, and if appropriate, implement changes accordingly.
+
+
+
+
+
+
+
+
+
+
 Fast Modem Satellite
 ========================================
 In practice, this is shelved for good reason.

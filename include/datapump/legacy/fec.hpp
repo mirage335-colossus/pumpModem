@@ -19,5 +19,7 @@ std::string readable_text(std::string_view text);
 std::string estimated_attachment(std::string_view content,bool key=false);
 // Returns the exact canonical DPL1 line or throws. The caller must then verify
 // its SQIsign signature. Error correction alone never authenticates a sender.
-std::string recover(std::string_view wire);
+// With key reception disabled a corrected K record returns an empty string,
+// without rebuilding its signed hexadecimal envelope.
+std::string recover(std::string_view wire,bool receive_keys=true);
 }

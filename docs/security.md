@@ -380,6 +380,16 @@ key fingerprint. It rejects malformed public encodings. Private identities
 remain protected, including public aliases. The store accepts up to 512
 public entries and 4096 distinct endorsement edges.
 
+The receiver uses the corrected record type to distinguish a key from signed
+text. With key reception off, it drops a key announcement before rebuilding
+the signed envelope or passing the public key to SQIsign. With reception on,
+it checks the UTC window and signature encoding before decoding the key.
+The key and signature go into fixed-size fields. The keyring checks the
+public encoding, fingerprint and signature. No decoded key or signature is
+interpreted as a chat message, location, time cue or file container.
+The keyring keeps the original signed bytes private during pending review.
+The interface uses the checked short name and fingerprint for that review.
+
 Enabling automatic saving writes previously admitted public keys still held
 in memory and saves new ones as they are admitted. This uses the accepted
 key bytes without replaying signed announcements or changing their receipt

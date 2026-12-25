@@ -71,7 +71,6 @@ std::optional<Bytes> unarmor(std::string_view text) {
         if(bits>=8) {bits-=8;out.push_back(static_cast<std::uint8_t>(accumulator>>bits));}
     }
     if(bits>=6||(bits&&(accumulator&((1u<<bits)-1))))return {};
-    if(armor(out)!=text)return {};
     return out;
 }
 std::vector<std::string_view> fields(std::string_view line) {
@@ -102,19 +101,22 @@ Bytes pack(std::string_view line) {
     if(result.size()>packed_limit)invalid();
     return result;
 }
-std::string unpack(const Bytes& bytes) {
+std::string unpack(const Bytes& bytes,bool receive_keys) {
     if(bytes.size()<251||(bytes[0]!='T'&&bytes[0]!='K'))invalid();
     const auto variable=static_cast<std::size_t>(bytes[1])*256+bytes[2];
     const auto key=bytes[0]=='K';
-    if(variable>(key?180u:8192u)||bytes.size()!=251+variable+(key?83:0))invalid();
+    if(!variable||variable>(key?180u:8192u)||bytes.size()!=251+variable+(key?83:0))invalid();
+    // Only the corrected record type counts. Readable labels can disagree.
+    if(key&&!receive_keys)return {};
     std::string result=key?"DPL1.K.":"DPL1.T.";
     std::size_t offset=3;
-    const auto lengths=key?std::vector<std::size_t>{32,16,variable,83,200}:std::vector<std::size_t>{32,16,variable,200};
-    for(const auto length:lengths) {
+    const auto append=[&](std::size_t length) {
         if(offset!=3)result+='.';
         result+=hex(std::span(bytes).subspan(offset,length));offset+=length;
-    }
-    if(pack(result)!=bytes)invalid();
+    };
+    append(32);append(16);append(variable);
+    if(key)append(83);
+    append(200);
     return result;
 }
 }
@@ -201,7 +203,7 @@ std::string on_air(std::string_view canonical) {
     return result;
 }
 
-std::string recover(std::string_view wire) {
+std::string recover(std::string_view wire,bool receive_keys) {
     if(wire.size()>protected_wire_limit||!wire.starts_with("DPF1."))invalid();
     struct Word {std::size_t length=0;std::array<std::uint8_t,255> bytes{};std::array<unsigned char,groups_per_word> seen{};};
     std::array<Word,max_words> words{};
@@ -248,6 +250,6 @@ std::string recover(std::string_view wire) {
         packed.insert(packed.end(),word.begin()+header_bytes,word.end()-parity);
     }
     if(packed.size()!=expected_length||crc32(packed)!=expected_checksum)invalid();
-    return unpack(packed);
+    return unpack(packed,receive_keys);
 }
 }

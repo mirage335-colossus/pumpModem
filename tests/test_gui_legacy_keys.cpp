@@ -246,6 +246,79 @@ void verification_between_directory_scans() {
           field(fields,F::legacy_hovered_key).text.empty(),"An absent signer retained verified trust or lacked a diagnostic");
 }
 
+void protected_key_reception_requires_explicit_enable_and_review() {
+    namespace fs=std::filesystem;
+    using namespace std::chrono_literals;
+    Scratch scratch;
+    legacy::auth::Keyring sender(scratch.directory/"sender");
+    legacy::auth::Keyring second_sender(scratch.directory/"second-sender");
+    const auto first=sender.generate("W1PUBLIC");
+    const auto second=second_sender.generate("K2PUBLIC");
+    const auto first_wire=legacy::auth::on_air(sender.sign_public_key(first.id,first.id));
+    const auto second_wire=legacy::auth::on_air(second_sender.sign_public_key(second.id,second.id));
+
+    legacy_ui::Keys::Fields fields;
+    legacy_ui::Keys keys(fields);
+    const auto receiver_directory=scratch.directory/"receiver-created-only-after-approval";
+    keys.edit(F::legacy_keys_directory,text_path(receiver_directory));
+    legacy_ui::Stations stations(fields);
+    legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+
+    const auto receive=[&](std::uint64_t segment,std::string wire,bool enabled) {
+        legacy::Snapshot audio;
+        audio.events={{segment,false,std::move(wire)+"\n\n\n",{}}};
+        traffic.consume(audio,{legacy::Mode::qpsk63,1500});
+        const auto deadline=std::chrono::steady_clock::now()+10s;
+        do {
+            execution::pump();
+            traffic.present(transcript,draft,status,enabled);
+            execution::sleep_for(1ms);
+        } while(!field(fields,F::legacy_receive_keys).enabled&&
+                std::chrono::steady_clock::now()<deadline);
+        check(field(fields,F::legacy_receive_keys).enabled,
+              "Public-key verification did not release the receive control");
+    };
+
+    check(!field(fields,F::legacy_receive_keys).checked,
+          "Public-key reception was unexpectedly enabled by default");
+    // A forged readable label is still an observation, never a station
+    // report or evidence about the key in the protected attachment.
+    const auto forged="-pubkey- DE W1MAP QTH FN42"+first_wire.substr(first_wire.find('\n'));
+    receive(1,forged,false);
+    check(stations.empty()&&transcript.text.find("QTH FN42")!=std::string::npos,
+          "Forged key preview was hidden or treated as a location report");
+    check(traffic.verification().find(legacy::auth::keys_disabled)!=std::string::npos&&
+          !keys.trusted(first.id)&&keys.ring()->keys().empty()&&
+          !keys.enabled(C::legacy_approve_key)&&stations.empty()&&
+          std::ranges::none_of(transcript.spans,[](const auto& span){return !span.key.empty();})&&
+          !fs::exists(receiver_directory),
+          "Disabled protected-key reception created an offer, identity, saved key, or QTH report");
+
+    keys.toggle(F::legacy_receive_keys,true);
+    check(field(fields,F::legacy_receive_keys).checked,
+          "Explicit public-key receive enable did not take effect");
+    // Re-send the first announcement and a separate self-signed key. Both
+    // must remain offers until the operator reviews them, with only the front
+    // offer consumed by approval.
+    receive(2,first_wire,true);
+    receive(3,second_wire,true);
+    check(!keys.trusted(first.id)&&!keys.trusted(second.id)&&
+          keys.enabled(C::legacy_approve_key)&&
+          field(fields,F::legacy_key_notice).text.find("1 more key offer")!=std::string::npos&&
+          stations.empty()&&
+          std::ranges::none_of(transcript.spans,[](const auto& span){return !span.key.empty();})&&
+          !fs::exists(receiver_directory),
+          "Enabled reception bypassed review, saved a key, or interpreted key contents as QTH");
+
+    keys.activate(C::legacy_approve_key);
+    settled(keys);
+    check(keys.trusted(first.id)&&!keys.trusted(second.id)&&
+          keys.enabled(C::legacy_approve_key)&&stations.empty()&&
+          !fs::exists(receiver_directory),
+          "Approval did not consume only the selected offer or created persistent key data");
+}
+
 void chat_after_endorsement() {
     using namespace std::chrono_literals;
     Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
@@ -1205,6 +1278,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {saving_admitted_keys_after_enable();ui_workflow();corrected_framing();stale_signed_utc_is_not_authenticated();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {saving_admitted_keys_after_enable();ui_workflow();corrected_framing();stale_signed_utc_is_not_authenticated();verification_between_directory_scans();protected_key_reception_requires_explicit_enable_and_review();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();clear_map_during_verification();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

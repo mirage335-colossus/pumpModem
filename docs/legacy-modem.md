@@ -1192,8 +1192,10 @@ audio, simulated channels and physical speaker-to-microphone reception.
    Return to Console and choose **Transmit Signed Selected Public Keys** to
    sign and send the checked identities, one at a time. Endorse only public
    keys that you have independently checked.
-4. **Receive Signed Public Keys** is off by default. Enable it to receive
-   offers. Self-announcements and conflicts appear on **Web of
+4. **Receive Signed Public Keys** is off by default. You can still verify
+   signed text with existing keys. Printable key announcements may appear
+   in the transcript, but the receiver skips their public keys until you
+   enable reception. Self-announcements and conflicts appear on **Web of
    trust** for review. Verify the displayed fingerprint independently before
    choosing **Accept Received Key**. This trusts the key for the current
    session. A verified endorsement by an already trusted key can admit a
