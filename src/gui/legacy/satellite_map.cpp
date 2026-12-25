@@ -18,13 +18,13 @@ double visibility_radius(double h,double minimum_deg) {
 void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<const Location> positions,
                           const std::map<int,Orbit>& orbits,const std::map<int,Adjustment>& adjustments,
                           std::optional<std::size_t> selected,bool propagate,bool economy) {
-    if(fresh_&&selected_==selected&&utc==utc_)return;
+    if(fresh_&&!unknown_&&selected_==selected&&utc==utc_)return;
     // The display-only view can reuse a sampled future arc between refreshes.
     // Keep the interval shorter than the first track segment on a LEO orbit.
-    const bool reuse=economy&&fresh_&&!propagate&&utc>=track_utc_&&utc-track_utc_<20.;
+    const bool reuse=economy&&fresh_&&!unknown_&&!propagate&&utc>=track_utc_&&utc-track_utc_<20.;
     auto old_indices=std::move(indices_);
     auto old_pins=std::move(pins_);
-    utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;
+    utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;unknown_=false;
     pins_.clear();indices_.clear();
     for(const auto& item:positions) {
         const auto& m=catalog()[item.index];
@@ -58,11 +58,46 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
     } else sample_tracks(orbits,adjustments);
     fresh_=true;++revision_;
 }
+void SatelliteMap::update_unknown(double utc,Site site,double minimum_deg,
+                                  const std::map<int,Orbit>& orbits,
+                                  std::optional<std::size_t> selected) {
+    if(fresh_&&unknown_&&selected_==selected&&utc==utc_&&site_==site&&minimum_deg_==minimum_deg)
+        return;
+    utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;unknown_=true;
+    pins_.clear();indices_.clear();drag_.reset();
+    if(std::isfinite(utc)&&utc>=0&&std::isfinite(minimum_deg)&&minimum_deg>=0&&minimum_deg<90&&
+       std::isfinite(site.latitude_deg)&&std::abs(site.latitude_deg)<=90&&
+       std::isfinite(site.longitude_deg)&&std::abs(site.longitude_deg)<=180&&
+       std::isfinite(site.altitude_m)&&site.altitude_m>=-500&&site.altitude_m<=10000) {
+        for(const auto& [local_id,orbit]:orbits) {
+            if(local_id<=0)continue;
+            const auto position=orbit.at(utc,site);
+            if(!position)continue;
+            const bool active=selected&&*selected==static_cast<std::size_t>(local_id);
+            matrix_ui::MapSatellite pin{"Unknown #"+std::to_string(local_id),
+                position->latitude_deg,position->longitude_deg,position->altitude_km,
+                active,active,-1,{}};
+            pin.coverage_rad=visibility_radius(position->altitude_km,minimum_deg);
+            pins_.push_back(std::move(pin));
+            indices_.push_back(static_cast<std::size_t>(local_id));
+        }
+    }
+    sample_tracks(orbits,{});
+    fresh_=true;++revision_;
+}
 void SatelliteMap::sample_tracks(const std::map<int,Orbit>& orbits,const std::map<int,Adjustment>& adjustments) {
     track_utc_=utc_;
     for(std::size_t i=0;i<pins_.size();++i) {
-        const auto id=catalog()[indices_[i]].norad;
-        const auto& orbit=orbits.at(id);
+        const auto id=unknown_?static_cast<int>(indices_[i]):catalog()[indices_[i]].norad;
+        const auto found=orbits.find(id);
+        if(found==orbits.end())continue;
+        const auto& orbit=found->second;
+        if(unknown_) {
+            pins_[i].track=matrix_ui::future_track(utc_,orbit.period_seconds(),[&](double when) {
+                return orbit.at(when,*site_);
+            },view_);
+            continue;
+        }
         const auto fit=adjustments.find(id);
         pins_[i].track=matrix_ui::future_track(utc_,orbit.period_seconds(),[&](double when) {
             return adjusted_position(orbit,when,*site_,

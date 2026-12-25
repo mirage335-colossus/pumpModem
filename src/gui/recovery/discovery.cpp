@@ -27,7 +27,7 @@ std::optional<Forecast> Discovery::Path::predict(double t) const {
     if(error>1050.)return {};
     return Forecast{hz+rate*dt,rate,error,slots,checks};
 }
-void Discovery::observe(std::span<const Hit> hits) {
+void Discovery::observe(std::span<const Hit> hits,bool reversed) {
     std::array<const Hit*,64> sorted{};
     unsigned count=0;
     for(const auto& h:hits.first(std::min(hits.size(),sorted.size()))) {
@@ -49,15 +49,15 @@ void Discovery::observe(std::span<const Hit> hits) {
         if(a->message.empty()!=b->message.empty())return b->message.empty();
         return a->rf_hz<b->rf_hz;
     });
-    for(unsigned i=0;i<count;++i)add(*sorted[i]);
+    for(unsigned i=0;i<count;++i)add(*sorted[i],reversed);
 }
-void Discovery::add(const Hit& h) {
+void Discovery::add(const Hit& h,bool reversed) {
     Path* best=nullptr;
     const bool decoded=!h.message.empty();
     const double first=h.observations>1?h.first_utc:h.utc;
     double cost=1.e6,second=cost;
     for(auto& p:paths_) {
-        if(!p.id||p.ft8!=h.ft8)continue;
+        if(!p.id||p.ft8!=h.ft8||p.reversed!=reversed)continue;
         const double dt=h.utc-p.utc;
         const auto forecast=p.predict(h.utc);
         if(!forecast)continue;
@@ -122,7 +122,7 @@ void Discovery::add(const Hit& h) {
     auto victim=std::ranges::min_element(paths_,{},rank);
     if(rank(*victim)>=(decoded?1.:0.))return;
     *victim={++serial_,unsigned(decoded),0,h.ft8,h.rf_hz,h.utc,h.rf_hz,h.drift_hz_s,
-             decoded?h.utc:0.,h.drift_hz_s};
+             decoded?h.utc:0.,h.drift_hz_s,reversed};
 }
 std::optional<Forecast> Discovery::follow(double utc) {
     // Rotate among all moving candidates. A persistent direct station
@@ -145,7 +145,7 @@ std::string Discovery::summary(double utc) const {
        <<"Local paths only. A bounce, moving source or interference can mimic a relay.\n";
     auto show=[&](const Path& p) {
         out<<'#'<<p.id<<(p.ft8?" FT8  ":" FT4  ")<<std::fixed<<std::setprecision(1)<<p.hz
-           <<" Hz · "<<p.rate<<" Hz/s · "<<p.slots<<" independent bursts · "<<p.checks<<" later checks";
+           <<" Hz · "<<p.rate<<" Hz/s · "<<(p.reversed?"reversed tones · ":"")<<p.slots<<" independent bursts · "<<p.checks<<" later checks";
         if(auto f=p.predict(utc);f&&f->tone0_hz>=window_.low_hz&&f->tone0_hz<=window_.high_hz)
             out<<" · next RX "<<std::setprecision(0)<<f->tone0_hz<<" ±"<<f->error_hz<<" Hz";
         else out<<" · last heard "<<std::setprecision(0)<<std::max(0.,utc-p.utc)<<" s ago";

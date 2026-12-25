@@ -41,6 +41,38 @@ std::optional<Window> discovery_window(double center,double width,Bands bands) {
         for(double hz=low;hz<high;hz+=10000.)if(!inside(hz,bands))return {};
     return Window{low,high,static_cast<unsigned>(std::ceil(width/1600.))};
 }
+std::optional<Window> probe_window(ProbeWindow request) {
+    auto result=discovery_window(request.center_hz,request.width_hz,request.bands);
+    if(!result)return {};
+    // Probe RF is an independent operator-selected window. If HF is excluded,
+    // reject any interval that includes frequencies below the VHF boundary.
+    if(request.exclude_hf&&result->low_hz<30000000.)return {};
+    // Keep the complete FT4 signal, including modulation skirts, within the
+    // requested TX interval and leave the 1500 Hz USB-D carrier inside range.
+    constexpr double edge_guard_hz=150.;
+    result->low_hz=std::ceil(result->low_hz+edge_guard_hz);
+    result->high_hz=std::floor(result->high_hz-edge_guard_hz);
+    if(result->high_hz<result->low_hz||!satellite::civ_dial_hz(result->low_hz-1500.)||
+       !satellite::civ_dial_hz(result->high_hz-1500.))return {};
+    if(request.bands==Bands::amateur&&
+       (!inside(result->low_hz,request.bands)||!inside(result->high_hz,request.bands)))return {};
+    return result;
+}
+DiscoveryProbes::DiscoveryProbes(ProbeWindow request,std::uint32_t seed):random_(seed) {
+    const auto bounded=probe_window(request);
+    if(!bounded)throw std::invalid_argument("Invalid unknown-transponder probe window.");
+    low_=std::ceil(bounded->low_hz);
+    high_=std::floor(bounded->high_hz);
+    if(high_<low_)throw std::invalid_argument("Unknown-transponder probe window has no guarded tones.");
+}
+double DiscoveryProbes::take() {
+    std::uniform_int_distribution<std::uint64_t> pick(static_cast<std::uint64_t>(low_),
+                                                       static_cast<std::uint64_t>(high_));
+    double result=static_cast<double>(pick(random_));
+    if(result==last_&&high_>low_)result=result>=high_?low_:result+1.;
+    last_=result;
+    return result;
+}
 double ft_center(unsigned target) {
     const auto& m=mode(target);
     const auto* ft=satellite_ft_preset(m);

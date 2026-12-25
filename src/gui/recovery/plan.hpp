@@ -17,10 +17,28 @@ struct Window {
     unsigned tiles;
 };
 Window window(unsigned target,Bands bands,double speed_km_s);
-// A receive-session token only. It cannot be used to look up a
-// spacecraft, make a probe or select an assumed translation.
+// Session token, never a catalog index. It carries no TX authorization.
 inline constexpr unsigned discovery_target=std::numeric_limits<unsigned>::max()-1;
 std::optional<Window> discovery_window(double center_hz,double width_hz,Bands bands);
+struct ProbeWindow {
+    double center_hz=0,width_hz=0;
+    Bands bands=Bands::amateur;
+    bool exclude_hf=true;
+};
+// A guarded FT4 tone-zero interval wholly inside the selected transmit
+// window and radio-frequency class. The HF exclusion uses the conventional
+// 30 MHz lower boundary of VHF.
+std::optional<Window> probe_window(ProbeWindow);
+// Picks varied tone-zero RF values inside one bounded operator window.
+// Consecutive picks are guaranteed distinct without growing session state.
+class DiscoveryProbes {
+public:
+    DiscoveryProbes(ProbeWindow,std::uint32_t seed);
+    double take();
+private:
+    double low_=0,high_=0,last_=0;
+    std::mt19937 random_;
+};
 
 enum class VisitKind { nominal, predicted, sweep, follow };
 struct Visit {

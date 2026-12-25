@@ -122,10 +122,38 @@ void discovery_controls() {
     require(!c.enabled(C::recovery_start),"Center outside selected band was accepted");
     c.edit(F::recovery_center,"145825000");
     require(c.enabled(C::recovery_start),"Valid numeric window did not recover after invalid edits");
+    c.set_cq("CQ AB3PI EM10");
+    c.edit(F::recovery_tx_center,"14200000");
+    c.edit(F::recovery_tx_width,"10000");
+    c.toggle(F::recovery_no_hf,false);
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked,"Simulation could not arm the test interval");
     c.select(F::recovery_source,"discover_radio");
     require(c.field(F::recovery_source).selected=="discover_radio"&&
+            c.field(F::recovery_tx_center).text.empty()&&c.field(F::recovery_tx_width).text.empty()&&
+            c.field(F::recovery_no_hf).checked&&!c.field(F::recovery_probe).checked&&
             c.field(F::recovery_status).text.find("receive-only")!=std::string::npos,
             "Live discovery did not select its receive-only path");
+    c.set_cq("CQ AB3PI EM10");
+    require(c.field(F::recovery_no_hf).checked&&!c.field(F::recovery_probe).enabled&&
+            c.field(F::recovery_power).selected=="5","Unknown probes must require explicit TX frequencies");
+    c.edit(F::recovery_tx_center,"14200000");
+    c.edit(F::recovery_tx_width,"10000");
+    require(!c.field(F::recovery_probe).enabled&&c.enabled(C::recovery_start),
+            "Default HF exclusion must leave reception available");
+    c.toggle(F::recovery_no_hf,false);
+    require(c.field(F::recovery_probe).enabled,"Operator HF override did not enable a valid TX interval");
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked&&c.command_label(C::recovery_start)=="Start RX + TX",
+            "Discovery failed to arm an explicit valid operator plan");
+    c.toggle(F::recovery_no_hf,true);
+    require(!c.field(F::recovery_probe).checked&&!c.field(F::recovery_probe).enabled,"HF exclusion did not disarm");
+    c.edit(F::recovery_tx_center,"435105000");
+    c.toggle(F::recovery_probe,true);
+    require(c.field(F::recovery_probe).checked,"UHF probes failed with a VHF receive interval");
+    c.edit(F::recovery_tx_width,"9000");
+    require(!c.field(F::recovery_probe).checked,"Changing the probe width retained arming");
+    c.toggle(F::recovery_probe,true);
     c.select(F::recovery_source,"simulation");
     require(!c.field(F::recovery_targets).records.empty()&&
             !c.field(F::recovery_probe).checked,

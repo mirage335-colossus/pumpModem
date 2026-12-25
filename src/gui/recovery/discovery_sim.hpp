@@ -18,6 +18,9 @@ public:
     DiscoverySim(const DiscoverySim&)=delete;
     DiscoverySim& operator=(const DiscoverySim&)=delete;
     double start_utc() const;
+    // Replay only the synthetic observation windows. Quiet gaps are
+    // omitted from this exercise, not counted as search coverage.
+    std::optional<double> next_visit(double utc) const;
     std::vector<float> visit(double utc,double usb_dial_hz) const;
 private:
     struct Impl;

@@ -21,6 +21,11 @@ public:
     void update(double utc,satellite::Site site,double minimum_deg,std::span<const Location>,
                 const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&,
                 std::optional<std::size_t> selected,bool propagate=false,bool economy=false);
+    // Anonymous recovery predictions use local positive IDs, never catalog
+    // indices. They remain selectable and drawable without assigning NORAD IDs.
+    void update_unknown(double utc,satellite::Site site,double minimum_deg,
+                        const std::map<int,satellite::Orbit>&,
+                        std::optional<std::size_t> selected={});
     void invalidate() {fresh_=false;drag_.reset();}
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}
@@ -42,6 +47,7 @@ private:
     std::optional<std::size_t> selected_;
     matrix_ui::MapView view_;
     bool oriented_=false;
+    bool unknown_=false;
     struct Drag {
         unsigned x,y,w,h;
         bool expanded,moved;

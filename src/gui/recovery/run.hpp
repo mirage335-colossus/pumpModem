@@ -5,6 +5,7 @@
 #include "simulation.hpp"
 #include "tracker.hpp"
 #include "cold_track.hpp"
+#include "discovery_fit.hpp"
 #include "datapump/satellite/storage.hpp"
 
 namespace datapump::gui::recovery_ui {
@@ -15,6 +16,19 @@ struct Sky {
     std::optional<satellite::Position> at(unsigned target,double utc) const;
 };
 
+// Receive estimates only. The worker owns this bounded in-memory bank.
+// Neither the probe interval nor arming survives a stop.
+struct DiscoverySession {
+    satellite::Site site{};
+    Window window{};
+    std::uint64_t tag=0;
+    double last=0;
+    std::optional<DiscoveryFit> fit;
+    bool matches(satellite::Site here,Window w,std::uint64_t device,double utc) const {
+        return fit&&device&&tag==device&&site==here&&window.low_hz==w.low_hz&&window.high_hz==w.high_hz&&
+               utc>=last&&utc-last<=arc_history_seconds;
+    }
+};
 struct Maintenance;
 struct Settings {
     Sky sky;
@@ -28,6 +42,9 @@ struct Settings {
     satellite::Predictions seed;
     std::string cq; // Empty means receive only. Immutable during a run.
     double discovery_center_hz=0,discovery_width_hz=10000;
+    std::optional<ProbeWindow> discovery_tx; // explicit arming, never inferred from a CQ
+    std::vector<DiscoveryOrbit> saved_discoveries;
+    DiscoverySession* discovery_session=nullptr;
 };
 
 // Owned by the controller. Only its one recovery worker accesses a
@@ -63,6 +80,8 @@ struct Report {
     std::shared_ptr<const satellite::Predictions> learned;
     std::map<int,satellite::Orbit> recovered; // Local RX candidates only, never shared elements.
     double simulated_utc=0;
+    std::vector<DiscoveryOrbit> discoveries;
+    unsigned probes_sent=0;
     std::map<unsigned,ColdProgress> cold;
     std::string survey() const;
 };

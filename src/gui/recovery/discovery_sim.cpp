@@ -25,6 +25,7 @@ struct DiscoverySim::Impl {
     Orbit hidden;
     std::array<SitePath,2> sources;
     double center,start;
+    std::vector<std::pair<double,double>> windows;
 
     Impl(Site observing,double scan_center)
         :receiver(observing),
@@ -41,7 +42,7 @@ struct DiscoverySim::Impl {
             source.site.latitude_deg=std::clamp(source.site.latitude_deg,-90.,90.);
             source.site.longitude_deg=std::remainder(source.site.longitude_deg,360.);
         }
-        const auto passes=predict_passes(hidden,receiver,epoch,4*day,{},3.);
+        const auto passes=predict_passes(hidden,receiver,epoch,10*day,{},3.);
         auto selected=std::ranges::find_if(passes,[&](const Pass& p) {
             if(p.peak_elevation_deg<30.)return false;
             const auto a=hidden.at(p.peak_utc,sources[0].site);
@@ -50,7 +51,11 @@ struct DiscoverySim::Impl {
         });
         if(selected==passes.end())
             throw std::runtime_error("No synthetic pass visible to all recovery test sites");
-        start=std::floor((selected->start_utc-15.)/visit_seconds)*visit_seconds;
+        for(auto p=selected;p!=passes.end()&&windows.size()<8;++p) {
+            if(p->peak_elevation_deg<12.)continue;
+            windows.emplace_back(std::floor((p->start_utc-15.)/visit_seconds)*visit_seconds,p->end_utc);
+        }
+        start=windows.front().first;
     }
 
     static const std::vector<std::complex<float>>& waveform(Mode mode) {
@@ -121,7 +126,10 @@ struct DiscoverySim::Impl {
                 prior_audio=audio;
                 const auto carrier=std::polar(1.f,float(std::remainder(phase,2*pi)));
                 const float edge=float(std::clamp(std::min(audio-300.,2600.-audio)/100.,0.,1.));
-                pcm[std::size_t(out)]+=edge*.14f*(wave[std::size_t(i)]*carrier).real();
+                // A second operating convention on the same orbit. The
+                // FT8 tones arrive in descending frequency order.
+                const auto symbol=wave[std::size_t(i)];
+                pcm[std::size_t(out)]+=edge*.14f*((mode==Mode::ft8?std::conj(symbol):symbol)*carrier).real();
             }
         }
     }
@@ -164,6 +172,10 @@ DiscoverySim::~DiscoverySim()=default;
 DiscoverySim::DiscoverySim(DiscoverySim&&) noexcept=default;
 DiscoverySim& DiscoverySim::operator=(DiscoverySim&&) noexcept=default;
 double DiscoverySim::start_utc() const {return impl_->start;}
+std::optional<double> DiscoverySim::next_visit(double utc) const {
+    for(const auto& [a,b]:impl_->windows)if(utc<b)return std::max(a,utc);
+    return {};
+}
 std::vector<float> DiscoverySim::visit(double utc,double dial) const {return impl_->visit(utc,dial);}
 
 }

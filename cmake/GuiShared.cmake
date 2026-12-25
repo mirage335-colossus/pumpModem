@@ -33,7 +33,7 @@ if(NOT TARGET datapump_gui_application)
     src/gui/legacy/gnss.cpp src/gui/legacy/gnss_file.cpp src/gui/legacy/ft_catalog.cpp src/gui/legacy/ft_motion.cpp
     src/gui/recovery/beacon.cpp src/gui/recovery/relay.cpp src/gui/recovery/recurrence.cpp
     src/gui/recovery/initial.cpp src/gui/recovery/cold_track.cpp src/gui/recovery/association.cpp
-    src/gui/recovery/discovery.cpp src/gui/recovery/discovery_sim.cpp
+    src/gui/recovery/discovery.cpp src/gui/recovery/discovery_sim.cpp src/gui/recovery/discovery_fit.cpp src/gui/recovery/discovery_store.cpp
     src/gui/recovery/plan.cpp src/gui/recovery/radio.cpp src/gui/recovery/simulation.cpp
     src/gui/recovery/tracker.cpp src/gui/recovery/controller.cpp src/gui/recovery/run.cpp src/gui/recovery/outlook.cpp
     src/gui/legacy/satellite_panel.cpp src/gui/legacy/satellite_map.cpp src/gui/legacy/satellite_passes.cpp

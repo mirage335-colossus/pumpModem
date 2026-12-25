@@ -1483,10 +1483,15 @@ void recovery_presentation() {
     model.select(F::recovery_source,"discover_sim");refresh();
     auto* center=visible_widget_at<NativeInput>(*window,bounds(F::recovery_center));
     auto* width=visible_widget_at<NativeInput>(*window,bounds(F::recovery_width));
+    auto* tx_center=visible_widget_at<NativeInput>(*window,bounds(F::recovery_tx_center));
+    auto* tx_width=visible_widget_at<NativeInput>(*window,bounds(F::recovery_tx_width));
+    auto* no_hf=visible_widget_at<NativeCheckbox>(*window,bounds(F::recovery_no_hf));
     require(center&&width&&!center->readonly()&&!width->readonly()&&
-            !targets->visible_r()&&!map->visible_r()&&
+            tx_center&&tx_width&&!tx_center->readonly()&&!tx_width->readonly()&&no_hf&&
+            !find_button(*window,"Discard unsaved",true)&&targets->visible_r()&&map->visible_r()&&
             model.field(F::recovery_center).text=="145825000"&&
             model.field(F::recovery_width).text=="10000"&&
+            model.field(F::recovery_no_hf).checked&&
             model.field(F::recovery_status).text.find("cannot identify a relay")!=std::string::npos,
             "Unknown-transponder discovery controls or limitations are not presented correctly");
     model.edit(F::recovery_center,"145825000x");refresh();
@@ -1494,7 +1499,8 @@ void recovery_presentation() {
     model.edit(F::recovery_center,"145825000");refresh();
     require(model.enabled(ui::Command::recovery_start),"Native discovery did not recover from corrected frequency");
     model.select(F::recovery_source,"simulation");refresh();
-    require(targets->visible_r()&&map->visible_r()&&!center->visible_r()&&!width->visible_r(),
+    require(targets->visible_r()&&map->visible_r()&&!center->visible_r()&&!width->visible_r()&&
+            !tx_center->visible_r()&&!tx_width->visible_r()&&!no_hf->visible_r(),
             "Returning from discovery did not restore catalog selection UI");
     maintain->value(1);maintain->do_callback();refresh();
     press("Start search");

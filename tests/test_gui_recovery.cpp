@@ -81,10 +81,12 @@ void check_layout(const Application& app,int w,int h) {
         occupied.push_back(frame);
     }
     if(app.field(F::recovery_source).selected.starts_with("discover_")) {
-        // The receive-only view has no TX settings, target map or file actions.
-        for(const auto f:{F::recovery_warning,F::recovery_source,F::recovery_range})
+        // Unknown discovery has separate bounded RX and optional TX windows.
+        for(const auto f:{F::recovery_warning,F::recovery_source,F::recovery_range,F::recovery_center,
+                          F::recovery_width,F::recovery_tx_center,F::recovery_tx_width,F::recovery_no_hf,
+                          F::recovery_power,F::recovery_duty,F::recovery_probe,F::recovery_cq})
             check(app.control(find([&](const auto& c){return c.field==f;})).visible,"Missing discovery control");
-        check(occupied.size()>=10,"Missing discovery controls");
+        check(occupied.size()>=16,"Missing discovery controls");
     } else check(occupied.size()>=17,"Missing recovery controls");
 }
 matrix_ui::SatelliteHardware fixture() {
@@ -139,9 +141,10 @@ void developer_route() {
             check_layout(app,size.width,size.height);
     }
     app.select(F::recovery_source,"discover_sim");
-    for(const auto tab:{C::recovery_overview,C::recovery_show_survey,C::recovery_show_evidence}) {
+    for(const auto tab:{C::recovery_overview,C::recovery_show_survey,C::recovery_show_evidence,C::recovery_show_predictions}) {
         app.activate(tab);
-        check(!app.control(map).visible&&!app.control(rows).visible&&!app.control(save).visible&&
+        check(app.control(map).visible==(tab==C::recovery_overview)&&app.control(rows).visible==(tab==C::recovery_overview)&&
+              app.control(save).visible==(tab==C::recovery_show_predictions)&&
               app.control(plot).visible==(tab==C::recovery_show_survey),"Discovery showed catalog controls");
         for(const auto size:{WindowSizing{ui::legacy_min_width,ui::legacy_min_height},WindowSizing{1920,1080}})
             check_layout(app,size.width,size.height);

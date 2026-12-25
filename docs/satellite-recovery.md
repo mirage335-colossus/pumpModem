@@ -10,43 +10,99 @@ scheduled Matrix send.
 
 ## Search without a catalog entry
 
-On **Overview**, choose **Unknown transponder · simulation** in **Source**.
-Keep **Center frequency (Hz)** at 145825000 and **Search width (Hz)** at
-10000 for the Cedar Park example. Select **Start search**. These numbers
-define a synthetic test window, not a claim of service on this frequency.
-The example injects FT4 and FT8 from a hidden orbit with two separated
-uplink sites and a direct signal repeating the same CQ. It takes 80
-receiver visits and advances 20 simulated minutes.
+### Try the example
 
-For an observation, choose **Unknown transponder · IC-7100 RX** with
-radio access enabled. Enter the center and **total** width in whole Hz
-at the receiver. Set **Frequency range** to include the entire interval.
-Use the radio-side frequency after any external converter. This search
-does not apply a catalog converter offset. It listens until **Stop**.
-No transmit control, guessed uplink, orbit pin or prediction save is
-available here. Returning from simulation to a live catalog search
-requires an explicit target selection.
+Select **Unknown transponder · simulation** under **Source** and leave
+**FT4 probes** off. For the Cedar Park example, use **Center frequency
+(Hz)** 145825000 and **Search width (Hz)** 10000, then **Start search**.
+The simulator plays synthetic FT4 and FT8 through the receiver, skipping
+the long quiet intervals between passes. Two transmitting sites and a
+direct signal share a CQ. The receiver searches both tone orders. The
+simulation uses ascending FT4 and descending FT8, and continues until
+both have later checks or the observation windows run out. The example
+frequency is a test fixture. The receiver gets no catalog entry, initial
+orbit or nominal tone frequency.
 
-* Start narrow around a plausible downlink. The width can be 1 kHz to
-  2 MHz. Each 15 s USB visit covers one tile up to 1.6 kHz wide. At least
-  every other visit continues the sweep. A 10 kHz window takes seven
-  blind visits, about 105–210 s of listening per sweep. A 2 MHz search
-  takes at least 5 h 12 min 30 s. Tuning and processing add time. A
-  short pass can fall entirely between visits.
-* Watch **Survey** for coverage and **Evidence** for time, mode, tone-zero
-  RF, signed drift and decoded text or partial support. **Overview** shows
-  tracks and their short-term listening predictions. A tentative path
-  needs multiple checked bursts with motion. A later check requires a
-  fresh burst near an earlier prediction and compatible motion measured
-  within the bursts. Reusing an earlier fragment cannot supply this check.
-* A number such as **#7** identifies a short RF track within a run. One
-  spacecraft can produce several numbers. A rotating antenna, another
-  uplink, a retune or a long gap can break continuity. Look for recurrence
-  on later passes and compare independent observers or direct beacons
-  before associating a track with a spacecraft. Other moving sources,
-  reflections and deliberate frequency changes can mimic a relay.
-  Silence, a steady signal or a fully corrected downlink may yield no
-  moving track. This mode detects candidate activity, not orbital elements.
+1. **Survey** shows which parts of the receive interval have been visited.
+   **Evidence** lists individual receptions, partial support and probe
+   attempts. Short RF tracks help the receiver listen again within a pass.
+   Their numbers are separate from the orbit IDs.
+2. **Overview** starts with an empty map. A provisional fit can appear
+   after four separate passes spanning at least six hours. Compare **Map**
+   and **Globe** for its position, future path and geometric visibility.
+   The footprint says nothing about transmitter health or link margin.
+3. **Predictions** shows each local **Unknown #** with mode, estimated
+   tone-zero rest frequency, epoch, mean elements, period, fit residual
+   and later checks. Look for up to three passes exceeding 3° in the next
+   24 hours, with UTC times and predicted received tone-zero Hz at the
+   beginning, peak and end. These are signal frequencies, before the USB
+   audio offset. A separate later pass must agree with the frozen fit
+   before it can be marked **checked**. One spacecraft may have several
+   local IDs. A checked orbit does not identify the spacecraft or prove
+   that the signal came through a transponder. **Reversed tones** describes
+   the received audio. The transmitter's sideband also affects tone order.
+4. For a checked live fit, look for **Orbit comparison only** in Predictions.
+   It lists nearby objects from recent local elements and shows whether
+   the estimated frequency lies inside each nominal linear passband.
+   Eight position comparisons over one revolution must all be within
+   200 km. An absent comparison may just mean missing or old local elements.
+   Comparison results never select a relay for transmission.
+
+### Search and revisit a live downlink
+
+Choose **Unknown transponder · IC-7100** with radio access enabled.
+Enter the receive center and **total** width in whole Hz at the radio,
+after any external converter. Select a **Frequency range** containing
+the whole interval. Start receive-only with **Start search**. Keep
+the receiving site and UTC clock stable. The search runs until **Stop**.
+
+* Try a narrow interval first. Each 15 s visit covers at most 1.6 kHz.
+  At least every other visit continues the sweep, interspersed with
+  motion or orbit follow-ups. A 10 kHz window takes seven blind visits,
+  about 105–210 s of listening per sweep. At 2 MHz, a sweep needs at
+  least 5 h 12 min 30 s. Tuning, probes and processing add time. An
+  entire pass can fall between visits.
+* A gap of 20 minutes in moving observations normally closes a pass.
+  Within one session, stop and resume with the same receiver, site,
+  clock and RX interval to keep accumulating evidence. To inspect a
+  fit, stop and click its row or map marker. In live mode this recenters
+  **RX** on the fitted frequency and disarms probes. Changing the RX
+  window starts a new collection of raw observations.
+* **Predictions → Save predictions** appends later-checked live fits as
+  individual timestamped files in the shared predictions directory under
+  `discovery/` (usually
+  `~/.local/share/datapump/satellites-predictions/discovery/`).
+  The newest valid observation for each local ID loads on return to live
+  discovery. Up to 32 are displayed. Fits over 28 days old are excluded.
+  Move an unwanted file out of this directory and reopen the source to
+  fall back to an older valid record. The records include the receiver
+  coordinates. Simulation and provisional fits cannot be saved here.
+  They never become catalog entries or scheduled transmission targets.
+
+The orbit search needs recurring, individually decoded, moving signals
+consistent with a stable satellite-frame frequency. Its present fit
+covers low-eccentricity LEO and 10 MHz–1 GHz downlinks. A broader
+receiver search may yield useful evidence without a fit. Review the
+[experiment and limitations](../_ref/satellite/Astra-6.3/unknown-orbit-discovery.md)
+before drawing conclusions about unusual orbits or changing uplinks.
+
+### Optional probes during discovery
+
+The receive and transmit intervals are independent. Enter **Probe
+center (Hz)** and **Probe width (Hz)** for an operator-chosen interval
+1 kHz to 2 MHz wide, entirely within **Frequency range**. **No TX below
+30 MHz** starts checked and rejects the whole probe interval if any
+part lies below 30 MHz. It leaves HF reception available. Entering live
+discovery clears both TX fields and restores the exclusion.
+
+Verify the local CQ, fixed power and shared duty, then check **FT4
+probes** last. Confirm the live button reads **Start RX + TX**. Each
+probe uses a randomly selected guarded frequency in that TX interval.
+Received callsigns, motion and estimated orbits never decide what or
+where to transmit. The operator must independently establish suitable
+frequencies and check restrictions on any suspected relay. Record the
+return with a second receiver or independent observer. See
+[supervised operation](#optional-supervised-probes).
 
 ## First catalog search
 
@@ -302,10 +358,11 @@ train, automatic power adjustment or courtesy envelope. Received text,
 reception success and inferred corrections never supply a probe message,
 frequency or transmit power.
 
-The first probe becomes eligible after a receive visit. Subsequent probes
-rotate through eligible targets, each on a new random frequency inside
-its nominal uplink with a 150 Hz edge guard. The emitter uses the target's
-inversion and the next FT4 UTC slot. The **1% default is total**. Even
+The first probe becomes eligible after a receive visit. Catalog probes
+rotate through eligible targets and use their nominal uplinks and
+inversion settings. Unknown-transponder probes use the separate TX
+window and USB-D. Both choose random tone-zero frequencies with a 150 Hz
+edge guard and use the next FT4 UTC slot. The **1% default is total**. Even
 counting only 5.04 s of modulation gives at least 504 s between starts.
 Measured PTT time, reception, processing and slot alignment can extend
 the interval. The running application retains the radio cooldown across

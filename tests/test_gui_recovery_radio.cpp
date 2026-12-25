@@ -16,7 +16,7 @@ using Fake=satellite::fixture::FakeRadio;
 const auto rig=std::make_shared<Fake>();
 const std::string codec="hw:CARD=RECOVERY_FIXTURE,DEV=0";
 unsigned opens=0,frames=0,attempts=0;
-bool gap=false,muted=false,underrun=false;
+bool gap=false,muted=false,underrun=false,discovery_probe=false;
 std::stop_source* cancel=nullptr;
 void check(bool condition,const char* message) {
     if(!condition)throw std::runtime_error(message);
@@ -70,7 +70,12 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     {
         std::lock_guard lock(rig->mutex);
         check(rig->keyed&&rig->split,"No verified CI-V split PTT");
-        if(cancel) {
+        if(discovery_probe) {
+            check(hz(rig->frequency[1])==145823000&&hz(rig->frequency[0])==145823000&&
+                  rig->mode[1][0]==1&&rig->mode[1][1]==1&&rig->mode[0][0]==1&&rig->mode[0][1]==1,
+                  "Unknown-frequency probe must use the selected USB-D carrier");
+            check(rig->power[0]==Fake::Bytes{0,0x26},"Unknown-frequency probe did not retain requested power");
+        } else if(cancel) {
             check(hz(rig->frequency[1])==145900500&&hz(rig->frequency[0])==29450500&&
                   rig->mode[1][0]==1&&rig->mode[1][1]==1,"Non-inverting relay needs USB-D");
         } else {
@@ -121,6 +126,25 @@ int main() try {
     std::stop_source cancelled;
     cancelled.request_stop();
     rejects([&]{radio.transmit(rs,145967000,5,cq,cancelled.get_token());},"cancel");
+    const recovery_ui::ProbeWindow vhf{145825000,10000,recovery_ui::Bands::amateur,true};
+    rejects([&]{recovery_ui::DiscoveryProbes p({14200000,10000,recovery_ui::Bands::amateur,true},1);},"Invalid");
+    check(recovery_ui::probe_window(vhf).has_value(),"HF exclusion rejected a VHF-only window");
+    check(!recovery_ui::probe_window({29500000,10000,recovery_ui::Bands::extended,true}),
+          "HF exclusion admitted a wholly sub-VHF interval");
+    check(!recovery_ui::probe_window({30000000,10000,recovery_ui::Bands::extended,true}),
+          "HF exclusion silently clipped an interval straddling the VHF boundary");
+    check(recovery_ui::probe_window({14200000,10000,recovery_ui::Bands::amateur,false}).has_value(),
+          "HF-enabled amateur probe interval was rejected");
+    recovery_ui::DiscoveryProbes probes(vhf,1234);
+    const auto first=probes.take(),second=probes.take();
+    const auto probe_bounds=*recovery_ui::probe_window(vhf);
+    check(probe_bounds.low_hz==145820150&&probe_bounds.high_hz==145829850,
+          "FT4 probe omitted conservative edge guards");
+    check(first>=probe_bounds.low_hz&&first<=probe_bounds.high_hz&&second>=probe_bounds.low_hz&&
+          second<=probe_bounds.high_hz&&first!=second,"Random probe escaped bounds or immediately repeated");
+    rejects([&]{radio.transmit_discovery(vhf,145824500,5,"OTHER K1ABC 73",{});},"CQ");
+    rejects([&]{radio.transmit_discovery(vhf,145824500,51,cq,{});},"power");
+    rejects([&]{radio.transmit_discovery(vhf,14200000,5,cq,{});},"outside");
     check(!attempts&&!opens&&rig->commands.empty(),"Invalid probe touched hardware");
     for(double dial:{435600000.,435600500.,145870000.}) {
         const auto target=dial==145870000.?index(43700):dial==435600500.?recovery_ui::discovery_target:rs;
@@ -154,11 +178,15 @@ int main() try {
         std::lock_guard lock(rig->mutex);
         check(!rig->keyed&&radio.last_keyed_seconds()>0,"Cancelled probe left keyed or uncharged");
     }
+    discovery_probe=true;
+    radio.transmit_discovery(vhf,145824500,5,cq,{});
+    discovery_probe=false;
+    check(radio.last_keyed_seconds()>0&&frames==1,"Unknown-frequency probe did not complete one FT4 frame");
     send();
-    check(radio.last_keyed_seconds()>0&&frames==1,"Successful probe occupancy missing");
+    check(radio.last_keyed_seconds()>0&&frames==2,"Successful probe occupancy missing");
     underrun=true;
     rejects(send,"underrun");
-    check(radio.last_keyed_seconds()>0&&frames==1&&attempts==4,"Failed PTT time lost or retried");
+    check(radio.last_keyed_seconds()>0&&frames==2&&attempts==5,"Failed PTT time lost or retried");
     radio.stop();
     // The live loop must retire a saved correction from different hardware
     // even when this receiver hears nothing on the first tile. No probe
@@ -179,11 +207,11 @@ int main() try {
         reset=r.learned&&r.learned->receiver_tag&&r.learned->receiver_tag!=123&&r.learned->adjustments.empty();
         stop.request_stop();
     });
-    check(reset&&attempts==4&&!budget.next,"Silent receiver change retained old predictions or keyed");
+    check(reset&&attempts==5&&!budget.next,"Silent receiver change retained old predictions or keyed");
     std::lock_guard lock(rig->mutex);
     check(!rig->keyed&&rig->frequency==original&&rig->power==power&&rig->mode==mode,
           "Recovery failed to restore station");
-    check(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1})==3,
+    check(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1})==4,
           "Unexpected repeat keying");
     std::cout<<"Recovery USB fixture passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

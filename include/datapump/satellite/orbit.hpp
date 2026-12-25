@@ -29,6 +29,13 @@ struct Position {
     double fixed_up_km_s=std::numeric_limits<double>::quiet_NaN();
 };
 
+// Full precision mean elements used to initialize the local SGP4 model.
+// These are not a TLE and do not carry a NORAD identity or drag estimate.
+struct MeanElements {
+    double inclination_deg=0,node_deg=0,eccentricity=0,perigee_deg=0,
+           mean_anomaly_deg=0,revs_per_day=0;
+};
+
 // Immutable initialized elements. Each evaluation uses its own mutable SGP4
 // state, allowing copies and concurrent calls in any time order.
 class Orbit {
@@ -51,6 +58,7 @@ public:
     int norad() const;
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period
+    MeanElements mean_elements() const;
     // TLE field 1.9, half the first derivative in revolutions/day².
     // Available to sensitivity experiments. SGP4 does not integrate it.
     double tle_half_ndot() const;

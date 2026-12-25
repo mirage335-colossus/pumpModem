@@ -2,6 +2,10 @@
 
 **24 December 2026 · Native receiver experiments · Simulation only**
 
+The [multi-pass extension](unknown-orbit-discovery.md) supersedes the
+original limits on forecasting and probing described here. The short-track
+experiments below remain separate tests of the association stage.
+
 A callsign can describe an operator with several transmitters. Even a complete,
 correctly decoded CQ and grid may be identical at all sites. A receiver also
 cannot distinguish two identical signals that arrive with the same time,

@@ -1,6 +1,7 @@
 #include "run.hpp"
 #include "beacon.hpp"
 #include "discovery.hpp"
+#include "discovery_fit.hpp"
 #include "discovery_sim.hpp"
 #include "outlook.hpp"
 #include "recurrence.hpp"
@@ -38,10 +39,11 @@ std::string stamp(double t) {
     out<<std::setfill('0')<<std::setw(2)<<s/3600<<':'<<std::setw(2)<<s/60%60<<':'<<std::setw(2)<<s%60;
     return out.str();
 }
-std::string evidence(const legacy::Ft4Evidence& e,unsigned id) {
+std::string evidence(const legacy::Ft4Evidence& e,unsigned id,bool reversed=false) {
     std::ostringstream out;
     out<<stamp(e.utc)<<"  "<<name(id)<<(e.ft8?"  FT8  ":"  FT4  ")<<std::fixed<<std::setprecision(0)<<e.rf_hz
        <<" Hz  "<<std::setprecision(1)<<e.drift_hz_s<<" Hz/s  "<<e.symbols<<'/'<<e.data_symbols()<<" × "<<e.observations;
+    if(reversed)out<<"  reversed tones";
     if(!e.path_consistent)out<<"  content only · separate RF paths possible";
     if(e.message.empty())out<<"  fragment?";
     else {
@@ -151,55 +153,123 @@ void Maintenance::remember(const Settings& s,std::uint64_t tag,double now,std::m
 }
 
 namespace {
-// Discovery has no uplink plan, caller coordinates or predicted orbit.
-// Even a leftover CQ draft cannot invoke the transmitter here.
-void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,std::stop_token stop,
-              const std::function<void(const Report&)>& publish) {
+// A probe uses only the operator's transmit interval, fixed power, callsign,
+// grid, independent random generator and shared airtime clock. A received
+// frame can never select an uplink or trigger a reply.
+void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station,
+              std::stop_token stop,const std::function<void(const Report&)>& publish) {
     Report report(s);
     if(report.rows.empty())throw std::invalid_argument("Invalid discovery receive interval");
     auto& row=report.rows.front();
     const auto w=row.window;
     Discovery paths(w);
-    legacy::Ft4Recovery receiver;
+    DiscoveryFit fit(s.sky.site,w,s.live?std::span<const DiscoveryOrbit>(s.saved_discoveries):
+                                    std::span<const DiscoveryOrbit>{});
+    Budget simulated;
+    auto& budget=s.live?station:simulated;
+    std::optional<DiscoveryProbes> probes;
+    if(s.discovery_tx) {
+        if(s.discovery_tx->bands!=s.bands||!(s.duty>=.1&&s.duty<=5.)||
+           !s.cq.starts_with("CQ ")||s.cq.size()>35||!(s.watts>0&&s.watts<=1500)||
+           legacy::transmit_samples({.mode=legacy::Mode::ft4},s.cq)!=legacy::ftx_waveform_samples(legacy::Mode::ft4))
+            throw std::invalid_argument("Invalid operator FT4 discovery plan");
+        probes.emplace(*s.discovery_tx,s.live?std::random_device{}():71u);
+    }
+    legacy::Ft4Recovery receiver,mirror;
     Radio radio(h);
     std::optional<DiscoverySim> simulation;
     if(!s.live)simulation.emplace(s.sky.site,s.discovery_center_hz);
     double t=simulation?simulation->start_utc():wall_utc(h);
-    const auto start=t;
+    const double epoch=s.live?t-elapsed(h):0;
     double previous_end=0;
+    auto* const session=s.live?s.discovery_session:nullptr;
     std::deque<std::string> log;
     unsigned step=0;
     try {
         while(!stop.stop_requested()) {
-            if(s.live)t=wall_utc(h);
+            if(s.live) {
+                t=wall_utc(h);
+                if(std::abs(t-elapsed(h)-epoch)>.5)
+                    throw std::runtime_error("Station clock changed · restart with a stable time reference");
+            }
+            const auto upcoming=simulation?simulation->next_visit(t):std::optional<double>{t};
+            const bool gap=upcoming&&*upcoming>t+1200.;
+            // Close the preceding arc using its own timestamps before
+            // consuming any measurements from the next recording.
+            if(simulation&&(gap||!upcoming))t+=1201.;
+            fit.advance(t,stop);
+            if(stop.stop_requested())break;
+            if(session&&row.visits)session->fit=fit;
+            report.discoveries=fit.predictions();
+            report.recovered.clear();
+            for(const auto& f:report.discoveries)report.recovered.emplace(f.id,f.orbit);
+            report.progress=fit.summary()+paths.summary(t+7.5);
+            // One mode can recover before the other. Continue the bounded
+            // replay until both have an independent check or audio runs out.
+            unsigned checked_modes=0;
+            for(const auto& p:report.discoveries)if(p.checks)checked_modes|=p.ft8?2u:1u;
+            if(simulation&&(!upcoming||checked_modes==3)) {
+                report.simulated_utc=t;
+                report.status=checked_modes?"Simulation complete · later pass checked · see Predictions":
+                                            "Simulation complete · no checked orbit · see Evidence";
+                report.status+="\n"+std::to_string(report.probes_sent)+" simulated probes · no radio I/O";
+                publish(report);break;
+            }
+            t=*upcoming;
+            if(gap) {receiver.reset();mirror.reset();paths.discontinuity();}
+            auto clock=[&]{return s.live?elapsed(h):t;};
+            if(probes&&row.visits&&budget.remaining(clock())<=0.) {
+                const double rf=probes->take();
+                std::ostringstream line;
+                line<<stamp(t)<<(s.live?" UTC":" sim UTC")<<" · FT4 probe · "<<s.cq<<" · "
+                    <<std::fixed<<std::setprecision(0)<<rf<<" Hz · "<<std::setprecision(1)<<s.watts<<" W";
+                report.status=line.str()+"\nStop to disarm";
+                publish(report);
+                if(stop.stop_requested())break;
+                if(s.live) {
+                    auto charge=[&]{budget.charge(clock(),radio.last_keyed_seconds(),s.duty);};
+                    try {radio.transmit_discovery(*s.discovery_tx,rf,s.watts,s.cq,stop);}
+                    catch(...) {charge();throw;}
+                    charge();t=wall_utc(h);
+                } else {
+                    const double duration=legacy::ftx_waveform_samples(legacy::Mode::ft4)/double(legacy::sample_rate);
+                    t=std::ceil(t/7.5)*7.5+.452+duration;
+                    budget.charge(t,duration,s.duty);
+                    t=std::ceil(t/15.)*15.; // no simultaneous reception or self-echo
+                }
+                ++report.probes_sent;
+                log.push_front(line.str()+" · delivery unknown");
+                if(log.size()>128)log.pop_back();
+                if(stop.stop_requested())break;
+            }
             // One optional follow-up between blind tiles. A single strong
             // signal never monopolizes the radio or advances the sweep.
             const auto index=(w.tiles/2+step)%w.tiles;
             const auto middle=w.low_hz+(index+.5)*(w.high_hz-w.low_hz)/w.tiles;
             row.forecast=row.visits%2?paths.follow(t+7.5):std::nullopt;
+            // Independent sweeps provide half of all receiver visits.
+            const auto aim=row.visits%2&&(!row.forecast||row.visits%4==1)?fit.receive_hz(t+7.5):std::nullopt;
+            if(aim)row.forecast=Forecast{*aim,0.,100.,0,0};
             row.dial=std::round(row.forecast?row.forecast->tone0_hz:middle)-1500.;
             const auto source=s.live?"IC-7100 USB":"Simulation";
-            report.status=std::string(source)+" · FT4/FT8 discovery · RX only\n"+
+            report.status=std::string(source)+" · FT4/FT8 discovery · "+
+                (probes?std::to_string(report.probes_sent)+" probes · Stop disarms":"RX only")+"\n"+
                 stamp(t)+(s.live?" UTC":" sim UTC")+" · USB "+std::to_string(std::llround(row.dial))+
-                " Hz · "+(row.forecast?"following RF motion":"sweeping")+"\n"+
+                " Hz · "+(aim?"orbit forecast":row.forecast?"following RF motion":"sweeping")+"\n"+
                 std::to_string(row.decodes)+" decoded · "+std::to_string(paths.candidates())+" moving tracks checked";
             report.simulated_utc=s.live?0.:t;
-            report.progress=paths.summary(t+7.5);
-            if(simulation&&t-start>=1200.) {
-                report.status+="\nSimulation complete · see the RF tracks and evidence";
-                publish(report);break;
-            }
             publish(report);
             if(stop.stop_requested())break;
             auto audio=simulation?Recording{t,row.dial,simulation->visit(t,row.dial)}:
                                   radio.capture(discovery_target,row.dial,stop);
             if(stop.stop_requested())break;
             if(previous_end&&(audio.start_utc<previous_end-1||audio.start_utc>previous_end+120)) {
-                receiver.reset();paths.discontinuity();
+                receiver.reset();mirror.reset();paths.discontinuity();
             }
-            auto hits=receiver.analyze(audio.pcm,audio.start_utc,audio.usb_dial_hz,discovery_target,true);
-            std::erase_if(hits,[&](const auto& hit) {return !(hit.rf_hz>=w.low_hz&&hit.rf_hz<=w.high_hz);});
-            paths.observe(hits);
+            if(session&&!row.visits&&session->matches(s.sky.site,w,radio.receiver_tag(),audio.start_utc)) {
+                fit=*session->fit;
+                fit.advance(audio.start_utc,stop);
+            }
             previous_end=audio.start_utc+15.;
             t=previous_end;
             ++row.visits;
@@ -211,12 +281,38 @@ void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,std::stop_
                 (w.high_hz-w.low_hz)*w.tiles,0.,double(w.tiles-1)));
             auto& value=row.tiles[tile];
             if(!value)value=1;
-            for(const auto& e:hits) {
-                if(e.message.empty()) {++row.partials;value=std::max<unsigned>(value,2);}
-                else {++row.decodes;value=3;}
-                log.push_front(evidence(e,discovery_target));
-                if(log.size()>128)log.pop_back();
-            }
+            auto analyze=[&](bool reversed) {
+                // Alternating the sign of real PCM maps f to Fs/2 - f.
+                // Reflect absolute RF around a fixed origin so the second
+                // decoder's history remains consistent across dial changes.
+                constexpr double origin=1.1e10;
+                double dial=audio.usb_dial_hz;
+                if(reversed) {
+                    for(std::size_t n=1;n<audio.pcm.size();n+=2)audio.pcm[n]=-audio.pcm[n];
+                    dial=origin-dial-legacy::sample_rate/2.;
+                }
+                auto hits=(reversed?mirror:receiver).analyze(audio.pcm,audio.start_utc,dial,discovery_target,true);
+                if(reversed)for(auto& e:hits) {
+                    e.rf_hz=origin-e.rf_hz;
+                    e.drift_hz_s=-e.drift_hz_s;
+                    if(e.observations>1) {
+                        e.first_rf_hz=origin-e.first_rf_hz;
+                        e.first_drift_hz_s=-e.first_drift_hz_s;
+                    }
+                }
+                std::erase_if(hits,[&](const auto& hit){return !(hit.rf_hz>=w.low_hz&&hit.rf_hz<=w.high_hz);});
+                paths.observe(hits,reversed);
+                fit.observe(hits,reversed);
+                for(const auto& e:hits) {
+                    if(e.message.empty()){++row.partials;value=std::max<unsigned>(value,2);}
+                    else {++row.decodes;value=3;}
+                    log.push_front(evidence(e,discovery_target,reversed));
+                    if(log.size()>128)log.pop_back();
+                }
+            };
+            analyze(false);
+            if(!stop.stop_requested())analyze(true);
+            if(session)*session={s.sky.site,w,radio.receiver_tag(),previous_end,fit};
             report.events.clear();
             for(const auto& line:log)report.events+=line+'\n';
         }
@@ -231,7 +327,7 @@ void discover(const Settings& s,const matrix_ui::SatelliteHardware& h,std::stop_
 
 void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station,
          std::stop_token token,const std::function<void(const Report&)>& publish) {
-    if(s.discovery_center_hz!=0.)return discover(s,h,token,publish);
+    if(s.discovery_center_hz!=0.)return discover(s,h,station,token,publish);
     Report report(s);
     Radio radio(h);
     Budget simulated;

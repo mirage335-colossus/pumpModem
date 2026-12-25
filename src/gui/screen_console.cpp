@@ -147,13 +147,21 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::text,Field::recovery_warning,"Recovery warning",
             "Each damaged or displaced satellite is an untested case. Review the experiment before enabling transmission.").hide_label=true;
         recovery(Kind::choice,Field::recovery_source,"Source",
-            "Normal simulations and satellite searches use the catalog. Unknown-transponder search scans a chosen receive window and does not assign a spacecraft identity.");
+            "Normal simulations and satellite searches use the catalog. Unknown-transponder discovery scans a receive window and can send explicitly enabled FT4 probes in a separately chosen transmit window.");
         auto& recovery_center=recovery(Kind::text,Field::recovery_center,"Center frequency (Hz)",
-            "Receive center frequency in Hz for catalog-independent FT4/FT8 searches.");
+            "Receive center in Hz for FT4/FT8 searches. The transmit probe range is independent.");
         recovery_center.read_only=false;recovery_center.multiline=false;recovery_center.scrollable=false;recovery_center.byte_limit=24;
         auto& recovery_width=recovery(Kind::text,Field::recovery_width,"Search width (Hz)",
             "Total receive bandwidth in Hz for catalog-independent FT4/FT8 searches.");
         recovery_width.read_only=false;recovery_width.multiline=false;recovery_width.scrollable=false;recovery_width.byte_limit=24;
+        auto& recovery_tx_center=recovery(Kind::text,Field::recovery_tx_center,"Probe center (Hz)",
+            "Operator-selected center frequency for occasional unknown-transponder FT4 probes.");
+        recovery_tx_center.read_only=false;recovery_tx_center.multiline=false;recovery_tx_center.scrollable=false;recovery_tx_center.byte_limit=24;
+        auto& recovery_tx_width=recovery(Kind::text,Field::recovery_tx_width,"Probe width (Hz)",
+            "Total operator-selected RF span in which unknown-transponder probes may be sent.");
+        recovery_tx_width.read_only=false;recovery_tx_width.multiline=false;recovery_tx_width.scrollable=false;recovery_tx_width.byte_limit=24;
+        recovery(Kind::toggle,Field::recovery_no_hf,"No TX below 30 MHz",
+            "Prohibit probe transmissions whose occupied RF spectrum is below 30 MHz. Receive searches may still include HF.");
         recovery(Kind::choice,Field::recovery_range,"Frequency range",
             "Filter targets by RF range. Verify authorization and equipment coverage before enabling probes.");
         recovery(Kind::choice,Field::recovery_span,"Velocity search",
@@ -171,7 +179,7 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::text,Field::recovery_cq,"FT4 probe message",
             "Set your callsign and grid in Legacy Modem → Templates before entering Satellite Recovery.");
         recovery(Kind::toggle,Field::recovery_probe,"FT4 probes",
-            "Allow occasional single FT4 probes on selected targets. Leave unchecked for passive reception.");
+            "Allow occasional single FT4 probes on selected targets or within the explicit unknown-transponder TX window. Leave unchecked for passive reception.");
         recovery(Kind::toggle,Field::recovery_maintain,"Maintain after recovery",
             "Keep improving the prediction until Stop. Changing this option disarms probes. Re-arm separately if needed.");
         recovery(Kind::action,Field::count,"Start search",
@@ -187,15 +195,15 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::action,Field::count,"Predictions",
             "Review evidence for improving future passes and what measurements are still needed.",Command::recovery_show_predictions);
         recovery(Kind::action,Field::count,"Save predictions",
-            "Save supported corrections to the shared local predictions directory for review and use by both modems.",Command::recovery_save);
+            "Save checked predictions locally. Unknown objects are kept separate for follow-up in Recovery.",Command::recovery_save);
         recovery(Kind::action,Field::count,"Discard unsaved",
             "Revert unsaved observations for this station to the last loaded or saved history. No files are removed.",Command::recovery_discard);
         auto& recovery_map=recovery(Kind::bitmap,Field::count,"Predicted positions",
             "Click a satellite to change the search selection. Drag the globe to rotate. Actual positions may differ substantially.");
         recovery_map.bitmap=Bitmap::legacy_sat_map;
         recovery_map.pointer_coordinates=recovery_map.wide_bitmap=recovery_map.hide_label=true;
-        auto& targets=recovery(Kind::list,Field::recovery_targets,"Targets · click to include",
-            "Toggle individual satellites. Current predictions may be inaccurate or stale.");
+        auto& targets=recovery(Kind::list,Field::recovery_targets,"Targets · click to select",
+            "Toggle catalog targets or select a recovered orbit to review its forecast. In live discovery this also centers the receive search.");
         targets.list_row_height=40;targets.scrollable=true;
         recovery(Kind::text,Field::recovery_status,"Search status",
             "Check the source, frequency coverage and probe state.");
@@ -208,7 +216,7 @@ const std::vector<Control>& console_screen() {
         recovery(Kind::text,Field::recovery_survey,"Target search ranges and forecasts",
             "Search progress per target. Predicted passes may be unreliable when the orbit has changed.");
         recovery(Kind::text,Field::recovery_predictions,"Prediction updates",
-            "Review the strength of each candidate correction before saving. A single observation may reflect oscillator error.");
+            "Review supported catalog corrections or verified anonymous orbit candidates and their observation evidence before saving.");
         return result;
     }();
     return controls;

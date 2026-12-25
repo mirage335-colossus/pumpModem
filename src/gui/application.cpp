@@ -73,18 +73,19 @@ bool recovery_command(ui::Command command) {
 }
 bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
-    if(c.field==F::recovery_center||c.field==F::recovery_width)
-        return discovery&&tab==ui::Command::recovery_overview;
+    if(c.field==F::recovery_center||c.field==F::recovery_width||
+       c.field==F::recovery_tx_center||c.field==F::recovery_tx_width||c.field==F::recovery_no_hf)
+        return discovery;
     if(discovery) {
-        if(c.command==ui::Command::recovery_show_predictions)return false;
-        if(c.bitmap==ui::Bitmap::legacy_sat_map||
-           c.field==F::recovery_targets||c.field==F::recovery_predictions||
-           c.command==ui::Command::recovery_save||c.command==ui::Command::recovery_discard||
-           c.field==F::recovery_scenario||c.field==F::recovery_antenna||
-           c.field==F::recovery_cq||c.field==F::recovery_probe||c.field==F::recovery_maintain||
-           c.field==F::recovery_projection||c.field==F::recovery_span||
-           c.field==F::recovery_power||c.field==F::recovery_duty)return false;
+        if(c.command==ui::Command::recovery_discard)return false;
+        if(c.command==ui::Command::recovery_save)return tab==ui::Command::recovery_show_predictions;
+        if(c.field==F::recovery_scenario||c.field==F::recovery_antenna||
+           c.field==F::recovery_maintain||c.field==F::recovery_span)return false;
+        if(c.bitmap==ui::Bitmap::legacy_sat_map||c.field==F::recovery_targets||c.field==F::recovery_status)
+            return tab==ui::Command::recovery_overview;
+        if(c.field==F::recovery_projection)return tab==ui::Command::recovery_overview;
         if(c.field==F::recovery_survey)return tab==ui::Command::recovery_show_survey;
+        if(c.field==F::recovery_predictions)return tab==ui::Command::recovery_show_predictions;
         if(c.field==F::recovery_results)
             return tab==ui::Command::recovery_overview||tab==ui::Command::recovery_show_evidence;
     }
@@ -109,40 +110,38 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool d
     };
     switch(c.field) {
     case F::recovery_warning:return {x,y,w,46};
-    case F::recovery_source:return cell(65,0,0,discovery?300:140);
-    case F::recovery_center:return cell(65,2,487,660);
-    case F::recovery_width:return cell(65,3,660,808);
-    case F::recovery_range:return discovery?cell(65,1,300,487):cell(65,1,140,327);
+    case F::recovery_source:return discovery?cell(65,0,0,280):cell(65,0,0,140);
+    case F::recovery_center:return discovery?cell(65,1,280,440):cell(65,2,487,660);
+    case F::recovery_width:return discovery?cell(65,2,440,588):cell(65,3,660,808);
+    case F::recovery_tx_center:return cell(114,0,0,152);
+    case F::recovery_tx_width:return cell(114,1,152,280);
+    case F::recovery_no_hf:return cell(114,2,280,450);
+    case F::recovery_range:return discovery?cell(65,3,588,808):cell(65,1,140,327);
     case F::recovery_span:return cell(65,2,327,452);
-    case F::recovery_power:return cell(65,3,452,577);
-    case F::recovery_duty:return cell(65,4,577,702);
-    case F::recovery_projection:return cell(65,5,702,808);
+    case F::recovery_power:return discovery?cell(114,3,450,570):cell(65,3,452,577);
+    case F::recovery_duty:return discovery?cell(114,4,570,690):cell(65,4,577,702);
+    case F::recovery_projection:return discovery?cell(114,5,690,808):cell(65,5,702,808);
     case F::recovery_scenario:return cell(114,0,0,158);
     case F::recovery_antenna:return cell(114,1,158,290);
-    case F::recovery_cq:return cell(114,2,290,460);
-    case F::recovery_probe:return cell(114,3,460,566);
+    case F::recovery_cq:return discovery?cell(163,0,0,236):cell(114,2,290,460);
+    case F::recovery_probe:return discovery?cell(163,1,236,385):cell(114,3,460,566);
     case F::recovery_maintain:return {x+w-224,y+93,224,19};
     default:break;
     }
-    if(c.command==ui::Command::recovery_start)return cell(114,4,566,686);
-    if(c.command==ui::Command::recovery_clear)return cell(114,5,686,808);
-    if(c.command==ui::Command::recovery_save)return {x+w-176,y+149,176,26};
+    if(c.command==ui::Command::recovery_start)return discovery?cell(163,2,385,585):cell(114,4,566,686);
+    if(c.command==ui::Command::recovery_clear)return discovery?cell(163,3,585,808):cell(114,5,686,808);
+    if(c.command==ui::Command::recovery_save)return {x+w-176,y+(discovery?202:149),176,26};
     if(c.command==ui::Command::recovery_discard)return {x+w-352,y+149,168,26};
     if(recovery_tab(c.command)) {
         const int i=int(c.command)-int(ui::Command::recovery_overview);
-        return {x+i*116,y+149,110,26};
+        return {x+i*116,y+(discovery?202:149),110,26};
     }
-    constexpr int body=182;
+    const int body=discovery?235:182;
     const int plot=(h-body)*2/5;
     if(c.bitmap==ui::Bitmap::recovery_scan)return {x,y+body,w,plot};
     if(c.field==F::recovery_survey)return {x,y+body+plot+23,w,h-body-plot-23};
     if(c.field==F::recovery_predictions||(c.field==F::recovery_results&&tab==ui::Command::recovery_show_evidence))
         return {x,y+body+18,w,h-body-18};
-    if(discovery&&tab==ui::Command::recovery_overview) {
-        const int split=w/2;
-        if(c.field==F::recovery_status)return {x,y+body+23,split-5,h-body-23};
-        if(c.field==F::recovery_results)return {x+split+5,y+body+23,w-split-5,h-body-23};
-    }
     const int bottom=std::clamp(h/5,124,184);
     const int list=std::clamp(w/3,310,446);
     if(c.field==F::recovery_targets)return {x+w-list,y+body+23,list,h-bottom-body-46};
@@ -695,7 +694,8 @@ void Application::select(const ui::Control& declaration,std::string id) {
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
-        if(impl_->recovering()&&(field==ui::Field::recovery_probe||field==ui::Field::recovery_maintain)&&this->field(field).enabled)
+        if(impl_->recovering()&&(field==ui::Field::recovery_probe||field==ui::Field::recovery_maintain||
+           field==ui::Field::recovery_no_hf)&&this->field(field).enabled)
             impl_->recovery.toggle(field,value);
         return;
     }

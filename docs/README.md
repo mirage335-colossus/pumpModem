@@ -22,8 +22,10 @@ settings, Auto selection, airtime, channel limits and worked radio examples.
 [Satellite Recovery](satellite-recovery.md) is a Developer-only FT4/FT8
 search, beacon fitting and prediction review page. It includes offline
 simulation, paired USB receive and explicitly armed single-frame FT4 probes
-for catalog targets. [Unknown transponder](satellite-recovery.md#search-without-a-catalog-entry)
-searches a receive window without a satellite name or orbit.
+for catalog targets or a separate operator-selected transmit interval.
+[Unknown transponder](satellite-recovery.md#search-without-a-catalog-entry)
+fits anonymous LEO tracks from repeated downlinks and displays and saves
+later-checked local pass predictions.
 
 ## Matrix Modem
 

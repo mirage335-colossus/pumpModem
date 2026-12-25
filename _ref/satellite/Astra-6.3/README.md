@@ -11,6 +11,8 @@ The [AO-7 degradation experiments](ao7-dormant-recovery.md) test multi-day
 silence, interrupted FT4, orbit association and continued maintenance.
 The [multisite and discovery experiments](multisite-discovery.md) separate
 FT4/FT8 content from RF motion and test a receiver with no catalog entry.
+The [anonymous orbit experiment](unknown-orbit-discovery.md) follows those
+measurements through a later pass check and a saved local forecast.
 
 The [FT4/FT8 call and grid study](ft-catalog/README.md) documents the
 offline Community GNSS reference sample, IC-7100 replay and limits of

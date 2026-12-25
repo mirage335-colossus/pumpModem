@@ -1,0 +1,31 @@
+#pragma once
+
+#include "datapump/satellite/orbit.hpp"
+#include <filesystem>
+#include <optional>
+#include <vector>
+
+namespace datapump::gui::recovery_ui {
+
+inline constexpr unsigned discovery_min_arcs=4,discovery_min_slots=4;
+inline constexpr double discovery_max_rms_hz=35.,discovery_max_check_hz=100.;
+
+// Anonymous, receiver-local candidate. id is a local store key only; it is
+// never a NORAD number or an assertion of spacecraft identity.
+struct DiscoveryOrbit {
+    int id=0;
+    satellite::Orbit orbit;
+    satellite::Site site;
+    double reference_hz=0,verified_utc=0,rms_hz=0,worst_hz=0;
+    unsigned arcs=0,checks=0;
+    bool ft8=false,reversed=false; // Observed tone order, independent of relay identity.
+};
+
+// Append one independently verified LEO candidate beneath directory/discovery.
+// Returns its timestamped file. Invalid, stale or weak candidates are rejected.
+std::filesystem::path save_discovery(const std::filesystem::path& directory,
+                                     const DiscoveryOrbit&,double now);
+// Bounded replay, newest valid record per local ID, at most 32 candidates.
+std::vector<DiscoveryOrbit> load_discoveries(const std::filesystem::path& directory,double now);
+
+}

@@ -37,10 +37,11 @@ void Radio::stop() {
         throw std::runtime_error("Check IC-7100. Recovery could not confirm radio restoration.");
 }
 
-std::uint64_t Radio::tune(unsigned target,satellite::RigPlan plan,std::stop_token stop_token) {
+std::uint64_t Radio::tune(unsigned target,satellite::RigPlan plan,std::stop_token stop_token,bool discovery_probe) {
     check_stop(stop_token);
     const bool survey=target==discovery_target&&plan.receive_only&&!plan.tx_power_watts;
-    if((!survey&&target>=satellite::catalog().size())||!satellite::civ_dial_hz(plan.rx_dial_hz))
+    const bool probe=discovery_probe&&target==discovery_target&&!plan.receive_only&&plan.tx_power_watts.has_value();
+    if((!survey&&!probe&&target>=satellite::catalog().size())||!satellite::civ_dial_hz(plan.rx_dial_hz))
         throw std::runtime_error("Invalid recovery target or IC-7100 receive dial");
     const auto device=hardware_.discover(usb_.port,usb_.serial);
     if(!device||device.serial.empty())
@@ -138,12 +139,39 @@ void Radio::transmit(unsigned target,double tone0,double watts,std::string_view 
         throw std::runtime_error("Recovery power outside IC-7100 RF control range");
     plan.tx_power_watts=watts;
     plan.wide_rx=true;
+    transmit_plan(target,plan,message,token);
+}
+
+void Radio::transmit_discovery(ProbeWindow request,double tone0,double watts,std::string_view message,
+                               std::stop_token token) {
+    last_keyed_=0;
+    check_stop(token);
+    const auto bounded=probe_window(request);
+    if(!bounded||!std::isfinite(tone0)||tone0<bounded->low_hz||tone0>bounded->high_hz)
+        throw std::runtime_error("Unknown-frequency FT4 probe outside guarded operator window");
+    satellite::RigPlan plan;
+    // Unknown relay inversion makes its return frequency unknowable. Put
+    // the ground transmission itself on USB-D at the requested tone-zero.
+    plan.tx_lsb=false;
+    plan.tx_dial_hz=std::round(tone0)-audio_hz;
+    plan.rx_dial_hz=plan.tx_dial_hz;
+    if(!(watts>0&&watts<=satellite::ic7100_power_scale_watts(plan.tx_dial_hz)))
+        throw std::runtime_error("Unknown-frequency probe power outside IC-7100 RF control range");
+    plan.tx_power_watts=watts;
+    plan.wide_rx=true;
+    transmit_plan(discovery_target,plan,message,token);
+}
+
+void Radio::transmit_plan(unsigned target,satellite::RigPlan plan,std::string_view message,
+                          std::stop_token token) {
+    last_keyed_=0;
+    check_stop(token);
     legacy::Settings settings;
     settings.config={ft,audio_hz};
     if(!message.starts_with("CQ ")||message.size()>35||message.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /")!=message.npos||
        legacy::transmit_samples(settings.config,message)!=legacy::ftx_waveform_samples(ft))
         throw std::runtime_error("Expected one operator FT4 CQ");
-    const auto epoch=tune(target,plan,token);
+    const auto epoch=tune(target,plan,token,target==discovery_target&&!plan.receive_only);
     auto& radio=*hardware_.monitor;
     matrix_ui::Ic7100PcmLease mixer;
     std::optional<steady_clock::time_point> requested;
@@ -161,7 +189,7 @@ void Radio::transmit(unsigned target,double tone0,double watts,std::string_view 
         if(!current()||internal.stop_requested()||hardware_.discover(usb_.port,usb_.serial)!=usb_)return false;
         const auto playback=hardware_.playback(usb_);
         if(playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
-        if(!radio.begin_transmit(target,watts))return false;
+        if(!radio.begin_transmit(target,*plan.tx_power_watts))return false;
         matrix_ui::ic7100_prepare_drive(usb_,mixer,playback,radio.usb_mod_level(),hardware_.native_mixer);
         if(!current()||internal.stop_requested())return false;
         requested=steady_clock::now();

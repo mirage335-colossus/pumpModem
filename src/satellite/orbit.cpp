@@ -142,10 +142,11 @@ struct Orbit::Impl {
     elsetrec record{};
     int id;
     double epoch,half_ndot;
+    MeanElements mean;
 
     Impl(int number, const std::string& label, double when, double inc, double node,
          double ecc, double arg, double anomaly, double motion, double bstar, double ndot, double nddot)
-        : id(number), epoch(when), half_ndot(ndot) {
+        : id(number), epoch(when), half_ndot(ndot),mean{inc,node,ecc,arg,anomaly,motion} {
         if (!(inc >= 0 && inc <= 180 && node >= 0 && node < 360 && arg >= 0 && arg < 360 &&
               anomaly >= 0 && anomaly < 360 && ecc >= 0 && ecc < 1 && motion > 0 && motion <= 20 &&
               std::abs(bstar) <= 100)) invalid();
@@ -203,6 +204,7 @@ int Orbit::norad() const { return impl_->id; }
 double Orbit::epoch_utc() const { return impl_->epoch; }
 double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
+MeanElements Orbit::mean_elements() const { return impl_->mean; }
 
 std::optional<Position> Orbit::at(double unix_time, Site site) const {
     if (!std::isfinite(unix_time) || !std::isfinite(site.latitude_deg) ||
