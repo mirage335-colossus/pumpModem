@@ -136,7 +136,7 @@ struct Controller::Impl {
         }
         const auto path=save_simulation(satellite::prediction_directory(),snapshot);
         snapshot.filename=path.filename().string();
-        receipt="Saved "+snapshot.filename+" · simulation only";
+        receipt="Saved "+snapshot.filename+" + TLE/KVN · simulation only · temporary numbers";
         saved_simulation=current_fits();
         history.insert(history.begin(),std::move(snapshot));
         if(history.size()>32)history.pop_back();

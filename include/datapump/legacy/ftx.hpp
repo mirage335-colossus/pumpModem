@@ -5,6 +5,20 @@
 #include <string>
 
 namespace datapump::legacy {
+// Both decoder paths must give a repeated sender only one clock vote.
+inline std::uint32_t ftx_caller_hash(std::string_view call) {
+    if(call.size()<3||call.size()>12)return 0;
+    bool letter=false,digit=false;
+    std::uint32_t hash=2166136261u;
+    for(const char c:call) {
+        if(c>='A'&&c<='Z')letter=true;
+        else if(c>='0'&&c<='9')digit=true;
+        else if(c!='/')return 0;
+        hash=(hash^static_cast<unsigned char>(c))*16777619u;
+    }
+    return letter&&digit?(hash?hash:1):0;
+}
+
 // Audio extent of the FT search grid. A complete tone template must fit
 // the available bins. The radio filter may pass a much narrower interval.
 inline constexpr double ftx_search_high_hz=3900.;

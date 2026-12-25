@@ -5,6 +5,7 @@
 #include "datapump/satellite/frequency_trim.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/noise.hpp"
+#include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/uplink.hpp"
 
 #include <array>
@@ -92,6 +93,13 @@ matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz
 inline constexpr std::array pass_word_floors{2,5,10,15,20,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
 matrix::LinkPlan pass_word_plan(double carrier_hz,matrix::Interruption);
 double pass_data_target(const satellite::Mode&);
+// Extra allowance on both edges for a peer using week-old elements. Add
+// this to the local pass uncertainty, even with a fresh local correction.
+double matrix_peer_guard_seconds(const satellite::Orbit& published,double altitude_km);
+// Track Matrix with Auto pass use. A true result reserves the dial for
+// Matrix. Use the full local visibility window, including any elapsed part.
+// Active RX, scheduled preflight and TX take precedence independently.
+bool matrix_receive_window(const satellite::Pass&,const satellite::Mode&,double utc,double uncertainty_seconds);
 std::vector<double> pass_word_options(const satellite::Mode&,double carrier_hz,const SatelliteSettings&);
 std::vector<matrix::LinkPlan> pass_receive_plans(const satellite::Mode&,double carrier_hz,const SatelliteSettings&);
 // Bound both independent ground RF references of any catalog LEO relay

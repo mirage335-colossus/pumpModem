@@ -17,7 +17,7 @@ saving until the operator visits Screensaver and explicitly leaves while the
 box is checked. The next eligible changes, and eligible data already in
 memory, may then be saved.
 
-This permission covers only validated satellite prediction updates and
+This file-saving permission covers only validated satellite prediction updates and
 admitted [Legacy public keys](#legacy-signatures-and-key-admission). It grants
 no permission to save messages, attachments, signatures, trust decisions or
 received message metadata. The separate optional community position output
@@ -25,7 +25,10 @@ has its own opt-in control.
 
 [Automatic prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
 use bounded, validated numeric station and receiver data and locally collected
-direct-beacon measurements. A learning event identifies its parent orbit by
+reference measurements. Complete fitted orbits can be saved as regenerated
+numeric TLE and KVN pairs, with the exact local context stored separately.
+Direct-beacon timing records have reference copies of their parent elements.
+A learning event identifies its parent orbit by
 catalog number and a locally computed fingerprint. It contains no TLE text,
 third-party names, labels or message metadata. Station coordinates and
 observation times can still identify a location. Keep these files private.
@@ -100,9 +103,12 @@ isolation of a station equipped to transmit and receive.
 
 Legacy radio time uses a [numeric observation boundary](legacy-clock.md#numeric-boundary-for-radio-time).
 The clock path accepts no received text or variable-length payloads.
-Candidate observations can produce local waterfall annotations only.
-An operator must hold a valid reading and explicitly request a clock
-change. A correctly encoded false time remains possible.
+World map clock changes require a held reading and an operator request.
+The separate [satellite Auto clock preference](legacy-clock.md#automatic-satellite-clock-adjustments)
+can authorize a bounded phase change and a two-number local receipt.
+It never accepts an absolute calendar time, text, a filename or a command
+from an FT transmission. Multiple consistent false senders can still
+deceive it. Turn it off on Screensaver when an independent clock is preferable.
 
 ## Offline native operation
 
@@ -118,7 +124,7 @@ also checks application sources for network APIs. Other platforms have
 the source check without the Linux kernel enforcement.
 
 Linux can require local administrator permission for a serial ACL or an
-explicit Fast/Legacy clock operation. Before setting irreversible
+authorized clock operation, including satellite Auto clock. Before setting irreversible
 [no_new_privs](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html)
 the GUI starts an unprivileged [local helper](../src/gui/local_access.cpp)
 on anonymous pipes. This child discards other descriptors. It accepts

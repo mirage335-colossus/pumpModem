@@ -4,6 +4,7 @@
 #include <array>
 #include <span>
 #include <stop_token>
+#include <utility>
 #include <vector>
 
 namespace datapump::gui::recovery_ui {
@@ -28,6 +29,13 @@ struct InitialOrbit {
     double rms_hz;
     unsigned trained_mask;
 };
+
+// One screened reference, in chronological {UTC, absolute RF Hz} order.
+// Fit only to earlier arcs. A result has passed two later passes with a
+// frozen frequency intercept. It is a short-lived, receive-only solution.
+std::optional<InitialOrbit> refresh_orbit(const satellite::Orbit& parent,satellite::Site site,
+    double reference_hz,std::span<const std::pair<double,double>> samples,
+    std::stop_token stop={});
 
 std::vector<InitialOrbit> fit_initial(int norad,satellite::Site site,BandsHz reference_hz,
                                       std::span<const Arc> arcs,std::stop_token stop={});

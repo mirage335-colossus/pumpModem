@@ -161,6 +161,11 @@ void learning_is_bound_to_precise_parent() {
     require(!learning.empty()&&read(learning).find("CCSDS_OMM_VERS")==std::string::npos&&
             read(learning).find(current.elements.at(44909).line1)==std::string::npos,
             "Automatic saving published orbital records with local adjustments");
+    const auto reference=tmp.path/"references";
+    check_pair(reference,learning.stem().string());
+    const auto saved_gp=parse_gp_kvn(read(reference/(learning.stem().string()+"-OMM.kvn")));
+    require(saved_gp.size()==1&&saved_gp.at(44909).precise==gp,
+            "Local validation did not archive its own precise parent alongside the timing event");
     auto with_fit=load_latest(tmp.path);
     require(with_fit.adjustments.contains(44909),"Numeric local learning was not saved");
 
@@ -186,6 +191,97 @@ void learning_is_bound_to_precise_parent() {
             refreshed.elements.at(44909).precise->eccentricity==gp.eccentricity&&
             !refreshed.adjustments.contains(44909),
             "A fit bound to a distinct precise orbit was reused because its TLE rounded the same");
+}
+
+void running_predictions_follow_independent_updates() {
+    TemporaryDirectory tmp;
+    PredictionWatcher watch;
+    auto current=load_latest(tmp.path);
+    auto base=current;
+    current.site=Site{30,-97,150};
+    current.bind_receiver(42);
+    current.finish_validation(43803,Adjustment{.125,0,1700000100.});
+    require(watch.refresh(tmp.path,current,base).empty(),"Initial poll changed active observations");
+
+    auto rs=precise_rs44();
+    const auto path=tmp.path/"2023-11-14-22_13-OMM.kvn";
+    std::ofstream(path)<<record(rs);
+    require(watch.refresh(tmp.path,current,base,true)==std::vector<int>{44909}&&
+            current.elements.at(44909).precise==rs&&base.elements.at(44909).precise==rs&&
+            current.validations.contains(43803)&&current.site==Site{30,-97,150}&&!base.site,
+            "New orbit disturbed another object's live evidence or an unsaved site");
+    current.finish_validation(44909,Adjustment{.25,0,1700000200.});
+    const auto stamp=fs::last_write_time(path);
+    const auto previous=rs;
+    rs.eccentricity+=1.e-8;
+    require(Orbit(previous).tle(44909)==Orbit(rs).tle(44909),"Test needs identical rounded TLEs");
+    std::ofstream(path)<<record(rs);
+    fs::last_write_time(path,stamp);
+    require(watch.refresh(tmp.path,current,base,true)==std::vector<int>{44909}&&
+            current.elements.at(44909).precise==rs&&!current.adjustments.contains(44909)&&
+            !current.validations.contains(44909)&&current.adjustments.contains(43803),
+            "A same-name, same-epoch GP revision kept obsolete evidence");
+    save_predictions(tmp.path/"exports",current,1700000300.);
+    fs::remove(path);
+    require(watch.refresh(tmp.path,current,base,true)==std::vector<int>{44909}&&
+            current.elements.at(44909)==builtin_elements().at(44909),
+            "Manual export entered the active catalog or the removed revision remained active");
+
+    require(import_elements(current,record(previous))==1,"Could not stage a local orbit edit");
+    std::ofstream(path)<<record(rs);
+    require(watch.refresh(tmp.path,current,base,true).empty()&&
+            current.elements.at(44909).precise==previous&&base.elements.at(44909)==builtin_elements().at(44909),
+            "Refresh erased a local import or advanced the conflicting baseline");
+    bool refused=false;
+    try {save_prediction_changes(tmp.path,current,base,1700000400.);}
+    catch(const std::invalid_argument&) {refused=true;}
+    require(refused,"Concurrent orbit edit was overwritten after refresh");
+}
+
+void learning_monitor_and_companion_collisions() {
+    TemporaryDirectory tmp;
+    auto current=load_latest(tmp.path);
+    auto base=current;
+    current.site=Site{30,-97,150};
+    current.bind_receiver(41);
+    auto writer=current;
+    writer.bind_receiver(42);
+    auto writer_base=base;
+    const double utc=1700000000.;
+    const Adjustment first{.125,0,utc};
+    writer.finish_validation(44909,first);
+    const auto folder=tmp.path/"references";
+    fs::create_directory(folder);
+    // The station gets the first stem. A preexisting second companion
+    // must roll back only our first link and leave the old file untouched.
+    const auto conflict=folder/"2023-11-14-22_13-001-OMM.kvn";
+    std::ofstream(conflict)<<"prior";
+    const auto saved=save_validated_prediction_learning(tmp.path,writer,writer_base,utc);
+    require(read(conflict)=="prior"&&!fs::exists(folder/"2023-11-14-22_13-001-TLE.tle")&&
+            saved.stem()=="2023-11-14-22_13-002","Partial parent pair leaked after publication conflict");
+    check_pair(folder,saved.stem().string());
+    PredictionWatcher watch;
+    require(watch.refresh(tmp.path,current,base).empty()&&!current.adjustments.contains(44909),
+            "Another receiver's fit was installed");
+    current.bind_receiver(42);
+    current.radius_miles=0;
+    require(watch.refresh(tmp.path,current,base,true).empty(),"Mismatched station radius used for a fit");
+    current.radius_miles=5;
+    require(watch.refresh(tmp.path,current,base)==std::vector<int>{44909}&&
+            current.adjustments.at(44909)==first&&base.adjustments.at(44909)==first&&base.site==current.site,
+            "A newly matching receiver or station did not pick up a validated correction");
+    require(watch.refresh(tmp.path,current,base,true).empty(),"A no-op poll reported a change");
+    writer.finish_validation(44909,std::nullopt);
+    save_validated_prediction_learning(tmp.path,writer,writer_base,utc+60.);
+    require(watch.refresh(tmp.path,current,base,true)==std::vector<int>{44909}&&
+            !current.adjustments.contains(44909)&&!base.adjustments.contains(44909)&&current.receiver_tag==42,
+            "Retiring the last fit failed to reach the active scheduler");
+    current.finish_validation(44909,Adjustment{.75,0,utc+300.});
+    writer.finish_validation(44909,Adjustment{.33,0,utc+120.});
+    save_validated_prediction_learning(tmp.path,writer,writer_base,utc+120.);
+    require(watch.refresh(tmp.path,current,base,true).empty()&&
+            current.adjustments.at(44909).shift_seconds==.75&&current.validations.contains(44909),
+            "An older accepted result displaced a newer unsaved validation");
 }
 
 void invalid_and_conflicting_companions() {
@@ -231,5 +327,7 @@ int main() {
     parse_and_save_round_trip();
     per_satellite_chronology_and_removal();
     learning_is_bound_to_precise_parent();
+    running_predictions_follow_independent_updates();
+    learning_monitor_and_companion_collisions();
     invalid_and_conflicting_companions();
 }

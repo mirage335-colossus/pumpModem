@@ -40,7 +40,9 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     using F=Field;
     using C=Command;
     const auto source_count=controls.size();
+    int notice_height=0;
     auto add=[&](Control c,Rect cell) {
+        cell.y+=notice_height;
         c.page=page;c.slot=Slot::none;c.page_cell=cell;c.row=cell.y;
         c.persistent=false;c.unslotted_height=cell.h;
         controls.push_back(c);
@@ -117,7 +119,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
         return;
     }
     setting(Kind::choice,F::legacy_sat_operation,{0,22,245,28},"Operation",
-        "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface. Leave Beacon on Auto offset to refine predictions from repeated direct beacon passes.");
+        "Use the radio microphone, speaker and PTT for voice. Legacy data uses USB-D and the built-in USB audio interface. Beacon learns from direct CW passes. Maintain predictions listens across eligible LEO downlinks, beacons and passband signals; it is receive-only and follows the selected satellite or all LEO passes in Auto.");
     setting(Kind::choice,F::legacy_sat_target,{245,22,222,28},"Satellite",
         "Choose Auto to follow an eligible pass or choose a satellite to wait for that target.");
     setting(Kind::text,F::legacy_sat_offset,{467,22,160,28},"Offset (Hz)",
@@ -134,6 +136,14 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
         "All passes shows every satellite on the map above the elevation cutoff. Match radio limits the list to the selected operation and target. Neither changes tuning.");
     scope.purpose=ControlPurpose::presentation;
     add(scope,{1020,22,160,28});
+    auto clock=placed(Kind::label,F::count,"Auto clock",Slot::none,page,satellite_clock_help);
+    clock.purpose=ControlPurpose::presentation;clock.font_size=12;
+    add(clock,{0,53,130,22});
+    auto clock_status=placed(Kind::label,F::satellite_clock_status,"",Slot::none,page,satellite_clock_help);
+    clock_status.purpose=ControlPurpose::presentation;clock_status.font_size=12;
+    add(clock_status,{130,53,1050,22});
+    // Move the map and operating area together to preserve their height.
+    notice_height=25;
 
     auto map=placed(Kind::bitmap,F::count,"Live satellite map",Slot::none,page,
         "Click a satellite to track it. Right-click to set your station. Rings show geometric reach at the minimum elevation. "
@@ -188,7 +198,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
     button(C::legacy_sat_save,{1000,280,180,28},"Save predictions",
-        "Save station settings and numeric predictions. Screensaver can also enable saving after validated beacon fits. Relayed traffic stays in memory.");
+        "Save station settings and numeric predictions. Checked orbits for this station and receiver go to observed/ as TLE and KVN pairs. Local timing corrections keep their parent orbits in references/.");
     readout(F::legacy_sat_detail,{644,280,352,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",

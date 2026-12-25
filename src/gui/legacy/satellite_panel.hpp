@@ -12,8 +12,10 @@
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/frequency_trim.hpp"
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/passive.hpp"
 #include <atomic>
 
+namespace datapump::gui { class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
 
 class FtScan;
@@ -107,6 +109,9 @@ public:
     }
     void save_predictions();
     void set_automatic_file_saving(bool enabled);
+    void set_satellite_clock(SatelliteClockEvidence* evidence) {clock_=evidence;}
+    bool clock_enabled() const {return clock_!=nullptr;}
+    void observe_ft_clock(const legacy::Frequency&,const legacy::Detection&,double utc) const;
     bool edit(ui::Field,std::string_view);
     bool select(ui::Field,std::string_view);
     void preset(const legacy::Frequency&);
@@ -139,7 +144,10 @@ public:
     // Positive means receding. Returns no value until the same FT4
     // admission check has passed for the complete receive frame.
     std::optional<satellite::Position> ft_position(const legacy::Frequency&,double utc);
-    const legacy::Frequency* live_ft4_preset() const;
+    const legacy::Frequency* live_ft_preset() const;
+    const legacy::Frequency* live_ft4_preset() const {
+        return requested_profile()==legacy::Mode::ft4?live_ft_preset():nullptr;
+    }
     bool scan_prepare(const legacy::Frequency&);
     bool scan_tuned(const legacy::Frequency&) const;
     bool scan_ptt() const;
@@ -170,7 +178,11 @@ private:
     std::optional<satellite::RadioRelease> release_result_;
     satellite::Predictions predictions_;
     satellite::Predictions baseline_;
+    satellite::PredictionWatcher prediction_watcher_;
     BeaconRecovery recovery_;
+    satellite::PassiveSurvey survey_;
+    // Application owns the evidence. Only the GUI poll thread uses it.
+    SatelliteClockEvidence* clock_=nullptr;
     static constexpr satellite::Site default_site{30.503322,-97.801092};
     satellite::Site site_=default_site;
     std::chrono::steady_clock::time_point site_chosen_{};
@@ -192,7 +204,12 @@ private:
         return !ft_station_||local_fit(*ft_station_,ft_estimated_);
     }
     satellite::Adjustment tracking_fit(int norad,double utc) const;
-    std::map<int,satellite::Orbit> orbits_;
+    std::map<int,satellite::Adjustment> map_adjustments() const;
+    // Measurements always refer to the published parent. Fitted elements
+    // already include its correction and are local to the observing station.
+    std::map<int,satellite::Orbit> parents_,orbits_;
+    const auto& tracking_orbits() const {return local_fit()?orbits_:parents_;}
+    bool refresh_predictions(double utc,bool force=false);
     SatelliteMap map_;
     SatelliteTimeline map_time_;
     std::vector<SatelliteMap::Location> map_positions_;

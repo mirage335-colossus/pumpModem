@@ -526,6 +526,8 @@ private:
                     // types are measurements, not catalogue location claims.
                     measurement->catalog_ineligible=
                         type!=FTX_MESSAGE_TYPE_STANDARD||bits(57,1)!=0;
+                    if(!measurement->catalog_ineligible)
+                        measurement->satellite_caller=ftx_caller_hash(checked_call);
                 }
             }
             calibration_(config,decoded.text,decoded.start,decoded.standard_grid,measurement);

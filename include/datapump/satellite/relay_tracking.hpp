@@ -29,6 +29,7 @@ class RelayTracking {
 public:
     static constexpr unsigned required_passes=5;
     static constexpr double lifetime=86400.;
+    static constexpr double maintenance_lifetime=7*86400.;
     enum Result { collecting, accepted, retained, rejected };
     // One count per caller, protocol and pass. RF evidence is diagnostic only
     // and never supplies independent votes to the phase fit.
@@ -38,6 +39,10 @@ public:
     // The virtual dial rate is measured over the same centered interval
     // as the decoded burst. Include every applied correction exactly once.
     static double half_interval(Detection::Kind kind) {return kind==Detection::ft8?5.:2.;}
+    // Opt-in, receive-only maintenance search. The wider phase aperture and
+    // rolling held-out renewal are intentionally absent from ordinary listen.
+    // Set before seeding or observing; changing it clears collected evidence.
+    void maintenance(bool enabled);
     void observe(const Orbit&, Site, const Mode&, unsigned radius_miles,
                  const Detection&, double virtual_dial_rate_hz_s,
                  std::optional<double> rf_hz={});
@@ -52,16 +57,22 @@ public:
     void seed(const Orbit&, Site, const Mode&, unsigned radius_miles,
               std::span<const RelayObservation>, double now);
     Result result() const {return result_;}
+    bool maintenance() const {return maintenance_;}
     MotionSummary motion_summary() const;
 private:
     struct Burst {
         double utc;
         std::uint32_t caller;
         double measured;
-        // Predicted downlink slope for phase offsets -12, -9, ..., 12 s.
-        std::array<double,9> predictions;
-        std::array<double,9> downlink{};
-        std::array<std::array<double,5>,9> fixed_uplink{},fixed_slope{};
+        // Predicted downlink slope for phase offsets on a 3 s grid. Ordinary
+        // listening fills nine bins. Maintenance fills all 81 bins (-120..120).
+        std::vector<double> predictions,downlink;
+        std::vector<std::array<double,5>> fixed_uplink,fixed_slope;
+        // A large maintenance search can straddle the horizon. Check
+        // visibility for each hypothesis, not at the most distant one.
+        std::array<bool,81> visible{};
+        bool covers(double shift) const;
+        double phase_limit=12;
         bool slope_valid=false, eligible=false;
         RelayObservation observation;
         double expected(double shift) const;
@@ -72,6 +83,7 @@ private:
     double last_=0,gap_=0;
     std::optional<Adjustment> fit_;
     Result result_=collecting;
+    bool maintenance_=false;
     std::vector<std::pair<double,MotionSummary>> motion_history_;
     MotionSummary open_motion_{};
     MotionSummary classify(Pass&) const;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -250,7 +251,46 @@ std::optional<Adjustment> solve(const Orbit& orbit, Site site, double frequency,
     // An ambiguous search alone does not refute a working correction.
     // Keeping its original reference UTC prevents silently extending it.
     if (!candidate) return incumbent;
-    if (!qualifies(error(*candidate, true), false)) return incumbent;
+    const auto measured=error(*candidate,true);
+    if (!qualifies(measured, true)) return incumbent;
+    if (!qualifies(measured, false)) {
+        if(!incumbent||holdouts<2)return incumbent;
+        // A re-anchored correction must still describe the same trajectory
+        // after removing the one constant transmitter/receiver offset. The
+        // newly identified candidate is independently fit on earlier passes
+        // and checked on both later passes above. Its predicted rate curve
+        // must also agree with the incumbent across each held-out pass.
+        std::vector<double> differences;
+        for(std::size_t i=0;i<training;++i)for(const auto& sample:passes[i].samples) {
+            const auto old=adjusted_position(orbit,sample.utc,site,*incumbent);
+            const auto fresh=adjusted_position(orbit,sample.utc,site,*candidate);
+            if(!old||!fresh)return incumbent;
+            differences.push_back(-frequency*(fresh->range_rate_km_s-old->range_rate_km_s)/c_km_s);
+        }
+        if(differences.empty())return incumbent;
+        const double intercept=std::accumulate(differences.begin(),differences.end(),0.)/differences.size();
+        for(unsigned i=0;i<holdouts;++i) {
+            double square=0;
+            for(const auto& sample:passes[training+i].samples) {
+                const auto old=adjusted_position(orbit,sample.utc,site,*incumbent);
+                const auto fresh=adjusted_position(orbit,sample.utc,site,*candidate);
+                if(!old||!fresh)return incumbent;
+                const double residual=-frequency*(fresh->range_rate_km_s-old->range_rate_km_s)/c_km_s-intercept;
+                square+=residual*residual;
+            }
+            if(std::sqrt(square/passes[training+i].samples.size())>holdout_rms_limit)
+                return incumbent;
+        }
+        // Re-anchor the exact incumbent affine trajectory. Only the clock
+        // for its existing seven-day validity advances; no rate is learned
+        // from an unchanged incumbent or an ambiguous result.
+        auto renewed=*incumbent;
+        const double latest=passes.back().samples.back().utc;
+        renewed.shift_seconds+=renewed.rate*(latest-renewed.reference_utc);
+        renewed.reference_utc=latest;
+        if(std::abs(renewed.shift_seconds)>86400)return incumbent;
+        return renewed;
+    }
     // Express the same affine time shift at the latest held-out observation.
     // The freshness interval starts at validation rather than the first pass.
     auto anchored = *candidate;
@@ -375,8 +415,8 @@ double scan_beacon_hz(const Mode& mode, double utc) {
 }
 
 struct Recovery::Impl {
-    int norad = 0;
-    double epoch = 0, frequency = 0;
+    GeneralPerturbations parent{};
+    double frequency = 0;
     Site site{};
     std::vector<Pass> passes;
     double last_attempt = -1;
@@ -385,11 +425,11 @@ struct Recovery::Impl {
         if (!finite_site(s) || !std::isfinite(f) || f < 1000000 ||
             !std::isfinite(utc) || !std::isfinite(rf) ||
             !plausible_beacon_sample(orbit.norad(),f,rf)) return false;
-        if (norad != orbit.norad() || epoch != orbit.epoch_utc() ||
+        if (parent != orbit.gp() ||
             frequency != f || site.latitude_deg != s.latitude_deg ||
             site.longitude_deg != s.longitude_deg || site.altitude_m != s.altitude_m) {
             *this = Impl{};
-            norad = orbit.norad(); epoch = orbit.epoch_utc(); frequency = f; site = s;
+            parent = orbit.gp(); frequency = f; site = s;
         }
         std::vector<Sample> all;
         for (const auto& pass : passes)
@@ -451,7 +491,7 @@ std::size_t Recovery::ready_passes() const {
 
 std::optional<Recovery::Spread> Recovery::spread(const Orbit& orbit,Adjustment a,unsigned radius) const {
     const auto& d=*impl_;
-    if(a==Adjustment{}||orbit.norad()!=d.norad||orbit.epoch_utc()!=d.epoch)return {};
+    if(a==Adjustment{}||orbit.gp()!=d.parent)return {};
     std::vector<Pass> groups;
     // A retained incumbent keeps its original validation time even after
     // all its training passes roll out of the six-pass history. Recheck
@@ -519,9 +559,19 @@ Recovery::Fit Recovery::prepare(const Orbit& orbit, Site site, double frequency,
     std::vector<Pass> ready;
     for (const auto& pass : d.passes) if (pass.ready()) ready.push_back(pass);
     if (ready.size() < required) return {};
+    unsigned holdouts=required-3;
+    if(incumbent) {
+        const auto later=std::ranges::count_if(ready,[&](const Pass& pass) {
+            return pass.samples.front().utc>incumbent->reference_utc;
+        });
+        // Point estimates require two fully new later passes to renew. Area
+        // fits already use two independent holdouts by construction.
+        if(later>=2)holdouts=2;
+        if(ready.size()<3+holdouts)return {};
+    }
     d.last_attempt = utc;
-    return [orbit, site, frequency, passes = std::move(ready), incumbent, required] {
-        return solve(orbit, site, frequency, passes, incumbent, required - 3);
+    return [orbit, site, frequency, passes = std::move(ready), incumbent, holdouts] {
+        return solve(orbit, site, frequency, passes, incumbent, holdouts);
     };
 }
 

@@ -10,7 +10,7 @@
 #include <optional>
 #include <stop_token>
 #include <memory>
-namespace datapump::gui { struct ScalePoint; }
+namespace datapump::gui { struct ScalePoint; class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
 class Controller {
 public:
@@ -45,6 +45,7 @@ public:
     void console_page(bool);
     void radio_page(bool,bool time_page=false);
     void set_automatic_file_saving(bool enabled);
+    void set_satellite_clock(SatelliteClockEvidence*);
     void set_ft_intensive(bool);
     void satellite_page(bool);
     std::optional<ScanStation> apply_gnss_site();

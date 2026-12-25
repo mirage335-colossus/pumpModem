@@ -58,6 +58,51 @@ const ui::Control& row(F field) {
 const ui::Control& scale() {
     return declaration([](const auto& c){return c.bitmap==ui::Bitmap::satellite_tuning_bar;});
 }
+void satellite_clock_layout(const Application& app) {
+    const auto& toggle=row(F::satellite_auto_clock);
+    check(std::ranges::count(ui::console_screen(),F::satellite_auto_clock,&ui::Control::field)==1&&
+          toggle.kind==ui::Kind::toggle&&toggle.help[0]&&app.control(toggle).visible&&
+          app.control(toggle).enabled&&app.field(toggle.field).checked,
+          "Auto clock should have a single default-on control on Screensaver");
+    for(const int width:{880,1040,1244,1700,1849,1850,1920}) {
+        const auto frame=[&](const auto& c){return app.control_layout(c,width,760).frame;};
+        const auto saving=frame(row(F::automatic_file_saving)),box=frame(toggle);
+        check(box.y==saving.y&&box.x>saving.x+saving.w&&box.w>=110&&
+              box.x+box.w<=width-ui::margin&&box.y+box.h<app.page_bounds(width,760).y,
+              "Auto clock overlaps automatic saving or the map");
+        for(const auto& c:ui::console_screen())if(c.page==P::screensaver&&app.control(c).visible) {
+            const auto other=frame(c);
+            check(box.y+box.h<=other.y||other.y+other.h<=box.y||
+                  box.x+box.w<=other.x||other.x+other.w<=box.x,
+                  "Auto clock overlaps a Screensaver control");
+        }
+    }
+    for(const auto page:{P::legacy_satellite,P::matrix_satellite}) {
+        const bool legacy=page==P::legacy_satellite;
+        const auto find=[&](F field)->const ui::Control& {
+            return declaration([&](const auto& c){return c.page==page&&c.field==field;});
+        };
+        const auto& caption=declaration([&](const auto& c) {
+            return c.page==page&&c.kind==ui::Kind::label&&std::string_view(c.label)=="Auto clock";
+        });
+        const auto& status=find(F::satellite_clock_status);
+        const auto& map=declaration([&](const auto& c){
+            return c.page==page&&c.bitmap==(legacy?ui::Bitmap::legacy_sat_map:ui::Bitmap::matrix_satellite_map);
+        });
+        check(status.kind==ui::Kind::label&&!app.control(caption).visible&&!app.control(status).visible,
+              "Satellite clock notices should stay on the satellite tabs");
+        for(const int width:{legacy?ui::legacy_min_width:ui::min_width,1920}) {
+            const auto frame=[&](const auto& c) {
+                return app.control_layout(c,width,legacy?ui::legacy_min_height:ui::matrix_min_height).frame;
+            };
+            const auto prior=frame(find(legacy?F::legacy_sat_operation:F::satellite_peer));
+            const auto box=frame(caption),text=frame(status),image=frame(map);
+            check(box.w>=78&&text.w>=350&&box.x+box.w<text.x&&text.x+text.w<=width&&
+                  box.y==text.y&&prior.y+prior.h<=box.y&&box.y+box.h<=image.y&&text.y+text.h<=image.y,
+                  "Satellite clock notice overlaps tuning or map");
+        }
+    }
+}
 void check_header(const Application& app,bool satellite) {
     const auto& bar=scale();
     const auto& tuning=row(F::transceiver_tuning);
@@ -96,6 +141,10 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     hardware.discover=[&](auto,auto) {++usb;return matrix_ui::Ic7100Usb{};};
     Application app({},std::move(hardware));
     app.start();
+    satellite_clock_layout(app);
+    const auto& clock=row(F::satellite_auto_clock);
+    app.toggle(clock,false);
+    check(!app.field(clock.field).checked,"Screensaver could not disable automatic clock updates");
     const auto& map=declaration([](const auto& c){return c.page==P::screensaver&&c.bitmap==ui::Bitmap::legacy_sat_map;});
     const auto& list=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::legacy_sat_passes;});
     check(app.page()==P::screensaver&&app.idle_view()&&app.control(map).visible&&app.control(list).visible&&
@@ -132,16 +181,27 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     // Apply a station in the QO-100 footprint without saving a prediction
     // file. Leave another coordinate uncommitted to check which is copied.
     app.select(F::fast_mode,"legacy-satellite");
+    app.toggle(clock,true);
+    check(!app.control(clock).visible&&!app.field(clock.field).checked&&
+          app.field(F::satellite_clock_status).text.starts_with("Off"),"Legacy lost Screensaver clock opt-out");
     app.activate(C::legacy_sat_setup);
     app.edit(F::legacy_sat_latitude,"51.50");
     app.edit(F::legacy_sat_longitude,"-0.12");
     app.activate(C::legacy_sat_apply);
     app.edit(F::legacy_sat_longitude,"-97.80");
     app.select(F::fast_mode,"screensaver");
+    check(app.control(clock).visible&&!app.field(clock.field).checked,"Screensaver forgot clock opt-out");
     app.select(F::satellite_orbit,"geo");
     check(std::ranges::any_of(app.field(list.field).records,[](const auto& r){
         return r.enabled&&r.cells.front().text.starts_with("QO-100")&&r.cells[1].text=="Continuous";
     })&&!usb&&!captures&&!playbacks,"GEO view did not use the applied London station");
+    app.select(F::fast_mode,"satellite");
+    app.toggle(F::satellite_auto_clock,true);
+    check(app.page()==P::matrix_satellite&&!app.control(clock).visible&&!app.field(clock.field).checked&&
+          app.field(F::satellite_clock_status).text.starts_with("Off"),"Matrix lost Screensaver clock opt-out");
+    app.select(F::fast_mode,"screensaver");
+    app.toggle(clock,true);
+    check(app.field(clock.field).checked,"Screensaver could not re-enable automatic clock updates");
     app.close();
     poll_until(app,[&]{return app.finished();},"Screensaver did not close");
 }
@@ -400,11 +460,18 @@ void shared_gain(Application& app) {
             check(app.field(id).selected==value,"Satellite modems disagree on antenna gain");
     };
     app.select(F::fast_mode,"legacy-satellite");
+    const auto check_clock=[&](P page) {
+        const auto& status=declaration([&](const auto& c){return c.page==page&&c.field==F::satellite_clock_status;});
+        check(!app.control(row(F::satellite_auto_clock)).visible&&app.control(status).visible,
+              "Satellite pages need clock status with preferences only on Screensaver");
+    };
+    check_clock(P::legacy_satellite);
     check(app.control(gain).visible&&app.control(gain).enabled,"Missing Legacy gain control");
     verify("0");
     app.select(gain,"11");
     verify("11");
     app.select(F::fast_mode,"satellite");
+    check_clock(P::matrix_satellite);
     verify("11");
     app.select(gain,"-5");
     app.select(gain,"41");

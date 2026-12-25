@@ -56,16 +56,7 @@ std::uint32_t explicit_sender(std::string_view text,bool standard_grid) {
     }
     if(count<3)return 0;
     const auto call=words[0]=="CQ"?words[count-2]:words[1];
-    if(call.size()<3||call.size()>12)return 0;
-    bool letter=false,digit=false;
-    std::uint32_t hash=2166136261u;
-    for(const char c:call) {
-        if(c>='A'&&c<='Z')letter=true;
-        else if(c>='0'&&c<='9')digit=true;
-        else if(c!='/')return 0;
-        hash=(hash^static_cast<unsigned char>(c))*16777619u;
-    }
-    return letter&&digit?(hash?hash:1):0;
+    return legacy::ftx_caller_hash(call);
 }
 
 // Remove decoded Gaussian FSK modulation, then estimate frequency separately
@@ -420,6 +411,106 @@ public:
 
 }
 
+namespace {
+class CenterEstimator {
+    struct Half {
+        std::complex<double> phase{};
+        double weight=0,frequency=0,frequency2=0,amplitude=0;
+        std::array<double,rate/2> phase_steps{};
+        unsigned count=0,phase_count=0;
+        void clear() {
+            phase={};weight=frequency=frequency2=amplitude=0;count=phase_count=0;
+        }
+    };
+    CenterProbe mode_=CenterProbe::off;
+    std::complex<float> previous_{};
+    bool have_previous_=false;
+    double start_=0;
+    unsigned samples_=0;
+    std::array<Half,2> halves_{};
+
+    static std::optional<double> bpsk_frequency(const Half& h) {
+        if(h.count<300||h.weight<=0||std::abs(h.phase)/h.weight<.60)return {};
+        double f=std::arg(h.phase)*rate/(4*std::numbers::pi);
+        if(f<0)f+=4000.;
+        if(f<700||f>2300)return {};
+        // A carrier-independent phase discriminator is needed. The wrapped
+        // phase of a clean BPSK reversal varies with carrier frequency and
+        // may be less than 2.2 rad above 1.1 kHz. Remove the carrier phase
+        // estimated from the squared signal, then count π reversals.
+        const double carrier_phase=2*std::numbers::pi*f/rate;
+        unsigned flips=0;
+        for(unsigned i=0;i<h.phase_count;++i)
+            if(std::abs(std::remainder(h.phase_steps[i]-carrier_phase,2*std::numbers::pi))>1.8)
+                ++flips;
+        if(flips<20)return {};
+        return f;
+    }
+    static std::optional<double> fm_frequency(const Half& h) {
+        if(h.count<300||h.amplitude<.015)return {};
+        const double mean=h.frequency/h.count;
+        const double variance=std::max(0.,h.frequency2/h.count-mean*mean);
+        const double deviation=std::sqrt(variance);
+        if(mean<700||mean>2300||deviation<20||deviation>900)return {};
+        return mean;
+    }
+public:
+    void reset(CenterProbe mode=CenterProbe::off) {
+        mode_=mode;previous_={};have_previous_=false;start_=0;samples_=0;
+        for(auto& half:halves_)half.clear();
+    }
+    std::optional<Detection> push(std::complex<float> z,double utc,CenterProbe mode) {
+        if(mode!=mode_)reset(mode);
+        if(mode==CenterProbe::off)return {};
+        if(!std::isfinite(utc)||!std::isfinite(z.real())||!std::isfinite(z.imag())) {
+            reset(mode);return {};
+        }
+        if(!samples_)start_=utc;
+        const auto index=std::min(1u,samples_/static_cast<unsigned>(rate/2));
+        auto& h=halves_[index];
+        if(have_previous_) {
+            const std::complex<double> a{z.real(),z.imag()},b{previous_.real(),previous_.imag()};
+            const double amp=std::abs(a)*std::abs(b);
+            if(amp>1e-5) {
+                const auto delta=a*std::conj(b);
+                const double phase=std::arg(delta);
+                if(mode==CenterProbe::bpsk) {
+                    const auto squared=delta*delta;
+                    const double norm=std::abs(squared);
+                    // Weight the squared phase by envelope energy. Pulse
+                    // shaping drives the analytic envelope near zero at
+                    // symbol transitions; their phase is ill-defined and
+                    // should not pull the center estimate toward noise.
+                    if(norm>0) {h.phase+=amp*squared/norm;h.weight+=amp;}
+                    if(h.phase_count<h.phase_steps.size())
+                        h.phase_steps[h.phase_count++]=phase;
+                    ++h.count;
+                } else {
+                    const double f=phase*rate/(2*std::numbers::pi);
+                    if(f>=300&&f<=3200) {
+                        h.frequency+=f;h.frequency2+=f*f;h.amplitude+=amp;++h.count;
+                    }
+                }
+            }
+        }
+        previous_=z;have_previous_=true;
+        if(++samples_<static_cast<unsigned>(rate))return {};
+        const auto f0=mode==CenterProbe::bpsk?bpsk_frequency(halves_[0]):fm_frequency(halves_[0]);
+        const auto f1=mode==CenterProbe::bpsk?bpsk_frequency(halves_[1]):fm_frequency(halves_[1]);
+        std::optional<Detection> event;
+        if(f0&&f1&&std::abs(*f0-*f1)<(mode==CenterProbe::bpsk?8.:35.)) {
+            Detection d{Detection::power,start_+.5,(*f0+*f1)*.5,0.};
+            d.center_probe=mode;event=d;
+        }
+        // Restart on the last sample so arbitrary capture block sizes do
+        // not create an unbounded queue or a growing estimator delay.
+        samples_=0;start_=utc;
+        for(auto& half:halves_)half.clear();
+        return event;
+    }
+};
+}
+
 struct Detector::Impl {
     struct Bank {
         double origin,offset,phase=0;
@@ -516,6 +607,8 @@ struct Detector::Impl {
     std::array<std::unique_ptr<Bank>,2> banks;
     bool banks_started=false,intensive=false;
     std::unique_ptr<detail::BeaconCw> cw;
+    CenterEstimator center;
+    CenterProbe center_probe=CenterProbe::off;
     // Keep frequent power-track updates from evicting a live FT decode
     // before the history cursor reaches that same burst.
     std::deque<Detection> recent,ft_recent;
@@ -526,6 +619,7 @@ struct Detector::Impl {
     void reset() {
         input_rate=0;input_count=0;mix_phase=0;banks_started=false;analytic.reset();spectrum.reset();recent.clear();
         ft_recent.clear();
+        center.reset();center_probe=CenterProbe::off;
         for(auto& bank:banks)bank.reset();
         cw.reset();
     }
@@ -545,7 +639,8 @@ struct Detector::Impl {
         if(stream.size()>256)stream.pop_front();
         if(output&&output->size()<256)output->push_back(std::move(d));
     }
-    void sample(float x,std::int64_t index,double slope,double offset,double offset_rate,double offset_epoch,double beacon_audio_hz) {
+    void sample(float x,std::int64_t index,double slope,double offset,double offset_rate,double offset_epoch,
+                double beacon_audio_hz,CenterProbe probe) {
         const double t=epoch+double(index)/rate;
         std::complex<float> z;
         if(!analytic.push(x,z))return;
@@ -557,8 +652,11 @@ struct Detector::Impl {
         mix_phase=std::remainder(mix_phase+tau*(shift+.5*offset_rate/rate)/rate,tau);
         std::vector<Detection> power;
         spectrum.push(z,at,slope,power);
-        if(cw)cw->push(z,at,beacon_audio_hz+slope*(at-offset_epoch),power);
-        for(auto& d:power)emit(std::move(d));
+        if(probe==CenterProbe::off) {
+            if(cw)cw->push(z,at,beacon_audio_hz+slope*(at-offset_epoch),power);
+            for(auto& d:power)emit(std::move(d));
+        } else if(auto d=center.push(z,at,probe))emit(std::move(*d));
+        if(probe!=CenterProbe::off)return;
         if(cw)return;
         // Alternate overlapping 30-second decoders. Each corrects a separate
         // interval around its midpoint so that baseband stays near its origin.
@@ -601,14 +699,19 @@ std::vector<Detection> Detector::replay_ft() {
     return out;
 }
 std::vector<SpectrumRow> Detector::take_spectrum(){return impl_->spectrum.take_rows();}
-std::vector<Detection> Detector::push(std::span<const float> samples,int sample_rate,double first_utc,double slope_hz_s,double offset_hz,double offset_rate_hz_s,double beacon_audio_hz) {
+std::vector<Detection> Detector::push(std::span<const float> samples,int sample_rate,double first_utc,double slope_hz_s,double offset_hz,double offset_rate_hz_s,double beacon_audio_hz,CenterProbe probe) {
     std::vector<Detection> out;
     if(!std::isfinite(beacon_audio_hz)||std::abs(beacon_audio_hz)>4000||sample_rate<rate||sample_rate>192000||!std::isfinite(first_utc)||!std::isfinite(slope_hz_s)||std::abs(slope_hz_s)>1000||
        !std::isfinite(offset_hz)||std::abs(offset_hz)>=4000||
-       !std::isfinite(offset_rate_hz_s)||std::abs(offset_rate_hz_s)>2000) {
+       !std::isfinite(offset_rate_hz_s)||std::abs(offset_rate_hz_s)>2000||
+       (probe!=CenterProbe::off&&probe!=CenterProbe::bpsk&&probe!=CenterProbe::fm)) {
         impl_->reset();return out;
     }
     if(samples.empty())return out;
+    if(impl_->center_probe!=probe) {
+        impl_->reset();impl_->center_probe=probe;impl_->center.reset(probe);
+        impl_->input_rate=sample_rate;impl_->epoch=first_utc;impl_->resampler.reset(sample_rate);
+    }
     const double expected=impl_->epoch+double(impl_->input_count)/sample_rate;
     if(bool(impl_->cw)!=(beacon_audio_hz!=0)||impl_->input_rate!=sample_rate||std::abs(first_utc-expected)>std::max(.001,2./sample_rate)) {
         impl_->reset();impl_->input_rate=sample_rate;impl_->epoch=first_utc;impl_->resampler.reset(sample_rate);
@@ -616,7 +719,7 @@ std::vector<Detection> Detector::push(std::span<const float> samples,int sample_
     if(beacon_audio_hz!=0&&!impl_->cw)impl_->cw=std::make_unique<detail::BeaconCw>();
     impl_->output=&out;
     for(float x:samples) {
-        impl_->resampler.push(x,[&](float value,std::int64_t index){impl_->sample(value,index,slope_hz_s,offset_hz,offset_rate_hz_s,first_utc,beacon_audio_hz);});
+        impl_->resampler.push(x,[&](float value,std::int64_t index){impl_->sample(value,index,slope_hz_s,offset_hz,offset_rate_hz_s,first_utc,beacon_audio_hz,probe);});
         ++impl_->input_count;
     }
     impl_->output=nullptr;

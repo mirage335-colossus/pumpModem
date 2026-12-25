@@ -14,19 +14,35 @@ double median(std::vector<double> v) {
     std::ranges::sort(v);
     return (v[(v.size()-1)/2]+v[v.size()/2])*.5;
 }
+int bins(double limit) {return 2*static_cast<int>(std::lround(limit/3.))+1;}
+int center(double limit) {return static_cast<int>(std::lround(limit/3.));}
+double fit_lifetime(bool maintenance) {
+    return maintenance?RelayTracking::maintenance_lifetime:RelayTracking::lifetime;
+}
 }
 
+bool RelayTracking::Burst::covers(double shift) const {
+    if(std::abs(shift)>phase_limit)return false;
+    const auto bin=center(phase_limit)+shift/3.;
+    return visible[static_cast<int>(std::floor(bin))]&&visible[static_cast<int>(std::ceil(bin))];
+}
 double RelayTracking::Burst::expected(double shift) const {
-    const double x=4+shift/3;
-    const int i=std::clamp(static_cast<int>(std::round(x)),1,7);
+    const double x=center(phase_limit)+shift/3;
+    const int i=std::clamp(static_cast<int>(std::round(x)),1,bins(phase_limit)-2);
     const double f=x-i;
     return predictions[i]+.5*f*((predictions[i+1]-predictions[i-1])+
         f*(predictions[i+1]+predictions[i-1]-2*predictions[i]));
 }
 
 std::optional<Adjustment> RelayTracking::correction(double utc) const {
-    if(fit_&&utc>fit_->reference_utc+gap_&&utc<fit_->reference_utc+lifetime)return fit_;
+    if(fit_&&utc>fit_->reference_utc+gap_&&utc<fit_->reference_utc+fit_lifetime(maintenance_))return fit_;
     return {};
+}
+
+void RelayTracking::maintenance(bool enabled) {
+    if(maintenance_==enabled)return;
+    *this=RelayTracking{};
+    maintenance_=enabled;
 }
 std::size_t RelayTracking::samples() const {
     auto n=open_.size();
@@ -45,7 +61,9 @@ std::vector<RelayObservation> RelayTracking::observations() const {
 
 void RelayTracking::seed(const Orbit& orbit, Site site, const Mode& mode,
                          unsigned radius, std::span<const RelayObservation> records, double now) {
+    const bool enabled=maintenance_;
     *this = RelayTracking{};
+    maintenance_=enabled;
     if (!std::isfinite(now) || now <= 0 || now >= 253402300800. ||
         records.size() > 9 * 32 || radius > 5 || orbit.norad() != mode.norad ||
         mode.receive_only() || !std::isfinite(mode.downlink_hz) || mode.downlink_hz <= 0)
@@ -104,9 +122,14 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
     if (std::abs(measured)>1000) return;
     Burst b{};
     b.utc=d.utc;b.caller=d.track->caller;b.measured=measured;
+    b.phase_limit=maintenance_?120.:12.;
+    b.predictions.resize(bins(b.phase_limit));
+    if(rf_hz)b.downlink.resize(b.predictions.size());
     b.observation={d.utc,measured,d.track->uncertainty_hz_s,d.track->caller,d.kind,d.qth,rf_hz};
     const auto h=half_interval(d.kind);
     const auto fixed_prediction=[&](Burst& burst,Site cell) {
+        burst.fixed_uplink.resize(burst.predictions.size());
+        burst.fixed_slope.resize(burst.predictions.size());
         std::array<Site,5> grid{cell};
         // Four-character Maidenhead cells cover 2 degrees longitude and
         // 1 degree latitude. The center and corners sample their uncertainty.
@@ -115,8 +138,8 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
             std::remainder(cell.longitude_deg+(k&2?1.:-1.),360.),0};
         const double t=burst.utc;
         const double factor=(mode.inverting?1.:-1.)*mode.uplink_hz/c;
-        for(int j=0;j<9;++j)for(int k=0;k<5;++k) {
-            const Adjustment a{3.*(j-4),0,t};
+        for(int j=0;j<bins(burst.phase_limit);++j)for(int k=0;k<5;++k) {
+            const Adjustment a{3.*(j-center(burst.phase_limit)),0,t};
             const auto m=adjusted_position(orbit,t,grid[k],a);
             const auto l=adjusted_position(orbit,t-h,grid[k],a);
             const auto r=adjusted_position(orbit,t+h,grid[k],a);
@@ -127,11 +150,13 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
         }
         return true;
     };
-    for(int j=0;j<9;++j) {
-        const Adjustment a{3.*(j-4),0,d.utc};
+    for(int j=0;j<bins(b.phase_limit);++j) {
+        const Adjustment a{3.*(j-center(b.phase_limit)),0,d.utc};
         const auto p=adjusted_position(orbit,d.utc-h,site,a);
         const auto q=adjusted_position(orbit,d.utc+h,site,a);
-        if(!p||!q||std::min(p->elevation_deg,q->elevation_deg)<5)return;
+        if(!p||!q)return;
+        b.visible[j]=std::min(p->elevation_deg,q->elevation_deg)>=5.;
+        if(!maintenance_&&!b.visible[j])return;
         b.predictions[j]=-mode.downlink_hz*(q->range_rate_km_s-p->range_rate_km_s)/(2*h*c);
         if(!std::isfinite(b.predictions[j]))return;
         if(rf_hz) {
@@ -140,12 +165,14 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
             b.downlink[j]=-mode.downlink_hz*middle->range_rate_km_s/c;
         }
     }
+    if(std::ranges::none_of(b.visible,[](bool v){return v;}))return;
     if(rf_hz&&d.qth&&!fixed_prediction(b,*d.qth))return;
     // A flat or turning arc cannot resolve the sign of a phase error.
     // Keep a separate slope gate for RF-bearing diagnostics.
     const auto [lo,hi]=std::ranges::minmax(b.predictions);
-    b.slope_valid=!(std::abs(b.predictions[5]-b.predictions[3])<.12||
-       !((b.predictions[4]-b.predictions[0])*(b.predictions[8]-b.predictions[4])>0)||
+    const int mid=center(b.phase_limit);
+    b.slope_valid=!(std::abs(b.predictions[mid+1]-b.predictions[mid-1])<.12||
+       !((b.predictions[mid]-b.predictions[mid-4])*(b.predictions[mid+4]-b.predictions[mid])>0)||
        measured<lo-1||measured>hi+1);
     // Keep inconsistent RF observations for diagnostics. Slope-only records
     // preserve the original screening behavior.
@@ -183,6 +210,7 @@ RelayTracking::MotionSummary RelayTracking::classify(Pass& pass) const {
     for(auto& [key,group]:groups) {
         (void)key;
         const auto& first=*group.front();
+        const double phase_limit=first.phase_limit;
         std::optional<Site> cell;
         bool conflict=false;
         for(auto* b:group)if(const auto& q=b->observation.qth) {
@@ -199,10 +227,12 @@ RelayTracking::MotionSummary RelayTracking::classify(Pass& pass) const {
         // Interpolate the phase grid. A single candidate phase and grid
         // sample must explain the whole group. Caller carrier intercepts
         // cancel in differences from the first burst.
-        for(int step=0;step<=96&&!(down&&fixed);++step) {
-            const double shift=-12.+step*.25;
-            const double x=(shift+12.)/3.;
-            const int lo=std::min(7,static_cast<int>(x));
+        const int maximum=static_cast<int>(phase_limit*4);
+        for(int step=0;step<=2*maximum&&! (down&&fixed);++step) {
+            const double shift=-phase_limit+step*.25;
+            if(std::ranges::any_of(group,[&](const Burst* b){return !b->covers(shift);}))continue;
+            const double x=(shift+phase_limit)/3.;
+            const int lo=std::min(bins(phase_limit)-2,static_cast<int>(x));
             const double f=x-lo;
             const auto interp=[&](const auto& v) {return v[lo]+f*(v[lo+1]-v[lo]);};
             bool d_ok=true;
@@ -222,12 +252,13 @@ RelayTracking::MotionSummary RelayTracking::classify(Pass& pass) const {
                     const double tol=std::max(.4,3*b->observation.uncertainty_hz_s);
                     const double dt=b->utc-first.utc;
                     const double measured=*b->observation.rf_hz-*first.observation.rf_hz;
+                    const int index=lo;
                     const auto at=[&](const Burst& z) {
-                        return interp(z.downlink)+z.fixed_uplink[lo][k]+
-                            f*(z.fixed_uplink[lo+1][k]-z.fixed_uplink[lo][k]);
+                        return interp(z.downlink)+z.fixed_uplink[index][k]+
+                            f*(z.fixed_uplink[index+1][k]-z.fixed_uplink[index][k]);
                     };
-                    const double slope=b->fixed_slope[lo][k]+
-                        f*(b->fixed_slope[lo+1][k]-b->fixed_slope[lo][k]);
+                    const double slope=b->fixed_slope[index][k]+
+                        f*(b->fixed_slope[index+1][k]-b->fixed_slope[index][k]);
                     f_ok&=std::abs(b->measured-slope)<=tol&&
                         std::abs(measured-(at(*b)-at(first)))<=3.+.05*std::abs(dt);
                 }
@@ -260,7 +291,7 @@ RelayTracking::MotionSummary RelayTracking::motion_summary() const {
 
 void RelayTracking::advance(double utc) {
     if(!std::isfinite(utc))return;
-    if(fit_&&utc>=fit_->reference_utc+lifetime) {
+    if(fit_&&utc>=fit_->reference_utc+fit_lifetime(maintenance_)) {
         fit_.reset();
         result_=collecting;
     }
@@ -289,7 +320,7 @@ void RelayTracking::evaluate() {
     const auto score=[](const Pass& p,double phase,double bias=0.) {
         std::map<std::uint32_t,std::vector<double>> costs;
         for(const auto& b:p)if(b.eligible)costs[b.caller].push_back(
-            std::min(1.,std::abs(b.measured-b.expected(phase)-bias)));
+            b.covers(phase)?std::min(1.,std::abs(b.measured-b.expected(phase)-bias)):1.);
         std::vector<double> per_caller;
         for(auto& [id,v]:costs)per_caller.push_back(median(std::move(v)));
         return per_caller.empty()?1.:median(std::move(per_caller));
@@ -298,11 +329,13 @@ void RelayTracking::evaluate() {
     // score or supplies a vote. Require the proposed phase to explain the
     // same relative trajectories used to screen each caller.
     const auto compatible=[](const Pass& p,double phase) {
-        const double x=(phase+12.)/3.;
-        const int lo=std::clamp(static_cast<int>(x),0,7);
+        const double limit=p.front().phase_limit;
+        const double x=(phase+limit)/3.;
+        const int lo=std::clamp(static_cast<int>(x),0,bins(limit)-2);
         const double f=x-lo;
         using Key=std::pair<std::uint32_t,Detection::Kind>;
         std::map<Key,const Burst*> first;
+        for(const auto& b:p)if(b.eligible&&!b.covers(phase))return false;
         for(const auto& b:p)if(b.eligible&&b.observation.rf_hz) {
             const auto [it,inserted]=first.emplace(Key{b.caller,b.observation.kind},&b);
             if(inserted)continue;
@@ -321,10 +354,37 @@ void RelayTracking::evaluate() {
         const double baseline=std::min(score(p,0),score(p,0,bias));
         return compatible(p,phase)&&cost<.30&&cost+.035<baseline&&cost<.75*baseline;
     };
-    // A later adverse group retires a previously helpful dial. Merely
-    // confirming it never extends its lifetime.
+    // In maintenance mode, each newly closed diverse pass is an independent
+    // recency check. A small per-pass re-centering search also follows slow
+    // orbital phase drift. It is bounded around the incumbent, and a candidate
+    // must improve the current pass materially while still beating the zero
+    // correction baseline. This avoids jumping to a distant same-pass fit.
     if(fit_) {
-        if(wins(closed_.back(),fit_->shift_seconds,0)) {result_=retained;return;}
+        const auto& latest=closed_.back();
+        double retained_phase=fit_->shift_seconds;
+        double retained_cost=score(latest,retained_phase);
+        if(maintenance_) {
+            const double limit=latest.front().phase_limit;
+            double best_phase=retained_phase;
+            double best_cost=retained_cost;
+            const int center_step=static_cast<int>(std::lround(retained_phase*4));
+            for(int step=center_step-12;step<=center_step+12;++step) {
+                const double candidate=step*.25;
+                if(std::abs(candidate)>=limit-.25)continue;
+                const double cost=score(latest,candidate);
+                if(cost<best_cost) {best_cost=cost;best_phase=candidate;}
+            }
+            if(std::abs(best_phase-retained_phase)>=.5&&
+               best_cost+.035<retained_cost&&wins(latest,best_phase,0))
+                retained_phase=best_phase;
+        }
+        if(wins(latest,retained_phase,0)) {
+            if(maintenance_) {
+                fit_->shift_seconds=retained_phase;
+                fit_->reference_utc=last_;
+            }
+            result_=retained;return;
+        }
         fit_.reset();
         result_=rejected;
         return;
@@ -338,7 +398,7 @@ void RelayTracking::evaluate() {
         std::map<std::uint32_t,std::vector<double>> residuals;
         for(const auto& b:closed_[i])if(b.eligible) {
             training.insert(b.caller);
-            (b.predictions[5]>b.predictions[3]?positive:negative).insert(b.caller);
+            (b.expected(3)>b.expected(-3)?positive:negative).insert(b.caller);
             residuals[b.caller].push_back(b.measured-b.expected(0));
         }
         std::vector<double> by_caller;
@@ -355,12 +415,14 @@ void RelayTracking::evaluate() {
             sum+=phase!=0&&!compatible(closed_[i],phase)?1.:score(closed_[i],phase,drift);
         return sum/count;
     };
+    const double limit=closed_.front().front().phase_limit;
     double phase=0,best=training_cost(0,0);
-    for(int k=-48;k<=48;++k) {
+    const int steps=static_cast<int>(limit*4);
+    for(int k=-steps;k<=steps;++k) {
         const double cost=training_cost(k*.25,0);
         if(cost<best) {best=cost;phase=k*.25;}
     }
-    if(std::abs(phase)<.5||std::abs(phase)>=12||best>=.30||
+    if(std::abs(phase)<.5||std::abs(phase)>=limit||best>=.30||
        best+.035>=std::min(training_cost(0,0),training_cost(0,bias)))return;
     bool unseen=false;
     for(std::size_t i=count;i<closed_.size();++i) {

@@ -35,6 +35,9 @@ struct FtxCalibration {
     // type. The numeric station ID remains useful to existing calibration,
     // but must not receive compiled-catalog location preference.
     bool catalog_ineligible=false;
+    // Same opaque diversity hint as a fitted satellite burst. Zero when
+    // no explicit standard sender is available. Not authentication.
+    std::uint32_t satellite_caller=0;
 };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;

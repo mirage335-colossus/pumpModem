@@ -33,6 +33,9 @@ struct SignalLevel {
     double snr_2500_db=0, lower_db=0, upper_db=0;
     double noise_spread_db=0, noise_bandwidth_hz=0, duration_s=0;
 };
+// Receive-only probes for a signal's RF center in the translated USB stream.
+// The result is an observation cue. It does not identify a satellite.
+enum class CenterProbe { off, bpsk, fm };
 // Evidence describes audio, not an identification of a spacecraft. The caller
 // must associate it with the actual dial, sideband, time and predicted RF.
 struct Detection {
@@ -56,6 +59,7 @@ struct Detection {
     std::optional<SignalLevel> level{};
     // Added by the optional replay of the original corrected capture.
     bool ft_intensive=false;
+    CenterProbe center_probe=CenterProbe::off;
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at
@@ -90,7 +94,7 @@ public:
     std::vector<Detection> push(std::span<const float> samples, int sample_rate,
                                 double first_utc, double slope_hz_s,
                                 double offset_hz=0, double offset_rate_hz_s=0,
-                                double beacon_audio_hz=0);
+                                double beacon_audio_hz=0,CenterProbe probe=CenterProbe::off);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

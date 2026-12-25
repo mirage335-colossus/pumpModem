@@ -1,6 +1,7 @@
 #include "application.hpp"
 #include "transceiver.hpp"
 #include "satellite_scale.hpp"
+#include "satellite_clock.hpp"
 #include "local_access.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
@@ -210,6 +211,9 @@ struct Application::Impl {
     }
     // Outlives every controller/audio worker, so its footer follows their joins.
     std::unique_ptr<audio::trace::Scope> trace;
+    SatelliteClock satellite_clock;
+    ui::FieldState auto_clock{.checked=true},clock_status{.text="Waiting for FT4/FT8 agreement"};
+    bool clock_armed=false;
     Controller controller;
     fast_ui::Controller fast_controller;
     legacy_ui::Controller legacy_controller;
@@ -494,6 +498,13 @@ bool Application::tick() {
             impl_->previous_devices=devices;
         }
         impl_->sync_matrix_key();
+        const bool clock_page=audio_allowed()&&!impl_->overlay&&impl_->started_session&&
+            (page()==ui::Page::legacy_satellite||
+             (page()==ui::Page::matrix_satellite&&field(ui::Field::matrix_source).selected!="simulation"));
+        const bool gathering=clock_page&&impl_->auto_clock.checked;
+        auto* const timing=gathering?&impl_->satellite_clock.evidence:nullptr;
+        impl_->matrix_controller.set_satellite_clock(timing);
+        impl_->legacy_controller.set_satellite_clock(timing);
         const bool was_replaying=impl_->legacy_controller.replaying();
         impl_->legacy_controller.poll();
         impl_->station.route_audio();
@@ -502,6 +513,23 @@ bool Application::tick() {
         const auto map=ui::Bitmap::matrix_satellite_map;
         const auto before=satellite?impl_->matrix_controller.bitmap_revision(map):0;
         impl_->matrix_controller.poll(satellite);
+        if(impl_->auto_clock.checked) {
+            const bool safe=impl_->matrix_controller.clock_change_safe()&&
+                !impl_->legacy_controller.transmitting()&&!impl_->fast_controller.active();
+            const auto stamp=Clock::now();
+            const double utc=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+            std::filesystem::path root;
+            if(gathering&&impl_->clock_armed)try {
+                root=datapump::satellite::prediction_directory();
+            } catch(const std::exception&) {}
+            impl_->satellite_clock.tick(stamp,utc,gathering,safe,impl_->clock_armed,
+                                        root,fast_ui::system_clock_control());
+            auto text=clock_page?impl_->satellite_clock.status():"Live satellite reception only";
+            if(text!=impl_->clock_status.text) {
+                impl_->clock_status.text=std::move(text);
+                ++impl_->presentation_revision;
+            }
+        }
         // During accelerated playback a new map can arrive between ordinary
         // presentations. Present it on that poll so a click on the visible
         // frame does not spend most of the next interval looking stale.
@@ -525,6 +553,7 @@ bool Application::tick() {
 bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close(); }
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
 void Application::close() {
+    impl_->satellite_clock.cancel();
     if(impl_->recovering())impl_->recovery.stop();
     dismiss_overlay();
     impl_->revoke_clipboard();
@@ -646,9 +675,13 @@ void Application::select(ui::Field field,std::string id) {
         dismiss_overlay();++impl_->mode_generation;
         impl_->revoke_clipboard();
         const bool leaving_screensaver=impl_->screensaver();
-        if(id=="screensaver")impl_->allow_automatic_saving(false);
+        if(id=="screensaver") {
+            impl_->allow_automatic_saving(false);
+            impl_->clock_armed=false;
+        }
         // A received-content exception must be explicitly enabled in Matrix.
         const bool leave_station=id=="screensaver"||id=="recovery";
+        if(leave_station)impl_->satellite_clock.cancel();
         if(impl_->matrix_selected()||id=="matrix"||leave_station)impl_->set_shellcode(false);
         if(impl_->legacy_selected())impl_->legacy_controller.selected(false);
         if(impl_->fast_selected())impl_->fast_controller.set_selected(false);
@@ -668,8 +701,10 @@ void Application::select(ui::Field field,std::string id) {
         impl_->fast_mode.selected=std::move(id);
         // Only an accepted selector change can activate the two writers.
         // Enabling them also saves eligible work accumulated in memory.
-        if(leaving_screensaver&&impl_->automatic_file_saving.checked&&!launch.smoke)
-            impl_->allow_automatic_saving(true);
+        if(leaving_screensaver&&!launch.smoke) {
+            if(impl_->automatic_file_saving.checked)impl_->allow_automatic_saving(true);
+            impl_->clock_armed=impl_->auto_clock.checked;
+        }
         impl_->next=impl_->next_presentation={};
         impl_->sync_matrix_key();
         // Both standalone maps relinquish the shared tuner, including any
@@ -725,6 +760,15 @@ void Application::select(const ui::Control& declaration,std::string id) {
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
+        if(field==ui::Field::satellite_auto_clock&&impl_->screensaver()) {
+            if(impl_->auto_clock.checked!=value) {
+                impl_->auto_clock.checked=value;
+                impl_->satellite_clock.cancel();
+                impl_->clock_status.text=value?"Waiting for FT4/FT8 agreement":"Off · enable on Screensaver";
+                ++impl_->presentation_revision;
+            }
+            return;
+        }
         if(field==ui::Field::automatic_file_saving&&impl_->screensaver()) {
             if(impl_->automatic_file_saving.checked!=value) {
                 impl_->automatic_file_saving.checked=value;
@@ -1075,13 +1119,15 @@ void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(pag
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
     if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||
-       declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving)) {
+       declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving||
+       declaration.field==ui::Field::satellite_auto_clock)) {
         const int left=width<1131?ui::margin:169;
-        const bool wrap=impl_->screensaver()&&width<1700;
+        const bool wrap=impl_->screensaver()&&width<1850;
         const int toggles=wrap?ui::margin:left+181;
         const int y=wrap?48:12;
         const auto frame=declaration.field==ui::Field::fast_mode?ui::Rect{left,12,175,28}:
             declaration.field==ui::Field::developer_mode?ui::Rect{toggles,y,150,24}:
+            declaration.field==ui::Field::satellite_auto_clock?ui::Rect{toggles+692,y,150,24}:
             ui::Rect{toggles+156,y,530,24};
         return ui::control_content_layout(declaration,control(declaration).state,frame);
     }
@@ -1115,7 +1161,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->map_mode()) {
-        const int top=impl_->screensaver()&&width<1700?78:54;
+        const int top=impl_->screensaver()&&width<1850?78:54;
         return {ui::margin,top,width-2*ui::margin,height-top};
     }
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
@@ -1196,11 +1242,12 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
           impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_"))))||
        (impl_->map_mode()&&declaration.slot!=ui::Slot::header&&declaration.page!=page()&&
        declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode&&
-       declaration.field!=ui::Field::automatic_file_saving))
+       declaration.field!=ui::Field::automatic_file_saving&&declaration.field!=ui::Field::satellite_auto_clock))
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
-    if(declaration.field==ui::Field::automatic_file_saving)
+    if(declaration.field==ui::Field::satellite_clock_status)view.label=state.text;
+    if(declaration.field==ui::Field::automatic_file_saving||declaration.field==ui::Field::satellite_auto_clock)
         view.visible=view.enabled=impl_->screensaver();
     if(declaration.bitmap==ui::Bitmap::satellite_tuning_bar)
         view.visible=view.enabled=impl_->station.satellite();
@@ -1324,6 +1371,12 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(recovery_field(field)) {
         static const ui::FieldState inactive{.enabled=false,.visible=false};
         return impl_->recovering()?impl_->recovery.field(field):inactive;
+    }
+    if(field==ui::Field::satellite_auto_clock||field==ui::Field::satellite_clock_status) {
+        auto& state=field==ui::Field::satellite_auto_clock?impl_->auto_clock:impl_->clock_status;
+        state.visible=field==ui::Field::satellite_auto_clock?impl_->screensaver():
+            !impl_->map_mode()&&(page()==ui::Page::matrix_satellite||page()==ui::Page::legacy_satellite);
+        return state;
     }
     if(field==ui::Field::automatic_file_saving) {
         impl_->automatic_file_saving.visible=impl_->screensaver();

@@ -4,6 +4,7 @@
 #include "datapump/utc_timing.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/station_time.hpp"
+#include "datapump/satellite/storage.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <array>
@@ -251,6 +252,87 @@ std::shared_ptr<datapump::gui::matrix_ui::SatelliteHardware> fake_hardware(bool 
     return hardware;
 }
 
+void matrix_pass_shoulders() {
+    using namespace datapump;
+    using namespace datapump::satellite;
+    using namespace datapump::gui::matrix_ui;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<std::size_t>(f)];};
+    tx_radio=std::make_shared<FakeRadio>();
+    fixture_usb_available=true;
+    const auto hardware=fake_hardware();
+    const auto outputs=output_attempts.load();
+    SatellitePanel panel(fields,*hardware);
+    get(F::matrix_source).selected="live";
+    const Orbit orbit(builtin_elements().at(44909));
+    const double epoch=orbit.epoch_utc();
+    const auto point=orbit.at(epoch,{});
+    check(point.has_value(),"missing shoulder fixture orbit");
+    const Site site{point->latitude_deg,point->longitude_deg};
+    const auto passes=predict_passes(orbit,site,epoch-1200.,2400.);
+    check(passes.size()==1&&passes[0].peak_elevation_deg>85.,"missing overhead RS-44 pass");
+    const auto& pass=passes.front();
+    const double early=pass.start_utc+10.,late=pass.end_utc-25.;
+    panel.poll(early-2.,true,true,false);
+    get(F::satellite_latitude).text=std::to_string(site.latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(site.longitude_deg);
+    check(panel.activate(C::satellite_set_site)&&panel.refresh_usb(true),"missing maintenance radio");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    // Make the observed VFO unambiguous even if another satellite happens
+    // to be over this fixture station when the bundled elements change.
+    for(const auto& row:get(F::satellite_list).records)
+        if(row.id.starts_with("mode-")&&row.id!="mode-0"&&row.cells.at(1).text.ends_with("ON"))
+            check(panel.select(F::satellite_list,row.id),"could not isolate the test pass");
+    const auto wait_for_dial=[&](bool split) {
+        const auto deadline=std::chrono::steady_clock::now()+3s;
+        while(std::chrono::steady_clock::now()<deadline) {
+            if(hardware->monitor->tuned(0)) {
+                std::lock_guard lock(tx_radio->mutex);
+                if(tx_radio->split==unsigned(split))return;
+            }
+            std::this_thread::sleep_for(5ms);
+        }
+        throw std::runtime_error("shoulder radio handoff failed · "+get(F::satellite_status).text);
+    };
+    panel.poll(early,true,true,false);
+    check(panel.maintaining()&&!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(1.),
+          "rising shoulder did not enter receive-only maintenance");
+    wait_for_dial(false);
+    panel.poll(pass.peak_utc,true,true,false);
+    check(!panel.maintaining()&&panel.channel()==145981000.&&panel.effective_watts(),
+          "survey displaced Matrix at culmination");
+    panel.commit_link(panel.channel());
+    panel.poll(pass.peak_utc+1.,true,true,false);
+    wait_for_dial(true);
+    // A DATA decision is still waiting for its physically scored quiet
+    // slots. Polling the descending shoulder must not interrupt that RX.
+    panel.poll(late,true,true,false,300.,1.,nullptr,true);
+    check(!panel.maintaining()&&panel.channel()==145981000.,"survey stole a completing receiver");
+    check(panel.queue_live(late,1)&&panel.live_transfer()&&panel.live_transfer()->start_utc>late+60.,
+          "missing future reservation during quiet slots");
+    const auto opening=panel.live_transfer()->start_utc;
+    panel.poll(late+.5,true,true,false,300.,1.,nullptr,true);
+    check(!panel.maintaining()&&panel.channel()==145981000.&&panel.automatic_pass_rx()&&
+          panel.live_transfer()->start_utc==opening&&!panel.begin_transmit(1.),
+          "a future launch displaced RX completion or its public receive calendar");
+    panel.poll(late+1.,true,true,false);
+    check(panel.maintaining()&&!panel.channel()&&panel.live_transfer()->start_utc==opening,
+          "idle descending shoulder did not resume surveying");
+    wait_for_dial(false);
+    panel.finish_transfer("End of reservation test");
+    check(panel.select(F::satellite_operation,"maintain"),"explicit survey unavailable");
+    panel.poll(late+2.,true,true,false);
+    check(panel.maintaining()&&!panel.queue_live(late+2.,1)&&!panel.begin_transmit(1.),
+          "dedicated maintenance admitted transmission");
+    panel.select(F::satellite_operation,"preview");
+    panel.poll(late+4.,true,true,false);
+    check(!panel.maintaining()&&!hardware->monitor->tuned(0)&&!keyed()&&!tx_radio->key_entered&&
+          output_attempts==outputs,"map-only retained survey ownership or observation started TX");
+    panel.stop();
+    tx_radio.reset();
+}
+
 void receding_live_receiver(bool shared) {
     using namespace datapump;
     using namespace datapump::satellite;
@@ -391,7 +473,15 @@ void one_click_live_message(ClickStart start) {
     require(controller.field(F::satellite_operation).selected=="track"&&!controller.transmitting()&&
             !controller.enabled(C::matrix_cancel)&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
             "Satellite did not start in receive-only Matrix tracking");
-    if(start==ClickStart::listening)controller.select(F::satellite_operation,"listen");
+    if(start==ClickStart::listening) {
+        controller.select(F::satellite_operation,"maintain");
+        require(!controller.enabled(C::matrix_run_operation)&&!controller.enabled(C::satellite_schedule),
+                "dedicated survey offered to arm TX");
+        controller.activate(C::matrix_run_operation);
+        require(controller.field(F::satellite_operation).selected=="maintain"&&!controller.station_armed(),
+                "dedicated survey allowed one-click TX promotion");
+        controller.select(F::satellite_operation,"listen");
+    }
     if(start!=ClickStart::connecting) {
         wait_for(controller,[&]{return active!=0;},"IC-7100 capture never opened");
         if(start==ClickStart::tracking||moving) {
@@ -602,6 +692,37 @@ void scheduled_live_panel() {
     check(!panel.select(F::satellite_rx_radius,"100")&&!panel.select(F::satellite_peer,"nearby")&&
           !panel.activate(C::satellite_pick_rx)&&!panel.activate(C::satellite_apply_rx),
           "scheduled live target changed without cancellation");
+    // A publisher may replace the orbit after the panel opens, even
+    // after its last render. These changes are below TLE resolution.
+    const auto root=prediction_directory();
+    auto publish=[&](int id,double increment,double utc) {
+        const Orbit source(builtin_elements().at(id));
+        auto gp=source.gp();
+        gp.eccentricity+=increment;
+        auto updated=Orbit(gp).tle(id);
+        check(Orbit(updated).gp()==source.gp(),"refresh fixture changed a rounded TLE field");
+        updated.precise=gp;
+        Predictions event;
+        event.elements.emplace(id,std::move(updated));
+        const auto path=save_predictions(root,event,utc);
+        const auto saved=load_latest(root).tracking_orbit(id);
+        check(path.extension()==".tle"&&saved.epoch_utc()==source.epoch_utc()&&
+              saved.gp().eccentricity==gp.eccentricity,"freshness fixture lost its same-epoch precision");
+    };
+    // Outside preflight the live watcher must recompute the SAME armed
+    // payload without requiring a manual reload or another Transmit.
+    publish(44909,1.e-8,armed_at);
+    const auto started=std::chrono::steady_clock::now();
+    const auto replanned=[&] {return panel.notice().find("recalculated")!=std::string::npos;};
+    while(!replanned()&&std::chrono::steady_clock::now()-started<6s) {
+        const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-started);
+        panel.poll(armed_at+elapsed.count(),true,true,false);
+        check(panel.live_transfer()&&!keyed()&&!tx_radio->key_entered,
+              "a fresh orbit dropped the reservation or caused an early transmission");
+        if(!replanned())std::this_thread::sleep_for(100ms);
+    }
+    check(replanned()&&panel.live_transfer()->index==0&&panel.live_transfer()->payload_words==2,
+          "a fresh same-epoch prediction did not replan the armed two-word RS-44 message");
     const auto* plan=panel.live_transfer();
     check(plan&&plan->quiet==5&&plan->link.plan.search.quiet_slots==5&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
     const double opening=plan->start_utc;
@@ -619,7 +740,7 @@ void scheduled_live_panel() {
           "missing station-local plan or train confused with launch slack");
     check(!panel.live_transfer_valid(opening-1)&&!panel.live_transfer_valid(expiry+1),
           "live pass accepted an early or expired launch");
-    panel.poll(armed_at+1,true,true,false);
+    panel.poll(armed_at+7,true,true,false);
     check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
           get(F::satellite_status).text.find("Extra RX loss after reserve")!=std::string::npos&&
           get(F::satellite_status).text.find("Required carrier up to")!=std::string::npos&&
@@ -638,7 +759,17 @@ void scheduled_live_panel() {
         }
         throw std::runtime_error("scheduled radio did not verify its tuned power");
     };
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    const auto passes=predict_passes(orbit,{point->latitude_deg,point->longitude_deg},armed_at,3600.);
+    check(passes.size()==1&&passes.front().start_utc+40.<opening,"missing pre-launch survey interval");
+    panel.poll(passes.front().start_utc+10.,true,true,false);
+    check(panel.maintaining()&&panel.live_transfer()==plan&&plan->start_utc==opening&&
+          !panel.begin_transmit(1.)&&!keyed()&&!tx_radio->key_entered,
+          "rising-pass survey displaced the reservation or allowed early TX");
+#endif
     panel.poll(opening-10,true,true,false);
+    check(!panel.maintaining()&&panel.live_transfer()==plan&&panel.channel(),
+          "survey occupied the radio during scheduled preflight");
     check(banner.find(" · in 10s · ")!=banner.npos,"countdown did not follow station clock");
     panel.commit_link(panel.channel());
     panel.poll(opening-9,true,true,false);
@@ -674,7 +805,17 @@ void scheduled_live_panel() {
           banner=="No TX scheduled","completed live pass remained armed");
     check(panel.select(F::satellite_peer,"nearby")&&get(F::satellite_rx_radius).selected=="0",
           "could not restore default live return geometry");
-    check(panel.queue_live(expiry+30,1),"could not queue a second pass");
+    const auto queued=expiry+30;
+    publish(44909,2.e-8,queued);
+    check(panel.queue_live(queued,1),"could not queue a second pass");
+    const auto window=panel.live_transfer()->start_utc;
+    panel.poll(window,true,true,false);
+    publish(43803,1.e-8,window);
+    check(panel.live_transfer_valid(window,true)&&!keyed(),
+          "queue missed a fresh orbit or an unrelated publication displaced the reservation");
+    publish(44909,3.e-8,window);
+    check(!panel.live_transfer_valid(window,true)&&!keyed(),
+          "final launch check accepted a new precise orbit sharing epoch and rounded TLE");
     panel.finish_transfer("Scheduled test cancelled");
     check(!panel.pending()&&!keyed(),"cancelled live pass remained armed");
     panel.stop();
@@ -731,13 +872,20 @@ int main() {
         // Avoid reading an operator's saved prediction files during the test.
         const auto root=(std::filesystem::temp_directory_path()/
             ("datapump-test-satellite-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+        check(std::filesystem::create_directory(root),"could not isolate live schedule test files");
+        struct Cleanup {
+            std::filesystem::path root;
+            ~Cleanup(){std::error_code ignored;std::filesystem::remove_all(root,ignored);}
+        } cleanup{root};
 #ifdef _WIN32
-        _putenv_s("LOCALAPPDATA",root.c_str());
+        check(_putenv_s("LOCALAPPDATA",root.c_str())==0,"cannot set test data root");
 #elif defined(__APPLE__)
-        setenv("HOME",root.c_str(),1);
+        check(setenv("HOME",root.c_str(),1)==0,"cannot set test data root");
 #else
-        setenv("XDG_DATA_HOME",root.c_str(),1);
+        check(setenv("XDG_DATA_HOME",root.c_str(),1)==0,"cannot set test data root");
 #endif
+        const auto local=datapump::satellite::prediction_directory().lexically_relative(root);
+        check(!local.empty()&&*local.begin()!="..","test predictions are outside the isolated root");
         datapump::gui::matrix_ui::Controller controller([]{return true;});
         controller.selected(true);
         // Manual must be selected before any satellite operation is enabled.
@@ -792,8 +940,8 @@ int main() {
         check(controller.ready_to_close()&&active==0&&output_attempts==0&&unexpected_capture==0,
               "passive survey did not close cleanly");
         controlled_playback();
-        scheduled_live_panel();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        matrix_pass_shoulders();
         receding_live_receiver(true);
         receding_live_receiver(false);
         one_click_live_message(ClickStart::moving);
@@ -802,6 +950,8 @@ int main() {
         one_click_live_message(ClickStart::tracking);
         one_click_live_message(ClickStart::failed_open);
 #endif
+        // This last fixture publishes incremental orbits in the test root.
+        scheduled_live_panel();
         std::cout<<"Satellite passive and controlled playback integration passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;

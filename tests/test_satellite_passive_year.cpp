@@ -1,0 +1,259 @@
+// Chronological passive-maintenance replay. The receiver sees only its frozen
+// starting elements and generated downlink observations. Later archive TLEs
+// are reserved for the private held-out score.
+#include "datapump/satellite/passive.hpp"
+#include "datapump/satellite/passes.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <numbers>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+using namespace datapump::satellite;
+namespace {
+constexpr double day=86400., c=299792.458;
+constexpr Site station{30.503322,-97.801092,275};
+constexpr std::uint64_t receiver=0x5a7e2020ULL;
+void check(bool ok,const char* message) {if(!ok)throw std::runtime_error(message);}
+
+struct Published {double epoch; Elements elements;};
+std::map<int,std::vector<Published>> archive() {
+    std::ifstream in(FORECAST_ARCHIVE);
+    check(bool(in),"cannot open fixed forecast archive");
+    std::map<int,std::vector<Published>> out;
+    std::string a,b;
+    while(std::getline(in,a)) {
+        check(bool(std::getline(in,b)),"odd TLE line count");
+        Orbit orbit(a,b);
+        out[orbit.norad()].push_back({orbit.epoch_utc(),Elements{a,b}});
+    }
+    check(in.eof(),"archive read failure");
+    return out;
+}
+
+void verify_export(const PassiveSurvey& survey,const Predictions& data,const Orbit& orbit,double utc) {
+    namespace fs=std::filesystem;
+    const int id=orbit.norad();
+    const auto root=fs::temp_directory_path()/("datapump-passive-"+std::to_string(id)+"-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root),"temporary orbit export");
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup(){std::error_code ignored;fs::remove_all(root,ignored);}
+    } cleanup{root};
+    auto changed=data;
+    changed.site->latitude_deg+=1;
+    check(survey.export_checked(root,changed,utc).empty()&&survey.export_checked(root,data,utc+8*day).empty()
+          &&fs::is_empty(root),"exported a stale or displaced observation");
+    check(survey.export_summary(data,utc).find("identity unconfirmed")!=std::string::npos,
+          "checked fit was not offered for manual review");
+    const auto path=survey.export_checked(root,data,utc);
+    check(path.parent_path().parent_path()==root/"observed"&&path.extension()==".tle"&&fs::is_regular_file(path)&&
+          std::distance(fs::directory_iterator(path.parent_path()),fs::directory_iterator{})==3,
+          "manual export did not produce a separate numeric pair");
+    PassiveSurvey other;
+    const std::map<int,Orbit> parents{{id,data.tracking_orbit(id)}};
+    auto operational=parents;
+    check(other.schedule(root,data,parents,operational,utc,false,true)&&!operational.at(id).published()&&
+          operational.at(id).gp()==orbit.gp()&&other.reception(data,operational.at(id),utc).second==Adjustment{},
+          "the second modem did not adopt the checked full orbit cleanly");
+    check(!other.schedule(root,data,parents,operational,utc+1,true,true),
+          "a cached orbit was needlessly reloaded or revoked");
+    check(other.schedule(root,data,parents,operational,utc+8*day,false,true)&&
+          operational.at(id).same_propagator(parents.at(id)),"scoped scheduling fit did not expire");
+    const auto saved=load_latest(path.parent_path());
+    const auto gp=saved.elements.at(id).precise;
+    check(saved.warnings.empty()&&!saved.site&&saved.observations.empty()&&gp&&
+          std::abs(gp->epoch_utc-orbit.epoch_utc())<.00001&&
+          std::abs(gp->revs_per_day-orbit.gp().revs_per_day)<1.e-10,
+          "manual export lost precision or included local metadata");
+    check(load_latest(root).elements==builtin_elements(),"manual RX export automatically changed the active catalog");
+}
+
+struct Result {
+    int matched=0,missed=0,acquisition_losses=0,observations=0,improved=0,renewed=0;
+    double raw_sum=0,maintained_sum=0,raw_max=0,maintained_max=0;
+    double raw_rf_max=0,maintained_rf_max=0;
+    double raw_peak=0,kept_peak=0,raw_start=0,kept_start=0;
+    int missed_pass=0;
+};
+struct ScorePoint {double utc; std::size_t truth_index; Pass pass;};
+
+Result replay(int id,const std::vector<Published>& series,int days,int silence_start_day,
+              int silence_length_days) {
+    check(series.size()>2,"too few truth orbits");
+    const auto mode=std::ranges::find_if(catalog(),[&](const Mode& m){return m.norad==id&&direct_carrier(m);});
+    check(mode!=catalog().end(),"year fixture needs a stable direct beacon");
+    const auto index=static_cast<std::size_t>(mode-catalog().begin());
+    const auto initial=series.front();
+    Orbit initial_orbit(initial.elements);
+    check(initial.epoch>=1577836800.&&initial.epoch<1609459200.,
+          "forecast archive no longer begins with the required frozen 2020 orbit");
+    Predictions predictions;
+    predictions.elements.emplace(id,initial.elements);
+    predictions.site=station;
+    predictions.bind_receiver(receiver);
+    PassiveSurvey survey;
+    std::map<int,Orbit> orbits{{id,initial_orbit}};
+    const std::array<std::size_t,1> allowed{index};
+    const double from=initial.epoch;
+    const double stop=from+days*day;
+    Result result;
+    std::size_t truth_index=0;
+    double last_signal=-1e100;
+    double silence_revisits=0;
+    const auto mode_bias=[&](double utc) {
+        // A stable calibration offset and a small, slow source wander. These
+        // are not derived from the truth orbit and remain nuisance frequency.
+        return (id==44909?-2600.:0.)+1.25*std::sin(2*std::numbers::pi*(utc-from)/(83*day));
+    };
+
+    while(truth_index+1<series.size()&&series[truth_index+1].epoch<=from)++truth_index;
+    // The harness consults later elements only to choose hidden score times.
+    // They never enter the receiver's step() or observe() calls.
+    std::vector<ScorePoint> scores;
+    for(double checkpoint=from+7*day;checkpoint<stop;checkpoint+=7*day) {
+        auto later=std::ranges::upper_bound(series,checkpoint,{},&Published::epoch);
+        if(later==series.begin())continue;
+        const auto source=static_cast<std::size_t>(later-series.begin()-1);
+        const Orbit heldout(series[source].elements);
+        const auto pass=next_excellent_pass(predict_passes(heldout,station,checkpoint,2*day),
+                                             checkpoint,5.);
+        if(pass&&pass->start_utc>checkpoint)scores.push_back({pass->start_utc,source,*pass});
+    }
+    std::size_t next_score=0;
+    bool active_last_step=false,export_checked=false;
+    std::optional<Orbit> truth;
+    std::size_t loaded=series.size();
+    for(double utc=from;utc<stop;) {
+        while(next_score<scores.size()&&scores[next_score].utc<=utc) {
+            const auto point=scores[next_score++];
+            survey.finish(predictions);
+            const Orbit heldout(series[point.truth_index].elements);
+            const auto p=heldout.at(point.utc,station);
+            const auto raw=initial_orbit.at(point.utc,station);
+            // Freeze before processing this pass. Do not apply a parent
+            // timing adjustment a second time to newly fitted elements.
+            const auto [updated,fit]=survey.reception(predictions,initial_orbit,point.utc);
+            if(!export_checked&&!updated.published()) {
+                verify_export(survey,predictions,updated,point.utc);
+                export_checked=true;
+            }
+            const auto kept=adjusted_position(updated,point.utc,station,fit);
+            if(p&&raw&&kept) {
+                const double scale=mode->downlink_hz/c;
+                const double raw_hz=std::abs(raw->range_rate_km_s-p->range_rate_km_s)*scale;
+                const double maintained_hz=std::abs(kept->range_rate_km_s-p->range_rate_km_s)*scale;
+                const double fixed_bias=id==44909?-2600.:0.;
+                const double observed_rf=mode->beacon_hz*(1.-p->range_rate_km_s/c)+mode_bias(point.utc);
+                const double raw_rf=mode->beacon_hz*(1.-raw->range_rate_km_s/c)+fixed_bias;
+                const double maintained_rf=mode->beacon_hz*(1.-kept->range_rate_km_s/c)+fixed_bias;
+                const double raw_center_error=std::abs(raw_rf-observed_rf);
+                const double maintained_center_error=std::abs(maintained_rf-observed_rf);
+                result.raw_sum+=raw_hz;result.maintained_sum+=maintained_hz;
+                result.raw_max=std::max(result.raw_max,raw_hz);
+                result.maintained_max=std::max(result.maintained_max,maintained_hz);
+                result.raw_rf_max=std::max(result.raw_rf_max,raw_center_error);
+                result.maintained_rf_max=std::max(result.maintained_rf_max,maintained_center_error);
+                ++result.matched;
+                if(maintained_hz<raw_hz)++result.improved;
+                if(fit!=Adjustment{}||updated.epoch_utc()>initial_orbit.epoch_utc())++result.renewed;
+                const double peak=point.pass.peak_utc;
+                const auto truth_rate=heldout.at(peak,station).value().range_rate_km_s;
+                result.raw_peak+=scale*std::abs(initial_orbit.at(peak,station).value().range_rate_km_s-truth_rate);
+                result.kept_peak+=scale*std::abs(adjusted_position(updated,peak,station,fit).value().range_rate_km_s-truth_rate);
+                const auto rise=[&](const Orbit& orbit,Adjustment a) {
+                    const auto passes=predict_passes(orbit,station,point.utc-1800.,3600.,a);
+                    return passes.empty()?1800.:std::abs(passes.front().start_utc-point.utc);
+                };
+                result.raw_start+=rise(initial_orbit,{});
+                const double error=rise(updated,fit);
+                result.kept_start+=error;
+                if(error>=1800)++result.missed_pass;
+                if(maintained_hz>250.)++result.missed;
+                // A 2.4 kHz USB receive window centered at 1500 Hz has
+                // 1200 Hz nominal RF-center allowance. Count it separately
+                // from the tighter 250 Hz tracking score above.
+                if(maintained_center_error>1200.)++result.acquisition_losses;
+            }
+        }
+        while(truth_index+1<series.size()&&series[truth_index+1].epoch<=utc)++truth_index;
+        if(loaded!=truth_index){truth.emplace(series[truth_index].elements);loaded=truth_index;}
+        auto plan=survey.step(predictions,orbits,station,allowed,utc,5.,receiver);
+        const auto actual=plan&&plan->source==PassiveSource::cw?truth->at(utc,station):std::nullopt;
+        const bool outage=(utc-from)/day>=silence_start_day&&
+            (utc-from)/day<silence_start_day+silence_length_days;
+        const bool active=plan&&plan->index==index&&plan->source==PassiveSource::cw;
+        if(active&&actual&&actual->elevation_deg>=5.&&!outage) {
+            const double doppler=1.-actual->range_rate_km_s/c;
+            const double rf=mode->beacon_hz*doppler+mode_bias(utc);
+            const double predicted=plan->beacon_hz>0?plan->beacon_hz:plan->plan.rx_dial_hz+1550.;
+            // Require a frequency that really lies in this physical USB
+            // receiver window. Apply the tracked aperture even during a blind search.
+            if(std::abs(rf-predicted)<360.&&utc-last_signal>=1.) {
+                const double audio=rf-plan->plan.rx_dial_hz;
+                Detection d{Detection::power,utc,audio,12.};
+                // A clean one-second CW carrier observation. Survey progression
+                // depends only on the receiver plan, including during silence.
+                d.level=SignalLevel{12.,11.,13.,0.5,2400.,1.0};
+                d.center_probe=plan->probe;
+                survey.observe(Reception{index,plan->plan.rx_dial_hz,std::move(d),{}},utc);
+                last_signal=utc;++result.observations;
+            }
+        }
+        if(outage)++silence_revisits;
+        if(outage) {
+            // Silence means no Detection is fed to the survey.
+            last_signal=utc;
+        }
+        if(active_last_step&&!active)survey.finish(predictions);
+        active_last_step=active;
+        utc+=active?(plan->blind?4.:2.):10.;
+    }
+    survey.finish(predictions);
+    check(export_checked,"no checked orbit available for export");
+    check(result.matched>0,"no held-out pass");
+    std::cout<<mode->name<<" "<<days<<"-day replay · observations "<<result.observations
+             <<" · heldout weeks "<<result.matched<<" · improved "<<result.improved
+             <<" · renewed weeks "<<result.renewed
+             <<" · raw Doppler error sum/max "<<result.raw_sum<<"/"<<result.raw_max
+             <<" Hz · maintained "<<result.maintained_sum<<"/"<<result.maintained_max
+             <<" Hz · over 250 Hz "<<result.missed
+             <<" · RF-center max raw/maintained "<<result.raw_rf_max<<"/"
+             <<result.maintained_rf_max<<" Hz · acquisition losses >1200 Hz "
+             <<result.acquisition_losses
+             <<" · mean peak raw/maintained "<<result.raw_peak/result.matched<<"/"<<result.kept_peak/result.matched
+             <<" Hz · mean rise raw/maintained "<<result.raw_start/result.matched<<"/"<<result.kept_start/result.matched
+             <<" s · missing rises "<<result.missed_pass
+             <<" · no-signal survey steps "<<silence_revisits<<'\n';
+    return result;
+}
+}
+
+int main(int argc,char** argv) try {
+    const bool year=argc>1&&std::string_view(argv[1])=="--year";
+    const auto rows=archive();
+    // The short default exercises long aging and outage without turning the
+    // ordinary unit suite into an expensive year-long campaign. --year covers
+    // the full frozen 2020 series and its held-out update history.
+    const int days=year?365:70;
+    const auto rs=replay(44909,rows.at(44909),days,21,3);
+    const auto fo=replay(24278,rows.at(24278),days,21,3);
+    check(rs.observations>0&&fo.observations>0,"no direct-beacon evidence reached maintenance");
+    for(const auto& r:{rs,fo}) {
+        check(r.matched>=(year?40:8),"too few weekly check passes");
+        check(!r.missed_pass&&!r.acquisition_losses,"lost a predicted rise or RF aperture");
+        check(r.renewed>r.matched/2&&r.maintained_sum<r.raw_sum&&r.kept_peak<r.raw_peak&&
+              r.kept_start<r.raw_start,"maintenance did not improve held-out passes");
+    }
+} catch(const std::exception& e) {
+    std::cerr<<e.what()<<'\n';return 1;
+}

@@ -1015,7 +1015,7 @@ struct Controller::Impl {
     bool survey_listener=false;
     bool survey_selected() const {
         const auto& operation=fields[index(Field::satellite_operation)].selected;
-        return operation=="scan"||operation=="beacon"||operation=="listen";
+        return operation=="scan"||operation=="beacon"||operation=="listen"||operation=="maintain";
     }
     bool transmit_worker=false, noise_worker=false;
     bool restart_after_playback=false;
@@ -4304,6 +4304,14 @@ void Controller::set_capture_observer(audio::CaptureMonitor observer) {
 void Controller::set_automatic_file_saving(bool enabled) {
     impl_->satellites.set_automatic_file_saving(enabled);
 }
+void Controller::set_satellite_clock(SatelliteClockEvidence* p) {
+    impl_->satellites.set_satellite_clock(p);
+}
+bool Controller::clock_change_safe() const {
+    const auto& p=*impl_;
+    return !station_armed()&&!p.messages.awaiting_completion()&&
+        (!p.on_satellite||p.satellites.maintaining()||!p.satellites.channel());
+}
 void Controller::set_ft_intensive(bool enabled) {
     if(impl_->fields[index(Field::satellite_ft_intensive)].checked==enabled)return;
     impl_->satellites.set_ft_intensive(enabled);
@@ -4347,7 +4355,7 @@ void Controller::satellite_page(bool shown) {
     if(shown) {
         if(!p.track_after_tx)select(Field::satellite_operation,satellite_entry_operation);
     } else {
-        const bool passive=p.survey_selected();
+        const bool passive=p.survey_selected()||p.satellites.maintaining();
         // A pending audio handoff must not outlive the rig that authorized it.
         if(p.queued_transmit) {
             p.queued_transmit.reset();p.queued_words.clear();
@@ -4418,11 +4426,15 @@ void Controller::update_satellite(bool visible) {
         Impl::ReplayClock::now()-p.last_satellite_data<std::chrono::duration<double>(
             closing_profile->max_word_samples()/closing_profile->iq_rate_hz()*
             closing_profile->receive_quiet_span(datapump::matrix::satellite_quiet_slots)+3.);
+    const bool was_maintaining=p.satellites.maintaining();
     if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),
                          radius,word_seconds,radius?&p.applied_link->profile:nullptr,completing)) {
         ++p.revision;
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
+    // Cross the survey / Matrix boundary through the audio owner. A
+    // survey must not score quiet slots or feed the Matrix message stream.
+    if(was_maintaining!=p.satellites.maintaining()&&p.live_selected()&&!transmitting())restart_live();
     p.satellite_calibration_notice();
     if(p.satellites.pending()&&!p.satellites.live_transfer()) {
         if(p.satellites.ready()&&!p.pass_launched&&p.on_satellite&&!p.live_selected()) {
@@ -4463,10 +4475,11 @@ void Controller::update_satellite(bool visible) {
     // Preserve continuous live acquisition. A changing slant range still
     // changes the displayed margin, but cannot restart an in-progress RX
     // train every dB. New relays and explicit operator changes replan.
+    const bool rx_available=!p.satellites.pending()||p.satellites.receiving_before_preflight();
     bool keep_receiver=false;
     if(request&&p.satellite_attempt&&p.live_selected()&&p.satellite_carrier==desired&&
        p.satellites.tracking_error().empty()&&p.satellite_attempt->loss&&
-       (request->loss||(completing&&!p.satellites.pending()))) {
+       (request->loss||(completing&&rx_available))) {
         auto changing=*p.satellite_attempt;changing.loss=request->loss;
         if(changing==*request)return;
         // After closest approach, Auto can change the RF command at
@@ -4477,7 +4490,7 @@ void Controller::update_satellite(bool visible) {
         if(!request->loss&&changing==*request)return; // Stay in RX through horizon loss.
         keep_receiver=changing==*request&&request->automatic_power&&
             p.applied_link&&p.applied_link->profile.absolute_carrier_hz==desired&&
-            p.live_listener&&p.running&&!p.satellites.pending()&&
+            p.live_listener&&p.running&&rx_available&&
             !p.link_apply_at&&!p.link_draft_changed;
     }
     // A switch to tracking can beat the normal 350 ms typing delay.
@@ -4689,6 +4702,9 @@ void Controller::poll_live_pass() {
     else if(!p.satellites.transmit_ready(p.applied_fsk_watts.value_or(0)))wait="IC-7100 split, RF power and USB MOD";
     else wait={};
     if(!wait.empty())return;
+    if(!p.satellites.live_transfer_valid(now,true)) {
+        cancel("predictions changed during preflight. Recheck the pass.");return;
+    }
     p.fields[index(Field::matrix_status)].text.clear();
     activate_impl(Command::matrix_transmit,true);
     if(!p.transmit_worker&&!p.queued_transmit) {
@@ -5937,7 +5953,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
         report_error("Simulation requires an accepted link or a manual waveform. "+impl_->link_error);
         return;
     }
-    if(command==Command::matrix_start&&impl_->live_selected()&&impl_->survey_selected()) {
+    if(command==Command::matrix_start&&impl_->live_selected()&&
+       (impl_->survey_selected()||impl_->satellites.maintaining())) {
         // A receive-only survey needs neither a waveform key nor a running
         // Matrix scorer. Join it through the ordinary audio ownership path.
         if(!impl_->acquire_audio||!impl_->acquire_audio()) {
@@ -6659,6 +6676,7 @@ bool Controller::enabled(Command command) const {
     if(command==Command::satellite_schedule||
        (command==Command::matrix_run_operation&&impl_->on_satellite&&impl_->live_selected()))
         return impl_->on_satellite&&impl_->live_selected()&&impl_->preset_available()&&
+            impl_->fields[index(Field::satellite_operation)].selected!="maintain"&&
             (command==Command::matrix_run_operation||impl_->fields[index(Field::satellite_operation)].selected=="track")&&
             !impl_->satellites.pending()&&!impl_->pending_file&&!impl_->preparing_file&&
             impl_->editor_mode()!="bits"&&impl_->draft_count&&impl_->channel_ready();

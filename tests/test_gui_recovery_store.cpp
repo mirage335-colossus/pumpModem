@@ -30,6 +30,28 @@ DiscoveryOrbit candidate(int id,double verified,double anomaly=143.7) {
     return {id,satellite::Orbit::from_mean_elements(id,verified,89.1,219.3,.0012,77.1,anomaly,15.18),
         {30.503322,-97.801092,275},145825000.,verified,4.8,16.,4,4,true};
 }
+void simulation_pair(const std::filesystem::path& file,const SimulationSnapshot& original) {
+    const auto stem=file.stem().string();
+    std::ifstream kvn(file.parent_path()/(stem+"-OMM.kvn"));
+    std::ifstream tle(file.parent_path()/(stem+"-TLE.tle"));
+    check(kvn&&tle,"Missing simulation TLE or KVN companion");
+    auto records=satellite::parse_gp_kvn(std::string(std::istreambuf_iterator<char>(kvn),{}));
+    check(records.size()==original.discoveries.size()+original.named.size(),"Missing or merged simulated orbits");
+    std::string label,line1,line2;
+    auto verify=[&](const satellite::Orbit& orbit) {
+        check(std::getline(tle,label)&&std::getline(tle,line1)&&std::getline(tle,line2)&&label.starts_with("SIM "),
+              "Incomplete or unmarked simulated TLE");
+        const auto id=satellite::Orbit(line1,line2).norad();
+        const auto it=records.find(id);
+        check(id>=95000&&id<=99999&&it!=records.end()&&it->second.line1==line1&&it->second.line2==line2&&
+              satellite::Orbit(it->second).gp().mean_anomaly_deg==orbit.gp().mean_anomaly_deg,
+              "Simulation exports have different or ambiguous numbers, geometry or precision");
+        records.erase(it);
+    };
+    for(const auto& fit:original.discoveries)verify(fit.orbit);
+    for(const auto& fit:original.named)verify(fit.orbit);
+    check(records.empty()&&!std::getline(tle,label),"Extra data in simulated orbit exports");
+}
 void simulation_history(const std::filesystem::path& root,double now) {
     // A simulated check can be in the future relative to the computer, or
     // weeks in the past when the operator reopens the result.
@@ -38,6 +60,8 @@ void simulation_history(const std::filesystem::path& root,double now) {
     SimulationSnapshot snapshot{now,simulated,fit.site,{fit},{},{}};
     const auto first=save_simulation(root,snapshot);
     const auto second=save_simulation(root,snapshot);
+    simulation_pair(first,snapshot);
+    simulation_pair(second,snapshot);
     auto history=load_simulations(root);
     check(first!=second&&history.size()==2&&history.front().saved_utc==now&&
           history.front().simulated_utc==simulated&&history.front().site==fit.site&&
@@ -62,6 +86,7 @@ void simulation_history(const std::filesystem::path& root,double now) {
     auto rejected=snapshot;rejected.named.front().checks=0;reject(rejected);
     rejected=snapshot;rejected.named.front().worst_hz=351.;reject(rejected);
     const auto split=save_simulation(root,snapshot);
+    simulation_pair(split,snapshot);
     history=load_simulations(root);
     check(history.size()==3&&history.front().filename==split.filename().string()&&
           history.front().named.size()==2,"Missing independent AO-7 mode fits");
@@ -162,6 +187,10 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
         bool rejected=false;
         try {save_discovery(root,candidate(77,now),now);}catch(const std::runtime_error&){rejected=true;}
         check(rejected,"Short discovery write reported success");
+        rejected=false;
+        try {save_simulation(root,{now,now,fit.site,{fit},{},{}});}catch(const std::runtime_error&){rejected=true;}
+        check(rejected&&std::filesystem::is_empty(root/"simulation"),
+              "Short simulation write reported success or left a partial record");
     }
     for(const auto& file:std::filesystem::directory_iterator(root/"discovery"))
         check((file.path().extension()==".orbit"||file.path().extension()==".tle"||

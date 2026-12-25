@@ -56,6 +56,11 @@ public:
                                     double inclination_deg, double node_deg,
                                     double eccentricity, double perigee_deg,
                                     double mean_anomaly_deg, double revs_per_day);
+    // A local Doppler fit, never a catalog publication. Only nonnegative
+    // effective drag within the maintenance fit's narrow range is supported.
+    static constexpr double max_observed_bstar=2.e-4;
+    static Orbit from_observed_elements(int norad, double epoch_utc,
+                                        MeanElements elements, double bstar);
     // Greenwich mean sidereal angle in radians, normalized to [-pi, pi].
     // Uses UTC as an UT1 approximation and zero polar motion.
     static double sidereal_rad(double unix_utc);
@@ -65,6 +70,9 @@ public:
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period
     MeanElements mean_elements() const;
+    // Propagated singly averaged LEO state for seeding a local fit. It
+    // carries no independent observations and cannot renew a prediction.
+    std::optional<MeanElements> mean_elements_at(double unix_utc) const;
     // Mean elements as supplied/parsed, including the TLE derivative
     // conventions used by the SGP4 initializer.
     GeneralPerturbations gp() const;

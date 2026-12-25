@@ -1,0 +1,311 @@
+#include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/downlink.hpp"
+#include "datapump/satellite/orbital_files.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace datapump::satellite {
+namespace {
+namespace fs=std::filesystem;
+constexpr double day=86400.;
+constexpr std::size_t max_bytes=32*1024,max_events=2048;
+
+[[noreturn]] void invalid() {throw std::invalid_argument("Invalid local satellite observation");}
+bool bound(const Predictions& data) {
+    return data.receiver_tag&&data.site&&(data.radius_miles==0||data.radius_miles==5)&&
+        std::abs(data.site->latitude_deg)<=90.&&std::abs(data.site->longitude_deg)<=180.&&
+        data.site->altitude_m>=-1000.&&data.site->altitude_m<=100000.;
+}
+bool reference(int id,double hz) {
+    return hz>0&&std::ranges::any_of(catalog(),[&](const Mode& mode) {
+        if(mode.geostationary()||id!=mode.norad)return false;
+        if(mode.fm_only)return hz==mode.downlink_hz||hz==mode.downlink_hz+alternate_fm_shift_hz(mode);
+        return hz==mode.beacon_hz||hz==mode.auxiliary_beacon_hz;
+    });
+}
+std::string stamp(double utc) {
+    using namespace std::chrono;
+    if(!(utc>=0&&utc<253402300800.))invalid();
+    const sys_seconds t{seconds{static_cast<long long>(utc)}};
+    const auto start=floor<days>(t);
+    const year_month_day date{start};
+    const hh_mm_ss time{t-start};
+    std::ostringstream s;
+    s.imbue(std::locale::classic());
+    s<<std::setfill('0')<<std::setw(4)<<int(date.year())<<'-'<<std::setw(2)<<unsigned(date.month())
+     <<'-'<<std::setw(2)<<unsigned(date.day())<<'-'<<std::setw(2)<<time.hours().count()
+     <<'_'<<std::setw(2)<<time.minutes().count();
+    return s.str();
+}
+
+// The same numerical record is regenerated on read. Unknown fields, changed
+// companion data (even sub-TLE changes) and changes of parent all fail closed.
+std::string record(const Predictions& data,int id,double verified,const ObservedOrbit* model) {
+    if(!data.elements.contains(id))invalid();
+    std::ostringstream s;
+    s.imbue(std::locale::classic());
+    s<<std::setprecision(std::numeric_limits<double>::max_digits10);
+    s<<id<<' '<<verified<<' '<<(model?model->reference_hz:0.)<<' '<<(model?model->bias_hz:0.)
+     <<' '<<data.site->latitude_deg<<' '<<data.site->longitude_deg<<' '<<data.site->altitude_m
+     <<' '<<data.radius_miles<<' '<<data.receiver_tag;
+    const auto append=[&](const GeneralPerturbations& gp) {
+        if(gp.norad!=id)invalid();
+        s<<' '<<gp.epoch_utc<<' '<<gp.inclination_deg<<' '<<gp.node_deg<<' '<<gp.eccentricity
+         <<' '<<gp.perigee_deg<<' '<<gp.mean_anomaly_deg<<' '<<gp.revs_per_day<<' '<<gp.bstar
+         <<' '<<gp.half_ndot<<' '<<gp.sixth_nddot;
+    };
+    append(Orbit(data.elements.at(id)).gp());
+    if(model)append(model->orbit.gp());
+    return s.str();
+}
+OrbitalFiles companions(const std::map<int,ObservedOrbit>& checked) {
+    std::map<int,Elements> models;
+    for(const auto& [id,fit]:checked) {
+        if(fit.orbit.published()||fit.orbit.norad()!=id||!reference(id,fit.reference_hz)||
+           !beacon_bias_in_window(id,fit.reference_hz,fit.bias_hz,1000.))invalid();
+        auto el=fit.orbit.tle(id);
+        el.precise=fit.orbit.gp();
+        models.emplace(id,std::move(el));
+    }
+    return orbital_files(models,false);
+}
+
+void write_file(const fs::path& path,const std::string& text) {
+    if(text.empty()||text.size()>max_bytes)invalid();
+    std::ofstream out(path,std::ios::binary);
+    out<<text;
+    out.close();
+    if(!out)throw std::runtime_error("Could not write local orbit files");
+}
+std::string read_file(const fs::path& path) {
+    if(!fs::is_regular_file(fs::symlink_status(path)))invalid();
+    const auto size=fs::file_size(path);
+    if(!size||size>max_bytes)invalid();
+    std::string text(size,'\0');
+    std::ifstream in(path,std::ios::binary);
+    if(!in.read(text.data(),static_cast<std::streamsize>(size))||
+       in.peek()!=std::char_traits<char>::eof())invalid();
+    return text;
+}
+
+// A single directory rename commits both exchange formats and their context.
+// Exclusive temporary directories also separate simultaneous local writers.
+fs::path publish(const fs::path& dir,double utc,const std::string& context,const OrbitalFiles& pair) try {
+    if(!local_path(dir))invalid();
+    const auto root=dir/"observed";
+    const auto base=stamp(utc);
+    if(fs::is_symlink(fs::symlink_status(dir))||fs::is_symlink(fs::symlink_status(root)))invalid();
+    fs::create_directories(root);
+    // The standard local loader accepts a minute stamp and suffix 001–999.
+    // Keep the directory and companion stems identical for manual exchange.
+    for(unsigned n=1;n<1000;++n) {
+        const auto name=base+"-"+std::to_string(1000+n).substr(1);
+        const auto final=root/name,stage=root/(".staging-"+name);
+        if(fs::exists(fs::symlink_status(final))||!fs::create_directory(stage))continue;
+        const auto suffix=pair.tle.empty()?"-reject.txt":"-context.txt";
+        try {
+#ifndef _WIN32
+            fs::permissions(stage,fs::perms::owner_all,fs::perm_options::replace);
+#endif
+            if(fs::exists(fs::symlink_status(final))) {
+                fs::remove(stage);
+                continue;
+            }
+            write_file(stage/(name+suffix),context);
+            if(!pair.tle.empty()) {
+                write_file(stage/(name+"-TLE.tle"),pair.tle);
+                write_file(stage/(name+"-OMM.kvn"),pair.kvn);
+            }
+            fs::rename(stage,final);
+        } catch(...) {
+            std::error_code ec;
+            fs::remove_all(stage,ec);
+            throw;
+        }
+        return final/(name+(pair.tle.empty()?suffix:"-TLE.tle"));
+    }
+    throw std::runtime_error("Too many local orbit events in one minute");
+} catch(const fs::filesystem_error&) {
+    throw std::runtime_error("Could not publish local orbit files");
+}
+
+void restore(const fs::path& dir,const std::string& name,const Predictions& data,double utc,double& revisit,
+             std::map<int,ObservedOrbit>& accepted,std::map<int,double>& rejected) {
+    const auto path=[&](const char* suffix){return dir/(name+suffix);};
+    if(!fs::is_directory(fs::symlink_status(dir)))return;
+    const bool rejection=fs::exists(fs::symlink_status(path("-reject.txt")));
+    const auto text=read_file(path(rejection?"-reject.txt":"-context.txt"));
+    if(!text.ends_with('\n')||text.find_first_not_of("0123456789.e+- \n")!=text.npos)invalid();
+    std::istringstream rows(text);
+    rows.imbue(std::locale::classic());
+    std::string line;
+    std::set<int> seen;
+    std::map<int,ObservedOrbit> checked;
+    std::optional<std::pair<int,double>> retired;
+    // Consume strictly bounded numeric scope records only. The scope holds
+    // the exact unrounded fit, so a stale or missing companion cannot win.
+    while(std::getline(rows,line)) {
+        std::istringstream in(line);
+        in.imbue(std::locale::classic());
+        int id;
+        double verified,hz,bias;
+        if(!(in>>id>>verified>>hz>>bias)||!seen.insert(id).second||seen.size()>catalog().size())invalid();
+        if(verified>utc&&verified<revisit)revisit=verified;
+        if(rejection) {
+            if(seen.size()!=1||!observed_current(id,verified,utc)||record(data,id,verified,nullptr)!=line)invalid();
+            retired={{id,verified}};
+            continue;
+        }
+        Site site;
+        unsigned radius;
+        std::uint64_t tag;
+        GeneralPerturbations parent;
+        double epoch,bstar,ndot,nddot;
+        MeanElements m;
+        if(!(in>>site.latitude_deg>>site.longitude_deg>>site.altitude_m>>radius>>tag
+             >>parent.epoch_utc>>parent.inclination_deg>>parent.node_deg>>parent.eccentricity
+             >>parent.perigee_deg>>parent.mean_anomaly_deg>>parent.revs_per_day>>parent.bstar
+             >>parent.half_ndot>>parent.sixth_nddot>>epoch>>m.inclination_deg>>m.node_deg
+             >>m.eccentricity>>m.perigee_deg>>m.mean_anomaly_deg>>m.revs_per_day>>bstar>>ndot>>nddot)
+           ||ndot!=0||nddot!=0||!in.eof())invalid();
+        const ObservedOrbit fit{Orbit::from_observed_elements(id,epoch,m,bstar),verified,hz,bias};
+        checked.emplace(id,fit);
+        if(!observed_current(id,verified,utc)||!data.elements.contains(id)||record(data,id,verified,&fit)!=line)
+            checked.at(id).verified=0; // Incompatible parent. Still validate both companions as a unit.
+    }
+    if(retired) {
+        const auto [id,verified]=*retired;
+        rejected[id]=std::max(rejected[id],verified);
+        return;
+    }
+    const auto pair=companions(checked);
+    if(read_file(path("-TLE.tle"))!=pair.tle||read_file(path("-OMM.kvn"))!=pair.kvn)invalid();
+    for(const auto& [id,fit]:checked)if(fit.verified>0) {
+        const auto it=accepted.find(id);
+        if(it==accepted.end()||it->second.verified<fit.verified)accepted.insert_or_assign(id,fit);
+    }
+}
+} // namespace
+
+bool observed_current(int id,double verified,double utc) {
+    const double days=id==44909||id==7530||id==24278?7.:2.;
+    return verified>0&&utc>=verified&&utc<253402300800.&&utc-verified<days*day;
+}
+
+std::map<int,ObservedOrbit> ObservedStore::read(const fs::path& dir,const Predictions& data,double utc,
+                                                 bool force,Clock::time_point now) {
+    if(!bound(data)||!local_path(dir)||!(utc>0&&utc<253402300800.))return {};
+    const auto root=dir/"observed";
+    const bool changed=root_!=root||parents_!=data.elements||site_!=data.site||
+        receiver_!=data.receiver_tag||radius_!=data.radius_miles||utc<loaded_;
+    // A clock correction can make an on-disk event temporarily future.
+    // Reconsider it when UTC catches up, without requiring another write.
+    if(revisit_>0&&utc>=revisit_)force=true;
+    std::erase_if(accepted_,[&](const auto& item){return !observed_current(item.first,item.second.verified,utc);});
+    loaded_=utc;
+    if(!changed&&!force&&now<poll_)return accepted_;
+    poll_=now+std::chrono::seconds(2);
+    if(changed) {
+        accepted_.clear();files_.clear();
+        revisit_=0;
+        root_=root;parents_=data.elements;site_=data.site;
+        radius_=data.radius_miles;receiver_=data.receiver_tag;
+    }
+    try {
+        if(fs::is_symlink(fs::symlink_status(dir))||!fs::is_directory(fs::symlink_status(root))) {
+            accepted_.clear();files_.clear();revisit_=0;
+            return {};
+        }
+        std::map<int,ObservedOrbit> next;
+        std::set<std::string> events;
+        double revisit=std::numeric_limits<double>::infinity();
+        const auto first=stamp(std::max(0.,utc-7.*day)),last=stamp(utc)+"-999";
+        for(const auto& entry:fs::directory_iterator(root)) {
+            const auto name=entry.path().filename().string();
+            if(name.size()!=20||name<first||name[4]!='-'||name[7]!='-'||
+               name[10]!='-'||name[13]!='_'||name[16]!='-'||name.ends_with("-000")||
+               name.find_first_not_of("0123456789-_")!=name.npos)continue;
+            if(name>last) {
+                revisit=60.*(std::floor(utc/60.)+1.);
+                continue;
+            }
+            events.insert(name);
+            if(events.size()>max_events)events.erase(events.begin());
+        }
+        // Editing or withdrawing a companion inside a published event
+        // leaves the root directory timestamp unchanged. Poll only the
+        // bounded candidate set, without following links or parsing an
+        // unchanged archive again on each receive refresh.
+        std::map<fs::path,Stamp> files;
+        for(const auto& name:events)try {
+            const auto dir=root/name;
+            if(!fs::is_directory(fs::symlink_status(dir)))continue;
+            for(const auto* suffix:{"-context.txt","-TLE.tle","-OMM.kvn","-reject.txt"}) {
+                const auto path=dir/(name+suffix);
+                const auto status=fs::symlink_status(path);
+                if(fs::is_regular_file(status))
+                    files.emplace(path,Stamp{fs::last_write_time(path),fs::file_size(path)});
+                else if(fs::exists(status))files.emplace(path,Stamp{{},std::uintmax_t(-1)});
+            }
+        } catch(const fs::filesystem_error&) {
+            // A concurrently removed or inaccessible event is rechecked below.
+            force=true;
+        }
+        if(!changed&&!force&&!files.empty()&&files_==files) {
+            if(revisit_==0||revisit<revisit_)revisit_=revisit;
+            return accepted_;
+        }
+        std::map<int,double> rejected;
+        for(const auto& name:events)try {
+            restore(root/name,name,data,utc,revisit,next,rejected);
+        } catch(const std::invalid_argument&) {
+            // A malformed local event cannot invalidate unrelated satellites.
+        } catch(const fs::filesystem_error&) {
+            // The operator can remove an event at any time.
+        }
+        std::erase_if(next,[&](const auto& item) {
+            return item.second.verified<=rejected[item.first];
+        });
+        // An unchanged propagator must not invalidate an armed plan just
+        // because a second application confirmed the same trajectory.
+        for(auto& [id,fit]:next)if(auto old=accepted_.find(id);
+            old!=accepted_.end()&&old->second.orbit.gp()==fit.orbit.gp())
+            fit.orbit=old->second.orbit;
+        accepted_=std::move(next);
+        files_=std::move(files);revisit_=revisit;
+    } catch(const fs::filesystem_error&) {
+        accepted_.clear();files_.clear();revisit_=0;
+    }
+    return accepted_;
+}
+
+fs::path ObservedStore::save(const fs::path& dir,const Predictions& data,
+        const std::map<int,ObservedOrbit>& checked,double utc) {
+    if(checked.empty())return {};
+    if(!bound(data)||checked.size()>catalog().size())invalid();
+    std::string context;
+    for(const auto& [id,fit]:checked) {
+        if(!observed_current(id,fit.verified,utc))invalid();
+        context+=record(data,id,fit.verified,&fit)+'\n';
+    }
+    const auto path=publish(dir,utc,context,companions(checked));
+    // Re-read before the next scheduling decision, even on filesystems
+    // with coarse timestamp resolution. Preserve unchanged propagators.
+    poll_={};files_.clear();
+    return path;
+}
+void ObservedStore::reject(const fs::path& dir,const Predictions& data,int id,double verified,double utc) {
+    if(!bound(data)||!observed_current(id,verified,utc))invalid();
+    publish(dir,utc,record(data,id,verified,nullptr)+'\n',{});
+    poll_={};files_.clear();
+}
+
+} // namespace datapump::satellite

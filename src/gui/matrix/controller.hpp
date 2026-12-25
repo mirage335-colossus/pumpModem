@@ -14,7 +14,7 @@
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::matrix { struct ReceiveCalibration; }
-namespace datapump::gui { struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
+namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
 
 namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
@@ -76,6 +76,8 @@ public:
     // rate zero ends it. May be replaced while a live capture is running.
     void set_capture_observer(audio::CaptureMonitor observer);
     void set_automatic_file_saving(bool enabled);
+    void set_satellite_clock(SatelliteClockEvidence*);
+    bool clock_change_safe() const;
     void set_ft_intensive(bool enabled);
     void poll(bool satellite_visible=false);
     void suspend();

@@ -15,7 +15,7 @@ if(NOT TARGET datapump_gui_application)
   target_include_directories(datapump_orbital_files PUBLIC include PRIVATE third_party/sgp4)
   add_library(datapump_satellite STATIC EXCLUDE_FROM_ALL
     src/satellite/station_time.cpp src/satellite/terrain.cpp src/satellite/passes.cpp src/satellite/catalog.cpp src/satellite/elements.cpp
-    src/satellite/storage.cpp src/satellite/recovery.cpp src/satellite/relay_tracking.cpp src/satellite/rig.cpp
+    src/satellite/storage.cpp src/satellite/observed.cpp src/satellite/recovery.cpp src/satellite/relay_tracking.cpp src/satellite/rig.cpp
     src/satellite/health.cpp src/satellite/illumination.cpp
     src/satellite/monitor.cpp src/satellite/region.cpp src/satellite/simulation.cpp
     src/gui/satellite_detector.cpp src/gui/satellite_cw.cpp src/gui/satellite_traffic.cpp)
@@ -36,7 +36,8 @@ if(NOT TARGET datapump_gui_application)
     src/gui/legacy/qth.cpp src/gui/legacy/stations.cpp src/gui/legacy/world_map.cpp src/gui/legacy/radio.cpp
     src/gui/legacy/gnss.cpp src/gui/legacy/gnss_file.cpp src/gui/legacy/ft_catalog.cpp src/gui/legacy/ft_motion.cpp
     src/gui/recovery/beacon.cpp src/gui/recovery/relay.cpp src/gui/recovery/recurrence.cpp
-    src/gui/recovery/initial.cpp src/gui/recovery/cold_track.cpp src/gui/recovery/association.cpp
+    src/gui/satellite_clock.cpp src/gui/satellite_clock_evidence.cpp src/gui/satellite_clock_receipt.cpp
+    src/gui/satellite_passive.cpp src/gui/recovery/initial.cpp src/gui/recovery/cold_track.cpp src/gui/recovery/association.cpp
     src/gui/recovery/discovery.cpp src/gui/recovery/discovery_sim.cpp src/gui/recovery/discovery_fit.cpp src/gui/recovery/discovery_store.cpp src/gui/recovery/orbit_export.cpp
     src/gui/recovery/plan.cpp src/gui/recovery/radio.cpp src/gui/recovery/simulation.cpp
     src/gui/recovery/tracker.cpp src/gui/recovery/controller.cpp src/gui/recovery/run.cpp src/gui/recovery/outlook.cpp

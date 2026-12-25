@@ -43,7 +43,8 @@ public:
     void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
               double dial_slope_hz_s=0, const std::string& device={},
               double beacon_hz=0, double beacon_utc=0,
-              std::optional<double> matrix_dial_hz={});
+              std::optional<double> matrix_dial_hz={},
+              CenterProbe probe=CenterProbe::off);
     // Samples are associated with the controlled Matrix receive dial only.
     // A missing segment means the physical dial or model is not trustworthy.
     static audio::ReceiveTuning matrix_tuning(std::weak_ptr<Monitor> radio);

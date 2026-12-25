@@ -1,0 +1,120 @@
+#include "satellite_clock_evidence.hpp"
+#include "datapump/legacy/ftx.hpp"
+#include <cmath>
+#include <complex>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+
+using namespace datapump;
+using gui::SatelliteClockEvidence;
+using satellite::Detection;
+namespace {
+constexpr double epoch=1800000000.,range=1780.;
+void check(bool result,const char* why) {if(!result)throw std::runtime_error(why);}
+
+// Independent transmitter schedule. FT4 uses 105 symbols including
+// the ramp that starts 48 ms before the first full sync symbol.
+Detection burst(unsigned caller,int slot,int correction,bool ft4=true,double km=range) {
+    const double middle=ft4?.5-.048+105*.048/2:.5+79*.160/2;
+    Detection d{ft4?Detection::ft4:Detection::ft8,
+        epoch+slot*15.+middle+2*km/299792.458-.001*correction,1500.,
+        std::numeric_limits<double>::quiet_NaN()};
+    d.track=satellite::FrequencyTrack{-13.,.1,15.,ft4?4.48:11.84,caller};
+    return d;
+}
+void add(SatelliteClockEvidence& evidence,const Detection& d,double km=range) {
+    evidence.observe(d,km,d.utc+10.);
+}
+void consensus() {
+    SatelliteClockEvidence evidence;
+    const auto now=epoch+75.;
+    add(evidence,burst(1,0,-350));
+    add(evidence,burst(2,0,-360,false));
+    add(evidence,burst(3,0,-370));
+    check(!evidence.proposal(now),"one slot counted as independent evidence");
+    add(evidence,burst(4,1,800,false));
+    check(!evidence.proposal(now),"an outlier supplied the second slot");
+    add(evidence,burst(3,2,-370,false));
+    for(int i=0;i<3;++i)add(evidence,burst(4,i+2,800));
+    check(evidence.proposal(now)==-360,"wrong sign or chatty sender displaced consensus");
+    check(evidence.proposal(now+3*3600)==-360,"the mandatory three-hour notice lost an isolated pass");
+    check(!evidence.proposal(now+4*3600),"stale votes authorized a clock update");
+    add(evidence,burst(5,5,810));
+    add(evidence,burst(6,6,820));
+    check(!evidence.proposal(epoch+120.),"two conflicting populations were accepted");
+    add(evidence,burst(7,7,-360));
+    check(!evidence.proposal(epoch+120.),"one more caller overcame a credible second group");
+    evidence.reset();
+    check(!evidence.proposal(now),"reset retained an earlier vote");
+}
+void boundaries() {
+    const auto group=[](int correction,bool ft4) {
+        SatelliteClockEvidence evidence;
+        for(unsigned i=0;i<3;++i) {
+            const double km=ft4?range:39000.;
+            add(evidence,burst(i+1,i,correction,ft4,km),km);
+        }
+        return evidence.proposal(epoch+60.);
+    };
+    check(group(550,true)==550&&group(-1500,false)==-1500,
+          "FT4/FT8 propagation or polarity changed");
+    check(!group(99,true)&&!group(-100,false),"receiver latency became a correction");
+    check(!group(-4200,true)&&!group(3700,true),"FT4 alias was signed as a unique phase");
+    check(group(4319,false)==4319&&!group(4321,false)&&!group(-4500,false),"daily drift cap");
+    SatelliteClockEvidence evidence;
+    add(evidence,burst(1,0,300));
+    add(evidence,burst(2,1,300));
+    const auto nan=std::numeric_limits<double>::quiet_NaN();
+    auto d=burst(3,2,300);
+    add(evidence,d,nan);
+    evidence.observe(d,range,d.utc+500.);
+    evidence.observe(d,range,d.utc-1.);
+    evidence.observe_legacy(true,3,d.utc,384.,range,d.utc+10.);
+    d.track->uncertainty_hz_s=nan;add(evidence,d);
+    d.track.reset();add(evidence,d);
+    d=burst(3,2,300);d.kind=Detection::power;add(evidence,d);
+    d=burst(3,2,300);d.utc=nan;add(evidence,d);
+    check(!evidence.proposal(epoch+60.),"invalid, coarse, old or incomplete measurements counted");
+    d=burst(3,2,300);add(evidence,d);
+    check(evidence.proposal(epoch+60.)==300,"valid new slot did not count");
+    add(evidence,burst(3,2,-500));
+    check(!evidence.proposal(epoch+60.),"conflicting duplicate was accepted");
+}
+
+void calibrated_caller(bool ft4) {
+    const auto mode=ft4?legacy::Mode::ft4:legacy::Mode::ft8;
+    const auto samples=legacy::ftx_baseband(mode,"CQ K1ABC FN42");
+    std::vector<float> pcm(2*legacy::sample_rate);
+    for(std::size_t n=0;n<samples.size();++n) {
+        const auto phase=float(2*std::numbers::pi*1512.5*n/legacy::sample_rate);
+        pcm.push_back(.35f*std::imag(samples[n]*std::polar(1.f,phase)));
+    }
+    pcm.resize(pcm.size()+3*legacy::sample_rate);
+    std::uint32_t caller=0;
+    legacy::FtxBrowser browser(false,[&](legacy::Config c,std::string_view,std::int64_t,bool,
+                                       std::optional<legacy::FtxCalibration> fit){
+        if(c.mode==mode&&fit)caller=fit->satellite_caller;
+    });
+    browser.calibration_enabled(true);
+    browser.push(pcm);
+    check(caller&&caller==legacy::ftx_caller_hash("K1ABC"),"calibrated sender disagrees with satellite detector");
+    SatelliteClockEvidence evidence;
+    const auto d=burst(caller,0,440,ft4);
+    add(evidence,d);
+    add(evidence,burst(2,1,440));
+    evidence.observe_legacy(ft4,caller,d.utc,10.,range,d.utc+10.);
+    check(!evidence.proposal(epoch+60.),"same transmission across modems added a second vote");
+    const auto third=burst(3,2,440,ft4);
+    evidence.observe_legacy(ft4,3,third.utc,10.,range,third.utc+10.);
+    check(evidence.proposal(epoch+60.)==440,"independent Legacy measurement was lost");
+}
+}
+
+int main() try {
+    consensus();boundaries();calibrated_caller(true);calibrated_caller(false);
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr<<e.what()<<'\n';return 1;
+}

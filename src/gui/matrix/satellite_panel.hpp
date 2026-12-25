@@ -10,6 +10,7 @@
 #include "datapump/capture_observer.hpp"
 #include "datapump/receive_tuning.hpp"
 #include "datapump/satellite/beacon_track.hpp"
+#include "datapump/satellite/passive.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <deque>
@@ -21,6 +22,7 @@
 #include <future>
 #endif
 
+namespace datapump::gui {class SatelliteClockEvidence;}
 namespace datapump::gui::matrix_ui {
 // Station-local schedule line for a composed train. UTC follows the
 // selected live or simulation clock, independently of the map cursor.
@@ -68,6 +70,7 @@ public:
     const std::string& notice() const {return notice_;}
     const std::optional<Ic7100Usb>& usb() const {return usb_;}
     void source_changed();
+    void set_satellite_clock(SatelliteClockEvidence* p){clock_evidence_=p;}
     void set_ft_intensive(bool enabled);
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
@@ -101,7 +104,7 @@ public:
     const SatelliteTransfer* live_transfer() const {
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
     }
-    bool live_transfer_valid(double utc) const;
+    bool live_transfer_valid(double utc,bool force_refresh=false);
     std::vector<double> tx_audio_offsets() const {
         return live_context_?live_context_->uplink.audio_offsets_hz:std::vector<double>{};
     }
@@ -115,6 +118,8 @@ public:
     // Clear displayed grids while retaining receiver and prediction evidence.
     void clear_map_spots();
     bool has_map_spots() const;
+    bool maintaining() const {return maintaining_;}
+    bool receiving_before_preflight() const {return interim_rx_;}
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;
     matrix::Interruption tracking_interruption() const;
@@ -250,11 +255,16 @@ private:
         satellite::Site site;
         satellite::Adjustment correction;
         unsigned radius;
-        double offset,rx_lo,tx_lo,epoch,launch_slack;
+        double offset,rx_lo,tx_lo;
+        satellite::Orbit orbit;
+        double launch_slack;
         std::vector<std::string> choices;
         satellite::Site destination;
         MatrixUplink uplink{};
         std::optional<double> held_rx;
+        std::size_t words=0;
+        std::optional<unsigned> repeats;
+        double earliest=0;
     };
     std::optional<LiveTransferContext> live_context_;
     std::vector<std::string> live_choices() const;
@@ -267,6 +277,11 @@ private:
     unsigned excellent_=60;
     satellite::Predictions predictions_;
     satellite::Predictions prediction_baseline_;
+    satellite::PredictionWatcher watcher_;
+    std::map<int,satellite::Orbit> parents_;
+    // Suppress parent-specific phase adjustments on whole fitted orbits.
+    mutable std::map<int,satellite::Adjustment> scoped_adjustments_;
+    bool refresh_predictions(double utc,bool force,bool replan);
     std::optional<std::chrono::steady_clock::time_point> site_chosen_;
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;
@@ -329,6 +344,21 @@ private:
     double rx_lo_=0,tx_lo_=0,tx_dial_=0;
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
+    satellite::PassiveSurvey passive_;
+    SatelliteClockEvidence* clock_evidence_=nullptr;
+    bool maintaining_=false,interim_rx_=false;
+    struct ProtectedPass {
+        satellite::Orbit orbit;
+        satellite::Adjustment fit;
+        satellite::Site site;
+        unsigned radius;
+        double checked;
+        std::optional<satellite::Pass> pass;
+        double guard=0;
+    };
+    std::map<int,ProtectedPass> protected_passes_;
+    bool protect_matrix(std::size_t,double);
+    void start_monitor();
     SatelliteAcquisition acquisition_;
     bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;

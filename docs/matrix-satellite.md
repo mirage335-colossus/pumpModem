@@ -69,12 +69,15 @@ text draft. Use a nonradiating setup to check levels and routing. Tracking,
 searching, and opening either subtab never start this action.
 
 **Track Matrix** starts when you enter Satellite or switch between live
-audio and simulation. With live audio it follows the eligible satellite's
-Matrix FSK channel for reception. Selecting it does not arm a transmission.
+audio and simulation. During a Matrix receive window it follows the eligible
+satellite's Matrix FSK channel. With a paired IC-7100 it also
+[surveys LEO signals between windows](#automatic-observation-between-matrix-windows)
+to improve predictions. Selecting it does not arm a transmission.
 If Console is transmitting, tracking waits until playback ends. Releasing
 Matrix tuning or selecting **Map only** cancels the deferred start.
 Leave **Target** on **Auto** or pin a satellite in that dropdown. Map
-and list clicks change eligibility.
+and list clicks change eligibility. To dedicate the receiver to observation,
+choose **Maintain orbits** with **Live audio** and **IC-7100 USB**.
 
 Between LEO passes, **Track Matrix** with **Auto** reports the next
 predicted local 5° crossing among enabled linear modes in the selected
@@ -1055,8 +1058,9 @@ see [QO-100 narrowband](#qo-100-narrowband).
    fits, the message stays in the editor and nothing is armed.
 3. Keep the application running and the station supervised. You can
    [observe from Legacy](#work-on-the-satellite-tab) without disarming.
-   Matrix keeps listening on the selected path and tracks the relay. It
-   holds the planned radio power and continues updating Auto courtesy.
+   The scheduled relay and power plan stay reserved. Before the final
+   30 seconds of preparation, the radio can still receive a Matrix message
+   or survey other passes. Matrix continues updating Auto courtesy.
    With radio calibration enabled, check the PEP confirmation for that
    specific setting. While queued, **Apply + PEP** can confirm the existing
    measured reference at the verified setting. Cancel first to edit it.
@@ -1607,9 +1611,9 @@ Matrix FSK reach. Local obstructions, antenna nulls, polarization, interference
 or relay outages can make the actual usable area smaller.
 Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
-LEO plans on one radio. Automatic listening gives relay candidates
-priority over receive-only targets. Automatic Matrix tracking skips
-receive-only targets.
+LEO plans on one radio. Ordinary automatic listening gives relay candidates
+priority over receive-only targets. Receive-only targets can contribute
+observations between Matrix windows but cannot carry Matrix messages.
 
 **FO-29 starts off** because of
 [the published SSB/CW restriction](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
@@ -1625,11 +1629,12 @@ list. With courtesy set to **Auto**, a possible overlap with its visible
 uplink selects 20% mean signal power relative to the current RF setting
 even when using another relay. Check [how Auto sets the RF power](#average-power-courtesy).
 
-Auto favors the least recently served plan, using elevation to break ties. It can change targets
+Ordinary Auto listening favors the least recently served plan, using
+elevation to break ties. It can change targets
 after 180 seconds or on loss of visibility. If the center is below the
 horizon but part of the region might still see the relay, Auto reconsiders
-the target after 40 seconds of service. It holds the target during a
-queued or ongoing transmission. Pin a specific target for a long reception.
+the target after 40 seconds of service. The transmitter stays with its
+scheduled relay. Pin a specific target for a long reception.
 This can hold a plan below its predicted horizon. Pinning keeps the
 selected frequency range in effect. The [US IC-7100 specifications](https://icomamerica.com/uploads/support/catalog/download/IC-7100_USA.pdf#page=4)
 describe one regional model. Check your equipment and the full occupied
@@ -1857,8 +1862,9 @@ frequency or satellite simultaneously, and a signal may be missed while
 another window is being visited. Pin one target to revisit its windows more
 often. **Follow beacon** requires a cataloged reference frequency. It visits
 the reported 145.910 and 145.890 MHz TO-108 carriers in alternating 30-second
-windows. Search bands covers the Doppler ranges of both. These are activity
-checks only. Neither TO-108 carrier is used to adjust the orbit.
+windows. Search bands covers the Doppler ranges of both. These operations
+use the TO-108 carriers for activity checks. **Maintain orbits** can
+separately test their motion for local reception.
 
 Pin **JO-97** and select **Follow beacon** to check its historical
 145.840 MHz BPSK channel. Auto spends its time on the relay instead.
@@ -2048,23 +2054,28 @@ off pauses future automatic writes and leaves existing files intact.
 appends only changes since that panel last loaded or saved. In Legacy,
 apply pending edits first. Published elements, station changes and live
 learning go into separate files, so one save can create several. Saving
-again with no changes writes nothing. Simulation results stay out of the
-files. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
+again with no changes to those records writes nothing. You can still
+export a checked orbit again. Simulation results stay out of the files. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
 companions. Station changes and local corrections remain separate
 `.satpred` events, marked `DATAPUMP-STATION 1` or `DATAPUMP-LEARNING 2`.
 The reader also accepts older `DATAPUMP-SATELLITES 1` snapshots and
 `DATAPUMP-LEARNING 1` files. Older programs that only scan for `.satpred`
 files can import the new TLE manually.
 
-A direct-beacon adjustment estimates a local time shift and rate against
-one orbit. These measurements alone cannot supply a replacement set
-of orbital elements. Learning files retain their full numeric precision,
+A saved direct-beacon adjustment estimates a local time shift and rate
+against one orbit. It cannot replace the parent elements. Learning files
+retain their full numeric precision,
 station and receiver context, and bounded direct-beacon observations.
 They bind to the catalog number and a local SHA-256 digest of the exact
 parent orbit. The digest uses the canonical GP KVN when extra digits are
 available and the concatenated 69-character lines for ordinary TLEs.
 This prevents reuse of a correction for another fit even when the two
-orbits round to the same TLE. Learning never publishes orbital text.
+orbits round to the same TLE. For a phase correction, the two standard
+files under `references/` contain the exact parent at their respective
+precisions. Their stem matches the learning event. Only the local
+`.satpred` can represent the station-specific time shift and rate.
+A simultaneous orbital publication already supplies the pair. A station
+edit alone has no orbit to export.
 Keep station, learning and older snapshot files private. They can contain
 coordinates, receiver fingerprints and observation history. For complete
 orbits fitted from observations, see [Recovery exports](satellite-recovery.md#export-a-recovered-orbit).
@@ -2091,10 +2102,118 @@ supersedes an older precise RS-44 orbit and leaves JO-97 alone.
   update, add a later file for the affected satellite. Keep earlier files
   needed by other satellites. The newest file alone is generally incomplete.
 
-To see changes made elsewhere, use **Gpredict → Reload predictions** in
-Matrix, **Apply** in Legacy, or reopen Screensaver. Matrix reload replaces
-unsaved prediction and station edits. Save anything you want to keep first.
-Finish or cancel any pending Matrix transmission before reloading.
+Both live schedulers watch the local directory at roughly two-second
+intervals. They update the affected spacecraft separately, preserving
+compatible in-memory work and pending operator edits. They recheck the
+files before committing a live transmission. Matrix recomputes an armed
+plan if the selected geometry changes more than 30 seconds before opening.
+Check the revised time. A change during preflight can cancel the launch.
+Legacy requires a fresh split after a change. Neither switches geometry
+during playback. Even a revision at the same epoch with the same rounded
+TLE can invalidate a plan.
+
+For an explicit reset use **Gpredict → Reload predictions** in Matrix,
+or **Apply** in Legacy. Matrix reload replaces unsaved prediction and
+station edits. Save anything you want to keep first. Finish or cancel
+any pending Matrix transmission before reloading.
+
+### Automatic observation between Matrix windows
+
+With **Track Matrix**, **Live audio** and a paired **IC-7100 USB**, leave
+**Pass use** on **Auto · 50%** and **Relay gaps** on **Auto**. Outside Matrix
+windows, the radio rotates through **all enabled, tunable LEO plans**,
+even when you pin one relay for Matrix. For example, during overlapping
+passes it can leave an RS-44 beacon, check JO-97 for FT4, then return for
+Matrix reception. **Pass and radio** identifies the current survey and
+receive dial. A single receiver can miss a burst while it visits another
+frequency.
+
+The receiver protects the [public DATA duration](#pass-duration-and-matching)
+around peak elevation, shifting it to fit the pass above 5°. It also
+protects the middle half of that pass and allows 15 seconds plus the
+local rise-time uncertainty at each end. Each end also includes the
+satellite's estimated phase error for a peer using seven-day-old published
+elements, rounded up to whole seconds. This includes the history of
+disagreement between publications. These are timing allowances. The
+transmit window stays unchanged. A short or uncertain pass can
+leave very little survey time. Without that shared calendar, Matrix keeps
+the visible relay for reception. An incoming message keeps the receiver
+through quiet-slot completion. Survey audio cannot count as quiet slots.
+The scheduled transmitter takes priority starting 30 seconds before launch.
+A remote station can have a different pass window, so this policy cannot
+guarantee reception of every message.
+
+For full-time observation choose **Maintain orbits** on Matrix or
+**Maintain predictions · RX only** on [Legacy](legacy-modem.md#live-satellite-operation).
+In these dedicated modes, **Auto** rotates among eligible LEO plans and a
+pinned target limits the survey to that plan. Confirm the station position,
+radius and UTC clock first. The receiver must be identifiable by its USB
+serial number. Observation requires no transmissions, network access or
+automatic file saving.
+
+The survey visits each source separately. Priority depends on visibility,
+time since the last visit, orbit uncertainty, elevation and recent activity.
+An ordinary visit lasts up to 24 seconds for a reference or 33 seconds for
+an FT window. A moving signal or decode can extend it to 65 or 68 seconds
+respectively. Matrix can interrupt any visit. Repeated misses widen the
+search while retaining regular visits near the expected frequency. If
+the forecast has aged enough to put visibility in doubt, gaps between
+predicted passes also allow fixed-dial searches across the Doppler range.
+A visible pass preempts this blind search.
+
+| Signals | What can improve |
+| --- | --- |
+| RS-44, AO-7 A and B, FO-29 and LASARsat CW | A moving reference can support a [direct-beacon correction](#passive-recovery) and a local orbit estimate. |
+| AO-73 and historical JO-97 BPSK, TO-108 at 145.910 and 145.890 MHz, ISS and SO-50 FM including SO-50's alternate channel | Each frequency has its own motion history. A stable center can support a local receive estimate. The receiver does not need to interpret telemetry packets. Modulation, intermittent operation and the narrow USB filter can prevent a usable measurement. |
+| FT4 and FT8 on linear relays | The survey revisits the usual calling window and steps across the rest of the passband in overlapping windows. [Independent caller tracks](#learn-from-other-stations-without-a-beacon) can support a local timing correction even if the spacecraft beacon is silent. |
+
+**Checked RX orbit** means the receiver has tested a new local trajectory.
+For **Exact site** or a **5 mile** radius, the native fitter can refine
+six orbital elements from five or six passes of one moving reference.
+It estimates a constant frequency bias on the training passes, then checks
+both later passes without adjusting the bias. Each check must improve the
+previous prediction by more than 1 Hz and have at most 15 Hz RMS error.
+With four training passes spanning at least two days it can also test
+an effective drag term, retaining it only with additional improvement on
+both checks. Two fresh passes can confirm a good trajectory again. Poor
+agreement can retire it sooner. Without validation it expires after seven
+days for RS-44, AO-7 and FO-29, or two days for the other LEOs.
+
+Both live schedulers prefer a current, independently checked whole orbit
+for the same parent, station, radius and receiver. The replacement already
+includes the change in trajectory. The scheduler never applies the parent
+phase correction on top. Otherwise the current direct-beacon adjustment
+can refine the published elements. Auxiliary phase fits and relative FT
+tracks can help the receiver find signals. They stay in memory and cannot
+change the uplink, arm a message or trigger an automatic reply.
+
+**Review and reuse.** The status lists the assumed identity, station and
+time since validation. **Save predictions** publishes checked fits as
+matching TLE and precise GP KVN files in a dated folder under `observed/`.
+With [automatic saving](#save-reload-or-undo-changes) active, new checks
+also go there. A separate numeric context file binds both companions
+to the source, verification time, station, receiver and original orbit.
+Only complete matching events qualify. A failed later check can retire a
+saved fit. To remove an event, move its entire folder out of `observed/`.
+During reception, Data Pump checks the companion names, sizes and
+modification times every two seconds. Removing or damaging a companion
+invalidates that event. The next eligible older fit for that satellite
+can then be used, subject to the same expiry and rejection checks.
+A new publication for that spacecraft invalidates the previous local fit.
+
+Use the TLE or KVN alone for other software. Keep the local context
+private. The ordinary catalog loader ignores `observed/`, `references/`,
+exports and simulations. A fit to local Doppler can still identify the
+wrong spacecraft or predict a distant path poorly. Check another pass
+before relying on it.
+
+For the default-on **Auto clock** preference on Screensaver, see
+[satellite timing](legacy-clock.md#automatic-satellite-clock-adjustments).
+
+An always-on receiver still needs enough independent passes. If the orbit
+changes abruptly or signals disappear for too long, load fresh elements.
+The [year replay](../_ref/satellite/Astra-6.3/forecast-aging.md#one-year-of-passive-maintenance)
+measures this method with synthetic observations and archived elements.
 
 ### Passive recovery
 
@@ -2142,7 +2261,9 @@ active corrections, rejected fits and retained prior fits. A newer fit must
 beat the admissible original forecast and any qualifying current correction
 on each validation pass after accounting for frequency bias estimated on training
 data. Reloading an already complete validation group waits for another pass
-before trying again. A retained fit keeps its original expiration. The **TLE** age always
+before trying again. Retention alone does not renew a fit. Two fresh
+validation passes can renew the same trajectory when a separately fitted
+solution also passes the checks and agrees with it. The **TLE** age always
 counts from the original element epoch, even with a validated local correction.
 Learning records identify the original orbit by its fingerprint. Keep
 that publication alongside the correction. With automatic USB control,
@@ -2210,7 +2331,11 @@ training passes with several callers on different parts of the passes.
 It must then improve on the original prediction and a constant drift
 estimate on **each of two later passes**, with independent caller support.
 **RX only** gives the accepted shift in seconds. A conflicting pass can
-withdraw it. It expires within 24 hours of the last validating observation.
+withdraw it. In **Listen only** the search spans ±12 seconds and the
+correction expires within 24 hours of the last validating observation.
+The [maintenance survey](#automatic-observation-between-matrix-windows)
+searches up to ±120 seconds. A later qualifying pass can update the
+estimate by up to 3 seconds and renew it for up to seven days.
 A current direct beacon correction takes priority. New FT observations
 and their corrections stay in memory. Even an explicit **Save predictions**
 omits the burst times, drift, received RF, caller fingerprints and reported

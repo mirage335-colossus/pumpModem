@@ -117,6 +117,7 @@ struct Monitor::Impl {
     std::size_t mode=0;
     RigPlan desired{}, applied{};
     double slope=0, dial_slope=0, beacon_hz=0, beacon_utc=0;
+    CenterProbe center_probe=CenterProbe::off;
     std::uint64_t generation=0, display_epoch=0, request=0, window=0, verify_request=0, verify_done=0;
     std::uint64_t ft_request=0; // Odd while intensive search is requested.
     std::array<Block,block_count> queue{};
@@ -547,6 +548,7 @@ struct Monitor::Impl {
                 const auto current_mode=mode;
                 const auto current_slope=slope;
                 const double carrier=beacon_hz, carrier_epoch=beacon_utc, carrier_rate=dial_slope;
+                const auto current_probe=center_probe;
                 const auto current_epoch=display_epoch;
                 double first=block.end_utc-static_cast<double>(block.size)/block.rate;
                 const bool retune=previous_generation!=block.generation&&
@@ -600,7 +602,7 @@ struct Monitor::Impl {
                     const double expected_audio=carrier>0?
                         carrier+carrier_rate*(at-carrier_epoch)-virtual_at(d,at):0.;
                     auto found=detector.push({block.samples.data()+offset,end-offset},
-                        static_cast<int>(block.rate),at,current_slope,shift,-d.virtual_rate,expected_audio);
+                        static_cast<int>(block.rate),at,current_slope,shift,-d.virtual_rate,expected_audio,current_probe);
                     events.insert(events.end(),found.begin(),found.end());
                     offset=end;
                 }
@@ -654,14 +656,15 @@ void Monitor::set_auto_reconnect(bool enabled) {
     s.wake.notify_all();
 }
 void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device,
-                   double beacon_hz,double beacon_utc,std::optional<double> matrix_dial_hz) {
+                   double beacon_hz,double beacon_utc,std::optional<double> matrix_dial_hz,CenterProbe probe) {
     auto& s=*impl_;
     std::lock_guard control(s.control);
     std::lock_guard lock(s.mutex);
     if(s.detector_failed||(automatic&&s.radio_failed))return;
     if(!valid(p,automatic)||!std::isfinite(slope)||std::abs(slope)>1000.||
        !std::isfinite(dial_slope)||std::abs(dial_slope)>2000.||
-       !std::isfinite(beacon_hz)||beacon_hz<0||beacon_hz>1e11||!std::isfinite(beacon_utc)) {
+       !std::isfinite(beacon_hz)||beacon_hz<0||beacon_hz>1e11||!std::isfinite(beacon_utc)||
+       (probe!=CenterProbe::off&&probe!=CenterProbe::bpsk&&probe!=CenterProbe::fm)) {
         s.requested=false;s.boundary();s.clear_meters();s.state="Invalid satellite tuning plan";
         if(s.transmitting||s.key_actions){s.tx_error=s.state;s.tx_fault=true;}
         s.wake.notify_all();return;
@@ -670,7 +673,8 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     if(!s.requested||device!=s.device)s.snapshot_lost=false;
     if(!s.requested||device!=s.device||automatic!=s.automatic)s.clear_meters();
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
-        std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0));
+        std::abs(slope-s.slope)>0.01||!same_window(p,s.desired)||((beacon_hz>0)!=(s.beacon_hz>0))||
+        probe!=s.center_probe;
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
             (p.profile!=RigProfile::data||p.receive_only||p.operator_ptt||p.wide_rx!=s.desired.wide_rx))) {
@@ -682,7 +686,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     const bool changed=new_window||!same(p,s.desired);
     s.restore_on_stop=true;
     s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
-    s.beacon_hz=beacon_hz;s.beacon_utc=beacon_utc;
+    s.beacon_hz=beacon_hz;s.beacon_utc=beacon_utc;s.center_probe=probe;
     // A Matrix model is supplied only by the current controlled tracking
     // owner. Keep its own timestamp even when the rounded CI-V dial is unchanged.
     const double now=utc_now();
@@ -1023,7 +1027,7 @@ struct Monitor::Impl {};
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()>):Monitor() {}
 Monitor::~Monitor()=default;
-void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double,std::optional<double>) {}
+void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&,double,double,std::optional<double>,CenterProbe) {}
 audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor>) {
     return [](double)->std::optional<audio::TuningSegment>{return {};};
 }

@@ -1,6 +1,7 @@
 #include "satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -223,6 +224,30 @@ double pass_data_target(const satellite::Mode& mode) {
     case 44881:return 270; // TO-108
     default:return 0;
     }
+}
+double matrix_peer_guard_seconds(const satellite::Orbit& published,double altitude_km) {
+    // A remote planner can be early while our estimate is late, or vice
+    // versa. Use the publication's aging scenario independently of any
+    // better solution at this receiver. This is a phase sensitivity estimate.
+    if(!std::isfinite(altitude_km)||altitude_km<=0)return std::numeric_limits<double>::infinity();
+    return std::ceil(satellite::phase_seconds(published,altitude_km,7.*86400.));
+}
+bool matrix_receive_window(const satellite::Pass& pass,const satellite::Mode& mode,
+                           double utc,double uncertainty_seconds) {
+    const auto target=pass_data_target(mode);
+    const double length=pass.end_utc-pass.start_utc;
+    if(pass.continuous||target<=0||!std::isfinite(utc)||!std::isfinite(uncertainty_seconds)||
+       uncertainty_seconds<0||!std::isfinite(length)||length<=0||
+       !(pass.peak_utc>=pass.start_utc&&pass.peak_utc<=pass.end_utc))return true;
+    // Center the public DATA target on culmination like the planner. When
+    // one side is short, preserve the duration by borrowing the other side.
+    // Also reserve the central half of unusually long or asymmetric passes.
+    const double duration=std::min(target,length);
+    const double start=std::clamp(pass.peak_utc-pass.start_utc-.5*duration,0.,length-duration);
+    const double guard=15.+uncertainty_seconds; // Retune, reacquire and allow for timing error.
+    const double elapsed=utc-pass.start_utc;
+    return elapsed>=std::min(start,.25*length)-guard&&
+           elapsed<=std::max(start+duration,.75*length)+guard;
 }
 namespace {
 struct Calendar {

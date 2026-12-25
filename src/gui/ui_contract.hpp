@@ -121,7 +121,7 @@ enum class Field {
     recovery_tle_target, recovery_tle_number, recovery_tle_text, recovery_tle_status,
     recovery_projection, recovery_maintain, recovery_center, recovery_tx_center,
     recovery_tx_width, recovery_no_hf, recovery_prediction_view, recovery_width,
-    satellite_pass_use, automatic_file_saving, count
+    satellite_pass_use, automatic_file_saving, satellite_auto_clock, satellite_clock_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -203,6 +203,11 @@ enum class ControlPurpose { auxiliary, operating_parameter, operation, setup, co
 enum class Menu { none, keyfile, recovery };
 enum class TextTone { normal, muted, data, inverse, negative, discouraged, alert, caution, positive };
 enum class BitmapCaption { footer, overlay_error, compact };
+inline constexpr char satellite_clock_help[] =
+    "On by default. Both satellite tabs can use consistent, unauthenticated FT4/FT8 timing from multiple stations "
+    "to adjust the system clock by 1 to 4.32 seconds in either direction, within unambiguous slot limits. "
+    "Review the notice for at least 3 hours. Uncheck Auto clock on Screensaver to cancel. "
+    "At most one update per 24 hours. The receipt in the predictions directory records only UTC and signed milliseconds.";
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
 inline constexpr std::size_t fast_suite_log_byte_limit=1024*1024;

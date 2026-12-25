@@ -571,11 +571,11 @@ std::string read_snapshot(const std::filesystem::path& path) {
 }
 
 struct Staging {
-    std::filesystem::path dir, file, companion;
+    std::filesystem::path dir;
+    std::vector<std::filesystem::path> files;
     ~Staging() {
         std::error_code ec;
-        if (!companion.empty()) std::filesystem::remove(companion, ec);
-        if (!file.empty()) std::filesystem::remove(file, ec);
+        for (const auto& file : files) std::filesystem::remove(file, ec);
         if (!dir.empty()) std::filesystem::remove(dir, ec);
     }
 };
@@ -918,10 +918,103 @@ Predictions load_latest(const std::filesystem::path& dir) {
     return result;
 }
 
+std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Predictions& current,
+                                            Predictions& baseline, bool force) try {
+    namespace fs = std::filesystem;
+    if (!local_path(dir)) invalid("Satellite directory must be a local path");
+    const auto now = Clock::now();
+    const bool context_changed = directory_ != dir || current.site != site_ ||
+        current.radius_miles != radius_ || current.receiver_tag != receiver_;
+    if (!force && !context_changed && now < next_) return {};
+    next_ = now + std::chrono::seconds(2);
+    std::map<fs::path, Stamp> files;
+    if (fs::exists(dir)) {
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            if (!snapshot_name(entry.path().filename().string()) ||
+                !fs::is_regular_file(entry.symlink_status())) continue;
+            files.emplace(entry.path(), Stamp{entry.last_write_time(), entry.file_size()});
+        }
+    }
+    if (!force && !context_changed && files == files_) return {};
+
+    const auto disk = load_latest(dir);
+    // Local fits and observations belong to one station and receiver. An
+    // explicit retirement of the last fit can also remove the receiver tag.
+    const bool compatible = current.site && same_station(current, disk) &&
+        (current.receiver_tag == disk.receiver_tag || !has_learned_data(disk));
+    if (compatible) {
+        if (!same_station(baseline, disk) ||
+            (disk.receiver_tag && disk.receiver_tag != baseline.receiver_tag))
+            clear_station_learning(baseline);
+        baseline.site = disk.site;
+        baseline.radius_miles = disk.radius_miles;
+        baseline.receiver_tag = disk.receiver_tag;
+    }
+    std::vector<int> changed;
+    for (const auto& [id, elements] : disk.elements) {
+        const bool new_parent = !same_entry(current.elements, disk.elements, id);
+        // Preserve the original save-conflict check for a pending import.
+        if (new_parent && !same_entry(current.elements, baseline.elements, id)) continue;
+        bool update = new_parent ||
+            !same_entry(current.historical_disagreement, disk.historical_disagreement, id);
+        for (auto* target : {&current, &baseline}) {
+            if (!same_entry(target->elements, disk.elements, id)) {
+                clear_learning(*target, id);
+                target->elements.insert_or_assign(id, elements);
+            }
+            if (auto it = disk.historical_disagreement.find(id); it != disk.historical_disagreement.end())
+                target->historical_disagreement.insert_or_assign(id, it->second);
+            else target->historical_disagreement.erase(id);
+        }
+        if (compatible && !same_learning(baseline, disk, id)) {
+            const auto fresh = disk.adjustments.find(id);
+            const auto local = current.validations.find(id);
+            // An older disk measurement must not undo a newer validation
+            // or a local rejection still pending save. Retain its baseline
+            // so that a subsequent save still detects a concurrent edit.
+            const bool keep_local = local != current.validations.end() &&
+                !same_entry(current.adjustments, baseline.adjustments, id) &&
+                (!local->second.fit || (fresh != disk.adjustments.end() &&
+                    local->second.fit->reference_utc > fresh->second.reference_utc));
+            if (!keep_local) {
+                if (!same_entry(current.adjustments, disk.adjustments, id) ||
+                    !same_entry(current.observations, disk.observations, id)) {
+                    // Only the direct evidence changes. Relayed observations
+                    // stay in memory and continue to use this same parent.
+                    current.validations.erase(id);
+                    current.adjustments.erase(id);
+                    if (fresh != disk.adjustments.end()) current.adjustments.insert(*fresh);
+                    if (const auto it = disk.observations.find(id); it != disk.observations.end()) {
+                        auto& live = current.observations[id];
+                        auto samples = it->second;
+                        for (const auto& sample : live)
+                            if (samples.empty() || sample.utc > samples.back().utc) samples.push_back(sample);
+                        if (samples.size() > max_samples)
+                            samples.erase(samples.begin(), samples.end() - max_samples);
+                        live = std::move(samples);
+                    } else current.observations.erase(id);
+                    update = true;
+                }
+                replace_learning(baseline, disk, id);
+            }
+        }
+        if (update) changed.push_back(id);
+    }
+    current.warnings = disk.warnings;
+    files_ = std::move(files);
+    directory_ = dir;
+    site_ = current.site;
+    receiver_ = current.receiver_tag;
+    radius_ = current.radius_miles;
+    return changed;
+} catch (const std::filesystem::filesystem_error& e) {
+    throw std::runtime_error("Cannot refresh satellite predictions: " + e.code().message());
+}
+
 namespace {
 std::filesystem::path publish(const std::filesystem::path& dir,
                               const std::string& data, double utc,
-                              const std::string& kvn = {}) try {
+                              const std::string& kvn = {}, const OrbitalFiles& references = {}) try {
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
     const auto base = timestamp(utc);
     std::filesystem::create_directories(dir);
@@ -951,12 +1044,26 @@ std::filesystem::path publish(const std::filesystem::path& dir,
             std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
 #endif
     };
-    stage.file = stage.dir / "snapshot";
-    stage_file(stage.file, data);
-    if (!kvn.empty()) {
-        stage.companion = stage.dir / "kvn";
-        stage_file(stage.companion, kvn);
+    struct Output { std::filesystem::path directory; std::string suffix; };
+    std::vector<Output> outputs;
+    auto add = [&](const std::filesystem::path& destination, const std::string& suffix,
+                   const std::string& bytes) {
+        stage.files.push_back(stage.dir / std::to_string(stage.files.size()));
+        stage_file(stage.files.back(), bytes);
+        outputs.push_back({destination, suffix});
+    };
+    if (!references.tle.empty()) {
+        // These companions document the parent only. Keep both out of
+        // publication replay, and commit the local event last.
+        const auto root = dir / "references";
+        std::filesystem::create_directory(root);
+        if (!std::filesystem::is_directory(std::filesystem::symlink_status(root)))
+            invalid("Satellite references must be a local directory");
+        add(root, "-TLE.tle", references.tle);
+        add(root, "-OMM.kvn", references.kvn);
     }
+    add(dir, kvn.empty() ? ".satpred" : "-TLE.tle", data);
+    if (!kvn.empty()) add(dir, "-OMM.kvn", kvn);
     // Hard links provide atomic publication without replacement. Fail safely on
     // filesystems that cannot create them.
     int next = 0;
@@ -969,21 +1076,21 @@ std::filesystem::path publish(const std::filesystem::path& dir,
         suffix.imbue(std::locale::classic());
         if (i) suffix << '-' << std::setfill('0') << std::setw(3) << i;
         const auto stem = base + suffix.str();
-        const auto dest = dir / (stem + (kvn.empty() ? ".satpred" : "-TLE.tle"));
+        std::vector<std::filesystem::path> paths;
+        for (const auto& out : outputs) paths.push_back(out.directory / (stem + out.suffix));
         std::error_code ec;
-        std::filesystem::create_hard_link(stage.file, dest, ec);
-        if (ec == std::errc::file_exists) continue;
-        if (ec) throw std::filesystem::filesystem_error("Publish satellite snapshot", stage.file, dest, ec);
-        if (!kvn.empty()) {
-            const auto other = dir / (stem + "-OMM.kvn");
-            std::filesystem::create_hard_link(stage.companion, other, ec);
-            if (ec) {
-                if (std::filesystem::equivalent(stage.file, dest)) std::filesystem::remove(dest);
-                if (ec == std::errc::file_exists) continue;
-                throw std::filesystem::filesystem_error("Publish satellite KVN", other, ec);
-            }
+        std::size_t n = 0;
+        for (; n < paths.size(); ++n) {
+            std::filesystem::create_hard_link(stage.files[n], paths[n], ec);
+            if (ec) break;
         }
-        return dest;
+        if (!ec) return dir / (stem + (kvn.empty() ? ".satpred" : "-TLE.tle"));
+        while (n) {
+            --n;
+            if (std::filesystem::equivalent(stage.files[n], paths[n])) std::filesystem::remove(paths[n]);
+        }
+        if (ec != std::errc::file_exists)
+            throw std::filesystem::filesystem_error("Publish satellite snapshot", ec);
     }
     throw std::runtime_error("Too many satellite snapshots in one minute");
 } catch (const std::filesystem::filesystem_error& e) {
@@ -999,10 +1106,16 @@ std::filesystem::path write_events(const std::filesystem::path& dir,
     const auto pair = publication.empty() ? OrbitalFiles{} : orbital_files(publication, false);
     const auto site = station ? serialize(*station, Event::station) : std::string{};
     const auto fits = learning ? serialize(*learning, Event::learning) : std::string{};
+    std::map<int, Elements> parents;
+    if (learning) for (const auto& [id, elements] : learning->elements)
+        if (!publication.contains(id)) parents.emplace(id, elements);
+    // Regenerate both from checked numeric elements. No descriptive fields
+    // or third-party text from the source file cross the autosave boundary.
+    const auto references = parents.empty() ? OrbitalFiles{} : orbital_files(parents, true);
     std::filesystem::path last;
     if (!pair.tle.empty()) last = publish(dir, pair.tle, utc, pair.kvn);
     if (!site.empty()) last = publish(dir, site, utc);
-    if (!fits.empty()) last = publish(dir, fits, utc);
+    if (!fits.empty()) last = publish(dir, fits, utc, {}, references);
     return last;
 }
 } // namespace

@@ -30,9 +30,9 @@ struct Mode {
     // Narrow SSB monitoring of FM repeater activity. These carriers are
     // neither linear passbands nor stable, known-frequency references.
     bool fm_only = false;
-    // With a primary, alternate between the separate targets. Without
-    // one, offer this historical telemetry channel on explicit selection
-    // only. A telemetry carrier is activity evidence only.
+    // Follow beacon alternates with a primary or offers a historical
+    // channel on explicit selection. Maintenance visits each separately
+    // for local RX only. Neither qualifies as a direct CW reference.
     double auxiliary_beacon_hz = 0;
     OrbitClass orbit_class = OrbitClass::leo;
     constexpr bool geostationary() const {return orbit_class==OrbitClass::geo;}

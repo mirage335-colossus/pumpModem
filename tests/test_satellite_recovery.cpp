@@ -1,4 +1,5 @@
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/simulation.hpp"
@@ -178,6 +179,136 @@ void compare_incumbent(const Orbit& orbit, Site site, Adjustment truth,
     const auto valid = verify ? verify() : std::nullopt;
     check(valid && valid->reference_utc == exact.reference_utc,
           "ambiguous new search erased a verified forecast");
+}
+void beacon_handoff() {
+    const Orbit orbit(line1,line2);
+    const auto& mode=*std::ranges::find(catalog(),44909,&Mode::norad);
+    const Site site{30,-97,0};
+    Predictions data;
+    data.site=site;
+    data.elements.emplace(mode.norad,Elements{line1,line2});
+    data.bind_receiver(123);
+    Recovery manual,survey;
+    BeaconTrack track(mode.norad,beacon);
+    const double start=orbit.epoch_utc();
+    const auto submit=[&](Recovery& owner,double t,bool scan) {
+        return submit_beacon_measurement(owner,data,orbit,site,mode,track,t,beacon-2600.,
+                                         123,scan,true);
+    };
+    // The motion screen precedes this helper. Alternate the owners every
+    // measurement, including within a partially observed validation arc.
+    for(int pass=0;pass<5;++pass)for(int k=0;k<3;++k) {
+        const bool scan=(3*pass+k)%2;
+        auto fit=submit(scan?survey:manual,start+7000*pass+8*k,scan);
+        check(bool(fit)==(pass==4&&k==2),"handoff dropped samples or repeated a holdout");
+    }
+    auto& records=data.observations.at(mode.norad);
+    check(records.size()==15&&manual.ready_passes()==5,"split arc lost between owners");
+    for(std::size_t k=0;k<records.size();++k)
+        check(records[k].receiver_tag==(k%2?0:123),"handoff promoted a blind search hit");
+    const double end=records.back().utc;
+    check(synchronize_beacon_history(survey,data,orbit,site,mode,end,123)&&
+          survey.samples()==manual.samples(),"display did not inherit recent arcs");
+    const auto saved=records;
+    check(!submit(survey,end-8,true)&&records==saved&&
+          !synchronize_beacon_history(survey,data,orbit,site,mode,end-8,123)&&
+          survey.samples()==manual.samples(),"delayed measurement truncated newer evidence");
+    check(!submit(survey,end+8,true),"other owner reused an already tested holdout");
+    for(int pass=5;pass<12;++pass)for(int k=0;k<40;++k)
+        submit(k%2?manual:survey,start+7000*pass+4*k,false);
+    check(records.size()==96&&manual.ready_passes()==6&&
+          records.front().utc==start+6*7000,"handoff defeated bounded decimation");
+
+    const auto before=records;
+    const double next=records.back().utc+10;
+    auto altered=orbit.gp();
+    altered.mean_anomaly_deg+=1;
+    const Orbit sibling(altered);
+    for(const auto& parent:{orbit,sibling})
+        submit_beacon_measurement(manual,data,parent,site,mode,track,next,beacon,
+                                   parent.same_propagator(orbit)?444:123,false,true);
+    check(records==before,"foreign receiver or same-epoch parent changed evidence");
+    manual.seed(sibling,site,beacon,next,beacon);
+    check(manual.samples().size()==1,"same-epoch replacement retained old training data");
+    data.bind_receiver(444);
+    submit_beacon_measurement(survey,data,orbit,site,mode,track,next,beacon,444,false,true);
+    check(data.observations.at(mode.norad).size()==1&&survey.samples().size()==1,
+          "stale private history reappeared on a new receiver");
+}
+void rolling_renewal() {
+    Orbit orbit(line1,line2);
+    Site site{40,-78,0};
+    constexpr double frequency=beacon;
+    const Adjustment truth{240.,.00007,orbit.epoch_utc()};
+    Recovery recovery;
+    std::optional<Adjustment> incumbent;
+    double last_pass=0;
+    int pass_count=0,renewals=0;
+    for(int day=1;day<=28;++day) {
+        const double begin=orbit.epoch_utc()+day*86400.;
+        double first=0;
+        for(double t=begin;t<begin+86400;t+=30) {
+            const auto p=adjusted_position(orbit,t,site,truth);
+            if(p&&p->elevation_deg>20&&t>last_pass+1800) {first=t;break;}
+        }
+        if(!first)continue;
+        bool complete=true;
+        for(int j=0;j<3;++j) {
+            const double t=first+j*12.;
+            const auto p=adjusted_position(orbit,t,site,truth);
+            if(!p||p->elevation_deg<5) {complete=false;break;}
+            const double rf=frequency*(1-p->range_rate_km_s/c)+42;
+            auto job=recovery.prepare(orbit,site,frequency,t,rf,incumbent);
+            if(job)if(auto fit=job()) {
+                if(incumbent&&fit->reference_utc>incumbent->reference_utc)++renewals;
+                incumbent=fit;
+            }
+        }
+        if(complete) {
+            ++pass_count;
+            last_pass=first+24;
+        }
+    }
+    check(pass_count>=20&&incumbent&&renewals>=2&&
+          incumbent->current(orbit.epoch_utc()+28*86400.),
+          "validated rolling observations did not maintain the correction for four weeks");
+}
+void ambiguous_does_not_renew() {
+    Orbit orbit(line1,line2);
+    Site site{40,-78,0};
+    constexpr double frequency=29500000.;
+    Adjustment incumbent{240.,.00007,orbit.epoch_utc()+86400.};
+    Recovery recovery;
+    double last_pass=0;
+    int pass_count=0;
+    std::optional<Adjustment> returned;
+    for(int day=1;day<=5;++day) {
+        const double begin=orbit.epoch_utc()+day*86400.;
+        double first=0;
+        for(double t=begin;t<begin+86400;t+=30) {
+            const auto p=adjusted_position(orbit,t,site,incumbent);
+            if(p&&p->elevation_deg>20&&t>last_pass+1800) {first=t;break;}
+        }
+        if(!first)continue;
+        for(int j=0;j<3;++j) {
+            const double t=first+j*12.;
+            const auto p=adjusted_position(orbit,t,site,incumbent);
+            if(!p||p->elevation_deg<5)continue;
+            const double rf=frequency*(1-p->range_rate_km_s/c)+42;
+            auto job=recovery.prepare(orbit,site,frequency,t,rf,incumbent);
+            if(job)returned=job();
+        }
+        ++pass_count;
+        last_pass=first+24;
+        if(day==3) {
+            const double reference=last_pass;
+            incumbent.shift_seconds+=incumbent.rate*(reference-incumbent.reference_utc);
+            incumbent.reference_utc=reference;
+        }
+    }
+    check(pass_count==5&&returned&&returned->reference_utc==incumbent.reference_utc&&
+          returned->shift_seconds==incumbent.shift_seconds&&returned->rate==incumbent.rate,
+          "ambiguous low-frequency orbit fit renewed a correction");
 }
 void recovery() {
     Orbit orbit(line1, line2);
@@ -652,6 +783,6 @@ void caller_motion() {
 }
 }
 int main() {
-    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); relay_learning(); caller_motion(); recorded_trajectories(); std::cout << "Satellite recovery checks passed\n"; }
+    try { scan(); beacon_handoff(); rolling_renewal(); ambiguous_does_not_renew(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); relay_learning(); caller_motion(); recorded_trajectories(); std::cout << "Satellite recovery checks passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

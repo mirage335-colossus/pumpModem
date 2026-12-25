@@ -55,8 +55,9 @@ reference frequency can include oscillator and uplink errors. Drag is
 unmeasured and modeled as zero. Recheck old fits, especially after long
 silences. The [export measurements](../_ref/satellite/Astra-6.3/unknown-orbit-discovery.md#standard-tle-export)
 separate the rounding error from the uncertainty of the original fit.
-**Predictions → Save predictions** still uses the full-precision local
-format and displays its own destination folder. Export does not arm,
+**Predictions → Save predictions** includes the full-precision local
+record alongside the portable files for a recovered orbit and displays
+its own destination folder. Export does not arm,
 retune or automatically schedule a radio.
 
 ## Save and review a simulation
@@ -65,7 +66,11 @@ In **Simulation**, run a **No orbit** or AO-7 sunlight scenario. In
 **Unknown transponder · simulation**, run a search for moving signals.
 Open **Predictions**. When a later pass verifies an orbit, **Save
 predictions** writes the checked fits together in one timestamped
-`.simorbit` file. The page shows the folder and the saved filename.
+`.simorbit` file and two matching `-TLE.tle` and `-OMM.kvn` files.
+Both portable files contain all the checked orbits with temporary
+numbers, including separate numbers for independent AO-7 mode fits.
+Use these files only for simulation. The normal prediction loader
+ignores this folder. The page shows the folder and the saved filename.
 The usual Linux folder is
 `~/.local/share/datapump/satellites-predictions/simulation/`.
 The button becomes available again when new checks or fits arrive.
@@ -86,8 +91,9 @@ agreed, when available. The filename uses the computer's save time.
 **TLE export** follows the selected view and labels the export `SIM`.
 Choose **Current search** to return. The map keeps showing the current
 search. Reviewing a file leaves the station, live tracking and radio
-unchanged. The files contain the simulated receiver location and fit
-statistics. They omit received text, probe settings and raw observations.
+unchanged. Only the `.simorbit` file contains the simulated receiver
+location and fit statistics. All three files omit received text,
+probe settings and raw observations.
 They support reviewing predictions and exporting elements. Continuing
 an active search still requires its in-memory observation history.
 

@@ -309,11 +309,17 @@ Orbit::Orbit(const Elements& elements) {
 
 Orbit Orbit::from_mean_elements(int norad, double when, double inc, double node,
                                 double ecc, double arg, double anomaly, double motion) {
+    return from_observed_elements(norad,when,{inc,node,ecc,arg,anomaly,motion},0.);
+}
+
+Orbit Orbit::from_observed_elements(int norad, double when, MeanElements m, double bstar) {
     // Numeric labels here do not imply that any element set was loaded.
     if (norad <= 0 || norad > 99999 || !std::isfinite(when) ||
-        when < -2208988800.0 || when > 7258118400.0) invalid();
-    return Orbit(std::make_shared<Impl>(norad, std::to_string(norad), when, inc, node,
-                                        ecc, arg, anomaly, motion, 0., 0., 0.));
+        when < -2208988800.0 || when > 7258118400.0 ||
+        !(bstar>=0. && bstar<=max_observed_bstar)) invalid();
+    return Orbit(std::make_shared<Impl>(norad, std::to_string(norad), when,
+        m.inclination_deg, m.node_deg, m.eccentricity, m.perigee_deg,
+        m.mean_anomaly_deg, m.revs_per_day, bstar, 0., 0.));
 }
 
 double Orbit::sidereal_rad(double unix_utc) {
@@ -327,6 +333,29 @@ double Orbit::epoch_utc() const { return impl_->epoch; }
 double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
 MeanElements Orbit::mean_elements() const { return impl_->mean; }
+std::optional<MeanElements> Orbit::mean_elements_at(double utc) const {
+    if (!std::isfinite(utc) || utc < -2208988800. || utc > 7258118400. ||
+        std::abs(utc - impl_->epoch) > 36525. * seconds_day || impl_->record.method != 'n')
+        return {};
+    auto rec = impl_->record;
+    double r[3], v[3];
+    if (!SGP4Funcs::sgp4(rec, (utc - impl_->epoch) / 60., r, v) || rec.error ||
+        !(rec.nm > 0) || !std::isfinite(rec.nm)) return {};
+    const auto angle = [](double x) {
+        return std::fmod(std::fmod(x/rad, 360.) + 360., 360.);
+    };
+    // SGP4 reports un-Kozai mean motion. Invert the same initializer used
+    // by Orbit rather than treating that internal rate as a GP input.
+    GeneralPerturbations seed{norad(),utc,rec.im/rad,angle(rec.Om),rec.em,
+        angle(rec.om),angle(rec.mm),rec.nm*1440./(2*pi)};
+    try {
+        for (int i=0; i<3; ++i)
+            seed.revs_per_day *= rec.nm * Orbit(seed).period_seconds() / (2*pi*60.);
+        if (!(seed.revs_per_day > 0 && seed.revs_per_day <= 20.)) return {};
+        return MeanElements{seed.inclination_deg,seed.node_deg,seed.eccentricity,
+            seed.perigee_deg,seed.mean_anomaly_deg,seed.revs_per_day};
+    } catch (const std::invalid_argument&) { return {}; }
+}
 GeneralPerturbations Orbit::gp() const { return impl_->full; }
 bool Orbit::published() const {return impl_->source_tle||impl_->export_alpha5;}
 

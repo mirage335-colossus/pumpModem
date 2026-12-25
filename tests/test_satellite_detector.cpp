@@ -193,6 +193,109 @@ void power_and_reset() {
     check(out.empty(),"silence after discontinuity produced evidence");
     check(detector.push(pcm,1000,epoch+6,0).empty(),"invalid sample rate accepted");
 }
+std::vector<float> center_probe_signal(satellite::CenterProbe probe,double center,
+                                       int seconds,bool stable_tone=false,double deviation=250) {
+    constexpr int fs=8000;
+    std::vector<float> pcm(static_cast<std::size_t>(fs*seconds));
+    std::uint32_t state=0x92341;
+    for(int n=0;n<static_cast<int>(pcm.size());++n) {
+        const double t=double(n)/fs;
+        double phase=2*std::numbers::pi*center*t;
+        if(probe==satellite::CenterProbe::fm&&!stable_tone)
+            phase+=deviation/120.*std::sin(2*std::numbers::pi*120*t);
+        if(probe==satellite::CenterProbe::bpsk&&!stable_tone) {
+            if(n%6==0)state=((state<<1)|(((state>>22)^(state>>17))&1u))&0x7fffff;
+            if(state&1)phase+=std::numbers::pi;
+        }
+        pcm[static_cast<std::size_t>(n)]=.4f*static_cast<float>(std::cos(phase));
+    }
+    return pcm;
+}
+std::vector<float> pulse_shaped_bpsk(double center,int seconds) {
+    // 1200 baud, alpha=.35, eight samples/symbol root-raised-cosine source.
+    // The detector resamples this ordinary USB audio to its 8 kHz analysis
+    // rate; keeping the generated signal band-limited avoids relying on
+    // rectangular-symbol transients to identify phase reversals.
+    constexpr int fs=9600,sps=8,span=8;
+    constexpr double alpha=.35;
+    constexpr int half=span*sps/2;
+    std::array<double,span*sps+1> taps{};
+    for(int i=0;i<static_cast<int>(taps.size());++i) {
+        const double t=double(i-half)/sps;
+        if(std::abs(t)<1e-12) taps[static_cast<std::size_t>(i)]=1+alpha*(4/std::numbers::pi-1);
+        else if(std::abs(std::abs(4*alpha*t)-1)<1e-10)
+            taps[static_cast<std::size_t>(i)]=alpha/std::sqrt(2.)*((1+2/std::numbers::pi)*
+                std::sin(std::numbers::pi/(4*alpha))+(1-2/std::numbers::pi)*
+                std::cos(std::numbers::pi/(4*alpha)));
+        else taps[static_cast<std::size_t>(i)]=(std::sin(std::numbers::pi*t*(1-alpha))+
+            4*alpha*t*std::cos(std::numbers::pi*t*(1+alpha)))/
+            (std::numbers::pi*t*(1-std::pow(4*alpha*t,2)));
+    }
+    const int count=fs*seconds;
+    const int symbols=count/sps+span+2;
+    std::vector<int> data(static_cast<std::size_t>(symbols));
+    std::mt19937 rng(0x7319);
+    for(auto& bit:data) bit=(rng()&1)?1:-1;
+    std::vector<float> pcm(static_cast<std::size_t>(count));
+    for(int n=0;n<count;++n) {
+        double shaped=0;
+        const int first=std::max(0,(n-half)/sps-1);
+        const int last=std::min(symbols-1,(n+half)/sps+1);
+        for(int k=first;k<=last;++k) {
+            const int ti=n-k*sps+half;
+            if(ti>=0&&ti<static_cast<int>(taps.size())) shaped+=data[static_cast<std::size_t>(k)]*taps[static_cast<std::size_t>(ti)];
+        }
+        pcm[static_cast<std::size_t>(n)]=.30f*static_cast<float>(shaped*std::cos(2*std::numbers::pi*center*n/fs));
+    }
+    return pcm;
+}
+void center_probes() {
+    using satellite::CenterProbe;
+    constexpr int fs=8000;
+    constexpr double epoch=1800000000.;
+    const auto run=[&](CenterProbe mode,std::vector<float> pcm,double offset,int input_rate=0) {
+        if(input_rate<=0)input_rate=fs;
+        satellite::Detector detector;
+        std::vector<satellite::Detection> events;
+        for(std::size_t i=0;i<pcm.size();) {
+            const auto count=std::min<std::size_t>(731,pcm.size()-i);
+            auto block=detector.push(std::span<const float>(pcm).subspan(i,count),input_rate,
+                epoch+double(i)/input_rate,0,offset,0,0,mode);
+            events.insert(events.end(),block.begin(),block.end());
+            i+=count;
+        }
+        return events;
+    };
+    for(const double center:{1000.,1550.,2100.}) {
+        auto bpsk=run(CenterProbe::bpsk,pulse_shaped_bpsk(center,2),0,9600);
+        auto hit=std::find_if(bpsk.begin(),bpsk.end(),[](const auto& d){return d.center_probe==CenterProbe::bpsk;});
+        check(hit!=bpsk.end()&&std::abs(hit->audio_hz-center)<10&&hit->utc>epoch&&hit->utc<epoch+2,
+              "pulse-shaped BPSK center or corrected dial was not measured at survey offset");
+    }
+    auto corrected=run(CenterProbe::bpsk,pulse_shaped_bpsk(1470,2),80,9600);
+    auto corrected_hit=std::find_if(corrected.begin(),corrected.end(),[](const auto& d){return d.center_probe==CenterProbe::bpsk;});
+    check(corrected_hit!=corrected.end()&&std::abs(corrected_hit->audio_hz-1550)<10,
+          "pulse-shaped BPSK corrected dial offset was not applied");
+    auto unrelated=run(CenterProbe::bpsk,center_probe_signal(CenterProbe::bpsk,1500,2,true),0);
+    check(std::none_of(unrelated.begin(),unrelated.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "unrelated stable tone qualified as BPSK");
+    std::vector<float> noise(fs*2);
+    std::mt19937 noise_rng(0x2012);
+    std::normal_distribution<float> noise_sample(0,.15f);
+    for(auto& sample:noise)sample=noise_sample(noise_rng);
+    auto noise_only=run(CenterProbe::bpsk,std::move(noise),0);
+    check(std::none_of(noise_only.begin(),noise_only.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "noise-only audio qualified as BPSK");
+    auto fm=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1410,2,false,250),90);
+    auto hit=std::find_if(fm.begin(),fm.end(),[](const auto& d){return d.center_probe==CenterProbe::fm;});
+    check(hit!=fm.end()&&std::abs(hit->audio_hz-1500)<8,"narrow FM center or correction was not measured");
+    auto plain=run(CenterProbe::fm,center_probe_signal(CenterProbe::fm,1500,2,true),0);
+    check(std::none_of(plain.begin(),plain.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "unmodulated tone qualified as monitored FM");
+    auto switched=run(CenterProbe::bpsk,center_probe_signal(CenterProbe::bpsk,500,1),0);
+    check(std::none_of(switched.begin(),switched.end(),[](const auto& d){return d.center_probe!=CenterProbe::off;}),
+          "out-of-band probe produced a center");
+}
 void spectrum_history() {
     satellite::Detector detector;
     constexpr int fs=8000;
@@ -506,7 +609,7 @@ int main(int argc,char** argv) {
     try {
         const auto measurements=argc>1?std::filesystem::path(argv[1]):
             std::filesystem::path(__FILE__).parent_path().parent_path()/"_ref/satellite/Astra-6.3/measurements";
-        sync_tile_boundary();power_and_reset();spectrum_history();timed_api();intensive_history();
+        sync_tile_boundary();power_and_reset();center_probes();spectrum_history();timed_api();intensive_history();
         decode(true,48000,-12);decode(false,8000,8);
         decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
         decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);

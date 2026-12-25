@@ -279,7 +279,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
     setting(Kind::choice,F::satellite_operation,{0,22,146,28},"Operation",
-        "Track Matrix receives Matrix FSK. Listen only surveys FT4/FT8 and other activity. Search sweeps the bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
+        "Track Matrix protects Auto reception and scheduled TX, scanning enabled LEOs in spare time. Maintain orbits dedicates live USB reception to prediction updates. Listen only surveys FT4/FT8. Search sweeps the bands. Beacon follows a direct reference.");
     setting(Kind::choice,F::satellite_target,{146,22,225,28},"Target",
         "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
     setting(Kind::text,F::satellite_serial,{371,22,224,28},"USB port",
@@ -329,11 +329,17 @@ void add_satellite_screen(std::vector<Control>& controls) {
     add(radius,{287,76,124,25});
     button(C::satellite_schedule,{412,76,131,25},"Schedule TX",
         "In Live Track Matrix, reserve a LEO pass with at least 30 seconds to prepare. Stay on Satellite and supervise. Cancel disarms. For an attended GEO contact use Transmit now.");
+    auto clock=matrix_page(Kind::label,F::count,C::none,page,0,"Auto clock",satellite_clock_help);
+    clock.purpose=ControlPurpose::presentation;clock.font_size=12;
+    add(clock,{0,103,130,22});
+    auto clock_status=matrix_page(Kind::label,F::satellite_clock_status,C::none,page,0,"",satellite_clock_help);
+    clock_status.purpose=ControlPurpose::presentation;clock_status.font_size=12;
+    add(clock_status,{130,103,415,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
         "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
-    add(map,{0,102,545,174});
+    add(map,{0,128,545,148});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
         "Preview the next 24 hours or revisit completed simulation time. Follow returns to the receiver clock. Only the map moves.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
@@ -471,7 +477,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Load the shared local prediction files. Replaces unsaved local prediction and station edits.");
     button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat, TLE or GP KVN file.");
     button(C::satellite_load,{931,594,122,28},"Import paste","Validate pasted text and update matching satellites.");
-    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed orbits as TLE and GP KVN pairs. Station and local corrections are saved separately.");
+    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed orbits as TLE and GP KVN pairs. Checked orbits for this station and receiver go to observed/. Local timing corrections keep their parent orbits in references/.");
     auto note=readout(F::satellite_feedback,"Prediction file status",page,0);
     note.hide_label=note.scrollable=true;
     add(note,{814,631,386,52});

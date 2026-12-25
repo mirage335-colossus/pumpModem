@@ -49,6 +49,54 @@ alone does not reject a valid signal, since the system date may be wrong.
 Historical recordings can be held and inspected when the capture owner
 marks them as historical. They cannot enable clock synchronization.
 
+## Automatic satellite clock adjustments
+
+**Auto clock** on Screensaver starts checked. Leave Screensaver with it
+checked to allow both satellite tabs to use live FT4 and FT8 already
+received during normal operation. An application launched directly into
+a modem first needs a visit to Screensaver. The preference is independent
+of automatic prediction saving. It includes permission to record the UTC
+and signed milliseconds of an adjustment. Uncheck it on Screensaver to
+cancel. No automatic clock scan interrupts Console or Fast Modem operation.
+
+The status above either satellite map shows the proposed signed change
+and minutes left to review. Positive values advance the system clock.
+Only live satellite operation counts toward the three-hour notice.
+A material change in the proposal, loss of agreement or a clock step
+requires a fresh review. An armed transmission or protected Matrix
+reception defers the adjustment. Returning to Screensaver clears the
+pending proposal. Simulations, replays and Screensaver cannot adjust time.
+
+- Automatic changes require at least **1 second** of estimated drift.
+  The outer limit is **4.32 seconds** in either direction, the drift of
+  a 50 ppm oscillator in 24 hours. FT4 repeats every 7.5 seconds, so an
+  FT4 measurement beyond ±3 seconds is ambiguous within this allowance
+  and cannot supply a vote. FT8 can cover the full allowance.
+- The receiver compares fitted burst midpoints with the local slot
+  schedule and estimates both propagation legs using the local slant
+  range. It needs at least three distinct callers and two different
+  slots. Each caller has one median vote. A strict majority must fit
+  within 200 ms and competing well-supported groups can block a change.
+  Repeated search results for the same caller and slot cannot add votes.
+  At most 32 caller identifiers and five numeric samples per caller stay
+  in memory. Votes expire after six hours. At least one agreeing sample
+  must be no more than four hours old when the update runs.
+- The limit is one successful adjustment per rolling 24 hours. Data Pump
+  rechecks the latest receipt immediately before requesting the change.
+  The timestamped `-clock.txt` file in the predictions directory contains
+  only the adjusted UTC in Unix milliseconds and signed change in
+  milliseconds. Keep receipts in place for the limit to survive restarts.
+  The clock service needs local clock-setting permission and a writable
+  directory with hard-link support. A failure calls for checking the
+  system clock and file permissions. The OS clock and a file cannot be
+  changed atomically together.
+
+FT timing is unauthenticated. It estimates the nearest slot using the
+host's date and time. Whole-slot errors, correlated sender errors,
+buffering and unequal path lengths can bias the result. Several forged
+callsigns can imitate agreement. Use an independent time source when
+you cannot tolerate those risks.
+
 ## Scan and review several references
 
 For an operator-tuned ATS Mini V4 use the [WWV guide](#ats-mini-v4-wwv-guide).

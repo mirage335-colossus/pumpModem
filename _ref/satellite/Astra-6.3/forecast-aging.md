@@ -182,3 +182,68 @@ RX. Direct beacon fits still require independent validation. Their residual
 phase and rate spread include the held-out measurements and fresh growth
 since validation. The seven-day fit lifetime and transmit overlap checks
 are unchanged. See the [operating guide](../../../docs/matrix-satellite.md#offline-forecast-uncertainty).
+
+## One year of passive maintenance
+
+The [native replay](../../../tests/test_satellite_passive_year.cpp) asks
+whether a continuously listening station can maintain its own receive
+trajectory without installing any subsequent orbit publication.
+
+```sh
+cmake --build build/dev --target test_satellite_passive_year
+./build/dev/test_satellite_passive_year --year
+```
+
+The default test covers 70 days. For the year run, freeze the first 2020
+entry per object in the archive above and advance 365 days from its epoch.
+Use one satellite at a time at 30.503322° N, 97.801092° W, 275 m. The
+receiver sees only the initial orbit and synthetic absolute RF measurements
+at the dials the production survey actually selects. The signal generator
+uses the latest archived elements available at each simulated time. A
+moving CW signal above 5° must lie within 360 Hz of the search center.
+Add −2,600 Hz on RS-44 and sinusoidal wander of amplitude 1.25 Hz and
+period 83 days on both satellites. Suppress all signals from day 21 to
+day 24. Passband and FT visits cost time even though neither yields any
+measurements here.
+
+Each week, use the archive at the checkpoint to find an upcoming pass in
+the next two days. Skip clipped or unavailable passes. Score the prediction
+at the 5° rise **before** using observations from that pass and use the same
+frozen solution to predict the Doppler at culmination. Absolute errors
+compare the unchanged initial elements with the maintained solution.
+The improvement count compares Doppler at rise. The numbers below are
+from one local run. Background fit completion can change visit timing.
+
+| Satellite | Checks | Improved at rise | Mean rise error, original → maintained | Mean peak Doppler error, original → maintained |
+| --- | ---: | ---: | ---: | ---: |
+| RS-44 | 51 | 50 | 18.68 → 0.087 s | 486.54 → 2.01 Hz |
+| FO-29 | 47 | 46 | 47.61 → 0.107 s | 1,790.89 → 2.48 Hz |
+
+A second run with the scoped prediction export and reload checks enabled
+improved 49 of 51 RS-44 and 46 of 47 FO-29 rise Doppler estimates. Mean
+maintained rise errors were 0.075 and 0.111 seconds respectively. Mean
+maintained peak Doppler errors were 2.20 and 2.78 Hz. The two runs reuse
+the same history and do not add independent trials.
+
+Neither case lost a scored rise or exceeded the ±1,200 Hz nominal receive
+aperture at those checks. In an earlier version, FO-29 lost four of 52
+weekly checks near rise. An already good orbit could expire when a refit
+offered no improvement. The revised receiver allows two later independent
+passes to renew it against its original fixed frequency bias. A poor
+subsequent fit can retire the local orbit. The original test used a
+different checkpoint near rise, so these counts are not matched trials.
+
+The [separate drag test](../../../tests/test_gui_recovery_refresh.cpp)
+uses six synthetic FO-29 passes two days apart. A simulated BSTAR of
+0.0001 gave a day-12 Doppler error of 16.72 Hz with zero drag and 0.77 Hz
+with the checked drag fit. A dense six-pass history often covers too little
+time to constrain curvature. Keep the simpler fit if either later pass
+fails to support the addition.
+
+These checks use later publications as proxies for the physical orbit.
+They assume precise UTC, a fixed station and clean in-band detections.
+They do not exercise RF acquisition from noisy recordings, real spacecraft
+duty cycles, simultaneous on-air users, receiver oscillator faults or the
+availability of FO-29. Separate tests exercise source rotation, overlapping
+passes, missed signals and Matrix handoffs. The year replay establishes
+neither indefinite operation nor accuracy away from the observing site.

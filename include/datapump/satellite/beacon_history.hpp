@@ -41,12 +41,56 @@ inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode&
     return track;
 }
 
+inline bool beacon_history_matches(const Predictions& data,const Orbit& orbit,
+        Site site,const Mode& mode,std::uint64_t receiver) {
+    if(!direct_carrier(mode)||mode.norad!=orbit.norad()||
+       (data.receiver_tag&&data.receiver_tag!=receiver)||(data.site&&*data.site!=site))return false;
+    const auto parent=data.elements.find(mode.norad);
+    if(parent==data.elements.end())return false;
+    const auto& el=parent->second;
+    return el.precise?orbit.gp()==*el.precise:
+           orbit.published()&&orbit.tle(mode.norad)==el;
+}
+
+// Manual Beacon and the inter-pass survey have separate motion detectors.
+// The checked snapshot is the one authoritative set of decimated samples.
+// Replay only when it changed elsewhere. In particular, do not reintroduce
+// samples removed by decimation, a receiver change or a new publication.
+inline bool synchronize_beacon_history(Recovery& recovery,const Predictions& data,
+        const Orbit& orbit,Site site,const Mode& mode,double utc,std::uint64_t receiver) {
+    if(!std::isfinite(utc))return false;
+    const auto current=recovery.samples();
+    std::vector<std::pair<double,double>> expected;
+    const auto records=data.observations.find(mode.norad);
+    if(records!=data.observations.end()&&records->second.size()<=96&&
+       beacon_history_matches(data,orbit,site,mode,receiver)) {
+        for(const auto& s:records->second) {
+            if(s.beacon_hz!=mode.beacon_hz||(s.receiver_tag&&s.receiver_tag!=receiver))continue;
+            if(s.utc>utc)return false; // Delayed callback, not a clock reset.
+            expected.emplace_back(s.utc,s.received_rf_hz);
+        }
+    }
+    if(expected==current)return false;
+    recovery.reset();
+    for(const auto& [t,rf]:expected)recovery.seed(orbit,site,mode.beacon_hz,t,rf);
+    return true;
+}
+
 // Submit a screened moving primary carrier. The caller owns the motion
 // screening and supplies the same orbit, site and receiver context as the
 // snapshot. A returned job owns its inputs and can run away from the UI.
 inline Recovery::Fit submit_beacon_measurement(Recovery& recovery,Predictions& predictions,
         const Orbit& orbit,Site site,const Mode& mode,const BeaconTrack& track,
         double utc,double rf,std::uint64_t receiver,bool scan,bool allow_fit) {
+    if(!beacon_history_matches(predictions,orbit,site,mode,receiver)||!std::isfinite(utc)||
+       !plausible_beacon_sample(mode.norad,mode.beacon_hz,rf))return {};
+    if(const auto it=predictions.observations.find(mode.norad);it!=predictions.observations.end()) {
+        // Late worker callbacks must not overwrite a more recent arc.
+        if(it->second.size()>96||std::ranges::any_of(it->second,[&](const BeaconSample& s) {
+            return s.beacon_hz==mode.beacon_hz&&s.utc>=utc;
+        }))return {};
+    }
+    synchronize_beacon_history(recovery,predictions,orbit,site,mode,utc,receiver);
     const auto start=track.onset();
     if(start)recovery.seed(orbit,site,mode.beacon_hz,start->first,start->second);
     Recovery::Fit fit;
@@ -65,8 +109,12 @@ inline Recovery::Fit submit_beacon_measurement(Recovery& recovery,Predictions& p
     if(!disputed)for(const auto& sample:records)
         if(sample.beacon_hz==mode.beacon_hz)tags.emplace(sample.utc,sample.receiver_tag);
     std::erase_if(records,[&](const auto& sample){return sample.beacon_hz==mode.beacon_hz;});
-    for(const auto& [t,f]:recovery.samples())
-        records.push_back({mode.beacon_hz,t,f,(t==utc||(start&&t==start->first))?tag:tags[t]});
+    for(const auto& [t,f]:recovery.samples()) {
+        const auto prior=tags.find(t);
+        const auto origin=prior!=tags.end()?prior->second:
+            (t==utc||(start&&t==start->first))?tag:0;
+        records.push_back({mode.beacon_hz,t,f,origin});
+    }
     std::ranges::sort(records,{},&BeaconSample::utc);
     const auto duplicates=std::ranges::unique(records,{},&BeaconSample::utc);
     records.erase(duplicates.begin(),duplicates.end());

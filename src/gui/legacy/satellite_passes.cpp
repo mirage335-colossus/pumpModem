@@ -67,7 +67,7 @@ double reference_rf(const Mode& mode,bool beacon) {
     return beacon&&mode.selected_beacon_hz()?mode.selected_beacon_hz():mode.downlink_hz;
 }
 
-void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool wide=false) {
+void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool wide,bool observed) {
     std::string text="Start ";
     if(estimate.start_seconds) {
         const auto ticks=std::max(1L,std::lround(std::ceil(*estimate.start_seconds*10)));
@@ -89,7 +89,7 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
     if(estimate.rate_km_s||estimate.start_seconds) {
         text+=estimate.historical?" · hist. ":" · est. ";
         switch(estimate.source) {
-        case PassUncertainty::elements:text+="TLE";break;
+        case PassUncertainty::elements:text+=observed?"Local fit":"TLE";break;
         case PassUncertainty::corrected:text+="Fit (age)";break;
         case PassUncertainty::measured:text+="Fit";break;
         case PassUncertainty::mixed:text+="Fit/TLE";break;
@@ -117,22 +117,26 @@ void SatellitePanel::annotate_satellites() {
     for(std::size_t i=0;i<rows.size();++i) {
         const auto& mode=catalog()[i];
         const int id=mode.norad;
+        const bool observed=orbits_.contains(id)&&!orbits_.at(id).published();
         const auto window=std::ranges::find_if(forecast_->windows,[&](const auto& w) {
             return w.norad==id&&w.pass.end_utc>map_now_&&w.pass.start_utc<=map_now_+day;
         });
         if(window!=forecast_->windows.end()) {
-            annotate(rows[i],reference_rf(mode,beacon),window->uncertainty,window->pass.continuous);
+            annotate(rows[i],reference_rf(mode,beacon),window->uncertainty,window->pass.continuous,false,observed);
             continue;
         }
         PassUncertainty fallback;
         if(const auto orbit=orbits_.find(id);orbit!=orbits_.end()) {
-            const auto fit=predictions_.adjustments.find(id);
+            auto model=orbit->second;
+            auto correction=tracking_fit(id,map_now_);
+            if(f(F::legacy_sat_operation).selected=="maintain")
+                std::tie(model,correction)=survey_.reception(predictions_,orbit->second,map_now_);
             const auto spread=forecast_->spreads.find(id);
-            fallback=pass_uncertainty(orbit->second,site_,map_now_,{},map_minimum_,predictions_.radius_miles,
-                fit==predictions_.adjustments.end()?Adjustment{}:fit->second,
+            fallback=pass_uncertainty(model,site_,map_now_,{},map_minimum_,predictions_.radius_miles,
+                correction,
                 spread==forecast_->spreads.end()?std::nullopt:std::optional{spread->second});
         }
-        annotate(rows[i],reference_rf(mode,beacon),fallback,true);
+        annotate(rows[i],reference_rf(mode,beacon),fallback,true,false,observed);
     }
 }
 
@@ -144,13 +148,15 @@ void SatellitePanel::update_passes() {
     if(!forecast_||now<forecast_->from||now>=forecast_->refresh||map_minimum_!=forecast_->minimum) {
         Forecast next{now,map_minimum_,now+forecast_refresh,{},{}};
         for(const auto& [id,orbit]:orbits_) {
-            const auto fit=predictions_.adjustments.find(id);
-            const auto correction=fit==predictions_.adjustments.end()?Adjustment{}:fit->second;
+            auto correction=tracking_fit(id,map_now_);
+            auto forecast_orbit=orbit;
+            if(f(F::legacy_sat_operation).selected=="maintain")
+                std::tie(forecast_orbit,correction)=survey_.reception(predictions_,orbit,now);
             if(correction.current(now))next.refresh=std::min(next.refresh,correction.reference_utc+Adjustment::lifetime);
-            const auto spread=measured_spread(predictions_,orbit,now,correction);
+            const auto spread=measured_spread(predictions_,forecast_orbit,now,correction);
             if(spread)next.spreads.emplace(id,*spread);
             const auto first=next.windows.size();
-            for(const auto& p:predict_passes(orbit,site_,now,day+forecast_refresh,correction,map_minimum_)) {
+            for(const auto& p:predict_passes(forecast_orbit,site_,now,day+forecast_refresh,correction,map_minimum_)) {
                 // The planner splits at fit expiry to keep one model per
                 // transmission. Two touching, visible pieces are one pass
                 // in the list. Keep the higher of the two independent peaks.
@@ -172,7 +178,7 @@ void SatellitePanel::update_passes() {
             }
             for(auto i=first;i<next.windows.size();++i) {
                 auto& w=next.windows[i];
-                w.uncertainty=pass_uncertainty(orbit,site_,now,w.pass,map_minimum_,
+                w.uncertainty=pass_uncertainty(forecast_orbit,site_,now,w.pass,map_minimum_,
                                                predictions_.radius_miles,correction,spread);
             }
         }
@@ -192,7 +198,7 @@ void SatellitePanel::update_passes() {
     bool available=false,stale=false;
     for(const auto& [id,orbit]:orbits_)if(forecast_mode(id)) {
         available=true;
-        if(std::abs(now-orbit.epoch_utc())>7*day)stale=true;
+        if(orbit.published()&&std::abs(now-orbit.epoch_utc())>7*day)stale=true;
     }
     if(stale)note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
     const bool wide=screensaver_&&f(F::legacy_sat_projection).selected=="flat";
@@ -211,9 +217,11 @@ void SatellitePanel::update_passes() {
             // Both modes share one pass. Darkness at culmination does not
             // imply that the entire pass is in eclipse.
             if(grouped)name="AO-7";
-            const auto fit=predictions_.adjustments.find(w.norad);
-            const auto p=adjusted_position(orbits_.at(w.norad),pass.peak_utc,site_,
-                fit!=predictions_.adjustments.end()&&fit->second.current(pass.peak_utc)?fit->second:Adjustment{});
+            auto model=orbits_.at(w.norad);
+            auto correction=tracking_fit(w.norad,pass.peak_utc);
+            if(f(F::legacy_sat_operation).selected=="maintain")
+                std::tie(model,correction)=survey_.reception(predictions_,model,pass.peak_utc);
+            const auto p=adjusted_position(model,pass.peak_utc,site_,correction);
             if(p&&sunlight_fraction(*p,pass.peak_utc)==0) {
                 name+=" dark";tone=ui::TextTone::caution;
             }
@@ -230,7 +238,7 @@ void SatellitePanel::update_passes() {
         if(grouped&&w.norad==7530)for(const auto& location:map_positions_)
             if((!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
-        annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide);
+        annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide,!orbits_.at(w.norad).published());
     }
     if(rows.size()==headings) {
         if(!available)

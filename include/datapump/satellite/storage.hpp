@@ -4,6 +4,7 @@
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/relay_tracking.hpp"
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -29,6 +30,7 @@ struct BeaconSample {
 struct PredictionGuard {
     Elements elements;
     double km_per_day = 0;
+    bool operator==(const PredictionGuard&) const = default;
 };
 
 struct Predictions {
@@ -98,6 +100,23 @@ std::string display_path(const std::filesystem::path& path, const std::filesyste
 std::string display_prediction_directory();
 // Replay timestamped files in order per satellite, with built-ins as the base.
 Predictions load_latest(const std::filesystem::path& dir);
+// Follow the same incremental events as load_latest without resetting a
+// running radio, changing its station, or overwriting unsaved orbit edits.
+// Force a fresh replay at scheduling boundaries even on coarse filesystems.
+class PredictionWatcher {
+public:
+    std::vector<int> refresh(const std::filesystem::path& dir, Predictions& current,
+                             Predictions& baseline, bool force = false);
+private:
+    using Clock = std::chrono::steady_clock;
+    using Stamp = std::pair<std::filesystem::file_time_type, std::uintmax_t>;
+    Clock::time_point next_{};
+    std::map<std::filesystem::path, Stamp> files_;
+    std::filesystem::path directory_;
+    std::optional<Site> site_;
+    unsigned radius_ = 0;
+    std::uint64_t receiver_ = 0;
+};
 // Publish the full set as a TLE/KVN pair and separate immutable local events.
 // Returns the last published path. The receiver binding keeps calibration scoped to
 // the correct receiver. Relayed-signal observations remain memory-only, even
@@ -113,7 +132,8 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
                                               const Predictions& current,
                                               Predictions& baseline, double utc);
 // Save completed live validations for unchanged orbits, with their station
-// context. Never publish a station edit alone, raw traffic or imported orbits.
+// context. Numeric parent copies go under references/ outside event replay.
+// Never publish a station edit alone, raw traffic or imported orbits.
 std::filesystem::path save_validated_prediction_learning(const std::filesystem::path& dir,
                                                          const Predictions& current,
                                                          Predictions& baseline, double utc);

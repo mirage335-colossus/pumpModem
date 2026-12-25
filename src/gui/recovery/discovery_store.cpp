@@ -196,7 +196,7 @@ struct OrbitMember {
 };
 std::filesystem::path append_record(const std::filesystem::path& dir,const std::string& prefix,
                                     int id,double now,const char* suffix,std::string_view payload,
-                                    const TleFile* pair=nullptr) {
+                                    std::string_view tle_text,std::string_view kvn_text) {
     if(!(now>0&&now<7.e9))throw std::invalid_argument("Invalid save time");
     std::error_code ec;
     if(!std::filesystem::exists(dir,ec)) {
@@ -210,15 +210,11 @@ std::filesystem::path append_record(const std::filesystem::path& dir,const std::
         const auto sequence=serial.fetch_add(1,std::memory_order_relaxed);
         const auto stem=prefix+stamp(now)+"-"+std::to_string(id)+"-"+std::to_string(sequence);
         const auto path=dir/(stem+suffix);
-        if(!pair) {
-            if(create_exclusive(path,payload))return path;
-            continue;
-        }
         const auto stage=".datapump-pair-"+std::to_string(sequence);
         OrbitMember tle{dir/(stage+"-TLE"),dir/(stem+"-TLE.tle")};
         OrbitMember kvn{dir/(stage+"-OMM"),dir/(stem+"-OMM.kvn")};
-        if(!tle.publish(pair->text())||!kvn.publish(pair->precise_text()))continue;
-        // A private discovery record becomes visible only after both exports.
+        if(!tle.publish(tle_text)||!kvn.publish(kvn_text))continue;
+        // A private discovery or simulation becomes visible only after both exports.
         if(!payload.empty()&&!create_exclusive(path,payload))continue;
         tle.rollback=kvn.rollback=false;
         return payload.empty()?tle.target:path;
@@ -375,11 +371,11 @@ std::filesystem::path save_discovery(const std::filesystem::path& root,const Dis
     if(choices.empty())throw std::invalid_argument("Unknown orbit is not independently verified or is outside supported LEO bounds");
     const auto& fit=choices.front();
     const TleFile pair(fit.orbit,temporary_number?temporary_number:fit.suggested_number,false,fit.label);
-    return append_record(folder(root),"unknown-",c.id,now,".orbit",encode(c),&pair);
+    return append_record(folder(root),"unknown-",c.id,now,".orbit",encode(c),pair.text(),pair.precise_text());
 }
 
 std::filesystem::path TleFile::save(const std::filesystem::path& root,double now) const {
-    return append_record(root/"exports",simulation_?"simulation-":"recovered-",number_,now,"",{},this);
+    return append_record(root/"exports",simulation_?"simulation-":"recovered-",number_,now,"",{},text(),precise_text());
 }
 
 std::vector<DiscoveryOrbit> load_discoveries(const std::filesystem::path& root,double now) {
@@ -412,7 +408,16 @@ std::vector<DiscoveryOrbit> load_discoveries(const std::filesystem::path& root,d
 
 std::filesystem::path save_simulation(const std::filesystem::path& root,const SimulationSnapshot& snapshot) {
     const auto payload=encode_simulation(snapshot);
-    return append_record(root/"simulation","simulation-",0,snapshot.saved_utc,".simorbit",payload);
+    const auto choices=export_choices(snapshot.discoveries,snapshot.named,true,snapshot.simulated_utc);
+    if(choices.size()!=snapshot.discoveries.size()+snapshot.named.size())
+        throw std::invalid_argument("Cannot export all checked simulation orbits");
+    std::string tle,kvn;
+    for(const auto& c:choices) {
+        const TleFile pair(c.orbit,c.suggested_number,true,c.label);
+        tle+=pair.text();
+        kvn+=pair.precise_text();
+    }
+    return append_record(root/"simulation","simulation-",0,snapshot.saved_utc,".simorbit",payload,tle,kvn);
 }
 
 std::vector<SimulationSnapshot> load_simulations(const std::filesystem::path& root) {

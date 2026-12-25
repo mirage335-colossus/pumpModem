@@ -82,8 +82,9 @@ stopped.
    predictions** to keep the applied station and changes to live beacon
    measurements and fits. Matrix reads the same directory. Neither modem
    downloads orbital data. See [updating, reloading and undoing predictions](matrix-satellite.md#import-and-save-local-predictions).
-3. Select an operation. Click a satellite or use **Auto** to take the
-   highest eligible pass and stay with it above **Min. elevation**.
+3. Select an operation. Click a satellite or use **Auto**. Normally Auto
+   takes the highest eligible pass and stays with it above **Min. elevation**.
+   **Maintain predictions · RX only** rotates among eligible passes instead.
    The list shows predicted elevation, planned RX dial in MHz for compatible
    modes, and status. A visible satellite can have an inactive transponder.
    Left-click a satellite on the live map to select it. Right-click Earth
@@ -132,7 +133,9 @@ It never switches to the computer microphone or retries a transmission.
 of rise. **Pass list** defaults to **All passes**. With the same station,
 predictions and elevation cutoff, this includes the same LEO passes as
 Screensaver, even when you pin a satellite or select a different radio
-operation. Legacy also includes QO-100 when selected and above the cutoff.
+operation. During **Maintain predictions · RX only**, the pass list and
+map can use a more recent local receive estimate. Legacy also includes
+QO-100 when selected and above the cutoff.
 
 Choose **Match radio** to show only passes compatible with the current
 operation. With a pinned target, this narrows the list to that target.
@@ -261,7 +264,27 @@ uses the middle of the audio filter, then tracks the measured line at
 can refine Auto RX for the relay. Numeric Offset or an explicit RX trim
 overrides that automatic relay adjustment.
 
-For passive timing updates, leave **Beacon · RX only** tracking with
+**Keeping predictions current.** With the paired IC-7100, check your
+station and UTC clock, then choose **Maintain predictions · RX only**
+and start tracking. **Auto** surveys LEO passes, rotating among overlapping
+satellites, their onboard references, FT4/FT8 windows and other parts of
+the linear passbands. Pin a target to concentrate on that plan. A quiet
+channel gives way to other sources. When the forecast becomes uncertain,
+the radio can also search beyond the predicted pass. No transmission is
+available in this operation.
+
+The [maintenance survey](matrix-satellite.md#automatic-observation-between-matrix-windows)
+also checks BPSK and FM centers and both TO-108 reference frequencies.
+It tests motion over multiple passes. A single hit cannot identify the
+satellite or confirm that its transponder works. A checked whole orbit can guide both live schedulers.
+**Save predictions** writes matching TLE and precise GP KVN files under
+`observed/` with a separate numeric scope record. The schedules refresh
+automatically as compatible updates arrive. Auxiliary phase estimates and
+FT tracking corrections stay local to reception. The [Auto clock
+preference](legacy-clock.md#automatic-satellite-clock-adjustments) on
+Screensaver controls the separate system clock adjustment.
+
+To concentrate on direct CW timing, leave **Beacon · RX only** tracking with
 **Offset** on **Auto**. Choose **Auto** for available passes or pin a
 specific beacon. **Setup** shows the number of usable beacon passes
 collected for the active reference. The native application can fit a local
@@ -283,8 +306,8 @@ The prediction files can include direct beacon measurements
 and the local station and receiver information needed to apply them.
 Observations of relayed traffic stay in memory. Passive updates never
 schedule a message or key the radio. A later failed comparison can retire a
-correction. Otherwise it expires seven days after validation. A new launch
-starts from local files.
+direct-beacon correction. Without fresh validation it expires after seven
+days. A new launch starts from local files.
 
 **FT8 search** and **FT4 search** start at 1500 Hz. Selecting a satellite row in
 **Frequencies** prepares the same target. See the

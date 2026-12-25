@@ -199,13 +199,14 @@ struct Controller::Impl {
     }
     bool ft_panel() const {return map_panel==C::legacy_map_ft_time||map_panel==C::legacy_map_ft_frequency;}
     bool ft_measurement() const {
-        if(!scan)return selected&&satellite_view&&satellite_ft()&&settings.config.mode==Mode::ft4&&
+        if(!scan)return selected&&satellite_view&&satellite_ft()&&
+            (settings.config.mode==Mode::ft4||satellites.clock_enabled())&&
             satellites.tracking()&&!practicing&&!suite_running;
         if(!scan->entry||(scan->ft()&&scan->search->probing()))return false;
         const auto& row=legacy::frequencies()[*scan->entry];
         // The checkbox controls automatic pass discovery. An operator
         // can also select a satellite FT4 row explicitly in Frequencies.
-        return row.satellite_norad?FtScan::satellite_preset(row):
+        return row.satellite_norad?FtScan::satellite_preset(row)||(satellites.clock_enabled()&&row.profile==Mode::ft8):
                                    row.profile&&legacy::is_ft(*row.profile);
     }
     bool ft_applicable() const {
@@ -1135,7 +1136,7 @@ struct Controller::Impl {
            observed.segment!=observed.capture_segment||observed.detections.empty())return;
         if(scan) {
             if(!scan->receiving||scan->segment!=snapshot.audio_segment||capture_source!=scan->serial)return;
-        } else if(!live_relay||live_relay!=satellites.live_ft4_preset()||
+        } else if(!live_relay||live_relay!=satellites.live_ft_preset()||
                   satellites.scan_serial()!=capture_source)return;
         const auto& row=scan?legacy::frequencies()[*scan->entry]:*live_relay;
         if(scan&&(row.satellite_norad?!satellites.scan_tuned(row):!console_rig.scan_tuned()))return;
@@ -1148,6 +1149,10 @@ struct Controller::Impl {
             std::optional<double> rate;
             std::optional<satellite::Position> relay;
             if(row.satellite_norad) {
+                // Use the already decoded, live capture. Timing needs no
+                // radio calibration and does not enter the World map fit.
+                satellites.observe_ft_clock(row,hit,pair.wall_us*1.e-6);
+                if(hit.config.mode!=Mode::ft4)continue;
                 const double utc=std::chrono::duration<double>(hit.ft_start_utc->time_since_epoch()).count();
                 relay=satellites.ft_position(row,utc);
                 if(!relay)continue;
@@ -2228,9 +2233,12 @@ void Controller::poll() {
             settings.signing=p.pending_tx->signing;
             settings.ft_slot=p.pending_tx->slot;
         }
-        p.live_relay=!simplex&&!p.scan&&p.ft_measurement()?p.satellites.live_ft4_preset():nullptr;
+        p.live_relay=!simplex&&!p.scan&&p.satellite_ft()?p.satellites.live_ft_preset():nullptr;
         if(p.satellites.visible()&&!simplex) {
-            if(p.ft_measurement())settings.capture_observer=p.monitor.capture_observer(p.satellites.ft_corrector());
+            // Keep provider timestamps for an FT8 search even if Auto
+            // clock is enabled partway through the pass.
+            if(p.ft_measurement()||p.satellite_ft())
+                settings.capture_observer=p.monitor.capture_observer(p.satellites.ft_corrector());
             else settings.timed_observer=p.monitor.timed_observer(p.satellites.ft_corrector());
         } else if(!simplex)settings.capture_observer=p.monitor.capture_observer();
         if((p.satellites.visible()&&!p.satellites.configure(settings,simplex))||
@@ -2538,6 +2546,12 @@ void Controller::select(F field,std::string value) {
 void Controller::set_automatic_file_saving(bool enabled) {
     impl_->satellites.set_automatic_file_saving(enabled);
     impl_->keys.set_automatic_file_saving(enabled);
+}
+void Controller::set_satellite_clock(SatelliteClockEvidence* clock) {
+    auto& p=*impl_;
+    const bool was=p.ft_measurement();
+    p.satellites.set_satellite_clock(clock);
+    if(!p.closing&&was!=p.ft_measurement())p.configure_monitor();
 }
 void Controller::set_ft_intensive(bool value) {
     auto& p=*impl_;

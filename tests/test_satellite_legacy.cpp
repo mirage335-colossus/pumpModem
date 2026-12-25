@@ -1,11 +1,13 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
 #include "../src/gui/legacy/ft_region.hpp"
 #include "../src/gui/legacy/ft_scan.hpp"
+#include "../src/gui/satellite_clock_evidence.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/illumination.hpp"
+#include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/terrain.hpp"
@@ -1624,6 +1626,29 @@ void test_ft_radio_hold() {
     }
     check(panel.live_ft4_preset()&&panel.live_ft4_preset()->satellite_norad==43803,
           "A tuned Legacy satellite FT4 search supplied no live observation context");
+    {
+        SatelliteClockEvidence clock;
+        panel.set_satellite_clock(&clock);
+        const auto* row=panel.live_ft4_preset();
+        const auto capture=[&](unsigned caller,int slot,bool replay) {
+            legacy::Detection hit{};
+            hit.config=tx.config;hit.config.historical_search=replay;
+            hit.sample_end=legacy::ftx_waveform_samples(legacy::Mode::ft4)+1000;
+            hit.ft_start_utc=std::chrono::system_clock::time_point{std::chrono::seconds(epoch)}+
+                slot*7500ms+legacy::FtSlot::offset(legacy::Mode::ft4)+350ms;
+            hit.ft_calibration.emplace();
+            hit.ft_calibration->start_samples=1000;
+            hit.ft_calibration->timing_error_samples=8;
+            hit.ft_calibration->satellite_caller=caller;
+            panel.observe_ft_clock(*row,hit,epoch+15.);
+        };
+        capture(1,0,false);capture(2,1,false);capture(3,1,true);
+        check(!clock.proposal(epoch+15.),"A historical Legacy FT decode counted as live timing");
+        capture(3,1,false);
+        const auto correction=clock.proposal(epoch+15.);
+        check(correction&&std::abs(*correction+350)<12,"Live FT timing did not reach the shared clock");
+        panel.set_satellite_clock(nullptr);
+    }
     check(panel.configure(tx,true)&&tx.ft_tone_hz.size()==127&&!radio->key_entered,
           "JO-97 audio handoff failed or keyed before playback");
     check(tx.playback_ready({}),"JO-97 fixed split preflight");
@@ -2065,6 +2090,146 @@ void test_station() {
     {std::lock_guard lock(radio->mutex);check(radio->frequency[0]==moved,"restore overrode a manual change");}
     panel.show(false);
 }
+void test_live_prediction_refresh() {
+    const auto dir=prediction_directory();
+    const auto index=index_of(44909);
+    const auto& m=catalog()[index];
+    const Orbit parent(builtin_elements().at(m.norad));
+    double utc=parent.epoch_utc()+1200.;
+    const auto overhead=parent.at(utc,{});
+    check(bool(overhead),"Missing live refresh geometry");
+    Predictions p;
+    p.elements.emplace(m.norad,parent.tle(m.norad));
+    p.site=Site{overhead->latitude_deg,overhead->longitude_deg,0.};
+    p.receiver_tag=beacon_receiver_tag("paired");
+    p.adjustments.emplace(m.norad,Adjustment{55.,0.,utc-100.});
+    save_predictions(dir,p,utc-90.);
+    p=load_latest(dir);
+    auto elements=parent.mean_elements();
+    elements.mean_anomaly_deg=std::fmod(elements.mean_anomaly_deg+2.,360.);
+    const Orbit fitted=Orbit::from_observed_elements(m.norad,parent.epoch_utc(),elements,0.);
+    ObservedStore store;
+    store.save(dir,p,{{m.norad,{fitted,utc-60.,m.beacon_hz,-2600.}}},utc-30.);
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [](auto const&){return matrix_ui::Ic7100Playback{"fake PCM",false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    panel.select(F::legacy_sat_target,std::to_string(index));
+    panel.select(F::legacy_sat_operation,"data");
+    legacy::Settings tx;tx.config={legacy::Mode::morse,700};
+    const auto expect=[&](const Orbit& orbit) {
+        for(int i=0;i<100;++i) {
+            utc+=.26;
+            panel.poll(utc,tx.config,false);
+            if(panel.can_send())break;
+            std::this_thread::sleep_for(10ms);
+        }
+        const auto pos=orbit.at(utc,*p.site);
+        check(panel.can_send()&&pos,"Missing test radio or pass");
+        const auto plan=legacy_ui::radio_plan(m,*pos,"data",tx.config,{},40.);
+        check(plan&&panel.radio_dial()==std::to_string(std::llround(plan->rx_dial_hz)),
+              "Legacy tuned an obsolete orbit or reapplied the parent phase to a full fit");
+    };
+    expect(fitted);
+    // Replace the GP without changing epoch while the radio is ready. No
+    // GUI tick, station edit or switch of tabs occurs before preflight.
+    auto gp=parent.gp();
+    gp.mean_anomaly_deg=std::fmod(gp.mean_anomaly_deg+357.,360.);
+    const Orbit replacement(gp);
+    auto changed=replacement.tle(m.norad);
+    changed.precise=gp;
+    Predictions update;
+    update.elements.emplace(m.norad,changed);
+    save_predictions(dir,update,utc);
+    check(!panel.configure(tx,true)&&!tx.playback_ready&&!radio->key_entered,
+          "A newly superseded prediction allowed the stale split to be armed");
+    expect(replacement);
+    check(panel.configure(tx,true)&&!radio->key_entered,"The retuned prediction did not restore TX readiness");
+    panel.show(false);
+}
+void test_maintain_receive_only() {
+    auto radio=std::make_shared<fixture::FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<fixture::LocalRadio>(radio);});
+    auto usb=matrix_ui::Ic7100Usb{"/dev/ttyUSB2","hw:CARD=RIG,DEV=0","paired","1",{}};
+    std::string mixer="fake PCM";
+    matrix_ui::SatelliteHardware hw{monitor,[&](auto,auto){return usb;},
+        [&](auto const&){return matrix_ui::Ic7100Playback{mixer,false};}};
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
+    auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
+    legacy_ui::SatellitePanel panel(fields,hw);
+    panel.show(true);
+    const auto choice=std::ranges::find(field(F::legacy_sat_operation).options,"maintain",&ui::Option::id);
+    check(choice!=field(F::legacy_sat_operation).options.end()&&
+          choice->label=="Maintain predictions · RX only","missing Legacy maintenance operation");
+    const auto id=index_of(44909);
+    const auto elements=builtin_elements().at(44909);
+    Orbit orbit(elements.line1,elements.line2);
+    const Site site{30.503322,-97.801092,300};
+    double utc=orbit.epoch_utc();
+    bool found=false;
+    for(int i=0;i<14400;++i,utc+=30) {
+        const auto p=orbit.at(utc,site);
+        if(p&&p->elevation_deg>20){found=true;break;}
+    }
+    check(found,"fixture lacks elevated RS-44 pass");
+    panel.select(F::legacy_sat_operation,"maintain");
+    panel.select(F::legacy_sat_target,std::to_string(id));
+    legacy::Settings rx,tx;rx.config=tx.config={legacy::Mode::morse,700};
+    bool ready=false;
+    for(int i=0;i<100&&!ready;++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=.26;
+        ready=monitor->tuned(id)&&panel.configure(rx,false);
+        if(!ready)std::this_thread::sleep_for(10ms);
+    }
+    check(ready&&panel.radio_audio()==usb.pcm&&panel.radio_mode()=="USB-D",
+          "maintenance did not tune and capture the selected LEO pass: "+
+          field(F::legacy_sat_status).text+" · monitor "+monitor->status());
+    check(!panel.can_send()&&!panel.configure(tx,true)&&!radio->key_entered&&
+          field(F::legacy_sat_status).text.find("Maintain predictions · RX only")!=std::string::npos,
+          "maintenance exposed a transmit path");
+    // The monitor epoch changes on a new frequency. Rotation must survive
+    // those deliberate retunes rather than restarting on the first beacon.
+    bool beacon=false,traffic=false,tapped=false;
+    for(int i=0;i<80;++i) {
+        panel.poll(utc,{legacy::Mode::morse,700},false);utc+=1.;
+        const auto& current=field(F::legacy_sat_status).text;
+        beacon|=current.find("CW beacon")!=std::string::npos;
+        traffic|=current.find("FT4 / FT8")!=std::string::npos;
+        if(!tapped&&current.find("FT4 / FT8")!=std::string::npos) {
+            // The synthetic pass clock is deliberately independent of
+            // wall UTC. Test the zero-beacon search tile, for which the
+            // monitor needs no absolute-time CW carrier extrapolation.
+            legacy::Settings capture;
+            unsigned forwarded=0;
+            capture.timed_observer=[&](auto,auto,auto){++forwarded;};
+            if(!panel.configure(capture,false)) {
+                std::this_thread::sleep_for(10ms);
+                continue;
+            }
+            std::array<float,1024> tone{};
+            for(std::size_t n=0;n<tone.size();++n)
+                tone[n]=.2f*std::sin(2*std::numbers::pi*1000*n/8000.);
+            for(int n=0;n<4;++n) {
+                std::this_thread::sleep_for(128ms);
+                capture.timed_observer(tone,8000,std::chrono::steady_clock::now());
+            }
+            for(int n=0;n<100&&monitor->spectrum().empty();++n)std::this_thread::sleep_for(5ms);
+            check(forwarded==4&&!monitor->spectrum().empty(),
+                  "Maintain failed to feed both the passive detector and the waterfall");
+            tapped=true;
+        }
+    }
+    check(beacon&&traffic&&tapped&&!radio->key_entered,"maintenance lost the target rotation on a retune");
+    panel.toggle_tracking();
+    panel.poll(utc,{legacy::Mode::morse,700},false);
+    check(!panel.configure(rx,false)&&panel.radio_audio().empty()&&!radio->key_entered,
+          "stopped maintenance kept using radio capture or audio");
+    panel.show(false);
+}
 }
 int main(int argc,char** argv) {
     try {
@@ -2083,8 +2248,10 @@ int main(int argc,char** argv) {
         test_explicit_prediction_save();
         test_fm_power();test_dials();test_shared_power();test_frequency_trims();test_ft_uplink_trajectory();test_converted_station();
         test_tuning_scale();test_search_windows();test_ao7_auto_modes();test_screensaver();test_gnss_station_application();test_pass_list();test_sky();test_globe_scan();test_ft_scan_context();
-        test_ft_radio_hold();test_station();test_saved_reference();
+        test_ft_radio_hold();test_station();test_maintain_receive_only();test_saved_reference();
         test_pass_list_expiring_adjustment();test_passive_forecast();
+        std::filesystem::remove_all(root);
+        test_live_prediction_refresh();
         std::filesystem::remove_all(root);
         std::cout<<"Legacy satellite tracking checks passed\n";
     }catch(const std::exception& ex) {std::cerr<<ex.what()<<'\n';return 1;}

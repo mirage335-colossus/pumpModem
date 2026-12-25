@@ -475,9 +475,12 @@ renderer clock, independently of the audio decoder. Show net and target
 WPM, time, clean interval and errors. Interrupt the check on key cancellation,
 audio discontinuity or lost feedback. Keep the passage for another attempt.
 
-The radio clock controls accept
-only decoded observations. A user must hold one before requesting a write
-through the shared dated platform service.
+On the Legacy World map, the operator must hold a decoded time observation
+or average before requesting a clock change. The separate [Auto clock
+preference on Screensaver](legacy-clock.md#automatic-satellite-clock-adjustments)
+allows the live satellite tabs to propose a small adjustment from agreeing
+FT4/FT8 observations. Both tabs show the same three-hour notice. Returning to
+Screensaver cancels it. Console and Fast Modem do not participate.
 
 The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.

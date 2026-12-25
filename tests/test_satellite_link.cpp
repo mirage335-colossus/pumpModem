@@ -37,6 +37,44 @@ SatelliteLink continuous_link(const satellite::Mode& mode,const satellite::Posit
 satellite::Position path(double range,double elevation) {
     return {0,0,0,0,elevation,range,0};
 }
+void receive_windows() {
+    constexpr satellite::Pass typical{1000,1900,1450,50};
+    const auto& rs=mode(44909);
+    // The public 480 s duration dominates the 450 s middle half.
+    check(!matrix_receive_window(typical,rs,1194,0)&&matrix_receive_window(typical,rs,1195,0)&&
+          matrix_receive_window(typical,rs,1705,0)&&!matrix_receive_window(typical,rs,1706,0),
+          "Matrix shoulder survey clipped the retune guard or never resumed");
+    check(matrix_receive_window(typical,rs,1175,20)&&matrix_receive_window(typical,rs,1725,20)&&
+          !matrix_receive_window(typical,rs,1174,20)&&!matrix_receive_window(typical,rs,1726,20),
+          "pass uncertainty did not widen both sides of the receive window");
+    const auto& jo=mode(43803);
+    const auto elements=satellite::builtin_elements();
+    const satellite::Orbit high(elements.at(rs.norad)),low(elements.at(jo.norad));
+    const double high_guard=matrix_peer_guard_seconds(high,1200.);
+    const double low_guard=matrix_peer_guard_seconds(low,500.);
+    check(high_guard>=1.&&high_guard<=2.&&low_guard>=11.&&low_guard<=13.&&
+          matrix_peer_guard_seconds(high.with_disagreement(20.),1200.)>low_guard,
+          "week-old peer timing missed orbit-specific aging or publication disagreement");
+    check(!matrix_receive_window(typical,rs,1010,high_guard+3.)&&
+          !matrix_receive_window(typical,rs,1875,high_guard+3.)&&
+          matrix_receive_window(typical,jo,1197,low_guard+3.)&&
+          matrix_receive_window(typical,jo,1703,low_guard+3.)&&
+          !matrix_receive_window(typical,jo,1197,3.)&&!matrix_receive_window(typical,jo,1703,3.),
+          "peer and local guard combination lost useful shoulders or missed stale DATA");
+    check(matrix_receive_window(typical,jo,1210,0)&&matrix_receive_window(typical,jo,1690,0)&&
+          !matrix_receive_window(typical,jo,1209,0)&&!matrix_receive_window(typical,jo,1691,0),
+          "shorter public target did not protect the middle half of a long pass");
+    constexpr satellite::Pass short_pass{1000,1300,1210,12};
+    check(matrix_receive_window(short_pass,rs,1000,0)&&matrix_receive_window(short_pass,rs,1300,0)&&
+          !matrix_receive_window(short_pass,rs,1316,0)&&!matrix_receive_window(short_pass,jo,1000,0)&&
+          matrix_receive_window(short_pass,jo,1060,0)&&matrix_receive_window(short_pass,jo,1300,0),
+          "short or late-peaking pass did not preserve all usable Matrix DATA");
+    check(matrix_receive_window(typical,mode(43700),1000,0)&&
+          matrix_receive_window({1000,1900,1450,50,true},rs,1000,0)&&
+          matrix_receive_window(typical,rs,1000,std::numeric_limits<double>::quiet_NaN())&&
+          matrix_receive_window({1000,1900,991,50},rs,1000,0),
+          "GEO, continuous or unresolved geometry allowed a shoulder survey");
+}
 void acquisition() {
     const auto modes=satellite::catalog();
     SatelliteAcquisition state;
@@ -1354,6 +1392,7 @@ void coverage() {
 }
 int main() {
     try {
+        receive_windows();
         acquisition();
         budget();
         microwave_chain();
