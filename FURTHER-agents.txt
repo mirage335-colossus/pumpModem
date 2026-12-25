@@ -135,6 +135,12 @@ Ground 'satellites' must never be added to the other satellite tabs (and is not 
 
 
 
+
+Offline observation based predictions improvements, as implemented for Matrix Modem, should be also be used for Tunnel Satellite, having the same opportunity outside of the center of passes to use some signals to attempt to maintain and improve satellite predictions.
+
+
+
+
 A Developer mode Live / Test tab must be provided for Satellite Tunnel.
 
 Due to the delayed simplex retransmit, Live testing does not involve full duplex, but only causes the receiver to break up the transmission between 'packets', to receive the simplex digipeater repeats, and the receiver is not ignored for the simplex reply, etc.
