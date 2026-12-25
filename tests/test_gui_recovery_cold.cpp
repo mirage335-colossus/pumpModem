@@ -54,11 +54,13 @@ void trial(int norad,Scenario scenario,double watts,Antenna antenna,unsigned day
         }
         if(status.checked) {
             check(candidate&&candidate->same_propagator(report.recovered.at(norad)),"holdout refit");
+            check(report.checked_orbits.size()==1&&report.checked_orbits[0].orbit.same_propagator(*candidate),
+                  "Export did not receive the later-checked fit");
             checked_display=report.progress.find("Later reception verified")!=std::string::npos;
             check(report.progress.find(scenario==Scenario::cold_fixed?"nearby fixed uplink":"compensated uplink")
                   !=std::string::npos,"wrong uplink model");
             std::cout<<report.progress<<std::endl;
-        }
+        } else check(report.checked_orbits.empty(),"A provisional fit reached TLE export");
         result=status;last=row.visits;
         if(row.visits>=days*5760)stop.request_stop();
     });

@@ -1,4 +1,5 @@
 #include "../src/gui/recovery/cold_track.hpp"
+#include "../src/gui/recovery/orbit_export.hpp"
 #include "../src/gui/recovery/plan.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include <algorithm>
@@ -79,6 +80,14 @@ struct Experiment {
         std::cout<<"Separate orbits "<<distinct<<", mixed uplinks "<<mixed<<'\n';
         for(unsigned t:targets)std::cout<<a.summary(t,now)<<std::endl;
         check(a.relation()==expected,"no expected association after independent validation");
+        std::vector<CheckedOrbit> tracks;
+        append_checked(tracks,a,targets);
+        const auto choices=export_choices({},tracks,true,now);
+        check(choices.size()==(distinct?2:1),"TLE export lost separate fits or duplicated shared AO-7");
+        if(distinct)
+            check(choices[0].separate&&choices[1].separate&&choices[0].suggested_number!=choices[1].suggested_number,
+                  "Two unrelated orbital predictions would overwrite each other");
+        check(export_choices({},tracks,true,now+29*day).empty(),"Expired AO-7 orbit offered for export");
         for(unsigned t:targets) {
             const auto* track=a.independent(t);
             check(track&&track->best()&&track->progress().checked>=2,"missing independent checks");

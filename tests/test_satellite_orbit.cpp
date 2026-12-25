@@ -1,6 +1,7 @@
 #include "datapump/satellite/orbit.hpp"
 
 #include <cmath>
+#include <chrono>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -102,6 +103,16 @@ void direct_elements() {
         catch(const std::invalid_argument&) { continue; }
         throw std::runtime_error("invalid sidereal time accepted");
     }
+    const auto exported=direct.tle(25954);
+    check(exported.line1=="1 25954U          04039.68057285  .00000000  00000-0  00000-0 0    16",
+          "direct TLE line 1 golden");
+    check(exported.line2=="2 25954   0.0004 243.8136 0001765  15.5294  22.7134  1.00271289    02",
+          "direct TLE line 2 golden");
+    check(exported.line1.size()==69&&exported.line2.size()==69,
+          "TLE lines are not fixed 69-character records");
+    Orbit reparsed(exported.line1,exported.line2);
+    near(reparsed.mean_elements().revs_per_day,1.00271289,1e-12,
+         "TLE export preserves direct mean motion");
 }
 void invalid_direct_elements() {
     const double epoch=1588221908.077824;
@@ -124,6 +135,12 @@ void invalid_direct_elements() {
 }
 void parsing() {
     std::string a=rs1,b=rs2;
+    const auto original=Orbit(a,b).tle(44909);
+    check(original.line1==a&&original.line2==b,"catalog TLE source preservation");
+    bool renumber_rejected=false;
+    try { (void)Orbit(a,b).tle(44910); }
+    catch(const std::invalid_argument&) { renumber_rejected=true; }
+    check(renumber_rejected,"catalog TLE renumbering accepted");
     a[68]='0'; reject(a,b);
     a=rs1; a[2]='1'; reject(checksum(a),b);
     a=rs1; a[20]='9'; a[21]='9'; a[22]='9'; reject(checksum(a),b);
@@ -133,6 +150,13 @@ void parsing() {
     a.replace(2,5,"E8493"); b.replace(2,5,"E8493");
     Orbit alpha(checksum(a),checksum(b));
     check(alpha.norad()==148493,"Alpha-5 catalog number");
+    const auto alpha_export=alpha.tle(148493);
+    check(alpha_export.line1==checksum(a)&&alpha_export.line2==checksum(b),
+          "Alpha-5 source TLE preservation");
+    bool alpha_renumber_rejected=false;
+    try { (void)alpha.tle(1); }
+    catch(const std::invalid_argument&) { alpha_renumber_rejected=true; }
+    check(alpha_renumber_rejected,"Alpha-5 TLE renumbering accepted");
     a=rs1; b=rs2;
     a.replace(2,5,"I0000"); b.replace(2,5,"I0000");
     reject(checksum(a),checksum(b));
@@ -150,9 +174,47 @@ void parsing() {
     near(p->range_km,q->range_km,1e-9,"blank exponent value");
     a=qo1; a[59]='X'; reject(checksum(a),qo2);
 }
+void tle_epoch_and_rounding() {
+    using namespace std::chrono;
+    const auto unix_seconds=[](int y,unsigned m,unsigned d,double seconds=0.0) {
+        using namespace std::chrono;
+        return static_cast<double>(sys_days{year{y}/month{m}/day{d}}.time_since_epoch().count())
+             * 86400.0 + seconds;
+    };
+    const auto make=[](double t,double inc=98.123456,double node=359.999999,
+                       double ecc=.00123456) {
+        return Orbit::from_mean_elements(1,t,inc,node,ecc,359.999999,359.999999,14.123456789);
+    };
+    auto rollover=make(unix_seconds(2024,12,31,86399.9998));
+    auto lines=rollover.tle(7);
+    check(lines.line1.substr(18,14)=="25001.00000000","epoch year rollover");
+    check(lines.line2.substr(17,8)=="  0.0000"&&lines.line2.substr(34,8)=="  0.0000"&&
+          lines.line2.substr(43,8)=="  0.0000","rounded angle wrap");
+    check(lines.line2.substr(26,7)=="0012346","eccentricity TLE rounding");
+    Orbit parsed(lines.line1,lines.line2);
+    check(parsed.norad()==7,"recovered TLE reparse identity");
+
+    auto leap=make(unix_seconds(2024,2,29,43200.123456));
+    auto leap_lines=leap.tle(8);
+    check(leap_lines.line1.substr(18,14)=="24060.50000143","leap-year epoch rounding");
+    auto earliest=make(unix_seconds(1957,1,1));
+    check(earliest.tle(9).line1.substr(18,2)=="57","first TLE epoch year");
+    auto latest=make(unix_seconds(2056,12,31,86399.999));
+    check(latest.tle(10).line1.substr(18,14)=="56366.99999999","last representable TLE epoch");
+    const auto reject=[](auto call) {
+        try { call(); }
+        catch(const std::invalid_argument&) { return; }
+        throw std::runtime_error("unrepresentable TLE accepted");
+    };
+    reject([&]{(void)make(unix_seconds(1956,12,31)).tle(1);});
+    reject([&]{(void)make(unix_seconds(2056,12,31,86399.9998)).tle(1);});
+    reject([&]{(void)rollover.tle(0);});
+    reject([&]{(void)rollover.tle(100000);});
+
+}
 }
 int main() {
-    try { leo(); deep(); direct_elements(); invalid_direct_elements(); parsing(); }
+    try { leo(); deep(); direct_elements(); invalid_direct_elements(); parsing(); tle_epoch_and_rounding(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Satellite orbit checks passed\n";
 }

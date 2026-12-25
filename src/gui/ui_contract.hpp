@@ -118,6 +118,7 @@ enum class Field {
     recovery_warning, recovery_source, recovery_range, recovery_span, recovery_power,
     recovery_duty, recovery_probe, recovery_cq, recovery_scenario, recovery_antenna,
     recovery_targets, recovery_status, recovery_results, recovery_survey, recovery_predictions,
+    recovery_tle_target, recovery_tle_number, recovery_tle_text, recovery_tle_status,
     recovery_projection, recovery_maintain, recovery_center, recovery_tx_center,
     recovery_tx_width, recovery_no_hf, recovery_width, count
 };
@@ -183,7 +184,7 @@ enum class Command {
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_cal_scan,
     legacy_gnss_apply, legacy_gnss_park, recovery_start, recovery_clear,
     recovery_overview, recovery_show_survey, recovery_show_evidence, recovery_show_predictions,
-    recovery_save, recovery_discard
+    recovery_show_tle, recovery_save, recovery_discard, recovery_export_tle
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

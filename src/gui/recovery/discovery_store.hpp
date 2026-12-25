@@ -21,6 +21,9 @@ struct DiscoveryOrbit {
     bool ft8=false,reversed=false; // Observed tone order, independent of relay identity.
 };
 
+// Apply the same evidence, epoch and physical limits to every public copy.
+bool verified_discovery(const DiscoveryOrbit&,double now);
+
 // Append one independently verified LEO candidate beneath directory/discovery.
 // Returns its timestamped file. Invalid, stale or weak candidates are rejected.
 std::filesystem::path save_discovery(const std::filesystem::path& directory,

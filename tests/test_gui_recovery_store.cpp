@@ -1,6 +1,7 @@
 #include "../src/gui/recovery/controller.hpp"
 #include "../src/gui/recovery/discovery_fit.hpp"
 #include "../src/gui/recovery/discovery_store.hpp"
+#include "../src/gui/recovery/orbit_export.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <chrono>
 #include <cmath>
@@ -8,7 +9,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
+#if defined(__linux__) || defined(__APPLE__)
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 namespace {
 using namespace datapump;
@@ -30,6 +36,16 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
     Controller controller(hardware,true);
     controller.show(true,fit.site);
     controller.poll(true);
+    const auto root=satellite::prediction_directory();
+    const auto directory=satellite::display_prediction_directory();
+    const auto& status=controller.field(F::recovery_tle_status).text;
+    const auto& preview=controller.field(F::recovery_tle_text).text;
+    check(directory.starts_with("~/")&&status.find(directory+"/exports/")!=status.npos&&
+          !controller.enabled(C::recovery_export_tle)&&preview.empty(),
+          "No export folder before a checked fit, leaked home path or exported seed");
+    controller.select(F::recovery_source,"radio");
+    check(controller.field(F::recovery_predictions).text.find(directory+"/")!=status.npos&&
+          !controller.enabled(C::recovery_export_tle),"Missing live folder or ordinary TLE offered as a new fit");
     controller.select(F::recovery_source,"discover_radio");
     const auto id=std::to_string(fit.id);
     const auto& rows=controller.field(F::recovery_targets).records;
@@ -37,6 +53,73 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
     check(rows.size()==1&&rows.front().id==id&&forecast.find("Unknown #"+id)!=forecast.npos&&
           forecast.find("later pass checked")!=forecast.npos&&forecast.find("UTC · RX Hz")!=forecast.npos&&
           !controller.enabled(C::recovery_save),"Saved fit missing from target list or pass forecast");
+    check(forecast.find(directory+"/discovery/")!=forecast.npos&&preview.starts_with("LOCAL UNKNOWN "+id+" FT8\n")&&
+          controller.enabled(C::recovery_export_tle),"Missing checked fit or private prediction folder");
+    for(auto bad:{"","12.34","44909","-12","0"}) {
+        controller.edit(F::recovery_tle_number,bad);
+        check(!controller.enabled(C::recovery_export_tle)&&preview.empty()&&
+              status.find(directory+"/exports/")!=status.npos,"Bad/colliding ID still offered for export");
+    }
+    controller.edit(F::recovery_tle_number,"93210");
+    check(controller.enabled(C::recovery_export_tle)&&preview.find("1 93210U")!=preview.npos&&
+          preview.find("2 93210 ")!=preview.npos,"Unable to renumber a local fit");
+    std::istringstream input(preview);
+    std::string title,line1,line2,extra;
+    std::getline(input,title);std::getline(input,line1);std::getline(input,line2);
+    const satellite::Orbit imported(line1,line2);
+    check(!std::getline(input,extra)&&title.size()<=24&&line1.size()==69&&line2.size()==69&&
+          imported.norad()==93210&&std::abs(imported.epoch_utc()-fit.orbit.epoch_utc())<.000433,
+          "Export contains non-TLE metadata or wrong epoch");
+    const auto dir=root/"exports";
+    {std::ofstream blocker(dir);blocker<<"file instead of directory";}
+    controller.activate(C::recovery_export_tle);
+    check(status.find("Save failed")!=status.npos&&controller.enabled(C::recovery_export_tle),
+          "Failed write was reported as saved or destroyed the checked solution");
+    std::filesystem::remove(dir);
+    controller.activate(C::recovery_export_tle);
+#if defined(__linux__) || defined(__APPLE__)
+    // This isolated test process can write the first 32 bytes only. Exercise
+    // the actual short-write path for both formats without filling a disk.
+    {
+        struct Limit {
+            rlimit saved{};
+            using Handler=void(*)(int);
+            Handler handler;
+            Limit() {
+                check(getrlimit(RLIMIT_FSIZE,&saved)==0,"Cannot read test file limit");
+                handler=std::signal(SIGXFSZ,SIG_IGN);
+                rlimit small{32,saved.rlim_max};
+                check(handler!=SIG_ERR&&setrlimit(RLIMIT_FSIZE,&small)==0,"Cannot inject partial write");
+            }
+            ~Limit() {
+                if(setrlimit(RLIMIT_FSIZE,&saved)!=0)std::abort();
+                std::signal(SIGXFSZ,handler);
+            }
+        } limit;
+        const auto old=preview;
+        controller.activate(C::recovery_export_tle);
+        check(status.find("Save failed")!=status.npos&&controller.enabled(C::recovery_export_tle)&&
+              old==preview,"Short TLE write reported success or changed the preview");
+        bool rejected=false;
+        try {save_discovery(root,candidate(77,now),now);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected,"Short discovery write reported success");
+    }
+    for(const auto& file:std::filesystem::directory_iterator(root/"discovery"))
+        check(file.path().extension()==".orbit"&&file.path().filename().string().find("-77-")==std::string::npos,
+              "Short discovery write left a partial record");
+#endif
+    controller.activate(C::recovery_export_tle);
+    check(status.find("Saved recovered-")!=status.npos&&status.find(directory+"/exports/")!=status.npos,
+          "Missing TLE filename or output directory after save");
+    unsigned count=0;
+    for(const auto& file:std::filesystem::directory_iterator(dir)) {
+        std::ifstream data(file.path(),std::ios::binary);
+        const std::string contents((std::istreambuf_iterator<char>(data)),{});
+        check(file.path().extension()==".tle"&&contents==preview,"Saved TLE differs from preview");
+        ++count;
+    }
+    check(count==2&&!satellite::load_latest(root).elements.contains(93210)&&load_discoveries(root,now).size()==1,
+          "Export overwrote another file or affected the active predictions");
     controller.select(F::recovery_projection,"globe");
     controller.edit(F::recovery_center,"145826000");
     controller.select(F::recovery_targets,id);
@@ -47,9 +130,20 @@ void follow_up(const DiscoveryOrbit& fit,double now) {
     controller.select(F::recovery_source,"discover_sim");
     check(rows.empty()&&forecast.find("Unknown #"+id)==forecast.npos&&!controller.enabled(C::recovery_save),
           "Simulation inherited a saved live discovery");
+    check(preview.empty()&&!controller.enabled(C::recovery_export_tle),"Simulation inherited a live TLE");
+    save_discovery(root,candidate(1,now-60),now);
     controller.select(F::recovery_source,"discover_radio");
-    check(rows.size()==1&&rows.front().id==id,"Saved fit failed to reload after simulation");
+    check(rows.size()==2&&controller.field(F::recovery_tle_target).options.size()==2,"Missing export choices");
+    controller.select(F::recovery_targets,"1");
+    check(preview.starts_with("LOCAL UNKNOWN 1 "),"Selecting a discovery did not focus its TLE");
+    controller.select(F::recovery_tle_target,"unknown-"+id);
+    check(preview.starts_with("LOCAL UNKNOWN "+id+" ")&&!controller.running()&&
+          !controller.field(F::recovery_probe).checked,"TLE selection changed the radio or selected the wrong fit");
     now+=29.*86400.;
+    controller.activate(C::recovery_export_tle);
+    check(preview.empty()&&!controller.enabled(C::recovery_export_tle)&&
+          std::distance(std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{})==2,
+          "Click after expiry exported an obsolete prediction");
     controller.poll(true);
     check(rows.empty()&&forecast.find("Unknown #"+id)==forecast.npos,"Expired discovery stayed in the forecast");
 }
@@ -111,6 +205,7 @@ int main() try {
     for(auto bad:{invalid_id,stale,weak,poor_fit,poor_check}) {
         bool rejected=false;try {save_discovery(root,bad,now);}catch(const std::invalid_argument&) {rejected=true;}
         check(rejected,"unverified or out-of-policy orbit was stored");
+        check(export_choices({&bad,1},{},false,now).empty(),"Rejected discovery available for export");
     }
     auto malformed=root/"discovery"/"unknown-2026-12-24-00_00_00-99004-0.orbit";
     const auto other=save_discovery(home/"other",candidate(99004,now),now);

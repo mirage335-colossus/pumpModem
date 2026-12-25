@@ -103,6 +103,11 @@ void developer_route() {
     const auto& plot=find([](const auto& c){return c.bitmap==ui::Bitmap::recovery_scan;});
     const auto& evidence=find([](const auto& c){return c.field==F::recovery_results;});
     const auto& predictions=find([](const auto& c){return c.field==F::recovery_predictions;});
+    const auto& tle_target=find([](const auto& c){return c.field==F::recovery_tle_target;});
+    const auto& tle_number=find([](const auto& c){return c.field==F::recovery_tle_number;});
+    const auto& tle_text=find([](const auto& c){return c.field==F::recovery_tle_text;});
+    const auto& tle_status=find([](const auto& c){return c.field==F::recovery_tle_status;});
+    const auto& export_tle=find([](const auto& c){return c.command==C::recovery_export_tle;});
     const auto& save=find([](const auto& c){return c.command==C::recovery_save;});
     const auto& discard=find([](const auto& c){return c.command==C::recovery_discard;});
     const auto& start=find([](const auto& c){return c.command==C::recovery_start;});
@@ -123,28 +128,43 @@ void developer_route() {
     check(app.field(F::recovery_source).selected=="simulation"&&app.field(F::recovery_range).selected=="amateur"&&
           !app.field(F::recovery_probe).checked&&!app.field(F::recovery_warning).text.empty(),
           "Recovery defaults or warning changed");
-    for(const auto tab:{C::recovery_show_survey,C::recovery_show_evidence,C::recovery_show_predictions,C::recovery_overview}) {
+    check(tle_text.read_only&&tle_text.copy_selection&&tle_text.multiline&&tle_text.scrollable&&
+          !tle_number.read_only&&tle_number.byte_limit==5,
+          "TLE preview must be copyable text with an editable bounded identifier");
+    for(const auto tab:{C::recovery_show_survey,C::recovery_show_evidence,C::recovery_show_predictions,
+                        C::recovery_show_tle,C::recovery_overview}) {
         app.activate(tab);
         check(!app.enabled(tab)&&app.control(map).visible==(tab==C::recovery_overview)&&
               app.control(plot).visible==(tab==C::recovery_show_survey)&&
               app.control(evidence).visible==(tab==C::recovery_overview||tab==C::recovery_show_evidence)&&
               app.control(predictions).visible==(tab==C::recovery_show_predictions)&&
-              app.control(save).visible==(tab==C::recovery_show_predictions)&&app.control(start).visible,
+              app.control(save).visible==(tab==C::recovery_show_predictions)&&
+              app.control(tle_target).visible==(tab==C::recovery_show_tle)&&
+              app.control(tle_number).visible==(tab==C::recovery_show_tle)&&
+              app.control(tle_text).visible==(tab==C::recovery_show_tle)&&
+              app.control(tle_status).visible==(tab==C::recovery_show_tle)&&
+              app.control(export_tle).visible==(tab==C::recovery_show_tle)&&app.control(start).visible,
               "Recovery subtab did not switch content or hid the launch control");
         check(!app.enabled(C::recovery_save)&&predictions.read_only,"Empty simulation allowed writing predictions");
+        check(!app.enabled(C::recovery_export_tle),"Unverified simulation allowed TLE export");
         check(app.control(discard).visible==(tab==C::recovery_show_predictions)&&!app.enabled(C::recovery_discard),
               "Unexpected prediction discard control");
         if(tab==C::recovery_show_predictions)
             check(app.control(save).label=="Save predictions"&&app.control_layout(save,880,636).frame.w>=150,
                   "Prediction save action is mislabeled or clipped at minimum size");
+        if(tab==C::recovery_show_tle)
+            check(app.control(export_tle).label=="Save TLE"&&app.control_layout(export_tle,880,636).frame.w>=140,
+                  "TLE export action is mislabeled or clipped at minimum size");
         for(const auto size:{app.window_sizing(),WindowSizing{ui::legacy_min_width,ui::legacy_min_height},WindowSizing{1920,1080}})
             check_layout(app,size.width,size.height);
     }
     app.select(F::recovery_source,"discover_sim");
-    for(const auto tab:{C::recovery_overview,C::recovery_show_survey,C::recovery_show_evidence,C::recovery_show_predictions}) {
+    for(const auto tab:{C::recovery_overview,C::recovery_show_survey,C::recovery_show_evidence,
+                        C::recovery_show_predictions,C::recovery_show_tle}) {
         app.activate(tab);
         check(app.control(map).visible==(tab==C::recovery_overview)&&app.control(rows).visible==(tab==C::recovery_overview)&&
               app.control(save).visible==(tab==C::recovery_show_predictions)&&
+              app.control(export_tle).visible==(tab==C::recovery_show_tle)&&
               app.control(plot).visible==(tab==C::recovery_show_survey),"Discovery showed catalog controls");
         for(const auto size:{WindowSizing{ui::legacy_min_width,ui::legacy_min_height},WindowSizing{1920,1080}})
             check_layout(app,size.width,size.height);

@@ -5,6 +5,7 @@
 #include "simulation.hpp"
 #include "tracker.hpp"
 #include "cold_track.hpp"
+#include "orbit_export.hpp"
 #include "discovery_fit.hpp"
 #include "datapump/satellite/storage.hpp"
 
@@ -79,6 +80,7 @@ struct Report {
     std::string status,events,progress;
     std::shared_ptr<const satellite::Predictions> learned;
     std::map<int,satellite::Orbit> recovered; // Local RX candidates only, never shared elements.
+    std::vector<CheckedOrbit> checked_orbits; // Blind fits with independent later reception only.
     double simulated_utc=0;
     std::vector<DiscoveryOrbit> discoveries;
     unsigned probes_sent=0;

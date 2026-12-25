@@ -65,14 +65,19 @@ bool recovery_field(ui::Field id) {
     return id>=ui::Field::recovery_warning&&id<=ui::Field::recovery_width;
 }
 bool recovery_tab(ui::Command command) {
-    return command>=ui::Command::recovery_overview&&command<=ui::Command::recovery_show_predictions;
+    return command>=ui::Command::recovery_overview&&command<=ui::Command::recovery_show_tle;
 }
 bool recovery_command(ui::Command command) {
     return command==ui::Command::recovery_start||command==ui::Command::recovery_clear||
-           command==ui::Command::recovery_save||command==ui::Command::recovery_discard||recovery_tab(command);
+           command==ui::Command::recovery_save||command==ui::Command::recovery_discard||
+           command==ui::Command::recovery_export_tle||recovery_tab(command);
 }
 bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
+    if(c.field==F::recovery_tle_target||c.field==F::recovery_tle_number||
+       c.field==F::recovery_tle_text||c.field==F::recovery_tle_status||
+       c.command==ui::Command::recovery_export_tle)
+        return tab==ui::Command::recovery_show_tle;
     if(c.field==F::recovery_center||c.field==F::recovery_width||
        c.field==F::recovery_tx_center||c.field==F::recovery_tx_width||c.field==F::recovery_no_hf)
         return discovery;
@@ -134,14 +139,20 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool d
     if(c.command==ui::Command::recovery_discard)return {x+w-352,y+149,168,26};
     if(recovery_tab(c.command)) {
         const int i=int(c.command)-int(ui::Command::recovery_overview);
-        return {x+i*116,y+(discovery?202:149),110,26};
+        const int width=std::min(110,std::max(82,(w-372)/5));
+        return {x+i*(width+4),y+(discovery?202:149),width,26};
     }
     const int body=discovery?235:182;
+    if(c.command==ui::Command::recovery_export_tle)return {x+w-156,y+body+18,156,28};
     const int plot=(h-body)*2/5;
     if(c.bitmap==ui::Bitmap::recovery_scan)return {x,y+body,w,plot};
     if(c.field==F::recovery_survey)return {x,y+body+plot+23,w,h-body-plot-23};
     if(c.field==F::recovery_predictions||(c.field==F::recovery_results&&tab==ui::Command::recovery_show_evidence))
         return {x,y+body+18,w,h-body-18};
+    if(c.field==F::recovery_tle_target)return {x,y+body+18,w-292,28};
+    if(c.field==F::recovery_tle_number)return {x+w-284,y+body+18,120,28};
+    if(c.field==F::recovery_tle_text)return {x,y+body+68,w,80};
+    if(c.field==F::recovery_tle_status)return {x,y+body+170,w,h-body-170};
     const int bottom=std::clamp(h/5,124,184);
     const int list=std::clamp(w/3,310,446);
     if(c.field==F::recovery_targets)return {x+w-list,y+body+23,list,h-bottom-body-46};
@@ -514,6 +525,7 @@ bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->recovering()&&recovery_field(field)) {
+        if(field==ui::Field::recovery_tle_number&&impl_->recovery_view!=ui::Command::recovery_show_tle)return;
         if(this->field(field).enabled)
             impl_->recovery.edit(field,std::move(text));
         return;
@@ -570,6 +582,7 @@ void Application::select(ui::Field field,std::string id) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
     if(impl_->recovering()&&field!=ui::Field::fast_mode) {
         if(field==ui::Field::recovery_targets&&impl_->recovery_view!=ui::Command::recovery_overview)return;
+        if(field==ui::Field::recovery_tle_target&&impl_->recovery_view!=ui::Command::recovery_show_tle)return;
         if(recovery_field(field)&&this->field(field).enabled) {
             impl_->recovery.select(field,std::move(id));
             if(field==ui::Field::recovery_source)impl_->recovery_view=ui::Command::recovery_overview;
@@ -1326,6 +1339,9 @@ const ui::FieldState& Application::field(ui::Field field) const {
 bool Application::enabled(ui::Command command) const {
     if((command==ui::Command::recovery_save||command==ui::Command::recovery_discard)&&
        impl_->recovery_view!=ui::Command::recovery_show_predictions)
+        return false;
+    if(command==ui::Command::recovery_export_tle&&
+       impl_->recovery_view!=ui::Command::recovery_show_tle)
         return false;
     if(recovery_tab(command))
         return impl_->recovering()&&impl_->developer_mode.checked&&!closing()&&impl_->recovery_view!=command;

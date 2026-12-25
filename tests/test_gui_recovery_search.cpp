@@ -329,12 +329,17 @@ void cold_run_and_clear() {
     require(!c.running()&&!c.enabled(C::recovery_save)&&
         c.field(F::recovery_predictions).text.find("Later reception verified")!=std::string::npos,
         "No-orbit controller did not stop with a verified simulated forecast");
+    require(c.enabled(C::recovery_export_tle)&&c.field(F::recovery_tle_text).text.starts_with("SIM TO-108")&&
+            c.field(F::recovery_tle_status).text.find("Simulation only")!=std::string::npos,
+            "Checked simulated orbit missing from separate TLE preview");
     const auto& records=c.field(F::recovery_targets).records;
     require(std::ranges::any_of(records,[](const auto& row) {
         return row.cells.at(1).text.find("fit · sim UTC")!=std::string::npos;
     }),"Cold map did not receive a fitted orbit");
     c.select(F::recovery_projection,"globe");
     c.activate(C::recovery_clear);
+    require(!c.enabled(C::recovery_export_tle)&&c.field(F::recovery_tle_text).text.empty(),
+            "Cleared simulation retained a TLE");
     c.select(F::recovery_projection,"flat");
     require(!records.empty()&&std::ranges::all_of(records,[](const auto& row) {
         return row.cells.at(1).text.find("no recovered orbit")!=std::string::npos;

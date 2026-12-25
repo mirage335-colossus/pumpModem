@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -25,10 +26,8 @@ int digit(char c) {
     return c - '0';
 }
 
-std::string_view checked_line(std::string_view line, char number) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' '))
-        line.remove_suffix(1);
-    if (line.size() != 69 || line[0] != number || line[1] != ' ') invalid();
+char checksum(std::string_view line) {
+    if(line.size()!=68)invalid();
     int sum = 0;
     for (std::size_t i = 0; i < 68; ++i) {
         char c = line[i];
@@ -36,7 +35,14 @@ std::string_view checked_line(std::string_view line, char number) {
         else if (c == '-') ++sum;
         else if (!(c == ' ' || c == '+' || c == '.' || (c >= 'A' && c <= 'Z'))) invalid();
     }
-    if (sum % 10 != digit(line[68])) invalid();
+    return static_cast<char>('0'+sum%10);
+}
+
+std::string_view checked_line(std::string_view line, char number) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' '))
+        line.remove_suffix(1);
+    if (line.size() != 69 || line[0] != number || line[1] != ' ') invalid();
+    if (checksum(line.substr(0,68))!=line[68]) invalid();
     return line;
 }
 
@@ -93,6 +99,45 @@ double epoch(std::string_view s) {
          + fraction * (seconds_day / 100000000.0);
 }
 
+std::string fixed_number(double value, int precision, std::size_t width) {
+    if (!std::isfinite(value)) invalid();
+    std::array<char, 64> buffer{};
+    auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
+                                std::chars_format::fixed, precision);
+    if (result.ec != std::errc{}) invalid();
+    std::string out(buffer.data(), result.ptr);
+    if (out.size() > width) invalid();
+    out.insert(out.begin(), width - out.size(), ' ');
+    return out;
+}
+
+std::string digits(unsigned value, std::size_t width) {
+    auto text=std::to_string(value);
+    if(text.size()>width)invalid();
+    return std::string(width-text.size(),'0')+text;
+}
+
+std::string epoch_field(double utc) {
+    using namespace std::chrono;
+    // from_mean_elements bounds UTC to 1900–2200. Round to the nearest
+    // 864 us within that day, carrying into the next day before encoding YY.
+    const auto seconds=static_cast<long long>(std::floor(utc));
+    auto day=floor<days>(sys_seconds{std::chrono::seconds{seconds}});
+    const auto within=utc-duration_cast<std::chrono::seconds>(day.time_since_epoch()).count();
+    auto ticks=std::llround(within*100000000./seconds_day);
+    if(ticks==100000000) {day+=days{1};ticks=0;}
+    const auto year=year_month_day{day}.year();
+    if(int(year)<1957||int(year)>2056)invalid();
+    const auto ordinal=(day-sys_days{year/January/1}).count()+1;
+    return digits(int(year)%100,2)+digits(ordinal,3)+"."+digits(ticks,8);
+}
+
+std::string angle_field(double degrees) {
+    // The mean elements are already canonical. Don't round up to 360.
+    const auto units=std::llround(degrees*10000.)%3600000;
+    return fixed_number(units/10000.,4,8);
+}
+
 struct Vec {
     double x, y, z;
 };
@@ -143,6 +188,9 @@ struct Orbit::Impl {
     int id;
     double epoch,half_ndot;
     MeanElements mean;
+    // Present only for an orbit parsed from a catalog TLE. Fit trials avoid
+    // allocating or carrying source-record strings.
+    std::shared_ptr<const Elements> source_tle;
 
     Impl(int number, const std::string& label, double when, double inc, double node,
          double ecc, double arg, double anomaly, double motion, double bstar, double ndot, double nddot)
@@ -181,8 +229,10 @@ Orbit::Orbit(std::string_view line1, std::string_view line2) {
     double arg = decimal(b.substr(34,8));
     double anomaly = decimal(b.substr(43,8));
     double motion = decimal(b.substr(52,11));
-    impl_ = std::make_shared<Impl>(id, std::string(a.substr(2,5)), when, inc, node, ecc,
-                                  arg, anomaly, motion, bstar, ndot, nddot);
+    auto impl = std::make_shared<Impl>(id, std::string(a.substr(2,5)), when, inc, node, ecc,
+                                      arg, anomaly, motion, bstar, ndot, nddot);
+    impl->source_tle = std::make_shared<const Elements>(Elements{std::string(a),std::string(b)});
+    impl_ = std::move(impl);
 }
 
 Orbit Orbit::from_mean_elements(int norad, double when, double inc, double node,
@@ -205,6 +255,29 @@ double Orbit::epoch_utc() const { return impl_->epoch; }
 double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
 MeanElements Orbit::mean_elements() const { return impl_->mean; }
+
+Elements Orbit::tle(int number) const {
+    if (impl_->source_tle) {
+        if (number != impl_->id) invalid();
+        return *impl_->source_tle;
+    }
+    if (number < 1 || number > 99999) invalid();
+
+    const auto& m = impl_->mean;
+    const auto id=digits(number,5);
+    // No assigned international designator, fitted drag, derivatives or
+    // absolute revolution count. Use element set 1 and revolution 0.
+    std::string line1="1 "+id+"U          "+epoch_field(impl_->epoch)
+                    +"  .00000000  00000-0  00000-0 0    1";
+    const auto motion=fixed_number(m.revs_per_day,8,11);
+    if(decimal(motion)<=0)invalid();
+    std::string line2="2 "+id+" "+angle_field(m.inclination_deg)+" "+angle_field(m.node_deg)
+                    +" "+digits(std::llround(m.eccentricity*1e7),7)+" "+angle_field(m.perigee_deg)
+                    +" "+angle_field(m.mean_anomaly_deg)+" "+motion+"    0";
+    line1+=checksum(line1);
+    line2+=checksum(line2);
+    return {std::move(line1),std::move(line2)};
+}
 
 std::optional<Position> Orbit::at(double unix_time, Site site) const {
     if (!std::isfinite(unix_time) || !std::isfinite(site.latitude_deg) ||

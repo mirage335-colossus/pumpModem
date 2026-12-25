@@ -8,6 +8,49 @@ further software development. Recovery starts in **Simulation**, with
 transmission off. Entering it releases the ordinary modems and cancels any
 scheduled Matrix send.
 
+## Export a recovered orbit
+
+1. Open **TLE export** after a later pass has checked a blind orbital fit.
+   This works for **Unknown transponder** and for a named search without
+   usable elements. A provisional map pin, a short frequency track or an
+   adjustment to an existing orbit alone cannot supply a new element set.
+   Select a saved live discovery under the radio discovery source to export
+   it without starting another search.
+2. Choose **Recovered orbit**. Check the UTC epoch, last verification,
+   reference frequency and residuals. Independent mode fits have separate
+   entries. An association supported by both modes uses one shared fit.
+   The target name describes the search. Spacecraft identity is uncertain.
+3. Check **TLE number** against the destination tracker. Data Pump proposes
+   a temporary local number, even for a named search. Change it to an
+   unused value from 1 through 99999 if necessary. Data Pump reserves its
+   own catalog numbers. Another tracker might already use the proposed
+   number and replace an unrelated object on import. Reuse the same local
+   number for later revisions of the same track.
+4. Copy the preview or click **Save TLE**. **Export status** always shows
+   the folder, normally `~/.local/share/datapump/satellites-predictions/exports/`.
+   Each click writes a separate UTC-stamped `.tle` file. Its first line
+   begins with `LOCAL` for a radio observation or `SIM` for a simulation.
+   Simulations also use a `simulation-` filename. Keep those files for
+   tests. The normal prediction loader ignores the exports folder.
+   On POSIX systems the destination must support hard links to publish
+   completed files without overwriting earlier exports. If saving fails,
+   the preview remains available to copy or retry.
+5. Import the file into a tracker that accepts local SGP4 elements.
+   For a two-line input paste only lines 1 and 2 below the name. Set the
+   observer location, time, pass elevation threshold and radio frequencies
+   in that software. Compare the next rise, peak and Doppler with Recovery
+   at the same site and UTC. Verify a new pass before scheduling around it.
+
+The file contains orbital geometry. It omits receiver coordinates, decoded
+traffic, radio offsets, operating schedules and fit errors. A fitted
+reference frequency can include oscillator and uplink errors. Drag is
+unmeasured and modeled as zero. Recheck old fits, especially after long
+silences. The [export measurements](../_ref/satellite/Astra-6.3/unknown-orbit-discovery.md#standard-tle-export)
+separate the rounding error from the uncertainty of the original fit.
+**Predictions → Save predictions** still uses the full-precision local
+format and displays its own destination folder. Export does not arm,
+retune or automatically schedule a radio.
+
 ## Search without a catalog entry
 
 ### Try the example
@@ -245,9 +288,11 @@ Resume during the same application session with the same receiver, site
 and radius. Simulations have a separate history and resume at the saved
 simulated time with the same scenario, antenna and power. Starting a
 simulation without maintenance starts over. Closing Data Pump discards
-these local search estimates. **Save predictions** applies only to
-supported live learning tied to existing elements. It never publishes a
-blind estimate. See the [multi-day simulation results](../_ref/satellite/Astra-6.3/ao7-dormant-recovery.md)
+the in-memory search estimates. [Export the checked fit](#export-a-recovered-orbit)
+before clearing the search, changing targets or leaving Recovery.
+For named searches, **Save predictions** applies only to supported live
+learning tied to existing elements. It never publishes a blind estimate.
+See the [multi-day simulation results](../_ref/satellite/Astra-6.3/ao7-dormant-recovery.md)
 and the [original no-orbit trials](../_ref/satellite/Astra-6.3/cold-recovery.md).
 
 ## Reading the evidence

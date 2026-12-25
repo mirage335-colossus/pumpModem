@@ -1,5 +1,7 @@
 #pragma once
 
+#include "datapump/satellite/catalog.hpp"
+
 #include <memory>
 #include <limits>
 #include <optional>
@@ -59,6 +61,13 @@ public:
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period
     MeanElements mean_elements() const;
+    // Standard fixed-column, 69-character TLE records (without line endings).
+    // Catalog-derived orbits preserve their validated source records and may
+    // only be exported under that same catalog number. Directly recovered
+    // mean elements are rounded to the TLE field precision and use `number`.
+    // Throws std::invalid_argument when the requested number or fields cannot
+    // be represented by an ordinary five-digit, unclassified TLE.
+    Elements tle(int number) const;
     // TLE field 1.9, half the first derivative in revolutions/day².
     // Available to sensitivity experiments. SGP4 does not integrate it.
     double tle_half_ndot() const;

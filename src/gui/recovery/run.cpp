@@ -446,10 +446,12 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
             bool refresh=!solar||visits%20==0;
             if(!blind.empty()) {
                 report.recovered.clear();
+                report.checked_orbits.clear();
                 for(auto& [norad,acquisition]:blind) {
                     acquisition.advance(t,token);
                     if(token.stop_requested())break;
                     const auto& fit=acquisition.preferred();
+                    append_checked(report.checked_orbits,acquisition,s.targets);
                     const bool split=acquisition.relation()==Relation::different;
                     for(auto target:s.targets)if(satellite::catalog()[target].norad==norad) {
                         const auto& p=split?acquisition.independent(target)->progress():fit.progress();

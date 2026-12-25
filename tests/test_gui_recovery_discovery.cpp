@@ -147,6 +147,7 @@ void trial() {
             // elements, nominal RF or a known satellite ID to the receiver.
             const auto truth=satellite::Orbit::from_mean_elements(99001,1798070400.,89.1,219.3,.0012,77.1,143.7,15.18);
             const auto now=r.simulated_utc;
+            const auto choices=export_choices(r.discoveries,{},true,now);
             for(auto& f:r.discoveries) {
                 std::cout<<discovery_forecast(f,s.sky.site,now);
                 check(r.recovered.contains(f.id)&&f.id!=99001,"missing anonymous map orbit");
@@ -156,6 +157,30 @@ void trial() {
                 const auto passes=satellite::predict_passes(truth,s.sky.site,now,86400.,{},10.);
                 auto future=satellite::predict_passes(f.orbit,s.sky.site,now,86400.,{},10.);
                 check(!passes.empty()&&!future.empty(),"no future pass in independently checked prediction");
+                auto choice=std::ranges::find(choices,"unknown-"+std::to_string(f.id),&ExportChoice::key);
+                check(choice!=choices.end(),"checked anonymous orbit missing from TLE export");
+                TleFile file(choice->orbit,choice->suggested_number,true,choice->label);
+                std::istringstream data(file.text());
+                std::string title,line1,line2;
+                std::getline(data,title);std::getline(data,line1);std::getline(data,line2);
+                check(title.starts_with("SIM UNKNOWN ")&&title.size()<=24,"unmarked simulated TLE");
+                const satellite::Orbit parsed(line1,line2);
+                const auto rounded=satellite::predict_passes(parsed,s.sky.site,now,86400.,{},10.);
+                check(rounded.size()==future.size(),"rounding changed pass count");
+                double seconds=0,hz=0;
+                for(unsigned i=0;i<future.size();++i) {
+                    const auto& x=future[i];const auto& y=rounded[i];
+                    seconds=std::max({seconds,std::abs(x.start_utc-y.start_utc),std::abs(x.peak_utc-y.peak_utc),
+                                       std::abs(x.end_utc-y.end_utc)});
+                    for(double t=x.start_utc;t<x.end_utc;t+=5.) {
+                        auto a=parsed.at(t,s.sky.site),b=f.orbit.at(t,s.sky.site);
+                        check(a&&b,"TLE failed during a forecast pass");
+                        hz=std::max(hz,std::abs(a->range_rate_km_s-b->range_rate_km_s)*435.e6/299792.458);
+                    }
+                }
+                std::cout<<file.text()<<"24 h TLE rounding · "<<future.size()<<" passes · "<<seconds
+                         <<" s max · "<<hz<<" Hz max at 435 MHz"<<std::endl;
+                check(seconds<.10&&hz<1.,"TLE quantization degraded pass scheduling or Doppler");
                 const double err=std::abs(passes[0].peak_utc-future[0].peak_utc);
                 std::cout<<"Future peak error "<<err<<" s"<<std::endl;
                 check(err<10.,"later geometry failed independent forecast");

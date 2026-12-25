@@ -179,3 +179,56 @@ data. A simplex radio misses its own immediate return. Simulation
 exercises airtime and missed receive intervals, without fabricating
 a successful echo. The USB tests use a fake radio and audio device.
 They provide no live RF or link-budget measurement.
+
+## Standard TLE export
+
+The [Recovery export page](../../../docs/satellite-recovery.md#export-a-recovered-orbit)
+uses the fitted **SGP4 mean elements at their fitted epoch**. The model
+already supplies mean motion in revolutions per day, so the exporter
+does not reconstruct it from the perturbed orbital period. Epoch rounding
+uses 10⁻⁸ day ticks (864 µs) with midnight carry. The angles have four
+decimal places, eccentricity seven and mean motion eight. The serializer
+checks both 69-character records. See CelesTrak's
+[field layout](https://celestrak.org/NORAD/documentation/tle-fmt.php)
+and [epoch, designator and checksum conventions](https://celestrak.org/columns/v04n03/).
+
+The fit has no measured drag or revolution count. The export uses zero
+for BSTAR, both motion derivatives and revolution count, element set
+number 1 and a blank international designator. The numeric field is a
+local placeholder chosen for interoperability, never evidence of an
+official assignment. The conventional two-digit epoch covers 1957–2056.
+Data Pump keeps the internal orbit at full precision. Local phase, receiver
+bias, transponder operating modes and frequency offsets are outside the
+element set. Do not use an exported file to infer those quantities.
+
+### Interchange test
+
+The 2026-12-25 native `gui_recovery_discovery` regression reused the
+mixed-tone simulation above. Each later-checked fit was exported,
+parsed back and propagated from the end of the simulation for 24 hours at
+the original Cedar Park site. Both versions used the same 10° elevation
+cutoff. For each pair of predictions we compared rise, peak and set, and
+sampled range rate every five seconds while visible. The Doppler column
+uses 435 MHz to expose small changes in range rate. It is a calculated
+comparison frequency, not the simulated downlink frequency.
+
+| Recovered fit | Matched passes | Largest time change from rounding | Largest Doppler change from rounding | First future peak error of full fit versus simulated truth |
+|---|---:|---:|---:|---:|
+| FT4 | 3 | 0.000865 s | 0.0307 Hz | 0.0204 s |
+| Reversed FT8 | 3 | 0.00695 s | 0.1031 Hz | 0.1337 s |
+
+The two pairs of lines also passed a separate Python sgp4 2.25
+`verify_checksum` and strict `twoline2rv` parse. The package's WGS-72
+Satrec propagated both without errors at 0, 15, 60, 360, 720 and 1440 minutes
+from epoch. This was an external test only. The application uses the native
+implementation offline. A separate storage test compares the exact saved
+bytes with the preview and checks that exporting leaves both the local
+discovery store and operational predictions alone.
+
+These comparisons exercise two fits of the **same synthetic orbit**.
+Rounding was small on these particular passes. This is not a field estimate
+of Doppler error, a timing guarantee for a grazing pass, an identification
+test, or an acceptance test of a specific third-party modem. A common
+clock bias or a plausible but incorrect path can survive a single-station
+fit. Independent later passes and, where possible, a second receiving
+site remain valuable.
