@@ -2509,7 +2509,14 @@ void cb_ssb_without_pilots(bool hopping, bool beacon) {
     const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
     const auto& p=plan.profile;
     auto s=plan.search;
-    require(plan.fits && p.coded_mfsk && p.fsk_rate_hz()==62.5 && p.mean_word_seconds()<=2.561 &&
+    // FHSS searches one layout. At fixed RF, the extra candidate widths
+    // raise the six-window cutoff beyond the four-copy saturation bound,
+    // and five copies at 62.5 Bd exceed the receiver's work budget.
+    const auto fast=hopping ? p.fsk_rate_hz()==62.5 && p.mean_word_seconds()<=2.561 &&
+                              p.mfsk_interleave_depth()==1 :
+                              p.fsk_rate_hz()==31.25 && p.mean_word_seconds()<=5.121 &&
+                              p.mfsk_interleave_depth()==5;
+    require(plan.fits && p.coded_mfsk && fast && plan.estimated_receiver_work<=1. &&
             p.fhss.enabled()==hopping && s.carrier_radius_hz>=560. && s.carrier_radius_hz<=593.75 &&
             s.spread_bins*Profile::mfsk_bin_hz>=s.carrier_radius_hz && s.mfsk_windows()>1 &&
             !s.track_helper && !s.configured_start && !s.acquisition_window_samples &&
@@ -6307,6 +6314,72 @@ void no_accelerator_reception() {
             "CPU fallback lost physical closure or incorrectly reported GPU work");
 }
 
+void rolling_live_projection(bool require_device = false) {
+    using namespace datapump::matrix;
+    using detail::LongPower;
+    const Profile profile{.copies = 1, .cells_per_tone = 1600};
+    const auto key = datapump::Crypto::amateur();
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 9.375f, .workers = 2,
+        .compute = Compute::automatic, .keep_detector = false, .configured_start = true};
+    constexpr auto cells = LongPower::cells_per_checkpoint;
+    std::vector<Sample> fragment(LongPower::checkpoint_samples / 2);
+    std::mt19937 rng(69109);
+    std::normal_distribution<float> noise;
+    for (auto& sample : fragment) sample = {noise(rng), noise(rng)};
+    const auto split = [&](Receiver& rx, bool staged) {
+        require(rx.push(fragment).empty() &&
+                rx.processing().rolling_pending_samples == (staged ? fragment.size() : 0) &&
+                rx.processing().projection.units == (staged ? 0 : cells / 2),
+                "Rolling projection mishandled the partial live checkpoint");
+        require(rx.push(fragment).empty() && !rx.processing().rolling_pending_samples &&
+                rx.processing().projection.units == cells,
+                "Rolling projection did not commit exactly one complete live checkpoint");
+    };
+    search.projection_compute = StageCompute::cpu;
+    const auto cpu_bytes = estimate_workspace_bytes(profile, search, {});
+    Receiver host(profile, key, search);
+    split(host, false);
+
+    // A forced stage checks the build capability at construction. It must
+    // not need an adapter before a complete checkpoint is available.
+    search.projection_compute = StageCompute::accelerator;
+    std::optional<Receiver> forced;
+    try {
+        forced.emplace(profile, key, search);
+    } catch (const datapump::Error& error) {
+        if (require_device || std::string_view(error.what()).find("CPU-only build") == std::string_view::npos)
+            throw;
+    }
+    search.projection_compute = StageCompute::automatic;
+    Receiver automatic(profile, key, search);
+    split(automatic, forced.has_value());
+    require(estimate_workspace_bytes(profile, search, {}) ==
+                cpu_bytes + (forced ? LongPower::staging_bytes : 0),
+            "Live rolling admission missed the retained capture staging buffer");
+    require(automatic.push(fragment).empty(), "Incomplete rolling input supplied a decision");
+    automatic.discontinuity();
+    require(!automatic.processing().rolling_pending_samples, "Input gap preserved a partial checkpoint");
+    if (!require_device) return;
+
+    split(*forced, true);
+    require(forced->processing().projection_vulkan.units == cells &&
+            !forced->processing().host_projection_assignments,
+            "Explicit Vulkan stage with Auto scoring did not project the assembled checkpoint");
+    // Auto measures the CPU first. Feed many small pushes until the cost
+    // comparison has actually sampled a compatible physical adapter.
+    for (unsigned i = 0; i < 1024 && !automatic.processing().gpu_assignments(); ++i) {
+        require(automatic.push(fragment).empty() && automatic.push(fragment).empty(),
+                "A short live probe reached a complete word unexpectedly");
+    }
+    const auto stats = automatic.processing();
+    require(stats.host_projection_assignments && !stats.rolling_pending_samples &&
+            (stats.projection_vulkan.units || stats.projection_matrix_dft.units),
+            "Automatic live rolling projection never sampled the GPU");
+    std::cout << "Rolling live projection device " << stats.projection_device
+              << ", Auto GPU cells " << stats.projection_vulkan.units + stats.projection_matrix_dft.units
+              << ", all projected cells " << stats.projection.units << '\n';
+}
+
 void rolling_stationary_gpu_reception() {
     using namespace datapump::matrix;
     const Profile profile{.copies = 1, .cells_per_tone = 400};
@@ -8542,7 +8615,11 @@ void guarded_mfsk_reception() {
     const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
     auto search = plan_search_for_profile(link, p);
-    require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && plan.word_seconds <= 60.,
+    // Twelve copies cover the three possible interleaving widths at
+    // the specified reserve while keeping each word just over a minute.
+    require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && p.fsk_rate_hz() == 6.25 &&
+            p.copies == 12 && p.mfsk_interleave_depth() == 3 && plan.word_seconds <= 61.441 &&
+            plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1.,
             "50 MHz Auto lost the five-bin MFSK plan");
     search.acquisition_window_samples = unsigned(.48 * p.iq_rate());
     // Use both clock and RF error endpoints, with the declared diffuse
@@ -8796,23 +8873,44 @@ void matrix_satellite_carrier_tracking() {
         std::mt19937_64 random(seed);
         std::normal_distribution<double> noise;
         double phase = 0.;
-        for (unsigned word = 0; word < 4; ++word) {
-            const auto address = word * profile.address_step();
-            auto iq = modulate(profile, make_schedule(profile, key, address), word == 2 ? 173 : 341);
-            const auto scale = std::sqrt(profile.iq_rate_hz() * .5 /
-                std::pow(10., (word == 2 ? cn0 : 38) / 10.));
-            const double carrier = (seed == 1 ? 3.2 : -3.2) * profile.mfsk_frequency_bin_hz();
-            for (auto& sample : iq) {
-                const auto signal = word == 3 ? Sample{} : sample * std::polar(1.f, float(phase));
-                phase = std::remainder(phase + 2 * std::numbers::pi * carrier / profile.iq_rate_hz(),
-                    2 * std::numbers::pi);
-                sample = signal + Sample{float(noise(random) * scale), float(noise(random) * scale)};
-            }
-            const auto a = tracked.push(iq);
-            const auto b = baseline.push(iq);
-            require(a.size() == 1 && b.size() == 1, "Satellite retry lost the configured word calendar");
-            const auto& x = a.front();
-            const auto& y = b.front();
+        constexpr std::array<std::uint16_t, 3> data{341, 341, 173};
+        constexpr auto depth = data.size();
+        detail::TransmissionWordContext tx(profile, key, 0, std::nullopt, data);
+        const auto block = profile.block_samples();
+        // Leave enough real noise for the receiver to exclude all following
+        // widths before deciding the first physical quiet slot.
+        std::vector<Sample> iq(depth * block + profile.mfsk_history_span());
+        for (unsigned word = 0; word < depth; ++word) {
+            const auto frame = tx.prepare(word);
+            modulate_into(profile, frame.schedule, frame.payload, std::span(iq).subspan(word * block, block),
+                          1.f, frame.adjacent);
+        }
+        // Attenuate the last logical lane. Each physical word now
+        // contains parts of all three lanes.
+        const auto amplitude = float(std::pow(10., (cn0 - 38.) / 20.));
+        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+            const auto index = profile.mfsk_interleaved_tone(depth - 1, tone, depth);
+            for (auto& s : std::span(iq).subspan(index * profile.tone_samples(), profile.tone_samples()))
+                s *= amplitude;
+        }
+        const double carrier = (seed == 1 ? 3.2 : -3.2) * profile.mfsk_frequency_bin_hz();
+        const auto scale = std::sqrt(profile.iq_rate_hz() * .5 / std::pow(10., 38. / 10.));
+        for (auto& sample : iq) {
+            const auto signal = sample * std::polar(1.f, float(phase));
+            phase = std::remainder(phase + 2 * std::numbers::pi * carrier / profile.iq_rate_hz(),
+                2 * std::numbers::pi);
+            sample = signal + Sample{float(noise(random) * scale), float(noise(random) * scale)};
+        }
+        const auto a = tracked.push(iq);
+        const auto b = baseline.push(iq);
+        require(a.size() == depth + 1 && b.size() == depth + 1, "Satellite retry lost the configured word calendar");
+        for (unsigned word = 0; word <= depth; ++word) {
+            const auto& x = a[word];
+            const auto& y = b[word];
+            require(x.ordinal == word * profile.address_step() && y.ordinal == x.ordinal &&
+                    (word == depth || (x.mfsk_depth == depth && y.mfsk_depth == depth &&
+                                       x.mfsk_lane == word && y.mfsk_lane == word)),
+                    "Satellite retry changed the interleaved lane or address");
             require(!x.fhss_tracking_bins && !y.fhss_tracking_bins && !y.satellite_tracking_bins,
                     "Satellite retry was labeled as FHSS or enabled on the baseline");
             if (word < 2) {
@@ -8829,10 +8927,14 @@ void matrix_satellite_carrier_tracking() {
                             "Satellite retry labeled an incorrect or non-narrow DATA decision");
                     if (y.decision != Decision::data) ++rescued;
                 }
-                require(x.decision != Decision::data || x.payload == 173, "Satellite retry admitted wrong DATA");
+                require((x.decision == Decision::data && x.payload == 173) || x.decision == Decision::uncertain,
+                        "Satellite retry admitted wrong DATA or treated an erased lane as quiet");
+                require(y.decision == Decision::data || y.decision == Decision::uncertain,
+                        "Broad search treated an erased lane as quiet");
             } else {
-                require(x.decision != Decision::data && !x.satellite_tracking_bins,
-                        "Satellite retry admitted noise after DATA");
+                require(x.decision == Decision::complete && y.decision == Decision::complete &&
+                        !x.satellite_tracking_bins && x.scored_through == iq.size() && y.scored_through == iq.size(),
+                        "Satellite retry admitted noise or closed without checking all widths");
             }
         }
     }
@@ -9378,8 +9480,13 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--rolling-live-gpu") {
+            rolling_live_projection(true);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--no-accelerator") {
             no_accelerator_reception();
+            rolling_live_projection();
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
@@ -9535,6 +9642,7 @@ int main(int argc, const char* const* argv) {
         held_common_doppler_acquisition();
         merged_rolling_power();
         rolling_long_tone_utc_reception();
+        rolling_live_projection();
         rolling_stationary_gpu_reception();
         rolling_interleaved_tone_reception();
         spread_selection_plan();

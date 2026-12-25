@@ -248,6 +248,12 @@ struct DataNeighbors {
     DataTone previous_tone{}, next_tone{};
 };
 
+struct MfskGroup {
+    std::size_t first;
+    unsigned depth;
+    bool operator==(const MfskGroup&) const = default;
+};
+
 struct Profile {
     unsigned copies = 2;
     unsigned cells_per_tone = 1;
@@ -293,10 +299,93 @@ struct Profile {
         return mfsk_looks == 1 ? mfsk_base_look_samples() / 4 :
                mfsk_looks <= 10 ? mfsk_base_look_samples() / 2 : mfsk_base_look_samples();
     }
-    // Short words incur less than an eighth of a projection step of
-    // displacement even at full clock error. Charge that error directly.
-    constexpr unsigned mfsk_slopes(double ppm) const {
-        return max_word_samples() * ppm / (1.e6 - ppm) <= mfsk_projection_step() / 8. ? 1 : mfsk_clock_trials;
+    // Limit each group to four minutes of shared projection history.
+    // A complete keyed round never crosses a scheduled RF dwell.
+    static constexpr unsigned mfsk_max_depth = 7;
+    constexpr unsigned mfsk_interleave_depth() const {
+        if (!coded_mfsk || fhss.enabled() || copies < 2 || !max_word_samples()) return 1;
+        // A single 16 ms look needs the densest start and clock grid.
+        // Bound its aperture separately so very deep blind searches can
+        // keep up on integrated hardware. Still span seven 20.48 s words.
+        const unsigned seconds = tone_samples() == mfsk_look_samples ? 144 : 240;
+        return std::max(1u, std::min({mfsk_max_depth, copies, unsigned(seconds * iq_rate() / max_word_samples())}));
+    }
+    // Local transmit geometry only. Split an incomplete last group and
+    // its predecessor evenly, so 8 words at depth 7 become 4+4, not 7+1.
+    // The receiver searches the permutations without knowing this count.
+    constexpr MfskGroup mfsk_group(std::size_t data_words, std::size_t word) const {
+        const auto d = mfsk_interleave_depth();
+        if (word >= data_words || d == 1) return {word, 1};
+        if (data_words <= d) return {0, unsigned(data_words)};
+        const auto tail = unsigned(data_words % d);
+        const auto start = data_words - tail - d;
+        if (!tail || word < start) return {word - word % d, d};
+        const auto left = d == 2 ? 2u : (d + tail) / 2;
+        if (word < start + left) return {start, left};
+        return {start + left, d + tail - left};
+    }
+    // A matching whole round of a different layout can otherwise pass
+    // at high S/N. Each width gets a distinct visit permutation. 31 is
+    // prime, so strides 2..6 visit all 31 residues exactly once.
+    static constexpr unsigned mfsk_visit(unsigned depth, unsigned visit) {
+        static_assert(symbols == 32);
+        if (depth == mfsk_max_depth) return symbols - 1 - visit;
+        return visit == symbols - 1 ? visit : depth * visit % (symbols - 1);
+    }
+    constexpr std::size_t mfsk_interleaved_tone(std::size_t lane, std::size_t tone,
+                                                unsigned depth = 0) const {
+        if (!depth) depth = mfsk_interleave_depth();
+        const auto round = tone / symbols;
+        // Rotate by a coprime stride to break periodic relay/round lock.
+        // With only two copies, swapping the second round puts
+        // both copies of lane one next to each other in the middle.
+        const auto stride = copies == 2 ? 0u : depth % 2 ? 2u : depth - 1;
+        return (round * depth + (lane + stride * round) % depth) * symbols +
+               mfsk_visit(depth, unsigned(tone % symbols));
+    }
+    constexpr std::size_t mfsk_history_span() const {
+        return max_word_samples() * mfsk_interleave_depth();
+    }
+    // A fully erased group may precede a second, surviving group.
+    // Following k missed slots, only whole blocks and possibly the
+    // shorter half of a balanced pair can precede another group.
+    constexpr unsigned mfsk_following_depth(unsigned missed) const {
+        const auto d = mfsk_interleave_depth();
+        const auto left = missed % d;
+        if (!left) return d;
+        return left >= (d + 1) / 2 && left >= 2 ? left + 1 : 1;
+    }
+    constexpr unsigned receive_quiet_span(unsigned quiet) const {
+        if (!quiet) return 0;
+        const auto last = quiet - 1;
+        const auto d = mfsk_interleave_depth();
+        // The latest full boundary and the final possible balanced
+        // boundary dominate every earlier aperture in the same block.
+        return std::max(last - last % d + d, last + mfsk_following_depth(last));
+    }
+    constexpr unsigned receive_tail_slots(std::size_t data_words, unsigned quiet) const {
+        return data_words && mfsk_group(data_words, data_words - 1).depth > 1 ?
+            receive_quiet_span(quiet) : quiet;
+    }
+    // Size the clock grid by slip across the actual aperture. The blind
+    // start search absorbs a constant timing offset. With endpoints and
+    // zero included the centered residual is at most 3/4 of a projection
+    // step up to the grid limit. Keep the original single-layout grid.
+    constexpr unsigned mfsk_slopes_for(double ppm, unsigned depth) const {
+        const auto radius = max_word_samples() * depth * ppm / ((1.e6 - ppm) * mfsk_projection_step());
+        if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_clock_trials;
+        if (radius <= .5) return 1;
+        for (unsigned n = 3; n < mfsk_clock_trials; n += 2)
+            if (radius <= 1.5 * (n - 1)) return n;
+        return mfsk_clock_trials;
+    }
+    constexpr unsigned mfsk_slopes(double ppm, bool group = true) const {
+        return mfsk_slopes_for(ppm, group ? mfsk_interleave_depth() : 1);
+    }
+    constexpr unsigned mfsk_search_count(double ppm) const {
+        unsigned count = 0;
+        for (unsigned d = 1; d <= mfsk_interleave_depth(); ++d) count += mfsk_slopes_for(ppm, d);
+        return count;
     }
 
     ChannelAddress channel_address() const;

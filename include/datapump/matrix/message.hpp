@@ -16,6 +16,11 @@ namespace datapump::matrix {
 inline constexpr std::size_t message_text_limit = 64;
 inline constexpr std::size_t message_text_limit_max = 256;
 inline constexpr std::size_t max_acquisition_repeats = 8;
+// Local receive policy. No quiet count or end marker is sent on the wire.
+inline constexpr unsigned satellite_quiet_slots = 5;
+constexpr bool valid_quiet_slots(unsigned count) {
+    return count == 1 || count == 2 || count == satellite_quiet_slots;
+}
 // Outside the ten-bit payload range. Accepted only on an explicit TX train.
 inline constexpr std::uint16_t quiet_transmit_slot = 1024;
 inline constexpr std::string_view acquisition_text =
@@ -54,7 +59,7 @@ inline constexpr std::size_t private_xz_limit = private_file_limit + 64 * 1024;
 // The longest possible dictionary text exceeds the maximum packed file.
 inline constexpr std::size_t private_word_limit = (13 * private_text_limit + 9) / 10;
 inline constexpr std::size_t private_train_limit =
-    private_word_limit + max_acquisition_repeats * (message_word_limit() + 2);
+    private_word_limit + max_acquisition_repeats * (message_word_limit() + satellite_quiet_slots);
 
 struct PrivateMessage {
     Bytes text;

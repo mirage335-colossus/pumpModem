@@ -72,7 +72,8 @@ public:
             hold_until_=utc+dwell_;
     }
     Window window(std::size_t i,double carrier,double reference,bool learned,
-                  double radius,double word_seconds,double excess_hz,double utc) {
+                  double radius,double word_seconds,double excess_hz,double utc,
+                  unsigned depth=1,bool completing_rx=false) {
         const auto modes=satellite::catalog();
         if(i>=modes.size()||modes[i].geostationary()||modes[i].receive_only()||
            !std::isfinite(utc)||!std::isfinite(reference)||!std::isfinite(carrier)||
@@ -80,9 +81,9 @@ public:
            !std::isfinite(radius)||radius<100.||radius>1000.) {
             reset();return {};
         }
-        // Include acquisition from an arbitrary word phase, another full
-        // opportunity and time for CI-V plus pipeline latency.
-        const double dwell=std::max(20.,3.*word_seconds+3.);
+        // Keep the filter on a complete candidate group, with two more
+        // word periods for alignment and tracking plus CI-V/pipeline time.
+        const double dwell=std::max(20.,(2.+depth)*word_seconds+3.);
         if(offsets_.empty()||mode_!=i||carrier_!=carrier||learned_!=learned||
            radius!=radius_||dwell!=dwell_||std::abs(reference_-reference)>25.||
            utc<last_||utc-last_>dwell) {
@@ -92,7 +93,7 @@ public:
             plan(modes[i],excess_hz);
         }
         last_=utc;
-        if(utc>=hold_until_&&utc-since_>=dwell_*(index_?1.:learned_?4.:2.)) {
+        if(!completing_rx&&utc>=hold_until_&&utc-since_>=dwell_*(index_?1.:learned_?4.:2.)) {
             since_=utc;
             if(index_)index_=0;
             else {

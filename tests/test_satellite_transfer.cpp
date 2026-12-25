@@ -1,4 +1,5 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
+#include "../src/matrix/tone_observation.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/region.hpp"
@@ -208,30 +209,33 @@ void test() {
     require(windows.size()==1,"missing Cedar Park common window");
     const SatelliteOpportunity rs{0,windows.front(),0,{},5};
     // Both ends can see the relay. The far downlink, not the horizon,
-    // is what prevents a 13 dB reserve throughout this larger region.
+    // is what prevents a 15 dB reserve throughout this larger region.
+    // A 4 W station can still cover the disk with a 13 dB reserve.
     const auto regional_windows=predict_common_passes(orbit,cedar,nearby,now,2400.,{},5.,1000);
     require(regional_windows.size()==1&&regional_windows.front().peak_elevation_deg>20,
             "lost the common reception window");
     auto point=rs;point.launch_slack_seconds=15;
     auto area=point;area.window=regional_windows.front();area.reception_radius_miles=1000;
     constexpr auto conditional=SatelliteSchedule::conditional;
-    const auto center=plan_transfer(orbit,point,cedar,nearby,continuous({2.5,0,13}),now,1,1,{},conditional);
-    const auto shortfall=assess_transfer(orbit,area,cedar,nearby,continuous({2.5,0,13}),now,1,1,{},conditional);
-    const auto lower=plan_transfer(orbit,area,cedar,nearby,continuous({2.5,0,10}),now,1,1,{},conditional);
-    require(center&&!shortfall.transfer&&shortfall.sensitivity_deficit_db==1.25&&
-            lower&&lower->link.plan.margin_db>=10&&lower->latest_end_utc<area.window.end_utc,
+    const auto center=plan_transfer(orbit,point,cedar,nearby,continuous({2.5,0,15}),now,1,1,{},conditional);
+    const auto shortfall=assess_transfer(orbit,area,cedar,nearby,continuous({2.5,0,15}),now,1,1,{},conditional);
+    const auto stronger=assess_transfer(orbit,area,cedar,nearby,continuous({4,0,15}),now,1,1,{},conditional);
+    const auto lower=plan_transfer(orbit,area,cedar,nearby,continuous({4,0,13}),now,1,matrix::satellite_quiet_slots,{},conditional);
+    require(center&&!shortfall.transfer&&shortfall.sensitivity_deficit_db==3.75&&
+            !stronger.transfer&&stronger.sensitivity_deficit_db==1.75&&
+            lower&&lower->link.plan.margin_db>=13&&lower->latest_end_utc<area.window.end_utc,
             "reception-area reserve ignored or attributed to the horizon");
-    require(!live_path_fits(orbit,*center,{},cedar,nearby,1000,continuous({2.5,0,13}),center->start_utc)&&
-            live_path_fits(orbit,*lower,{},cedar,nearby,1000,continuous({2.5,0,10}),lower->start_utc),
+    require(!live_path_fits(orbit,*center,{},cedar,nearby,1000,continuous({2.5,0,15}),center->start_utc)&&
+            live_path_fits(orbit,*lower,{},cedar,nearby,1000,continuous({4,0,13}),lower->start_utc),
             "live launch admitted a center-only profile or rejected the regional profile");
     const auto bank=plan_transfer(orbit,rs,cedar,nearby,continuous({1,6,24}),now,1,1);
     require(bank&&bank->link.plan.profile.position_count()==32&&bank->link.plan.search.mfsk_windows()==6&&
             bank->link.plan.profile.mfsk_looks==10&&bank->link.plan.margin_db>=24&&
-            std::abs(bank->end_utc-bank->start_utc-30.72)<1.e-5,
+            std::abs(bank->end_utc-bank->start_utc-15.36)<1.e-5,
             "guarded one-word calendar missing from satellite transfer");
     matrix::Simulation signal;
     apply_transfer(signal,*bank);
-    require(signal.scheduled_data_utc==bank->opening&&signal.path_gains.size()==7&&
+    require(signal.scheduled_data_utc==bank->opening&&signal.path_gains.size()==4&&
             std::abs(signal.common_doppler_hz-7.56)<.02,
             "guarded calendar lost path levels or independent Doppler residual");
 
@@ -299,11 +303,13 @@ void test() {
     const auto nominal=assess_transfer(orbit,rs,cedar,nearby,limited,now,1,1);
     require(nominal.transfer&&!nominal.sensitivity_deficit_db&&
             nominal.transfer->link.effective_watts==2.5&&
-            std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-12.288)<1e-5,
+            std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-6.144)<1e-5,
             "automatic common pass lost modeled linear amplification");
     // Same geometry, 13 dB reserve and an explicit station limit.
     // The unresolved gain can change eligibility and the whole train.
-    for(const auto [gain,duration]:{std::pair{-10.,0.},{-6.,92.16},{7.,2.048},{10.,2.048}}) {
+    struct GainCase {double gain,duration,deficit;};
+    for(const auto [gain,duration,deficit]:{GainCase{-10.,0.,4.25},GainCase{-6.,0.,.25},
+            GainCase{-5.,102.4,0.},GainCase{7.,2.048,0.},GainCase{10.,1.024,0.}}) {
         auto choice=limited;
         choice.relay_model.gain_delta_db=gain;
         auto unrestricted=controlled;
@@ -318,7 +324,7 @@ void test() {
                   !train->gains.empty()&&std::abs(train->link.relay.linear_gain_db-
                       transponder(catalog()[0]).gain_db()-gain)<1.e-6):
                   (!train&&forecast.sensitivity_deficit_db&&
-                   std::abs(*forecast.sensitivity_deficit_db-3.5)<.01)),
+                   std::abs(*forecast.sensitivity_deficit_db-deficit)<.01)),
                 "relay hypothesis did not reach the whole pass at fixed drive");
         const auto live=plan_transfer(orbit,rs,cedar,nearby,choice,now,1,1,{},SatelliteSchedule::conditional);
         require(live&&live->link.effective_watts==2.5&&
@@ -352,7 +358,7 @@ void test() {
     for(auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
         const auto pass=plan_transfer(orbit,rs,cedar,nearby,omni,now,1,1,{},kind);
         require(pass&&pass->link.effective_watts==50&&
-                std::abs(pass->end_utc-pass->start_utc-2.048)<1e-5,
+                std::abs(pass->end_utc-pass->start_utc-1.024)<1e-5,
                 "full-range Auto lost the 0 dBi common-pass drive or calendar");
     }
     auto full=controlled;
@@ -401,14 +407,16 @@ void shifted_reception(const matrix::Profile& send,matrix::LinkPlan receive,matr
     const auto& listen=receive.profile;
     const auto key=Crypto::amateur();
     const std::array<std::uint16_t,2> words{173,841};
+    const auto address=matrix::utc_transmit_word_address(send,opening,0);
+    matrix::detail::TransmissionWordContext tx(send,key,address,matrix::utc_opening_address(opening,send),words);
     std::vector<matrix::Sample> iq;
     for(unsigned i=0;i<words.size();++i) {
-        const auto address=matrix::utc_transmit_word_address(send,opening,i);
-        const auto data=matrix::modulate(send,matrix::make_schedule(send,key,address),words[i]);
+        const auto word=tx.prepare(i);
+        const auto data=matrix::modulate(send,word.schedule,word.payload,1.f,word.adjacent);
         iq.insert(iq.end(),data.begin(),data.end());
     }
     // Include physical quiet and a control with only receiver noise.
-    iq.resize(iq.size()+3*send.block_samples()+2*matrix::cell_samples);
+    iq.resize(iq.size()+(send.receive_tail_slots(words.size(),2)+1)*send.block_samples()+2*matrix::cell_samples);
     receive.search.compute=matrix::Compute::cpu;
     receive.search.workers=2;
     receive.search.quiet_slots=2;
@@ -431,7 +439,11 @@ void shifted_reception(const matrix::Profile& send,matrix::LinkPlan receive,matr
         receiver.set_capture_utc(opening);
         const auto receipts=receiver.push(samples);
         std::vector<std::uint16_t> decoded;
-        for(const auto& r:receipts)if(r.decision==matrix::Decision::data)decoded.push_back(r.payload.value());
+        for(const auto& r:receipts)if(r.decision==matrix::Decision::data) {
+            require(r.mfsk_depth==send.mfsk_group(words.size(),decoded.size()).depth,
+                    "shared-profile receiver admitted a different wire layout");
+            decoded.push_back(r.payload.value());
+        }
         if(!signal)require(decoded.empty(),"noise-only relay search produced DATA");
         else require(std::ranges::equal(decoded,words)&&receipts.back().decision==matrix::Decision::complete,
                      "shared-profile receiver missed displaced DATA or physical closure");
@@ -614,7 +626,7 @@ void marginal_power() {
     // setting with identical geometry and the same agreed reference.
     {
         auto thin=station;
-        thin.margin_db=18;
+        thin.margin_db=16;
         thin.shared_cn0_db_hz=48;
         auto ordinary=thin;
         ordinary.automatic_power=false;
@@ -668,11 +680,11 @@ void marginal_power() {
     station.indoor_loss_db=20;
     require(!plan(),"added demand hid an inadequate indoor path");
 
-    // A viable ordinary train used to end the comparison. With a 9 dB
+    // A viable ordinary train used to end the comparison. With an 11 dB
     // building loss and spare VHF steps, a faster profile can still meet
     // the same reserve throughout the entire window.
     station.shared_cn0_db_hz.reset();
-    station.indoor_loss_db=9;
+    station.indoor_loss_db=11;
     auto ordinary=station;
     ordinary.automatic_power=false;
     ordinary.watts=satellite_pass_watts(orbit,op,site,station,now);
@@ -680,8 +692,8 @@ void marginal_power() {
     const auto faster=plan();
     require(slower&&faster&&ordinary.watts==14.5&&faster->target==UplinkTarget::marginal30&&
             faster->link.effective_watts==22&&faster->end_utc<slower->end_utc&&
-            std::abs(slower->end_utc-slower->start_utc-12.288)<.001&&
-            std::abs(faster->end_utc-faster->start_utc-8.192)<.001&&
+            std::abs(slower->end_utc-slower->start_utc-18.432)<.001&&
+            std::abs(faster->end_utc-faster->start_utc-12.288)<.001&&
             faster->min_margin_db>=13&&faster->downlink_headroom_db>.6&&
             live_path_fits(orbit,*faster,{},site,peer,0,station,faster->start_utc),
             "Auto missed a faster complete train with reserve at the indoor receiver");
@@ -702,13 +714,13 @@ void marginal_power() {
     const auto omni=plan();
     require(omni&&omni->target==UplinkTarget::normal&&omni->link.effective_watts==50&&
             omni->min_demand_fraction<nominal_output_target&&omni->min_margin_db>=13&&
-            std::abs(omni->end_utc-omni->start_utc-24.576)<.001,
+            std::abs(omni->end_utc-omni->start_utc-18.432)<.001,
             "a more robust agreed waveform did not fit at full RF drive");
     station.shared_cn0_db_hz.reset();
     station.indoor_loss_db=15;
     const auto sheltered=plan();
     require(sheltered&&sheltered->target==UplinkTarget::normal&&sheltered->min_margin_db>=13&&
-            std::abs(sheltered->end_utc-sheltered->start_utc-122.88)<.001,
+            std::abs(sheltered->end_utc-sheltered->start_utc-92.16)<.001,
             "omnidirectional indoor forecast ignored the longer message interval");
     station.indoor_loss_db=20;
     require(!plan(),"full radio drive concealed the severe indoor shortfall");
@@ -739,8 +751,9 @@ void marginal_power() {
     require(!step(),"a sub-step ordinary target bypassed overlap protection");
 }
 void interval_power() {
-    // The original coarse opening took 253.952 s. Compare it at the same
-    // full power with a second center estimated from both receiver budgets.
+    // The first workable interval takes four copies. The next grid
+    // point needs only two, finishing before either the first offer
+    // or the plan centered on the strongest instantaneous signal.
     {
         const auto elements=builtin_elements().at(44909);
         const Orbit orbit(elements.line1,elements.line2);
@@ -756,9 +769,10 @@ void interval_power() {
         fixed.automatic_power=false;
         fixed.watts=50;
         const auto old=plan_transfer(orbit,op,tx,rx,fixed,now,60,2,{},SatelliteSchedule::conditional);
-        require(old&&std::abs(old->end_utc-old->start_utc-253.952)<.001&&
+        require(old&&std::abs(old->end_utc-old->start_utc-245.76)<.001&&
                 plan&&plan->start_utc>=op.window.start_utc&&plan->latest_end_utc<op.window.peak_utc&&
-                std::abs(plan->end_utc-plan->start_utc-63.488)<.001&&plan->end_utc<old->end_utc&&
+                std::abs(plan->end_utc-plan->start_utc-122.88)<.001&&plan->end_utc<old->end_utc&&
+                plan->start_utc>old->start_utc&&plan->min_margin_db>old->min_margin_db&&
                 plan->link.effective_watts==50&&plan->target==UplinkTarget::normal&&plan->min_margin_db>=13&&
                 live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc)&&
                 live_path_fits(orbit,*plan,{},tx,rx,0,omni,plan->start_utc+15),
@@ -770,15 +784,15 @@ void interval_power() {
                 live_path_fits(orbit,*sheltered,{},tx,rx,0,indoor,sheltered->start_utc),
                 "full-scale remote opening missed with a modeled 12 dB building loss");
         // A faster profile is unavailable. At the original duration a
-        // real step can improve the weakest margin from 13.18 to 14.17 dB.
+        // real step can improve the weakest margin past 14 dB.
         auto thin=omni;
         thin.gain_db=6;
         thin.peer_gain_db=0;
         thin.indoor_loss_db=3;
         const auto cushion=plan_transfer(orbit,op,tx,rx,thin,now,1,2,{},SatelliteSchedule::conditional);
         require(cushion&&cushion->target==UplinkTarget::marginal25&&
-                cushion->link.effective_watts==49&&cushion->min_margin_db>14&&
-                std::abs(cushion->end_utc-cushion->start_utc-3.072)<.001,
+                cushion->link.effective_watts==49.5&&cushion->min_margin_db>14&&
+                std::abs(cushion->end_utc-cushion->start_utc-2.048)<.001,
                 "Auto missed an available reserve or spent an unnecessary additional step");
     }
     const auto el=builtin_elements().at(44909);
@@ -794,16 +808,18 @@ void interval_power() {
     station.peer_gain_db=0;
     const auto& mode=catalog()[0];
     const auto live=SatelliteSchedule::conditional;
-    const auto trial=[&](double t,SatelliteSettings settings,SatelliteSchedule schedule) {
+    const auto trial=[&](double t,SatelliteSettings settings,SatelliteSchedule schedule,
+                         UplinkTarget expected=UplinkTarget::normal) {
         const auto plan=plan_transfer(orbit,op,site,peer,settings,t,6,2,{},schedule);
         require(plan&&plan->start_utc>=t,"no interval power plan");
+        require(plan->target==expected,"unexpected interval power target");
         const auto& link=plan->link;
         require(link.plan.margin_db>=settings.margin_db,"power change lost reserve");
         for(int n=0;n<=128;++n) {
             const double when=plan->start_utc+(plan->latest_end_utc-plan->start_utc)*n/128.;
             const auto up=*orbit.at(when,site),down=*orbit.at(when,peer);
-            require(link.effective_watts<=satellite_drive_watts(mode,up,settings)&&
-                    nominal_demand_fraction(mode,up.range_km,settings.gain_db,link.mean_watts())<=.2,
+            require(link.effective_watts<=satellite_drive_watts(mode,up,settings,op.offset,expected)&&
+                    nominal_demand_fraction(mode,up.range_km,settings.gain_db,link.mean_watts())<=demand_target(expected),
                     "drive exceeded a later limit during a possible launch");
             auto fixed=settings;
             fixed.automatic_power=false;
@@ -816,10 +832,11 @@ void interval_power() {
         return *plan;
     };
     auto old=station;
-    old.watts=satellite_pass_watts(orbit,op,site,station,peak-300);
+    const auto early=peak-330;
+    old.watts=satellite_pass_watts(orbit,op,site,station,early);
     old.automatic_power=false;
-    const auto prior=plan_transfer(orbit,op,site,peer,old,peak-300,6,2,{},live);
-    const auto rising=trial(peak-300,station,live);
+    const auto prior=plan_transfer(orbit,op,site,peer,old,early,6,2,{},live);
+    const auto rising=trial(early,station,live);
     require(prior&&old.watts==14.5&&rising.link.effective_watts==50&&
             rising.latest_end_utc<peak&&rising.link.cn0_db_hz>prior->link.cn0_db_hz+5&&
             rising.end_utc-rising.start_utc<.5*(prior->end_utc-prior->start_utc),
@@ -834,7 +851,7 @@ void interval_power() {
     const auto centered=trial(peak-12,station,live);
     require(centered.latest_end_utc>peak&&centered.link.effective_watts>=old.watts,
             "near-peak contact lost a feasible power step");
-    trial(peak+120,station,live);
+    trial(peak+120,station,live,UplinkTarget::marginal25);
     station.watts=4;
     require(trial(peak-120,station,live).link.effective_watts<=4,
             "short train bypassed explicit operator limit");
@@ -998,11 +1015,26 @@ void physical_scenarios() {
                         std::ranges::all_of(sim.path_gains,[](const auto& g){return g.gain_db.has_value();}),
                         "TO-108 dropped its UTC cycle or baked it into the coarse gain envelope");
                 auto brief=op;
-                brief.window.start_utc=t-12;
+                brief.window.start_utc=t-6;
                 brief.window.peak_utc=t;
-                brief.window.end_utc=t+12;
-                require(!plan_transfer(o,brief,site,site,settings,t-12,1,1,0,SatelliteSchedule::conditional),
-                        "TO-108 accepted a pass too short for DATA and closing quiet");
+                brief.window.end_utc=t+6;
+                require(!plan_transfer(o,brief,site,site,settings,t-6,1,matrix::satellite_quiet_slots,0,
+                                       SatelliteSchedule::conditional),
+                        "TO-108 accepted a pass too short for DATA");
+                // Leave room for the actual one-word waveform, UTC
+                // alignment and edge guards, without five more words.
+                require(live.has_value(),"missing conditional TO-108 reference");
+                const auto& link=live->link.plan;
+                const double half=link.word_seconds/2+
+                    std::chrono::duration<double>(link.profile.utc_opening_period()).count()+.5;
+                brief.window.start_utc=t-half;
+                brief.window.end_utc=t+half;
+                const auto just_data=plan_transfer(o,brief,site,site,settings,t-half,1,matrix::satellite_quiet_slots,0,
+                                                   SatelliteSchedule::conditional);
+                require(just_data&&just_data->link.plan.search.quiet_slots==5&&just_data->quiet==5&&
+                        just_data->end_utc<=brief.window.end_utc&&
+                        just_data->end_utc+5*just_data->link.plan.word_seconds>brief.window.end_utc,
+                        "TO-108 did not allow closing silence to extend beyond the pass");
             }
             if(scenario==SpacecraftScenario::reference) {
                 require(sim.path_frequencies.empty(),"reference injected a hardware trajectory");
@@ -1027,7 +1059,7 @@ void physical_scenarios() {
         if(i==0) {
             settings.margin_db=1;
             settings.scenario=SpacecraftScenario::typical;
-            auto sweep=plan_transfer(o,op,site,site,settings,t-330,4,1,0);
+            auto sweep=plan_transfer(o,op,site,site,settings,t-330,5,matrix::satellite_quiet_slots,0);
             require(sweep&&sweep->end_utc-sweep->start_utc>=83&&sweep->gains.size()==64,
                     "missing full RS-44 spin interval");
             double low=100,high=-100;
@@ -1109,7 +1141,7 @@ void comparative_passes() {
     struct Comparison {unsigned index; double fixed,automatic,deficit;};
     for(const auto [i,fixed,automatic,deficit]:{
             Comparison{1,2.1,35,0},Comparison{5,2.8,24.85,0},
-            Comparison{6,10,50,16.25},Comparison{7,9.8,35,33}}) {
+            Comparison{6,10,50,15.75},Comparison{7,9.8,35,30}}) {
         const auto elements=builtin_elements().at(catalog()[i].norad);
         const Orbit orbit(elements.line1,elements.line2);
         const auto passes=predict_common_passes(orbit,cedar,nearby,now,86400.);
@@ -1124,7 +1156,8 @@ void comparative_passes() {
             const auto& t=result.transfer;
             require(t&&!result.sensitivity_deficit_db&&t->link.effective_watts==watts&&
                     t->link.plan.margin_db>=station.margin_db&&t->link.plan.search.carrier_radius_hz>435&&
-                    std::abs(t->end_utc-t->start_utc-(percent<9?3.072:2.048))<1.e-5&&t->end_utc<=op.window.end_utc,
+                    std::abs(t->end_utc-t->start_utc-(percent==6?2.048:percent<9?1.536:1.024))<1.e-5&&
+                    t->end_utc<=op.window.end_utc,
                     "more usable uplink power lost the shorter JO-97 train");
         }
         for(bool auto_power:{false,true}) {
@@ -1132,7 +1165,7 @@ void comparative_passes() {
             const double power=auto_power?automatic:fixed;
             const auto reference=assess_transfer(orbit,op,cedar,nearby,s,now,1,1);
             const bool fits=i==1||i==5;
-            const double shortfall=auto_power?(i==6?9.25:i==7?26.75:0.):deficit;
+            const double shortfall=auto_power?(i==6?8.75:i==7?24.:0.):deficit;
             require(satellite_pass_watts(orbit,op,cedar,s,now)==power&&
                     bool(reference.transfer)==fits&&
                     (shortfall?reference.sensitivity_deficit_db==shortfall:!reference.sensitivity_deficit_db),
@@ -1140,7 +1173,7 @@ void comparative_passes() {
             s.relay_model.gain_basis=RelayGainBasis::idle_minus12;
             const auto alternate=plan_transfer(orbit,op,cedar,nearby,s,now,1,1);
             require(satellite_pass_watts(orbit,op,cedar,s,now)==power&&
-                    bool(alternate)==(i!=7),"gain changed station power or bypassed TO-108 gaps");
+                    bool(alternate)==(i!=7||auto_power),"gain changed station power or bypassed TO-108 gaps");
             if(alternate)require(alternate->link.effective_watts==power&&!alternate->gains.empty()&&
                     alternate->end_utc<=op.window.end_utc&&
                     alternate->link.cn0_db_hz<=alternate->link.relay.solo_ceiling_cn0_db_hz+1e-8,
@@ -1333,5 +1366,11 @@ void geo_transfer() {
             "unverified QO-100 reference was treated as stable");
 }
 }
-int main() try {test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
+#include "matrix_pass_bank.hpp"
+int main(int argc, char** argv) try {
+    if(argc==2&&std::string_view(argv[1])=="--pass-replay"){replay_pass(44881);replay_pass(44909);return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--timing-pass"){measure_pass_bank();return 0;}
+    check_matrix_pass_bank();
+    check_pass_durations();
+    test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -199,7 +199,7 @@ Options parse(int argc, char** argv) {
                          "[--clock-ppm PPM] [--clock-trial PPM] [--clock-tolerance-ppm PPM] "
                          "[--drift HZ_PER_S] [--drift-trial HZ_PER_S] "
                          "[--covariance-width HZ] [--covariance-delay MS] "
-                         "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
+                         "[--quiet-slots 1|2|5] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "[--quiet-listen-seconds SECONDS]\n"
                          "--fec-channel accepts 1 to 5 lowercase ASCII letters or 1 to 5 digits.\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
@@ -597,8 +597,8 @@ Options parse(int argc, char** argv) {
         throw std::invalid_argument("A DATA outage RF return requires a declared oscillator and blind reception");
     if (options.data_outage && options.data_outage->reset_rf_phase && (!options.declaration || options.configured_start))
         throw std::invalid_argument("A DATA outage RF phase reset requires a declared oscillator and blind reception");
-    if (options.quiet_slots && *options.quiet_slots != 1 && *options.quiet_slots != 2)
-        throw std::invalid_argument("--quiet-slots must be one or two");
+    if (options.quiet_slots && !valid_quiet_slots(*options.quiet_slots))
+        throw std::invalid_argument("--quiet-slots must be one, two or five");
     if ((options.energy_cutoff && !std::isfinite(*options.energy_cutoff)) ||
         (options.coherent_cutoff && !std::isfinite(*options.coherent_cutoff)))
         throw std::invalid_argument("Decision cutoffs must be finite");
@@ -1044,10 +1044,19 @@ Trial run_trial(const Options& options, const Profile& profile, const std::optio
                 // The short SSB receiver compares the checkpoints of one
                 // tone before scoring its first blind group.
                 const auto startup_support = profile.short_ssb_rolling_waveform() ? profile.tone_samples() : fit;
-                const auto initial_samples = profile.block_samples() + (search.configured_start ? 0 : startup_support);
+                // Time both blind cursors at steady state. The first
+                // contiguous result can precede a whole block by minutes.
+                const auto span = profile.mfsk_interleave_depth() > 1 ?
+                    profile.mfsk_history_span() : profile.block_samples();
                 const auto clock_ppm = std::abs(search.clock_trial_ppm);
-                const auto clock_margin = std::size_t(std::ceil(profile.block_samples() * clock_ppm /
+                const auto clock_margin = std::size_t(std::ceil(span * clock_ppm /
                                                                  (1.e6 - clock_ppm)));
+                // Long MFSK symbols can exceed the one-second warm-up
+                // allowance. Include fit support and a whole onset group.
+                const auto initial_samples = profile.coded_mfsk ?
+                    receiver.processing().acquisition_fill_samples +
+                        (search.configured_start ? 0 : profile.tone_samples()) :
+                    span + (search.configured_start ? 0 : startup_support);
                 const auto warm_limit = initial_samples + clock_margin + static_cast<std::size_t>(std::ceil(iq_rate));
                 const auto step = search.fine_phase_search ? std::size_t{1} : profile.acquisition_step_samples();
                 feed_chunks(initial_samples);

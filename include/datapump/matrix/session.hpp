@@ -51,8 +51,8 @@ constexpr double peak_fraction(AveragePower power) {
 // Optional bounds for a single committed transmission, in absolute UTC.
 struct TransmitWindow {
     UtcTime earliest, latest_end;
-    // Silence needed to score physical message completion is included in
-    // the window, even though playback itself ends after the final word.
+    // Optional silent reservation following playback. Satellite reserves
+    // only RF time here and enforces its five-slot holdoff after unkeying.
     unsigned quiet_slots = 0;
     // Optional physical TX audio translation, relative to the ordinary
     // keyed carrier. Knots are evenly spaced from earliest to latest_end,
@@ -326,6 +326,9 @@ struct SessionUpdate {
     // Local capture provenance only. A late DATA decision must not hold
     // the dial of a different receiver window.
     std::optional<std::uint64_t> capture_tuning_generation{};
+    // Local receiver identity for a bank's tracked or closing update.
+    // Zero is the primary profile. Acquisition alone selects no calendar.
+    std::optional<std::size_t> receive_calendar{};
 };
 
 class CaptureOverflow : public Error {
@@ -388,6 +391,45 @@ struct ReceiveCalibration {
     double raw_hz(double corrected_hz) const { return (corrected_hz - shift_hz) / source_step(); }
 };
 
+struct ReceiveAlternative {
+    Profile profile;
+    Search search;
+};
+
+// One IQ stream. Alternative satellite calendars compete only until the
+// first DATA admission. That receiver owns all decisions through the last
+// physical quiet slot. A gap abandons the lock without emitting completion.
+class ReceiveBank {
+public:
+    static constexpr std::size_t max_alternatives = satellite_calendar_limit - 1;
+    // Shared IQ and capture dates, in addition to each receiver's workspace.
+    static std::uint64_t replay_workspace_bytes(const Profile&, std::span<const ReceiveAlternative>);
+    ReceiveBank(const Profile&, const Crypto&, const Search&,
+                std::span<const ReceiveAlternative> alternatives = {}, std::uint64_t monitor_bytes = 0);
+    ~ReceiveBank();
+    ReceiveBank(const ReceiveBank&) = delete;
+    ReceiveBank& operator=(const ReceiveBank&) = delete;
+    std::vector<Receipt> push(std::span<const Sample>, std::stop_token = {},
+                              std::size_t pending_capture_samples = 0);
+    // A push can close one calendar and acquire another. Publish each
+    // batch with its own update_index(), even without further live input.
+    void push_batches(std::span<const Sample>, std::stop_token, std::size_t pending_capture_samples,
+                      const std::function<void(std::vector<Receipt>)>& emit);
+    void set_capture_utc(UtcTime, std::optional<double> capture_uncertainty_seconds = {});
+    void discontinuity();
+    Processing processing() const;
+    // Per-calendar progress for diagnosing a slow search. After admission,
+    // only the winning calendar advances until the quiet boundary.
+    Processing calendar_processing(std::size_t index) const;
+    // Zero denotes the primary calendar. No index while acquiring.
+    std::optional<std::size_t> active_index() const;
+    // Includes the calendar which just delivered a physical completion.
+    std::optional<std::size_t> update_index() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 // Blocking session calls, intended for a native background worker.
 // exclusive_audio selects the raw hardware route for a paired USB radio.
 // Console capture retains its shared policy. Playback already opens the
@@ -400,7 +442,8 @@ void listen(const Profile&, const Crypto&, const Search&, std::string_view devic
             const audio::CaptureMonitor& = {}, bool exclusive_audio = false,
             const audio::ReceiveTuning& tuning = {},
             audio::ChannelMode channels = audio::ChannelMode::left_mono,
-            ReceiveCalibration calibration = {});
+            ReceiveCalibration calibration = {},
+            std::span<const ReceiveAlternative> alternatives = {});
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

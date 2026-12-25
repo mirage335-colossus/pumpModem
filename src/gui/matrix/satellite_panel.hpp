@@ -55,7 +55,7 @@ public:
     // Returns true on a new presentation snapshot or tuning decision.
     bool poll(double utc,bool visible,bool live,bool transmitting,
               std::optional<double> matrix_radius_hz={},double receiving_word_seconds=0,
-              const matrix::Profile* applied_profile=nullptr);
+              const matrix::Profile* applied_profile=nullptr,bool completing_rx=false);
     audio::ReceiveTuning matrix_tuning();
     void matrix_data(double utc,std::uint64_t generation);
     void stop();
@@ -86,7 +86,7 @@ public:
     std::string end_transmit();
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
-    bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
+    bool queue_transfer(std::size_t words,std::optional<unsigned> repeats={});
     bool geo_only() const;
     std::optional<ScanStation> scan_station() const {
         if(!site_chosen_||!predictions_.site)return {};
@@ -94,7 +94,8 @@ public:
     }
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
-    bool queue_live(double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats={},bool prefer_current=false);
+    bool queue_live(double utc,std::size_t words,std::optional<unsigned> repeats={},bool prefer_current=false,
+                    double remaining_quiet_seconds=0);
     const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
     const SatelliteTransfer* live_transfer() const {
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
@@ -116,6 +117,8 @@ public:
     std::optional<double> channel() const {return channel_;}
     std::optional<Qo100Station> tracking_converter() const;
     matrix::Interruption tracking_interruption() const;
+    bool automatic_pass_rx() const;
+    std::vector<matrix::LinkPlan> receive_plans() const;
     void commit_link(std::optional<double> accepted,std::string error={});
     std::string console_notice() const;
     static double now();
@@ -250,8 +253,8 @@ private:
     };
     std::optional<LiveTransferContext> live_context_;
     std::vector<std::string> live_choices() const;
-    bool schedule(SatelliteSchedule,double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats,
-                  bool prefer_current);
+    bool schedule(SatelliteSchedule,double utc,std::size_t words,std::optional<unsigned> repeats,
+                  bool prefer_current,double remaining_quiet_seconds=0);
     std::vector<satellite::Detection> fixes_;
     std::string link_summary_,handoff_warning_;
     std::optional<double> cn0_,watts_,transmitting_watts_;

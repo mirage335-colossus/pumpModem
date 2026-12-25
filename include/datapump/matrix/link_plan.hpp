@@ -29,6 +29,9 @@ struct IfRadio {
 // hypothesis changes the instantaneous link power or the keyed waveform.
 struct Interruption {
     double gap_seconds = 0, period_seconds = 0, on_seconds = 0;
+    // Optional UTC coded MFSK airtime floor for each word, independent of
+    // the physical losses above. Zero preserves ordinary rate selection.
+    double minimum_word_seconds = 0;
     bool operator==(const Interruption&) const = default;
     double surviving_fraction(double word_seconds, double tone_seconds) const;
 };

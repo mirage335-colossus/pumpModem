@@ -58,6 +58,72 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix interleaving and shared GPU scoring, 25 December 2026 UTC
+
+The [wire order](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
+changes for complete groups on eligible fixed-frequency profiles. Use
+matching builds. Placement checks cover lengths 1 through 28 and fades
+of 5 to 60 seconds. Reception tests include RS-44 power ratios, TO-108
+gaps, sample clock error, a missing continuation lane and capture restart.
+The [long HF cases](matrix-modem.md#receiver-cost-and-long-fades) separate
+blind listening cost from successful DATA and quiet recovery. No
+transmissions were made to qualify the changed waveform.
+
+The [device measurements](matrix-modem.md#coded-mfsk-device-scoring)
+include CPU and Vulkan comparisons on a local Radeon and a full RTX PRO
+6000 Blackwell. Both recovered identical DATA and closure decisions and
+passed the split-checkpoint projection test. Early Blackwell testing
+exposed a build failure when the simulation enumerated CUDA devices.
+The simulation now reads compute mode with the runtime attribute query
+specified in the [CUDA 13 release notes](https://docs.nvidia.com/cuda/archive/13.0.0/cuda-toolkit-release-notes/index.html).
+The CUDA 13.2 build passed. Device scoring used Vulkan.
+
+The [pass-duration check](matrix-satellite.md#pass-duration-and-matching)
+compares independent Auto choices with different local power, antenna
+gain, indoor loss and margin. Its native replay presents the listener
+with no choice of waveform from the sender. It uses 37 dB-Hz during
+signal, +97 Hz carrier offset, a capture clock 230 ms ahead and noise
+throughout. A blind TO-108 receiver tests four profiles against a
+276.48 s word with only two seconds of signal in seven. RS-44 tests
+five against 481.28 s with a complete 60 s central outage. Both recovered
+payload 173, reached five physical quiet slots and had zero gaps. The
+sender requested 13 dB reserve and the listener used 5 dB. These CPU
+replays exercise the scheduled waveform and receiver independently of the RF
+link model. They do not establish the relay's actual return strength.
+
+The full seven-profile AO-7 A search ran on a RunPod EPYC 9554 with
+27.2 CPU quota, 54 workers, 125 GB RAM limit and a full RTX PRO 6000
+Blackwell Server Edition (97,887 MiB, MIG disabled, driver 595.112.13,
+CUDA 13.2.86). After 4,358,144 samples of fill at 0.127 s/s, five
+1.024 s intervals took 0.249 s/s mean and 0.303 worst. Every profile
+advanced 40,960 samples with zero capture gaps and no message admitted.
+The rebalancer assigned 102,950,912 scoring units to CPU and 61,440 to
+Vulkan FP32, with 25 clean audits. This test was CPU dominated. The
+single-profile stress test above gave the GPU much larger batches.
+An earlier 24-worker Ryzen 5 PRO 5650U trial averaged 0.418 s/s on the
+same seven profiles. That run reported progress for the primary only.
+
+The original 93-word JO-97 attachment stopped fitting when the shortest
+word took 5.12 s. A shorter interleaved profile within the same seven
+choices restored the reservation. In the first concurrent run, continuous
+relay interruption replay exceeded 180 s. It passed separately in 166 s
+and the final `--continuous-replay` passed in 122 s.
+The [repeatable checks](building.md) separate the bounded phase sweep
+from the extended blind search. A [weak flat-channel replay](matrix-modem.md#flat-coherent-replay-at-the-reserve-boundary)
+also missed at the reserve boundary and passed with fresh noise. Its
+original admission and closure checks still apply.
+
+One earlier `matrix_assignment` timing check reported that a single slow
+round cost a device its share during concurrent long HF testing. A separate
+47-test Matrix rerun passed without that competing experiment. On the
+final pass-duration build, 46 of 47 Matrix checks passed together. The
+brief device-stall comparison failed under concurrent receiver load.
+CTest now serializes `matrix_assignment`. The unchanged test passed in
+47.17 s in isolation after regeneration. The 28 contract tests and the
+private streamed playback check passed. Run timing comparisons separately
+from other heavy loads. The short measurements do not establish
+unattended service or end-to-end delivery probabilities.
+
 ## FT4 weak-signal replay, 23 December 2026 Central
 
 The [Highland pass study](../_ref/satellite/Astra-6.3/rs44-highland-reception.md)

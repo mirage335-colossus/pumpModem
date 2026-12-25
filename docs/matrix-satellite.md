@@ -324,7 +324,7 @@ predictions clears this history. The scrollbar does not replay audio.
   Neither gives a confidence bound or includes the site's uncertainty.
 - **10b** tests one raw ten-bit word in the current or next common LEO
   window or the current GEO window,
-  including automatic acquisition repeats, gaps and closing silence. A
+  including automatic acquisition repeats and the gaps between bursts. A
   selected reception area applies to this estimate in both Live and Simulation.
   **−3 dB** means the planner found a whole train with 3 dB better downlink
   sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
@@ -367,15 +367,17 @@ For the bundled RS-44 example at Unix second 1797778980, Cedar Park to
 a station 3° south, Typical noise, 0 dBi and 13 dB reserve, set a
 **3 W** limit to reproduce the reference calculation. In this scenario the
 uplink is strong and the modeled downlink sets the limit. Auto selects
-31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word plus closure takes
-**8.19 s**. The [pass test](../tests/test_satellite_transfer.cpp)
+31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word occupies
+**4.10 s** of RF time. The [pass test](../tests/test_satellite_transfer.cpp)
 starts the search 20 minutes earlier and uses **2.5 W** as a fixed
-comparison, taking **12.29 s**. Both examples hold drive low to isolate
+comparison, taking **6.14 s** on air. Both examples hold drive low to isolate
 the waveform choice. **Auto** TX power can request much more.
 At a manually declared 1 W the instantaneous quote becomes
-6.25 Bd at 62.5 Hz and 30.72 s. With 1 W and 18 dB reserve the
-instantaneous fallback takes 655.36 s. The complete train then fails
-to fit the pass. Increasing reserve can change the waveform abruptly.
+6.25 Bd at 62.5 Hz and 15.36 s. With 1 W and 18 dB reserve the
+instantaneous fallback occupies 327.68 s. A whole-pass forecast must
+also sustain the required margin at the edges. The earlier 8.19 s,
+12.29 s, 30.72 s and 655.36 s comparisons each included a final
+one-word interval of listening. Increasing reserve can change the waveform abruptly.
 See the [one-way tests and their limits](../_ref/satellite/Astra-6.3/one-way-link-margin.md).
 
 For LEO, allow for both stations’ RF oscillators even if a receiver is
@@ -391,25 +393,26 @@ Both endpoints must agree on a supported profile. See the
 
 ### Matching two Matrix stations
 
-With **Auto**, the sender chooses a waveform for its whole message. A
-listening station can choose a different waveform from its own current
-path, even with the same key. For a planned LEO contact, agree on the
+Leave **Pass use** on **Auto · 50%** at both stations to search the same
+set of LEO waveforms. The receiver needs neither the number of words nor
+the sender's local pass schedule. For a planned contact, agree on the
 following before the pass.
 
 1. Select the same satellite and **Uplink Δ Hz** at both stations. Match
    the Matrix version, key, address epoch, FEC channel (including leading
-   zeroes), quiet interval and clock settings. Check both UTC clocks.
+   zeroes) and clock settings. Check both UTC clocks.
 2. Choose the same **Shared C/N₀** and [**Relay gaps**](#relay-gaps)
-   under **Pass and radio** and the same **Margin** in the top row.
-   For example, try 40 dB-Hz with 13 dB margin if both planned paths
+   under **Pass and radio**. With **Shared C/N₀** on Auto and pass
+   extension active, each station can set its own **Margin**. If using
+   an explicit reference, match Margin in the top row as well. For example,
+   try 40 dB-Hz with 13 dB margin if both planned paths
    support that level. The choices run from 20 to 55 dB-Hz. The number
    is a common reference for selecting a waveform, in dB-Hz, distinct
    from an FT report in dB. Both stations still configure their actual
    antenna, location, power and receiver correction independently.
-3. The receiving station selects **Track Matrix**. Check the rate,
-   spacing and waveform against the sending station's queued plan in
-   **Pass and radio**. A station with a weak return path can still
-   receive. The sender needs the agreed reference throughout its
+3. The receiving station selects **Track Matrix**. The scheduled plan
+   shows the matching receiver settings. A station with a weak return
+   path can still receive. The sender needs any explicit reference throughout its
    transmission. If there is no fit, check whether a lower shared
    reference leaves time for the longer waveform, or wait for a better pass.
 
@@ -421,6 +424,79 @@ either profile selection, a change in Auto radio power alone leaves
 the current receive stream running.
 See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/contact-planning.md).
 
+### Pass duration and matching
+
+One deep fade can erase a short message even if the interleaver spreads
+every word perfectly. Matrix Satellite therefore targets about half a
+typical pass in useful coded DATA. It increases repetitions within the
+waveform. It sends the message once, without filler, a length field, an
+end marker or an acknowledgement. The Console and GEO keep their separate
+timing policies.
+
+| Relay | Single-site passes | Median duration | Auto DATA target |
+| --- | ---: | ---: | ---: |
+| RS-44 | 376 | 929 s | 480 s |
+| JO-97 | 275 | 433 s | 225 s |
+| AO-7 A and B | 401 | 1,042 s | 540 s |
+| AO-73 | 307 | 498 s | 270 s |
+| FO-29 | 394 | 885 s | 420 s |
+| TO-108 | 317 | 531 s | 270 s |
+
+The reference sample uses the bundled elements at days 356–357 of 2026,
+two seven-day windows from each epoch, sites at 0°, 30°, 50° and 65° N,
+97° W, sea level, and complete rise and set crossings above 5°. The two
+AO-7 modes share one orbit. Rounded targets are public constants, so
+updating an element set or moving a station cannot silently change them.
+They estimate geometry only. They confer no permission to transmit.
+In particular, FO-29's published SSB/CW guidance still applies.
+
+Set the intended reception area when possible. In a [geometric comparison](../_ref/satellite/Astra-6.3/contact-planning.md#shared-visibility-for-half-pass-data)
+at 1,500 km, 81% of the overlapping site-pass pairs had enough common
+visibility for the target. Only 52% could fit it centered on the sender's
+own pass. This comparison excludes RF conditions and launch overhead.
+
+Each endpoint independently proposes word durations for 1, 2, 4, 8, 16,
+32, 64 and 128 words, rounding to the nearest public minimum and retaining
+up to seven distinct feasible profiles within the combined receiver work
+limit. Those counts guide the search. They impose no message format or
+length restriction.
+Auto uses a fixed 55 dB-Hz reference and 13 dB nominal reserve to select
+geometry. The sender then recomputes the physical margin with its own
+two-leg link budget and enforces its selected reserve. An
+explicit Shared C/N₀ replaces the reference and also sets a hard path
+requirement. The live receiver evaluates the public profiles against
+the same dated audio and follows a detected message through five scored
+quiet slots. It accounts for the combined DSP workspace before opening
+capture. When resources are scarce, both operators can choose one matching
+minimum in seconds per word instead. That choice cannot shorten silently.
+
+To allow for multiple opportunities to admit noise, the planner and
+receiver reserve the full seven-profile search even when a station
+chooses just one of these durations. The squared acquisition threshold
+increases by `2 ln(7)` before the additional clock, interleaver and
+frequency-window charges. This is the same approximate Gaussian-tail
+allowance used for other searches. It does not establish a measured
+false-alarm probability. After acquisition only the winning profile
+scores quiet. If that decision takes extra samples, the receiver replays
+the bounded, UTC-dated audio after the physical quiet boundary to check
+for a following message on a different profile.
+
+The sender tries whole-message durations nearest the target, including a
+shorter public choice if necessary. It checks UTC alignment, launch
+allowance, relay conditions, drive, courtesy and the full destination area
+over the proposed interval. A long message can require more time or a
+smaller service area. If none fits, it leaves the message unsent. The
+target is neither a fixed fraction of an individual pass nor a promise
+that a distant station can acquire a partial word. Stations with different
+FEC channels still share the amplifier and can interfere.
+
+**Shortest** restores local link-based selection. With this setting, agree
+on an explicit Shared C/N₀ or check the exact waveform at both ends.
+Turning Relay gaps Off also disables automatic extension. The quiet
+interval follows DATA and can last longer than the pass. A 480 s word
+needs at least 40 minutes of physical quiet for completion. Keep the
+receiver running. Quiet time does not hold PTT.
+
 ### Relay gaps
 
 Leave **Relay gaps** at **Auto** for the LEO defaults below. A short
@@ -430,7 +506,24 @@ complete tone placements survive at an unfavorable start time. The planner
 charges for those losses before comparing the remaining margin with your
 reserve. **Pass and radio** shows the word length, tone loss allowance and
 margins with and without the interruption. A longer message may require
-a different pass. Check the scheduled end including the closing silence.
+a different pass. The scheduled end marks the last DATA word.
+
+Matrix Satellite waits for **five consecutively scored quiet slots** before
+closing a message. The Console retains its own one- or two-slot setting.
+Leave the receiver running after the pass. A 20.48 s word needs another
+102.4 s of quiet observations. With [balanced groups](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
+of up to seven words, the receiver can need up to 184.32 s of capture
+after DATA to rule out a continuation hidden by four erased words. Auto holds
+the active receive channel for this check, subject to a bounded timeout
+and operator changes. A timeout, missing audio or loss of visibility alone
+cannot complete the message. A brief fade can still erase DATA, so a
+resumed message with a missing word remains incomplete.
+
+The transmitter releases PTT at the end of playback and waits through
+the quiet interval before another send. These slots consume no relay time.
+LEO scheduling can reserve the next opening after the remaining wait. For
+an attended GEO contact, let the interval finish before clicking Transmit.
+The receive decisions never trigger a reply, retry or power change.
 
 | Relay | What Auto allows for |
 | --- | --- |
@@ -606,9 +699,11 @@ live audio. **Sim FT4** changes distant callers separately. None of these
 choices increases a radio power setting.
 
 Try Reference spacecraft conditions and vary only gain first. In the
-RS-44 pass test above, −10 dB gave a **3.5 dB shortfall**, −6 dB took
-**92.16 s**, 0 dB took **12.29 s** and +10 dB took **2.05 s** at
-the same 2.5 W station limit. These are examples of uncertainty.
+RS-44 pass test above, −10 dB gives a **3.25 dB shortfall**, −6 dB takes
+**30.72 s**, 0 dB takes **6.14 s** and +10 dB takes **1.02 s** at
+the same 2.5 W station limit. Reserving an additional word for silence
+used to give 3.5 dB, 92.16 s, 12.29 s and 2.05 s respectively. A shorter
+RF window can admit a faster waveform. These are examples of uncertainty.
 A received call does not determine which gain fits your own uplink.
 The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md) explains
 which values have measurement support.
@@ -905,7 +1000,7 @@ own location. Very small circles can be smaller than a map pixel.
 **Transmit**, **Schedule TX** and **Run simulation** use one common window.
 The transmitter and the whole selected area must have a predicted path at
 5° elevation or higher. The two-leg calculation tests the configured margin
-through the message, including acquisition, closing silence and any live
+through the message, including acquisition, gaps between bursts and any live
 launch allowance. A good path to the center alone can leave the outer
 edge short. The **High** countdown still describes your local pass.
 Listening and the nominal satellite footprints stay independent of the target.
@@ -974,7 +1069,7 @@ see [QO-100 narrowband](#qo-100-narrowband).
 The line above the send controls shows **Live TX scheduled**, the relay,
 station-local start date, time and zone, countdown, duration and estimated
 end. The duration covers the composed text or file, acquisition repeats,
-gaps and closing silence. The **10b** estimate in the list is only a
+and gaps between bursts. The **10b** estimate in the list is only a
 one-word comparison. The start is the planned opening. Radio preparation
 or manual keying can move playback later within the **finish by** limit.
 The plan is separate from actual playback progress and keying status.
@@ -1026,7 +1121,7 @@ five seconds of the opening. A slow capture handoff can use the remaining
 allowance. Missed openings, changed USB pairing, invalid tracking or an
 unconfirmed required PEP reference cancel the attempt. The audio worker checks timing before
 keying, after readiness and at the actual UTC opening. The whole train,
-including acquisition and closing quiet slots, must still fit.
+including acquisition and its internal gaps, must still fit.
 
 **CI-V acknowledged** means the radio accepted a tuning update. To check
 an actual launch, look for playback progress and the radio's TX indicator.
@@ -1181,7 +1276,7 @@ mean demand. See [how the percentages interact](#average-power-courtesy).
 control, the planner also looks for the strongest combined link. The
 best downlink can be minutes away from the highest common elevation.
 It checks the complete message again at the alternative opening,
-including radio steps, UTC alignment, closing silence and launch slack.
+including radio steps, UTC alignment and launch slack.
 It keeps the faster train if it finishes no later. At equal airtime a
 stronger opening can improve reserve. **Transmit now** retains priority
 for the first usable UTC opening in a current pass.

@@ -4,6 +4,7 @@
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/matrix/message_history.hpp"
 #include "../src/gui/matrix/pending_updates.hpp"
+#include "../src/gui/matrix/satellite_panel.hpp"
 #include "../src/gui/matrix/test_suite_batch.hpp"
 #include "../src/gui/matrix/test_suite_failures.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
@@ -1414,6 +1415,128 @@ void waterfall_uses_each_detector_clock_fit() {
     check(!waterfall.cursor().receipt,"Matrix raw capture inherited a receipt beyond its fitted exclusive end");
 }
 
+void interleaved_waterfall_uses_physical_tone_times() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile profile{.copies=7,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
+    constexpr std::uint64_t start=1024;
+    const auto end=start+profile.mfsk_history_span();
+    const auto make_lane=[&](unsigned lane) {
+        auto receipt=std::make_shared<Receipt>();
+        receipt->ordinal=lane;
+        receipt->decision=Decision::data;
+        receipt->first_sample=start+lane*profile.block_samples();
+        receipt->score_first_sample=start;
+        receipt->scored_through=end;
+        receipt->mfsk_lane=lane;
+        receipt->mfsk_depth=profile.mfsk_interleave_depth();
+        receipt->detector.resize(profile.tone_count());
+        for(unsigned slot=0;slot<profile.tone_count();++slot) {
+            const auto first=start+profile.mfsk_interleaved_tone(lane,slot)*profile.tone_samples();
+            receipt->detector[slot].position=profile.position_begin();
+            receipt->scope_tones.push_back({.first_sample=first,.end_sample=first+profile.tone_samples(),
+                .slot=slot,.position=int(profile.position_begin())});
+        }
+        return receipt;
+    };
+    const auto earlier=make_lane(1),later=make_lane(2);
+    earlier->detector[192].power_db.fill(18.f);
+    // Lane 1 owns the final chunk in round 6, where logical slot 192
+    // arrives last. Lane 2 is committed later but its last visit is earlier.
+    Waterfall waterfall;
+    waterfall.configure_profile(profile);
+    waterfall.push(earlier);
+    waterfall.push(later);
+    check(waterfall.cursor().end==end&&waterfall.cursor().receipt==earlier&&
+          waterfall.tone_caption().starts_with("Tone 193 "),
+          "Matrix interleaved waterfall followed logical word order instead of the last visit");
+    Waterfall replay;
+    replay.configure_profile(profile);
+    replay.set_replay_position(0);
+    CaptureRow raw;
+    raw.first_sample=start;
+    replay.push_live(std::move(raw));
+    replay.push(earlier);
+    replay.push(later);
+    replay.set_replay_position(end-1);
+    check(!replay.cursor().receipt&&replay.tone_caption().find("waiting for scored DATA")!=std::string::npos,
+          "Matrix replay revealed interleaved tones before full group scoring");
+    replay.set_replay_position(end);
+    replay.set_view(WaterfallView::detector);
+    replay.set_zoom(6);
+    constexpr std::array<unsigned char,3> white{255,255,255};
+    check(waterfall_pixel(paint_waterfall(replay,64,128),32,127)==white,
+          "Matrix interleaved detector power was missing at the actual final aperture");
+    check(!replay.seek_data(end-1,2)&&replay.seek_data(end-1,1)&&
+          replay.cursor().receipt==earlier&&replay.cursor().end==end&&
+          replay.decision_text().find("tone row 193 of 224")!=std::string::npos,
+          "Matrix replay could not seek an interleaved lane by physical time and logical ordinal");
+
+    // Exercise the computed aperture without exact scope excerpts to
+    // override it. A balanced tail has a shorter stride than the maximum.
+    const auto group=profile.mfsk_group(8,7);
+    check(group.depth>1&&group.depth<profile.mfsk_interleave_depth(),
+          "Matrix waterfall test needs a short interleaved group");
+    const auto epoch=start+group.first*profile.block_samples();
+    const auto group_end=epoch+group.depth*profile.block_samples();
+    Waterfall tail;
+    tail.configure_profile(profile);
+    Waterfall live;
+    live.configure_profile(profile);
+    CaptureRow crossing;
+    // The final two chunks in round 1 arrive in the reverse of lane
+    // commit order. Keep the visit at the end of this capture.
+    const auto boundary=(2*group.depth-1)*symbols;
+    crossing.first_sample=epoch+(boundary-1)*profile.tone_samples();
+    live.push_live(std::move(crossing));
+    std::vector<std::size_t> owners(group.depth*profile.tone_count());
+    for(unsigned lane=0;lane<group.depth;++lane) {
+        auto receipt=std::make_shared<Receipt>();
+        receipt->ordinal=group.first+lane;
+        receipt->decision=Decision::data;
+        receipt->first_sample=epoch+lane*profile.block_samples();
+        receipt->score_first_sample=epoch;
+        receipt->scored_through=group_end;
+        receipt->mfsk_lane=lane;
+        receipt->mfsk_depth=group.depth;
+        receipt->detector.resize(profile.tone_count());
+        for(std::size_t slot=0;slot<profile.tone_count();++slot)
+            owners.at(profile.mfsk_interleaved_tone(lane,slot,group.depth))=receipt->ordinal;
+        tail.push(receipt);
+        live.push(receipt);
+    }
+    check(live.cursor().receipt&&live.cursor().receipt->ordinal==owners.at(boundary)&&
+          owners.at(boundary)<owners.at(boundary-1),
+          "Matrix live capture selected an earlier visit from a later committed lane");
+    check(tail.history_size()==Waterfall::history_capacity,"Matrix shortened group lost retained visits");
+    for(std::size_t age=0;age<tail.history_size();++age) {
+        tail.select_row(age);
+        const auto cursor=tail.cursor();
+        const auto expected_end=group_end-age*profile.tone_samples();
+        check(cursor.receipt&&cursor.receipt->ordinal==owners.at(owners.size()-1-age)&&
+              cursor.first==expected_end-profile.tone_samples()&&cursor.end==expected_end,
+              "Matrix waterfall placed a short group at full-depth times or evicted a later visit");
+    }
+    auto suffix=std::make_shared<Receipt>();
+    suffix->decision=Decision::data;
+    suffix->score_first_sample=epoch;
+    suffix->mfsk_lane=0;
+    suffix->mfsk_depth=group.depth;
+    suffix->detector.resize(symbols+11);
+    Waterfall sparse;
+    sparse.configure_profile(profile);
+    sparse.push(suffix);
+    std::vector<std::size_t> visits;
+    for(auto slot=profile.tone_count()-suffix->detector.size();slot<profile.tone_count();++slot)
+        visits.push_back(profile.mfsk_interleaved_tone(0,slot,group.depth));
+    std::ranges::sort(visits);
+    for(std::size_t age=0;age<visits.size();++age) {
+        sparse.select_row(age);
+        check(sparse.cursor().first==epoch+visits[visits.size()-1-age]*profile.tone_samples(),
+              "Matrix truncated detector round lost the physical ordering of retained visits");
+    }
+}
+
 void sampled_replay_keeps_captures_for_message_seek() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -2052,6 +2175,84 @@ const ui::Control& matrix_console_command(ui::Command command) {
 std::string matrix_fsk_prefix(const matrix::Profile& profile) {
     return "FSK "+launch_command::format_number(profile.fsk_rate_hz())+
         " Hz rate / "+launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
+}
+
+void matrix_pass_use_controls() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace matrix_ui;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    const auto& use=get(F::satellite_pass_use);
+    const auto& control=matrix_page_control(F::satellite_pass_use,ui::Page::matrix_satellite);
+    check(control.kind==ui::Kind::choice&&!control.developer_only&&use.visible&&
+          use.selected=="auto"&&use.options.size()==pass_word_floors.size()+2&&
+          use.options[0].label=="Auto · 50%"&&use.options[1].id=="shortest"&&
+          !panel.select(F::satellite_pass_use,"17"),"Invalid LEO Pass use declaration or defaults");
+    for(std::size_t i=0;i<pass_word_floors.size();++i)
+        check(use.options[i+2].id==std::to_string(pass_word_floors[i]),
+              "A scheduled word floor is missing from the matching receiver choices");
+
+    // Reserve the known RS-44 overhead geometry without opening hardware.
+    get(F::matrix_source).selected="live";
+    const auto elements=satellite::builtin_elements().at(44909);
+    const satellite::Orbit orbit(elements.line1,elements.line2);
+    const auto utc=orbit.epoch_utc();
+    const auto poll=[&]{panel.poll(utc,true,false,false);};
+    poll();
+    const auto point=orbit.at(utc,{}).value();
+    get(F::satellite_latitude).text=std::to_string(point.latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(point.longitude_deg);
+    check(panel.activate(C::satellite_set_site)&&panel.select(F::satellite_target,"mode-0")&&
+          panel.select(F::satellite_operation,"track"),"Pass use fixture could not track RS-44");
+    poll();
+    const auto calendars=panel.receive_plans();
+    check(panel.automatic_pass_rx()&&calendars.size()>1&&calendars.size()<=7&&
+          panel.tracking_interruption().minimum_word_seconds>0&&
+          std::ranges::all_of(calendars,[&](const auto& plan){
+              return plan.fits&&plan.profile.coded_mfsk&&plan.profile.address_mode==matrix::AddressMode::utc&&
+                  plan.profile.absolute_carrier_hz==panel.channel()&&plan.search.quiet_slots==matrix::satellite_quiet_slots;
+          }),"LEO Auto did not expose its public UTC calendars for live tracking");
+    check(panel.queue_live(utc,1,0,true)&&panel.pending()->pass_target_seconds>0&&panel.receive_plans().empty(),
+          "Scheduling did not reserve a single Auto waveform");
+    poll();
+    const auto& scheduled=panel.pending()->link.plan.profile;
+    check(panel.tracking_interruption()==panel.pending()->link.inputs.interruption&&
+          std::ranges::any_of(calendars,[&](const auto& plan) {
+              return plan.profile.waveform==scheduled.waveform&&plan.profile.copies==scheduled.copies&&
+                     plan.profile.mfsk_looks==scheduled.mfsk_looks;
+          })&&get(F::satellite_status).text.find("Peer RX · Auto or ")!=std::string::npos,
+          "Scheduled LEO Auto is outside the listening set or omitted the matching peer instructions");
+    panel.finish_transfer();
+    poll();
+    check(panel.receive_plans().size()==calendars.size(),"Auto RX did not resume after cancelling a scheduled pass");
+    check(panel.select(F::satellite_pass_use,"30")&&panel.receive_plans().empty()&&
+          panel.tracking_interruption().minimum_word_seconds==30&&
+          panel.tracking_interruption().gap_seconds==10,"Manual word floor lost the relay gap or did not reach RX");
+    check(panel.select(F::satellite_pass_use,"shortest")&&panel.receive_plans().empty()&&
+          !panel.tracking_interruption().minimum_word_seconds&&
+          panel.select(F::satellite_pass_use,"auto")&&panel.select(F::satellite_relay_gaps,"off"),
+          "Could not restore shortest LEO tracking");
+    poll();
+    check(panel.receive_plans().empty()&&panel.queue_live(utc,1,0,true)&&!panel.pending()->pass_target_seconds&&
+          !panel.pending()->link.inputs.interruption.minimum_word_seconds&&
+          !panel.select(F::satellite_pass_use,"30"),"Relay gaps Off extended Auto or allowed a scheduled change");
+    panel.finish_transfer();
+    check(panel.select(F::satellite_relay_gaps,"auto")&&panel.select(F::satellite_pass_use,"30"),
+          "Could not restore a fixed LEO word duration");
+    poll();
+    check(panel.queue_live(utc,1,0,true)&&panel.pending()->link.inputs.interruption.minimum_word_seconds==30,
+          "The scheduled profile ignored the selected word floor");
+    poll();
+    check(panel.tracking_interruption()==panel.pending()->link.inputs.interruption&&
+          get(F::satellite_status).text.find("Peer RX · 30 s/word · Auto C/N₀")!=std::string::npos&&
+          !use.enabled,"Scheduled pass lost its RX floor, peer instructions or edit lock");
+    panel.finish_transfer();
+    check(panel.select(F::satellite_orbit,"geo")&&!use.visible&&
+          !panel.select(F::satellite_pass_use,"shortest")&&!panel.tracking_interruption().minimum_word_seconds&&
+          panel.select(F::satellite_orbit,"leo")&&use.visible&&use.selected=="30",
+          "A LEO pass duration leaked into GEO or vanished on return");
 }
 
 void matrix_clock_sync_controls() {
@@ -5674,7 +5875,14 @@ void matrix_console_applies_link_presets() {
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
     check_automatic_mfsk("UHF",6.25,.16);
-    check_observer("wideband radiometer","25.17 s from DATA start",.1756);
+    // The same bandwidth and signal level give the same independent
+    // wideband detection time (see the Matrix wire-vector check). Only
+    // the receiver's seconds per word differ between these two presets.
+    constexpr double wideband_seconds=25.1728798;
+    constexpr double seconds_per_copy=32.*.16;
+    check(app.field(F::matrix_copies).display_text=="28 (Auto)",
+          "UHF Auto lost the 28-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(28*seconds_per_copy));
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_automatic_mfsk("UHF with FCC FHSS",6.25,.16);
@@ -5697,13 +5905,17 @@ void matrix_console_applies_link_presets() {
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
-    check_automatic_mfsk("VHF",15.625,.064);
-    check_observer("wideband radiometer","25.17 s from DATA start",.81943);
+    // Accounting for all eligible interleaving layouts needs a seventh
+    // copy for the requested reserve, giving 35.84 seconds per word.
+    check_automatic_mfsk("VHF",6.25,.16);
+    check(app.field(F::matrix_copies).display_text=="7 (Auto)",
+          "VHF Auto lost the seven-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(7*seconds_per_copy));
     auto vhf_command=app.field(F::matrix_link_command).text;
     app.edit(F::matrix_link_command,vhf_command);
     app.activate(load);
     settle(true);
-    check_automatic_mfsk("VHF after command reload",15.625,.064);
+    check_automatic_mfsk("VHF after command reload",6.25,.16);
     app.select(F::matrix_fhss,"fake-eu");
     settle(true);
     check_automatic_mfsk("VHF with EU FHSS",15.625,.064);
@@ -8492,11 +8704,16 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--pass-use") {
+            matrix_pass_use_controls();
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--station-fhss") {
             matrix_fhss_controls_and_link_round_trip();
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--waterfall") {
+            interleaved_waterfall_uses_physical_tone_times();
             receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
             waterfall_interruptions_are_visible();
             waterfall_newest_row_and_physical_marker();
@@ -8597,6 +8814,7 @@ int main(int argc,char* argv[]) {
         waterfall_interruptions_are_visible();
         waterfall_newest_row_and_physical_marker();
         waterfall_uses_each_detector_clock_fit();
+        interleaved_waterfall_uses_physical_tone_times();
         sampled_replay_keeps_captures_for_message_seek();
         messages_and_waterfall_share_event_coordinates();
         message_seek_inside_live_capture_row();
@@ -8613,6 +8831,7 @@ int main(int argc,char* argv[]) {
         matrix_console_key_workflow();
         matrix_private_message_history();
         matrix_private_message_workflow();
+        matrix_pass_use_controls();
         matrix_clock_sync_controls();
         matrix_carrier_console_controls();
         matrix_fhss_controls_and_link_round_trip();

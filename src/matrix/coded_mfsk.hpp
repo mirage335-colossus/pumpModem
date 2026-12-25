@@ -3,10 +3,12 @@
 #include "datapump/matrix/receiver.hpp"
 #include "guard_projection.hpp"
 #include "mfsk_frequency.hpp"
+#include "scoring.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -18,7 +20,25 @@
 #include <vector>
 #include <variant>
 
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+#define DATAPUMP_MATRIX_WINDOW_AVX2 1
+#endif
+
 namespace datapump::matrix::detail {
+
+// Each projection hop is a power of two. Keep the whole-row start out
+// of the floating-point calculation: a days-long absolute sample index
+// must not change a near-tie when the same trial is reused at a later hop.
+// Resolve an exact half-look tie to the earlier row, including RF dwells
+// spanning 62.5 looks. Clock trial folding must use the same boundary.
+inline std::uint64_t mfsk_row_index(std::uint64_t sample, double scale,
+                                    std::uint32_t offset, unsigned hop) {
+    const auto first = sample >> std::countr_zero(hop);
+    const auto t = double(sample & (hop - 1)) / hop + (scale / hop) * offset;
+    const auto whole = std::uint64_t(t);
+    return first + whole + (t > double(whole) + .5);
+}
 
 // Each placement gets one or more 16 ms or 32 ms coherent looks.
 // Retain the sliding spectral evidence once, irrespective of how many
@@ -61,6 +81,17 @@ class MfskBankData {
     } level_;
     modem::detail::search_fft::FloatPlan fft_{bins};
     std::vector<Row> history_;
+    // Keep the guarded apertures together by position. Every trial reads
+    // the same permutations and labels in all six windows. Transpose once
+    // on projection instead of gathering from six separate ring buffers.
+    static constexpr unsigned window_count = 6;
+    using Lane = std::array<float, window_count>;
+    struct MultiRow {
+        std::array<Lane, capacity> power{};
+        Lane mean{}, variance{};
+    };
+    static_assert(sizeof(MultiRow) == window_count * sizeof(Row));
+    std::vector<MultiRow> multi_;
     std::vector<std::uint8_t> erased_;
     std::unique_ptr<MfskFrequency> frequency_;
     std::vector<Row> predicted_;
@@ -104,6 +135,7 @@ class MfskBankData {
         }
     } background_;
     std::uint64_t origin_{}, next_{};
+    std::shared_ptr<const MfskHistoryStamp> generation_ = std::make_shared<MfskHistoryStamp>();
     std::vector<Sample> device_apertures_;
 
     // On the 8 kHz MFSK grid the two pilots and Auxiliary sit at
@@ -205,12 +237,22 @@ class MfskBankData {
     void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
         std::optional<Transform> centered;
         const auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr);
-        for (unsigned window = 0; window < windows_; ++window)
-            accumulate(window, window == 1 && centered ? *centered : coefficients);
+        if (windows_ == 1) {
+            accumulate(0, coefficients, history_[next_ % rows_]);
+        } else {
+            auto& out = multi_[next_ % rows_];
+            Row row;
+            for (unsigned w = 0; w < window_count; ++w) {
+                accumulate(w, w == 1 && centered ? *centered : coefficients, row);
+                for (unsigned i = 0; i < positions_; ++i) out.power[i][w] = row.power[i];
+                out.mean[w] = row.mean;
+                out.variance[w] = row.variance;
+            }
+        }
         ++next_;
     }
 
-    void accumulate(unsigned window, const Transform& coefficients) {
+    void accumulate(unsigned window, const Transform& coefficients, Row& row) {
         // Sub-look onset phases overlap in time. Each running sum uses
         // disjoint looks of one phase, never the intervening projections.
         const auto depth = looks_ * phases_;
@@ -218,7 +260,6 @@ class MfskBankData {
         auto& old = previous_[window * depth + slot];
         auto& sums = sums_[window * phases_ + next_ % phases_];
         auto& phasors = phasors_[next_ % phases_];
-        auto& row = history_[window * rows_ + next_ % rows_];
         const auto side = window ? Search::mfsk_inner_bins : side_bins_;
         const auto shift = Search::mfsk_center(side_bins_,window);
         // Short 32/64-position coherent symbols on a fixed dial only.
@@ -263,15 +304,29 @@ class MfskBankData {
         row.variance = float(std::max(0., squares / positions_ - mean * mean));
     }
 
-    const Row& evidence(std::uint64_t start, double scale, std::uint32_t offset, unsigned window) const {
-        const auto t = start - origin_ + scale * offset;
-        // A one-second RF dwell spans 62.5 looks. Resolve exact half-look
-        // ties to the earlier window so the last symbol can be scored as
-        // soon as its word ends, independent of the next push's size.
-        const auto end = std::uint64_t(std::ceil((t - hop_ / 2) / hop_)) + (looks_ - 1) * phases_;
-        if (end >= next_ || next_ - end > rows_)
-            throw Error("Matrix MFSK score outside the projected input history.");
-        return history_[window * rows_ + end % rows_];
+    auto evidence_index(std::uint64_t start, double scale) const {
+        // Only the current and preceding turns of the ring are retained.
+        // Reduce the write cursor once instead of dividing per placement.
+        const auto cycle = next_ - next_ % rows_;
+        return [=, this](const auto& tone) {
+            const auto end = mfsk_row_index(start - origin_, scale, tone.offset, hop_) +
+                             (looks_ - 1) * phases_;
+            if (end >= next_ || next_ - end > rows_)
+                throw Error("Matrix MFSK score outside the projected input history.");
+            return end < cycle ? rows_ - (cycle - end) : end - cycle;
+        };
+    }
+
+    // Only diagnostics and the exact tail check for a crossing need to
+    // recover a single physical row from the guarded layout.
+    Row window_row(std::size_t index, unsigned w) const {
+        if (windows_ == 1) return history_[index];
+        const auto& m = multi_[index];
+        Row row;
+        for (unsigned i = 0; i < positions_; ++i) row.power[i] = m.power[i][w];
+        row.mean = m.mean[w];
+        row.variance = m.variance[w];
+        return row;
     }
 
 public:
@@ -283,7 +338,8 @@ public:
     // Four seconds of trim slack, plus ingest, timing, tracking and clock
     // support. Reserve once so growth cannot duplicate a full IQ word.
     static std::size_t history_samples(const Profile& p) {
-        return p.max_word_samples() + 1024 * look + 4 * p.tone_samples() + p.max_word_samples() / 2500;
+        const auto span = p.mfsk_history_span();
+        return span + 1024 * look + 4 * p.tone_samples() + span / 2500;
     }
 
     static bool retain_iq(const Search& s) { return s.keep_detector || s.wide_offset_guard_hz > 0; }
@@ -313,7 +369,8 @@ public:
           fhss_(p.fhss.enabled()), windows_(search.mfsk_windows()),
           rows_(history_samples(p) / hop_ + 1),
           level_period_(fhss_ ? phases_ * (std::min(p.dwell_samples(), p.max_word_samples()) / look) : 0),
-          history_(windows_ * rows_), erased_(retain_erasures(p, search) ? rows_ : 0),
+          history_(windows_ == 1 ? rows_ : 0), multi_(windows_ == 1 ? 0 : rows_),
+          erased_(retain_erasures(p, search) ? rows_ : 0),
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
           predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
           complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_) {}
@@ -322,11 +379,14 @@ public:
         if (frequency_) frequency_->reset();
     }
 
+    std::uint64_t origin() const { return origin_; }
+
     unsigned tracking_bins() const {
         return frequency_ && frequency_->side() ? 2 * frequency_->side() + 1 : 0;
     }
 
     void reset(std::uint64_t first) {
+        generation_ = std::make_shared<MfskHistoryStamp>();
         forget_frequency();
         level_ = {};
         background_ = {};
@@ -377,19 +437,151 @@ public:
         return next_ - old;
     }
 
-    Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
-        const auto scale = 1. / (1. + ppm * 1.e-6);
+    MfskBatch batch() const {
+        static_assert(sizeof(Row) == (capacity + 2) * sizeof(float));
+        return {windows_ == 1 ? std::as_bytes(std::span(history_)) : std::as_bytes(std::span(multi_)),
+                generation_, next_, capacity, positions_, windows_, {}, {}, {}, {}};
+    }
+    void indices(const MfskCode& code, std::uint64_t start, float ppm, std::span<std::uint32_t> out) const {
+        if (out.size() != code.tones.size()) throw Error("Invalid MFSK device index count.");
+        const auto index = evidence_index(start, 1. / (1. + ppm * 1.e-6));
+        std::ranges::transform(code.tones, out.begin(), index);
+    }
+    // The device returns the peak for each frequency window. Keep the
+    // original double variance, bright-row test and final cutoff here.
+    Result device_result(const MfskCode& code, std::uint64_t start, float ppm, float cutoff,
+                         std::span<const MfskPeak> peaks) const {
+        const auto index = evidence_index(start, 1. / (1. + ppm * 1.e-6));
+        std::array<double, window_count> variance{};
+        for (const auto& tone : code.tones) {
+            const auto i = index(tone);
+            if (windows_ == 1) variance[0] += history_[i].variance;
+            else for (unsigned w = 0; w < windows_; ++w) variance[w] += multi_[i].variance[w];
+        }
         Result best{};
         for (unsigned w = 0; w < windows_; ++w) {
-            const auto trial = score_rows(code, cutoff, [&](const auto& tone) -> const Row& {
-                return evidence(start, scale, tone.offset, w);
-            });
-            if (!w || trial.score > best.score) best = {trial.word, trial.score, w};
+            if (peaks[w].word >= words || !std::isfinite(peaks[w].score))
+                throw Error("Invalid MFSK device peak.");
+            const auto result = finish(code, cutoff, peaks[w].word, peaks[w].score, variance[w],
+                [&](const auto& tone) { return window_row(index(tone), w); });
+            if (!w || result.score > best.score) best = {result.word, result.score, w};
         }
         return best;
     }
+    Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
+        const auto scale = 1. / (1. + ppm * 1.e-6);
+        const auto index = evidence_index(start, scale);
+        if (windows_ == 1)
+            return score_rows(code, cutoff, [&](const auto& tone) -> const Row& { return history_[index(tone)]; });
+        return score_windows(code, cutoff, index);
+    }
 
 private:
+    struct WindowTrial {
+        std::array<double, window_count> variance{};
+        Lane best{};
+        std::array<unsigned, window_count> winner{};
+
+        void observe(int word, const float* scores) {
+            for (unsigned w = 0; w < window_count; ++w)
+                if (word == 0 || scores[w] > best[w]) {
+                    winner[w] = word;
+                    best[w] = scores[w];
+                }
+        }
+    };
+
+    static constexpr int word_block = 4;
+    static_assert(words % word_block == 0);
+    WindowTrial window_trial(const MfskCode& code, const auto& index) const {
+        std::array<std::array<Lane, capacity>, symbols> sums{};
+        WindowTrial trial{};
+        for (const auto& tone : code.tones) {
+            const auto& row = multi_[index(tone)];
+            auto& sum = sums[tone.symbol];
+            for (unsigned i = 0; i < positions_; ++i) {
+                const auto& power = row.power[tone.position[i]];
+                for (unsigned w = 0; w < window_count; ++w)
+                    sum[i][w] += power[w] - row.mean[w];
+            }
+            for (unsigned w = 0; w < window_count; ++w) trial.variance[w] += row.variance[w];
+        }
+
+        // Evaluate independent words in parallel while preserving the
+        // single-window addition order and earliest winner in every tie.
+        for (int word = 0; word < words; word += word_block) {
+            std::array<Lane, word_block> scores{};
+            for (int group = 0; group < symbols; ++group)
+                for (int j = 0; j < word_block; ++j) {
+                    const auto& s = sums[group][code.labels[group][word + j]];
+                    for (unsigned w = 0; w < window_count; ++w) scores[j][w] += s[w];
+                }
+            for (int j = 0; j < word_block; ++j) trial.observe(word + j, scores[j].data());
+        }
+        return trial;
+    }
+
+#if defined(DATAPUMP_MATRIX_WINDOW_AVX2)
+    __attribute__((target("avx2")))
+    WindowTrial window_trial_avx2(const MfskCode& code, const auto& index) const {
+        // Keep the shared spectral ring packed at six floats per position.
+        // Only the score scratch on this worker uses eight-wide vectors.
+        static_assert(window_count == 6);
+        const auto mask = _mm256_setr_epi32(-1, -1, -1, -1, -1, -1, 0, 0);
+        __m256 sums[symbols][capacity]{};
+        WindowTrial trial{};
+        for (const auto& tone : code.tones) {
+            const auto& row = multi_[index(tone)];
+            // Each interleaved placement may jump several pages in the ring.
+            const auto future = std::size_t(&tone - code.tones.data()) + 4;
+            if (future < code.tones.size()) {
+                const auto& next = multi_[index(code.tones[future])];
+                const auto bytes = std::as_bytes(std::span(&next, 1));
+                for (unsigned i = 0; i < sizeof(MultiRow); i += 64)
+                    __builtin_prefetch(bytes.data() + i, 0, 3);
+            }
+            const auto mean = _mm256_maskload_ps(row.mean.data(), mask);
+            auto& sum = sums[tone.symbol];
+            for (unsigned i = 0; i < positions_; ++i) {
+                const auto power = _mm256_maskload_ps(row.power[tone.position[i]].data(), mask);
+                sum[i] = _mm256_add_ps(sum[i], _mm256_sub_ps(power, mean));
+            }
+            for (unsigned w = 0; w < window_count; ++w) trial.variance[w] += row.variance[w];
+        }
+        for (int word = 0; word < words; word += word_block) {
+            __m256 scores[word_block]{};
+            for (int group = 0; group < symbols; ++group)
+                for (int j = 0; j < word_block; ++j)
+                    scores[j] = _mm256_add_ps(scores[j], sums[group][code.labels[group][word + j]]);
+            for (int j = 0; j < word_block; ++j) {
+                alignas(32) float values[8];
+                _mm256_store_ps(values, scores[j]);
+                trial.observe(word + j, values);
+            }
+        }
+        return trial;
+    }
+#endif
+
+    Result score_windows(const MfskCode& code, float cutoff, const auto& index) const {
+#if defined(DATAPUMP_MATRIX_WINDOW_AVX2)
+        static const bool avx2 = [] {
+            __builtin_cpu_init();
+            return __builtin_cpu_supports("avx2") != 0;
+        }();
+        const auto scores = avx2 ? window_trial_avx2(code, index) : window_trial(code, index);
+#else
+        const auto scores = window_trial(code, index);
+#endif
+        Result result{};
+        for (unsigned w = 0; w < window_count; ++w) {
+            const auto trial = finish(code, cutoff, scores.winner[w], scores.best[w], scores.variance[w],
+                [&](const auto& tone) { return window_row(index(tone), w); });
+            if (!w || trial.score > result.score) result = {trial.word, trial.score, w};
+        }
+        return result;
+    }
+
     Result score_rows(const MfskCode& code, float cutoff, const auto& get) const {
         std::array<Spectrum, symbols> sums{};
         double variance = 0.;
@@ -404,12 +596,26 @@ private:
         }
         if (!(variance > 0.)) return {0, 0.f};
         std::array<float, words> scores{};
-        for (int group = 0; group < symbols; ++group)
-            for (int word = 0; word < words; ++word)
-                scores[word] += sums[group][code.labels[group][word]];
+        // Keep a score in a register across several label lookups, in
+        // the original summation order, including exact ties at cutoff.
+        constexpr int block = 4;
+        static_assert(symbols % block == 0);
+        for (int group = 0; group < symbols; group += block)
+            for (int word = 0; word < words; ++word) {
+                auto total = scores[word];
+                for (int i = group; i < group + block; ++i)
+                    total += sums[i][code.labels[i][word]];
+                scores[word] = total;
+            }
         const auto best = std::max_element(scores.begin(), scores.end());
+        return finish(code, cutoff, unsigned(best - scores.begin()), *best, variance, get);
+    }
+
+    Result finish(const MfskCode& code, float cutoff, unsigned word, float peak_score,
+                  double variance, const auto& get) const {
+        if (!(variance > 0.)) return {0, 0.f};
         const auto sigma = std::sqrt(variance);
-        auto score = *best / sigma;
+        auto score = peak_score / sigma;
         if (score > cutoff) {
             // A few very bright rows can pass a Gaussian cutoff at a
             // wrong key or partial onset. For a fixed word, the null
@@ -426,10 +632,10 @@ private:
                     sum += std::exp(tilt * (double(row.power[i]) - peak));
                 log_mgf += tilt * (double(peak) - row.mean) + std::log(sum / positions_);
             }
-            const auto exponent = tilt * *best - log_mgf;
+            const auto exponent = tilt * peak_score - log_mgf;
             score = std::min(score, std::sqrt(2. * std::max(0., exponent)));
         }
-        return {unsigned(best - scores.begin()), float(score)};
+        return {word, float(score)};
     }
 
 public:
@@ -510,10 +716,11 @@ public:
     std::vector<DetectorRow> detector(const Profile& p, const MfskCode& code, unsigned word,
                                       std::uint64_t start, float ppm, bool predicted, unsigned window = 0) const {
         std::vector<DetectorRow> result(code.tones.size());
+        const auto get = evidence_index(start, 1. / (1. + ppm * 1.e-6));
         for (std::size_t slot = 0; slot < result.size(); ++slot) {
             const auto& tone = code.tones[slot];
             auto& output = result[slot];
-            const auto& row = predicted ? predicted_[slot] : evidence(start, 1. / (1. + ppm * 1.e-6), tone.offset, window);
+            const auto& row = predicted ? predicted_[slot] : window_row(get(tone), window);
             output.power_db.fill(-120.f);
             const auto pos = [&](unsigned k) { return p.position_begin() + p.position_stride() * k; };
             output.position = int(pos(tone.position[code.labels[tone.symbol][word]]));
@@ -551,7 +758,18 @@ public:
             Large::workspace(p, s) - sizeof(Large) : Small::workspace(p, s) - sizeof(Small));
     }
     MfskBank(const Profile& p, const Search& s) : data_(make(p, s)) {}
+    MfskBatch batch() const {
+        return std::visit([](const auto& d) { return d.batch(); }, data_);
+    }
+    void indices(const MfskCode& code, std::uint64_t start, float ppm, std::span<std::uint32_t> out) const {
+        std::visit([&](const auto& d) { d.indices(code, start, ppm, out); }, data_);
+    }
+    Result device_result(const MfskCode& code, std::uint64_t start, float ppm, float cutoff,
+                         std::span<const MfskPeak> peaks) const {
+        return std::visit([&](const auto& d) { return d.device_result(code, start, ppm, cutoff, peaks); }, data_);
+    }
     void forget_frequency() { std::visit([](auto& d) { d.forget_frequency(); }, data_); }
+    std::uint64_t origin() const { return std::visit([](const auto& d) { return d.origin(); }, data_); }
     unsigned tracking_bins() const { return std::visit([](const auto& d) { return d.tracking_bins(); }, data_); }
     void reset(std::uint64_t first) { std::visit([&](auto& d) { d.reset(first); }, data_); }
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
@@ -582,3 +800,5 @@ public:
 };
 
 } // namespace datapump::matrix::detail
+
+#undef DATAPUMP_MATRIX_WINDOW_AVX2

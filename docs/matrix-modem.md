@@ -53,8 +53,8 @@ respectively. Both use 40 W, 200 dB path loss, −174 dBm/Hz noise, a 3 dB
 reserve, a crystal baseband, an IC-7100-class RF reference, and HF Best
 spread. Waveform, carrier, and oscillator environments are set to Auto.
 Both presets use [coded MFSK](#preferred-fsk-rates-in-auto) with a
-1,850 Hz audio center. Auto selects 15.625 symbols/s for VHF and
-6.25 symbols/s for UHF. Use matching Auto plans at both ends.
+1,850 Hz audio center. With hopping off Auto selects 6.25 symbols/s
+for both presets. Use matching Auto plans at both ends.
 The QR preview shows the outgoing text draft if it fits a QR code. It excludes
 any attached file. Use the dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
@@ -173,7 +173,10 @@ the text header step through the complete text in 128 KiB pages.
 [Matrix integrity and replay limits](security.md#matrix-messages)
 
 Choose one or two scored quiet slots on Console. One is the default, and both
-peers must use the same count. With two slots, the receiver previews possible
+peers must use the same count. Matrix Satellite uses five. See
+[cross-word interleaving](#cross-word-interleaving-for-coded-mfsk) for
+the extra listening time after some transmissions.
+With two slots, the receiver previews possible
 compact text after the first scored quiet slot. **Delete message**
 is in the browser header. Use the standard top-right **Clear received** to
 clear the list, plots and queued receive work. Both hide a removed incoming
@@ -349,9 +352,9 @@ requires Vulkan for coarse energy scoring and sends supported projection and
 coherent scoring work to devices. The host prepares work, checks device results
 against the CPU reference and handles unsupported trials and numerical fallback.
 Matrix Processing shows the active mode, work counts by stage and any fallback.
-Coded MFSK supports automatic Vulkan projection with CPU word scoring.
-The **GPU only** setting requires device word scoring and remains unavailable
-for this waveform.
+Coded MFSK supports Vulkan projection and word scoring. **GPU only**
+requires device scoring. Automatic can split the search across host
+workers and available adapters, with [CPU checks](#coded-mfsk-device-scoring).
 A running simulation retains the settings it started with.
 Agree on the address namespace (epoch), key, waveform, nominal channel,
 FEC channel, copies, tone hold, hopping and position pool at both ends. Keep both clocks
@@ -854,8 +857,11 @@ or about 159 dB net loss including both antennas. An extra 10 dB of
 loss, noise or reserve requires ten times the power for the same schedule.
 The HF preset's 140 dB loss is a much stronger path.
 
-The table gives approximate minimum **modeled** powers for a ten-bit
-DATA word. A native UTC Auto sweep used 0.1 dB steps from −10 through
+The table records approximate **modeled** powers for a ten-bit
+DATA word before the balanced interleaver. Its additional blind searches
+can change a rate boundary. For example, the current 140 dB regression
+needs 61.44 s at 3.3 mW and 56.32 s at 3.5 mW with a 3 dB reserve.
+The earlier native UTC Auto sweep used 0.1 dB steps from −10 through
 +27 dBm at 140 dB loss and scaled the same budgets by the difference in
 net loss, noise and reserve. Allow one further word duration for each
 quiet slot at the end of a message. Quiet slots consume no TX power.
@@ -1742,9 +1748,11 @@ The receiver projects large ready inputs in independent 16-cell checkpoints,
 then commits their power history in order. Automatic compares the CPU,
 Vulkan FFT and eligible Vulkan cooperative-matrix projection on warmed
 adapters. The device computes clipped, parity-centered power and returns
-only 1,024 integer increments per checkpoint. Small live captures continue
-immediately on the CPU in Automatic. In GPU-only operation, split input
-chunks are staged until a whole checkpoint is ready and then sent to a GPU.
+only 1,024 integer increments per checkpoint. Small live captures on the
+CPU-only path continue immediately. Automatic with Vulkan projection
+enabled and GPU-only operation can stage split audio chunks until a
+whole checkpoint is ready. This allows live audio to participate in
+device selection even if a single callback is smaller than a batch.
 The staging buffer can hold one submission of up to 16 checkpoints, and
 only an incomplete checkpoint is retained between input pushes. A gap
 discards that tail. This does not delay scoring because decisions already
@@ -1921,6 +1929,312 @@ day-long propagation changes, and field delivery probability unqualified.
 Time variation in strong and weak periods changes the evidence accumulated
 at a given average receive power. Field qualification needs the joint
 power, noise, delay and Doppler history of the link. [Nonstationary diffuse limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#changing-propagation-and-other-bands)
+
+#### Cross-word interleaving for coded MFSK
+
+**Use matching builds at both ends.** Fixed-frequency coded MFSK on
+HF and satellite links now spreads repeated DATA words across one another.
+The maximum group size is the smallest of seven, the copy count and the
+number of whole words that fit in four minutes, with a minimum of one.
+Single-look 16 ms tones use a 144 s limit to bound the densest blind
+timing search. This still accommodates seven 20.48 s words.
+RF hopping and other waveforms keep their existing order.
+
+The sender fills groups from the beginning. If the last group would be
+short, it splits the last two groups as evenly as possible. For a maximum
+of seven, a six-word message uses one group of six, eight uses 4+4, thirteen
+uses 6+7 and sixteen uses 7+4+5. A lone word can use only its own airtime.
+At a maximum of two, an odd count necessarily leaves one singleton.
+
+Each word keeps its original keyed address, mask and visits. In a group of
+width `d`, word `l` takes 32-tone chunk `d*c + (l + stride*c) % d` in
+zero-based round `c`. The stride is two at odd widths and `d-1` at even
+widths. Rotation keeps a 7.168 s revisit from repeatedly falling in the
+same part of TO-108's seven-second cycle. With only two copies, keep both
+rounds in the same order so one word cannot occupy both central chunks.
+Within a chunk, width seven reverses the visits. At widths two through
+six, visit `i < 31` goes to `(d*i) % 31`, and visit 31 stays last.
+This keeps an intact chunk from resembling an ordinary word at high S/N.
+
+**The transmission remains ciphertext only.** There is no added length,
+lane identifier, header, padding, final symbol or automatic reply. The
+number of transmitted tones, RF duration and configured power stay the
+same for a given waveform and message. Only the sender uses the local
+message length to choose groups. The receiver searches the possible
+widths using one spectral history. It uses physical visit times for clock
+and carrier correction, then releases results in logical address order.
+The waterfall uses those same physical placements for replay.
+
+**Keep listening after DATA.** A missing lane inside a detected group is
+uncertain. At a group boundary the receiver checks for surviving later
+lanes before counting quiet. It can also resume after a whole missing
+group. For example, if the middle four words of 7+4+5 disappear, the
+fifth apparent quiet opportunity can contain the start of five real words.
+The receiver checks that possibility before closing. It cannot recreate
+the four lost words. Only actual scored quiet counts. Missing audio,
+capture end and a timeout never supply quiet.
+
+With a maximum width of seven and 20.48 s words, ruling out continuation
+can require seven word periods (143.36 s) on Console or nine (184.32 s)
+on Matrix Satellite. Only one or two and five respectively count toward
+the configured quiet requirement. This wait adds no RF airtime. A single
+word can finish after the ordinary quiet count. If an entire transmission
+or all evidence of its end is lost, interleaving cannot guarantee delivery.
+
+The [RS-44 field study](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261224/README.md)
+found deep fades in a seven-word message. The
+[native regression](../tests/test_matrix_interleave.cpp) applies its
+seven measured power ratios to a new transmission with two noise seeds.
+Additional tests exercise short messages, HF outages over a final word,
+a lost continuation lane, an erased group, capture restart and three
+[TO-108 relay phases](matrix-satellite.md#relay-gaps) at ±75 ppm within
+a ±100 ppm search. The original recording used an earlier wire order.
+These replays do not establish field delivery with the new order.
+
+The [placement check](../tests/matrix_interleave_survival.hpp) covers
+every word of lengths 1 through 28 and every worst-case blackout
+alignment at 40 copies, 62.5 Bd. The entries below are **minimum intact
+tones out of 1,280 per word**. A partially obscured tone counts as lost.
+The first column also describes the previous ungrouped tails. These are
+geometric bounds, not decoding probabilities.
+
+| Blackout | Single | 2 words | 3 words | 4 words | 5 words | 6 words | 7 words |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 s | 966 | 1,094 | 1,158 | 1,158 | 1,190 | 1,216 | 1,216 |
+| 10 s | 654 | 960 | 1,056 | 1,102 | 1,120 | 1,152 | 1,184 |
+| 20 s | 29 | 640 | 832 | 928 | 992 | 1,056 | 1,088 |
+| 30 s | 0 | 320 | 620 | 768 | 896 | 928 | 992 |
+| 60 s | 0 | 0 | 25 | 320 | 512 | 640 | 736 |
+
+The native `--fade-sweep` replay passed 136 seeded cases at that geometry.
+For lengths 2–15 it placed a 20 s blackout at each word boundary (119
+cases) and at 14 staggered offsets. Three further 13-word tests removed
+60 s. The receiver recovered 1,397 DATA words and verified 680 physical
+quiet slots. The remote run reached its 240 s cutoff after 105 completed
+cases. The local run finished the sweep.
+
+A single word cannot borrow time from neighbors. The separate
+`--pass-fades` replay used a 225.28 s word with 44 copies at 6.25 Bd
+and seed 471109. Payload 173 and all five quiet slots survived seven
+cases covering the control, a 60 s outage at either end or the middle,
+a central 120 s outage and two phases of the 2 s on, 5 s off relay.
+Both sets isolate interruption tolerance with a known opening. They do
+not measure blind acquisition probability or the complete satellite path.
+See [pass duration and matching](matrix-satellite.md#pass-duration-and-matching)
+for the separate live calendar selection.
+
+#### Receiver cost and long fades
+
+Each width has a separate onset cursor and address cache over the same
+FFT history. Short calls can be acquired before the longest group fills.
+For multi-layout profiles the receiver uses one clock hypothesis through
+half a projection step of drift. Above that, an odd grid of three through
+nine includes zero and the configured extremes. The planner checks the
+largest residual slip across **all** legal widths and charges for all
+clock and frequency windows. For example, seven copies at 62.5 Bd and
+±100 ppm use one clock at widths one through five and three clocks at
+six and seven. Longer words leave fewer widths available.
+Blind acquisition shares a calculation only when **every** tone of two
+clock trials reads the same projected row. Tracked refinement retains
+its full grid. On wide searches the CPU accumulates the six frequency
+windows together, keeping separate powers, scores and cutoff checks.
+Where the build and CPU support AVX2, the scorer prefetches later rows
+and processes all six powers in parallel. Masked loads leave the history
+at six floats per position. Other CPUs use the portable loop. The planner
+budgets for the unfused trials. Individual words that take
+hours or days keep a single search and their original history duration.
+
+Earlier two-layout Release CPU checks on a Ryzen 5 PRO 5650U, 12 logical processors,
+24 receiver workers and 14.9 GiB RAM used two consecutive windows after
+history fill. Values below are wall seconds inside receiver pushes per
+second of incoming IQ. Every timed window advanced by exactly the input
+length without a gap or exhausted search.
+
+| Native blind listening case | Input per window | First | Second |
+| --- | ---: | ---: | ---: |
+| RS-44 Auto, 20 copies, one window | 1.024 s | 0.085 | 0.131 |
+| TO-108 Auto, 29 copies, one window | 1.024 s | 0.131 | 0.179 |
+| 7 copies, 62.5 Bd, six windows | 1.024 s | 0.083 | 0.098 |
+| 40 copies, 62.5 Bd, six windows | 1.024 s | 0.628 | 0.738 |
+| 66 copies, 62.5 Bd, six windows | 1.024 s | 0.674 | 0.887 |
+| 33 copies, 31.25 Bd, 64 positions, six windows | 1.024 s | 0.289 | 0.329 |
+| HF Auto 171 dB, 14,172.16 s word | 30.72 s | 0.250 | 0.254 |
+| HF Auto 175 dB, 160,432.128 s word | 32.768 s | 0.026 | 0.026 |
+| HF Auto 178 dB, 838,860.8 s word | 32.768 s | 0.031 | 0.032 |
+
+Run `build/dev/test_matrix_interleave --timing` to exercise the
+six-window cases. They use UTC acquisition, detector and tone capture,
+the active clock grids and a ±291.16 Hz aperture for 32 positions or
+±144.28 Hz for 64 positions. An earlier version
+scored each frequency window separately. At 40 copies this cost 1.50
+and 1.77 seconds per second, despite the initial fill appearing fast.
+The portable combined scorer reached 1.18 and 1.33 at 66 copies during
+a concurrent HF trial. The six-window table rows use AVX2 without that
+concurrent trial. The difference includes the change in host load.
+Do not count startup as steady listening.
+
+To distinguish these stress cases from the satellite planner's actual
+choices, an earlier two-layout sweep called `shared_satellite_plan` at each of seven
+linear LEO uplink centers, with Auto relay gaps, 20 through 55 dB-Hz
+in 1 dB steps and 3, 8 or 13 dB reserve. Of 756 settings, 123 selected
+seven-way interleaving. All used 32 positions and one search window.
+`build/dev/test_satellite_interruptions --timing` checks the highest
+estimated work found for each of the two relays in that subset,
+RS-44 at 28 dB-Hz and TO-108 at 33 dB-Hz, both at 3 dB reserve.
+Other profiles, receiver settings and station geometries can differ.
+
+The HF checks use a timed window spanning whole decision intervals. A
+10.24 s window was too short to reach even one 16.384 s checkpoint at
+175 dB. A zero-progress window cannot establish throughput. At 178 dB
+the native receiver ingested 6,711,017,472 samples before the two
+measurements. Peak process RSS was 237 MiB. This was a blind listening
+test with 9.71 days of simulated history, not a 9.71-day DATA decode.
+
+```bash
+for loss in 171 175 178; do
+    window=30.72
+    if [ "$loss" != 171 ]; then window=32.768; fi
+    build/dev/matrix_simulation --link-auto --path-loss-db "$loss" \
+        --oscillator crystal --rf-oscillator ic-7100 --shift 30000000 \
+        --spread-preset hf-midlatitude-moderate --compute cpu \
+        --at-reserve --quiet --quiet-window-seconds "$window"
+done
+```
+
+Separate DATA trials used the same HF declarations at the planned
+power, replacing the last line of options with `--arrival 2.23
+--utc-clock-offset -5.75` and one blackout. At 171 dB and 3 dB-Hz,
+`--path-gain 4500:1800:off` removed 30 minutes. At 175 dB and
+−1 dB-Hz, `--path-gain 50000:14400:off` removed four hours. Each
+accelerated native simulation recovered payload 173, scored its closing
+quiet slot and recorded zero input gaps. These are individual channel
+realizations. Neither two short timing windows nor one successful message
+measures long-run reliability, GUI load or capacity on other hardware.
+
+#### Coded MFSK device scoring
+
+In Automatic, sustained CPU scoring or input pressure starts accelerator
+discovery. Each eligible adapter uses the existing scoring lease, shared
+worker budget and assignment ledger. A job contains the ready combinations
+of arrival, address and clock. One claim covers all frequency windows of
+each combination. CPU lanes pull from one end and devices from the other.
+The rebalancer measures tile, transfer and completion costs, compares
+against CPU progress and periodically retries devices that lost. A small
+or short-lived search may run entirely on the CPU.
+
+Up to 32 already available blind groups can share a round if their
+address menus match and their projection phases agree. Each retains its
+own UTC guard and clock hypotheses. The first passing group invalidates
+later speculative results. Tracking and quiet decisions still run in
+order. No group waits for new input to make a larger batch.
+
+The Vulkan scorer mirrors the spectral ring and caches up to seven placement
+banks per adapter using spare space after reserving the issue tile. New rows cross at most two ring segments. A new
+capture invalidates reuse. For fixed-frequency groups on integral
+projection hops, the shader advances a shared row table per clock trial
+by each onset's exact row displacement. Hopping layouts retain independent
+tables. One 128-thread workgroup per trial and window accumulates FP32
+evidence and variance and reduces all 1,024 words, breaking ties in word
+order. The CPU rechecks possible admissions, including the bright-row
+test. Close window ties and continuation retry rankings retain
+double-precision variance. The rebalancer audits
+device samples against the host. Automatic repairs disagreeing work.
+GPU only reports failure if required scoring fails. The device workspace
+is 64 MiB including 1 MiB of headroom. If the complete ring, one bank and
+one trial do not fit, Automatic can still score on the host.
+
+Run `test_matrix_interleave --check-gpu` on a physical Vulkan device for
+unbatched CPU, batched CPU, GPU and Automatic comparisons with identical
+input. The seven- and nine-word DATA decisions and five physical quiet observations must
+match for both one and six windows. `test_matrix_simulation --rolling-live-gpu`
+checks device projection through short input pushes on the long HF path.
+Both are registered when `DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE` is enabled.
+Use `--timing-auto` or `--timing-gpu` on the two blind listening probes
+above to include routing and transfer. With `test_matrix_interleave`,
+append `--stress` to a timing option to measure ten consecutive 1.024 s
+intervals at 66 copies. Processing debt adds time over the interval
+and pays down past overruns with any spare time, starting at zero after
+fill. This measures receiver pushes and excludes the GUI and capture.
+
+**Earlier two-layout device measurements, 2026-12-25.** The stress test used the
+same 860,762,112 word and frequency-window choices in the ten intervals
+on each row. Times are wall seconds per incoming second after filling a
+236.544 s history. All four runs ended with zero debt and no input gaps,
+unexpected admissions or failed device audits.
+
+| Host and scoring mode | Mean | Slowest interval | GPU share of choices | Device audits |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen 5 PRO 5650U and Radeon, Automatic | 0.667 | 0.898 | 0.077% | 26 |
+| EPYC 9355 and Blackwell, Automatic | 0.0833 | 0.1434 | 33.69% | 211 |
+| EPYC 9355 and Blackwell, GPU only | 0.0869 | 0.1390 | 100% | 377 |
+| EPYC 9355, CPU only | 0.1003 | 0.1457 | 0% | 0 |
+
+The local Ryzen used 24 workers, 14.9 GiB shared memory and the physical
+Radeon Graphics (RADV RENOIR, Mesa 25.0.7). An earlier Radeon run with
+the larger per-trial transfers averaged 0.817, accumulated 0.145 s of
+debt over its first two intervals and cleared it during the third.
+The small measured device share on this machine is consistent with the
+CPU doing most of the work. Timing varies with host load and assignment.
+
+The RunPod host allowed 13.6 CPUs, 26 workers and 233.8 GiB RAM. It had a
+full NVIDIA RTX PRO 6000 Blackwell Server Edition (97,887 MiB reported,
+MIG disabled), driver 595.112.07 and CUDA 13.2.86. The Release build
+enabled CUDA and Vulkan. The MFSK scoring measurements used the Vulkan
+FP32 shader. On that machine the earlier forced-device path wrote
+1,194,335,496 map and index bytes and took 0.182 s/s. Sharing index
+tables and moving ordinary variance reduction onto the device reduced
+those writes to 43,596,824 bytes. Automatic overlapped host and device
+scoring in 164 rounds and wrote 18,193,976 bytes. A previous iteration
+before the close-tie check assigned 46.5% to the GPU and averaged
+0.0764 s/s. These shares are measured outcomes, not fixed targets.
+
+Device activity sampled by `nvidia-smi` every 200 ms **including fill**
+averaged 2.4% (21% peak) in Automatic and 29% (49% peak) in GPU only.
+Both peaked at 141 MiB of reported GPU memory. Those percentages measure
+the whole probe, unlike the post-fill scoring shares. On both machines
+the forced GPU parity test passed 34 host checks per window geometry.
+The split-input HF check sampled 16 GPU cells in Auto on each machine.
+It demonstrates access to the accelerator, not sustained GPU superiority
+for small audio callbacks. No simultaneous multi-GPU machine was tested.
+These are short service measurements, not an unattended endurance test.
+
+**Balanced interleaver measurements, 25 December 2026 UTC.** On a second
+full RTX PRO 6000 Blackwell Server Edition with the same driver, CUDA
+version and CPU quota (188 GB host memory limit), the six-window,
+66-copy stress case initially assigned just 3.24% of scores to Vulkan
+and took 0.207 s/s in Auto. Issuing larger ready batches and sharing
+assignment history across equal clock grids yielded the results below.
+This comparison used the original seven-width 236.544 s aperture.
+
+| EPYC 9355 with Blackwell | Mean s/s | Worst s/s | GPU scoring share | Audits |
+| --- | ---: | ---: | ---: | ---: |
+| Automatic | 0.1511 | 0.3286 | 52.25% | 160 |
+| Vulkan only | 0.1748 | 0.3555 | 100% | 189 |
+| CPU only | 0.1943 | 0.3537 | 0% | 0 |
+
+Automatic issued 160 overlapping rounds. Device activity sampled every
+200 ms including fill averaged 17.1% and peaked at 50%. Each mode kept
+up over ten consecutive 1.024 s intervals. Forced GPU parity on the
+seven- and nine-word cases passed 466 sampled comparisons on each of
+Blackwell and Radeon.
+
+The same seven-width stress geometry on the local 5650U accumulated
+4.95 s of backlog in 10.24 s (1.484 s/s). The 144 s bound above reduces
+this case to four widths spanning 135.168 s. In the subsequent 24-worker
+Automatic run on the 5650U and physical Radeon, all ten intervals kept
+up (0.772 s/s mean, 0.965 worst, no debt, 34 clean audits, 0.43% of
+scoring on the GPU). The seven-width comparison above measures the heavier
+geometry before this change.
+
+A fresh four-width run on a full RTX PRO 6000 Blackwell Server Edition
+(97,887 MiB, MIG disabled, driver 595.112.13, CUDA 13.2.86) with an EPYC
+9554, 27.2 CPU quota, 54 workers and 188 GB RAM limit took 0.106 s/s mean
+and 0.243 worst with zero debt. The Vulkan FP32 path handled 54.15% of
+scoring, with 135 clean audits, 91 overlapping rounds and 23,622,364
+mapped bytes during the ten intervals. Whole-probe device utilization
+averaged 10% and peaked at 32% including fill. These separate stress
+tests concern a single calendar. See [validation](validation.md#matrix-interleaving-and-shared-gpu-scoring-25-december-2026-utc)
+for the satellite receiver searching several calendars together.
 
 #### Equal-airtime interleaving checks
 
@@ -2305,7 +2619,9 @@ for the next projection.
 label on 64 positions spaced by 31.25 Hz, 32 spaced by 62.5 Hz or 16
 spaced by 125 Hz on wider compatible channels. A keyed shuffle interleaves copies of 32 label
 equations over the 1,024 possible words. Every occurrence has its own
-frequency permutation. Adjacent symbols may coincide naturally. There
+frequency permutation. Eligible full groups also use
+[cross-word interleaving](#cross-word-interleaving-for-coded-mfsk).
+Adjacent symbols may coincide naturally. There
 is no repeating pair, per-symbol oscillator reset, filler or extra gap.
 All positions make whole baseband cycles per symbol and share a phase
 reference across successive DATA words. RF dwell edges retain the
@@ -2453,8 +2769,8 @@ choices and displaced a useful weak-signal FHSS prediction, so those
 links retain the original single window and prediction retry.
 After admission, the receiver aligns the
 interior spectra of each decoded symbol and reports the aggregate peak
-in 31.25 Hz steps (15.625 Hz for 64 positions). A required GPU search reports unavailable for coded
-MFSK. Automatic can use Vulkan projection and CPU scoring.
+in 31.25 Hz steps (15.625 Hz for 64 positions). Automatic can use Vulkan
+projection and [shared CPU/GPU scoring](#coded-mfsk-device-scoring).
 
 **Persistent in-band signals on a fixed dial.** Short coherent symbols
 with 32 or 64 tone positions and at most ten looks reuse the receiver's
@@ -2659,15 +2975,18 @@ with FHSS off.
 
 | Shift | Reference | Auto, FHSS off | Modeled margin | Required audio | Fake FCC or EU, Auto dwell |
 |---|---:|---:|---:|---:|---:|
-| 144 MHz | 131.072 s | 30.720 s | 3.03 dB | 612.5–3,025 Hz | 30.968 s at 20 s |
+| 144 MHz | 131.072 s | 30.720 s | 3.23 dB | 612.5–3,025 Hz | 30.968 s at 20 s |
 | 450 MHz | 98.304 s | 143.360 s | 3.10 dB | 300–3,337.5 Hz | 143.936 s at 40 s |
 
-Without hopping VHF uses 76.56% less time and energy at 15.625 symbols/s.
+Without hopping VHF uses 76.56% less time and energy. Charging for the
+second acquisition layout and the longer clock span moves this preset
+from fifteen 64 ms copies per symbol to six 160 ms copies per symbol
+at equal DATA duration. The hopped VHF preset still uses 64 ms symbols.
 UHF uses 45.83% more (1.64 dB) for independent 160 ms symbols. With a
 0.4 s dwell they take 38.4 and 179.2 s respectively. Shorter symbols alone do not establish
 a lower probability of interception.
 
-At the modeled reserve, the non-hopping 40 W VHF simulation recovered
+At the modeled reserve, the earlier non-hopping 64 ms VHF simulation recovered
 two words on one propagation draw (17155) and missed acquisition on
 another (17157, detector display off). A modeled reserve does not
 guarantee recovery through a particular fade.
@@ -2721,6 +3040,8 @@ UHF, with no admissions or gaps. Peak process RSS for the combined
 probe was 39,912 KiB. These checks use fresh simulation backgrounds
 and establish neither a statistical error rate nor radio performance.
 
+##### Flat coherent replay at the reserve boundary
+
 The earlier 32-copy ordinary one-cell search on a flat 13 dB-Hz link
 used about four seconds per second of input after fill. It remains
 outside the automatic work budget. With a crystal baseband, no RF
@@ -2752,6 +3073,14 @@ During the satellite interruption checks, the same continuous
 non-satellite trial missed at 8.066 against 8.50. The unmodified
 replay suite passed on a new background. No gap allowance or relay
 gate was active in that trial.
+With the balanced interleaver the same link budget selects nine copies
+(46.08 s). In the 25 December 2026 test the word missed at 8.63871
+against 8.68728 after subtracting the 3 dB reserve. Keeping propagation
+seed 15891, arrival, clock error, profile and threshold fixed, 19 of 20
+fresh backgrounds recovered the word and scored quiet. One missed at
+8.20039. None admitted wrong DATA or reported a capture gap. The
+background changes independently of the propagation seed. These small
+screens cannot rank the two profiles' reliability.
 Allow for misses near the provisional cutoff.
 
 #### Shorter rolling visits
@@ -5524,8 +5853,9 @@ reports render routing separately from receiver compute. Hopping and
 unsupported channel effects use CPU rendering. With or without hopping,
 the coded MFSK receiver can batch zero-padded 256-bin or 512-bin FFTs on
 Vulkan. Automatic compares elapsed projection time including packing,
-transfer and ordered host processing. Power history, measured interference
-rejection, word scoring and physical quiet decisions stay on the CPU.
+transfer and ordered host processing. The CPU retains the authoritative
+power history, measured interference rejection and physical quiet
+decisions. Device scoring reuses a bounded mirror of projected rows.
 If a device batch fails, Automatic discards the scratch results and uses
 the original IQ on the CPU. Matrix Processing reports this fallback.
 The Sub9 receiver samples at 2.56 Hz and cannot represent these records.

@@ -696,7 +696,7 @@ public:
         // full keyed codebook independently on each render lane.
         if (profile.tone_count() && payloads.size() > tones_.max_size() / profile.tone_count())
             throw std::length_error("Matrix simulation tone table exceeds the platform range");
-        tones_.reserve(profile.tone_count() * payloads.size());
+        tones_.resize(profile.tone_count() * payloads.size(), detail::simulation_muted_tone);
         if (profile.guarded_hops()) fades_.reserve(payloads.size());
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             execution::checkpoint();
@@ -704,18 +704,29 @@ public:
             if (profile.guarded_hops())
                 fades_.push_back(profile.train_fades(first_ordinal + word * profile.address_step(),
                                                       detail::data_neighbors(payloads, word)));
-            if (payloads[word] == quiet_transmit_slot) {
-                tones_.insert(tones_.end(), profile.tone_count(), detail::simulation_muted_tone);
-                continue;
-            }
+            if (payloads[word] == quiet_transmit_slot) continue;
             const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, word, utc_opening);
-            if (power_words) {
-                power_words->push_back({profile.word_offset(first_ordinal,word),
-                    profile.word_offset(first_ordinal,word+1), {courtesy,schedule.tones.front().phase_quarters}});
-            }
             const auto selected = payloads[word] ^ schedule.word_mask;
-            for (const auto& tone : schedule.tones)
-                tones_.push_back(tone.position[selected] | (std::uint32_t(tone.phase_quarters) << tone_phase_shift));
+            // Build the compact render table in physical order. Both CPU
+            // and device paths apply channel outages after this permutation.
+            const auto group = detail::interleaved_group(profile, payloads, word);
+            const auto first = (group ? group->first : word) * profile.tone_count();
+            for (std::size_t i = 0; i < schedule.tones.size(); ++i) {
+                const auto& tone = schedule.tones[i];
+                const auto index = group ? profile.mfsk_interleaved_tone(word - group->first, i, group->depth) : i;
+                tones_[first + index] = tone.position[selected] | (std::uint32_t(tone.phase_quarters) << tone_phase_shift);
+            }
+        }
+        // Match playback's envelope phase at each physical word boundary.
+        // The first tone can come from a different logical word, and an
+        // outage affects the path only after the envelope has been chosen.
+        if (power_words) {
+            for (std::size_t word = 0; word < payloads.size(); ++word) {
+                if (payloads[word] == quiet_transmit_slot) continue;
+                const auto phase = std::uint8_t((tones_[word * profile.tone_count()] >> tone_phase_shift) & 3u);
+                power_words->push_back({profile.word_offset(first_ordinal, word),
+                    profile.word_offset(first_ordinal, word + 1), {courtesy, phase}});
+            }
         }
         for (const auto& outage : outages) {
             const auto first = outage.word_index * profile.tone_count() + outage.first_tone;
@@ -2069,7 +2080,11 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
                              const Observe& observe, const ObserveTone& observe_tone, bool monitor_auxiliary) {
     RenderedSource rendered;
     auto& source = rendered.samples;
-    if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / profile.max_word_samples())
+    // The receiver must distinguish the final group from wider layouts.
+    // Supply actual channel noise for its remaining hypotheses, without
+    // lengthening the emission or changing the quiet decision threshold.
+    const auto listen_slots = profile.receive_tail_slots(payloads.size(), search.quiet_slots);
+    if (payloads.size() + listen_slots > std::numeric_limits<std::size_t>::max() / profile.max_word_samples())
         throw std::length_error("Matrix simulation source horizon overflows");
     if (uses_streamed_source(profile) && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("Streamed and Sub9 Matrix simulations require Helper and cover off");
@@ -2090,7 +2105,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (data_samples > std::numeric_limits<std::size_t>::max() - lead)
         throw std::length_error("Matrix simulation source horizon overflows");
     const auto trailing = std::max<std::size_t>(
-        profile.word_offset(first_ordinal + payloads.size() * profile.address_step(), search.quiet_slots), tail);
+        profile.word_offset(first_ordinal + payloads.size() * profile.address_step(), listen_slots), tail);
     const auto data_start = lead;
     const auto data_end = data_start + data_samples;
     if (trailing > std::numeric_limits<std::size_t>::max() - data_end)
@@ -2262,9 +2277,10 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         const auto tones = std::uint64_t{profile.tone_count()};
         if (!tones || payload_count > std::numeric_limits<std::uint64_t>::max() / tones / sizeof(std::uint32_t))
             throw std::length_error("Matrix streamed source workspace exceeds its address range");
-        // A keyed schedule is materialized while each word's compact
-        // placements are copied. Include its transient storage at peak.
-        const auto schedule_bytes = tones * (sizeof(Tone) + sizeof(std::int8_t));
+        // The TX scope can retain a group of compact placements alongside
+        // one materialized keyed schedule.
+        const auto schedule_bytes = tones * (sizeof(Tone) + sizeof(std::int8_t)) +
+            detail::TransmissionWordContext::interleave_cache_bytes(profile, payload_count);
         if (schedule_bytes > std::numeric_limits<std::uint64_t>::max() - extra)
             throw std::length_error("Matrix streamed schedule workspace exceeds its address range");
         extra += schedule_bytes;
@@ -2353,8 +2369,10 @@ std::vector<SimulationAdapter> simulation_adapters() {
 #endif
     for (int index = 0; index < count; ++index) {
         cudaDeviceProp properties{};
+        int compute_mode = 0;
         if (cudaGetDeviceProperties(&properties, index) != cudaSuccess ||
-            properties.computeMode == cudaComputeModeProhibited || (properties.major < 7 && index != fft_device))
+            cudaDeviceGetAttribute(&compute_mode, cudaDevAttrComputeMode, index) != cudaSuccess ||
+            compute_mode == cudaComputeModeProhibited || (properties.major < 7 && index != fft_device))
             continue;
         SimulationAdapter cuda;
         std::copy_n(properties.uuid.bytes, cuda.uuid.size(), cuda.uuid.begin());
@@ -2594,7 +2612,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
 
     const auto schedule = simulation_source_schedule(profile, requested, settings,
-        payloads.size() + requested.quiet_slots);
+        payloads.size() + profile.receive_tail_slots(payloads.size(), requested.quiet_slots));
     const auto utc_opening = schedule.first_data_utc
         ? std::optional(utc_opening_address(*schedule.first_data_utc, profile)) : std::nullopt;
     std::optional<Crypto> wrong_sender;
@@ -2623,7 +2641,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         // Bound time spent in tune settling and repeated aperture fill, and
         // bound integer coordinates to exactly representable doubles.
         const auto slots_to_fill = settings.automatic_tuning ? 8. : 2.;
-        const auto extra = slots_to_fill * profile.block_samples() + 2. * iq_rate;
+        const auto extra = slots_to_fill * profile.mfsk_interleave_depth() * profile.block_samples() + 2. * iq_rate;
         const auto horizon = (settings.automatic_tuning ? 3. : 1.) * rendered_target + extra;
         if (!std::isfinite(horizon) || horizon >= detail::simulation_vulkan_coordinate_limit ||
             horizon / iq_rate > std::chrono::duration<double>(UtcTime::max() - *schedule.first_data_utc).count())
@@ -2663,7 +2681,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto clock_margin_ppm = clock_bound_ppm +
         std::max(requested.clock_trial_ppm, requested.clock_tolerance_ppm);
     const auto clock_margin = static_cast<std::size_t>(
-        std::ceil(4 * profile.max_word_samples() * clock_margin_ppm * 1.001e-6));
+        std::ceil(std::max(4u, profile.mfsk_interleave_depth() + 1u) *
+                  profile.max_word_samples() * clock_margin_ppm * 1.001e-6));
     const auto tail_samples = timing_guard + clock_margin +
         static_cast<std::size_t>(std::ceil(delay_samples)) + 2 * detail::fractional_support_samples;
     const double arrival = settings.arrival_seconds * iq_rate;

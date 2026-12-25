@@ -3,12 +3,14 @@
 #if defined(DATAPUMP_MATRIX_VULKAN)
 #include "vulkan_core.hpp"
 #include "score_words_shader.hpp"
+#include "score_mfsk_shader.hpp"
 #include "score_coherent_shader.hpp"
 
 #include "vulkan_shader.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -231,6 +233,16 @@ struct VulkanScorer final : DeviceScorer {
     vk::Context context;
     vk::Pipeline pipeline;
     std::optional<vk::Pipeline> shifted_pipeline;
+    std::optional<vk::Pipeline> mfsk_pipeline;
+    // Ordinary and transposed cursors can alternate on different address
+    // menus. Use spare space for their maps without shrinking the issue tile.
+    struct MfskResident {
+        std::weak_ptr<const MfskHistoryStamp> stamp;
+        std::uint64_t next_row{};
+        std::size_t history_bytes{}, row_bytes{}, bank_bytes{};
+        std::array<std::weak_ptr<const MapBankStamp>, Profile::mfsk_max_depth> maps;
+        unsigned replace{};
+    } mfsk_resident;
     vk::Pipeline coherent_pipeline;
     std::optional<vk::Pipeline> coherent_hop_pipeline;
     std::array<std::unique_ptr<vk::Buffer>, 4> buffers;
@@ -285,6 +297,7 @@ struct VulkanScorer final : DeviceScorer {
                                buffers[0]->bytes == retain_rows;
         for (std::size_t i = keep_rows ? 1 : 0; i < buffers.size(); ++i) buffers[i].reset();
         inputs.rows_resident = keep_rows;
+        mfsk_resident = {};
         invalidate_map();
         resident_power.reset();
     }
@@ -351,7 +364,7 @@ struct VulkanScorer final : DeviceScorer {
               vk::DeviceOptions{.device_index = physical_index.value_or(0),
                                            .workspace_bytes = workspace_limit}, !physical_index)),
           physical_address(physical_pci_address(shared->physical)),
-          context(shared, vk::DescriptorPoolShape{4, 16}),
+          context(shared, vk::DescriptorPoolShape{5, 20}),
           pipeline(context, energy_shader_binary(), 4, sizeof(PushConstants)),
           coherent_pipeline(context, coherent_shader_binary(false), 4, sizeof(CoherentPushConstants)) {}
 
@@ -529,6 +542,7 @@ struct VulkanScorer final : DeviceScorer {
     bool score(const ScoreBatch& batch, std::span<Maximum> output, DeviceScore& receipt,
                std::string& error, const HypothesisClaim& claim = {}) override {
         SessionInputs inputs;
+        mfsk_resident = {};
         return score_energy(batch, output, receipt, error, inputs, claim);
     }
 
@@ -803,9 +817,205 @@ struct VulkanScorer final : DeviceScorer {
         }
     }
 
+    // The history stamp names one capture, never a host memory address.
+    // Publish only complete rows, splitting an incremental upload at wrap.
+    void upload_mfsk_history(const MfskBatch& batch, std::size_t row_bytes, DeviceScore& receipt) {
+        const auto rows = batch.history.size() / row_bytes;
+        auto& state = mfsk_resident;
+        const bool reuse = batch.stamp && state.stamp.lock() == batch.stamp &&
+            state.row_bytes == row_bytes && state.history_bytes == batch.history.size() &&
+            state.next_row <= batch.next_row;
+        const auto pending = std::min<std::uint64_t>(rows, batch.next_row - (reuse ? state.next_row : 0));
+        const auto begin = (batch.next_row - pending) % rows;
+        const auto upload = [&](std::size_t first, std::size_t count) {
+            if (!count) return;
+            const auto offset = first * row_bytes;
+            const auto bytes = count * row_bytes;
+            std::memcpy(static_cast<std::byte*>(buffers[0]->mapped) + offset,
+                        batch.history.data() + offset, bytes);
+            receipt.row_bytes += bytes;
+        };
+        const auto front = std::min<std::size_t>(pending, rows - begin);
+        upload(begin, front);
+        upload(0, pending - front);
+        state.stamp = batch.stamp;
+        state.next_row = batch.next_row;
+        state.row_bytes = row_bytes;
+        state.history_bytes = batch.history.size();
+    }
+
+    std::size_t upload_mfsk_maps(const MfskBatch& batch, std::size_t tones,
+                                 std::size_t bank_bytes, unsigned banks, DeviceScore& receipt) {
+        auto& state = mfsk_resident;
+        if (state.bank_bytes != bank_bytes) {
+            state.maps = {};
+            state.bank_bytes = bank_bytes;
+        }
+        if (batch.map_bank)
+            for (unsigned i = 0; i < banks; ++i)
+                if (state.maps[i].lock() == batch.map_bank) return i * bank_bytes / 4;
+        const auto slot = state.replace % banks;
+        state.replace = (slot + 1) % banks;
+        state.maps[slot].reset();
+        auto* dest = static_cast<std::uint32_t*>(buffers[1]->mapped) + slot * bank_bytes / 4;
+        // Layout per code is 32x1024 one-byte labels, 32-bit visit
+        // numbers by occurrence and symbol, then packed positions.
+        for (const auto& code : batch.codes) {
+            if (code.tones.size() != tones) throw Error("Inconsistent Matrix MFSK map sizes");
+            for (const auto& labels : code.labels) {
+                if (*std::max_element(labels.begin(), labels.end()) >= batch.positions)
+                    throw Error("Matrix MFSK label outside position table");
+                std::memcpy(dest, labels.data(), labels.size());
+                dest += words / 4;
+            }
+            auto* order = dest;
+            dest += tones;
+            std::array<std::size_t, symbols> count{};
+            for (std::size_t i = 0; i < tones; ++i) {
+                const auto& tone = code.tones[i];
+                if (tone.symbol >= symbols || count[tone.symbol] >= tones / symbols ||
+                    *std::max_element(tone.position.begin(), tone.position.begin() + batch.positions) >= batch.positions)
+                    throw Error("Invalid Matrix MFSK visit or frequency position");
+                order[count[tone.symbol]++ * symbols + tone.symbol] = vk::narrow(i);
+                std::memcpy(dest, tone.position.data(), batch.positions);
+                dest += batch.positions / 4;
+            }
+        }
+        state.maps[slot] = batch.map_bank;
+        receipt.map_bytes += bank_bytes;
+        return slot * bank_bytes / 4;
+    }
+
+    bool score_mfsk(const MfskBatch& batch, std::span<MfskPeak> output, DeviceScore& receipt,
+                    std::string& error, const HypothesisClaim& claim = {}) override {
+        receipt = {};
+        error.clear();
+        struct Shape { std::uint32_t tones, positions, capacity, windows, rows; };
+        static_assert(sizeof(MfskPeak) == 12 && symbols == 32 && words == 1024);
+        try {
+            if (std::endian::native != std::endian::little || batch.codes.empty() || !batch.indices ||
+                (batch.windows != 1 && batch.windows != 6) ||
+                (batch.positions != 16 && batch.positions != 32 && batch.positions != 64) ||
+                batch.capacity < batch.positions || batch.capacity > 64 ||
+                output.size() != vk::mul(batch.addresses.size(), batch.windows))
+                throw Error("Unsupported Matrix Vulkan MFSK batch");
+            const auto tones = batch.codes.front().tones.size();
+            const auto row_bytes = (batch.capacity + 2) * batch.windows * sizeof(float);
+            if (!tones || tones % symbols || tones > 256 * symbols ||
+                batch.history.empty() || batch.history.size() % row_bytes)
+                throw Error("Inconsistent Matrix Vulkan MFSK geometry");
+            const auto valid_rows = std::min<std::uint64_t>(batch.next_row, batch.history.size() / row_bytes);
+            const auto code_bytes = symbols * words + tones * (sizeof(std::uint32_t) + batch.positions);
+            const auto bank_bytes = vk::mul(code_bytes, batch.codes.size());
+            // Reserve for distinct address-dependent layouts. Ordinary
+            // batches reuse a single row-index vector per clock trial.
+            const auto descriptor = (3 + tones) * sizeof(std::uint32_t);
+            const auto result = batch.windows * sizeof(MfskPeak);
+            const auto per_trial = descriptor + result;
+            constexpr auto budget = workspace_limit - workspace_headroom;
+            if (vk::add(vk::add(batch.history.size(), bank_bytes), per_trial) > budget)
+                throw vk::ReceiverWorkspaceError("Matrix MFSK ring and code bank exceed Vulkan workspace");
+            const auto remaining = budget - batch.history.size();
+            const auto base_banks = remaining >= 2 * bank_bytes + 32 * per_trial ? 2u : 1u;
+            const auto limit = std::min<std::size_t>({maximum_hypothesis_batch,
+                maximum_tone_hypothesis_work / (tones * batch.windows),
+                shared->properties.limits.maxComputeWorkGroupCount[1], (remaining - base_banks * bank_bytes) / per_trial});
+            const auto banks = unsigned(std::min<std::size_t>(Profile::mfsk_max_depth,
+                (remaining - limit * per_trial) / bank_bytes));
+            const auto maps = banks * bank_bytes;
+            auto next = [&, cursor = std::size_t{}]() mutable {
+                if (claim) {
+                    const auto range = claim(limit);
+                    if (range.count > limit || range.count > batch.addresses.size() ||
+                        range.first > batch.addresses.size() - range.count)
+                        throw Error("Matrix MFSK claim exceeds scoring tile");
+                    return range;
+                }
+                const HypothesisRange range{cursor, std::min(limit, batch.addresses.size() - cursor)};
+                cursor += range.count;
+                return range;
+            };
+            auto range = next();
+            if (!range.count) return true;
+            if (!mfsk_pipeline) {
+                static const auto binary = compile_vulkan_shader(score_mfsk_shader);
+                mfsk_pipeline.emplace(context, binary, 4, sizeof(Shape));
+            }
+            // Share the same 64 MiB storage and adapter lease as ordinary
+            // energy and coherent scoring. No private device pool is created.
+            SessionInputs inputs;
+            ensure_buffers({batch.history.size(), maps, limit * descriptor, limit * result}, *mfsk_pipeline, inputs);
+            resident_power.reset();
+            invalidate_map();
+            auto started = vk::Clock::now();
+            upload_mfsk_history(batch, row_bytes, receipt);
+            const auto base = upload_mfsk_maps(batch, tones, bank_bytes, banks, receipt);
+            receipt.upload_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+            const Shape push{vk::narrow(tones), batch.positions, batch.capacity, batch.windows,
+                             vk::narrow(batch.history.size() / row_bytes)};
+            std::vector<std::uint32_t> indices(tones);
+            for (; range.count; range = next()) {
+                started = vk::Clock::now();
+                auto* dest = static_cast<std::uint32_t*>(buffers[2]->mapped);
+                struct Table { std::uint64_t first; std::uint32_t offset, slack; };
+                std::array<Table, Profile::mfsk_clock_trials> tables{};
+                auto cursor = vk::narrow(3 * range.count);
+                const auto last = (batch.next_row + push.rows - 1) % push.rows;
+                for (auto i = range.first; i < range.first + range.count; ++i) {
+                    const auto [address, clock, row] = batch.addresses[i];
+                    if (address >= batch.codes.size()) throw Error("Matrix MFSK address outside code bank");
+                    Table independent{};
+                    auto& table = clock < tables.size() ? tables[clock] : independent;
+                    if (!table.offset) {
+                        batch.indices(i, indices);
+                        table = {row, cursor, push.rows - 1};
+                        for (const auto index : indices) {
+                            if (index >= valid_rows) throw Error("Matrix MFSK index outside projected history");
+                            const auto slack = index <= last ? last - index : last + push.rows - index;
+                            table.slack = std::min(table.slack, std::uint32_t(slack));
+                        }
+                        std::memcpy(dest + cursor, indices.data(), tones * sizeof(std::uint32_t));
+                        cursor += push.tones;
+                    }
+                    if (row < table.first || row - table.first > table.slack)
+                        throw Error("Matrix MFSK shift outside projected history");
+                    auto* view = dest + (i - range.first) * 3;
+                    view[0] = vk::narrow(base + address * (code_bytes / 4));
+                    view[1] = table.offset;
+                    view[2] = vk::narrow(row - table.first);
+                }
+                receipt.map_bytes += cursor * sizeof(std::uint32_t);
+                receipt.upload_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+                started = vk::Clock::now();
+                context.run({}, [&](auto& delta) {
+                    context.dispatch_rows(*mfsk_pipeline, push, batch.windows, range.count, delta);
+                });
+                receipt.command_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+                started = vk::Clock::now();
+                const auto peaks = output.subspan(range.first * batch.windows, range.count * batch.windows);
+                std::memcpy(peaks.data(), buffers[3]->mapped, peaks.size_bytes());
+                for (const auto& peak : peaks)
+                    if (!std::isfinite(peak.score) || peak.word >= words ||
+                        !std::isfinite(peak.variance) || peak.variance < 0.f)
+                        throw Error("Invalid Matrix Vulkan MFSK peak");
+                receipt.result_bytes += peaks.size_bytes();
+                receipt.readback_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
+            }
+            context.release_admission();
+            return true;
+        } catch (const std::exception& failure) {
+            context.settle();
+            mfsk_resident = {};
+            context.release_admission();
+            error = failure.what();
+            return false;
+        }
+    }
+
     bool score_coherent(const CoherentScoreBatch& batch, std::span<CoherentMaximum> output,
                         DeviceScore& receipt, std::string& error, const HypothesisClaim& claim = {}) override {
         SessionInputs inputs;
+        mfsk_resident = {};
         return score_coherent_impl(batch, output, receipt, error, inputs, claim);
     }
 

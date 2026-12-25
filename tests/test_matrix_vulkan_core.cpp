@@ -1,4 +1,5 @@
 #include "vulkan_core.hpp"
+#include "matrix/score_mfsk_shader.hpp"
 #include "matrix/vulkan_shader.hpp"
 
 #include <atomic>
@@ -235,7 +236,10 @@ int main(int argc, char** argv) {
     try {
         arithmetic_contract();
         if (argc == 2 && std::string_view(argv[1]) == "--plan") {
-            std::cout << "Matrix Vulkan workspace and index contracts passed\n";
+            using namespace datapump::matrix::detail;
+            vk::require(!compile_vulkan_shader(score_mfsk_shader).empty(),
+                        "Matrix Vulkan MFSK scorer did not compile");
+            std::cout << "Matrix Vulkan workspace, index and MFSK shader contracts passed\n";
             return 0;
         }
         unsigned index = 0;

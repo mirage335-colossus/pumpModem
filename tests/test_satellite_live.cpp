@@ -31,6 +31,7 @@ using datapump::satellite::fixture::LocalRadio;
 std::shared_ptr<FakeRadio> tx_radio;
 bool reject_open=false;
 std::atomic<unsigned> nonzero_blocks{};
+std::atomic<std::size_t> expected_playback_frames{};
 std::atomic<bool> full_drive_block{};
 std::atomic<bool> hold_playback{},playback_held{};
 std::atomic<bool> fixture_usb_available{true};
@@ -80,14 +81,22 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
         playback_held=false;
         check(!hold_playback,"Playback observation timed out");
     }
+    // Bound the fake device by the selected DATA calendar. A full
+    // RS-44 word can exceed 480 seconds, well beyond 4096 buffers.
+    const auto expected=expected_playback_frames.load();
+    check(rate==matrix::audio_rate&&expected>0,"Missing playback geometry");
     std::array<float,2048> samples{};
-    for(unsigned i=0;i<4096;++i) {
+    std::size_t emitted=0;
+    for(std::size_t i=0;i<=(expected+samples.size()-1)/samples.size();++i) {
         const auto n=next(samples);
         if(!n) {
             check(keyed(),"CI-V released before playback drain");
+            check(emitted==expected,"Satellite playback ended before the planned DATA boundary");
             return;
         }
         check(keyed()&&n<=samples.size(),"PCM escaped the verified TX interval");
+        check(n<=expected-emitted,"Satellite playback exceeded the planned DATA boundary");
+        emitted+=n;
         if(std::any_of(samples.begin(),samples.begin()+n,[](auto x){return x!=0;}))++nonzero_blocks;
         if(n==samples.size()) {
             // A full-drive 0.7-amplitude DATA tone has mean square about
@@ -188,6 +197,10 @@ void shared_receiver(datapump::gui::matrix_ui::Controller& controller,bool weak)
     controller.select(F::satellite_margin,"13");
     controller.select(F::satellite_power,power);
     controller.activate(C::satellite_show_model);
+    // Isolate the agreed C/N0 response from Auto's pass-duration floor.
+    // The receding station exercises shared Auto tracking separately.
+    controller.select(F::satellite_pass_use,"shortest");
+    check(controller.field(F::satellite_pass_use).selected=="shortest","missing shortest shared profile");
     std::string previous;
     for(int level:{36,48}) {
         const auto& m=satellite::catalog()[0];
@@ -410,6 +423,23 @@ void one_click_live_message(ClickStart start) {
     };
     require(draft_locked("e"),
             "Scheduled message disappeared or remained editable");
+    // Before polling can launch the queued message, identify its public
+    // one-word waveform from the duration shown to the operator. This
+    // accepts a shorter calendar when a full target cannot fit.
+    const auto& mode=catalog()[0];
+    const auto plans=pass_receive_plans(mode,mode.uplink_hz+matrix_channel(mode).offset_hz,
+                                        SatelliteSettings{.margin_db=8,.fill_pass=true});
+    const auto& banner=controller.field(F::satellite_tx_plan).text;
+    std::size_t frames=0;
+    for(const auto& plan:plans) {
+        std::ostringstream label;
+        label<<"duration "<<std::fixed<<std::setprecision(1)<<plan.word_seconds<<" s";
+        if(banner.find(label.str())==banner.npos)continue;
+        require(!frames,"Ambiguous scheduled DATA duration");
+        frames=plan.profile.audio_samples(plan.profile.block_samples());
+    }
+    require(frames>0,"Scheduled DATA does not match a public RS-44 calendar");
+    expected_playback_frames=frames;
     controller.edit(F::matrix_message_text,"changed");
     require(draft_locked("e"),"Scheduled message accepted an edit");
     require(controller.field(F::satellite_ptt).selected=="auto","Default PTT is not Auto");
@@ -558,22 +588,22 @@ void scheduled_live_panel() {
         check(panel.activate(C::satellite_apply_rx),"failed to set live RX center");
     };
     receiver(-point->latitude_deg,std::remainder(point->longitude_deg+180.,360.));
-    check(!panel.queue_live(armed_at,2,matrix::default_quiet_slots,{},true)&&
+    check(!panel.queue_live(armed_at,2,{},true)&&
           !panel.pending()&&!keyed(),"live schedule ignored the remote receiver");
     receiver(point->latitude_deg,point->longitude_deg+((point->longitude_deg>0)?-2.:2.));
     check(panel.select(F::satellite_rx_radius,"5000"),"missing wide RX area");
     panel.poll(armed_at,true,true,false);
     check(rows.front().cells.at(2).text==range&&rows.front().cells.back().text.ends_with("10b no path"),
           "reception area altered the reference footprint or missed the duration diagnostic");
-    check(!panel.queue_live(armed_at,2,matrix::default_quiet_slots)&&!keyed(),
+    check(!panel.queue_live(armed_at,2)&&!keyed(),
           "live schedule ignored a reception area larger than the visible Earth cap");
     check(panel.select(F::satellite_rx_radius,"50"),"could not narrow live RX area");
-    check(panel.queue_live(armed_at,2,matrix::default_quiet_slots,{},true),"no automatic future live pass");
+    check(panel.queue_live(armed_at,2,{},true),"no automatic future live pass");
     check(!panel.select(F::satellite_rx_radius,"100")&&!panel.select(F::satellite_peer,"nearby")&&
           !panel.activate(C::satellite_pick_rx)&&!panel.activate(C::satellite_apply_rx),
           "scheduled live target changed without cancellation");
     const auto* plan=panel.live_transfer();
-    check(plan&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
+    check(plan&&plan->quiet==5&&plan->link.plan.search.quiet_slots==5&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
     const double opening=plan->start_utc;
     const double expiry=plan->latest_end_utc;
     const auto& banner=get(F::satellite_tx_plan).text;
@@ -644,7 +674,7 @@ void scheduled_live_panel() {
           banner=="No TX scheduled","completed live pass remained armed");
     check(panel.select(F::satellite_peer,"nearby")&&get(F::satellite_rx_radius).selected=="0",
           "could not restore default live return geometry");
-    check(panel.queue_live(expiry+30,1,matrix::default_quiet_slots),"could not queue a second pass");
+    check(panel.queue_live(expiry+30,1),"could not queue a second pass");
     panel.finish_transfer("Scheduled test cancelled");
     check(!panel.pending()&&!keyed(),"cancelled live pass remained armed");
     panel.stop();
@@ -680,6 +710,7 @@ void controlled_playback() {
     check(panel.select(F::satellite_ptt,"civ")&&panel.effective_watts().has_value(),"CI-V choice unavailable");
     const Profile profile{.copies=1,.address_mode=AddressMode::ordinal,.waveform=Waveform::fast_62};
     constexpr std::array<std::uint16_t,1> words{713};
+    expected_playback_frames=profile.audio_samples(profile.block_samples());
     for(bool denied:{true,false}) {
         reject_open=denied;
         check(panel.begin_transmit(*panel.effective_watts())&&!keyed(),"arming keyed radio prematurely");

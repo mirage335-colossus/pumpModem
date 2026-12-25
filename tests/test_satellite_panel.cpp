@@ -442,6 +442,11 @@ void model() {
     check(stepped&&!stepped->forecast&&stepped->center_hz==435624700.&&stepped->radius_hz==300.&&
           panel.scale_hz()==435624000.&&panel.channel()==145981000.,
           "RS-44 acquisition step failed to move only the receiver search");
+    for(int seconds:{60,74,87})panel.poll(utc+seconds,true,true,false,300.,1.,&applied,true);
+    const auto held=panel.scale_windows().matrix;
+    check(held&&held->center_hz==stepped->center_hz&&
+          status.find("waiting for DATA or five quiet slots")!=status.npos,
+          "admitted DATA lost its dial before scoring closing silence");
     panel.poll(utc+189,true,false,true);
     check(panel.channel()==145981000.,"changed during TX");
     check(!panel.select(F::satellite_target,"mode-2"),
@@ -714,7 +719,8 @@ void receiver_controls() {
     get(F::satellite_rx_trim).text="Auto";
     check(panel.activate(C::satellite_set_site),"Auto receive correction failed to restore");
     panel.poll(utc,true,false,false);
-    check(panel.queue_live(utc,1,1,0,true),"no live opportunity for receive control lock test");
+    check(panel.queue_live(utc,1,0,true,102.4)&&panel.pending()->start_utc>=utc+102.4,
+          "next live opening failed to leave five 20.48 s quiet slots");
     check(!panel.select(F::satellite_trim_target,"mode-1")&&
           !get(F::satellite_rx_trim).enabled&&!get(F::satellite_tx_trim).enabled&&
           !panel.select(F::satellite_peer_gain,"same")&&!panel.select(F::satellite_shared_cn0,"35")&&
@@ -952,28 +958,30 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
-    check(line(0).ends_with("10b 41.0s")&&line(1).ends_with("10b 1.0s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 0.5s"),
           "RS-44 fade allowance missing or leaked to JO-97 "+line(0)+" / "+line(1));
     check(panel.select(F::satellite_relay_gaps,"off"),"cannot compare uninterrupted service");
     panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 2.0s")&&line(1).ends_with("10b 1.0s"),
+    check(line(0).ends_with("10b 1.0s")&&line(1).ends_with("10b 0.5s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b 4.1s"),
+    check(line(0).ends_with("10b 6.1s")&&line(1).ends_with("10b 2.0s"),
           "low station cap failed to select a slower complete train "+line(0)+" / "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b 4.1s"),
+    check(line(0).ends_with("10b 6.1s")&&line(1).ends_with("10b 2.0s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
-    check(line(7).ends_with("10b -31.5 dB"),"wrong TO-108 continuous shortfall "+line(7));
+    // At 2 W the first common pass needs 31 dB of downlink credit on
+    // the quarter-dB assessment grid, including the blind layout search.
+    check(line(7).ends_with("10b -31 dB"),"wrong TO-108 continuous shortfall "+line(7));
     // The bounded offset windows recover a shorter JO-97 waveform at
     // both caps while preserving each station limit and complete train.
-    for(const auto [watts,duration]:{std::pair{"3","10b 3.1s"},std::pair{"4","10b 2.0s"}}) {
+    for(const auto [watts,duration]:{std::pair{"3","10b 1.5s"},std::pair{"4","10b 1.0s"}}) {
         panel.select(F::satellite_power,watts);panel.poll(t,true,false,false);
         check(line(1).ends_with(duration),"a usable JO-97 train was discarded at "+std::string(watts)+" W "+line(1));
     }
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
-    check(line(1).ends_with("10b 1.0s"),"stale automatic budget "+line(1));
+    check(line(1).ends_with("10b 0.5s"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),
           "manual drive retained the former individual carrier clamp "+line(0));
@@ -987,9 +995,9 @@ void row_diagnostics() {
     // receive-only plans enabled to check they cannot take a message.
     for(std::size_t i=0;i<catalog().size();++i)
         if(!catalog()[i].receive_only()&&i!=6&&i!=2)panel.select(F::satellite_list,"mode-"+std::to_string(i));
-    check(!panel.queue_transfer(1,2),"simulation used an unselected or receive-only mode");
+    check(!panel.queue_transfer(1),"simulation used an unselected or receive-only mode");
     panel.select(F::satellite_list,"mode-6");
-    check(panel.queue_transfer(1,2)&&panel.pending()->index==6&&
+    check(panel.queue_transfer(1)&&panel.pending()->index==6&&panel.pending()->quiet==5&&
           panel.pending()->link.courtesy==matrix::AveragePower::voice,
           "Auto simulation did not schedule selected FO-29 with courtesy");
     check(panel.scale_index()==6&&!panel.tune_scale({435795000.,0,ScaleMark::beacon})&&
@@ -1017,7 +1025,7 @@ void row_diagnostics() {
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_target,"mode-8");
     panel.poll(t+1,true,false,false);
-    check(!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2)&&
+    check(!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1)&&
           get(F::satellite_status).text.find("LASARsat CW · RX only")!=std::string::npos&&
           mode_row(rows,8).cells[3].text.ends_with("RX only")&&!mode_row(rows,8).cells[2].text.starts_with("R "),
           "direct beacon offered a relay path");
@@ -1028,7 +1036,7 @@ void row_diagnostics() {
         check(mode_row(rows,i).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
               mode_row(rows,i).cells[3].text.ends_with("RX only")&&
               status.find("Narrow SSB activity")!=std::string::npos&&status.find(" TX ")==std::string::npos&&
-              !panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2),
+              !panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1),
               "FM target exposed an uplink or wrong row "+status);
     }
 }
@@ -1326,10 +1334,11 @@ void listening_forecast() {
     check(carrier_at!=std::string::npos&&
           std::sscanf(status.c_str()+carrier_at,"\nCarrier %lf mW EIRP",&carrier_mw)==1&&
           carrier_mw>600&&carrier_mw<750,"wrong local linear output "+status);
-    check(!panel.channel()&&status.find("Matrix forecast · coded MFSK")!=std::string::npos&&
+    // Three copies of 32 tones at 31.25 Bd give 3.072 s on air.
+    check(!panel.channel()&&status.find("Matrix forecast · coded MFSK · 31.25 Bd")!=std::string::npos&&
           status.find("32 tones · 62.5 Hz spacing · 1937.5 Hz span")!=std::string::npos&&
-          status.find("Carrier search ±291.2 Hz")!=std::string::npos&&status.find("10b 5.1 s")!=std::string::npos&&
-          status.find("15.625 Hz alternative · 10b 262.1 s")!=std::string::npos&&
+          status.find("Carrier search ±291.2 Hz · 10b 3.1 s")!=std::string::npos&&
+          status.find("15.625 Hz alternative · 10b 131.1 s")!=std::string::npos&&
           status.find("Est. Tsys · local 890 K · satellite 834 K")!=std::string::npos&&
           status.find("Est. uplink 40 W")!=std::string::npos&&status.find("Sat RX ")!=std::string::npos&&
           status.find("Available 5 W EIRP")!=std::string::npos&&status.find("Downlink loss ")!=std::string::npos&&
@@ -1409,6 +1418,16 @@ void listening_forecast() {
     check(!panel.channel()&&banner.starts_with("No TX scheduled")&&
           status.find("Next local 5° crossing · JO-97")!=status.npos,
           "between passes, Auto did not distinguish the next local pass from scheduled TX "+status);
+    panel.poll(next->peak_utc,true,true,false);
+    check(panel.channel()==435104000.,"missing JO-97 tracking for closure test");
+    panel.commit_link(panel.channel());
+    const double below=next->end_utc+240;
+    check(orbit.at(below,{30.503322,-97.801092,280})->elevation_deg<0,"fixture pass still visible");
+    panel.poll(below,true,true,false,300.,1.,nullptr,true);
+    check(panel.channel()==435104000.&&status.find("waiting for DATA or five quiet slots")!=status.npos,
+          "Auto abandoned a pending reception at the horizon "+status);
+    panel.poll(below+1,true,true,false,300.,1.,nullptr,false);
+    check(!panel.channel(),"Auto retained the old receiver after completion");
     panel.stop();
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
@@ -1552,21 +1571,21 @@ void geo_availability() {
           mode_row(rows,2).cells[3].text.ends_with("10b off")&&
           mode_row(rows,2).cells[2].text.find("Select for attended use")!=std::string::npos&&
           std::ranges::find(rows,"mode-0",&ui::Record::id)==rows.end()&&
-          !panel.channel()&&!panel.queue_transfer(1,1),"GEO was automatically selected");
+          !panel.channel()&&!panel.queue_transfer(1),"GEO was automatically selected");
     const auto initial=map_pixels(panel);
     panel.select(F::satellite_target,"mode-2");
     panel.poll(t+.2,true,false,false);
-    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1,1),
+    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1),
           "pinning QO-100 bypassed an unavailable radio path");
     panel.select(F::satellite_bands,"microwave");
     panel.poll(t+.25,true,false,false);
-    check(!panel.channel()&&!panel.queue_transfer(1,1)&&!ring()&&
+    check(!panel.channel()&&!panel.queue_transfer(1)&&!ring()&&
           mode_row(rows,2).cells[2].text.starts_with("Needs converter")&&mode_row(rows,2).cells[3].text.ends_with("no IF"),
           "microwave selection bypassed CI-V encoding");
     get(F::satellite_rx_lo).text="10345000000";
     panel.activate(C::satellite_set_site);
     panel.poll(t+.3,true,false,false);
-    check(ring()&&panel.channel()==2400100000.&&panel.queue_transfer(1,1),
+    check(ring()&&panel.channel()==2400100000.&&panel.queue_transfer(1),
           "representable 2.4 GHz uplink required an unnecessary TX converter");
     panel.finish_transfer();
     panel.select(F::satellite_list,"mode-2");
@@ -1579,7 +1598,7 @@ void geo_availability() {
     check(ring()&&panel.channel()==2400100000.,"explicit converted station has no microwave path");
     panel.select(F::satellite_bands,"extended");
     panel.poll(t+.6,true,false,false);
-    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1,1),
+    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1),
           "HF/VHF/UHF allowed microwave operation through a converter");
     panel.select(F::satellite_bands,"microwave");
     panel.poll(t+.6,true,false,false);
@@ -1600,7 +1619,7 @@ void geo_availability() {
     check(ring()&&panel.channel()==2400100000.,"Manual dials ignored explicitly selected external hardware");
     panel.select(F::satellite_place,"Cedar Park TX");
     panel.poll(t+.65,true,false,false);
-    check(ring()&&!panel.channel()&&!panel.queue_transfer(1,1)&&
+    check(ring()&&!panel.channel()&&!panel.queue_transfer(1)&&
           mode_row(rows,2).cells[3].text.find("Below 5°")!=std::string::npos,
           "out-of-coverage station lost the global GEO ring or obtained a local path");
     check(panel.select(F::satellite_orbit,"leo")&&target.selected=="mode-0",
@@ -1639,7 +1658,7 @@ void geo_equipment() {
     panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
     check(mode_row(rows,2).cells[2].text.starts_with("R ")&&mode_row(rows,2).cells[2].text.find("model")!=std::string::npos&&
-          !panel.queue_live(t,1,1,{},true),"preview qualified live transmission");
+          !panel.queue_live(t,1,{},true),"preview qualified live transmission");
     panel.select(F::satellite_qo_reference,"stable");
     panel.poll(t,true,false,false);
     const auto measured=panel.tracking_converter();
@@ -1650,22 +1669,23 @@ void geo_equipment() {
           status.find("No unattended TX")!=std::string::npos,"missing QO-100 operating guidance");
     check(panel.channel()==2400100000.&&status.find("USB RX 144598")!=std::string::npos&&status.find("USB TX 144098")!=std::string::npos&&
           status.find("USB target 6%")!=std::string::npos&&
-          panel.queue_live(t,1,1,{},true)&&panel.pending()->link.inputs.receive_tuned_rf_error_hz==100.,
+          panel.queue_live(t,1,{},true)&&panel.pending()->link.inputs.receive_tuned_rf_error_hz==100.,
           "QO-100 calibrated IF forecast "+status);
     check(!panel.select(F::satellite_orbit,"leo")&&!panel.select(F::satellite_bands,"amateur")&&
           !panel.select(F::satellite_qo_tx_gain,"20")&&!panel.select(F::satellite_qo_reference,"tracked"),
           "calibration changed under pending forecast");
     panel.finish_transfer();
-    check(!panel.queue_live(t,1,1,{},false)&&
+    check(!panel.queue_live(t,1,{},false)&&
           get(F::satellite_feedback).text.find("Use Transmit now for attended GEO operation")!=std::string::npos,
           "QO-100 was admitted to future scheduling");
-    check(panel.queue_live(t,1,1,{},true),"attended QO-100 transmission refused");
+    check(!panel.queue_live(t,1,{},true,10.)&&!panel.pending(),"GEO booked a delayed opening during TX quiet");
+    check(panel.queue_live(t,1,{},true),"attended QO-100 transmission refused");
     panel.finish_transfer();
     panel.select(F::satellite_qo_tx_gain,"-3");
     panel.poll(t+.1,true,false,false);
     check(panel.effective_watts()==50.&&status.find("USB target 100%")!=std::string::npos&&
           status.find("USB Auto · up to 100%")!=std::string::npos&&
-          panel.queue_live(t+.1,1,1,{},true)&&panel.pending()->link.effective_watts==50.,
+          panel.queue_live(t+.1,1,{},true)&&panel.pending()->link.effective_watts==50.,
           "full VHF exciter range was lost in an attended forecast "+status);
     panel.finish_transfer();
     panel.select(F::satellite_power,"4");
@@ -1686,7 +1706,7 @@ void geo_equipment() {
     panel.poll(t+.5,true,false,false);
     check(panel.effective_watts()==.002&&
           status.find("USB target 1% · 2 mW declared · 500 mW nominal")!=std::string::npos&&
-          panel.queue_live(t+.5,1,1,{},true)&&panel.pending()->link.effective_watts==.002,
+          panel.queue_live(t+.5,1,{},true)&&panel.pending()->link.effective_watts==.002,
           "extended IF did not retain the declared output at 1% "+status);
     panel.finish_transfer();
     panel.select(F::satellite_power,"0.1");
@@ -1694,7 +1714,7 @@ void geo_equipment() {
     panel.poll(t+.6,true,false,false);
     check(panel.effective_watts()==.1&&status.find("USB target 1% · 100 mW declared")!=std::string::npos&&
           status.find("1% exceeds modeled target")!=std::string::npos&&
-          panel.queue_live(t+.6,1,1,{},true)&&panel.pending()->link.effective_watts==.1,
+          panel.queue_live(t+.6,1,{},true)&&panel.pending()->link.effective_watts==.1,
           "minimum control hid a target overrun or prevented a declared low power transfer "+status);
     panel.finish_transfer();
     panel.select(F::satellite_qo_tx_gain,"12");
@@ -1710,7 +1730,7 @@ void geo_equipment() {
     panel.select(F::satellite_power,"40");
     panel.poll(t+1,true,false,false);
     check(panel.channel()==2400100000.&&status.find("USB target 6%")!=std::string::npos&&
-          panel.effective_watts()==3.&&panel.queue_live(t+1,1,1,{},true),
+          panel.effective_watts()==3.&&panel.queue_live(t+1,1,{},true),
           "739 MHz RX and 170 MHz TX were not automatically controlled "+status);
     panel.finish_transfer();
     panel.select(F::satellite_rig,"manual");

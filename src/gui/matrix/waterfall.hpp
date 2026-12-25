@@ -137,6 +137,8 @@ private:
     struct ToneTimeline {
         std::uint64_t end = 0, duration = 0;
         std::vector<std::shared_ptr<const datapump::matrix::Receipt>> receipts;
+        const datapump::matrix::Receipt* latest_receipt = nullptr;
+        const datapump::matrix::ScopeTone* latest_tone = nullptr;
     };
     void reset_iq_summary();
     void append_iq_summary(const datapump::matrix::CaptureRow&);

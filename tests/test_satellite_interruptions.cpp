@@ -1,11 +1,14 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
 #include "datapump/crypto.hpp"
+#include "matrix_blind_timing.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -30,16 +33,22 @@ struct Replay {
     bool premature=false;
 };
 
+bool continuous_replay = false;
+
 Replay run(const matrix::LinkPlan& plan,matrix::Simulation sim) {
     check(plan.fits,"No Matrix waveform for replay");
     const auto& p=plan.profile;
     auto search=plan.search;
     search.compute=matrix::Compute::cpu;
     search.workers=2;
-    search.quiet_slots=2;
+    search.quiet_slots=matrix::satellite_quiet_slots;
     search.keep_detector=false;
     if(!sim.scheduled_data_utc) {
         // Isolate interruptions from the channel in the phase sweep.
+        // The injected opening is at zero. Vary relay phase, not the
+        // search time long after an entirely lost reference transmission.
+        // Keep the real scheduled path below and the timing probe blind.
+        if(!continuous_replay)search.acquisition_window_samples=p.iq_rate();
         sim.channel=matrix::Channel::flat;
         sim.carrier_hz=0;
         sim.drift_hz_per_second=0;
@@ -73,10 +82,39 @@ void expect_complete(const matrix::LinkPlan& plan,matrix::Simulation sim) {
           "Interrupted replay failed to recover both words and close");
 }
 
+void check_cycle_bound(const matrix::LinkPlan& plan) {
+    check(plan.fits&&plan.word_seconds>=14,"TO-108 waveform does not span two cycles");
+    // Independent whole-tone check. A simple seven-copy stride with 1.024 s
+    // copies can put a lane entirely inside the recurring 5 s blackout.
+    // Test every phase at which a switching edge can touch a tone boundary.
+    const auto& p=plan.profile;
+    check(p.mfsk_interleave_depth()>1,"TO-108 lost its cross-word layout");
+    const auto tone=p.tone_samples();
+    const auto rate=std::size_t(p.iq_rate());
+    const auto step=std::gcd(tone,rate);
+    auto least=p.tone_count();
+    for(unsigned depth=2;depth<=p.mfsk_interleave_depth();++depth) {
+        for(unsigned lane=0;lane<depth;++lane) {
+            for(std::size_t phase=0;phase<7*rate;phase+=step) {
+                std::size_t usable=0;
+                for(std::size_t i=0;i<p.tone_count();++i) {
+                    const auto t=(phase+tone*p.mfsk_interleaved_tone(lane,i,depth))%(7*rate);
+                    if(t>0&&t+tone<2*rate)++usable;
+                }
+                least=std::min(least,usable);
+            }
+        }
+    }
+    const auto tail=matrix_interruption(mode(44881)).surviving_fraction(plan.word_seconds,double(tone)/rate);
+    const auto retained=std::min(tail,double(least)/p.tone_count());
+    check(least>0&&std::abs(1.-plan.modeled_outage_fraction-retained)<1.e-9,
+          "TO-108 link budget missed a worst-phase lane or short tail");
+}
+
 void cycle() {
     const auto& relay=mode(44881);
     const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay));
-    check(plan.fits&&plan.word_seconds>=14,"TO-108 waveform does not span two cycles");
+    check_cycle_bound(plan);
     for(const double phase:{0.,2.5,5.75}) {
         matrix::Simulation sim;
         sim.relay_cycle=matrix::SimulationRelayCycle{7,2,phase};
@@ -104,7 +142,8 @@ void cycle() {
 void fading() {
     const auto& relay=mode(44909);
     const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay));
-    check(plan.fits&&plan.word_seconds>=20,"RS-44 waveform does not span the design fade");
+    check(plan.fits&&plan.word_seconds>=20&&plan.profile.mfsk_interleave_depth()>1,
+          "RS-44 lost fade protection for groups or individual words");
     matrix::Simulation sim;
     sim.path_gains={{{3,10},-20.}};
     expect_complete(plan,sim);
@@ -142,9 +181,10 @@ void scheduled_cycle() {
     SatelliteSettings s{.1,16,8};
     s.shared_cn0_db_hz=45;
     s.orbit_scenario=OrbitScenario::exact;
-    const auto transfer=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),2,0);
+    const auto transfer=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),matrix::satellite_quiet_slots,0);
     check(transfer&&transfer->link.plan.fits,"No scheduled TO-108 transfer");
-    const auto live=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),2,0,SatelliteSchedule::conditional);
+    const auto live=plan_transfer(orbit,op,site,site,s,t-330,payloads.size(),matrix::satellite_quiet_slots,0,
+                                  SatelliteSchedule::conditional);
     check(live&&live_path_fits(orbit,*live,{},site,site,0,s,live->start_utc),
           "Matching live profile failed final path check");
     auto continuous=s;
@@ -175,8 +215,22 @@ void step() {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (const auto compute=matrix::test::timing_compute(argc,argv)) {
+            // Use the planner's actual aperture and adaptive group widths.
+            for (auto [norad,cn0] : {std::pair{44909,28},std::pair{44881,33}}) {
+                const auto& relay=mode(norad);
+                const auto plan=shared_satellite_plan(relay.uplink_hz,cn0,3,matrix_interruption(relay));
+                check(plan.fits&&plan.profile.mfsk_interleave_depth()>1,"Expected interleaved Auto plan");
+                std::cout<<"NORAD "<<norad<<" C/N0 "<<cn0<<" dB-Hz · max depth "
+                         <<plan.profile.mfsk_interleave_depth()<<'\n';
+                matrix::test::measure_blind(plan.profile,plan.search,*compute);
+            }
+            return 0;
+        }
+        continuous_replay=argc==2&&std::string_view(argv[1])=="--continuous-replay";
+        check(argc==1||continuous_replay,"Expected no arguments, --continuous-replay, --timing, --timing-auto or --timing-gpu");
         const auto baseline=shared_satellite_plan(mode(44909).uplink_hz,48,8,{});
         expect_complete(baseline,{});
         cycle();

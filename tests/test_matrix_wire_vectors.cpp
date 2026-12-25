@@ -2191,7 +2191,11 @@ void check_low_band_auto() {
     link.path_loss_db = 140.;
     link.noise_dbm_hz = -146.;
     link.reserve_db = 3.;
-    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.3, 6.25, 60.}, {1., 6.25, 500.}}) {
+    // At 3.3 mW the 11-copy calendar no longer covers the full blind
+    // interleaver search at 3 dB reserve. Bound it to one more copy and
+    // exercise the sub-minute calendar immediately above that boundary.
+    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.5, 6.25, 60.},
+                                         {3.3, 6.25, 61.44}, {1., 6.25, 500.}}) {
         link.transmit_dbm = 10. * std::log10(mw);
         const auto plan = plan_link(link, utc);
         require(plan.fits && plan.margin_db >= link.reserve_db && plan.word_seconds <= limit &&
@@ -2626,6 +2630,15 @@ void check_denser_mfsk_wire(const datapump::Crypto& key) {
     overhead.carrier_hz = 145965000.;
     overhead.shift_hz = *overhead.carrier_hz - grid_center_hz;
     overhead.nominal_rf_shift_hz = overhead.shift_hz;
+    // The four-copy dense calendar must now cover four blind layouts.
+    // At the original 189 dB its margin falls below the 13 dB reserve.
+    const auto guarded = plan_link(overhead, {.address_mode = AddressMode::utc});
+    require(guarded.fits && guarded.profile.coded_mfsk && guarded.word_seconds <= 24.576 &&
+            guarded.margin_db >= overhead.reserve_db && guarded.estimated_receiver_work <= 1.,
+            "Auto failed to meet the satellite reserve after charging for interleaving");
+    // Just inside the five-look admission boundary, keep checking the
+    // exact original calendar with the full receiver and reserve limits.
+    overhead.path_loss_db = 188.77;
     const auto faster = plan_link(overhead, {.address_mode = AddressMode::utc});
     require(faster.fits && faster.profile.tone_spacing_hz() == 31.25 &&
             faster.profile.fsk_rate_hz() == 6.25 && faster.profile.mfsk_looks == 5 &&

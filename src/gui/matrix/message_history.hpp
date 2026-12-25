@@ -32,9 +32,13 @@ class MessageHistory {
 public:
     static constexpr std::size_t maximum_records = 64;
 
+    bool awaiting_completion() const { return active_ && !invalid_ && !suppressed_; }
+    unsigned quiet_target() const { return quiet_target_; }
+
     // Fixed at capture start, including for later replay. Key changes clear
     // both history and pending observations in the controller.
-    void set_capture_key(const Crypto& key) {
+    void set_capture_key(const Crypto& key, unsigned quiet_target = 2) {
+        quiet_target_ = quiet_target;
         private_key_.reset();
         if (key.has_private_confidentiality()) private_key_.emplace(key);
     }
@@ -133,7 +137,8 @@ public:
             first = measured ? std::min(first_sample, receipt.score_first_sample) : first_sample;
             const auto capture_end = receipt.scope_sample_count ?
                 receipt.scope_first_sample + receipt.scope_sample_count : 0;
-            const auto tone_end = receipt.scope_tones.empty() ? 0 : receipt.scope_tones.back().end_sample;
+            std::uint64_t tone_end = 0;
+            for (const auto& tone : receipt.scope_tones) tone_end = std::max(tone_end, tone.end_sample);
             end = std::max({word_end_sample ? word_end_sample : scored_through, capture_end, tone_end, first});
             last_data_sample = tone_end ? tone_end - 1 :
                 capture_end ? capture_end - 1 : end > first ? end - 1 : first_sample;
@@ -369,6 +374,7 @@ private:
     std::string selected_id_, active_id_, invalid_reason_;
     std::uint64_t next_id_ = 1, generation_ = 0;
     std::uint64_t first_ordinal_ = 0;
+    unsigned quiet_target_ = 2;
     bool active_ = false, suppressed_ = false, invalid_ = false, quiet_seen_ = false;
     bool timeline_selection_ = false;
     bool shellcode_ = false;
@@ -519,13 +525,15 @@ private:
     }
 
     void show_quiet_candidate() {
+        const std::string waiting = quiet_target_ == datapump::matrix::satellite_quiet_slots ?
+            "Awaiting five quiet slots" : "Awaiting second quiet";
         if (const auto safe = possible_text()) {
             if (auto row = find(active_id_); row != records_.end()) {
-                row->label = "Awaiting second quiet · possible text · " + received_row_text(*safe);
-                row->detail = "Awaiting second quiet\nReceived bits: " + accumulated_bits();
+                row->label = waiting + " · possible text · " + received_row_text(*safe);
+                row->detail = waiting + "\nReceived bits: " + accumulated_bits();
             }
         } else {
-            update_incoming("Awaiting second quiet");
+            update_incoming(waiting);
         }
     }
 

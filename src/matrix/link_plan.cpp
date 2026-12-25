@@ -601,9 +601,9 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
     constexpr double projection_weight = 12.;
     constexpr double reference = 500. * (24. * 3. * 32. + projection_weight);
     if (profile.coded_mfsk) {
-        // Each clock/start/address deposits a full permutation per tone
-        // followed by 32 label lookups per possible word.
-        const auto searches = starts * addresses * profile.mfsk_slopes(search.clock_trial_ppm) *
+        // All group widths share FFT history. Each has its own clock
+        // trials and placement scores, including the one-word layout.
+        const auto searches = starts * addresses * profile.mfsk_search_count(search.clock_trial_ppm) *
             search.mfsk_windows();
         const auto rows = tones * profile.position_count() / words + symbols;
         const auto projections = profile.iq_rate_hz() / profile.mfsk_projection_step();
@@ -1635,7 +1635,9 @@ bool coherent_mfsk(const Profile& p, const Search& search, double doppler, doubl
     // Compare full-aperture E/N0 at one copy. More copies reduce the
     // relative skew penalty of coherent accumulation. The selected mode
     // still has to meet reserve after the actual timing and dwell losses.
-    const double cutoff = search.energy_cutoff_for(p, true);
+    auto one_copy = p;
+    one_copy.copies = 1;
+    const double cutoff = search.energy_cutoff_for(one_copy, true);
     const auto coherent = mfsk_narrow_response(p, p.tone_samples(), radius, doppler, diffusion, false);
     const auto power = mfsk_narrow_response(p, p.mfsk_base_look_samples(), radius, doppler, diffusion, false);
     return coherent * mfsk_required(cutoff, symbols * p.mfsk_looks) >= power * mfsk_required(cutoff, symbols);
@@ -1795,6 +1797,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             baseband.clock_error_ppm > 100.)
             throw std::invalid_argument("Matrix short MFSK exceeds the clock or carrier coverage.");
         Search search;
+        if (inputs.interruption.minimum_word_seconds > 0.) search.reserve_satellite_calendars();
         search.keep_tone_scope = true;
         search.clock_trial_ppm = upward_float_bound(baseband.clock_error_ppm);
         search.carrier_radius_hz = upward_float_bound(carrier_error);
@@ -2035,6 +2038,41 @@ double mfsk_wide_response(const Profile& p, const Search& search, unsigned side,
     return (minimum - allowance - mean) / mfsk_window_deviation(side, stride, p.position_count(), n);
 }
 
+// A cadence that protects a contiguous word can repeatedly put one
+// interleaved lane inside a relay blackout. On the cycle circle, a tone
+// is lost whenever its start falls within one tone of the off interval.
+// Slide that expanded interval over the sorted starts, including wrap.
+// All possible cycle phases are covered without stepping a time grid.
+double periodic_interleave_survival(const Profile& p, const Interruption& relay) {
+    const auto period = relay.period_seconds;
+    const auto tone = tone_seconds(p);
+    if (relay.on_seconds <= tone) return 0.;
+    const auto tolerance = 16. * std::numeric_limits<double>::epsilon() *
+        std::max(period, p.mfsk_history_span() / p.iq_rate_hz());
+    const auto lost_span = period - relay.on_seconds + tone + tolerance;
+    const auto count = p.tone_count();
+    std::vector<double> phases(count);
+    std::size_t lost = 0;
+    // Short messages and the last group may use any smaller width.
+    // The contiguous one-word bound is checked separately.
+    for (unsigned depth = 2; depth <= p.mfsk_interleave_depth(); ++depth) {
+        for (unsigned lane = 0; lane < depth; ++lane) {
+            for (std::size_t i = 0; i < count; ++i)
+                phases[i] = std::fmod(p.mfsk_interleaved_tone(lane, i, depth) * tone, period);
+            std::ranges::sort(phases);
+            std::size_t end = 0;
+            for (std::size_t first = 0; first < count; ++first) {
+                while (end < first + count &&
+                       (end < count ? phases[end] : phases[end - count] + period) - phases[first] <= lost_span)
+                    ++end;
+                lost = std::max(lost, end - first);
+                if (lost == count) return 0.;
+            }
+        }
+    }
+    return double(count - lost) / count;
+}
+
 std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs, Profile p) {
     if (p.hopping || p.position_pool != PositionPool::hf_wide_352 || inputs.experimental_daily_carrier)
         return {};
@@ -2065,7 +2103,13 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             p.nominal_shift_hz += 50;
     }
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
-    const auto work_limit = baseline.fits ? std::max(short_compact_word_work_limit,
+    // Reserve most of the shared search budget for the shorter, denser
+    // layouts. Cyclic gating needs many independent visits even for a
+    // short word. The public calendar builder enforces the combined cap.
+    const auto pass_share = inputs.interruption.minimum_word_seconds > 30. ? 1. / 7. :
+                            inputs.interruption.period_seconds > 0. ? .65 : .235;
+    const auto work_limit = inputs.interruption.minimum_word_seconds > 0. ?
+        short_compact_word_work_limit * pass_share : baseline.fits ? std::max(short_compact_word_work_limit,
         comparable_receive_work * baseline.estimated_receiver_work) : short_compact_word_work_limit;
     const auto memory_limit = baseline.fits ? 2 * reference_workspace(baseline) :
         std::numeric_limits<std::uint64_t>::max();
@@ -2097,6 +2141,21 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             p.copies = 1;
             if (baseline.fits && p.fsk_rate_hz() < std::min(6.25, baseline.profile.fsk_rate_hz())) break;
             if (!compatible(p, channel)) continue;
+            const auto minimum = inputs.interruption.minimum_word_seconds;
+            constexpr unsigned max_copies = 256;
+            unsigned first_copy_count = 1;
+            if (minimum > 0.) {
+                // Non-hopping coded words grow by exactly one full round
+                // per copy. Skip unsuitable rates before quoting the bank.
+                const auto round_seconds = p.mean_word_seconds();
+                if (minimum > max_copies * round_seconds) continue;
+                // Round down, then compare the actual calendar below so
+                // floating-point division cannot skip an exact boundary.
+                // Even a long message on a short pass needs interleaving.
+                // One long look can meet the duration floor while leaving
+                // each word vulnerable to a single contiguous outage.
+                first_copy_count = std::max(2u, unsigned(minimum / round_seconds));
+            }
             auto base = declared_link(inputs, p, channel, references, rf);
             try {
                 base.search = plan_search_for_profile(inputs, p);
@@ -2146,23 +2205,32 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     mfsk_narrow_response(p, coherent ? p.tone_samples() : p.mfsk_base_look_samples(),
                         plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
                 if (!(response > 0.)) continue;
-                const auto cutoff = plan.search.energy_cutoff_for(p, true);
                 // At high power the desired signal itself contributes to the
                 // row variance. With k of P positions illuminated, the squared
                 // score of N uniform placements saturates near N*(P-k)/k.
                 // Allow a factor of two for the second moment of diffuse power.
                 const auto side = aperture.spread ? aperture.spread_bins : 0u;
                 const double illuminated = 1. + std::floor(2. * side * p.mfsk_frequency_bin_hz() / p.tone_spacing_hz());
-                const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
-                    illuminated / (p.position_count() - illuminated);
-                for (p.copies = 1; p.copies <= 256; ++p.copies) {
-                    if (local && .5 * *aperture.carrier_slew_hz_per_second * p.max_word_samples() /
-                        (p.iq_rate_hz() * (1. - aperture.clock_trial_ppm * 1.e-6)) > drift_room) break;
+                // The FHSS dwell is configured only after the initial margin
+                // check. Hopped DATA always uses one layout.
+                const auto single_cutoff = plan.search.energy_cutoff_for(p, true);
+                for (p.copies = first_copy_count; p.copies <= max_copies; ++p.copies) {
+                    if (minimum > 0. && p.mean_word_seconds() < minimum) continue;
+                    // When the copy count crosses a layout boundary the
+                    // acquisition trial count and observation span change.
+                    const auto cutoff = inputs.fhss.enabled() ? single_cutoff : plan.search.energy_cutoff_for(p, true);
+                    const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
+                        illuminated / (p.position_count() - illuminated);
+                    if (local && .5 * *aperture.carrier_slew_hz_per_second * p.mfsk_history_span() /
+                        (p.iq_rate_hz() * (1. - aperture.clock_trial_ppm * 1.e-6)) > drift_room) {
+                        if (p.mfsk_interleave_depth() > 1) continue;
+                        break;
+                    }
                     if (p.tone_count() <= minimum_tones) continue;
                     const auto active = p.tone_count() * tone_seconds(p);
-                    const auto retained = inputs.interruption.surviving_fraction(active, tone_seconds(p));
-                    const auto surviving = retained * p.tone_count();
-                    if (surviving <= minimum_tones) continue;
+                    // Even a single word must span the design fade or two cycles.
+                    auto retained = inputs.interruption.surviving_fraction(active, tone_seconds(p));
+                    if (retained * p.tone_count() <= minimum_tones) continue;
                     // Skip even ideally insufficient candidates before constructing
                     // the RF list and running the Auto dwell observer comparison.
                     const auto looks = double(p.tone_count()) * (coherent ? 1 : length);
@@ -2174,9 +2242,12 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         5. * std::log10(1. - minimum_tones / p.tone_count());
                     // Lost rows still add noise. Retain the full look count
                     // and price saturation using only surviving placements.
-                    const auto ideal = retained == 1. ? continuous :
-                        10. * std::log10(required / (response * retained)) -
-                        5. * std::log10(1. - minimum_tones / surviving);
+                    const auto required_with_loss = [&](double fraction) {
+                        return fraction == 1. ? continuous :
+                            10. * std::log10(required / (response * fraction)) -
+                            5. * std::log10(1. - minimum_tones / (fraction * p.tone_count()));
+                    };
+                    auto ideal = required_with_loss(retained);
                     if (plan.block_en0_db - ideal < inputs.reserve_db) continue;
                     try {
                         if (inputs.fhss.enabled()) configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
@@ -2186,9 +2257,14 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                         break;
                     }
                     const double ppm = plan.search.clock_trial_ppm;
-                    const auto slopes = p.mfsk_slopes(ppm);
-                    const auto residual = slopes == 1 ? ppm : ppm / (slopes - 1.);
-                    const auto slip = .5 * p.max_word_samples() * residual / (1.e6 - ppm);
+                    // An intermediate width can be the longest still using
+                    // one slope and have more residual slip than either end.
+                    double slip = 0.;
+                    for (unsigned depth = 1; depth <= p.mfsk_interleave_depth(); ++depth) {
+                        const auto slopes = p.mfsk_slopes_for(ppm, depth);
+                        const auto residual = slopes == 1 ? ppm : ppm / (slopes - 1.);
+                        slip = std::max(slip, .5 * p.max_word_samples() * depth * residual / (1.e6 - ppm));
+                    }
                     const auto lost = slip + .5 * (p.acquisition_step_samples() + p.mfsk_projection_step()) +
                         p.iq_rate_hz() * plan.delay_ms / 1000.;
                     const auto support = 1. - lost / p.tone_samples() -
@@ -2202,22 +2278,35 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     plan.required_en0_db = ideal - 10. * std::log10(gain);
                     plan.margin_db = plan.block_en0_db - plan.required_en0_db;
                     if (plan.margin_db < inputs.reserve_db) continue;
+                    plan.profile = p;
+                    const auto work = estimate_receive_work(p, plan.search, {});
+                    if (work.relative > work_limit || reference_workspace(plan) > memory_limit) {
+                        baseline.preferred_rate_note = "Short MFSK exceeds the receiver work or workspace budget.";
+                        // UTC address counts can drop, and a longer word may
+                        // fit fewer layouts in the history budget. Requote
+                        // each width transition before doing a phase sweep.
+                        if (inputs.fhss.enabled() && p.copies >= 10) break;
+                        continue;
+                    }
+                    // Only pay for the exact all-phase sweep on an otherwise
+                    // viable candidate. An isolated gap cannot erase more
+                    // placements after spreading them across several words.
+                    if (inputs.interruption.period_seconds > 0. && p.mfsk_interleave_depth() > 1) {
+                        retained = std::min(retained, periodic_interleave_survival(p, inputs.interruption));
+                        if (retained * p.tone_count() <= minimum_tones) continue;
+                        ideal = required_with_loss(retained);
+                        plan.required_en0_db = ideal - 10. * std::log10(gain);
+                        plan.margin_db = plan.block_en0_db - plan.required_en0_db;
+                        if (plan.margin_db < inputs.reserve_db) continue;
+                    }
                     if (retained < 1.) {
                         plan.uninterrupted_margin_db = plan.margin_db + (ideal - continuous);
                         plan.modeled_outage_fraction = 1. - retained;
                     }
-                    plan.profile = p;
                     plan.word_seconds = p.mean_word_seconds();
                     plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
-                    const auto work = estimate_receive_work(p, plan.search, {});
                     plan.estimated_receiver_work = work.relative;
                     plan.estimated_word_scores_per_second = work.word_scores;
-                    if (work.relative > work_limit || reference_workspace(plan) > memory_limit) {
-                        baseline.preferred_rate_note = "Short MFSK exceeds the receiver work or workspace budget.";
-                        // A longer word may reduce the number of UTC addresses.
-                        if (work.relative > work_limit && p.copies < 10) continue;
-                        break;
-                    }
                     if (baseline.fits) {
                         const auto cost = std::max(plan.word_seconds / baseline.word_seconds,
                             plan.tx_joules_per_bit / baseline.tx_joules_per_bit);
@@ -2332,7 +2421,7 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
     profile.mfsk_looks = 10;
     std::vector<LinkPlan> short_plans;
     auto plan = plan_fixed_if(inputs, profile, waveform, short_plans);
-    if (inputs.interruption.gap_seconds > 0.) {
+    if (inputs.interruption.gap_seconds > 0. || inputs.interruption.minimum_word_seconds > 0.) {
         // An uninterrupted winner is not an eligible airtime or workspace
         // reference. Use the ordinary no-baseline MFSK work limit and
         // never fall back to an unprotected short word.
@@ -2370,10 +2459,12 @@ static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::o
 }
 
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
-    const auto [gap, period, on] = inputs.interruption;
+    const auto [gap, period, on, minimum] = inputs.interruption;
     if (inputs.interruption != Interruption{} &&
-        (!(gap > 0. && gap <= 86400.) ||
-         !((period == 0. && on == 0.) || (period > on && on > 0. && period <= 86400.)) ||
+        (!(minimum >= 0. && minimum <= 1800.) ||
+         !(gap >= 0. && gap <= 86400.) ||
+         !((period == 0. && on == 0.) || (gap > 0. && period > on && on > 0. && period <= 86400.)) ||
+         (minimum > 0. && (profile.hopping || profile.fhss.enabled())) ||
          waveform || inputs.fhss.enabled() || profile.address_mode != AddressMode::utc))
         throw std::invalid_argument("Invalid Matrix interruption or incompatible waveform");
     if (inputs.fhss.mode != FhssMode::fcc && inputs.fhss.mode != FhssMode::eu)

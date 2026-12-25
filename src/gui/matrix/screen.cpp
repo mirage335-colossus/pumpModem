@@ -160,7 +160,7 @@ bool satellite_field(Field field) {
            field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
            field==Field::satellite_peer_gain||field==Field::satellite_calibration_status||
            field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||field==Field::satellite_relay_gaps||
-           field==Field::satellite_tx_plan||field==Field::satellite_queued_message;
+           field==Field::satellite_pass_use||field==Field::satellite_tx_plan||field==Field::satellite_queued_message;
 }
 bool owns(Field field) {
     return satellite_field(field)||
@@ -346,7 +346,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::satellite_follow,{346,302,199,22},"Follow receiver",
         "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
+        "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
@@ -445,12 +445,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Same follows the radio bar. Override with measured total microwave EIRP gain relative to radio PEP, including converter, amplifier, feeder and antenna. Verify actual output before transmitting.");
     setting(Kind::choice,F::satellite_qo_rx_gain,{1087,655,113,28},"QO RX dBi",
         "Same follows the radio bar. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
-    setting(Kind::choice,F::satellite_shared_cn0,{814,655,128,28},"Shared C/N₀",
-        "Optional agreed LEO Matrix waveform. Both stations choose the same C/N₀, Margin and satellite. The physical link must still support the selected profile. Auto plans from the local link estimate.");
-    setting(Kind::choice,F::satellite_indoor_loss,{942,655,129,28},"Peer indoor loss",
+    setting(Kind::choice,F::satellite_shared_cn0,{814,655,104,28},"Shared C/N₀",
+        "Match C/N₀, Margin, Pass use and satellite at both stations. Auto uses public word durations for extended passes and the local link estimate for Shortest. The physical link must still support the selected profile.");
+    setting(Kind::choice,F::satellite_indoor_loss,{918,655,92,28},"Indoor loss",
         "Additional LEO downlink loss at the receiver, in dB. Choose a scenario for walls or other obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
-    setting(Kind::choice,F::satellite_relay_gaps,{1071,655,129,28},"Relay gaps",
+    setting(Kind::choice,F::satellite_relay_gaps,{1010,655,85,28},"Relay gaps",
         "Match this choice at both stations. Auto uses the TO-108 cycle, a 10 s RS-44 design gap and a 1 s AO-73 design gap. Off removes the planning reserve while simulation retains physical effects. A selected gap retains the TO-108 cycle.");
+    setting(Kind::choice,F::satellite_pass_use,{1095,655,105,28},"Pass use",
+        "Auto targets half a typical LEO pass for scheduled DATA and searches the satellite’s matching word durations on RX. Match satellite, gaps, C/N₀ and Margin at both ends. Relay gaps Off makes Auto use Shortest. A number sets a minimum per 10-bit word on TX and RX.");
+    for(auto& c:std::span(controls).last(4))c.font_size=12;
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,557,386,73});

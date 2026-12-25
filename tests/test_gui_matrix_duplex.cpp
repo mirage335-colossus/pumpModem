@@ -456,6 +456,16 @@ void scheduled_playback() {
     session.select(F::satellite_power,"2");
     session.select(F::satellite_qo_reference,"stable");
     session.select(F::satellite_target,"mode-2");
+    // The previous LEO transmission still owns its five-slot quiet
+    // interval. An attended GEO click must not arm a delayed transmission.
+    session.activate(C::matrix_run_operation);
+    check(!session.station_armed()&&output_attempts==before+2&&
+          report().find("Wait for the TX quiet interval")!=std::string::npos,
+          "An attended GEO click bypassed the previous station quiet interval");
+    wait([&]{return session.enabled(C::matrix_cancel);},"No operator override after the quiet lockout");
+    session.activate(C::matrix_cancel);
+    check(!session.transmitting()&&output_attempts==before+2,"Skipping quiet unexpectedly started TX");
+    session.select(F::satellite_operation,"listen");
     session.activate(C::matrix_run_operation);
     check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
           session.field(F::satellite_operation).selected=="track"&&

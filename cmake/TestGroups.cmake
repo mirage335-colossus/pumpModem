@@ -110,6 +110,8 @@ set(_aliases
   "matrix_simulation_replay=matrix_simulation"
   "matrix_audio_sub9=test_matrix_audio"
   "matrix_vulkan_core_plan=test_matrix_vulkan_core"
+  "matrix_interleave_vulkan=test_matrix_interleave"
+  "matrix_live_projection_vulkan=test_matrix_simulation"
   "matrix_gpu_unavailable=test_matrix_simulation"
   "legacy_ftx_fallback=test_legacy_ftx"
   "web_worker=datapump-worker" "web_preview=datapump-worker"

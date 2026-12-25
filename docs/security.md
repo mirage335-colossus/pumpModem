@@ -182,9 +182,10 @@ spelling of `h` that canonical text cannot use. The receiver restores the
 bits only on a full exact match. Generated text needs no extra bits and remains
 distinct from attachments. Intentional raw bits can still match either form.
 
-While awaiting a second quiet slot, the private receiver suppresses tentative
-text previews for words beginning with the file prefix. Only after the configured
-one or two scored quiet slots does it parse the name and payload boundary. A
+While awaiting completion, the private receiver suppresses tentative
+text previews for words beginning with the file prefix. It parses the name
+and payload boundary only after the configured quiet interval, one or two
+scored slots on Console and five on Matrix Satellite. A
 malformed marker cannot trigger a search for another header. Text and files
 each have a separate 4 MiB limit. Developer mode and **Shellcode mode** together
 permit the wider printable filter for private long text. Compact text, raw bits

@@ -12,6 +12,59 @@ receive tuning, reply timing and the range of conditions worth testing.
 They do not independently identify the spacecraft's gain, a universal
 uplink power, a successful FT8 uplink or over-the-air Matrix delivery.
 
+## Shared visibility for half-pass DATA
+
+**Theoretical comparison, 25 December 2026 UTC.** How much of a typical
+single-site pass can both ends see? The [native calculation](calculations/pass-overlap.cpp)
+uses the [fixed Auto targets](../../../docs/matrix-satellite.md#pass-duration-and-matching)
+and the application's propagator. It counts each of 2,070 rises once,
+including complete passes straddling a seven-day search boundary. For
+each rise it places twelve potential receivers 30° apart in bearing on
+each of three circles around the transmitting site. The circles use a
+6,371 km sphere for site placement and the orbit model uses geodetic
+coordinates for both stations. Each site must see at least 5° elevation.
+The two AO-7 modes count once. These are geometric comparisons even for
+relays with operating restrictions.
+
+Each distance has 24,840 site-pass pairs. Percentages are conditional
+on **any** common visibility and count a pair once. T is the relay's
+fixed target, roughly half the median duration. The first three timing
+columns allow the sender to place the interval anywhere in the shared
+window. The last centers T on the transmitter's own rise-to-set midpoint.
+
+| Separation | Any overlap | 0.5 T fits | T fits | 1.5 T fits | Centered T fits |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 km | 23,224 | 97.1% | 87.8% | 70.5% | 83.4% |
+| 1,500 km | 20,242 | 94.9% | 80.9% | 47.0% | 52.2% |
+| 3,000 km | 15,175 | 80.6% | 47.7% | 11.1% | 15.2% |
+
+The [per-orbit counts](calculations/pass-overlap.csv) show why one
+range assumption cannot serve every relay. At 3,000 km, T fits 2,065
+of 3,203 overlapping RS-44 pairs but just 51 of 1,324 JO-97 pairs.
+Use the intended destination to schedule. Shorter public choices can
+serve some marginal windows. Longer transmissions improve fade diversity
+but leave fewer opportunities for complete reception.
+
+These figures put an upper bound on time available in this sample.
+They omit waveform quantization, RF margin, release and launch guards,
+illumination, relay health, terrain, interference and the need for
+actual physical quiet after reception. They cannot be interpreted as
+population coverage or delivery rates. A receiver starting halfway
+through a message may miss whole words.
+
+To reproduce the December snapshot with the Linux Ninja dev build,
+build `test_satellite_transfer` and run the following in `build/dev`.
+New orbital elements can change the sample without changing the shared
+waveform choices.
+
+```sh
+libs=$(grep -A6 '^build test_satellite_transfer:' build.ninja | sed -n 's/^  LINK_LIBRARIES = //p')
+g++ -std=c++20 -O2 -I../../include -I../../src/gui/matrix \
+    ../../_ref/satellite/Astra-6.3/calculations/pass-overlap.cpp \
+    CMakeFiles/datapump_audio_native.dir/src/*.o $libs -pthread -o pass-overlap
+./pass-overlap
+```
+
 ## Separate the two radio paths
 
 Geometric free-space loss on each leg depends on its frequency and

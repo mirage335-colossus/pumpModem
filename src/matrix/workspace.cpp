@@ -8,6 +8,7 @@
 #include "carrier_correction.hpp"
 #include "coded_mfsk.hpp"
 #include "guard_projection.hpp"
+#include "long_power.hpp"
 #include "pilot_tuner.hpp"
 #include "carrier_trajectory.hpp"
 #include "restart_scoring.hpp"
@@ -123,23 +124,30 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto addresses = profile.utc_exact_calendar() ?
         (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
     if (profile.coded_mfsk) {
-        // Address rebasing can temporarily own two compact map banks.
+        // Rebase one bank while retaining every other acquisition layout.
         const auto code = add(sizeof(detail::MfskCode), multiply(tones, sizeof(detail::MfskCode::Placement)));
-        auto bytes = add(receiver_base_bytes, multiply(2 * addresses, code));
+        const auto banks = profile.mfsk_interleave_depth() + 1u;
+        auto bytes = add(receiver_base_bytes, multiply(banks * addresses, code));
         bytes = add(bytes, detail::MfskBank::workspace(profile, search));
         bytes = add(bytes, multiply(detail::MfskBank::input_capacity(profile, search), sizeof(Sample)));
         if (search.keep_detector) {
-            // A new receipt can coexist with the last acquisition observation.
-            bytes = add(bytes, multiply(tones, 2 * sizeof(DetectorRow)));
+            // A complete block can arrive in one callback alongside the
+            // last acquisition observation. Projection scratch is reused.
+            const auto depth = profile.mfsk_interleave_depth();
+            bytes = add(bytes, multiply(tones, (depth + 1) * sizeof(DetectorRow)));
             if (search.keep_tone_scope) {
-                // One expanded schedule, the scope projections and their IF traces.
-                bytes = add(bytes, multiply(tones, sizeof(Tone) + sizeof(ScopeTone) +
+                bytes = add(bytes, multiply(tones, sizeof(Tone) + depth * sizeof(ScopeTone) +
                     sizeof(std::complex<double>) + 512 * sizeof(Sample)));
             }
         }
         const auto projection_devices = search.compute != Compute::cpu && search.projection_compute != StageCompute::cpu ?
             std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters}) : 0;
         bytes = add(bytes,multiply(16*mib,projection_devices));
+        // MFSK uses the ordinary scorer's bounded workspace, independent
+        // of the FFT projector. Include its host row-index staging too.
+        const auto scoring_devices = search.compute == Compute::cpu ? 0u :
+            std::min({use.workers, search.vulkan_adapter_limit, use.scoring_adapters});
+        bytes = add(bytes, multiply(64*mib + tones*sizeof(std::uint32_t), scoring_devices));
         const auto renderer_devices = std::min({use.workers, search.vulkan_adapter_limit,
                                                 use.renderer_adapters});
         bytes = add(bytes, multiply(renderer_staging_bytes, renderer_devices));
@@ -170,7 +178,9 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
 
     if (rolling) {
         const auto step = profile.acquisition_step_samples();
-        constexpr auto receive_batch = std::uint64_t{16} * long_tone_checkpoint_cells * cell_samples;
+        constexpr auto receive_batch = detail::LongPower::maximum_batch_samples;
+        if (detail::LongPower::device_candidate(search) || search.long_diffuse_projection || profile.wide_offset_pool())
+            bytes = add(bytes, detail::LongPower::staging_bytes);
         const auto window = std::max(multiply(rolling_starts, step), std::uint64_t{profile.short_ssb_confirmation_history()});
         const auto retained = add(add(add(samples, step), window), receive_batch);
         const auto columns = search.long_diffuse_translations ? 3 * grid_positions : bins;

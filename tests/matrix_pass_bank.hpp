@@ -1,0 +1,343 @@
+#pragma once
+
+#include "datapump/crypto.hpp"
+#include "datapump/execution_resources.hpp"
+#include "datapump/matrix/session.hpp"
+#include "datapump/matrix/workspace.hpp"
+#include "../src/matrix/tone_observation.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <random>
+#include <span>
+#include <vector>
+
+namespace {
+void check_matrix_pass_bank() {
+    using namespace std::chrono_literals;
+    using namespace datapump;
+    const auto key = Crypto::amateur();
+    const matrix::Profile primary{.copies = 1, .address_mode = matrix::AddressMode::utc,
+                                  .waveform = matrix::Waveform::mid_15_62, .coded_mfsk = true,
+                                  .mfsk_looks = 1};
+    auto secondary = primary;
+    secondary.copies = 2;
+    matrix::Search search{.quiet_slots = matrix::satellite_quiet_slots, .carrier_radius_hz = 0,
+                          .workers = 2, .compute = matrix::Compute::cpu, .keep_detector = false,
+                          .spread = false, .acquisition_window_samples = 800};
+    const matrix::WorkspaceUse use{.workers = search.workers,
+                                    .worker_stack_bytes = execution::worker_stack_bytes()};
+    constexpr std::uint64_t monitor = 4096;
+    const auto total = matrix::estimate_workspace_bytes(primary, search, use) +
+                       matrix::estimate_workspace_bytes(secondary, search, use) + monitor +
+                       matrix::ReceiveBank::replay_workspace_bytes(primary, std::array{matrix::ReceiveAlternative{secondary, search}});
+    // Both candidates fit individually. Their simultaneous history and
+    // shared monitor must be admitted together, even before the first push.
+    search.workspace_bytes = total;
+    const std::array alternatives{matrix::ReceiveAlternative{secondary, search}};
+    auto tight = search;
+    tight.workspace_bytes = total - 1;
+    bool rejected = false;
+    try { matrix::ReceiveBank over_budget(primary, key, tight, alternatives, monitor); }
+    catch (const Error&) { rejected = true; }
+    require(rejected, "Satellite RX bank admitted more than the aggregate workspace budget");
+    matrix::ReceiveBank bank(primary, key, search, alternatives, monitor);
+
+    // Give every receiver the same dated IQ. The shorter calendar can
+    // finish a blind search before the interleaved pair is even observable.
+    const auto run = [&](const matrix::Profile& send, std::size_t winner, int seconds, bool gap) {
+        const auto opening = matrix::utc_data_start_at_or_after(
+            matrix::UtcTime{1798078283776ms} + std::chrono::seconds(seconds), send);
+        constexpr std::array<std::uint16_t, 2> words{173, 841};
+        matrix::detail::TransmissionWordContext tx(send, key,
+            matrix::utc_transmit_word_address(send, opening, 0), matrix::utc_opening_address(opening, send), words);
+        const auto block = send.block_samples();
+        const auto prefix = send.iq_rate() / 50;
+        std::vector<matrix::Sample> iq(prefix + block * (words.size() + matrix::satellite_quiet_slots + 2));
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            const auto word = tx.prepare(i);
+            matrix::modulate_into(send, word.schedule, word.payload,
+                std::span(iq).subspan(prefix + i * block, block), 1.f, word.adjacent);
+        }
+        std::mt19937 random(44909 + seconds);
+        std::normal_distribution<float> noise(0, .001f);
+        for (auto& z : iq) z += matrix::Sample{noise(random), noise(random)};
+        bank.set_capture_utc(opening - 20ms);
+        require(!bank.active_index(), "Satellite RX selected a profile before hearing DATA");
+        std::size_t decoded = 0, quiet = 0, completed = 0;
+        const auto feed = [&](std::span<const matrix::Sample> samples) {
+            for (const auto& r : bank.push(samples)) {
+                if (r.decision == matrix::Decision::data) {
+                    require(!quiet && !completed && decoded < words.size() && r.payload == words[decoded] &&
+                            r.ordinal == matrix::utc_transmit_word_address(send, opening, decoded) &&
+                            r.mfsk_depth == send.mfsk_group(words.size(), decoded).depth,
+                            "Wrong calendar, duplicate DATA or lost interleaver lane in satellite RX bank");
+                    ++decoded;
+                } else if (r.decision == matrix::Decision::quiet) {
+                    require(decoded == words.size() && !completed, "A competing calendar supplied physical quiet");
+                    ++quiet;
+                } else if (r.decision == matrix::Decision::complete) {
+                    require(decoded == words.size() && quiet + 1 == matrix::satellite_quiet_slots,
+                            "Satellite RX bank closed before five physical quiet slots");
+                    ++completed;
+                }
+            }
+        };
+        const auto partial = prefix + (words.size() + matrix::satellite_quiet_slots - 1) * block + block / 2;
+        feed(std::span(iq).first(prefix + block / 2));
+        require(!bank.active_index() && !decoded, "Partial opening selected a satellite calendar");
+        feed(std::span(iq).subspan(prefix + block / 2, partial - prefix - block / 2));
+        require(bank.active_index() == winner && decoded == words.size() && !completed,
+                "Satellite RX bank lost the admitted calendar before the last quiet slot");
+        if (gap) {
+            bank.discontinuity();
+            require(!bank.active_index(), "Capture gap retained a stale satellite RX lock");
+        } else {
+            feed(std::span(iq).subspan(partial));
+            require(completed == 1 && !bank.active_index(), "Satellite RX bank missed closure or retained its lock");
+        }
+    };
+    run(secondary, 1, 0, true);
+    run(primary, 0, 20, false);
+    bank.discontinuity();
+    run(secondary, 1, 40, false);
+}
+
+void check_pass_durations() {
+    SatelliteSettings budget{40,12,13};
+    budget.fill_pass=true;
+    auto distant=budget;
+    distant.watts=.03;
+    distant.gain_db=-9;
+    distant.indoor_loss_db=25;
+    distant.margin_db=5;
+    distant.automatic_power=true;
+    for(const auto& mode:catalog()) {
+        const auto carrier=mode.uplink_hz+matrix_channel(mode).offset_hz;
+        const auto rx=pass_receive_plans(mode,carrier,distant);
+        if(mode.receive_only()||mode.geostationary()) {
+            require(rx.empty()&&pass_data_target(mode)==0,"Pass extension leaked into GEO or receive-only traffic");
+            continue;
+        }
+        const auto options=pass_word_options(mode,carrier,budget);
+        const auto tx=pass_receive_plans(mode,carrier,budget);
+        require(options.size()>=2&&options.size()<=7&&rx.size()==options.size(),"No common public LEO calendars");
+        double total=0;
+        for(std::size_t i=0;i<rx.size();++i) {
+            const auto& plan=rx[i];
+            const auto& sent=tx.at(i);
+            require(sent.profile.waveform==plan.profile.waveform&&sent.profile.copies==plan.profile.copies&&
+                    sent.profile.mfsk_looks==plan.profile.mfsk_looks&&sent.word_seconds==plan.word_seconds,
+                    "Independent reserve changed the Auto calendar");
+            auto single=plan.search;
+            single.acquisition_energy_cutoff.reset();
+            const auto base=single.energy_cutoff_for(plan.profile,true);
+            const auto charged=plan.search.energy_cutoff_for(plan.profile,true);
+            single.reserve_satellite_calendars();
+            single.reserve_satellite_calendars();
+            require(std::abs(charged*charged-base*base-2.*std::log(matrix::satellite_calendar_limit))<.0001&&
+                    single.energy_cutoff_for(plan.profile,true)==charged&&
+                    sent.search.energy_cutoff_for(sent.profile,true)==charged,
+                    "Bank acquisition hypotheses were lost or charged twice");
+            total+=plan.estimated_receiver_work;
+            require(plan.fits&&plan.profile.coded_mfsk&&plan.word_seconds>=options[i]&&
+                    plan.profile.address_mode==matrix::AddressMode::utc&&
+                    plan.search.quiet_slots==matrix::satellite_quiet_slots&&
+                    plan.profile.receive_audio_center_hz()==rx.front().profile.receive_audio_center_hz()&&
+                    !plan.search.configured_start,"Peer calendar lost physical capture or blind UTC geometry");
+        }
+        require(total<=1.000001,"Public pass calendars collectively exceed the search budget");
+        if(mode.norad==43803) {
+            // The 18-byte attachment in the GUI regression takes 93 words.
+            // One long placement per symbol would leave it unprotected.
+            auto long_message=budget;
+            long_message.margin_db=8;
+            const auto choices=pass_receive_plans(mode,carrier,long_message);
+            require(std::ranges::any_of(choices,[&](const matrix::LinkPlan& plan) {
+                return plan.word_seconds*93<1.25*pass_data_target(mode)&&
+                       plan.profile.mfsk_interleave_depth()>=2;
+            }),"Long JO-97 attachment lacks an interleaved half-pass waveform");
+        }
+    }
+    const auto& mode=catalog().front();
+    const auto elements=builtin_elements().at(mode.norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site station{30.2672,-97.7431},peer{33,-97.7};
+    const double now=orbit.epoch_utc();
+    const auto high=next_excellent_pass(predict_common_passes(orbit,station,peer,now),now,40);
+    require(high.has_value(),"Missing common pass for duration test");
+    SatelliteOpportunity op{0,*high,matrix_channel(mode).offset_hz,{}};
+    op.launch_slack_seconds=15;
+    const auto carrier=mode.uplink_hz+op.offset;
+    const auto receive=pass_receive_plans(mode,carrier,distant);
+    for(auto n:{1u,3u,7u,13u}) {
+        auto fit=plan_transfer(orbit,op,station,peer,budget,now,n,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+        require(fit&&fit->pass_target_seconds==480&&fit->payload_words==n&&fit->min_margin_db>=budget.margin_db&&
+                fit->start_utc>=high->start_utc&&fit->latest_end_utc<=high->end_utc&&
+                fit->end_utc-fit->start_utc>=.75*fit->pass_target_seconds&&
+                (n!=1||fit->link.plan.word_seconds>=480),"Short DATA did not use the nominal RS-44 pass");
+        require(std::ranges::any_of(receive,[&](const matrix::LinkPlan& plan) {
+            const auto& p=fit->link.plan.profile;
+            return plan.profile.copies==p.copies&&plan.profile.mfsk_looks==p.mfsk_looks&&
+                plan.profile.waveform==p.waveform&&plan.profile.address_step()==p.address_step()&&
+                plan.search.carrier_radius_hz==fit->link.plan.search.carrier_radius_hz;
+        }),"Scheduled DATA has no independent peer search");
+        require(live_path_fits(orbit,*fit,{},station,peer,0,budget,fit->start_utc),"Automatic profile failed final live check");
+        auto changed=budget;
+        changed.fill_pass=false;
+        require(!live_path_fits(orbit,*fit,{},station,peer,0,changed,fit->start_utc),"Changed calendar allowed a stale launch");
+    }
+    const auto late=high->end_utc-160;
+    auto shorter=plan_transfer(orbit,op,station,peer,budget,late,1,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+    require(shorter&&shorter->pass_target_seconds==480&&shorter->start_utc>=late&&
+            shorter->latest_end_utc<high->end_utc&&shorter->link.plan.word_seconds<150,
+            "Late pass did not fall back to a shorter public calendar");
+    budget.fill_pass=false;
+    budget.minimum_word_seconds=480;
+    require(!plan_transfer(orbit,op,station,peer,budget,late,1,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional),
+            "Explicit peer calendar was silently shortened");
+}
+
+// One complete blind contact. Each side knows the public radio controls.
+// The receiver gets neither the chosen calendar nor any TX timestamps.
+void replay_pass(int norad) {
+    using namespace std::chrono_literals;
+    const auto matches=std::ranges::find(catalog(),norad,&Mode::norad);
+    require(matches!=catalog().end(),"Missing replay target");
+    const auto& mode=*matches;
+    const auto elements=builtin_elements().at(norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site station{30.2672,-97.7431},peer{33,-97.7};
+    const auto utc=orbit.epoch_utc();
+    auto high=next_excellent_pass(predict_common_passes(orbit,station,peer,utc),utc,40);
+    require(high.has_value(),"Missing replay pass");
+    const double offset=matrix_channel(mode).offset_hz;
+    SatelliteOpportunity op{std::size_t(matches-catalog().begin()),*high,offset,{}};
+    op.launch_slack_seconds=15;
+    SatelliteSettings tx{40,12,13};
+    tx.fill_pass=true;
+    auto transfer=plan_transfer(orbit,op,station,peer,tx,utc,1,matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+    require(transfer&&transfer->pass_target_seconds>0,"Missing one-word replay calendar");
+    const auto& p=transfer->link.plan.profile;
+    const auto key=Crypto::amateur();
+    const std::array<std::uint16_t,1> words{173};
+    const auto start=transfer->opening;
+    matrix::detail::TransmissionWordContext source(p,key,matrix::utc_transmit_word_address(p,start,0),
+        matrix::utc_opening_address(start,p),words);
+    const auto word=source.prepare(0);
+    const auto iq=matrix::modulate(p,word.schedule,word.payload,1.f,word.adjacent);
+    SatelliteSettings rx{2,0,5};
+    rx.fill_pass=true;
+    auto plans=pass_receive_plans(mode,mode.uplink_hz+offset,rx);
+    require(plans.size()>1,"Blind multi-calendar replay needs alternatives");
+    std::vector<matrix::ReceiveAlternative> alternatives;
+    for(auto& plan:plans) {
+        plan.search.compute=matrix::Compute::cpu;
+        plan.search.workers=4;
+        plan.search.satellite_carrier_tracking=true;
+        if(&plan!=&plans.front())alternatives.push_back({plan.profile,plan.search});
+    }
+    matrix::ReceiveBank bank(plans.front().profile,key,plans.front().search,alternatives);
+    constexpr std::size_t prefix=8000+731;
+    bank.set_capture_utc(start-std::chrono::nanoseconds(prefix*p.iq_sample_period_ns())+230ms);
+    const auto rate=static_cast<std::size_t>(p.iq_rate());
+    std::mt19937 rng(norad);
+    // Fixed 37 dB-Hz while the signal is on. Keep receiver noise through
+    // both the periodic outage and the final, physically scored silence.
+    std::normal_distribution<float> noise(0.f,float(std::sqrt(rate*.5*std::pow(10.,-3.7))));
+    std::array<matrix::Sample,8192> block;
+    const auto limit=prefix+iq.size()+p.block_samples()*p.receive_tail_slots(1,matrix::satellite_quiet_slots)+rate*2;
+    unsigned decoded=0,quiet=0,completed=0;
+    std::cout<<mode.name<<" blind calendars="<<plans.size()<<" DATA_s="<<transfer->link.plan.word_seconds<<std::endl;
+    for(std::size_t sent=0;sent<limit&&!completed;sent+=block.size()) {
+        auto chunk=std::span(block).first(std::min(limit-sent,block.size()));
+        for(std::size_t k=0;k<chunk.size();++k) {
+            auto& sample=chunk[k];
+            sample={noise(rng),noise(rng)};
+            const auto n=sent+k-prefix;
+            if(n>=iq.size())continue;
+            if(norad==44881 ? n%(7*rate)<5*rate : n>=iq.size()/2-30*rate&&n<iq.size()/2+30*rate)continue;
+            sample+=iq[n]*std::polar(1.f,float(std::remainder(2*std::numbers::pi*97.*n/rate,2*std::numbers::pi)));
+        }
+        for(const auto& r:bank.push(chunk)) {
+            if(r.decision==matrix::Decision::data) {
+                require(r.payload==words[0]&&!decoded&&!quiet,"Wrong or repeated blind pass DATA");
+                ++decoded;
+            } else if(r.decision==matrix::Decision::quiet)++quiet;
+            else if(r.decision==matrix::Decision::complete) {
+                require(decoded==1&&quiet+1==matrix::satellite_quiet_slots,"Premature pass closure");
+                ++completed;
+            }
+        }
+    }
+    require(decoded==1&&completed==1&&!bank.processing().input_gaps,"Blind pass lost DATA or quiet");
+    std::cout<<mode.name<<" payload=173 five quiet slots, zero gaps"<<std::endl;
+}
+
+void measure_pass_bank() {
+    using namespace std::chrono_literals;
+    using namespace datapump;
+    SatelliteSettings budget;
+    budget.fill_pass=true;
+    double highest_work=0.;
+    std::vector<matrix::LinkPlan> selected;
+    std::string name;
+    for(const auto& m:catalog()) {
+        auto plans=pass_receive_plans(m,m.uplink_hz+matrix_channel(m).offset_hz,budget);
+        double work=0.;
+        for(const auto& p:plans)work+=p.estimated_receiver_work;
+        if(work<=highest_work)continue;
+        highest_work=work;
+        selected=std::move(plans);
+        name=m.name;
+    }
+    require(selected.size()>1,"No automatic bank selected");
+    std::vector<matrix::ReceiveAlternative> others;
+    std::size_t fill=0;
+    for(auto& p:selected) {
+        p.search.keep_detector=p.search.keep_tone_scope=true;
+        p.search.satellite_carrier_tracking=true;
+        fill=std::max(fill,p.profile.mfsk_history_span());
+        if(&p!=&selected.front())others.push_back({p.profile,p.search});
+    }
+    auto key=Crypto::amateur();
+    matrix::ReceiveBank bank(selected.front().profile,key,selected.front().search,others);
+    bank.set_capture_utc(matrix::UtcTime{1798078283776ms});
+    std::mt19937 rng(471103);
+    std::normal_distribution<float> noise(0,.70710678f);
+    std::array<matrix::Sample,2048> block;
+    std::cout<<"Auto pass "<<name<<" work="<<highest_work<<" calendars="<<selected.size()<<" fill="<<fill<<std::endl;
+    std::array<std::uint64_t,1+matrix::ReceiveBank::max_alternatives> last{},baseline{};
+    for(unsigned window=0;window<=5;++window) {
+        const auto count=window?8192u:fill+16384;
+        double elapsed=0.;
+        const auto before=bank.processing();
+        for(std::size_t sent=0;sent<count;sent+=block.size()) {
+            auto chunk=std::span(block).first(std::min(count-sent,block.size()));
+            for(auto& s:chunk)s={noise(rng),noise(rng)};
+            auto start=std::chrono::steady_clock::now();
+            const auto receipts=bank.push(chunk);
+            elapsed+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+            require(receipts.empty(),"Pass timing admitted a noise message");
+        }
+        const auto after=bank.processing();
+        require(!after.input_gaps&&!after.acquisition_exhausted&&!after.scoring_audit_failures&&
+                after.received-before.received==count,
+                "Incomplete public calendar service");
+        std::cout<<"interval="<<window<<" samples="<<count<<" s/s="<<elapsed*8000/count<<" workers="<<after.workers
+                 <<" cpu="<<after.cpu.units-before.cpu.units<<" gpu="<<after.gpu.units-before.gpu.units
+                 <<" audits="<<after.scoring_audits-before.scoring_audits<<" scored=";
+        for(std::size_t i=0;i<selected.size();++i) {
+            const auto p=bank.calendar_processing(i);
+            require(p.received==after.received&&!p.input_gaps&&!p.acquisition_exhausted&&p.scored_through>=last[i],
+                    "Secondary pass calendar dropped input or lost its search");
+            std::cout<<(i?",":"")<<p.scored_through-last[i];
+            last[i]=p.scored_through;
+            if(!window)baseline[i]=last[i];
+            if(window==5)require(last[i]>baseline[i],"Pass calendar did not advance after fill");
+        }
+        std::cout<<std::endl;
+    }
+}
+} // namespace

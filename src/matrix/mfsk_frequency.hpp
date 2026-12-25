@@ -59,7 +59,7 @@ public:
                        !p.fhss.enabled() || !s.mfsk_fhss_doppler_hz)) return false;
         // Do not reserve a retry bank if even a perfect measurement
         // would expire before the end of the following word.
-        const double seconds = p.max_word_samples() / p.iq_rate_hz();
+        const double seconds = p.mfsk_history_span() / p.iq_rate_hz();
         const double bin = p.mfsk_frequency_bin_hz();
         return (fixed ? bin : *s.mfsk_fhss_doppler_hz) + 2. * seconds * *s.carrier_slew_hz_per_second <
             (s.spread_bins - 1) * bin;
@@ -68,7 +68,7 @@ public:
     MfskFrequency(const Profile& profile, const Search& search)
         : radius_hz_(search.carrier_radius_hz), slew_(*search.carrier_slew_hz_per_second),
           width_hz_(profile.fhss.enabled() ? *search.mfsk_fhss_doppler_hz : profile.mfsk_frequency_bin_hz()),
-          duration_(profile.max_word_samples() / profile.iq_rate_hz()), bin_(profile.mfsk_frequency_bin_hz()),
+          duration_(profile.mfsk_history_span() / profile.iq_rate_hz()), bin_(profile.mfsk_frequency_bin_hz()),
           side_(int(search.spread_bins)),
           fixed_(!profile.fhss.enabled()) {
         if (fixed_) {

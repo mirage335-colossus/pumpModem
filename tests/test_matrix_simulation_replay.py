@@ -227,15 +227,19 @@ assert fields["admitted_data_address"] == "878906250" and fields["completion_add
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # Stable unshifted link. The coherent-symbol receiver combines the ten
-# projections before squaring, with the same public blind search.
+# projections before squaring. Charging all supported group widths
+# requires nine copies to meet the 3 dB reserve on this blind search.
 stable = run("--link-auto", "--path-loss-db", "164", "--shift", "0", "--rf-oscillator", "ic-7100",
              "--spread-preset", "none", "--at-reserve", "--arrival", ".168", "--arrival-window", ".48",
              "--seed", "15891", "--quiet-slots", "1", "--utc-clock-offset", "-5.75")
 assert stable.returncode == 0, stable
 header, trial, *_ = stable.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
-assert planned["coded_mfsk"] == "1" and planned["word_seconds"] == "40.96", header
-assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == "0", trial
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
+assert planned["copies"] == "9" and planned["word_seconds"] == "46.08", header
+assert planned["at_reserve"] == "1" and float(planned["estimated_margin_db"]) >= 3., header
+assert fields["admitted_data_address"] == "703125000" and fields["completion_address"] == "703125018", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
 # and a phase reset in the middle of the transmitted word.
@@ -273,8 +277,12 @@ fields = fields_from(trial)
 assert -.003 <= float(fields["radio_restart_rf_before_hz"]) < -.0025, trial
 assert .0025 < float(fields["radio_restart_rf_after_hz"]) <= .003, trial
 assert float(fields["radio_restart_duration_seconds"]) >= 3.84, trial
-assert planned["coded_mfsk"] == "1" and planned["word_seconds"] == "61.44", header
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906280", trial
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
+assert planned["copies"] == "13" and planned["word_seconds"] == "66.56", header
+assert float(planned["estimated_margin_db"]) >= 3., header
+# Thirteen copies use the 2.56 s UTC key grid. The restart does not
+# change the 26-slot stride or supply any of the observed quiet.
+assert fields["admitted_data_address"] == "703125000" and fields["completion_address"] == "703125026", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # The logged VHF miss had a deep, slowly varying fade across the DATA word.

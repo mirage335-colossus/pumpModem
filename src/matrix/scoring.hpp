@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -36,6 +37,29 @@ struct Hypothesis {
 struct MapBankStamp {};
 // One immutable rolling-power table and its bin offsets for an onset.
 struct RollingPowerStamp {};
+struct MfskHistoryStamp {};
+struct MfskPeak {
+    float score{};
+    std::uint32_t word{};
+    float variance{};
+};
+struct MfskAddress {
+    std::uint32_t code;
+    unsigned clock;
+    std::uint64_t row;
+};
+// Borrowed for one rebalanced round. Only complete spectral rows are
+// published. The generation changes on every capture reset, even at zero.
+struct MfskBatch {
+    std::span<const std::byte> history;
+    std::shared_ptr<const MfskHistoryStamp> stamp;
+    std::uint64_t next_row{};
+    unsigned capacity{}, positions{}, windows{};
+    std::span<const MfskCode> codes;
+    std::span<const MfskAddress> addresses;
+    std::function<void(std::size_t, std::span<std::uint32_t>)> indices;
+    std::shared_ptr<const MapBankStamp> map_bank;
+};
 
 struct ScoreBatch {
     std::span<const float> rows;
@@ -162,6 +186,11 @@ using HypothesisClaim = std::function<HypothesisRange(std::size_t capacity)>;
 class DeviceScorer {
 public:
     virtual ~DeviceScorer() = default;
+    virtual bool score_mfsk(const MfskBatch&, std::span<MfskPeak>, DeviceScore&,
+                            std::string& error, const HypothesisClaim& = {}) {
+        error = "Matrix device scorer does not implement coded MFSK batches";
+        return false;
+    }
     // One session on one adapter. Rows and maps are staged once, and every
     // range obtained from the claim is scored before the next request.
     virtual bool score(const ScoreBatch&, std::span<Maximum>, DeviceScore&, std::string& error,

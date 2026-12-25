@@ -7,6 +7,7 @@
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/resampler.hpp"
+#include "../src/matrix/tone_observation.hpp"
 #include "../src/search_fft.hpp"
 
 #include <algorithm>
@@ -36,6 +37,8 @@
 namespace {
 std::vector<std::vector<float>> transmitted;
 std::vector<float> interrupted_opening_pcm;
+// At 62.5 Bd the second interleaved lane starts at PCM frame 24,576.
+constexpr std::size_t coded_opening_frames = 32'768;
 std::vector<double> playback_epochs;
 bool reject_utc_playback = false;
 double playback_schedule_lead = .5;
@@ -224,7 +227,8 @@ void playback(std::uint32_t logical_rate, const std::string& device,
             }
             noise_playback->remaining_frames -= count;
         }
-        if (device == "interrupted-opening-fixture") {
+        if (device == "interrupted-opening-fixture" ||
+            (device == "interrupted-coded-fixture" && rendered.size() >= coded_opening_frames)) {
             interrupted_opening_pcm = std::move(rendered);
             throw datapump::Error("fixture interrupted UTC playback during the opening word");
         }
@@ -1335,6 +1339,54 @@ void require_private_streamed_utc_reservation() {
     transmitted.resize(before);
 }
 
+void require_interleaved_stream_reservation() {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    constexpr Profile profile{.copies = 8, .address_mode = AddressMode::utc,
+        .waveform = Waveform::mid_15_62, .audio_carrier_hz = 1650.,
+        .coded_mfsk = true, .mfsk_looks = 1};
+    constexpr auto depth = profile.mfsk_interleave_depth();
+    static_assert(depth == 7 && profile.utc_slot() % profile.utc_opening_period() == 0ns);
+    const auto frames = profile.audio_samples(profile.block_samples());
+    const std::vector<std::uint16_t> payloads(513, 173);
+    const auto before = transmitted.size();
+    // Cancel inside the first word, then exactly at the first group edge.
+    // In the latter case the final PCM already includes the next glide.
+    for (const auto boundary : {false, true}) {
+        const auto key = Crypto::temporary();
+        playback_schedule_lead = 60;
+        const auto stop_at = boundary ? depth * frames : 4096u;
+        noise_playback.emplace(stop_at);
+        transmit(profile, key, 0, payloads, "fixture", .2f, noise_playback->stop.get_token());
+        noise_playback.reset();
+        if (transmitted.size() != before + 1 || transmitted.back().size() != stop_at)
+            throw std::runtime_error("Interleaved playback did not stop at the requested PCM boundary");
+        const auto start = scheduled_data_time(profile);
+        const auto reserved_words = depth + boundary;
+        const auto lead = duration<double>(profile.utc_opening_period()).count() / 2;
+        const auto openings = playback_epochs.size();
+        request_playback_data_time(start + (reserved_words - 1) * profile.utc_slot(), lead);
+        bool rejected = false;
+        try { transmit(profile, key, 0, payloads.front(), "interrupted-opening-fixture", .2f); }
+        catch (const Error& error) {
+            rejected = std::string_view(error.what()).starts_with("Matrix UTC DATA time is already reserved");
+        }
+        if (!rejected || playback_epochs.size() != openings)
+            throw std::runtime_error("Interleaved playback reused a group or boundary-glide address");
+        request_playback_data_time(start + reserved_words * profile.utc_slot(), lead);
+        bool accepted = false;
+        try { transmit(profile, key, 0, payloads.front(), "interrupted-opening-fixture", .2f); }
+        catch (const Error& error) {
+            accepted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
+        }
+        if (!accepted || playback_epochs.size() != openings + 1)
+            throw std::runtime_error("Interleaved playback reserved the untouched following group");
+        transmitted.resize(before);
+    }
+    playback_schedule_lead = .5;
+}
+
 void require_fast_utc_audio() {
     using namespace std::chrono;
     using namespace datapump;
@@ -2242,13 +2294,13 @@ void require_extended_calibrated_transmit() {
         total_frames = 0;
         interrupted = false;
         try {
-            transmit(selected, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
+            transmit(selected, key, ordinal, words, "interrupted-coded-fixture", power, report, {}, {}, {},
                 [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
         } catch (const Error& error) {
             interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
         }
         const auto expected_frames = std::uint64_t(selected.block_samples()) * words.size() * rate / selected.iq_rate();
-        if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
+        if (!interrupted || !report.supported || interrupted_opening_pcm.size() != coded_opening_frames ||
             total_frames != expected_frames ||
             std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
             report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
@@ -2260,7 +2312,24 @@ void require_extended_calibrated_transmit() {
                 std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts) +
                 " limit=" + std::to_string(report.calibrated_pep_watts));
         const auto coded_data_start = scheduled_data_time(selected);
-        const auto coded_schedule = expected_utc_schedule(selected, key, coded_data_start, 0);
+        auto coded_schedule = expected_utc_schedule(selected, key, coded_data_start, 0);
+        // Two copies put the first round of A and B into physical word
+        // zero. Build that reference from the two original UTC addresses,
+        // independently of the transmitter's compact placement cache.
+        if (selected.copies != 2 || selected.mfsk_interleave_depth() != 2)
+            throw std::runtime_error("Calibrated PCM check lost its two-lane interleaving");
+        const auto destination = words.front() ^ coded_schedule.word_mask;
+        for (unsigned lane = 0; lane < 2; ++lane) {
+            const auto source = expected_utc_schedule(selected, key, coded_data_start, lane);
+            const auto masked = words[lane] ^ source.word_mask;
+            for (unsigned i = 0; i < symbols; ++i) {
+                const auto visit = i == 31 ? i : (2 * i) % 31;
+                auto& placed = coded_schedule.tones[lane * symbols + visit];
+                placed.position[destination] = source.tones[i].position[masked];
+                placed.phase_quarters = source.tones[i].phase_quarters;
+                placed.symbol = source.tones[i].symbol;
+            }
+        }
         const auto coded_pcm_reference = modulate_audio(selected, coded_schedule, words.front(),
             static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)));
         double measured_audio_peak = 0;
@@ -2390,6 +2459,75 @@ void require_live_pilot_tuning() {
             throw std::runtime_error("Matrix live receive reported pilot tuning with tracking disabled");
     }
     capture_passband = old_passband;
+    capture_segments.clear();
+    captured.clear();
+    fixture_iq_rate = sample_rate;
+}
+
+void require_satellite_calendar_capture(bool grouped) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const Profile primary{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
+                          .coded_mfsk = true, .mfsk_looks = 1};
+    auto secondary = primary;
+    if (grouped) secondary.copies = 7;
+    else secondary.mfsk_looks = 2;
+    const Search search{.quiet_slots = satellite_quiet_slots, .carrier_radius_hz = 0, .workers = 2,
+                        .compute = Compute::cpu, .keep_detector = false, .spread = false,
+                        .acquisition_window_samples = 800};
+    const std::array alternatives{ReceiveAlternative{secondary, search}};
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 7> words{0x152, 41, 15, 731, 421, 824, 87};
+    const auto first = std::span(words).first(grouped ? 7 : 1);
+    constexpr std::uint16_t second = 0x327;
+    // After the grouped calendar's five physical quiet slots, four more
+    // slots of evidence are still required before it releases the dial.
+    // The entire second message occurs during that lookahead.
+    const auto start = utc_data_start_at_or_after(UtcTime{seconds{1800000000}}, secondary);
+    const auto block = nanoseconds(secondary.block_samples() * secondary.iq_sample_period_ns());
+    const auto next = utc_data_start_at_or_after(start + block * (first.size() + satellite_quiet_slots), primary);
+    const auto lead = rate / 20;
+    fixture_iq_rate = primary.iq_rate();
+    captured.assign(lead, 0.f);
+    capture_segments = {{0, start - milliseconds(50)}};
+    matrix::detail::TransmissionWordContext tx(secondary, key, utc_transmit_word_address(secondary, start, 0),
+                                                utc_opening_address(start, secondary), first);
+    for (std::size_t i = 0; i < first.size(); ++i) {
+        const auto word = tx.prepare(i);
+        const auto pcm = modulate_audio(secondary, word.schedule, word.payload, .25f,
+                                        captured.size() - lead, word.adjacent);
+        captured.insert(captured.end(), pcm.begin(), pcm.end());
+    }
+    const auto next_pcm = modulate_audio(primary, expected_utc_schedule(primary, key, next, 0), second, .25f);
+    captured.resize(lead + std::llround(duration<double>(next - start).count() * rate), 0.f);
+    captured.insert(captured.end(), next_pcm.begin(), next_pcm.end());
+    const auto extra = secondary.receive_quiet_span(satellite_quiet_slots) - satellite_quiet_slots;
+    append_quiet(captured, std::max(7 * primary.audio_samples(primary.block_samples()),
+                                  extra * secondary.audio_samples(secondary.block_samples())) + rate);
+    const auto before = captures_started.load();
+    unsigned completed = 0, decoded = 0, quiet = 0;
+    listen(primary, key, search, "fixture", [&](SessionUpdate update) {
+        processed_iq_samples.store(update.processing.received);
+        if (update.processing.input_gaps) throw std::runtime_error("Calendar resume caused a false capture gap");
+        for (const auto& receipt : update.receipts) {
+            if (completed >= 2 || update.receive_calendar != 1 - completed)
+                throw std::runtime_error("Matrix PCM receipt came from the wrong satellite calendar");
+            if (receipt.decision == Decision::data) {
+                if (decoded >= (completed ? 1 : first.size()) || receipt.payload != (completed ? second : first[decoded]))
+                    throw std::runtime_error("Matrix PCM mixed competing calendar DATA");
+                ++decoded;
+            } else if (receipt.decision == Decision::quiet) ++quiet;
+            else if (receipt.decision == Decision::complete) {
+                if (decoded != (completed ? 1 : first.size()) || quiet + 1 != satellite_quiet_slots)
+                    throw std::runtime_error("Matrix PCM calendar closed without five physical quiet slots");
+                quiet = decoded = 0;
+                ++completed;
+            }
+        }
+    }, {}, {}, {}, {}, false, {}, audio::ChannelMode::left_mono, {}, alternatives);
+    if (captures_started.load() != before + 1 || completed != 2)
+        throw std::runtime_error("Matrix PCM did not recover both calendars on a single capture");
     capture_segments.clear();
     captured.clear();
     fixture_iq_rate = sample_rate;
@@ -3027,6 +3165,7 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--private-long") {
             require_private_streamed_playback();
             require_private_streamed_utc_reservation();
+            require_interleaved_stream_reservation();
             std::cout << "Matrix private streamed playback passed.\n";
             return 0;
         }
@@ -3037,6 +3176,8 @@ int main(int argc, char* argv[]) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--live-satellite-tuning") {
             require_live_satellite_tuning();
+            require_satellite_calendar_capture(false);
+            require_satellite_calendar_capture(true);
             std::cout << "Matrix dated satellite tuning and generation isolation passed.\n";
             return 0;
         }
@@ -3183,6 +3324,8 @@ int main(int argc, char* argv[]) {
         require_utc_capture();
         require_live_pilot_tuning();
         require_live_satellite_tuning();
+        require_satellite_calendar_capture(false);
+        require_satellite_calendar_capture(true);
 
         const std::array message_words{first_word, second_word};
         const auto before_message_tx = playback_calls.load();
@@ -3530,6 +3673,7 @@ int main(int argc, char* argv[]) {
         require_fast_utc_audio();
         require_private_streamed_playback();
         require_private_streamed_utc_reservation();
+        require_interleaved_stream_reservation();
         require_quiet_preset_audio();
         require_eme_train_playback(false);
         require_eme_train_playback(true);

@@ -62,6 +62,9 @@ struct SatelliteTransfer {
     // lets both legs weaken together at the current effective relay gain.
     double required_carrier_eirp_watts=0;
     double drive_headroom_db=0;
+    // Local TX preview only. The receiver must discover each group blind.
+    std::size_t payload_words=0;
+    double pass_target_seconds=0; // Desired total DATA time, independent of closing silence.
 };
 // Physical, local TX translation only. A fixed split gets the Doppler
 // trajectory in the audio. Otherwise track with the radio as usual and

@@ -209,10 +209,10 @@ std::span<const std::uint16_t> acquisition_words() {
 
 std::vector<std::uint16_t> acquisition_train(std::span<const std::uint16_t> payload,
                                            unsigned repeats, unsigned quiet_slots, bool allow_private) {
-    if (repeats > max_acquisition_repeats || (quiet_slots != 1 && quiet_slots != 2) ||
+    if (repeats > max_acquisition_repeats || !valid_quiet_slots(quiet_slots) ||
         payload.empty() || payload.size() > (allow_private ? private_word_limit : message_word_limit()) ||
         std::ranges::any_of(payload, [](auto word) { return word >= quiet_transmit_slot; }))
-        throw Error("Matrix acquisition train requires a bounded DATA message, 0–8 repeats and 1 or 2 quiet slots.");
+        throw Error("Matrix acquisition train requires a bounded DATA message, 0–8 repeats and 1, 2 or 5 quiet slots.");
     const auto preamble = acquisition_words();
     std::vector<std::uint16_t> slots;
     slots.reserve(repeats * (preamble.size() + quiet_slots) + payload.size());

@@ -31,6 +31,8 @@ public:
     static constexpr unsigned checkpoint_samples = cells_per_checkpoint * cell_samples;
     static constexpr unsigned maximum_batch_checkpoints = 16;
     static constexpr std::size_t maximum_batch_samples = maximum_batch_checkpoints * checkpoint_samples;
+    static constexpr std::size_t staging_bytes = maximum_batch_samples * sizeof(Sample);
+    static bool device_candidate(const Search&) noexcept;
     using BatchProjector = std::function<bool(std::span<const Sample>, std::span<std::uint32_t>)>;
 
     explicit LongPower(std::size_t history_samples, bool buffer_gpu_checkpoints = false,
@@ -44,7 +46,8 @@ public:
         : merge_checkpoints_(checked_merge(merge_checkpoints)),
           columns_(checked_columns(translations, diffuse.has_value())),
           checkpoint_cells_(diffuse ? diffuse->checkpoint_cells() : cells_per_checkpoint),
-          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_length_samples(), columns_, history_byte_limit)),
+          rows_(checked_rows(history_samples, merge_checkpoints_ * checkpoint_length_samples(), columns_,
+                             buffer_gpu_checkpoints || diffuse.has_value(), history_byte_limit)),
           prefix_(std::make_unique_for_overwrite<std::uint32_t[]>(rows_ * columns_)),
           buffer_checkpoints_(buffer_gpu_checkpoints || diffuse.has_value()),
           diffuse_(std::move(diffuse)) {
@@ -169,7 +172,7 @@ private:
     static constexpr unsigned translation_planes = 3;
     static constexpr unsigned fraction_scale = 4096;
     static constexpr double power_cap = 8.;
-    // Small live pushes retain the immediate serial path. A ready batch
+    // Small CPU-only pushes retain the immediate serial path. A ready batch
     // supplies enough independent FFT and normalization work to wake lanes.
     static constexpr std::size_t minimum_parallel_samples = 4 * checkpoint_samples;
     // Each projection is bounded to 8·Q12 per base cell in either direction.
@@ -203,13 +206,14 @@ private:
     }
 
     static std::size_t checked_rows(std::size_t history_samples, unsigned merged_samples, unsigned columns,
-                                    std::size_t history_byte_limit) {
+                                    bool buffered, std::size_t history_byte_limit) {
         if (!history_samples) throw std::invalid_argument("Matrix rolling history needs a nonempty sample horizon");
         const auto rows = history_samples / merged_samples + (history_samples % merged_samples != 0) + 1;
         const auto row_bytes = columns * sizeof(std::uint32_t);
-        if (rows > std::numeric_limits<std::size_t>::max() / row_bytes)
+        const auto staging = buffered ? staging_bytes : 0;
+        if (rows > (std::numeric_limits<std::size_t>::max() - staging) / row_bytes)
             throw std::length_error("Matrix rolling history exceeds the platform address range");
-        require_workspace_bytes(history_byte_limit, rows * row_bytes);
+        require_workspace_bytes(history_byte_limit, rows * row_bytes + staging);
         return rows;
     }
 

@@ -654,6 +654,47 @@ The MFSK check compares short-look FFTs and complete receiver decisions
 with the native CPU on the same IQ. It covers Helper off and 40 W, with
 and without Fake FCC hopping, and requires actual GPU projection work.
 
+To test coded MFSK word scoring separately from projection, then check
+the long HF path with split audio callbacks on a physical Vulkan device,
+run the following commands.
+
+```sh
+cmake --build build/dev --target test_matrix_interleave test_matrix_simulation
+./build/dev/test_matrix_interleave --check-gpu
+./build/dev/test_matrix_simulation --rolling-live-gpu
+```
+
+For the bounded CPU interruption sweep, run
+`./build/dev/test_matrix_interleave --fade-sweep`. This checks DATA and
+physical closure with known opening time. The default interleaver test
+separately checks blind acquisition, restart and placement bounds.
+
+For Matrix Satellite, run the following checks separately from other
+receiver timing experiments.
+
+```sh
+cmake --build build/dev --target test_matrix_interleave test_satellite_transfer test_satellite_interruptions
+./build/dev/test_matrix_interleave --pass-fades
+./build/dev/test_satellite_transfer --pass-replay
+./build/dev/test_satellite_transfer --timing-pass
+./build/dev/test_satellite_interruptions --continuous-replay
+```
+
+The first holds the one-word waveform and noise fixed while varying
+the interruption. The second independently builds the sender's pass plan
+and the listener's public waveform choices, then streams dated IQ until
+the receiver scores physical closure. The third uses noise on the largest
+estimated default search and reports each calendar's progress over initial
+fill and five 1.024-second intervals. Record the actual device work and
+elapsed time. An enabled GPU switch alone cannot establish device use.
+The last command runs the relay phase controls with unrestricted blind
+acquisition. The regular test searches the first second for the flat
+controls whose arrival is zero. Both versions run the scheduled orbital
+replay without an acquisition window.
+
+The [blind receiver measurements](matrix-modem.md#coded-mfsk-device-scoring)
+describe the optional CPU, Automatic and forced GPU timing comparisons.
+
 For Matrix long diffuse projection and wide simulation coordinates, run the
 hardware checks below. These use bounded checkpoints and render windows,
 including windows beyond 4,294,967,295 samples, to test the production device

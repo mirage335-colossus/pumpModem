@@ -3,6 +3,7 @@
 #include "datapump/execution_resources.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/modem.hpp"
+#include "datapump/matrix/message.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@ inline constexpr unsigned default_quiet_slots = 1;
 inline constexpr float wide_energy_support_cutoff = 9.5f;
 // Provisional energy margin for blind acquisition on compact tone alphabets.
 inline constexpr float compact_acquisition_energy_cutoff = 8.5f;
+inline constexpr unsigned satellite_calendar_limit = 7;
 inline constexpr float long_acquisition_energy_cutoff = 7.2f;
 inline constexpr float long_diffuse_max_carrier_hz = .01f;
 inline constexpr float long_diffuse_max_clock_ppm = .0001f;
@@ -63,7 +65,7 @@ struct Search {
     std::uint64_t first_ordinal = 0;
     unsigned ordinal_count = 8;
     // Number of consecutively scored physical quiet opportunities that close
-    // an open message. Two is more resistant to a single faded quiet slot.
+    // an open message. The Console offers one or two. Satellite uses five.
     unsigned quiet_slots = default_quiet_slots;
     // Acquisition examines overlapping possible starts on consecutive input.
     float carrier_radius_hz = 18.75f;
@@ -173,6 +175,8 @@ struct Search {
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
     float energy_cutoff_for(const Profile&, bool acquiring) const;
+    // Charge the whole public family once, before layout and clock trials.
+    void reserve_satellite_calendars();
 };
 
 struct DetectorRow {
@@ -279,6 +283,10 @@ struct Receipt {
     std::uint64_t word_end_sample = 0;
     std::uint64_t score_first_sample = 0;
     std::uint64_t scored_through = 0;
+    // Local observation geometry. For a transposed block the score starts
+    // at the shared physical epoch and first_sample is the logical slot.
+    std::optional<unsigned> mfsk_lane;
+    unsigned mfsk_depth = 1;
     double carrier_hz = 0;
     double clock_ppm = 0, drift_hz_per_second = 0;
     float score = 0;
@@ -521,6 +529,10 @@ public:
 
 private:
     friend struct detail::SimulationPreparation;
+    friend class ReceiveBank;
+    // Rebase onto retained physical IQ at an absolute capture coordinate.
+    // The bank must provide a fresh UTC anchor before the first sample.
+    void restart_at(std::uint64_t sample);
     unsigned simulation_lanes() const;
     void prepare_simulation(unsigned jobs, std::stop_token, const std::function<void(std::size_t)>&);
     struct Impl;

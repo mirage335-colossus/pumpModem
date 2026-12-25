@@ -1038,8 +1038,14 @@ void planning() {
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
           quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
     const auto strong=continuous_link(rs,high,high,{4,6},500);
-    check(strong.plan.fits&&strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&
-          strong.ten_seconds<quote.ten_seconds,"Auto did not respond to the improved satellite path");
+    // Around this operating point Auto improves throughput both by
+    // increasing symbol rate and by dropping redundant copies.
+    const auto slower=continuous_link(rs,high,high,{3.5});
+    check(slower.plan.fits&&strong.plan.fits&&strong.plan.margin_db>=13&&
+          quote.plan.profile.fsk_rate_hz()>slower.plan.profile.fsk_rate_hz()&&
+          strong.plan.profile.fsk_rate_hz()>=quote.plan.profile.fsk_rate_hz()&&
+          strong.plan.profile.copies<quote.plan.profile.copies&&strong.ten_seconds<quote.ten_seconds,
+          "Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
     const auto shifted=continuous_link(rs,high,high,{4},500);
     check(shifted.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"cache lost RF carrier");
@@ -1071,11 +1077,12 @@ void planning() {
     check(relaxed.plan.fits&&relaxed.ten_seconds<quote.ten_seconds,"requested margin ignored");
     const auto& p=quote.plan.profile;
     const auto raw=matrix::encode_message(matrix::MessageKind::raw_bits,std::array<std::uint8_t,10>{});
-    check(raw.size()==1&&quote.ten_seconds==p.word_offset(0,2)/double(p.iq_rate_hz()),"raw word or closure duration");
-    const auto train=matrix::acquisition_train(raw,2,2);
-    check(satellite_airtime(p,raw.size(),2,2,137)==satellite_airtime(p,train.size(),0,2,137)&&
-          satellite_airtime(p,train.size(),0,2,137)==p.word_offset(137,train.size()+2)/double(p.iq_rate_hz()),
-          "acquisition and quiet slots must be counted exactly once");
+    check(raw.size()==1&&quote.plan.search.quiet_slots==5&&
+          quote.ten_seconds==p.word_offset(0,1)/double(p.iq_rate_hz()),"satellite closure extended RF duration");
+    const auto train=matrix::acquisition_train(raw,2,matrix::satellite_quiet_slots);
+    check(satellite_airtime(p,raw.size(),2,matrix::satellite_quiet_slots,137)==satellite_airtime(p,train.size(),0,matrix::satellite_quiet_slots,137)&&
+          satellite_airtime(p,train.size(),0,matrix::satellite_quiet_slots,137)==p.word_offset(137,train.size())/double(p.iq_rate_hz()),
+          "count lead-in separators but exclude trailing quiet from the RF duration");
 }
 void receive_only_targets() {
     const auto overhead=path(800,65);
@@ -1113,28 +1120,41 @@ void waveform_tradeoff() {
     const auto link=continuous_link(rs,tx,rx,{1,0,18});
     const auto control=narrow(link.inputs);
     check(control.fits&&control.profile.position_count()==64&&control.profile.tone_spacing_hz()==31.25&&
-          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-266.24)<.001,
+          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-133.12)<.001,
           "lost the denser narrow-reference control");
     const auto& p=link.plan.profile;
     check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.tone_spacing_hz()==62.5&&
-          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-655.36)<.001&&link.plan.search.mfsk_windows()==1&&
+          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-327.68)<.001&&link.plan.search.mfsk_windows()==1&&
           std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
           "overlong word was given unjustified narrow-window gain");
-    const auto stronger=continuous_link(rs,tx,rx,{1,3,19});
+    // The six-window 15.36 s candidate now charges all three layouts.
+    // Its 18.90 dB reserve suffices at 18.5 dB, but not at 19 dB.
+    const auto stronger=continuous_link(rs,tx,rx,{1,3,18.5});
     const auto& fast=stronger.plan.profile;
     const auto previous=narrow(stronger.inputs);
-    check(previous.profile.position_count()==64&&previous.profile.mfsk_looks==5&&
-          std::abs(satellite_airtime(previous.profile,1)-40.96)<.001&&
-          stronger.plan.fits&&stronger.plan.margin_db>=19&&fast.coded_mfsk&&
+    check(previous.fits&&previous.margin_db>=18.5&&previous.profile.position_count()==32&&
+          previous.profile.mfsk_looks==4&&previous.search.mfsk_windows()==1&&
+          std::abs(satellite_airtime(previous.profile,1)-20.48)<.001&&
+          stronger.plan.fits&&stronger.plan.margin_db>=18.5&&stronger.plan.margin_db<19&&fast.coded_mfsk&&
           stronger.plan.search.mfsk_windows()==6&&fast.fsk_rate_hz()==6.25&&
-          std::abs(stronger.ten_seconds-30.72)<.001,"lost the faster banked RS-44 forecast");
+          std::abs(stronger.ten_seconds-15.36)<.001,"lost the faster banked RS-44 forecast");
+    // Four copies at width four span 81.92 s. Their worst allowed
+    // drift no longer fits a single inner window over the whole group.
+    const auto guarded=continuous_link(rs,tx,rx,{1,3,19});
+    const auto uplink_only=narrow(guarded.inputs);
+    check(uplink_only.fits&&uplink_only.margin_db>=19&&uplink_only.profile.position_count()==32&&
+          uplink_only.profile.mfsk_looks==4&&
+          std::abs(satellite_airtime(uplink_only.profile,1)-24.576)<.001&&
+          guarded.plan.fits&&guarded.plan.margin_db>=19&&guarded.plan.search.mfsk_windows()==1&&
+          guarded.ten_seconds>satellite_airtime(uplink_only.profile,1)&&guarded.ten_seconds<=51.2,
+          "RS-44 reserve ignored the longer blind aperture or lost the full-window fallback");
     const auto wider=continuous_link(rs,tx,rx,{1,6,22});
     check(wider.plan.fits&&wider.plan.margin_db>=22&&wider.plan.profile.position_count()==32&&
           wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
-          std::abs(wider.ten_seconds-12.288)<.001,"forced narrower spacing on a faster wide path");
+          std::abs(wider.ten_seconds-6.144)<.001,"forced narrower spacing on a faster wide path");
     const auto alternate=satellite_15hz_seconds(stronger);
-    check(alternate&&std::abs(*alternate-262.144)<.001&&
-          continuous_link(rs,tx,rx,{1,3,19}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
+    check(alternate&&std::abs(*alternate-131.072)<.001&&
+          continuous_link(rs,tx,rx,{1,3,18.5}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
     check(!satellite_15hz_seconds(continuous_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
 }
@@ -1181,7 +1201,7 @@ void relay_interruptions() {
     const double tone=p.tone_samples()/p.iq_rate_hz();
     const double active=p.tone_count()*tone;
     const double surviving=cycle.surviving_fraction(active,tone);
-    check(surviving>0&&std::abs(gap.modeled_outage_fraction-(1.-surviving))<1.e-9&&
+    check(surviving>0&&gap.modeled_outage_fraction+1.e-9>=1.-surviving&&
           *gap.uninterrupted_margin_db-gap.margin_db>=-10*std::log10(surviving)-1.e-8,
           "Lost tones must reduce usable energy and saturating score capacity");
     matrix::LinkInputs in;

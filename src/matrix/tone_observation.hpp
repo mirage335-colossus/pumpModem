@@ -92,11 +92,33 @@ struct TransmissionWord {
     DataNeighbors adjacent;
 };
 
-// Retain one future schedule so sequential rendering derives each keyed word
-// once. Only the selected endpoint tones cross a DATA word boundary. Noise
-// uses this same addressed path with its disposable key and generated words.
+// The transmitter knows its own DATA count and balances the final groups
+// without padding. Never transpose through an explicit quiet slot.
+inline std::optional<MfskGroup> interleaved_group(const Profile& p,
+        std::span<const std::uint16_t> payloads, std::size_t word) {
+    if (word >= payloads.size()) return {};
+    const auto group = p.mfsk_group(payloads.size(), word);
+    if (group.depth <= 1) return {};
+    const auto data = payloads.subspan(group.first, group.depth);
+    if (std::ranges::find(data, quiet_transmit_slot) != data.end()) return {};
+    return group;
+}
+
+// Retain one future schedule for the selected endpoints either side of a
+// DATA word boundary. Noise uses this same addressed path with its disposable
+// key and generated words.
 class TransmissionWordContext {
+    struct Placement {
+        std::uint16_t position;
+        std::uint8_t phase, symbol;
+    };
+
 public:
+    static constexpr std::size_t interleave_cache_bytes(const Profile& p, std::size_t payload_count) {
+        const auto depth = std::min<std::size_t>(payload_count, p.mfsk_interleave_depth());
+        return depth > 1 ? p.tone_count() * depth * sizeof(Placement) : 0;
+    }
+
     TransmissionWordContext(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                             std::optional<std::uint64_t> opening_address,
                             std::span<const std::uint16_t> payloads, bool noise = false)
@@ -135,10 +157,56 @@ public:
         return {std::move(schedule), payload, adjacent};
     }
 
-private:
-    Schedule schedule_at(std::size_t word) const {
-        return transmission_word_schedule(profile_, key_, first_ordinal_, word, opening_);
+    // A physical word's tone choices can come from several logical words.
+    // Retain only the already-selected ciphertext placements for this group.
+    // Apply them before computing either side of a boundary glide. The live
+    // monitor uses the same lookup, including for an out-of-order scope row.
+    Schedule schedule_at(std::size_t word) {
+        const auto addressed = [&](std::size_t i) {
+            return transmission_word_schedule(profile_, key_, first_ordinal_, i, opening_);
+        };
+        const auto group = noise_ ? std::nullopt : interleaved_group(profile_, payloads_, word);
+        if (!group) return addressed(word);
+        Schedule schedule;
+        const auto count = profile_.tone_count();
+        if (group != cached_group_) {
+            cached_group_.reset();
+            const auto [first, depth] = *group;
+            // Allocate the quoted bound once. A scope seek or a balanced
+            // tail may visit a small group before a larger one.
+            if (placements_.empty())
+                placements_.resize(interleave_cache_bytes(profile_, payloads_.size()) / sizeof(Placement));
+            // Generate the requested schedule last and reuse its storage.
+            // Only one full codebook is needed to fill the compact cache.
+            for (std::size_t step = 1; step <= depth; ++step) {
+                const auto lane = (word - first + step) % depth;
+                const auto logical = first + lane;
+                if (payloads_[logical] >= words)
+                    throw std::invalid_argument("Matrix payload must fit the configured 10-bit word");
+                auto source = addressed(logical);
+                const auto masked = payloads_[logical] ^ source.word_mask;
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& tone = source.tones[i];
+                    placements_[profile_.mfsk_interleaved_tone(lane, i, depth)] =
+                        {tone.position[masked], tone.phase_quarters, tone.symbol};
+                }
+                if (logical == word) schedule = std::move(source);
+            }
+            cached_group_ = group;
+        } else schedule = addressed(word);
+        const auto masked = payloads_[word] ^ schedule.word_mask;
+        const auto first = (word - group->first) * count;
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& tone = schedule.tones[i];
+            const auto& placed = placements_[first + i];
+            tone.position[masked] = placed.position;
+            tone.phase_quarters = placed.phase;
+            tone.symbol = placed.symbol;
+        }
+        return schedule;
     }
+
+private:
     std::uint16_t payload_at(std::size_t word) const {
         return noise_ ? noise_word(key_, word) : payloads_[word];
     }
@@ -148,6 +216,8 @@ private:
     std::optional<std::uint64_t> opening_;
     std::span<const std::uint16_t> payloads_;
     bool noise_;
+    std::optional<MfskGroup> cached_group_;
+    std::vector<Placement> placements_;
     std::optional<std::size_t> cached_word_, previous_word_;
     Schedule cached_schedule_;
     DataTone previous_tone_;
@@ -353,7 +423,7 @@ public:
                          std::optional<std::uint64_t> opening_address = {}, bool noise = false)
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), payloads_(payloads),
           data_start_(data_start), observe_(observe), word_local_carrier_(word_local_carrier),
-          opening_address_(opening_address), noise_(noise) {}
+          context_(profile, key, first_ordinal, opening_address, payloads, noise), noise_(noise) {}
 
     void append(const CaptureRow& row) {
         if (!observe_) return;
@@ -422,7 +492,8 @@ public:
 private:
     void emit(std::size_t word, std::size_t slot, std::uint64_t first) {
         if (schedule_word_ != word) {
-            schedule_ = transmission_word_schedule(profile_, key_, first_ordinal_, word, opening_address_);
+            schedule_ = {};
+            schedule_ = context_.schedule_at(word);
             schedule_word_ = word;
             const auto data = noise_ ? noise_word(key_, word) : payloads_[word];
             masked_word_ = (data & 0x03ffU) ^ schedule_.word_mask;
@@ -465,7 +536,7 @@ private:
     std::uint64_t data_start_;
     const ObserveTone& observe_;
     bool word_local_carrier_;
-    std::optional<std::uint64_t> opening_address_;
+    TransmissionWordContext context_;
     bool noise_;
     std::uint16_t masked_word_ = 0;
     std::vector<Sample> samples_;

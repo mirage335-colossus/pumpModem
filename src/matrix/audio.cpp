@@ -35,6 +35,7 @@
 #include <numbers>
 #include <optional>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -144,7 +145,22 @@ void validate_transmit_words(const Profile& profile, std::span<const std::uint16
         throw Error("Matrix audio transmission sample count overflows.");
 }
 
-struct StreamReservationOwner {};
+struct StreamReservationOwner {
+    std::size_t initial_words;
+};
+
+// A physical block can expose all the logical addresses in its group.
+// A smooth boundary also uses the next DATA tone in the last samples of
+// this block, even if playback is cancelled before the next callback. At
+// a group edge that tone belongs to lane zero of the following group.
+std::size_t streamed_reservation_words(const Profile& profile,
+        std::span<const std::uint16_t> payloads, std::size_t word) {
+    const auto group = detail::interleaved_group(profile, payloads, word);
+    const auto end = group ? group->first + group->depth : word + 1;
+    const bool glide = profile.smooth_tones() && payloads[word] != quiet_transmit_slot &&
+        word + 1 < payloads.size() && payloads[word + 1] != quiet_transmit_slot;
+    return std::max(end, word + 1 + glide);
+}
 
 Bytes transmit_reservation_fingerprint(const Crypto& key) {
     constexpr std::string_view label = "DataPump Matrix in-process UTC transmit domain";
@@ -219,7 +235,7 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
 UtcTime transmit_window_end(const Profile& profile, UtcTime data_start, std::uint64_t address,
                             std::size_t words, unsigned quiet, std::size_t helper_tail) {
     using namespace std::chrono;
-    if (quiet > 2 || words > std::numeric_limits<std::size_t>::max() - quiet)
+    if ((quiet && !valid_quiet_slots(quiet)) || words > std::numeric_limits<std::size_t>::max() - quiet)
         throw Error("Invalid Matrix scheduled quiet interval.");
     const auto samples = profile.word_offset(address, words + quiet);
     const auto period = profile.iq_sample_period_ns();
@@ -297,7 +313,8 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
                 // Standard UTC openings use a separate key family. Reserve
                 // the first shared suffix too, so its address is checked
                 // against the preceding operation before ownership changes.
-                const auto reserved_words = owner ? (profile.utc_uniform_calendar() ? std::size_t{1} : std::size_t{2}) : word_count;
+                const auto reserved_words = owner ? std::min(word_count, std::max<std::size_t>(
+                    profile.utc_uniform_calendar() ? 1 : 2, owner->initial_words)) : word_count;
                 const auto reserved_end = owner ? data_start + nanoseconds(static_cast<nanoseconds::rep>(
                     profile.word_offset(address, reserved_words)) * profile.iq_sample_period_ns()) : data_end;
                 reserve_utc_transmit_address(profile, fingerprint, reserved_words, data_start, reserved_end, owner);
@@ -677,10 +694,23 @@ public:
         std::optional<HelperTuningReport> helper_tuning{};
         std::optional<std::uint64_t> tuning_generation{};
     };
-    explicit IqQueue(double iq_rate) : sample_limit_(std::ceil(iq_rate * iq_queue_seconds)) {}
+    // Reserve packet metadata as well as samples. The additional queue
+    // can hold one packet per 16 ms at the 8 kHz satellite IQ rate.
+    static std::size_t extra_packets(std::size_t samples) {
+        return samples / 128 + (samples % 128 != 0);
+    }
+    static std::uint64_t extra_bytes(std::size_t samples) {
+        constexpr auto metadata = 2 * sizeof(Item) + 64;
+        if (samples > std::numeric_limits<std::size_t>::max() / (sizeof(Sample) + metadata))
+            throw Error("Matrix satellite handoff queue size overflow.");
+        return samples * sizeof(Sample) + extra_packets(samples) * metadata;
+    }
+    explicit IqQueue(double iq_rate, std::size_t extra = 0)
+        : sample_limit_(std::size_t(std::ceil(iq_rate * iq_queue_seconds)) + extra),
+          packet_limit_(iq_queue_packet_limit + extra_packets(extra)) {}
     bool put(Item item, bool may_block, std::stop_token stop) {
         std::unique_lock lock(mutex_);
-        const auto room = [&] { return items_.size() < iq_queue_packet_limit &&
+        const auto room = [&] { return items_.size() < packet_limit_ &&
             item.iq.size() <= sample_limit_ - queued_samples_; };
         if (may_block && item.iq.size() <= sample_limit_)
             while (!closed_ && !stop.stop_requested() && !room())
@@ -750,10 +780,10 @@ public:
     }
     double load() const {
         std::lock_guard lock(mutex_);
-        return std::max(double(items_.size()) / iq_queue_packet_limit, double(queued_samples_) / sample_limit_);
+        return std::max(double(items_.size()) / packet_limit_, double(queued_samples_) / sample_limit_);
     }
 private:
-    const std::size_t sample_limit_;
+    const std::size_t sample_limit_, packet_limit_;
     mutable execution::Mutex mutex_;
     execution::Condition ready_, space_;
     std::deque<Item> items_;
@@ -1069,11 +1099,294 @@ private:
 };
 }
 
+struct ReceiveBank::Impl {
+    std::vector<std::unique_ptr<Receiver>> receivers;
+    std::optional<std::size_t> active, source;
+    std::chrono::nanoseconds period{};
+    std::uint64_t input_gaps = 0, received = 0, first = 0;
+    static constexpr std::size_t chunk = 16384;
+    struct Anchor {
+        std::uint64_t sample;
+        UtcTime time;
+        std::optional<double> uncertainty;
+    };
+    // CaptureDating normally refreshes every 30 seconds. Also bound bursts
+    // of clock steps and provider changes independently of message length.
+    static constexpr std::size_t date_limit = 1024;
+    std::vector<Anchor> dates;
+    std::vector<Sample> history;
+    std::size_t preroll = 0;
+
+    void prune_dates() {
+        const auto after = std::ranges::upper_bound(dates, first, {}, &Anchor::sample);
+        if (after != dates.begin()) dates.erase(dates.begin(), std::prev(after));
+    }
+    void date(UtcTime time, std::optional<double> uncertainty) {
+        if (active) receivers[*active]->set_capture_utc(time, uncertainty);
+        else for (auto& receiver : receivers) receiver->set_capture_utc(time, uncertainty);
+    }
+};
+
+std::uint64_t ReceiveBank::replay_workspace_bytes(const Profile& profile,
+                                                std::span<const ReceiveAlternative> alternatives) {
+    if (alternatives.empty()) return 0;
+    if (alternatives.size() > max_alternatives)
+        throw Error("Matrix satellite reception supports at most seven calendars.");
+    // A quiet decision can require up to depth-1 further words. Allow a
+    // whole extra word for tracking/FFT support plus one final live chunk.
+    auto span = profile.mfsk_history_span();
+    for (const auto& alt : alternatives) span = std::max(span, alt.profile.mfsk_history_span());
+    constexpr auto anchors = Impl::date_limit * sizeof(Impl::Anchor);
+    if (span > (std::numeric_limits<std::size_t>::max() - anchors) / sizeof(Sample) - Impl::chunk)
+        throw Error("Matrix satellite replay workspace size overflow.");
+    return anchors + (span + Impl::chunk) * sizeof(Sample);
+}
+
+ReceiveBank::ReceiveBank(const Profile& profile, const Crypto& key, const Search& requested,
+                         std::span<const ReceiveAlternative> alternatives, std::uint64_t monitor_bytes)
+    : impl_(std::make_unique<Impl>()) {
+    if (alternatives.size() > max_alternatives)
+        throw Error("Matrix satellite reception supports at most seven calendars.");
+    if (alternatives.empty()) {
+        auto search = requested;
+        check_operation_workspace(profile, search, monitor_bytes);
+        impl_->receivers.emplace_back(std::make_unique<Receiver>(profile, key, search));
+        return;
+    }
+
+    std::vector<ReceiveAlternative> plans{{profile, requested}};
+    plans.insert(plans.end(), alternatives.begin(), alternatives.end());
+    auto budget = requested.workspace_bytes;
+    const auto workers = requested.workers ? requested.workers : 2 * execution::host_resources(false).hardware_threads;
+    bool uses_devices = false;
+    for (auto& [p, s] : plans) {
+        p.validate();
+        if (!p.coded_mfsk || p.address_mode != AddressMode::utc || p.fhss.enabled() || p.hopping ||
+            p.receive_audio_center_hz() != profile.receive_audio_center_hz() ||
+            p.iq_rate() != profile.iq_rate() || p.wide_audio_capture() != profile.wide_audio_capture() ||
+            p.fec_channel != profile.fec_channel || s.quiet_slots != satellite_quiet_slots ||
+            s.track_helper || s.helper_assistance || s.configured_start)
+            throw Error("Matrix satellite calendars need blind UTC coded MFSK, the same capture and FEC, and five quiet slots.");
+        if (!s.workers) s.workers = workers;
+        if (s.workers > workers) throw Error("Matrix satellite alternative exceeds the primary worker limit.");
+        s.validate(p.iq_rate());
+        s.reserve_satellite_calendars();
+        if (s.workspace_bytes && (!budget || *s.workspace_bytes < *budget)) budget = s.workspace_bytes;
+        uses_devices |= s.compute != Compute::cpu;
+    }
+    if (!budget) budget = workspace_budget_bytes();
+    const auto devices = uses_devices ? static_cast<unsigned>(simulation_adapters().size()) : 0u;
+    // Only one synchronous scorer runs at a time. Idle projection history,
+    // device staging and started worker stacks still live for every calendar.
+    const auto replay = replay_workspace_bytes(profile, alternatives);
+    if (replay > std::numeric_limits<std::uint64_t>::max() - monitor_bytes)
+        throw Error("Matrix satellite replay workspace size overflow.");
+    std::uint64_t total = monitor_bytes + replay;
+    for (auto& [p, s] : plans) {
+        // A resampled acquisition requires real IQ on the left of onset.
+        if (s.clock_trial_ppm) impl_->preroll = 64;
+        const WorkspaceUse use{.workers = s.workers, .scoring_adapters = devices,
+                               .worker_stack_bytes = execution::worker_stack_bytes()};
+        const auto bytes = fit_workspace_bytes(p, s, use, *budget);
+        if (bytes > std::numeric_limits<std::uint64_t>::max() - total)
+            throw Error("Matrix satellite calendar workspace size overflow.");
+        total += bytes;
+    }
+    require_workspace_bytes(*budget, total);
+    impl_->dates.reserve(Impl::date_limit);
+    impl_->history.resize((replay - Impl::date_limit * sizeof(Impl::Anchor)) / sizeof(Sample));
+    impl_->period = std::chrono::nanoseconds(profile.iq_sample_period_ns());
+    for (const auto& [p, s] : plans) impl_->receivers.emplace_back(std::make_unique<Receiver>(p, key, s));
+}
+
+ReceiveBank::~ReceiveBank() = default;
+
+void ReceiveBank::set_capture_utc(UtcTime time, std::optional<double> uncertainty) {
+    auto& b = *impl_;
+    b.date(time, uncertainty);
+    if (b.receivers.size() == 1) return;
+    if (!b.dates.empty() && b.dates.back().sample == b.received) b.dates.pop_back();
+    if (b.dates.size() == Impl::date_limit)
+        throw CaptureOverflow("Matrix satellite capture clock changed too often for bounded replay.");
+    b.dates.push_back({b.received, time, uncertainty});
+}
+
+void ReceiveBank::discontinuity() {
+    auto& b = *impl_;
+    if (b.receivers.size() == 1) return b.receivers.front()->discontinuity();
+    for (auto& receiver : b.receivers) receiver->restart_at(b.received);
+    b.first = b.received;
+    b.dates.clear();
+    b.active.reset();
+    b.source.reset();
+    ++b.input_gaps;
+}
+
+std::vector<Receipt> ReceiveBank::push(std::span<const Sample> samples, std::stop_token stop,
+                                       std::size_t pending_capture_samples) {
+    if (impl_->receivers.size() == 1)
+        return impl_->receivers.front()->push(samples, stop, pending_capture_samples);
+    std::vector<Receipt> result;
+    push_batches(samples, stop, pending_capture_samples, [&](std::vector<Receipt> batch) {
+        if (result.empty()) result = std::move(batch);
+        else result.insert(result.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
+    });
+    return result;
+}
+
+void ReceiveBank::push_batches(std::span<const Sample> samples, std::stop_token stop,
+                               std::size_t pending_capture_samples,
+                               const std::function<void(std::vector<Receipt>)>& emit) {
+    auto& b = *impl_;
+    if (b.receivers.size() == 1) {
+        auto receipts = b.receivers.front()->push(samples, stop, pending_capture_samples);
+        if (!receipts.empty()) emit(std::move(receipts));
+        return;
+    }
+    if (samples.size() > std::numeric_limits<std::uint64_t>::max() - b.received)
+        throw Error("Matrix satellite input sample counter exhausted.");
+    if (!samples.empty() && b.dates.empty()) throw Error("Matrix satellite reception needs a capture date.");
+    b.source = b.active;
+    while (!samples.empty()) {
+        if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+        auto cursor = b.received;
+        const auto write = cursor % b.history.size();
+        const auto n = std::min({samples.size(), Impl::chunk, b.history.size() - std::size_t(write)});
+        std::copy_n(samples.begin(), n, b.history.begin() + write);
+        samples = samples.subspan(n);
+        b.received += n;
+        if (b.received > b.history.size()) b.first = std::max(b.first, b.received - b.history.size());
+        b.prune_dates();
+        bool replay = false;
+        while (cursor < b.received) {
+            if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+            const auto read = cursor % b.history.size();
+            auto end = cursor + std::min<std::uint64_t>({Impl::chunk, b.history.size() - read, b.received - cursor});
+            if (replay) {
+                const auto next = std::ranges::upper_bound(b.dates, cursor, {}, &Impl::Anchor::sample);
+                if (next == b.dates.begin()) throw CaptureOverflow("Matrix satellite replay lost its UTC anchor.");
+                const auto& date = *std::prev(next);
+                const auto offset = cursor - date.sample;
+                if (offset > static_cast<std::uint64_t>((UtcTime::max() - date.time) / b.period))
+                    throw Error("Matrix satellite capture date overflow.");
+                b.date(date.time + b.period * static_cast<std::int64_t>(offset), date.uncertainty);
+                if (next != b.dates.end()) end = std::min(end, next->sample);
+            }
+            const auto iq = std::span<const Sample>(b.history).subspan(read, end - cursor);
+            // Only one synchronous scorer uses the CPU/GPU rebalancer.
+            // The first DATA in public priority order owns the episode.
+            std::vector<Receipt> result;
+            if (b.active) result = b.receivers[*b.active]->push(iq, stop, pending_capture_samples);
+            else {
+                for (std::size_t i = 0; i < b.receivers.size(); ++i) {
+                    auto receipts = b.receivers[i]->push(iq, stop, pending_capture_samples);
+                    if (std::ranges::any_of(receipts, [](const Receipt& r) { return r.decision == Decision::data; })) {
+                        b.source = b.active = i;
+                        result = std::move(receipts);
+                        break;
+                    }
+                    if (!i) result = std::move(receipts);
+                }
+            }
+            cursor = end;
+            if (result.empty()) continue;
+            const auto closed = std::ranges::find(result, Decision::complete, &Receipt::decision);
+            const bool complete = closed != result.end();
+            if (complete) {
+                // A delayed closing decision can share one push with a
+                // whole following message. Discard any speculative later
+                // receipts and re-arbitrate the retained IQ synchronously.
+                cursor = closed->word_end_sample - std::min<std::uint64_t>(closed->word_end_sample, b.preroll);
+                if (cursor <= b.first || cursor > end)
+                    throw CaptureOverflow("Matrix satellite quiet boundary is stale or outside retained IQ.");
+                result.erase(std::next(closed), result.end());
+                b.active.reset();
+            }
+            bool gap = false;
+            for (const auto& r : result) {
+                if (r.decision == Decision::uncertain && !r.word_end_sample) {
+                    ++b.input_gaps;
+                    gap = true;
+                } else if (r.decision == Decision::data) gap = false;
+            }
+            if (gap) b.active.reset();
+            emit(std::move(result));
+            if (!complete && !gap) continue;
+            for (auto& receiver : b.receivers) receiver->restart_at(cursor);
+            b.first = cursor;
+            replay = true;
+            if (cursor == b.received) {
+                const auto& date = b.dates.back();
+                const auto offset = cursor - date.sample;
+                if (offset > static_cast<std::uint64_t>((UtcTime::max() - date.time) / b.period))
+                    throw Error("Matrix satellite capture date overflow.");
+                b.date(date.time + b.period * static_cast<std::int64_t>(offset), date.uncertainty);
+            }
+        }
+    }
+}
+
+std::optional<std::size_t> ReceiveBank::active_index() const { return impl_->active; }
+std::optional<std::size_t> ReceiveBank::update_index() const { return impl_->source; }
+
+Processing ReceiveBank::calendar_processing(std::size_t index) const {
+    return impl_->receivers.at(index)->processing();
+}
+
+Processing ReceiveBank::processing() const {
+    const auto& b = *impl_;
+    auto result = b.receivers[b.source.value_or(0)]->processing();
+    if (b.receivers.size() > 1) {
+        // A calendar change must not move cumulative job counts backwards.
+        // Keep the displayed decision, geometry and last-call times with
+        // their source. All calendars use only the coded MFSK stages.
+        const auto add = [](Work& total, const Work& part) {
+            total.assignments += part.assignments;
+            total.units += part.units;
+            total.total_seconds += part.total_seconds;
+        };
+        for (std::size_t i = 0; i < b.receivers.size(); ++i) {
+            if (i == b.source.value_or(0)) continue;
+            const auto other = b.receivers[i]->processing();
+            for (auto field : {&Processing::schedule, &Processing::projection, &Processing::cpu,
+                               &Processing::gpu, &Processing::timing, &Processing::scoring_overlap,
+                               &Processing::projection_vulkan, &Processing::opening_verification})
+                add(result.*field, other.*field);
+            result.host_projection_assignments += other.host_projection_assignments;
+            result.gpu_map_bytes_total += other.gpu_map_bytes_total;
+            result.projection_input_bytes += other.projection_input_bytes;
+            result.projection_output_bytes += other.projection_output_bytes;
+            result.scoring_audits += other.scoring_audits;
+            result.scoring_audit_failures += other.scoring_audit_failures;
+            result.scoring_audit_energy_difference = std::max(result.scoring_audit_energy_difference,
+                                                               other.scoring_audit_energy_difference);
+            result.coarse_groups_batched += other.coarse_groups_batched;
+            result.coarse_groups_discarded += other.coarse_groups_discarded;
+            for (const auto& adapter : other.adapters) {
+                auto found = std::ranges::find(result.adapters, adapter.uuid, &AdapterWork::uuid);
+                if (found == result.adapters.end()) result.adapters.push_back(adapter);
+                else {
+                    add(found->energy, adapter.energy);
+                    add(found->projection, adapter.projection);
+                }
+            }
+        }
+        result.received = b.received;
+        // A suspended calendar's timeline reset is not a capture fault.
+        result.input_gaps = b.input_gaps;
+        if (!result.device_status.empty()) result.device_status += " · ";
+        result.device_status += b.source ? "Satellite calendar " + std::to_string(1 + *b.source) + " of " :
+                                          "Searching satellite calendars · ";
+        result.device_status += std::to_string(b.receivers.size());
+    }
+    return result;
+}
+
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
             std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
             bool exclusive_audio, const audio::ReceiveTuning& tuning, audio::ChannelMode channels,
-            ReceiveCalibration calibration) {
+            ReceiveCalibration calibration, std::span<const ReceiveAlternative> alternatives) {
     profile.validate();
     if (!std::isfinite(calibration.sample_ppm) || std::abs(calibration.sample_ppm) > 200 ||
         !std::isfinite(calibration.shift_hz) || std::abs(calibration.shift_hz) > 2000)
@@ -1082,12 +1395,30 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     search.validate(profile.iq_rate());
     if (search.helper_assistance && profile.receive_audio_center_hz() != grid_center_hz)
         throw Error("Matrix Helper assistance requires the unshifted audio carrier");
-    const auto auxiliary_radius = detail::PilotTuner::eligible(profile, search) ? 0. : search.carrier_radius_hz;
-    check_operation_workspace(profile, search, observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0);
-    Receiver receiver(profile, key, search);
+    auto auxiliary_radius = detail::PilotTuner::eligible(profile, search) ? 0. : search.carrier_radius_hz;
+    if (alternatives.size() > ReceiveBank::max_alternatives)
+        throw Error("Matrix satellite reception supports at most seven calendars.");
+    std::size_t handoff = 0;
+    if (!alternatives.empty()) {
+        // While the scorer catches up, ingress can continue for the full
+        // longest lookahead beyond physical closure plus one IQ batch.
+        const auto postroll = [](const Profile& p) {
+            p.validate();
+            const auto extra = p.receive_quiet_span(satellite_quiet_slots) - satellite_quiet_slots;
+            return extra * p.max_word_samples();
+        };
+        handoff = postroll(profile);
+        for (const auto& alt : alternatives) {
+            handoff = std::max(handoff, postroll(alt.profile));
+            auxiliary_radius = std::max(auxiliary_radius, double(alt.search.carrier_radius_hz));
+        }
+        handoff += 16384;
+    }
+    const auto monitor = observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0;
+    ReceiveBank receiver(profile, key, search, alternatives, monitor + IqQueue::extra_bytes(handoff));
     const auto iq_rate = profile.iq_rate_hz();
     AudioQueue queue;
-    IqQueue iq_queue(iq_rate);
+    IqQueue iq_queue(iq_rate, handoff);
     ObservationQueue observation_queue(iq_rate);
     std::exception_ptr converter_failure, scorer_failure;
     std::atomic<bool> configured{false};
@@ -1113,7 +1444,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     const auto publish = [&](std::vector<Receipt> receipts = {}) {
         if(update) update({.receipts = std::move(receipts), .processing = processing(),
                            .live_capture_queue_load = std::max(queue.load(), iq_queue.load()),
-                           .capture_tuning_generation = capture_generation});
+                           .capture_tuning_generation = capture_generation,
+                           .receive_calendar = receiver.update_index()});
     };
 
     // Only the converter writes this anchor. Each observation keeps the
@@ -1160,10 +1492,13 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 }
                 capture_generation = item->tuning_generation;
                 if (item->helper_tuning) helper_tuning = item->helper_tuning;
-                auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
                 samples_since_update += item->iq.size();
-                if (update && (!receipts.empty() || samples_since_update >= iq_rate / 4)) {
+                receiver.push_batches(item->iq, stop, iq_queue.pending_samples(), [&](std::vector<Receipt> receipts) {
                     publish(std::move(receipts));
+                    samples_since_update = 0;
+                });
+                if (update && samples_since_update >= iq_rate / 4) {
+                    publish();
                     samples_since_update = 0;
                 }
             }
@@ -1374,24 +1709,28 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             [&](const audio::StreamFormat& format) {
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
-                const auto guard_hz = double(search.carrier_radius_hz) + search.wide_offset_guard_hz +
-                    (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
-                const auto [low_edge, high_edge] = audio_band_edges(profile, center_frequency, guard_hz);
-                if (profile.sub9() && std::max(center_frequency - low_edge, high_edge - center_frequency) > iq_passband_hz)
-                    throw Error("Matrix Sub9 carrier search exceeds the qualified ±1.0752 Hz IQ band");
-                if (search.wide_offset_guard_hz > 0 &&
-                    (low_edge < profile.capture_audio_low_hz() || high_edge > profile.capture_audio_high_hz() ||
-                     std::max(center_frequency - low_edge, high_edge - center_frequency) >
-                         std::min(iq_passband_hz, double(profile.capture_iq_edge_hz()))))
-                    throw Error("Matrix wide-offset search exceeds the qualified audio conversion band");
-                const auto required_low = search.helper_assistance
-                    ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
-                const auto required_high = search.helper_assistance
-                    ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
-                const auto raw_high = calibration.raw_hz(required_high);
-                if (calibration.raw_hz(required_low) < 175 || !(format.usable_passband_hz >= raw_high) ||
-                    (profile.wide_eme_capture && !(raw_high < format.hardware_rate / 2.)))
-                    throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
+                const auto check_band = [&](const Profile& profile, const Search& search) {
+                    const auto guard_hz = double(search.carrier_radius_hz) + search.wide_offset_guard_hz +
+                        (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
+                    const auto [low_edge, high_edge] = audio_band_edges(profile, center_frequency, guard_hz);
+                    if (profile.sub9() && std::max(center_frequency - low_edge, high_edge - center_frequency) > iq_passband_hz)
+                        throw Error("Matrix Sub9 carrier search exceeds the qualified ±1.0752 Hz IQ band");
+                    if (search.wide_offset_guard_hz > 0 &&
+                        (low_edge < profile.capture_audio_low_hz() || high_edge > profile.capture_audio_high_hz() ||
+                         std::max(center_frequency - low_edge, high_edge - center_frequency) >
+                             std::min(iq_passband_hz, double(profile.capture_iq_edge_hz()))))
+                        throw Error("Matrix wide-offset search exceeds the qualified audio conversion band");
+                    const auto required_low = search.helper_assistance
+                        ? std::min(low_edge, helper::low_pilot_frequency_hz - search.carrier_radius_hz) : low_edge;
+                    const auto required_high = search.helper_assistance
+                        ? std::max(high_edge, helper_high_audio_hz + search.carrier_radius_hz) : high_edge;
+                    const auto raw_high = calibration.raw_hz(required_high);
+                    if (calibration.raw_hz(required_low) < 175 || !(format.usable_passband_hz >= raw_high) ||
+                        (profile.wide_eme_capture && !(raw_high < format.hardware_rate / 2.)))
+                        throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
+                };
+                check_band(profile, search);
+                for (const auto& alt : alternatives) check_band(alt.profile, alt.search);
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
                 observer_rate=format.hardware_rate;
@@ -1581,7 +1920,8 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     // Only the current word is retained for unbounded playback. Its single-use
     // key cannot be reused by a later session, even if the clock rolls back.
     const bool streamed = !noise && payloads.size() > max_transmit_words;
-    const auto reservation_owner = use_utc && streamed ? std::make_shared<const StreamReservationOwner>() : nullptr;
+    const auto reservation_owner = use_utc && streamed ? std::make_shared<const StreamReservationOwner>(
+        streamed_reservation_words(profile, payloads, 0)) : nullptr;
     const auto reservation_fingerprint = reservation_owner ? transmit_reservation_fingerprint(key) : Bytes{};
     const auto prepared_words = noise || streamed ? std::size_t{1} : payloads.size();
     waveforms.reserve(prepared_words);
@@ -1670,10 +2010,11 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                     if (reservation_owner) {
                         if (!opening) throw Error("Matrix UTC DATA reservation has no opening.");
                         const auto start = utc_opening_time(*opening, profile);
-                        const auto samples = profile.word_offset(prepared_address, word_index + 1);
+                        const auto reserved = streamed_reservation_words(profile, payloads, word_index);
+                        const auto samples = profile.word_offset(prepared_address, reserved);
                         const auto end = start + std::chrono::nanoseconds(static_cast<std::chrono::nanoseconds::rep>(samples) *
                                                                           profile.iq_sample_period_ns());
-                        reserve_utc_transmit_address(profile, reservation_fingerprint, word_index + 1,
+                        reserve_utc_transmit_address(profile, reservation_fingerprint, reserved,
                                                      start, end, reservation_owner, true);
                     }
                     if (streamed && payloads[word_index] == quiet_transmit_slot) {

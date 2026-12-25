@@ -7,7 +7,9 @@
 #include "datapump/satellite/noise.hpp"
 #include "datapump/satellite/uplink.hpp"
 
+#include <array>
 #include <string_view>
+#include <vector>
 
 namespace datapump::gui::matrix_ui {
 // Fixed rendezvous in the spacecraft frame. A numeric offset (including
@@ -58,13 +60,15 @@ struct SatelliteSettings {
     double indoor_loss_db=0; // Extra LEO downlink loss at the destination only.
     satellite::FrequencyTrims trims{}; // Independent, spacecraft-frame RX and TX corrections.
     std::optional<double> gap_seconds{}; // Auto, explicit zero for continuous, or single fade.
+    double minimum_word_seconds=0; // Shared lower bound on useful coded DATA.
+    bool fill_pass=false; // Set only for a finite scheduled LEO transfer.
 };
 
 struct SatelliteLink {
     matrix::LinkInputs inputs;
     matrix::LinkPlan plan;
     double cn0_db_hz=0;    // Unrounded two-hop C/N0. No path is minus infinity.
-    double ten_seconds=0;  // One raw ten-bit word including closure. Zero if no fit.
+    double ten_seconds=0;  // One raw ten-bit word through the end of DATA. Zero if no fit.
     double path_loss_db=0; // Equivalent Matrix loss, rounded up to the next dB.
     double effective_watts=0;
     satellite::RelayBudget relay;
@@ -83,6 +87,13 @@ satellite::SpacecraftState planning_health(const satellite::Orbit&,const satelli
 // antenna or current geometry. This alone does not establish a usable link.
 matrix::LinkPlan shared_satellite_plan(double nominal_uplink_hz,double cn0_db_hz,double reserve_db,
                                       matrix::Interruption interruption);
+// Public LEO calendars. The peer can reproduce any of them without knowing
+// the sender's location, power, message size or remaining visibility.
+inline constexpr std::array pass_word_floors{2,5,10,15,20,30,45,60,90,120,150,180,225,270,300,360,420,480,540,600,750,900};
+matrix::LinkPlan pass_word_plan(double carrier_hz,matrix::Interruption);
+double pass_data_target(const satellite::Mode&);
+std::vector<double> pass_word_options(const satellite::Mode&,double carrier_hz,const SatelliteSettings&);
+std::vector<matrix::LinkPlan> pass_receive_plans(const satellite::Mode&,double carrier_hz,const SatelliteSettings&);
 // Bound both independent ground RF references of any catalog LEO relay
 // sharing this public uplink channel. No change to the channel identifier.
 void apply_satellite_rf_reference(matrix::LinkInputs&);
@@ -136,9 +147,11 @@ double satellite_coverage_rad(const satellite::Mode&,double altitude_km,
 // Does not change Auto or promise that a whole train fits in the pass.
 std::optional<double> satellite_15hz_seconds(const SatelliteLink&);
 
-// With an already composed acquisition train pass its full size and zero repeats.
+// Through the last DATA word, including internal quiet intervals between
+// bursts. Scoring closing silence needs no relay time. With an already
+// composed acquisition train pass its full size and zero repeats.
 double satellite_airtime(const matrix::Profile&,std::size_t payload_words,unsigned repeats=0,
-                         unsigned quiet_slots=matrix::default_quiet_slots,std::uint64_t first_ordinal=0);
+                         unsigned quiet_slots=matrix::satellite_quiet_slots,std::uint64_t first_ordinal=0);
 
 namespace detail {
 // Forecast-only counterfactual. The caller must not use this quote as a

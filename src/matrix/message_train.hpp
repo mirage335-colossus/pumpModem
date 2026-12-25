@@ -9,9 +9,9 @@ inline void validate_message_train(const Profile& profile, std::span<const std::
                                    unsigned quiet_slots, bool allow_private = false) {
     if (!profile.wide_eme_capture || !profile.eme_rolling_waveform() ||
         profile.utc_slot().count() % profile.utc_opening_period().count() != 0 ||
-        (quiet_slots != 1 && quiet_slots != 2) || slots.empty() ||
+        !valid_quiet_slots(quiet_slots) || slots.empty() ||
         slots.size() > (allow_private ? private_train_limit : std::size_t{512}))
-        throw Error("Matrix acquisition trains require a wide EME waveform and a bounded 1- or 2-slot quiet interval.");
+        throw Error("Matrix acquisition trains require a wide EME waveform and a quiet interval of 1, 2 or 5 slots.");
     std::size_t data = 0;
     unsigned quiet = 0;
     for (const auto slot : slots) {

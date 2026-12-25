@@ -838,6 +838,7 @@ struct Controller::Impl {
         std::optional<double> shared_cn0;
         double indoor_loss_db;
         datapump::matrix::Interruption interruption;
+        bool automatic_pass_rx;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1092,6 +1093,11 @@ struct Controller::Impl {
     std::string unavailable_message;
     std::uint64_t receive_generation=0;
     std::optional<std::uint64_t> open_message_ordinal;
+    ReplayClock::time_point last_satellite_data{};
+    // The capture has one time line. Its detector overlays must use the
+    // geometry of the calendar that actually returned the scored words.
+    std::vector<datapump::matrix::ReceiveAlternative> live_calendars;
+    std::size_t display_calendar=0;
     std::size_t completed_messages=0;
     struct PendingRadioReport {
         datapump::matrix::RadioPower power;
@@ -1292,6 +1298,7 @@ struct Controller::Impl {
             (repeats?"Auto · "+std::to_string(repeats):"Auto · Off"):"";
     }
     unsigned quiet_slots() const {
+        if(on_satellite)return datapump::matrix::satellite_quiet_slots;
         return fields[index(Field::matrix_quiet_slots)].selected=="2"?2U:1U;
     }
     std::vector<std::uint16_t> compose_transmission(unsigned& inter_message_quiet_slots) const {
@@ -1975,10 +1982,13 @@ struct Controller::Impl {
             base.address_mode=datapump::matrix::AddressMode::utc;
             base.epoch=profile.epoch;
             base.fec_channel=inputs.fec_channel.value_or(profile.fec_channel);
-            if(!satellite_attempt->shared_cn0)return datapump::matrix::plan_link(inputs,base);
-            // Track the agreed profile even on a weak return path.
-            auto plan=shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,
-                                             inputs.interruption);
+            if(!satellite_attempt->shared_cn0&&inputs.interruption.minimum_word_seconds==0.)
+                return datapump::matrix::plan_link(inputs,base);
+            // A shared C/N₀ or an agreed word duration defines a public
+            // waveform independent of the receiver's own path estimate.
+            auto plan=satellite_attempt->shared_cn0?
+                shared_satellite_plan(*inputs.carrier_hz,*satellite_attempt->shared_cn0,inputs.reserve_db,inputs.interruption):
+                pass_word_plan(*inputs.carrier_hz,inputs.interruption);
             plan.profile.epoch=base.epoch;
             plan.profile.fec_channel=base.fec_channel;
             return plan;
@@ -2163,6 +2173,8 @@ struct Controller::Impl {
                         plan.profile.iq_rate_hz();
                     display<<plan.profile.tone_count()<<" symbols · "
                         <<launch_command::format_number(symbol_ms)<<" ms each · ";
+                    if(const auto depth=plan.profile.mfsk_interleave_depth();depth>1)
+                        display<<"up to "<<depth<<"-word interleaving · ";
                     if(plan.search.mfsk_coherent_symbol)
                         display<<launch_command::format_number(symbol_ms)<<" ms full-symbol coherent integration · ";
                     else if(plan.profile.mfsk_looks==1)
@@ -2563,7 +2575,8 @@ struct Controller::Impl {
             try {
                 if(draft_count) {
                     const auto geometry=profile();
-                    const auto signal=geometry.mean_word_seconds()*(draft_count+lead_in_slots+quiet_slots);
+                    const auto signal=geometry.mean_word_seconds()*(draft_count+lead_in_slots+
+                        geometry.receive_tail_slots(draft_count,quiet_slots));
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
@@ -2587,6 +2600,11 @@ struct Controller::Impl {
                     write_airtime(label,signal+lead+tail);
                     label<<" · quiet ";
                     write_airtime(label,word_seconds*quiet_slots);
+                    const auto listen=geometry.receive_tail_slots(draft_count,quiet_slots);
+                    if(listen>quiet_slots) {
+                        label<<" · RX check ";
+                        write_airtime(label,word_seconds*listen);
+                    }
                     if(repeats) {
                         label<<" · lead-in ";
                         write_airtime(label,word_seconds*lead_in_slots);
@@ -3578,8 +3596,8 @@ struct Controller::Impl {
             ++completed_messages;
             line<<"MESSAGE COMPLETE";
             if(open_message_ordinal)line<<" · "<<address_label<<*open_message_ordinal;
-            const auto& quiet=fields[index(Field::matrix_quiet_slots)].selected;
-            line<<" · "<<quiet<<" scored quiet "<<(quiet=="1"?"slot":"blocks");
+            const auto quiet=messages.quiet_target();
+            line<<" · "<<quiet<<" scored quiet "<<(quiet==1?"slot":"blocks");
             open_message_ordinal.reset();
         } else if(receipt.decision==datapump::matrix::Decision::uncertain) {
             line<<"Uncertain observation · "<<address_label<<receipt.ordinal;
@@ -4385,8 +4403,20 @@ void Controller::update_satellite(bool visible) {
         std::optional<double>{p.applied_link->search.carrier_radius_hz}:std::nullopt;
     const auto word_seconds=radius&&p.live_listener&&p.running&&!p.survey_listener?
         p.applied_link->profile.max_word_samples()/p.applied_link->profile.iq_rate_hz():0.;
+    // Keep the primary acquisition geometry fixed during tracking. Once a
+    // calendar wins, bound the horizon hold by that calendar's quiet span.
+    const auto* closing_profile=p.display_calendar<p.live_calendars.size()?
+        &p.live_calendars[p.display_calendar].profile:p.applied_link?&p.applied_link->profile:nullptr;
+    // Leave the same live listener running through the last scored quiet
+    // opportunity even if Auto would switch relays at the horizon. A stalled
+    // capture cannot monopolize tracking. This timer never scores silence.
+    const bool completing=word_seconds>0&&closing_profile&&p.messages.awaiting_completion()&&
+        p.messages.quiet_target()==datapump::matrix::satellite_quiet_slots&&
+        Impl::ReplayClock::now()-p.last_satellite_data<std::chrono::duration<double>(
+            closing_profile->max_word_samples()/closing_profile->iq_rate_hz()*
+            closing_profile->receive_quiet_span(datapump::matrix::satellite_quiet_slots)+3.);
     if(p.satellites.poll(p.satellite_clock(),visible,p.live_selected()&&!p.suite_active(),transmitting(),
-                         radius,word_seconds,radius?&p.applied_link->profile:nullptr)) {
+                         radius,word_seconds,radius?&p.applied_link->profile:nullptr,completing)) {
         ++p.revision;
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
@@ -4424,7 +4454,7 @@ void Controller::update_satellite(bool visible) {
             p.fields[index(Field::satellite_shared_cn0)].selected=="auto"?std::optional<double>{}:
                 choice(Field::satellite_shared_cn0),
             p.fields[index(Field::satellite_orbit)].selected=="geo"?0.:choice(Field::satellite_indoor_loss),
-            p.satellites.tracking_interruption()};
+            p.satellites.tracking_interruption(),p.satellites.automatic_pass_rx()};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -4432,7 +4462,8 @@ void Controller::update_satellite(bool visible) {
     // train every dB. New relays and explicit operator changes replan.
     bool keep_receiver=false;
     if(request&&p.satellite_attempt&&p.live_selected()&&p.satellite_carrier==desired&&
-       p.satellites.tracking_error().empty()&&p.satellite_attempt->loss&&request->loss) {
+       p.satellites.tracking_error().empty()&&p.satellite_attempt->loss&&
+       (request->loss||(completing&&!p.satellites.pending()))) {
         auto changing=*p.satellite_attempt;changing.loss=request->loss;
         if(changing==*request)return;
         // After closest approach, Auto can change the RF command at
@@ -4440,6 +4471,7 @@ void Controller::update_satellite(bool visible) {
         // calibration and readback without losing the accepted RX
         // train. Explicit configuration changes still restart acquisition.
         changing.watts=request->watts;
+        if(!request->loss&&changing==*request)return; // Stay in RX through horizon loss.
         keep_receiver=changing==*request&&request->automatic_power&&
             p.applied_link&&p.applied_link->profile.absolute_carrier_hz==desired&&
             p.live_listener&&p.running&&!p.satellites.pending()&&
@@ -4810,6 +4842,15 @@ void Controller::poll(bool satellite_visible) {
             update.processing.rolling_projection=impl_->processing.rolling_projection;
         }
         impl_->processing=update.processing;
+        // The bank reports the primary acquisition search again as soon as
+        // the winning calendar closes or loses its lock.
+        const auto current_calendar=update.receive_calendar.value_or(0);
+        if(current_calendar<impl_->live_calendars.size()&&current_calendar!=impl_->display_calendar) {
+            impl_->display_calendar=current_calendar;
+            const auto& calendar=impl_->live_calendars[impl_->display_calendar];
+            impl_->waterfall.configure_profile(calendar.profile,
+                double(calendar.search.carrier_radius_hz)+calendar.search.wide_offset_guard_hz);
+        }
         if(impl_->simulation_run)
             impl_->computed_search_observation=update.processing.acquisition_observation;
         else {
@@ -4817,9 +4858,12 @@ void Controller::poll(bool satellite_visible) {
             ++impl_->bitmap_revision;
         }
         for(auto& receipt:update.receipts) {
-            if(impl_->on_satellite&&impl_->live_listener&&!impl_->survey_listener&&update.capture_tuning_generation&&
-               receipt.decision==datapump::matrix::Decision::data)
-                impl_->satellites.matrix_data(impl_->satellite_clock(),*update.capture_tuning_generation);
+            if(impl_->on_satellite&&impl_->live_listener&&!impl_->survey_listener&&
+               receipt.decision==datapump::matrix::Decision::data) {
+                impl_->last_satellite_data=Impl::ReplayClock::now();
+                if(update.capture_tuning_generation)
+                    impl_->satellites.matrix_data(impl_->satellite_clock(),*update.capture_tuning_generation);
+            }
             auto immutable=std::make_shared<const datapump::matrix::Receipt>(std::move(receipt));
             if(impl_->simulation_run) {
                 if(impl_->computed_receipts.size()==plot_receipt_limit)impl_->retire_plot();
@@ -5691,13 +5735,15 @@ void Controller::activate_impl(Command command,bool scheduled) {
             p.satellites.activate(Command::satellite_show_pass);
             if(live_message) {
                 const auto now=p.satellite_clock();
-                if(p.satellites.queue_live(now,payload.size(),p.quiet_slots(),repeats,primary)) {
+                const auto remaining=std::max(0.,std::chrono::duration<double>(
+                    p.transmit_after-Impl::ReplayClock::now()).count());
+                if(p.satellites.queue_live(now,payload.size(),repeats,primary,remaining)) {
                     std::optional<std::string> device;
                     if(!p.direct_usb()||(p.satellites.usb()&&*p.satellites.usb()))device=p.audio_device();
                     p.scheduled_tx.emplace(Impl::ScheduledTx{*key,std::move(device),now,now+10.});
                     p.satellite_attempt.reset();
                 }
-            } else p.satellites.queue_transfer(payload.size(),p.quiet_slots(),repeats);
+            } else p.satellites.queue_transfer(payload.size(),repeats);
             if(p.satellites.pending()) {
                 p.pass_words=std::move(payload);p.pass_private=p.private_draft();
                 p.show_queued_message();
@@ -5922,8 +5968,29 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(command==Command::matrix_start)impl_->simulation_outcome.clear();
     datapump::matrix::Profile profile;
     datapump::matrix::Search search;
+    std::vector<datapump::matrix::ReceiveAlternative> alternatives;
     try {
-        if(pass) {
+        const bool automatic_pass_rx=!pass&&command==Command::matrix_start&&impl_->on_satellite&&
+            impl_->live_selected()&&impl_->satellites.automatic_pass_rx();
+        if(automatic_pass_rx) {
+            auto plans=impl_->satellites.receive_plans();
+            if(plans.empty())throw std::invalid_argument("No eligible Auto RX waveform for this pass. Check the shared C/N₀ and Margin.");
+            const auto epoch=impl_->configured_profile().epoch;
+            const auto fec=datapump::matrix::FecChannel::parse(impl_->fields[index(Field::matrix_fec_channel)].text);
+            const auto clock=Impl::arrival_guidance(impl_->accepted_link_settings);
+            for(auto& plan:plans) {
+                plan.profile.epoch=epoch;
+                plan.profile.fec_channel=fec;
+                plan.profile.validate();
+                plan.search.clock_sync=clock;
+                plan.search.track_helper=false;
+            }
+            profile=std::move(plans.front().profile);
+            search=std::move(plans.front().search);
+            alternatives.reserve(plans.size()-1);
+            for(std::size_t i=1;i<plans.size();++i)
+                alternatives.push_back({std::move(plans[i].profile),std::move(plans[i].search)});
+        } else if(pass) {
             profile=pass->link.plan.profile;
             profile.epoch=impl_->configured_profile().epoch;
             profile.fec_channel=datapump::matrix::FecChannel::parse(impl_->fields[index(Field::matrix_fec_channel)].text);
@@ -5933,7 +6000,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         profile.validate();
         if(!pass&&!datapump::matrix::spread_compatible(profile,impl_->accepted_link_settings.spread.value_or("none")))
             throw std::invalid_argument("Active Matrix waveform is incompatible with the accepted Doppler / delay declaration.");
-        if(!pass&&command==Command::matrix_start)
+        if(!pass&&!automatic_pass_rx&&command==Command::matrix_start)
             search=impl_->link_search(profile);
     } catch(const std::exception& error) {
         impl_->fields[index(Field::matrix_status)].text=error.what();++impl_->revision;return;
@@ -5944,6 +6011,12 @@ void Controller::activate_impl(Command command,bool scheduled) {
     search.satellite_carrier_tracking=impl_->on_satellite&&!profile.fhss.enabled();
     search.compute=impl_->configured_compute();
     search.quiet_slots=pass?pass->quiet:impl_->quiet_slots();
+    for(auto& alternative:alternatives) {
+        alternative.search.satellite_carrier_tracking=search.satellite_carrier_tracking;
+        alternative.search.compute=search.compute;
+        alternative.search.workers=search.workers;
+        alternative.search.quiet_slots=search.quiet_slots;
+    }
     const bool preview=command==Command::matrix_preview;
     if(impl_->simulation_only&&source=="live"&&!preview) {
         impl_->fields[index(Field::matrix_status)].text="Live audio is unavailable in simulation-only mode";
@@ -6364,6 +6437,12 @@ void Controller::activate_impl(Command command,bool scheduled) {
         impl_->captured_through=0;
         impl_->begin_processing(search.compute,long_tone,impl_->simulation_run);
         impl_->waterfall.clear(impl_->live_selected());
+        impl_->live_calendars.clear();
+        impl_->display_calendar=0;
+        if(!alternatives.empty()) {
+            impl_->live_calendars.push_back({profile,search});
+            impl_->live_calendars.insert(impl_->live_calendars.end(),alternatives.begin(),alternatives.end());
+        }
         impl_->waterfall.set_follow(true);
         impl_->move_history(0);
         const auto guard_hz=double(search.carrier_radius_hz)+search.wide_offset_guard_hz+
@@ -6380,7 +6459,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(source=="simulation") {
             impl_->messages.reset_history(impl_->signals(),impl_->signal_detail());
         } else impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
-        impl_->messages.set_capture_key(*key);
+        impl_->messages.set_capture_key(*key,search.quiet_slots);
         impl_->messages.set_shellcode(impl_->shellcode,impl_->signals(),impl_->signal_detail());
         impl_->refresh_decision();
     }
@@ -6426,7 +6505,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(scheduled) {
         const auto deadline=datapump::matrix::UtcTime{std::chrono::floor<std::chrono::nanoseconds>(
             std::chrono::duration<double>(pass->latest_end_utc))};
-        courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet,
+        courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,0,
             impl_->satellites.tx_audio_offsets()};
     }
     datapump::matrix::ReceiveCalibration calibration;
@@ -6435,7 +6514,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
         else if(!exclusive_audio&&!impl_->on_satellite&&!impl_->external_satellite)
             calibration=impl_->manual_calibration;
     }
-    auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,calibration,
+    auto operation=[state=impl_.get(),profile,search,alternatives=std::move(alternatives),
+        source,simulation,words=std::move(words),device,command,calibration,
         exclusive_audio,channels,stream=impl_->capture_stream(),
         tuning=impl_->on_satellite&&source=="live"&&!transmit?impl_->satellites.matrix_tuning():audio::ReceiveTuning{},
         courtesy=std::move(courtesy),
@@ -6475,6 +6555,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         try {
             if(command==Command::matrix_start) {
                 search.workspace_bytes=datapump::matrix::workspace_budget_bytes(workspace_percent);
+                for(auto& alternative:alternatives)alternative.search.workspace_bytes=search.workspace_bytes;
                 std::lock_guard lock(state->mutex);
                 state->pending_operation_workspace=workspace_size_text(*search.workspace_bytes);
             }
@@ -6533,7 +6614,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },stream,exclusive_audio,tuning,channels,calibration);
+                },stream,exclusive_audio,tuning,channels,calibration,alternatives);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};

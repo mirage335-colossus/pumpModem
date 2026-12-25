@@ -75,8 +75,30 @@ matrix::LinkInputs satellite_inputs(double carrier,double reserve) {
 }
 void quote_plan(SatelliteLink& quote) {
     const auto& in=quote.inputs;
-    quote.plan=quote.shared_cn0_db_hz?
-        shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption):cached_plan(in);
+    if(quote.shared_cn0_db_hz)
+        quote.plan=shared_satellite_plan(*in.carrier_hz,*quote.shared_cn0_db_hz,in.reserve_db,in.interruption);
+    else if(in.interruption.minimum_word_seconds>0) {
+        // The public reference selects a calendar only. Charge every dB
+        // of the actual (conservatively rounded) path before admitting TX.
+        auto& plan=quote.plan;
+        plan=pass_word_plan(*in.carrier_hz,in.interruption);
+        if(plan.fits) {
+            plan.received_dbm=in.transmit_dbm-in.path_loss_db;
+            const double actual=plan.received_dbm-in.noise_dbm_hz;
+            const double correction=actual-plan.cn0_db_hz;
+            plan.cn0_db_hz=actual;
+            plan.block_en0_db+=correction;
+            plan.margin_db+=correction;
+            if(plan.uninterrupted_margin_db)*plan.uninterrupted_margin_db+=correction;
+            plan.tx_joules_per_bit*=quote.effective_watts; // reference transmitter is 1 W
+            if(!(plan.margin_db>=in.reserve_db)) {
+                plan.fits=false;
+                plan.margin_shortfall_db=in.reserve_db-plan.margin_db;
+                plan.limit="Pass duration profile falls below the requested reserve.";
+            }
+        }
+    } else quote.plan=cached_plan(in);
+    quote.plan.search.quiet_slots=matrix::satellite_quiet_slots;
     quote.ten_seconds=0;
     if(!quote.plan.fits)return;
     // A shared plan fixes the waveform, not the actual link. The receiver
@@ -178,6 +200,78 @@ matrix::LinkPlan shared_satellite_plan(double carrier,double cn0,double reserve,
     in.transmit_dbm=30;
     in.path_loss_db=in.transmit_dbm-in.noise_dbm_hz-cn0;
     return cached_plan(in);
+}
+matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption) {
+    // With a duration constraint, first find the shortest admissible
+    // geometry at a fixed high reference. Both ends make the same choice.
+    // An explicitly shared C/N0 continues to take precedence.
+    if(!(interruption.minimum_word_seconds>0))throw std::invalid_argument("Missing pass word duration.");
+    // A listener's local reserve cannot alter the public set. quote_plan
+    // checks the sender's requested reserve against the actual path.
+    return shared_satellite_plan(carrier,55.,13.,interruption);
+}
+double pass_data_target(const satellite::Mode& mode) {
+    if(mode.receive_only()||mode.geostationary())return 0;
+    // Half a representative pass above 5 degrees, rounded to public
+    // durations. Never derive these constants from the local TLE or site.
+    switch(mode.norad) {
+    case 44909:return 480; // RS-44
+    case 43803:return 225; // JO-97
+    case 7530:return 540;  // AO-7 A/B
+    case 39444:return 270; // AO-73
+    case 24278:return 420; // FO-29
+    case 44881:return 270; // TO-108
+    default:return 0;
+    }
+}
+namespace {
+struct Calendar {
+    double floor;
+    matrix::LinkPlan plan;
+};
+std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,const SatelliteSettings& settings) {
+    const double target=pass_data_target(mode);
+    if(!target||!settings.fill_pass||settings.minimum_word_seconds||settings.gap_seconds==0.)return {};
+    auto interruption=matrix_interruption(mode,settings.gap_seconds);
+    std::vector<Calendar> calendars;
+    double remaining_work=1.;
+    // One, two, four, ... word-size classes. All receivers consider the
+    // same finite set, even on a shortened or only partly shared pass.
+    // Include the long-message class on short passes. A small private
+    // attachment can already use over 90 words. Discard duplicate profiles
+    // before counting them against the simultaneous receiver limit.
+    for(unsigned count=1;count<=128&&calendars.size()<matrix::satellite_calendar_limit;count*=2) {
+        const double seconds=target/count;
+        const double floor=*std::ranges::min_element(pass_word_floors,{},[seconds](int value){
+            return std::abs(value-seconds);
+        });
+        if(floor<2*interruption.gap_seconds)break;
+        interruption.minimum_word_seconds=floor;
+        auto plan=settings.shared_cn0_db_hz?
+            shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption):
+            pass_word_plan(carrier,interruption);
+        if(!plan.fits||!(plan.estimated_receiver_work<=remaining_work))continue;
+        if(std::ranges::any_of(calendars,[&](const auto& other) {
+            const auto& a=other.plan.profile;
+            const auto& b=plan.profile;
+            return a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies;
+        }))continue;
+        plan.search.quiet_slots=matrix::satellite_quiet_slots;
+        remaining_work-=plan.estimated_receiver_work;
+        calendars.push_back({floor,std::move(plan)});
+    }
+    return calendars;
+}
+}
+std::vector<double> pass_word_options(const satellite::Mode& mode,double carrier,const SatelliteSettings& settings) {
+    std::vector<double> options;
+    for(const auto& item:pass_calendars(mode,carrier,settings))options.push_back(item.floor);
+    return options;
+}
+std::vector<matrix::LinkPlan> pass_receive_plans(const satellite::Mode& mode,double carrier,const SatelliteSettings& settings) {
+    std::vector<matrix::LinkPlan> plans;
+    for(auto& item:pass_calendars(mode,carrier,settings))plans.push_back(std::move(item.plan));
+    return plans;
 }
 bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
     const auto included=[bands](double hz) {
@@ -296,10 +390,10 @@ double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
 double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsigned repeats,
                          unsigned quiet_slots,std::uint64_t first_ordinal) {
     if(!payload_words||payload_words>matrix::private_train_limit||repeats>matrix::max_acquisition_repeats||
-       (quiet_slots!=1&&quiet_slots!=2))
+       !matrix::valid_quiet_slots(quiet_slots))
         throw std::invalid_argument("Invalid Matrix satellite train length");
     const auto preamble=repeats?repeats*(matrix::acquisition_words().size()+quiet_slots):0;
-    const auto samples=p.word_offset(first_ordinal,payload_words+preamble+quiet_slots);
+    const auto samples=p.word_offset(first_ordinal,payload_words+preamble);
     return static_cast<double>(samples)/p.iq_rate_hz();
 }
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
@@ -322,6 +416,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     auto& in=result.inputs;
     in=satellite_inputs(mode.uplink_hz+offset,settings.margin_db);
     in.interruption=matrix_interruption(mode,settings.gap_seconds);
+    if(!mode.geostationary())in.interruption.minimum_word_seconds=settings.minimum_word_seconds;
     if(!mode.geostationary())result.shared_cn0_db_hz=settings.shared_cn0_db_hz;
     in.transmit_dbm=30+10*std::log10(result.effective_watts);
     // The system temperature has already been charged. Use the default Matrix
@@ -426,7 +521,7 @@ SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvemen
     return quote;
 }
 std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
-    if(quote.shared_cn0_db_hz||quote.inputs.interruption.gap_seconds||!quote.plan.fits||
+    if(quote.shared_cn0_db_hz||quote.inputs.interruption!=matrix::Interruption{}||!quote.plan.fits||
        quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
     matrix::LinkPlan plan;
     try {
