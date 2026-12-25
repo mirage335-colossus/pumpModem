@@ -479,8 +479,13 @@ On the Legacy World map, the operator must hold a decoded time observation
 or average before requesting a clock change. The separate [Auto clock
 preference on Screensaver](legacy-clock.md#automatic-satellite-clock-adjustments)
 allows the live satellite tabs to propose a small adjustment from agreeing
-FT4/FT8 observations. Both tabs show the same three-hour notice. Returning to
-Screensaver cancels it. Console and Fast Modem do not participate.
+FT4/FT8 observations. Both tabs show the same three-hour notice. **Clear
+received** in any modem rejects the shared estimate, including buffered
+bursts that started before the click. A Matrix satellite capture using
+the estimate restarts on system time. Each modem clears its own message
+history and both maps' spots. Fresh timing needs a new review. Returning
+to Screensaver also cancels the proposal. Console and Fast Modem do not
+gather satellite timing or apply clock updates.
 
 The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.

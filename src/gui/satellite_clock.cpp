@@ -29,6 +29,12 @@ void SatelliteClock::cancel() {
     evidence.reset();clear_notice();last_tick_.reset();last_utc_.reset();
     status_="Off";
 }
+void SatelliteClock::reject(double utc) {
+    // Keep the operator's preference, last successful step and daily guard.
+    cancel_.request_stop();
+    evidence.reset(utc);clear_notice();
+    status_="Waiting for FT4/FT8 agreement";
+}
 void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes,
                           const std::filesystem::path& root,const fast_ui::ClockControl& control) {
     using namespace std::chrono;
@@ -46,6 +52,7 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
             // Recheck the receipt before retrying. A second instance
             // could have won the daily update during the notice period.
             checked_=false;
+            if(cancel_.stop_requested())return;
             status_="Clock update failed · check access and UTC";
             retry_=now+15min;
         }
@@ -102,7 +109,7 @@ void SatelliteClock::tick(Time now,double utc,bool visible,bool safe,bool writes
     if(notice_seconds_<wait_seconds||remaining>0) {
         const double delay=std::max(remaining,wait_seconds-notice_seconds_);
         status_=amount(*next)+" in "+std::to_string(int(std::ceil(delay/60.)))+
-            " min · cancel on Screensaver";
+            " min · Clear received cancels";
         return;
     }
     if(!safe) {

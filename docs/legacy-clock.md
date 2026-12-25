@@ -67,6 +67,14 @@ requires a fresh review. An armed transmission or protected Matrix
 reception defers the adjustment. Returning to Screensaver clears the
 pending proposal. Simulations, replays and Screensaver cannot adjust time.
 
+To reject a pending proposal during its review period, click **Clear
+received**. This clears received messages and spots along with the shared
+FT timing evidence and its pending notice. Save any messages you want to
+keep first. Auto clock stays enabled, so new observations can start a new
+proposal with a fresh three-hour review. The daily limit and any clock
+adjustment already completed are unchanged. Satellite receivers return to
+the system clock as it currently stands.
+
 - Automatic changes require at least **1 second** of estimated drift.
   The outer limit is **4.32 seconds** in either direction, the drift of
   a 50 ppm oscillator in 24 hours. FT4 repeats every 7.5 seconds. On

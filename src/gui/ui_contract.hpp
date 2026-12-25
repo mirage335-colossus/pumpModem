@@ -206,7 +206,8 @@ enum class BitmapCaption { footer, overlay_error, compact };
 inline constexpr char satellite_clock_help[] =
     "On by default. Both satellite tabs can use consistent, unauthenticated FT4/FT8 timing from multiple stations "
     "to adjust the system clock by 1 to 4.32 seconds in either direction, within unambiguous slot limits. "
-    "Review the notice for at least 3 hours. Uncheck Auto clock on Screensaver to cancel. "
+    "During the 3-hour review, Clear received rejects the estimate and returns reception to system time. "
+    "Save wanted messages first. To disable Auto clock, uncheck it on Screensaver. "
     "At most one update per 24 hours. The receipt in the predictions directory records only UTC and signed milliseconds.";
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";

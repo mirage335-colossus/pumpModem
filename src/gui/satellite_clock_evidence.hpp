@@ -21,7 +21,11 @@ public:
     double observation_utc(double host) const {
         return host+.001*proposal(host).value_or(0);
     }
-    void reset() {*this={};}
+    void reset(double discard_through_utc=0.) {
+        *this={};
+        discard_through_=discard_through_utc;
+    }
+    bool has_observations() const;
     // A completed step is a phase reference, never a new caller vote.
     void adjusted(double utc);
 private:
@@ -42,6 +46,7 @@ private:
     // extrapolating from any one caller's successive transmissions.
     std::array<Point,16> history_{};
     Point anchor_{};
+    double discard_through_=0;
     double slope_=0; // milliseconds per second of host time
     std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
     void track(double utc);

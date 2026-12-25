@@ -49,7 +49,11 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
     // The detector timestamps the fitted waveform midpoint, including
     // FT4's leading ramp. Approximate both radio legs by the local range.
     // Uplink geometry, buffering and transmitter clock error are unknown.
-    const auto middle_ms=legacy::FtSlot::offset(mode).count()+legacy::ftx_waveform_samples(mode)/16.;
+    const double half_ms=legacy::ftx_waveform_samples(mode)/16.;
+    // Historical decodes can arrive after Clear received. Require the
+    // entire received burst to have started after the operator's cut.
+    if(midpoint_utc-half_ms*.001<=discard_through_)return;
+    const auto middle_ms=legacy::FtSlot::offset(mode).count()+half_ms;
     const double boundary=midpoint_utc*1000.-middle_ms-2000.*range_km/299792.458;
     auto slot=std::llround(boundary/period)*period;
     if(ft4) {
@@ -94,6 +98,10 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
     *oldest={midpoint_utc,slot,ms};
     sender->latest=std::max(sender->latest,midpoint_utc);
     track(utc);
+}
+
+bool SatelliteClockEvidence::has_observations() const {
+    return std::ranges::any_of(senders_,[](const Sender& sender){return sender.caller!=0;});
 }
 
 void SatelliteClockEvidence::adjusted(double utc) {

@@ -110,6 +110,23 @@ void calibrated_caller(bool ft4) {
     evidence.observe_legacy(ft4,3,third.utc,10.,range,third.utc+10.);
     check(evidence.proposal(epoch+60.)==440,"independent Legacy measurement was lost");
 }
+void clear_buffered_bursts() {
+    for(bool ft4:{true,false}) {
+        SatelliteClockEvidence evidence;
+        const double cut=epoch+32.;
+        evidence.reset(cut);
+        for(int slot=0;slot<3;++slot) {
+            const auto d=burst(slot+1,slot,-1200,ft4);
+            // The last burst starts shortly before the cut and ends after it.
+            evidence.observe(d,range,cut+20.);
+            evidence.observe_legacy(ft4,slot+4,d.utc,10.,range,cut+20.);
+        }
+        check(!evidence.has_observations()&&evidence.observation_utc(cut+20.)==cut+20.,
+              "historical or overlapping bursts reinstated a discarded correction");
+        for(int slot=3;slot<6;++slot)add(evidence,burst(slot+1,slot,600,ft4));
+        check(evidence.proposal(epoch+100.)==600,"fresh phase blocked after Clear received");
+    }
+}
 void slot_ambiguity() {
     for(int sign:{-1,1}) {
         SatelliteClockEvidence evidence;
@@ -126,7 +143,7 @@ void slot_ambiguity() {
 }
 
 int main() try {
-    consensus();boundaries();slot_ambiguity();calibrated_caller(true);calibrated_caller(false);
+    consensus();boundaries();clear_buffered_bursts();slot_ambiguity();calibrated_caller(true);calibrated_caller(false);
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';return 1;

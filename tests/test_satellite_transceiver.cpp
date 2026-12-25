@@ -61,7 +61,7 @@ const ui::Control& scale() {
 void satellite_clock_layout(const Application& app) {
     const auto& toggle=row(F::satellite_auto_clock);
     check(std::ranges::count(ui::console_screen(),F::satellite_auto_clock,&ui::Control::field)==1&&
-          toggle.kind==ui::Kind::toggle&&toggle.help[0]&&app.control(toggle).visible&&
+          toggle.kind==ui::Kind::toggle&&std::string_view(toggle.help).find("Clear received")!=std::string_view::npos&&app.control(toggle).visible&&
           app.control(toggle).enabled&&app.field(toggle.field).checked,
           "Auto clock should have a single default-on control on Screensaver");
     for(const int width:{880,1040,1244,1700,1849,1850,1920}) {
@@ -181,6 +181,7 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     // Apply a station in the QO-100 footprint without saving a prediction
     // file. Leave another coordinate uncommitted to check which is copied.
     app.select(F::fast_mode,"legacy-satellite");
+    app.activate(C::legacy_clear_received);
     app.toggle(clock,true);
     check(!app.control(clock).visible&&!app.field(clock.field).checked&&
           app.field(F::satellite_clock_status).text.starts_with("Off"),"Legacy lost Screensaver clock opt-out");

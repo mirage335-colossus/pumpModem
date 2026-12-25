@@ -2220,6 +2220,14 @@ observation timestamp. Track Matrix uses it for receive geometry and the
 and the on-air ciphertext unchanged. A steady spacecraft carrier can
 improve orbit predictions without providing any UTC slot information.
 
+If the operator clicks **Clear received** during the three-hour review,
+Matrix discards the pending timing estimate and abandons a partial receive
+that used it. The next capture uses the current system clock. Clearing
+received data in either satellite modem also clears the shared timing
+evidence. Save wanted messages first. Auto clock remains enabled and fresh
+observations may begin a new three-hour review. A clock adjustment already
+completed is not undone, and the daily update limit remains in force.
+
 If a timing estimate appears or disappears, the survey checks whether
 the observation times still agree with elapsed time. When a correction
 changes by more than 200 ms and the time bases disagree beyond the

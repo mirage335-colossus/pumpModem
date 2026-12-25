@@ -63,7 +63,7 @@ bool owns(Command command) {
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         placed(Kind::action,Field::count,Command::fast_clear_received,"Clear received",Slot::clear,
-            "Clear the signal and file browsers and both modems' map spots."),
+            "Clear the signal and file browsers and both modems' map spots. Reject pending satellite Auto clock timing."),
         placed(Kind::label,Field::fast_airtime,Command::none,"",Slot::fast_airtime),
         placed(Kind::choice,Field::fast_profile,Command::none,"Channel profile",Slot::fast_profile,"Both ends must use identical local profile, constellation and coding selections."),
         placed(Kind::choice,Field::fast_expected_snr,Command::none,"Expected",Slot::fast_expected_snr,"Tested restores the channel's reference preset. Generous applies theoretical margins and tries QAM before FSK. Choices outside the receiver limits are disabled. Manual keeps the current waveform and clears the SNR assumption. Both peers must match."),

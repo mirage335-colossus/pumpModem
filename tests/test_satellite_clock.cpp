@@ -101,6 +101,77 @@ void denied() {
     check(f.attempts==2&&f.correct&&f.clock.status().starts_with("Applied "),"permission failure could not recover");
 }
 
+void reject_notice() {
+    Fixture f;
+    for(int t=0;t<10800;++t)f.tick(t);
+    check(f.clock.can_clear()&&f.clock.status().find("1 min · Clear received")!=std::string::npos,
+          "the last minute of review did not show how to reject the proposal");
+    const double cleared=epoch+10799.;
+    check(f.clock.evidence.observation_utc(cleared)==cleared-1.,"missing provisional receive correction");
+    f.clock.reject(cleared);
+    check(f.clock.status()=="Waiting for FT4/FT8 agreement"&&!f.clock.can_clear()&&
+          f.clock.evidence.observation_utc(cleared)==cleared,"Clear received retained the rejected proposal");
+
+    // Replay an entire buffered consensus and an FT4 transmission whose
+    // midpoint is after the click but whose leading edge preceded it.
+    f.feed(epoch+10800.);
+    f.clock.evidence.observe_legacy(true,7,cleared+1.,30.,1500.,cleared+5.);
+    f.tick(10800);
+    check(!f.clock.can_clear()&&!f.clock.evidence.proposal(cleared+5.)&&!f.attempts,
+          "a buffered pre-clear burst restored the rejected clock proposal");
+
+    // Fresh reception may propose again, but it owes the operator another
+    // full review period from the new evidence.
+    f.feed(epoch+10830.);
+    f.tick(10830);
+    check(f.clock.status().find("-1000 ms in 180 min")!=std::string::npos,
+          "fresh reports did not restart the complete notice period");
+    for(int t=10831;t<21630;++t)f.tick(t);
+    check(f.attempts==0&&fs::is_empty(f.path),
+          "a rejected proposal or buffered report bypassed the new notice");
+    f.tick(21630);
+    f.wait(21630);
+    check(f.attempts==1&&f.correct&&f.clock.status().starts_with("Applied "),
+          "fresh evidence could not complete a new clock review");
+}
+
+void reject_keeps_daily_limit() {
+    Fixture f;
+    for(int t=0;t<=10800;++t)f.tick(t);
+    f.wait(10800);
+    check(f.attempts==1&&f.clock.status().starts_with("Applied "),
+          "daily-limit fixture did not make its initial adjustment");
+    check(SatelliteClockReceipt::last(f.path).has_value(),"initial receipt was not retained");
+
+    f.clock.reject(epoch+10801.);
+    f.tick(10802);
+    check(f.clock.status().starts_with("Daily limit")&&f.attempts==1&&
+          SatelliteClockReceipt::last(f.path).has_value(),
+          "Clear received erased the completed adjustment's daily limit");
+    f.feed(epoch+10845.);
+    for(int t=10845;t<=21645;++t)f.tick(t);
+    check(f.attempts==1&&f.clock.status().find(" min · Clear received")!=std::string::npos,
+          "a new three-hour review bypassed the daily limit");
+}
+
+void reject_during_preparation() {
+    Fixture f;
+    std::atomic<bool> cancelled=false;
+    f.control.check=[&](std::stop_token stop) {
+        for(int i=0;i<1000&&!stop.stop_requested();++i)std::this_thread::sleep_for(1ms);
+        cancelled=stop.stop_requested();
+        if(cancelled)throw std::runtime_error("cancelled");
+    };
+    for(int t=0;t<=10800;++t)f.tick(t);
+    check(f.clock.status().starts_with("Applying"),"clock preparation did not start");
+    f.clock.reject(epoch+10800.);
+    for(int i=0;i<1000&&f.clock.can_clear();++i) {
+        std::this_thread::sleep_for(1ms);f.tick(10800);
+    }
+    check(cancelled&&!f.clock.can_clear()&&!f.attempts&&fs::is_empty(f.path)&&
+          f.clock.status()=="Waiting for FT4/FT8 agreement","cancelled preparation wrote or retried");
+}
+
 void drifting(int ppm,bool sparse=false) {
     Fixture f;
     f.clock.cancel();
@@ -130,7 +201,7 @@ void drifting(int ppm,bool sparse=false) {
             f.clock.tick(f.origin+std::chrono::seconds(t),epoch+t+offset,true,true,true,f.path,f.control);
         };
         tick();
-        if(f.clock.status().find(" min · cancel")!=std::string::npos&&announced<0)announced=t;
+        if(f.clock.status().find(" min · Clear received")!=std::string::npos&&announced<0)announced=t;
         if(!f.clock.status().starts_with("Applying"))continue;
         for(int i=0;i<1000&&!applied;++i)std::this_thread::sleep_for(1ms);
         const int step=applied.exchange(0);
@@ -149,7 +220,8 @@ void drifting(int ppm,bool sparse=false) {
 }
 }
 int main() try {
-    update();below_threshold();invalidation();denied();
+    update();below_threshold();invalidation();denied();reject_notice();reject_keeps_daily_limit();
+    reject_during_preparation();
     drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -28,12 +28,17 @@ Data Pump does NOT itself receive or process received packets, packet headers, e
 However, certain highly valuable repeaters are (in a good way that hopefully but not assuredly should make them less likely to suffer permanent disablement) somewhat dumb, replaying a correctly received packets.
 
 
-Thus
 
 
-SONATE-2 and AO-129 .
 
-These satellites may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
+SONATE-2, AO-129, are the digipeater satellites to add.
+
+These digipeater satellites may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
+
+A few ground digipeaters in the technologically notable Cedar Park, TX, and Austin, TX, area, may be worth adding, if largely covering the entire Austin to Cedar Park region (as does, as an example, the N5OAK FM repeater), operates in a receive-then-transmit delayed veifiable retransmit, and/or is listened to by a publicly available SDR, etc. These would be filtered as a 'Ground' addition to the 'LEO/GEO' dropdown, uniquely with a coverage area and location shown on the satellite map, unlike other satellite maps.
+
+Ground 'satellites' must never be added to the other satellite tabs. Normally Legacy Modem would be used with repeaters instead, digipeaters are given unique treatment due to the shared tunneling requirement and verification capabilities.
+
 
 
 

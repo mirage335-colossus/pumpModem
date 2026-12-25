@@ -41,6 +41,9 @@
 namespace datapump::gui {
 using Clock=std::chrono::steady_clock;
 namespace {
+double host_utc() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 bool is_matrix_page(ui::Page page) {
     return page==ui::Page::matrix_satellite||page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
            page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission||
@@ -505,8 +508,7 @@ bool Application::tick() {
         // The asynchronous setter may have stepped the OS clock since
         // the preceding tick. Never add that correction a second time
         // while polling the modems before tick() retires the old votes.
-        const bool stepped=gathering&&impl_->satellite_clock.discontinuity(Clock::now(),
-            std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+        const bool stepped=gathering&&impl_->satellite_clock.discontinuity(Clock::now(),host_utc());
         auto* const timing=gathering&&!stepped?&impl_->satellite_clock.evidence:nullptr;
         impl_->matrix_controller.set_satellite_clock(timing);
         impl_->legacy_controller.set_satellite_clock(timing);
@@ -522,7 +524,7 @@ bool Application::tick() {
             const bool safe=impl_->matrix_controller.clock_change_safe()&&
                 !impl_->legacy_controller.transmitting()&&!impl_->fast_controller.active();
             const auto stamp=Clock::now();
-            const double utc=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+            const double utc=host_utc();
             std::filesystem::path root;
             if(gathering)try {
                 root=datapump::satellite::prediction_directory();
@@ -853,11 +855,21 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(command==ui::Command::matrix_run_operation||command==ui::Command::matrix_start)impl_->station.check_oscillators();
-    // The top-bar action clears map observations across this instance.
+    // Map observations and satellite timing are shared across this instance.
     // Keep each modem's other receive history local to its own action.
     if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
        command==ui::Command::fast_clear_received) {
         if(!enabled(command))return;
+        if(impl_->auto_clock.checked&&impl_->clock_armed) {
+            const bool had_timing=impl_->satellite_clock.can_clear();
+            impl_->satellite_clock.reject(host_utc());
+            impl_->matrix_controller.set_satellite_clock(nullptr);
+            if(had_timing&&command!=ui::Command::matrix_clear_received)
+                impl_->matrix_controller.reset_satellite_capture();
+            impl_->clock_status.text=impl_->satellite_clock.status();
+            ++impl_->presentation_revision;
+            impl_->next=impl_->next_presentation={};
+        }
         if(command!=ui::Command::matrix_clear_received)impl_->revoke_clipboard();
         if(command!=ui::Command::matrix_clear_received)impl_->matrix_controller.clear_map_spots();
         if(command!=ui::Command::legacy_clear_received)impl_->legacy_controller.clear_map_spots();
@@ -1450,7 +1462,7 @@ bool Application::enabled(ui::Command command) const {
                impl_->started_session&&!closing()&&!impl_->draining()&&impl_->recovery.enabled(command);
     if(impl_->screensaver())return false;
     if(command==ui::Command::matrix_clear_received&&impl_->matrix_selected()&&
-       impl_->legacy_controller.has_map_spots())return !closing();
+       (impl_->legacy_controller.has_map_spots()||impl_->satellite_clock.can_clear()))return !closing();
     if(command==ui::Command::matrix_cancel&&impl_->station.observing_tx())
         return !closing()&&impl_->matrix_controller.enabled(command);
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);

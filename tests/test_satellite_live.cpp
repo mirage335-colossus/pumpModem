@@ -6,6 +6,7 @@
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
+#include "../src/gui/satellite_clock_evidence.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <array>
 #include <atomic>
@@ -347,7 +348,13 @@ void receding_live_receiver(bool shared) {
     const auto point=orbit.at(peak,{});
     check(point.has_value(),"missing receding-pass geometry");
     double wall=peak+35.;
+    gui::SatelliteClockEvidence timing;
+    const double slot=std::floor(wall/15.)*15.;
+    for(int i=1;i<=4;++i)
+        timing.observe_legacy(true,i,slot-i*7.5+2.972+2.*1500./299792.458-1.2,30.,1500.,wall);
+    check(timing.proposal(wall)==1200,"receding fixture lacks a provisional clock");
     Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},[&]{return wall;},hardware);
+    controller.set_satellite_clock(&timing);
     controller.selected(true);
     if(shared) {
         controller.select(F::matrix_carrier_power,"40");
@@ -401,11 +408,23 @@ void receding_live_receiver(bool shared) {
           waveform()==original_waveform&&controller.field(F::matrix_copies).selected==copies&&
           controller.field(F::matrix_hold).selected==hold,
           "automatic RF change interrupted or changed the accepted receiver or keyed the radio");
+    // Exercise both the ordinary Matrix command and the same receiver
+    // running under Legacy observation. The latter preserves Matrix history.
+    timing.reset(wall);
+    controller.set_satellite_clock(nullptr);
+    if(shared)controller.activate(C::matrix_clear_received);
+    else controller.reset_satellite_capture();
+    controller.set_satellite_clock(&timing);
+    wait_for(controller,[&]{return opens>initial_opens&&active==1&&ready();},
+             "clearing satellite timing did not restart live Matrix acquisition");
+    check(!timing.proposal(wall)&&output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
+          "timing restart kept a correction or keyed the radio");
     if(!shared) {
         // An operator's new cap changes the configured station. It must
         // update RF and replan instead of inheriting the incidental hold.
+        const auto after_reset=opens.load();
         controller.select(F::satellite_power,"4");
-        wait_for(controller,[&]{return watts()<=4&&ready()&&opens>initial_opens;},
+        wait_for(controller,[&]{return watts()<=4&&ready()&&opens>after_reset;},
                  "explicit RF limit failed to replan and restart the receiver");
         check(output_attempts==outputs&&!tx_radio->key_entered&&!keyed(),
               "explicit receive-station update keyed the radio");

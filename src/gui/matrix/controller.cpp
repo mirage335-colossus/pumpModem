@@ -3653,7 +3653,11 @@ struct Controller::Impl {
         simulation_tuning.reset();
         replay_console_link.reset();
     }
-    void reset_receive_display(bool entering_simulation,bool changing_key=false) {
+    enum class ReceiveReset {clear,simulation,key,clock};
+    void reset_receive_display(ReceiveReset reason) {
+        const bool entering_simulation=reason==ReceiveReset::simulation;
+        const bool changing_key=reason==ReceiveReset::key;
+        const bool timing_reset=reason==ReceiveReset::clock;
         if(entering_simulation||changing_key) {
             stop_playback();
             restart_after_playback=false;
@@ -3673,9 +3677,10 @@ struct Controller::Impl {
             queued_words.clear();
             live_start_pending=false;
             stop_for_restart=false;
-            messages.reset_pending(signals(),signal_detail());
-        } else messages.reset_history(signals(),signal_detail());
-        preserve_history_next_start=false;
+        }
+        if(entering_simulation||timing_reset)messages.reset_pending(signals(),signal_detail());
+        else messages.reset_history(signals(),signal_detail());
+        preserve_history_next_start=timing_reset;
         unavailable_message.clear();
         ++receive_generation;
         pending.clear();
@@ -3698,7 +3703,8 @@ struct Controller::Impl {
             pending_transmit_tones.clear();
             transmit_tones.clear();
             transmit_waterfall.clear();
-            fields[index(Field::matrix_status)].text=entering_simulation?"Simulation ready":"Received data cleared";
+            fields[index(Field::matrix_status)].text=entering_simulation?"Simulation ready":
+                timing_reset?"Restarting satellite reception on system time":"Received data cleared";
         }
         if(entering_simulation||changing_key) {
             auto& scope_view=fields[index(Field::matrix_scope_view)];
@@ -3838,7 +3844,7 @@ void Controller::key_changed(bool was_private) {
         impl_->original_file_bytes=0;
     }
     impl_->refresh_draft();
-    impl_->reset_receive_display(false,true);
+    impl_->reset_receive_display(Impl::ReceiveReset::key);
     impl_->messages=MessageHistory{};
     restart_live();
 }
@@ -4306,6 +4312,13 @@ void Controller::set_automatic_file_saving(bool enabled) {
 }
 void Controller::set_satellite_clock(SatelliteClockEvidence* p) {
     impl_->satellites.set_satellite_clock(p);
+}
+void Controller::reset_satellite_capture() {
+    // Legacy can be observing an active Matrix receiver. Its stream latched
+    // the old UTC correction at acquisition. Start a new sample timeline
+    // without clearing completed Matrix messages or disturbing scheduled TX.
+    if(impl_->on_satellite&&impl_->live_listener&&!impl_->survey_listener&&!impl_->closing)
+        impl_->reset_receive_display(Impl::ReceiveReset::clock);
 }
 bool Controller::clock_change_safe() const {
     const auto& p=*impl_;
@@ -5553,7 +5566,7 @@ void Controller::select(Field field,std::string value) {
         field==Field::matrix_hopping||
         field==Field::matrix_copies||field==Field::matrix_hold||field==Field::matrix_key||
         field==Field::matrix_quiet_slots||field==Field::matrix_helper_live_assist;
-    if(field==Field::matrix_source&&state.selected=="simulation")impl_->reset_receive_display(true);
+    if(field==Field::matrix_source&&state.selected=="simulation")impl_->reset_receive_display(Impl::ReceiveReset::simulation);
     else if(field==Field::matrix_source&&previous!=state.selected&&transmitting()) {
         // Switching the playback policy cannot convert an in-flight or
         // already queued transmission into the newly selected policy.
@@ -5780,7 +5793,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     }
     if(command==Command::matrix_clear_received) {
         clear_map_spots();
-        impl_->reset_receive_display(false);
+        impl_->reset_receive_display(Impl::ReceiveReset::clear);
         return;
     }
     if(command==Command::matrix_delete_signal) {

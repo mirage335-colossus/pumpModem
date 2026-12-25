@@ -77,6 +77,7 @@ public:
     void set_capture_observer(audio::CaptureMonitor observer);
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence*);
+    void reset_satellite_capture();
     bool clock_change_safe() const;
     void set_ft_intensive(bool enabled);
     void poll(bool satellite_visible=false);

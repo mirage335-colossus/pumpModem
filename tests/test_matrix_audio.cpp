@@ -2728,6 +2728,10 @@ void require_live_satellite_tuning() {
     const auto late = paging(-4000,+4000,-4000);
     const auto early_uncorrected=paging(+4000,-4000,0);
     const auto late_uncorrected=paging(-4000,+4000,0);
+    // Restart on host time after rejecting a +4 s estimate. Reusing it
+    // would put this page eight seconds from the receiver's UTC label.
+    const auto stale_phase=paging(-4000,0,+4000);
+    const auto restarted=paging(-4000,0,0);
     capture_segments.clear();
     captured.clear();
     fixture_iq_rate=saved_iq_rate;
@@ -2737,6 +2741,9 @@ void require_live_satellite_tuning() {
     if(std::ranges::find(early_uncorrected.first,0x2a5)!=early_uncorrected.first.end()||
        std::ranges::find(late_uncorrected.first,0x2a5)!=late_uncorrected.first.end())
         throw std::runtime_error("Matrix satellite paging fixture unexpectedly acquired beyond its uncorrected UTC window");
+    if(std::ranges::find(stale_phase.first,0x2a5)!=stale_phase.first.end()||
+       restarted.first!=std::vector<std::uint16_t>{0x2a5}||!restarted.second)
+        throw std::runtime_error("Matrix page did not recover on host time after an incorrect provisional phase");
 }
 
 void require_wide_if_conversion() {

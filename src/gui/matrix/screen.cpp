@@ -635,7 +635,7 @@ const std::vector<Control>& screen() {
                     "Off assigns Matrix processing to CPU only. On enables continuously rebalanced CPU and GPU assignments, subject to the Compute choice. Satellite FT4/FT8 stays on CPU.");
             value.slot=Slot::gpu;value.persistent=true;return value;}(),
         [] {auto value=matrix_page(Kind::action,Field::count,Command::matrix_clear_received,Page::console,0,
-                    "Clear received","Clear received messages, plots, queued receiver work and map spots in both modems. Keep outgoing drafts and scheduled transmissions.");
+                    "Clear received","Clear received messages, plots, queued receiver work and both modems' map spots. Reject pending satellite Auto clock timing. Keep outgoing drafts and scheduled transmissions.");
             value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
         console_header_action(Command::matrix_file_draft,Slot::matrix_file_draft,"Use file",
