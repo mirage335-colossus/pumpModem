@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace {
 void check(bool condition, const char* message) {
@@ -37,6 +38,45 @@ void write(const std::filesystem::path& path, const std::string& bytes) {
     std::ofstream out(path, std::ios::binary);
     out << bytes;
     if (!out) throw std::runtime_error("Cannot write mission test input");
+}
+
+std::vector<std::pair<double, double>> moving_samples(const datapump::satellite::Orbit& orbit,
+        datapump::satellite::Site site, double frequency_hz, double from_utc) {
+    constexpr double light = 299792.458;
+    for (const auto& pass : datapump::satellite::predict_passes(orbit, site, from_utc,
+             14. * 86400., {}, 5.)) {
+        if (pass.peak_elevation_deg < 25. || pass.end_utc - pass.start_utc < 100.) continue;
+        std::vector<std::pair<double, double>> samples;
+        const double start = std::max(pass.start_utc + 30., pass.peak_utc - 120.);
+        for (double utc = start; utc < start + 45.; utc += 5.) {
+            const auto p = orbit.at(utc, site);
+            if (!p || p->elevation_deg < 0.) { samples.clear(); break; }
+            samples.emplace_back(utc, frequency_hz * (1. - p->range_rate_km_s / light));
+        }
+        if (samples.size() == 9) return samples;
+    }
+    throw std::runtime_error("Cannot construct a moving numeric Tunnel reference arc");
+}
+
+std::string mixed_learning_file(const datapump::tunnel::Mission& mission,
+        datapump::satellite::Site site, std::uint64_t receiver, double from_utc) {
+    using namespace datapump;
+    std::ostringstream out;
+    out << std::setprecision(std::numeric_limits<double>::max_digits10)
+        << "DATAPUMP-TUNNEL-OBSERVATIONS 1\n" << receiver << ' ' << site.latitude_deg << ' '
+        << site.longitude_deg << ' ' << site.altitude_m << '\n';
+    for (const auto [id, norad, frequency] : {
+            std::tuple{"iss-vhf", 25544, 145825000.},
+            std::tuple{"sonate-cw", 59112, 145840000.}}) {
+        const auto orbit = mission.orbit(norad);
+        if (!orbit) throw std::runtime_error("Missing parent for mixed learning file");
+        const auto parent = satellite::gp_kvn(orbit->gp());
+        const auto samples = moving_samples(*orbit, site, frequency, from_utc);
+        out << "REFERENCE " << id << ' ' << parent.size() << ' ' << samples.size() << '\n' << parent;
+        for (const auto [utc, rf] : samples) out << utc << ' ' << rf << '\n';
+    }
+    out << "END\n";
+    return out.str();
 }
 }
 
@@ -243,6 +283,77 @@ int main() try {
     const auto acquisitions = mission.acquisition(passes.front().peak_utc - 40.);
     check(std::ranges::any_of(acquisitions, [](const auto& a) { return a.target.id == "rs-44-cw"; }),
           "Additional direct beacon acquisition missing");
+
+    // When two different spacecraft have plausible carrier Doppler at the
+    // same shared 145.825 MHz channel, neither candidate may train identity
+    // or prediction state. Use a new SONATE record cloned from the ISS mean
+    // elements at a future pass so both predictions are intentionally near
+    // identical without giving either target a privileged alias.
+    Mission ambiguous;
+    ambiguous.station({30.5052, -97.8203, 240});
+    ambiguous.receiver(881);
+    const auto iss_parent = ambiguous.orbit(25544);
+    check(iss_parent.has_value(), "Missing ISS parent for shared-frequency ambiguity fixture");
+    const double overlap_search = std::max(iss_parent->epoch_utc(), ambiguous.orbit(59112)->epoch_utc()) + 86400.;
+    const auto iss_passes = satellite::predict_passes(*iss_parent, ambiguous.station(), overlap_search,
+        86400., {}, 5.);
+    const auto overlap = std::ranges::find_if(iss_passes, [](const auto& p) { return p.peak_elevation_deg >= 25.; });
+    check(overlap != iss_passes.end(), "No ISS pass for shared-frequency ambiguity fixture");
+    const auto mean = iss_parent->mean_elements_at(overlap->peak_utc);
+    check(mean.has_value(), "Cannot seed cloned ISS orbit at shared-frequency pass");
+    const auto clone = satellite::Orbit::from_mean_elements(59112, overlap->peak_utc,
+        mean->inclination_deg, mean->node_deg, mean->eccentricity, mean->perigee_deg,
+        mean->mean_anomaly_deg, mean->revs_per_day);
+    check(ambiguous.import_elements(satellite::gp_kvn(clone.gp())) == 1,
+          "Could not install a fresh numeric SONATE identity clone");
+    const auto clone_pos = ambiguous.orbit(59112)->at(overlap->peak_utc, ambiguous.station());
+    const auto iss_pos = ambiguous.orbit(25544)->at(overlap->peak_utc, ambiguous.station());
+    check(clone_pos && iss_pos && clone_pos->elevation_deg >= 0. && iss_pos->elevation_deg >= 0. &&
+          std::abs(clone_pos->range_rate_km_s - iss_pos->range_rate_km_s) < .02,
+          "Shared-frequency spacecraft candidates do not have matched Doppler");
+    for (int n = -2; n <= 2; ++n) {
+        const double at = overlap->peak_utc + n * 5.;
+        const auto p = ambiguous.orbit(25544)->at(at, ambiguous.station());
+        check(p && p->elevation_deg >= 0., "Ambiguity sample is below the horizon");
+        const double rf = 145825000. * (1. - p->range_rate_km_s / 299792.458);
+        ambiguous.observe({"iss-vhf", at, rf, 1500., -10.});
+        ambiguous.observe({"sonate-2", at, rf, 1500., -10.});
+    }
+    check(ambiguous.observation_count("iss-vhf") == 0 && ambiguous.observation_count("sonate-2") == 0,
+          "Ambiguous ISS/SONATE shared-frequency carrier was used for prediction learning");
+
+    // One combined numeric event can contain independently useful objects.
+    // Direct file loading remains strict about any parent mismatch. Directory
+    // loading can preserve the exact-parent sibling while skipping a changed
+    // SONATE parent, so updating one spacecraft does not erase another.
+    Mission mixed_source;
+    const satellite::Site mixed_site{30.5052, -97.8203, 240};
+    mixed_source.station(mixed_site);
+    mixed_source.receiver(882);
+    const double mixed_from = std::max(mixed_source.orbit(25544)->epoch_utc(),
+                                       mixed_source.orbit(59112)->epoch_utc()) + 20. * 86400.;
+    const auto mixed_bytes = mixed_learning_file(mixed_source, mixed_site, 882, mixed_from);
+    const auto mixed_dir = scratch.path / "mixed-learning";
+    std::filesystem::create_directories(mixed_dir);
+    const auto mixed_file = mixed_dir / "2026-12-25-14_30.tunnelobs";
+    write(mixed_file, mixed_bytes);
+
+    auto changed_sonate = mixed_source.orbit(59112)->gp();
+    changed_sonate.epoch_utc += 86400.;
+    changed_sonate.mean_anomaly_deg = std::fmod(changed_sonate.mean_anomaly_deg + .2, 360.);
+    Mission strict_mixed;
+    strict_mixed.station(mixed_site);
+    strict_mixed.receiver(882);
+    check(strict_mixed.import_elements(satellite::gp_kvn(changed_sonate)) == 1,
+          "Could not install unrelated newer SONATE parent");
+    rejects([&] { strict_mixed.load_learning(mixed_file, mixed_from + 30. * 86400.); },
+            "Single mixed learning file accepted an incompatible spacecraft parent");
+    check(strict_mixed.observation_count("iss-vhf") == 0 && strict_mixed.observation_count("sonate-cw") == 0,
+          "Strict mixed-file rejection partially changed receiver evidence");
+    const auto restored_count = strict_mixed.load_learning_directory(mixed_dir, mixed_from + 30. * 86400.);
+    check(restored_count > 0 && strict_mixed.observation_count("iss-vhf") > 0 &&
+          strict_mixed.observation_count("sonate-cw") == 0,
+          "Directory replay did not preserve the valid ISS sibling while skipping changed SONATE data");
     std::cout << "Tunnel mission checks passed\n";
     return 0;
 } catch (const std::exception& e) {

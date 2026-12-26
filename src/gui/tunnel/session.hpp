@@ -45,6 +45,7 @@ struct Events {
     std::function<void(std::string)> status;
     std::function<void(std::span<const float>,bool)> samples;
     std::function<void(tunnel::Message)> received;
+    std::function<void(tunnel::Mission)> prediction;
 };
 // Locally sealed data only. No received event can create or extend a send.
 // The same ciphertext/stripe cursor survives a pass end until a new approval.
@@ -60,6 +61,7 @@ struct Outgoing {
 };
 struct Memory {
     Outgoing tx;
+    tunnel::Mission mission;
     // Only the serial DSP worker touches these receivers. The UI can retire
     // their contents during a capture without a concurrent reset.
     std::map<std::string,std::unique_ptr<tunnel::Receiver>> listeners;
@@ -78,6 +80,9 @@ Window window(const satellite::Pass&,double now,unsigned percent,double train_se
 Window complete_window(std::span<const satellite::Pass>,double now,unsigned percent,const Train&);
 Window partial_window(const satellite::Pass&,double now,unsigned percent,
                       double exchange,std::size_t remaining);
+// Only an idle receiver may lend brief pass shoulders to another
+// reference on this spacecraft. Never interrupt a scheduled exchange.
+bool observation_edge(const satellite::Pass&,double utc,bool armed,double last_activity);
 bool exchange_fits(const Window&,double utc,double duration);
 const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);

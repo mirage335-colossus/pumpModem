@@ -26,16 +26,17 @@ struct Fixture {
     tunnel::AcquisitionTarget target{};
     double start = 0, dial_hz = 0, bias = 0;
 
-    explicit Fixture(bool nominal = false) {
+    explicit Fixture(bool nominal = false, int requested_norad = 0) {
+        const int orbit_norad = requested_norad ? requested_norad : 44909;
         mission.station({40., -78., 0.});
         mission.receiver(873);
-        const auto elements = satellite::Orbit::from_mean_elements(44909, epoch,
-            82.5, 27., .0217, 339., 19., 12.797).tle(44909);
-        require(mission.import_elements(elements.line1 + "\n" + elements.line2 + "\n") == 1,
+        const auto numeric = satellite::Orbit::from_observed_elements(orbit_norad, epoch,
+            {82.5, 27., .0217, 339., 19., 12.797}, 0.).tle(orbit_norad);
+        require(mission.import_elements(numeric.line1 + "\n" + numeric.line2 + "\n") == 1,
                 "synthetic numeric elements rejected");
         for(double utc = epoch; utc < epoch + 2 * 86400.; utc += 20.) {
             observer.reset();
-            const auto dial = observer.dial(mission, utc);
+            const auto dial = observer.dial(mission, utc, requested_norad);
             if(!dial)continue;
             const auto candidates = mission.acquisition(utc);
             const auto found = std::ranges::find_if(candidates, [&](const auto& a) {
@@ -187,11 +188,141 @@ void boundaries() {
         require(fixture.observer.target_id().empty(), "reset retained an active reference");
     }
 }
+
+void preferred_target_and_pause_rotation() {
+    Fixture fixture;
+    fixture.observer.reset();
+    require(!fixture.observer.dial(fixture.mission, fixture.start, -1),
+            "an impossible preferred spacecraft fell back to another reference");
+    const auto selected = fixture.observer.dial(fixture.mission, fixture.start, fixture.target.norad);
+    require(selected && fixture.observer.target_id() == fixture.target.id,
+            "preferred spacecraft did not constrain the visit");
+    fixture.observer.pause();
+    require(fixture.observer.target_id().empty(), "pause retained a physical visit");
+
+    // Find an instant when two independent references are simultaneously
+    // eligible. After a protected interval, the unvisited reference should
+    // receive the next dwell instead of restarting the just-paused one.
+    tunnel::Mission mission;
+    mission.station({40., -78., 0.});
+    mission.receiver(874);
+    Observation observer;
+    bool rotated = false;
+    for (double utc = epoch; utc < epoch + 2 * 86400. && !rotated; utc += 60.) {
+        std::vector<const tunnel::Acquisition*> options;
+        const auto all = mission.acquisition(utc);
+        for (const auto& a : all)
+            if ((a.target.direct_reference || a.target.id == "iss-vhf" || a.target.id == "iss-uhf" ||
+                 a.target.id == "sonate-2") && a.outside_pass_center)
+                options.push_back(&a);
+        if (options.size() < 2) continue;
+        const auto first = observer.dial(mission, utc);
+        if (!first) continue;
+        const std::string previous(observer.target_id());
+        observer.pause();
+        const auto second = observer.dial(mission, utc);
+        rotated = second && !observer.target_id().empty() && observer.target_id() != previous;
+    }
+    require(rotated, "passive dwell rotation starved a concurrently visible reference");
+}
+
+void packet_reference_visit() {
+    tunnel::Mission mission;
+    mission.station({40., -78., 0.});
+    mission.receiver(875);
+    Observation observer;
+    bool found = false;
+    for (double utc = epoch; utc < epoch + 2 * 86400. && !found; utc += 60.) {
+        const auto candidates = mission.acquisition(utc);
+        const auto it = std::ranges::find_if(candidates, [](const auto& a) {
+            return a.target.norad == 25544 &&
+                (a.target.id == "iss-vhf" || a.target.id == "iss-uhf") && a.outside_pass_center;
+        });
+        if (it == candidates.end()) continue;
+        const auto dial = observer.dial(mission, utc, 25544);
+        if (!dial) continue;
+        const auto active = std::ranges::find_if(candidates, [&](const auto& a) {
+            return a.target.id == observer.target_id();
+        });
+        require(active != candidates.end() && !active->target.direct_reference,
+                "packet-only ISS visit was treated as a CW reference");
+        require(std::abs(*dial + 550. - active->predicted_hz) <= 1.1,
+                "packet visit did not place the predicted FM center in the physical audio slice");
+        require(observer.status().find("Passive packet carrier") != std::string::npos,
+                "packet visit status did not identify receive-centering evidence");
+        std::vector<float> quiet(rate, 0.f);
+        observer.consume(mission, utc, quiet, true);
+        require(mission.observation_count(observer.target_id()) == 0,
+                "quiet packet audio became a carrier observation");
+        found = true;
+    }
+    require(found, "no ISS packet-carrier visit could be scheduled outside the protected center");
+}
+
+void ao129_cw_is_a_direct_reference() {
+    Fixture fixture(false, 101098);
+    require(fixture.target.id == "ao-129-cw" && fixture.target.direct_reference,
+            "AO-129 CW did not receive its dedicated direct-reference path");
+    double phase = 0.;
+    unsigned seed = 902;
+    for (int second = 0; second < 23; ++second) {
+        const auto pcm = fixture.audio(fixture.start + second, true, phase, seed);
+        fixture.observer.consume(fixture.mission, fixture.start + second, pcm);
+    }
+    require(fixture.count() > 0, "moving AO-129 CW did not contribute numeric Doppler observations");
+    require(!fixture.mission.correction(101098, fixture.start + 23.),
+            "one AO-129 CW visit promoted an orbital correction");
+}
+
+void iss_supplemental_fm_visits() {
+    tunnel::Mission mission;
+    mission.station({40., -78., 0.});
+    mission.receiver(876);
+    Observation observer;
+    bool found = false;
+    for (double utc = epoch; utc < epoch + 2 * 86400. && !found; utc += 60.) {
+        const auto candidates = mission.acquisition(utc);
+        const auto voice = std::ranges::find_if(candidates, [](const auto& a) {
+            return a.target.id == "iss-voice" && a.outside_pass_center;
+        });
+        const auto sstv = std::ranges::find_if(candidates, [](const auto& a) {
+            return a.target.id == "iss-sstv" && a.outside_pass_center;
+        });
+        if (voice == candidates.end() && sstv == candidates.end()) continue;
+        auto dial = observer.dial(mission, utc, 25544, "iss-uhf");
+        if (!dial || observer.target_id() != "iss-vhf") continue;
+        observer.pause();
+        dial = observer.dial(mission, utc, 25544, "iss-vhf");
+        if (!dial || observer.target_id() != "iss-uhf") continue;
+        observer.pause();
+        dial = observer.dial(mission, utc, 25544, "iss-uhf");
+        if (!dial || (observer.target_id() != "iss-voice" && observer.target_id() != "iss-sstv")) continue;
+        const auto active = std::ranges::find_if(candidates, [&](const auto& a) {
+            return a.target.id == observer.target_id();
+        });
+        require(active != candidates.end() && !active->target.direct_reference,
+                "ISS FM supplement was treated as a direct reference");
+        require(std::abs(*dial + 1500. - active->predicted_hz) <= 1.1,
+                "ISS supplemental FM center was placed incorrectly in the USB slice");
+        require(observer.status().find("Passive FM center") != std::string::npos,
+                "ISS supplemental visit status does not describe an FM center");
+        std::vector<float> quiet(rate, 0.f);
+        observer.consume(mission, utc, quiet, true);
+        require(mission.observation_count(observer.target_id()) == 0,
+                "quiet supplemental FM audio became a center observation");
+        found = true;
+    }
+    require(found, "ISS supplemental FM visit was not offered when its RF geometry was eligible");
+}
 } // namespace
 
 int main() try {
     moving_and_stationary();
     boundaries();
+    preferred_target_and_pause_rotation();
+    packet_reference_visit();
+    ao129_cw_is_a_direct_reference();
+    iss_supplemental_fm_visits();
 } catch(const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

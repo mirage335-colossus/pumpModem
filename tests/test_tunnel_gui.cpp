@@ -106,6 +106,10 @@ void pass_planning() {
     s.live=true;
     const auto& relay=*tunnel::relay("iss-vhf");
     const std::array<satellite::Pass,3> passes{{{0,240,120,10},{600,987,825,24},{1500,2070,1785,75}}};
+    check(observation_edge(passes[1],610,false,0) && observation_edge(passes[1],975,false,0) &&
+          !observation_edge(passes[1],610,true,0) && !observation_edge(passes[1],975,false,820) &&
+          !observation_edge(passes[1],820,false,0) && !observation_edge(passes[0],1,false,0),
+          "Observation retunes escaped the idle long-pass shoulders");
     const auto page=train_for(s,100,16,false);
     const auto plan=complete_window(passes,3,0,page);
     check(page.page&&page.sweeps==1&&page.stripes==80&&plan.repetitions==1&&plan.open>=1500&&
@@ -156,6 +160,11 @@ void pass_planning() {
     tunnel::Mission mission;mission.station({30.5052,-97.8203,240});
     for(const auto* id:{"iss-vhf","sonate-2"}) {
         const auto epoch=mission.orbit(tunnel::relay(id)->norad)->epoch_utc();
+        const auto initial=mission.forecast(id,epoch,5,86400);
+        check(!initial.corrected&&!initial.observed&&initial.valid_until_utc>epoch&&
+              mission.prediction_valid(tunnel::relay(id)->norad,epoch,epoch+60)&&
+              !mission.prediction_valid(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
+              "UI prediction preview did not expose the published-model expiry boundary");
         std::size_t opportunities=0,fallback=0;
         double longest=0;
         for(unsigned day=0;day<7;++day) {

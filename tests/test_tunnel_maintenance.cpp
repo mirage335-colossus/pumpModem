@@ -1,0 +1,307 @@
+#include "datapump/tunnel/mission.hpp"
+
+#include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/observed.hpp"
+#include "gui/tunnel/session.hpp"
+#include "gui/tunnel/observation.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr double c_km_s = 299792.458;
+
+void check(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+struct Scratch {
+    std::filesystem::path path;
+    Scratch() : path(std::filesystem::temp_directory_path() /
+        ("datapump-tunnel-maintenance-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()))) {
+        if (!std::filesystem::create_directory(path))
+            throw std::runtime_error("Cannot create Tunnel maintenance scratch directory");
+    }
+    ~Scratch() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
+
+struct Case {
+    std::string_view target, relay_a;
+    int norad;
+    double frequency_hz;
+    bool edges;
+    double shift_seconds = 4.;
+    int cw_phase = -1;
+};
+
+void run_case(const Case& c, const std::filesystem::path& folder) {
+    using namespace datapump;
+    using namespace datapump::tunnel;
+    const satellite::Site site{30.5052, -97.8203, 240};
+    std::filesystem::create_directories(folder);
+    Mission mission;
+    mission.station(site);
+    mission.receiver(73001);
+    const auto parent = mission.orbit(c.norad);
+    check(parent.has_value(), "Maintenance fixture has no parent orbit");
+
+    // The independent emitter follows the same stale input elements with a
+    // configurable phase displacement. This gives the fitter a known model
+    // error while preserving the published TLE's mean motion and drag.
+    auto perturbed = parent->gp();
+    const double phase_rate = perturbed.revs_per_day * 360. / 86400.;
+    perturbed.mean_anomaly_deg = std::fmod(perturbed.mean_anomaly_deg + c.shift_seconds * phase_rate, 360.);
+    satellite::Orbit truth(perturbed);
+    const double first_utc = parent->epoch_utc() + 35. * 86400.;
+    check((first_utc - parent->epoch_utc()) / 86400. > 30.,
+          "Fixture must begin with a prediction older than thirty days");
+
+    std::vector<satellite::Pass> passes;
+    // A rolling 24-hour forecast follows production's bounded cache horizon.
+    // Select by peak time so a pass clipped at a day boundary appears once.
+    for (unsigned day = 0; day < 14 && passes.size() < 20; ++day) {
+        const double day_utc = first_utc + day * 86400.;
+        for (const auto& pass : satellite::predict_passes(*parent, site, day_utc,
+                 86400., {}, 5.)) {
+            if (pass.peak_utc < day_utc || pass.peak_utc >= day_utc + 86400. ||
+                pass.peak_elevation_deg < 12. || (c.edges && pass.end_utc-pass.start_utc < 300.)) continue;
+            if (!passes.empty() && pass.peak_utc - passes.back().peak_utc <
+                0.7 * parent->period_seconds()) continue;
+            passes.push_back(pass);
+            if (passes.size() == 20) break;
+        }
+    }
+    check(passes.size() >= 6, "Could not construct six independent strong maintenance passes");
+
+    gui::tunnel_ui::Observation survey;
+    std::size_t moving = 0, used = 0;
+    for (std::size_t pass_index = 0; pass_index + 1 < passes.size(); ++pass_index) {
+        const auto& pass = passes[pass_index];
+        // Packet bursts can be tracked in-band. For the separate CW
+        // channel exercise only the production receive-only shoulders.
+        // These are measurements at the numeric estimator boundary.
+        const double center_utc = pass.peak_utc;
+        const auto center = parent->at(center_utc, site);
+        check(center.has_value(), "No parent position at the pass peak");
+        double dial = c.frequency_hz * (1. - center->range_rate_km_s / c_km_s) - 1500.;
+        const double begin = c.edges ? pass.start_utc : std::max(pass.start_utc + 20., pass.peak_utc - 110.);
+        const double end = c.edges ? pass.end_utc : std::min(pass.end_utc - 20., pass.peak_utc + 110.);
+        const double apron = c.cw_phase >= 0 ? 90. : 0.;
+        for (double utc = begin-apron; utc <= end+apron; utc += c.edges ? 1. : 5.) {
+            const bool in_pass = utc >= begin && utc < end;
+            const bool edge = gui::tunnel_ui::observation_edge(pass, utc, false, 0);
+            if (c.cw_phase>=0) {
+                // One short callsign every 30 seconds. Exercise the live
+                // visit selector, including a real dial and retune gaps.
+                if (in_pass && !edge) {survey.pause();continue;}
+                const auto visit = survey.dial(mission,utc,edge?c.norad:0,edge?c.relay_a:"");
+                if (!visit || survey.target_id()!=c.target || std::fmod(utc+c.cw_phase,30.)>=5.)continue;
+                dial = *visit;
+            } else if (c.edges && !edge) continue;
+            const auto p = truth.at(utc, site);
+            if (c.cw_phase>=0 && p && p->elevation_deg<=0.)continue;
+            check(p && p->elevation_deg > 0., "Synthetic carrier sample fell below the horizon");
+            const double rf = c.frequency_hz * (1. - p->range_rate_km_s / c_km_s) + 35.;
+            if (c.cw_phase<0 && (rf - dial < 400. || rf - dial > 2600.)) dial = std::round(rf - 1700.);
+            const double physical_audio = rf - dial;
+            check(physical_audio > 300. && physical_audio < 2700.,
+                  "Fixed receive dial moved the synthetic carrier outside USB capture");
+            const auto result = mission.observe({c.target, utc, rf, physical_audio, -12.});
+            if (result.motion == satellite::BeaconTrack::Motion::moving) ++moving;
+            mission.poll_learning();
+        }
+        // Fitting is asynchronous in the application owner. Drain here at a
+        // physical pass boundary, preserving that production lifecycle.
+        mission.finish_learning();
+
+        if (pass_index < 4) {
+            check(!mission.prediction_valid(c.norad,end,end+5.), "Training-only pass authorized a stale orbit");
+        } else {
+            const double test_utc = pass.peak_utc + 400.;
+            const auto operational = mission.tracking_orbit(c.norad, test_utc);
+            check(operational.has_value(), "No operational orbit after five observed passes");
+            if (mission.prediction_valid(c.norad, test_utc, test_utc + 120.) &&
+                mission.forecast(c.relay_a, test_utc).observed) {
+                used = pass_index + 1;
+                break;
+            }
+        }
+    }
+
+    check(moving > 0, "Moving spacecraft carrier was never distinguished from a stationary signal");
+    check(used >= 5, "No checked orbit from the available observation windows");
+    const auto& unseen = passes[used];
+    const double checked_utc = unseen.start_utc - 60.;
+    const auto operational = mission.tracking_orbit(c.norad, checked_utc);
+    check(operational.has_value(), "Maintained trajectory unavailable for the unseen sixth pass");
+    const auto status = mission.forecast(c.relay_a, checked_utc);
+    check(status.corrected && status.observed && status.valid_until_utc > checked_utc,
+          "Forecast did not expose its checked, expiring observed trajectory");
+    check(mission.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+          "Maintained orbit cannot schedule the current packet window");
+
+    // The last physical pass is a holdout from the earlier checked fit. A
+    // confirmed unchanged model must preserve the published trajectory.
+    double parent_error = 0., maintained_error = 0.;
+    unsigned checks = 0;
+    for (double utc = unseen.peak_utc - 100.; utc <= unseen.peak_utc + 100.; utc += 10.) {
+        const auto actual = truth.at(utc, site);
+        const auto old = parent->at(utc, site);
+        const auto fitted = operational->at(utc, site);
+        if (!actual || !old || !fitted) continue;
+        const double expected = c.frequency_hz * (1. - actual->range_rate_km_s / c_km_s);
+        parent_error += std::pow(c.frequency_hz * (1. - old->range_rate_km_s / c_km_s) - expected, 2);
+        maintained_error += std::pow(c.frequency_hz * (1. - fitted->range_rate_km_s / c_km_s) - expected, 2);
+        ++checks;
+    }
+    std::cout << c.target << " after " << used << " passes, next pass RMS " << std::sqrt(parent_error/checks) << " -> "
+              << std::sqrt(maintained_error/checks) << " Hz\n";
+    check(checks >= 10 && (c.shift_seconds ? maintained_error < parent_error * .5 :
+           maintained_error < 1.e-8 && operational->epoch_utc() == parent->epoch_utc()),
+          "Held-out Doppler trajectory did not materially improve over stale elements");
+
+    // Actually exercise the live Auto page selector on the corrected
+    // rise and set times, before the as-yet-unobserved following pass.
+    if (c.norad == 101098) {
+        check(!available(*relay(c.relay_a), 1) && !status.passes.empty(),
+              "Tracking an AO-129 orbit changed packet support or lost its pass list");
+    } else {
+        gui::tunnel_ui::Settings settings;
+        settings.live = true;
+        const auto plan = gui::tunnel_ui::schedule(settings, *relay(c.relay_a), status.passes,
+                                                   checked_utc+3., 5, false);
+        check(plan.window.repetitions && mission.prediction_valid(c.norad, plan.window.open,
+            plan.window.open+plan.exchanges()*plan.train.exchange), "No usable Auto page on the maintained orbit");
+    }
+    check(std::abs(mission.receive_bias(c.target, checked_utc)-35.)<6.,
+          "Lost the fitted reference intercept");
+    const auto tuning = doppler_tuning(*relay(c.relay_a),status.look->range_rate_km_s);
+    check(status.tuning->uplink_hz == tuning.uplink_hz, "Receive bias changed the uplink frequency");
+    if (c.norad == 25544) {
+        const auto other = c.target=="iss-vhf" ? "iss-uhf" : "iss-vhf";
+        check(mission.receive_bias(other,checked_utc)==0., "ISS intercept leaked across bands");
+        const auto vhf = mission.forecast("iss-vhf", checked_utc);
+        const auto uhf = mission.forecast("iss-uhf", checked_utc);
+        const auto vhf_orbit = mission.tracking_orbit(25544, checked_utc);
+        const auto uhf_orbit = mission.tracking_orbit(25544, checked_utc);
+        check(vhf.observed && uhf.observed && vhf_orbit && uhf_orbit &&
+              vhf_orbit->same_propagator(*uhf_orbit),
+              "ISS aliases did not share the same checked spacecraft trajectory");
+        const auto positions = mission.map_positions(checked_utc);
+        check(std::ranges::count(positions, 25544, &MapPosition::norad) == 1,
+              "ISS aliases created duplicate map objects");
+    }
+
+    const auto saved = mission.save_learning(folder, checked_utc);
+    check(!saved.empty() && std::filesystem::exists(saved), "Numeric maintenance event was not saved");
+    bool tle = false, kvn = false;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
+        if (!entry.is_regular_file()) continue;
+        tle |= entry.path().filename().string().ends_with("-TLE.tle");
+        kvn |= entry.path().filename().string().ends_with("-OMM.kvn");
+    }
+    check(tle && kvn, "Maintained trajectory was not saved as matching TLE and higher-precision KVN");
+
+    Mission restored;
+    restored.station(site);
+    restored.receiver(73001);
+    restored.reload(folder, checked_utc);
+    restored.load_learning_directory(folder, checked_utc);
+    const auto after_restart = restored.tracking_orbit(c.norad, checked_utc);
+    check(after_restart && after_restart->gp()==operational->gp() &&
+          restored.forecast(c.relay_a,checked_utc).valid_until_utc==status.valid_until_utc &&
+          restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+          "Offline reload did not restore a current maintained prediction");
+
+    satellite::Predictions context;
+    context.site = site;
+    context.receiver_tag = 73001;
+    context.elements = c.norad == 25544 ? satellite::builtin_elements() : mission.elements();
+    satellite::ObservedStore shared;
+    auto checked = shared.read(folder,context,checked_utc);
+    check(checked.contains(c.norad) && checked.at(c.norad).orbit.gp()==operational->gp(),
+          "Shared prediction store could not read the exact checked orbit");
+    check(!restored.prediction_valid(c.norad,status.valid_until_utc-1.,status.valid_until_utc),
+          "Planned train could overrun checked model validity");
+    if (!c.shift_seconds) {
+        // A second station process receives only the checked publication.
+        // No training history, first-pass renewal, or disk timestamp can
+        // extend the deadline. Miss one opportunity after each good pair.
+        Mission rolling;
+        rolling.station(site);
+        rolling.receiver(73001);
+        rolling.reload(folder, checked_utc);
+        auto last_expiry = status.valid_until_utc;
+        bool extended = false, retired = false;
+        for (std::size_t i = used; i < passes.size(); ++i) {
+            if ((i-used)%3 == 2 && !extended) continue;
+            const auto& pass = passes[i];
+            const auto start = pass.peak_utc - 80.;
+            check(rolling.prediction_valid(c.norad,start,start+160.),
+                  "An intermittent source did not maintain its validated prediction");
+            for (double utc = start; utc < start+160.; utc += 5.) {
+                const auto p = truth.at(utc,site);
+                check(p.has_value(), "Missing rolling reference position");
+                const double rf = c.frequency_hz * (1. - p->range_rate_km_s/c_km_s)
+                                  + 35. + (extended ? 90. : 0.);
+                const double dial = std::round((rf-1500.)/1000.)*1000.;
+                rolling.observe({c.target,utc,rf,rf-dial,-12.});
+                if (!rolling.prediction_valid(c.norad,utc,utc)) {
+                    retired = true;
+                    break;
+                }
+            }
+            rolling.finish_learning();
+            if (retired) break;
+            const auto expiry = rolling.forecast(c.relay_a,start+160.).valid_until_utc;
+            if (i==used) check(expiry==last_expiry, "Just one later pass renewed a fit");
+            if (i==used+1) check(expiry>last_expiry, "Two strong later arcs did not renew a fit");
+            last_expiry = expiry;
+            extended = start > status.valid_until_utc;
+        }
+        check(extended && retired, "A strong but inconsistent later pass failed to retire a renewed fit");
+    }
+    shared.reject(folder,context,c.norad,checked.at(c.norad).verified,checked_utc+1.);
+    restored.reload(folder,checked_utc+2.);
+    check(!restored.forecast(c.relay_a,checked_utc+2.).observed,
+          "Shared withdrawal left the Tunnel prediction active");
+    Mission withdrawn;
+    withdrawn.station(site);
+    withdrawn.receiver(73001);
+    withdrawn.reload(folder,checked_utc+2.);
+    withdrawn.load_learning_directory(folder,checked_utc+2.);
+    check(!withdrawn.prediction_valid(c.norad,checked_utc+2.,checked_utc+4.),
+          "Replaying historical measurements undid a shared withdrawal");
+    // Stored observations cannot make a fit immortal. After the configured
+    // local lifetime, forecast users must stop scheduling until new passes
+    // validate and renew the trajectory.
+    check(!restored.prediction_valid(c.norad, checked_utc + 8. * 86400.,
+                                     checked_utc + 8. * 86400. + 300.),
+          "Expired local observations remained eligible for offline scheduling");
+}
+} // namespace
+
+int main() try {
+    Scratch scratch;
+    run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false}, scratch.path / "iss");
+    run_case({"sonate-cw", "sonate-2", 59112, 145840000., true}, scratch.path / "sonate");
+    run_case({"sonate-2", "sonate-2", 59112, 145825000., false}, scratch.path / "sonate-packet");
+    run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false, 0.}, scratch.path / "unchanged");
+    run_case({"iss-uhf", "iss-uhf", 25544, 437825000., false}, scratch.path / "iss-secondary");
+    run_case({"ao-129-cw", "ao-129", 101098, 435900000., true}, scratch.path / "ao-129");
+    for (int phase : {0, 10, 20})
+        run_case({"sonate-cw", "sonate-2", 59112, 145840000., true, 4., phase},
+                 scratch.path / ("keyed-"+std::to_string(phase)));
+    std::cout << "Tunnel observation-maintenance checks passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "Tunnel maintenance: " << e.what() << '\n';
+    return 1;
+}

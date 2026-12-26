@@ -51,16 +51,18 @@ public:
     // Initialize SGP4 directly from full-precision mean elements. This does
     // not create or serialize a TLE. Rates and BSTAR are zero. Angles are
     // degrees, epoch is Unix UTC seconds, and motion is revolutions/day.
-    // The supported element bounds match the ordinary SGP4 parser.
+    // Temporary recovered IDs remain five-digit. Use from_observed_elements
+    // when an observed fit must retain a real Alpha-5 NORAD identity.
     static Orbit from_mean_elements(int norad, double epoch_utc,
                                     double inclination_deg, double node_deg,
                                     double eccentricity, double perigee_deg,
                                     double mean_anomaly_deg, double revs_per_day);
     // A local Doppler fit, never a catalog publication. Only nonnegative
-    // effective drag within the maintenance fit's narrow range is supported.
+    // fitted drag within the narrow range is supported. A fixed, positive
+    // published BSTAR can also be retained unchanged for a low orbiter.
     static constexpr double max_observed_bstar=2.e-4;
     static Orbit from_observed_elements(int norad, double epoch_utc,
-                                        MeanElements elements, double bstar);
+                                        MeanElements elements, double bstar, const Orbit* fixed_drag = nullptr);
     // Short-lived local curvature hypothesis, ineligible for TLE export.
     static constexpr double max_receive_bstar=.01;
     static Orbit receive_curve(int norad,double epoch_utc,MeanElements elements,double bstar);
@@ -94,9 +96,10 @@ public:
     // Standard fixed-column, 69-character TLE records (without line endings).
     // Catalog-derived orbits preserve their validated source records and may
     // only be exported under that same catalog number. Directly recovered
-    // mean elements are rounded to the TLE field precision and use `number`.
+    // mean elements are rounded to TLE precision and use `number`. Alpha-5
+    // observed elements can only be exported under their original identity.
     // Throws std::invalid_argument when the requested number or fields cannot
-    // be represented. GP inputs allow Alpha-5, recovered fits use five digits.
+    // be represented. Numeric GP and observed Alpha-5 inputs allow Alpha-5.
     Elements tle(int number) const;
     // TLE field 1.9, half the first derivative in revolutions/day².
     // Available to sensitivity experiments. SGP4 does not integrate it.

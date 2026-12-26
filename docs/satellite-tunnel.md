@@ -85,19 +85,122 @@ coverage and return behavior was included. The Tunnel catalog is independent
 of Matrix and Legacy. Geometric visibility and the horizon footprint do not
 establish activation or successful coverage.
 
-Use [offline updates](matrix-satellite.md#import-and-save-local-predictions)
-to refresh the local predictions. Live TX checks the age of the elements and
-requires an update for uncorrected elements over seven days old. A change in
-published elements while waiting disarms the plan. Outside a selected relay’s usable pass
-the receiver can visit narrow direct beacons in USB-D for up to 24 s
-per visit. Candidates include SONATE-2 CW, RS-44, AO-7 and FO-29 when visible.
-ISS can reuse compatible observations from the shared predictions directory.
-Intermittent packet service alone does not establish a stable Doppler reference.
-Only validated motion and later-pass evidence can qualify a timing correction.
-The Screensaver file-saving preference controls automatic observation writes.
-Bounded numeric `.tunnelobs` snapshots are tied to the parent elements, receiver
-and station. They can disclose the station location and observation times.
-No indefinite orbit-maintenance guarantee follows from these checks.
+## Offline prediction maintenance
+
+Set the receiving site, select **IC-7100 USB** and leave **Listen** running.
+**Auto** chooses among compatible packet relays. Monitoring collects numeric
+observations even without a Tunnel message. It never sends a probe or replies
+to received content. Simulation and an idle map do not claim the receiver.
+The preview distinguishes the published orbit, a checked timing correction
+and a checked orbital fit. The live display counts accepted measurements for
+the monitored channel. A count alone does not establish a usable orbit.
+
+* With Auto or another USB-D receive profile, Tunnel measures the residual
+  carrier of regenerated FM packet bursts before software Doppler removal.
+  It uses the actual receive dial and sample time. The FM-D audio profiles
+  cannot recover this RF measurement. Audio gaps, retunes and keyed intervals
+  break the measurement window. Overlapping ISS and SONATE-2 predictions
+  within 1 kHz of a shared 145.825 MHz detection make the identification
+  ambiguous and exclude it from learning.
+* Idle USB-D visits last up to 24 seconds. On a selected pass lasting at
+  least five minutes the first and last 24 seconds can be used for other
+  references on that spacecraft. Arming a transmission or detecting payload
+  activity protects the remaining pass. Between selected passes the tuner
+  cycles among eligible visible sources, including RS-44, AO-7 and FO-29 CW.
+* The [ISS channels](https://www.ariss.org/contact-the-iss.html) share a
+  trajectory. Each packet channel, 437.800 MHz repeater and 145.800 MHz
+  voice/SSTV carrier has its own history. The
+  [SONATE-2 operator](https://www.informatik.uni-wuerzburg.de/index.php?id=260207)
+  describes 145.840 MHz CW every 30 seconds when enabled, separately activated
+  APRS and 437.025 MHz GMSK telemetry. Tunnel can learn from CW or regenerated
+  APRS independently. While idle it can also visit this CW channel between
+  0.5° and the 5° packet cutoff, joining compatible keyed observations over
+  90 seconds once motion is confirmed. This opportunity depends on an open
+  horizon. The threshold for packet operation stays at 5°.
+  [AO-129](https://db.satnogs.org/satellite/98207/) can supply narrow CW
+  on 435.900 MHz. Its packet service remains track only. A partial 9,600 bit/s
+  GMSK spectrum in the narrow USB-D filter cannot establish a reliable center.
+
+The [shared orbit fitter](../src/satellite/fitting.cpp) requires moving RF
+and at least three training passes plus two later checks. It freezes the
+frequency offset before either check. A model must improve both predictions.
+A short series may use the exact positive parent BSTAR up to 0.001 when both
+checks support it. Estimation of new drag retains the tighter 0.0002 ceiling.
+Tunnel can also confirm an unchanged publication at least six days old when
+each arc spans at least 80 Hz and agrees to under 3.91 Hz RMS. Its original
+epoch stays intact. A receive offset applies only to the measured downlink.
+An independent direct beacon can support a timing-only correction if the full
+fit fails. The map, pass list, scheduling and live Doppler tracking use the
+same checked trajectory. An orbit change requires review of an armed plan.
+
+A local orbit for ISS, SONATE-2 or AO-129 expires two days after verification.
+Renewal requires two subsequent moving arcs with at least six samples over
+40 seconds, more than 80 Hz excursion and under 10 Hz RMS on each. A later
+arc exceeding 30 Hz RMS with at least four samples over 15 seconds retires
+the fit. Uncorrected elements remain limited to seven days for live TX.
+The approved exchange must fit within the prediction's validity. A missed
+activation, a maneuver or a large prediction error can prevent acquisition.
+Keep [offline updates](matrix-satellite.md#import-and-save-local-predictions)
+available when possible. Data Pump itself makes no network requests.
+
+The Screensaver automatic file saving preference controls writes. With saving
+off, learning remains in memory for this radio and site during the session.
+With saving on, the shared `satellites-predictions/observed/` directory gets
+a timestamped TLE, higher-precision OMM KVN and numeric context together for
+each verified orbit. The same parent elements, receiver, site and station
+radius must match. A compatible modem can consume the same checked prediction.
+A rejection event supersedes the corresponding fit. Bounded `.tunnelobs`
+snapshots in the predictions directory retain up to six passes of 16
+measurements per reference. They can reveal observation times and station
+coordinates. No packets, messages or audio are saved. Restored history seeds
+the next live fit without counting the same validation pass again. Only
+checked full orbits produce new element pairs.
+
+### Offline maintenance checks
+
+The [native maintenance test](../tests/test_tunnel_maintenance.cpp) starts
+35 days after the built-in epoch at a simulated Cedar Park site. It injects
+a four-second orbital phase displacement and a separate +35 Hz transmitter
+offset at the numeric measurement boundary. It schedules a five-byte Auto
+page on compatible relays and tests orbital Doppler on the **next unseen pass**, excluding the
+transmitter offset. These numbers depend on the test elements and geometry.
+
+| Reference | Eligible passes used | Published RMS | Maintained RMS |
+|---|---:|---:|---:|
+| ISS VHF packets | 5 | 104.61 Hz | 5.69 Hz |
+| ISS UHF packets | 6 | 229.34 Hz | 0.004 Hz |
+| SONATE-2 CW at pass edges | 9 | 128.42 Hz | 5.57 Hz |
+| SONATE-2 packets alone | 5 | 130.87 Hz | 1.28 Hz |
+| AO-129 CW, tracking only | 5 | 232.03 Hz | 11.18 Hz |
+
+The extremely small UHF residual is specific to a noiseless orbital model.
+Several short CW visits lacked enough motion to qualify. In particular, the
+24-second pass edges alone failed a test with a five-second burst every
+30 seconds. Adding idle low-elevation coverage and retaining earlier compatible
+hits gave a checked orbit after 8, 5 and 10 eligible passes at three starting
+phases. The next-pass RMS errors were 5.16, 1.28 and 6.51 Hz. This uses the
+real visit selector with synthetic frequency measurements. It assumes the
+signal is audible during each modeled burst. Counting live onset samples as already
+tested had also suppressed valid fits. In a separate full-arc SONATE-2 trial
+a zero-drag fit missed both checks by about 28 and 20 Hz. Keeping the original
+published drag reduced those errors below 0.2 Hz. An unchanged ISS control
+also exercises repeated renewal through missed opportunities, followed by
+retirement on a 90 Hz discrepancy. Restart and withdrawal are tested offline.
+
+The separate [USB-D audio test](../tests/test_tunnel_packet_carrier.cpp)
+uses simulated Bell 202 bursts with 2 kHz FM deviation. A mean instantaneous
+frequency estimate was biased by about 893 Hz under sideband clipping.
+Measuring the residual spectral line and checking for modulation instead
+kept error below 0.02 Hz in this fixed-frequency fixture. With simulated RF
+noise at 44 dB-Hz and acceleration of the received phase, using only the
+strongest FFT bin gave up to 9.43 Hz error at −200 Hz/s. For a broad peak
+the receiver now estimates the frequency independently at both ends of the
+half-second interval and averages those estimates at its midpoint. All seven
+packets at each of 0, −20, −70 and −200 Hz/s yielded estimates, with worst
+errors of 0.05, 0.24, 0.61 and 1.93 Hz respectively. The slope is measured
+from the samples, with no need to assume the predicted slope is correct.
+A faint or suppressed carrier can yield no estimate. Neither test demonstrates live accuracy,
+successful delivery or indefinite recovery through long outages.
 
 ## One-way format and file handling
 

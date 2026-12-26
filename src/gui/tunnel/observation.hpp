@@ -21,16 +21,22 @@ public:
     Observation(const Observation&) = delete;
     Observation& operator=(const Observation&) = delete;
 
-    // A fixed receive dial for one bounded visit. Only outside-center direct
-    // references are eligible; the caller protects all Tunnel data windows. A missing
-    // result disables observation; it never authorizes transmission.
-    std::optional<double> dial(tunnel::Mission&, double utc);
+    // A fixed receive dial for one bounded visit. Outside-center direct
+    // references and supported FM packet carriers are eligible; a nonzero
+    // preferred NORAD ID constrains the visit to that spacecraft. The caller
+    // protects Tunnel data windows. A missing result disables observation.
+    std::optional<double> dial(tunnel::Mission&, double utc, int preferred_norad = 0,
+                               std::string_view already_listening = {});
     // start_utc dates the first physical sample. Each block is at most five
     // seconds. A gap resets DSP; stale/replayed or invalid input is discarded.
-    // This path has no packet or header decoder and submits numeric peaks only.
+    // No packet fields or headers are decoded. Both paths submit numeric
+    // carrier measurements only.
     void consume(tunnel::Mission&, double start_utc, std::span<const float>,
                  bool discontinuity = false);
     void reset();
+    // End an interrupted survey visit while retaining rotation history so
+    // subsequent opportunities are shared fairly between visible references.
+    void pause();
     std::string_view target_id() const;
     std::string status() const;
 

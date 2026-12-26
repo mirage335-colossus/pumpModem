@@ -17,6 +17,13 @@ std::vector<unsigned char> render(const tunnel_ui::Waterfall& waterfall) {
     return image.pixels();
 }
 
+std::vector<unsigned char> render_map(const BitmapSource& source) {
+    BitmapImage image(480, 260, PixelFormat::rgb24);
+    source.paint(full_bitmap_request(480, 260, false, true),
+        [&](unsigned x, unsigned y, PixelBlock block) { image.blit(x, y, block); });
+    return image.pixels();
+}
+
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
@@ -62,11 +69,25 @@ void receiver_views() {
         previous=std::move(pixels);
     }
 }
+
+void map_snapshot_views() {
+    datapump::tunnel::Mission mission;
+    mission.station({30.5052,-97.8203,240});
+    const auto epoch=mission.orbit(25544)->epoch_utc()+120.;
+    const auto original=render_map(tunnel_ui::map(mission,"iss-vhf",epoch));
+    auto snapshot=mission.snapshot();
+    check(render_map(tunnel_ui::map(snapshot,"iss-vhf",epoch))==original,
+          "Operational mission snapshot changed satellite map projection");
+    snapshot.station({42.5,-71.2,0});
+    check(render_map(tunnel_ui::map(snapshot,"iss-vhf",epoch))!=original,
+          "Satellite map ignored the active mission station");
+}
 }
 
 int main() try {
     large_append_keeps_early_signal();
     receiver_views();
+    map_snapshot_views();
     std::cout << "Tunnel waterfall streaming and clear tests passed\n";
     return 0;
 } catch (const std::exception& error) {

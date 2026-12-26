@@ -12,6 +12,9 @@ struct ObservedOrbit {
     double reference_hz=0,bias_hz=0;
 };
 
+inline constexpr double observed_lifetime(int norad) {
+    return (norad==44909||norad==7530||norad==24278?7.:2.)*86400.;
+}
 bool observed_current(int norad,double verified,double utc);
 
 // Complete, independently checked local fits are distinct from the catalog,

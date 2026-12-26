@@ -6,6 +6,7 @@
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/orbit_check.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include "recovery/initial.hpp"
@@ -67,11 +68,8 @@ struct LocalOrbit {
     double verified;
     Key key;
     double bias;
-    // Validate a new pass against the frozen RF intercept, without
-    // refreshing the lifetime just because a carrier is still present.
-    double check_start=0,last_check=0,sum_squared=0;
-    unsigned checks=0;
-    double last_confirmation=0,first_rf=0;
+    // Validate later passes against the frozen RF intercept.
+    OrbitCheck check;
     bool imported=false;
 };
 struct Visit {
@@ -457,36 +455,21 @@ struct PassiveSurvey::Impl {
         }
         if(auto it=local.find(m.norad);it!=local.end()&&it->second.key==visit.key&&
            time-it->second.verified>1800.&&usable(m,it->second,time)) {
-            auto& check=it->second;
-            const auto gap=std::max(1800.,.4*orbit.period_seconds());
-            if(time-check.last_check>gap) {
-                check.check_start=time;check.checks=0;check.sum_squared=0;check.first_rf=rf;
+            auto& model=it->second;
+            const double residual=rf-freq*q-model.bias;
+            const auto outcome=model.check.observe(model.verified,orbit.period_seconds(),time,rf,residual);
+            if(outcome==OrbitCheck::Result::retire) {
+                rejected[m.norad]=model.verified;
+                local.erase(it);receive_change=true;
+                ++revision; // A stale job must not resurrect this trajectory.
+                e.track.reset();
+                return;
             }
-            if(time-check.last_check>=4.) {
-                const double residual=rf-freq*q-check.bias;
-                check.sum_squared+=residual*residual;
-                ++check.checks;check.last_check=time;
-                if(check.checks>=4&&time-check.check_start>=15.&&check.sum_squared>check.checks*30.*30.) {
-                    rejected[m.norad]=check.verified;
-                    local.erase(it);receive_change=true;
-                    ++revision; // A stale job must not resurrect this trajectory.
-                    e.track.reset();
-                    return;
-                }
-                // A good rolling orbit may already be better than a new
-                // refit. Require two fresh arcs with substantial Doppler
-                // excursion and the original (unrefitted) intercept.
-                if(check.checks>=6&&time-check.check_start>=40.&&
-                   std::abs(rf-check.first_rf)>80.&&check.sum_squared<check.checks*10.*10.&&
-                   check.check_start-check.verified>gap&&check.check_start-check.last_confirmation>gap) {
-                    if(check.last_confirmation>check.verified) {
-                        check.verified=time;
-                        seeds.insert_or_assign(m.norad,std::pair{check.orbit,time});
-                        check.imported=false;
-                        receive_change=true;
-                    }
-                    check.last_confirmation=time;
-                }
+            if(outcome==OrbitCheck::Result::renew) {
+                model.verified=time;
+                seeds.insert_or_assign(m.norad,std::pair{model.orbit,time});
+                model.imported=false;
+                receive_change=true;
             }
         }
         const auto& parent=parents.at(m.norad);

@@ -1,6 +1,12 @@
 #include "datapump/tunnel/mission.hpp"
 
 #include "datapump/satellite/gp.hpp"
+#include "datapump/satellite/fitting.hpp"
+#include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/orbit_check.hpp"
+#include <future>
+#include <deque>
+#include <set>
 #include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -38,15 +44,21 @@ constexpr std::array relay_catalog{
 };
 constexpr std::array targets{
     AcquisitionTarget{"iss-vhf", "ISS VHF packet carrier", 25544, 145825000, false,
-                      "Intermittent relay carrier; receive centering only, never a stable orbit reference."},
+                      "Regenerated FM center only. Shared VHF channel requires separation from SONATE-2."},
     AcquisitionTarget{"iss-uhf", "ISS UHF packet carrier", 25544, 437825000, false,
                       "Intermittent alternate ARISS carrier; verify the active service."},
+    AcquisitionTarget{"iss-voice", "ISS FM repeater", 25544, 437800000, false,
+                      "Supplementary receive-only FM center, independent of packet activation."},
+    AcquisitionTarget{"iss-sstv", "ISS VHF voice / SSTV", 25544, 145800000, false,
+                      "Intermittent receive-only FM center. No image or voice content is decoded."},
     AcquisitionTarget{"sonate-2", "SONATE-2 APRS carrier", 59112, 145825000, false,
-                      "Only during announced activation; relay carrier supplies receive centering only."},
+                      "Intermittent packet service. Keep its RF intercept separate from CW."},
     AcquisitionTarget{"sonate-cw", "SONATE-2 CW beacon", 59112, 145840000, true,
                       "Sporadic CW beacon, not a continuously available reference; require measured Doppler motion and later passes."},
     AcquisitionTarget{"ao-129", "AO-129 GMSK carrier", 101098, 435900000, false,
                       "Numeric carrier observation only; no CCSDS or packet decoding is performed."},
+    AcquisitionTarget{"ao-129-cw", "AO-129 CW beacon", 101098, 435900000, true,
+                      "Listen for narrow CW only. No GMSK center estimate from a partial sideband."},
     AcquisitionTarget{"rs-44-cw", "RS-44 CW beacon", 44909, 435605000, true,
                       "Additional receive-only direct reference; not a Tunnel relay."},
     AcquisitionTarget{"ao-7-cw", "AO-7 CW beacon", 7530, 145977500, true,
@@ -76,9 +88,17 @@ const AcquisitionTarget* target(std::string_view id) {
     const auto it = std::ranges::find(targets, id, &AcquisitionTarget::id);
     return it == targets.end() ? nullptr : &*it;
 }
+bool fm_reference(const AcquisitionTarget& t) {
+    if (t.id == "iss-voice" || t.id == "iss-sstv") return true;
+    const auto* r = relay(t.id);
+    return r && r->format == RelayFormat::ax25_afsk1200_fm;
+}
 bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf) {
     const double q = 1. - p.range_rate_km_s / light_km_s;
     if (!satellite::beacon_candidate(t.norad, t.frequency_hz, rf, q, false)) return false;
+    // An FM digipeater regenerates its own RF carrier. Linear relay
+    // passband tones can instead contain arbitrary ground station offsets.
+    if (fm_reference(t)) return true;
     // A nearby relay return can carry arbitrary station modulation. It is
     // never a direct reference, even when it has apparent Doppler motion.
     for (const auto& mode : satellite::catalog())
@@ -165,12 +185,15 @@ struct Mission::Impl {
         // at least four seconds. Their original UTC and absolute RF survive save.
         std::vector<std::pair<double, double>> samples;
         double last = -1;
+        struct Hit { double utc, rf, residual; };
+        std::deque<Hit> pending;
         Evidence(int norad, double frequency) : track(norad, frequency) {}
     };
     struct CachedPasses {
         double since, minimum, horizon;
         satellite::Adjustment adjustment;
         std::vector<Pass> passes;
+        double verified;
     };
     Site site{};
     std::uint64_t receiver_tag = 0;
@@ -178,14 +201,72 @@ struct Mission::Impl {
     std::map<int, satellite::Orbit> orbits;
     std::map<std::string, Evidence, std::less<>> evidence;
     std::map<int, satellite::Adjustment> corrections;
+    std::map<int, satellite::Adjustment> imported;
+    std::map<int, Elements> disk;
+    std::filesystem::path disk_directory;
+    std::map<int, satellite::ObservedOrbit> observed;
+    std::map<int, satellite::OrbitCheck> checks;
+    std::map<int, double> rejected;
+    std::set<int> unpublished, withdrawals;
+    satellite::ObservedStore store;
+    struct Result {
+        int id;
+        std::uint64_t generation;
+        double utc, hz;
+        bool primary;
+        std::optional<satellite::Adjustment> phase;
+        std::optional<satellite::fitting::InitialOrbit> model;
+    };
+    std::map<int, std::uint64_t> generation;
+    std::future<Result> job;
+    bool changed = false;
     mutable std::map<int, CachedPasses> forecasts;
     std::vector<std::string> warnings;
     mutable bool learning_dirty = false;
 
+    satellite::Predictions context() const {
+        satellite::Predictions data;
+        data.site = site;
+        data.receiver_tag = receiver_tag;
+        data.elements = elements;
+        return data;
+    }
+    const satellite::ObservedOrbit* active(int id, double utc) const {
+        const auto it = observed.find(id);
+        return it != observed.end() && satellite::observed_current(id, it->second.verified, utc)
+            ? &it->second : nullptr;
+    }
+    void invalidate(int id) {
+        ++generation[id];
+        forecasts.erase(id);
+        checks.erase(id);
+        changed = true;
+    }
+    void apply(Result r) {
+        if (r.generation != generation[r.id]) return;
+        if (r.model && r.utc > rejected[r.id]) {
+            observed.insert_or_assign(r.id, satellite::ObservedOrbit{
+                r.model->orbit, r.utc, r.hz, r.model->bias_hz[0]});
+            unpublished.insert(r.id);
+            invalidate(r.id);
+        }
+        if (r.primary) {
+            if (r.phase) corrections.insert_or_assign(r.id, *r.phase);
+            else corrections.erase(r.id);
+            forecasts.erase(r.id);
+            changed = true;
+        }
+    }
     Impl() {
         for (const auto& [id, e] : elements) if (known(id)) orbits.emplace(id, satellite::Orbit(e));
     }
     void clear_learning() {
+        for (const auto& [id, orbit] : orbits) invalidate(id);
+        observed.clear();
+        imported.clear();
+        unpublished.clear();
+        rejected.clear();
+        withdrawals.clear();
         evidence.clear();
         corrections.clear();
         forecasts.clear();
@@ -196,8 +277,13 @@ struct Mission::Impl {
             const auto* t = target(it->first);
             if (t && t->norad == id) it = evidence.erase(it); else ++it;
         }
+        invalidate(id);
+        observed.erase(id);
+        imported.erase(id);
         corrections.erase(id);
-        forecasts.erase(id);
+        rejected.erase(id);
+        unpublished.erase(id);
+        withdrawals.erase(id);
     }
     int merge(const std::map<int, Elements>& incoming) {
         // Parsing constructs and validates all candidates before publication.
@@ -253,24 +339,97 @@ int Mission::import_elements(std::string_view text) {
         throw std::invalid_argument("No elements for a Tunnel or maintenance target");
     return impl_->merge(incoming);
 }
-int Mission::reload(const std::filesystem::path& directory) {
+int Mission::reload(const std::filesystem::path& directory, double utc) {
+    if (std::isnan(utc)) utc = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    valid_utc(utc);
     const auto data = satellite::load_latest(directory, fallback_elements());
-    impl_->warnings = data.warnings;
-    const int count = impl_->merge(data.elements);
-    // Existing ISS/direct-reference learning remains usable only with its
-    // exact shared parent, station and receiver context.
-    if (impl_->receiver_tag && data.receiver_tag == impl_->receiver_tag && data.site == impl_->site) {
+    auto& d = *impl_;
+    d.warnings = data.warnings;
+    int count = d.merge(data.elements);
+    // Removing a bad incremental update should work without restarting.
+    // Do not roll back an independently imported newer parent.
+    if (d.disk_directory != directory) {
+        d.disk.clear();
+        d.disk_directory = directory;
+    }
+    for (const auto& [id, old] : d.disk) {
+        if (!known(id) || !data.elements.contains(id) || d.elements.at(id) != old ||
+            old == data.elements.at(id)) continue;
+        d.clear_learning(id);
+        d.elements.at(id) = data.elements.at(id);
+        d.orbits.at(id) = satellite::Orbit(d.elements.at(id));
+        ++count;
+    }
+    d.disk = data.elements;
+    d.imported.clear();
+    if (d.receiver_tag && data.receiver_tag == d.receiver_tag && data.site == d.site && data.radius_miles == 5) {
         for (const auto& [id, a] : data.adjustments) {
-            const auto found = data.elements.find(id);
-            if (!known(id) || found == data.elements.end() || impl_->elements.at(id) != found->second) continue;
-            const auto old = impl_->corrections.find(id);
-            if (old == impl_->corrections.end() || old->second.reference_utc < a.reference_utc) {
-                impl_->corrections.insert_or_assign(id, a);
-                impl_->forecasts.erase(id);
-            }
+            if (known(id) && data.elements.contains(id) && d.elements.at(id) == data.elements.at(id))
+                d.imported.emplace(id, a);
         }
     }
+    auto next = d.store.read(directory, d.context(), utc, true);
+    std::erase_if(next, [&](const auto& pair) {
+        return !known(pair.first) || pair.second.verified <= d.rejected[pair.first];
+    });
+    for (const auto& [id, old] : d.observed) {
+        if (d.unpublished.contains(id) && satellite::observed_current(id, old.verified, utc) &&
+            (!next.contains(id) || next.at(id).verified < old.verified))
+            next.insert_or_assign(id, old);
+        else d.unpublished.erase(id);
+        if (!next.contains(id)) d.invalidate(id);
+    }
+    for (const auto& [id, fit] : next) {
+        auto prior = d.observed.find(id);
+        if (prior == d.observed.end() || prior->second.verified != fit.verified ||
+            prior->second.orbit.gp() != fit.orbit.gp() || prior->second.bias_hz != fit.bias_hz ||
+            prior->second.reference_hz != fit.reference_hz) d.invalidate(id);
+    }
+    d.observed = std::move(next);
     return count;
+}
+Mission Mission::snapshot() const {
+    Mission view;
+    auto& v = *view.impl_;
+    v.site = impl_->site;
+    v.receiver_tag = impl_->receiver_tag;
+    v.elements = impl_->elements;
+    v.orbits = impl_->orbits;
+    v.observed = impl_->observed;
+    v.imported = impl_->imported;
+    v.unpublished = impl_->unpublished;
+    v.rejected = impl_->rejected;
+    v.disk = impl_->disk;
+    v.disk_directory = impl_->disk_directory;
+    v.corrections = impl_->corrections;
+    v.warnings = impl_->warnings;
+    return view;
+}
+bool Mission::poll_learning() {
+    if (impl_->job.valid() && impl_->job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        impl_->apply(impl_->job.get());
+    return std::exchange(impl_->changed, false);
+}
+void Mission::finish_learning() {
+    if (impl_->job.valid()) impl_->apply(impl_->job.get());
+}
+std::optional<satellite::Orbit> Mission::tracking_orbit(int id, double utc) const {
+    if (const auto* active = impl_->active(id, utc)) return active->orbit;
+    return orbit(id);
+}
+double Mission::receive_bias(std::string_view id, double utc) const {
+    const auto* t = target(id);
+    if (!t) return 0;
+    const auto* fit = impl_->active(t->norad, utc);
+    return fit && fit->reference_hz == t->frequency_hz ? fit->bias_hz : 0.;
+}
+bool Mission::prediction_valid(int id, double from, double through) const {
+    if (!(from >= 0 && through >= from && through < 253402300800.)) return false;
+    if (const auto* active = impl_->active(id, from))
+        return satellite::observed_current(id, active->verified, through);
+    if (const auto phase = correction(id, from)) return phase->current(through);
+    const auto parent = orbit(id);
+    return parent && from >= parent->epoch_utc() - 7*86400. && through < parent->epoch_utc() + 7*86400.;
 }
 const std::vector<std::string>& Mission::warnings() const { return impl_->warnings; }
 satellite::OrbitalFiles Mission::export_elements() const {
@@ -279,8 +438,16 @@ satellite::OrbitalFiles Mission::export_elements() const {
     return satellite::orbital_files(selected, false);
 }
 std::optional<satellite::Adjustment> Mission::correction(int norad, double utc) const {
-    const auto it = impl_->corrections.find(norad);
-    return it != impl_->corrections.end() && it->second.current(utc) ? std::optional{it->second} : std::nullopt;
+    if (impl_->active(norad, utc)) return {};
+    std::optional<satellite::Adjustment> best;
+    for (const auto* source : {&impl_->corrections, &impl_->imported}) {
+        const auto it = source->find(norad);
+        const auto retired = impl_->rejected.find(norad);
+        if (it != source->end() && it->second.current(utc) &&
+            (retired == impl_->rejected.end() || it->second.reference_utc > retired->second) &&
+            (!best || it->second.reference_utc > best->reference_utc)) best = it->second;
+    }
+    return best;
 }
 Forecast Mission::forecast(std::string_view id, double utc, double minimum, double horizon) const {
     valid_utc(utc);
@@ -292,20 +459,41 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
     Forecast result;
     const auto found = impl_->orbits.find(r->norad);
     if (found == impl_->orbits.end()) return result;
-    const auto& orbit = found->second;
-    result.element_age_days = (utc - orbit.epoch_utc()) / 86400.;
+    const auto* model = impl_->active(r->norad, utc);
+    const auto& orbit = model ? model->orbit : found->second;
+    result.element_age_days = (utc - found->second.epoch_utc()) / 86400.;
     const auto adjustment = correction(r->norad, utc);
-    result.corrected = adjustment.has_value();
+    result.observed = model != nullptr;
+    result.corrected = result.observed || adjustment.has_value();
+    result.valid_until_utc = model ? model->verified + satellite::observed_lifetime(r->norad)
+        : adjustment ? adjustment->reference_utc + satellite::Adjustment::lifetime
+                     : orbit.epoch_utc() + 7*86400.;
     result.look = satellite::adjusted_position(orbit, utc, impl_->site, adjustment.value_or(satellite::Adjustment{}));
-    if (result.look) result.tuning = doppler_tuning(*r, result.look->range_rate_km_s);
+    if (result.look) {
+        result.tuning = doppler_tuning(*r, result.look->range_rate_km_s);
+        const auto bias = receive_bias(id, utc);
+        result.tuning->downlink_hz += bias;
+        result.tuning->downlink_offset_hz += bias;
+    }
     horizon = std::min(horizon, satellite::pass_forecast_seconds);
     auto cached = impl_->forecasts.find(r->norad);
     const auto a = adjustment.value_or(satellite::Adjustment{});
     if (cached == impl_->forecasts.end() || utc < cached->second.since || utc - cached->second.since >= 30 ||
-        minimum != cached->second.minimum || horizon != cached->second.horizon || a != cached->second.adjustment) {
-        auto passes = satellite::predict_passes(orbit, impl_->site, utc, horizon, a, minimum);
+        minimum != cached->second.minimum || horizon != cached->second.horizon || a != cached->second.adjustment ||
+        cached->second.verified != (model ? model->verified : 0.)) {
+        const auto span = model ? std::min(horizon, result.valid_until_utc - utc) : horizon;
+        auto passes = satellite::predict_passes(orbit, impl_->site, utc, span, a, minimum);
+        if (model && span < horizon) {
+            for (auto& pass : passes) pass.end_utc = std::min(pass.end_utc, result.valid_until_utc);
+            auto future = satellite::predict_passes(found->second, impl_->site, result.valid_until_utc,
+                horizon - span, correction(r->norad, result.valid_until_utc).value_or(satellite::Adjustment{}), minimum);
+            for (auto pass : future) {
+                pass.start_utc = std::max(pass.start_utc, result.valid_until_utc);
+                passes.push_back(pass);
+            }
+        }
         cached = impl_->forecasts.insert_or_assign(r->norad,
-            Impl::CachedPasses{utc, minimum, horizon, a, std::move(passes)}).first;
+            Impl::CachedPasses{utc, minimum, horizon, a, std::move(passes), model ? model->verified : 0.}).first;
     }
     result.passes = cached->second.passes;
     for (const auto& pass : result.passes) {
@@ -320,7 +508,7 @@ std::vector<MapPosition> Mission::map_positions(double utc) const {
     for (const auto& r : relay_catalog) {
         // ISS's frequency alternatives are one physical map object.
         if (std::ranges::any_of(result, [&](const auto& p) { return p.norad == r.norad; })) continue;
-        const auto o = orbit(r.norad);
+        const auto o = tracking_orbit(r.norad, utc);
         if (o) if (auto p = satellite::adjusted_position(*o, utc, impl_->site,
                 correction(r.norad, utc).value_or(satellite::Adjustment{})))
             result.push_back({r.id, r.norad, *p});
@@ -333,7 +521,7 @@ std::vector<Acquisition> Mission::acquisition(double utc, double minimum, double
         throw std::invalid_argument("Invalid Tunnel acquisition elevations");
     std::vector<Acquisition> result;
     for (const auto& t : targets) {
-        const auto o = orbit(t.norad);
+        const auto o = tracking_orbit(t.norad, utc);
         if (!o) continue;
         const auto p = satellite::adjusted_position(*o, utc, impl_->site,
             correction(t.norad, utc).value_or(satellite::Adjustment{}));
@@ -341,6 +529,22 @@ std::vector<Acquisition> Mission::acquisition(double utc, double minimum, double
         result.push_back({t, *p, t.frequency_hz * (1. - p->range_rate_km_s / light_km_s), p->elevation_deg < center});
     }
     return result;
+}
+bool Mission::ambiguous(const AcquisitionTarget& t, double time, double rf) const {
+    if (fm_reference(t)) {
+        // The VHF packet channel is shared. A dial selection is not an
+        // identity measurement. Reject a hit fitting another visible relay.
+        for (const auto& r : relay_catalog) {
+            if (r.norad == t.norad || r.downlink_hz != t.frequency_hz) continue;
+            const auto other = tracking_orbit(r.norad, time);
+            if (!other) continue;
+            const auto rival = satellite::adjusted_position(*other, time, impl_->site,
+                correction(r.norad, time).value_or(satellite::Adjustment{}));
+            if (rival && rival->elevation_deg >= 0 && std::abs(rf -
+                r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= 1000.) return true;
+        }
+    }
+    return false;
 }
 MaintenanceResult Mission::observe(const Observation& observation) {
     MaintenanceResult result;
@@ -350,36 +554,95 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         observation.received_rf_hz > 1.e11 ||
         std::abs(observation.received_rf_hz - t->frequency_hz) > t->frequency_hz * 100.e-6 + 5000.)
         return result;
-    const auto o = orbit(t->norad);
-    if (!o) return result;
-    const auto p = o->at(observation.utc, impl_->site);
-    if (!p || p->elevation_deg < 0 || (t->direct_reference && !direct_sample(*t, *p, observation.received_rf_hz))) return result;
-    auto [it, inserted] = impl_->evidence.try_emplace(std::string(t->id), t->norad, t->frequency_hz);
-    auto& evidence = it->second;
-    // A time reversal or duplicate callback must not manufacture evidence.
-    if (observation.utc <= evidence.last) return result;
-    evidence.last = observation.utc;
+    const double time = observation.utc, rf = observation.received_rf_hz;
+    const auto o = tracking_orbit(t->norad, time);
+    if (!o || (!t->direct_reference && !fm_reference(*t))) return result;
+    if (fm_reference(*t) && !observation.physical_audio_hz) return result;
+    if ((observation.physical_audio_hz && !std::isfinite(*observation.physical_audio_hz)) ||
+        (observation.peak_db && !std::isfinite(*observation.peak_db))) return result;
+    const auto p = satellite::adjusted_position(*o, time, impl_->site,
+        correction(t->norad, time).value_or(satellite::Adjustment{}));
+    if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf)) return result;
+    if (ambiguous(*t, time, rf)) return result;
+    auto& d = *impl_;
+    auto& e = d.evidence.try_emplace(std::string(t->id), t->norad, t->frequency_hz).first->second;
+    if (time <= e.last) return result;
+    e.last = time;
     const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
-    result.motion = evidence.track.observe(observation.utc, observation.received_rf_hz, predicted, false,
-        observation.physical_audio_hz, observation.peak_db);
-    result.receive_bias_hz = evidence.track.bias(observation.utc);
-    if (result.motion != satellite::BeaconTrack::Motion::moving || !impl_->receiver_tag || !t->direct_reference)
+    result.motion = e.track.observe(time, rf, predicted, false, observation.physical_audio_hz, observation.peak_db);
+    result.receive_bias_hz = e.track.bias(time);
+    while (!e.pending.empty() && (time - e.pending.front().utc > 90. || e.pending.size() >= 192))
+        e.pending.pop_front();
+    if (result.motion == satellite::BeaconTrack::Motion::provisional)
+        e.pending.push_back({time, rf, rf - predicted});
+    if (result.motion != satellite::BeaconTrack::Motion::moving || e.track.disputed(time) || !d.receiver_tag)
         return result;
-    const auto old = correction(t->norad, observation.utc);
-    auto fit = evidence.recovery.prepare(*o, impl_->site, t->frequency_hz, observation.utc,
-                                         observation.received_rf_hz, old, 0);
-    const auto saved = evidence.recovery.samples();
-    if (saved != evidence.samples) impl_->learning_dirty = true;
-    evidence.samples = saved;
-    if (fit) {
-        result.fit_attempted = true;
-        const auto checked = fit();
-        impl_->forecasts.erase(t->norad);
-        if (checked) {
-            impl_->corrections.insert_or_assign(t->norad, *checked);
-            result.validated = true;
-        } else impl_->corrections.erase(t->norad);
+    const auto& parent = d.orbits.at(t->norad);
+    // Include early, compatible bursts only after the moving arc is
+    // confirmed. In particular, three separated packets need not become
+    // just the last sample. Never replace the absolute RF by a centered RF.
+    satellite::Recovery::Fit fit;
+    const auto add = [&](double utc, double hz) {
+        // Onset samples are live. seed() marks a restored holdout as
+        // previously used and would silently suppress a late first fit.
+        auto job = e.recovery.prepare(parent, d.site, t->frequency_hz, utc, hz, correction(t->norad, utc), 5);
+        if (job) fit = std::move(job);
+    };
+    if (e.track.onset()) {
+        for (const auto& hit : e.pending) {
+            // The tracker's onset marks only the last ten seconds. A
+            // keyed reference can have several silent intervals in the
+            // same confirmed 90-second arc. Retain its agreeing hits.
+            if (time - hit.utc >= 4. &&
+                std::abs(hit.residual - (rf - predicted)) <= 12.)
+                add(hit.utc, hit.rf);
+        }
     }
+    e.pending.clear();
+    if (auto* active = d.active(t->norad, time); active &&
+        active->reference_hz == t->frequency_hz && time - active->verified > 1800.) {
+        const auto check = d.checks[t->norad].observe(active->verified, o->period_seconds(), time, rf,
+                                                       rf - predicted - active->bias_hz);
+        if (check == satellite::OrbitCheck::Result::retire) {
+            d.rejected[t->norad] = active->verified;
+            d.withdrawals.insert(t->norad);
+            d.unpublished.erase(t->norad);
+            d.observed.erase(t->norad);
+            d.corrections.erase(t->norad);
+            d.invalidate(t->norad);
+            e.track.reset();
+            return result;
+        }
+        if (check == satellite::OrbitCheck::Result::renew) {
+            d.observed.at(t->norad).verified = time;
+            d.unpublished.insert(t->norad);
+            d.invalidate(t->norad);
+            result.validated = true;
+        }
+    }
+    add(time, rf);
+    const auto saved = e.recovery.samples();
+    if (saved != e.samples) d.learning_dirty = true;
+    e.samples = saved;
+    if (!fit || d.job.valid()) return result;
+    result.fit_attempted = true;
+    // One independent, bounded fit. Refine the operational orbit, but
+    // always bind both measurements and eventual publication to the
+    // original parent. Never mix different transmitter intercepts.
+    auto work = [r = Impl::Result{t->norad, d.generation[t->norad], time, t->frequency_hz,
+                                  t->direct_reference, {}, {}},
+                 fit = std::move(fit), initial = *o, site = d.site,
+                 arcs = e.recovery.samples(satellite::Recovery::History::complete)]() mutable {
+        const bool confirm = r.utc - initial.epoch_utc() >= 6. * 86400.;
+        r.model = satellite::fitting::refresh_orbit(initial, site, r.hz, arcs, {}, nullptr, nullptr, confirm);
+        if (r.primary && !r.model) r.phase = fit();
+        return r;
+    };
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+    d.job = std::async(std::launch::async, std::move(work));
+#else
+    d.apply(work());
+#endif
     return result;
 }
 std::size_t Mission::observation_count(std::string_view id) const {
@@ -396,7 +659,7 @@ void Mission::save_learning(const std::filesystem::path& file) const {
     out << "DATAPUMP-TUNNEL-OBSERVATIONS 1\n" << impl_->receiver_tag << ' ' << impl_->site.latitude_deg << ' '
         << impl_->site.longitude_deg << ' ' << impl_->site.altitude_m << '\n';
     for (const auto& t : targets) {
-        if (!t.direct_reference) continue;
+        if (!t.direct_reference && !fm_reference(t)) continue;
         const auto it = impl_->evidence.find(t.id);
         if (it == impl_->evidence.end() || it->second.samples.empty()) continue;
         const auto gp = satellite::gp_kvn(impl_->orbits.at(t.norad).gp());
@@ -444,6 +707,20 @@ std::filesystem::path Mission::save_learning(const std::filesystem::path& direct
         << '-' << std::setw(2) << unsigned(date.day()) << '-' << std::setw(2) << clock.hours().count()
         << '_' << std::setw(2) << clock.minutes().count();
     std::filesystem::create_directories(directory);
+    auto& d = *impl_;
+    const auto scope = d.context();
+    // Each spacecraft gets an independent checked pair. Neither raw bursts
+    // nor a phase-only fit can be mistaken for new mean elements.
+    for (const int id : d.withdrawals) {
+        if (satellite::observed_current(id, d.rejected.at(id), utc))
+            d.store.reject(directory, scope, id, d.rejected.at(id), utc);
+    }
+    d.withdrawals.clear();
+    for (const int id : d.unpublished) {
+        if (const auto* model = d.active(id, utc))
+            d.store.save(directory, scope, {{id, *model}}, utc);
+    }
+    d.unpublished.clear();
     int highest = -1;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (const auto key = learning_key(entry.path().filename().string()); key && key->first == prefix.str())
@@ -464,6 +741,9 @@ std::filesystem::path Mission::save_learning(const std::filesystem::path& direct
 
 }
 std::size_t Mission::load_learning(const std::filesystem::path& file, double as_of) {
+    return restore(file, as_of, false);
+}
+std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bool incremental) {
     if (std::isnan(as_of)) as_of = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     valid_utc(as_of);
     if (!satellite::local_path(file) || !std::filesystem::is_regular_file(std::filesystem::symlink_status(file)))
@@ -494,15 +774,23 @@ std::size_t Mission::load_learning(const std::filesystem::path& file, double as_
         if (line != "REFERENCE" || !(in >> id >> size >> count) || size > 4096 || !size || count > 96 || !count ||
             restored.contains(id)) throw std::invalid_argument("Invalid Tunnel reference record");
         const auto* t = target(id);
-        if (!t || !t->direct_reference || in.get() != '\n')
+        if (!t || (!t->direct_reference && !fm_reference(*t)) || in.get() != '\n')
             throw std::invalid_argument("Unknown Tunnel direct reference");
         std::string gp(size, '\0');
         in.read(gp.data(), static_cast<std::streamsize>(size));
         if (!in) throw std::invalid_argument("Incomplete Tunnel parent elements");
-        const auto parent = satellite::parse_gp_kvn(gp);
-        if (parent.size() != 1 || !parent.contains(t->norad) ||
-            satellite::Orbit(parent.at(t->norad)).gp() != impl_->orbits.at(t->norad).gp())
-            throw std::invalid_argument("Tunnel observation parent differs");
+        // A newer compatible snapshot already supplies this reference.
+        // Check framing and bounded measurements, but avoid reinitializing
+        // SGP4 for every duplicate in a long-running station's history.
+        bool compatible = !incremental || !impl_->evidence.contains(id);
+        if (compatible) {
+            const auto parent = satellite::parse_gp_kvn(gp);
+            if (parent.size() != 1 || !parent.contains(t->norad))
+                throw std::invalid_argument("Invalid Tunnel observation parent");
+            compatible = satellite::Orbit(parent.at(t->norad)).gp() == impl_->orbits.at(t->norad).gp();
+            if (!compatible && !incremental)
+                throw std::invalid_argument("Tunnel observation parent differs");
+        }
         auto& samples = restored[id];
         double previous_utc = -1;
         for (std::size_t i = 0; i < count; ++i) {
@@ -513,11 +801,14 @@ std::size_t Mission::load_learning(const std::filesystem::path& file, double as_
                 std::abs(rf - t->frequency_hz) > t->frequency_hz * 100.e-6 + 5000. ||
                 (previous_utc >= 0 && utc - previous_utc < 4.))
                 throw std::invalid_argument("Invalid Tunnel measurements");
-            const auto position = impl_->orbits.at(t->norad).at(utc, impl_->site);
-            if (!position || position->elevation_deg < 0 || !direct_sample(*t, *position, rf))
+            if (!satellite::plausible_beacon_sample(t->norad, t->frequency_hz, rf))
                 throw std::invalid_argument("Tunnel measurement outside direct reference window");
             previous_utc = utc;
-            if (utc <= as_of) samples.emplace_back(utc, rf);
+            if (compatible && utc <= as_of) samples.emplace_back(utc, rf);
+        }
+        if (incremental && (samples.empty() || impl_->evidence.contains(id))) {
+            samples.clear();
+            continue;
         }
         // Files are local numeric evidence, not a claim that the physical
         // carrier moved. Reconstruct motion screening before fitting. Mark
@@ -527,7 +818,13 @@ std::size_t Mission::load_learning(const std::filesystem::path& file, double as_
         std::vector<double> residual;
         for (std::size_t i = 0; i < samples.size(); ++i) {
             const auto [utc, rf] = samples[i];
-            const auto p = impl_->orbits.at(t->norad).at(utc, impl_->site);
+            const auto& model = impl_->observed.contains(t->norad) ?
+                impl_->observed.at(t->norad).orbit : impl_->orbits.at(t->norad);
+            const auto p = model.at(utc, impl_->site);
+            if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf) || ambiguous(*t, utc, rf)) {
+                residual.push_back(std::numeric_limits<double>::infinity());
+                continue;
+            }
             const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
             residual.push_back(rf - predicted);
             if (screen.observe(utc, rf, predicted) == satellite::BeaconTrack::Motion::moving) {
@@ -542,28 +839,28 @@ std::size_t Mission::load_learning(const std::filesystem::path& file, double as_
         samples = std::move(screened);
     }
     if (line != "END" || (in >> line)) throw std::invalid_argument("Trailing or incomplete Tunnel observations");
-    // Reconstruct through the actual native fitter. No serialized claim of
+    // Seed the native fitter with screened history. No serialized claim of
     // validity or correction is trusted, and a failed parse changes nothing.
     std::size_t count = 0;
     for (const auto& [id, samples] : restored) {
+        if (incremental && samples.empty()) continue;
         impl_->evidence.erase(id);
         const auto* t = target(id);
-        impl_->corrections.erase(t->norad);
+        ++impl_->generation[t->norad];
+        if (!incremental && t->direct_reference) impl_->corrections.erase(t->norad);
         impl_->forecasts.erase(t->norad);
         auto [it, inserted] = impl_->evidence.try_emplace(id, t->norad, t->frequency_hz);
         auto& evidence = it->second;
         for (auto [utc, rf] : samples) {
             const auto& o = impl_->orbits.at(t->norad);
-            const auto p = o.at(utc, impl_->site);
+            const auto& model = impl_->observed.contains(t->norad) ?
+                impl_->observed.at(t->norad).orbit : o;
+            const auto p = model.at(utc, impl_->site);
             if (!p || p->elevation_deg < 0) continue;
-            // Saved samples were motion-screened at collection; replay still
-            // needs independent geometric passes and a held-out fit.
-            auto fit = evidence.recovery.prepare(o, impl_->site, t->frequency_hz, utc, rf, correction(t->norad, utc), 0);
-            if (fit) {
-                const auto checked = fit();
-                if (checked) impl_->corrections.insert_or_assign(t->norad, *checked);
-                else impl_->corrections.erase(t->norad);
-            }
+            // A restart must not present old validation passes again,
+            // especially after a shared fit was withdrawn. New live data
+            // are needed to qualify a fresh trajectory.
+            evidence.recovery.seed(o, impl_->site, t->frequency_hz, utc, rf);
             evidence.samples = evidence.recovery.samples();
             evidence.last = utc;
             evidence.track.observe(utc, rf, t->frequency_hz * (1. - p->range_rate_km_s / light_km_s));
@@ -571,7 +868,7 @@ std::size_t Mission::load_learning(const std::filesystem::path& file, double as_
         }
         evidence.track.recheck_saved_arc();
     }
-    impl_->learning_dirty = false;
+    if (!incremental) impl_->learning_dirty = false;
     return count;
 }
 std::size_t Mission::load_learning_directory(const std::filesystem::path& directory, double as_of) {
@@ -581,22 +878,39 @@ std::size_t Mission::load_learning_directory(const std::filesystem::path& direct
         if (ec) throw std::filesystem::filesystem_error("Inspect Tunnel observations", directory, ec);
         return 0;
     }
-    std::vector<std::pair<std::pair<std::string, unsigned>, std::filesystem::path>> files;
+    // Long-running stations keep many incremental events. Bound work to
+    // recent candidates instead of disabling all maintenance at event 4097.
+    std::map<std::pair<std::string, unsigned>, std::filesystem::path, std::greater<>> files;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         const auto key = learning_key(entry.path().filename().string());
         if (!key) continue;
-        if (files.size() >= 4096) throw std::invalid_argument("Too many Tunnel observation events");
-        files.emplace_back(*key, entry.path());
+        files.emplace(*key, entry.path());
+        if (files.size() > 4096) files.erase(std::prev(files.end()));
     }
-    std::ranges::sort(files, std::greater<>{});
+    // Newest compatible evidence wins independently per reference. Never
+    // replace a newer live arc by replaying it from an older snapshot.
+    // Restore into an isolated staging set so reading an unrelated or
+    // older directory cannot discard unsaved live measurements.
+    auto staged = snapshot();
+    std::size_t count = 0;
     for (const auto& [key, file] : files) {
-        try { return load_learning(file, as_of); }
+        try {
+            count += staged.restore(file, as_of, true);
+            if (std::ranges::all_of(targets, [&](const AcquisitionTarget& t) {
+                return (!t.direct_reference && !fm_reference(t)) || staged.impl_->evidence.contains(t.id);
+            })) break;
+        }
         catch (const std::exception& e) {
             if (impl_->warnings.size() < 32) impl_->warnings.push_back("Skipped " + file.filename().string() + ": " + e.what());
         }
     }
-    return 0;
+    for (auto& [id, evidence] : staged.impl_->evidence) {
+        const auto current = impl_->evidence.find(id);
+        if (current != impl_->evidence.end() && current->second.last >= evidence.last) continue;
+        impl_->evidence.insert_or_assign(id, std::move(evidence));
+    }
+    return count;
 }
-bool Mission::learning_changed() const { return impl_->learning_dirty; }
+bool Mission::learning_changed() const { return impl_->learning_dirty || !impl_->unpublished.empty() || !impl_->withdrawals.empty(); }
 
 } // namespace datapump::tunnel

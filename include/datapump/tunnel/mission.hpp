@@ -62,7 +62,8 @@ struct Forecast {
     std::vector<Pass> passes;
     std::optional<Tuning> tuning;
     double element_age_days = 0;
-    bool corrected = false;
+    bool corrected = false, observed = false;
+    double valid_until_utc = 0;
 };
 struct MapPosition {
     std::string_view relay_id;
@@ -120,7 +121,19 @@ public:
     int import_elements(std::string_view text);
     // Read timestamped updater events from the configured local directory. Missing
     // directories are harmless. Paths must be local; no network is performed.
-    int reload(const std::filesystem::path& directory);
+    int reload(const std::filesystem::path& directory,
+               double as_of_utc = std::numeric_limits<double>::quiet_NaN());
+    // One checked trajectory per spacecraft, shared by aliases. Raw orbit()
+    // remains the immutable publication used to bind independent measurements.
+    std::optional<satellite::Orbit> tracking_orbit(int norad, double utc) const;
+    // Frozen intercept belongs to exactly one RF source. It can move a
+    // receive dial, never a TX center or a different downlink on this orbit.
+    double receive_bias(std::string_view target_id, double utc) const;
+    bool prediction_valid(int norad, double from_utc, double through_utc) const;
+    Mission snapshot() const;
+    // Poll on the serial receiver owner. Drain on shutdown, never in a capture callback.
+    bool poll_learning();
+    void finish_learning();
     const std::vector<std::string>& warnings() const;
     // Sanitized numeric measurements are bound to exact parent GP, receiver
     // and station. Restoration replays screening and validation; it never
@@ -142,13 +155,15 @@ public:
                       double horizon_seconds = satellite::pass_forecast_seconds) const;
     std::vector<MapPosition> map_positions(double utc) const;
     // Extra direct references and relay carriers can be visited away from
-    // culmination. Burst relays provide RX centering only, never an orbit fit.
+    // culmination. Regenerated packet carriers require independent later passes.
     std::vector<Acquisition> acquisition(double utc, double minimum_elevation_deg = 5,
                                          double center_exclusion_deg = 60) const;
     MaintenanceResult observe(const Observation&);
     std::optional<satellite::Adjustment> correction(int norad, double utc) const;
     std::size_t observation_count(std::string_view target_id) const;
 private:
+    bool ambiguous(const AcquisitionTarget&, double utc, double rf) const;
+    std::size_t restore(const std::filesystem::path&, double as_of_utc, bool incremental);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -1,4 +1,4 @@
-#include "initial.hpp"
+#include "datapump/satellite/fitting.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace datapump::gui::recovery_ui {
+namespace datapump::satellite::fitting {
 namespace {
 using satellite::Orbit;
 using satellite::Site;
@@ -139,12 +139,13 @@ struct Fit {
     const Params* prior=nullptr;
     double bstar=0.;
     bool transient=false;
+    const Orbit* fixed_drag=nullptr;
     Orbit orbit(const Params& q) const {
         const double w=std::atan2(q[5],q[4])/rad;
         const satellite::MeanElements elements{q[2],wrap(q[3]),std::hypot(q[4],q[5]),
             wrap(w),wrap(q[0]-w),q[1]};
         return transient?Orbit::receive_curve(id,epoch,elements,bstar):
-                         Orbit::from_observed_elements(id,epoch,elements,bstar);
+                         Orbit::from_observed_elements(id,epoch,elements,bstar,fixed_drag);
     }
     bool evaluate(const Params& q,Residual& out) const {
         if(!std::ranges::all_of(q,[](double x){return std::isfinite(x);})||
@@ -251,13 +252,13 @@ std::optional<InitialOrbit> refine(const Fit& fit,Params q,std::stop_token stop)
 
 std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
         std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed,
-        std::optional<ReceiveCurve>* receive) {
+        std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
     if(receive)receive->reset();
     if(parent.receive_only()||(seed&&seed->receive_only()))return {};
     if(stop.stop_requested()||samples.size()>96||samples.size()<18||
        !(ref>=1.e7&&ref<=1.e9)||!(std::abs(site.latitude_deg)<=90)||
        !(std::abs(site.longitude_deg)<=180)||!(site.altitude_m>=-1000&&site.altitude_m<=10000)||
-       parent.norad()>99999)return {};
+       parent.norad()>339999)return {};
     std::vector<Arc> arcs;
     double previous=0;
     const double gap=std::max(1800.,.4*parent.period_seconds());
@@ -297,6 +298,31 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
     }
     if(fit.data.size()<12)return {};
     parent_bias/=fit.data.size();
+
+    // An old publication can still be excellent. A fixed intercept from
+    // training must predict *every* arc, including two later passes with
+    // appreciable Doppler motion. Do not reward a needless parameter fit.
+    if(confirm_unchanged && parent.published() && parent_visible &&
+       parent.gp().bstar>=0. && parent.gp().bstar<=.001 &&
+       satellite::beacon_bias_in_window(parent.norad(),ref,parent_bias,500.)) {
+        double worst=0.;
+        for(const auto& arc:arcs) {
+            if(arc.front().hz-arc.back().hz<80.) {worst=1.e9;break;}
+            double error=0.;
+            for(const auto& sample:arc) {
+                const auto p=parent.at(sample.utc,site);
+                if(!p||p->elevation_deg<0.) {error=1.e18;break;}
+                const auto dh=sample.hz-ref+ref*p->range_rate_km_s/light-parent_bias;
+                error+=dh*dh;
+            }
+            worst=std::max(worst,std::sqrt(error/arc.size()));
+        }
+        if(worst<7.8125/2.) {
+            auto checked=Orbit::from_observed_elements(parent.norad(),parent.epoch_utc(),
+                parent.mean_elements(),parent.gp().bstar,&parent);
+            return InitialOrbit{std::move(checked),{parent_bias,0.},worst,1};
+        }
+    }
 
     // Select the training solution without looking at either later pass.
     // When the parent has lost phase, sweep it through one revolution at
@@ -382,6 +408,18 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
         return result;
     };
     auto drag=fit_drag(false);
+    // A short arc cannot independently estimate drag. A fast-decaying
+    // spacecraft can nevertheless need the published value even across
+    // five consecutive passes. Freeze it before fitting the training arcs.
+    // Retain this hypothesis only if both later passes also prefer it.
+    if (!drag && parent.gp().bstar>0. && parent.gp().bstar<=.001) {
+        Fit inherited=fit;
+        inherited.fixed_drag=&parent;
+        inherited.bstar=parent.gp().bstar;
+        auto candidate=refine(inherited,prior,stop);
+        if (candidate&&plausible(*candidate)&&candidate->rms_hz+.025<.9*best->rms_hz)
+            drag=std::move(candidate);
+    }
     auto transient=receive&&!drag&&best->rms_hz>.5?fit_drag(true):std::nullopt;
     if(stop.stop_requested())return {};
     // The two checks use the frozen training intercept and compare the

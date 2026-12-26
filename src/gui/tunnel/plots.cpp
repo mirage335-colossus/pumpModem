@@ -2,6 +2,7 @@
 
 #include "../matrix/satellite_map.hpp"
 #include "../plot_render.hpp"
+#include "datapump/satellite/recovery.hpp"
 #include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
@@ -62,8 +63,8 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
     // Keep one marker and prefer the selected mode's label when they overlap.
     for (const bool selected : {true, false}) for (const auto& relay : relays) {
         if ((relay.id == relay_id) != selected || included_norad.contains(relay.norad)) continue;
-        const auto orbit = mission.orbit(relay.norad);
-        if (!orbit) continue;
+        const auto parent = mission.orbit(relay.norad);
+        if (!parent) continue;
         const auto found = std::ranges::find(known, relay.norad, &tunnel::MapPosition::norad);
         if (found == known.end()) continue;
         included_norad.insert(relay.norad);
@@ -78,8 +79,17 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
         item.evidence = -1;
         item.coverage_rad = std::acos(std::clamp(earth_radius_km /
             (earth_radius_km + std::max(0., p.altitude_km)), 0., 1.));
-        item.track = matrix_ui::future_track(utc, orbit->period_seconds(),
-            [orbit=*orbit, station](double when) { return orbit.at(when, station); });
+        // The marker is projected with the operational model. Keep the track
+        // on that same checked orbit/phase correction, then return to the
+        // parent prediction at its validation boundary.
+        const auto active=mission.tracking_orbit(relay.norad,utc).value_or(*parent);
+        item.track = matrix_ui::future_track(utc, active.period_seconds(),
+            [&](double when) -> std::optional<satellite::Position> {
+                const auto model=mission.tracking_orbit(relay.norad,when);
+                if(!model)return {};
+                return satellite::adjusted_position(*model,when,station,
+                    mission.correction(relay.norad,when).value_or(satellite::Adjustment{}));
+            });
         items.push_back(std::move(item));
     }
     return matrix_ui::satellite_map(std::move(items), station, 5, {}, false, {}, {}, utc);

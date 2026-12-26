@@ -1,0 +1,313 @@
+#include "packet_carrier.hpp"
+
+#include "../../search_fft.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <numbers>
+#include <string>
+#include <vector>
+
+namespace datapump::gui::tunnel_ui {
+namespace {
+constexpr int rate = 48000;
+constexpr std::size_t window_samples = rate / 2;
+constexpr std::size_t hop_samples = rate / 4;
+constexpr int hilbert_half = 31;
+constexpr int hilbert_size = 2 * hilbert_half + 1;
+constexpr double minimum_audio_hz = 200.;
+constexpr double maximum_audio_hz = 3450.;
+constexpr double minimum_modulation_span_hz = 350.;
+constexpr double maximum_modulation_span_hz = 6500.;
+constexpr std::size_t fft_size = 32768;
+
+const std::array<double, hilbert_size>& hilbert_taps() {
+    static const auto taps = [] {
+        std::array<double, hilbert_size> result{};
+        for(int k = 0; k < hilbert_size; ++k) {
+            const int lag = k - hilbert_half;
+            if(lag % 2 != 0)
+                result[static_cast<std::size_t>(k)] = 2. / (std::numbers::pi * lag) *
+                    (.54 - .46 * std::cos(2. * std::numbers::pi * k / (hilbert_size - 1)));
+        }
+        return result;
+    }();
+    return taps;
+}
+
+struct WindowMeasurement {
+    double audio_hz = 0;
+    double modulation_span_hz = 0;
+    double signal_amplitude = 0;
+    bool valid = false;
+};
+
+WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz) {
+    // Convert the real USB capture to an analytic signal. The fixed 63-tap
+    // Hilbert transform is paired in the inner loop and its startup/endpoint
+    // transients are excluded below. This path retains the physical carrier;
+    // no baud clock, symbols or decoder frequency correction are involved.
+    if(pcm.size() != window_samples)return {};
+    constexpr std::size_t guard = rate / 40; // 25 ms filter and packet-edge guard
+    // Bell 202 tone frequencies bias an instantaneous-frequency average when
+    // the IC-7100 USB filter clips the lower FM sideband. Measure the narrow
+    // residual carrier line directly in the untouched real capture instead.
+    // The spectral search is centered on the geometric prediction plus actual
+    // radio dial; a mild prior keeps a stronger unrelated line from winning.
+    std::vector<std::complex<float>> spectrum(fft_size);
+    for(std::size_t n = 0; n < pcm.size(); ++n) {
+        const double window = .5 - .5 * std::cos(2. * std::numbers::pi * n / (pcm.size() - 1));
+        spectrum[n] = std::complex<float>(static_cast<float>(pcm[n] * window), 0.f);
+    }
+    static const modem::detail::search_fft::FloatPlan plan(fft_size);
+    modem::detail::search_fft::fft(spectrum, false, plan);
+    const double bin_hz = static_cast<double>(rate) / fft_size;
+    const double search_low = std::max(minimum_audio_hz, expected_audio_hz - 700.);
+    const double search_high = std::min(maximum_audio_hz, expected_audio_hz + 700.);
+    if(search_low >= search_high)return {};
+    const auto lo = static_cast<std::size_t>(std::ceil(search_low / bin_hz));
+    const auto hi = std::min<std::size_t>(fft_size / 2 - 1,
+        static_cast<std::size_t>(std::floor(search_high / bin_hz)));
+    std::size_t peak = lo;
+    double best = -1;
+    for(std::size_t k = lo; k <= hi; ++k) {
+        const double hz = k * bin_hz;
+        const double delta = hz - expected_audio_hz;
+        const double power = std::norm(spectrum[k]);
+        const double score = power / (1. + std::pow(delta / 300., 2));
+        if(score > best) { best = score; peak = k; }
+    }
+    if(peak <= lo || peak >= hi)return {};
+    // Reject broadband noise before the more expensive phase/modulation pass.
+    // A real regenerated AFSK/FM carrier contributes a coherent narrow line;
+    // white receiver noise does not. The local median excludes the carrier's
+    // immediate Hann main lobe and is robust to isolated adjacent sidebands.
+    std::vector<double> local_noise;
+    for(int d = -70; d <= 70; ++d) {
+        if(std::abs(d) <= 5)continue;
+        const auto k = static_cast<std::ptrdiff_t>(peak) + d;
+        if(k >= static_cast<std::ptrdiff_t>(lo) && k <= static_cast<std::ptrdiff_t>(hi))
+            local_noise.push_back(std::norm(spectrum[static_cast<std::size_t>(k)]));
+    }
+    if(local_noise.size() < 40)return {};
+    auto middle = local_noise.begin() + static_cast<std::ptrdiff_t>(local_noise.size()/2);
+    std::nth_element(local_noise.begin(),middle,local_noise.end());
+    const double noise_power = std::max(1e-30,*middle);
+    const double carrier_power = std::norm(spectrum[peak]);
+    const double contrast_db = 10*std::log10(std::max(1e-30,carrier_power/noise_power));
+    if(!std::isfinite(contrast_db) || contrast_db < 14.)return {};
+
+    // Sideband evidence is cheap relative to the FFT and only evaluated after
+    // a coherent line has passed the SNR gate. The Hilbert instantaneous
+    // frequency is used for a robust modulation-span test, not for RF center:
+    // filter clipping can bias its mean at normal 2 kHz FM deviation.
+    std::vector<double> amplitude;
+    amplitude.reserve(window_samples - 2 * guard);
+    std::vector<double> frequency;
+    frequency.reserve(window_samples - 2 * guard);
+    const auto& taps = hilbert_taps();
+    double prior_i = 0, prior_q = 0;
+    bool have_prior = false;
+    for(std::size_t n = hilbert_size - 1; n < pcm.size(); ++n) {
+        double q = 0;
+        for(int k = 0; k < hilbert_size; k += 2)
+            q += taps[static_cast<std::size_t>(k)] * pcm[n - static_cast<std::size_t>(k)];
+        const double i = pcm[n - hilbert_half];
+        const double mag = std::hypot(i, q);
+        if(have_prior && n >= guard + hilbert_size && n + guard < pcm.size()) {
+            const double cross_i = i * prior_i + q * prior_q;
+            const double cross_q = q * prior_i - i * prior_q;
+            frequency.push_back(std::atan2(cross_q, cross_i) * rate / (2. * std::numbers::pi));
+            amplitude.push_back(mag);
+        }
+        prior_i = i;
+        prior_q = q;
+        have_prior = true;
+    }
+    if(frequency.size() < rate / 8 || frequency.size() != amplitude.size())return {};
+    auto amps = amplitude;
+    const auto quantile = [](std::vector<double>& values, double f) {
+        const auto at = static_cast<std::size_t>(f * static_cast<double>(values.size() - 1));
+        std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(at), values.end());
+        return values[at];
+    };
+    const double amp95 = quantile(amps, .95);
+    if(!std::isfinite(amp95) || amp95 < 1e-4)return {};
+    const double gate = std::max(amp95 * .35, 2e-4);
+    std::vector<double> supported;
+    supported.reserve(frequency.size());
+    for(std::size_t n = 0; n < frequency.size(); ++n)
+        if(amplitude[n] >= gate && std::isfinite(frequency[n]) && std::abs(frequency[n]) < rate / 2.)
+            supported.push_back(frequency[n]);
+    if(supported.size() < rate / 10)return {};
+    std::sort(supported.begin(), supported.end());
+    const auto qindex = [&](double f) {
+        return static_cast<std::size_t>(f * static_cast<double>(supported.size() - 1));
+    };
+    const double low = supported[qindex(.10)], high = supported[qindex(.90)];
+    const double span = high - low;
+    // Bell 202 packets are FM with substantial mark/space sidebands. A line,
+    // ordinary carrier drift or a packet-free channel fails this numeric test.
+    if(!std::isfinite(span) || span < minimum_modulation_span_hz || span > maximum_modulation_span_hz)
+        return {};
+    const double p0 = std::log(std::max(1e-30, double(std::norm(spectrum[peak-1]))));
+    const double p1 = std::log(std::max(1e-30, double(std::norm(spectrum[peak]))));
+    const double p2 = std::log(std::max(1e-30, double(std::norm(spectrum[peak+1]))));
+    const double curvature = p0 - 2*p1 + p2;
+    const double fractional = std::abs(curvature) > 1e-9 ?
+        std::clamp(.5 * (p0-p2) / curvature, -.5, .5) : 0.;
+    double center = (static_cast<double>(peak) + fractional) * bin_hz;
+    // A fast pass spreads the carrier over many bins during half a
+    // second. The strongest bin can then belong to either side of the
+    // midpoint. Measure the frequency on both sides independently using
+    // shorter Hann windows. Neither measurement assumes the orbit slope.
+    const auto power = [&](std::size_t k){return double(std::norm(spectrum[k]));};
+    if (power(peak-4)+power(peak+4) > .12*carrier_power) {
+        constexpr std::size_t nfft=8192, width=rate/6;
+        constexpr double step=double(rate)/nfft;
+        static const modem::detail::search_fft::FloatPlan short_plan(nfft);
+        const auto estimate = [&](std::size_t start) -> std::optional<double> {
+            spectrum.resize(nfft);
+            std::fill(spectrum.begin()+width,spectrum.end(),std::complex<float>{});
+            for(std::size_t n=0;n<width;++n) {
+                const double w=.5-.5*std::cos(2.*std::numbers::pi*n/(width-1));
+                spectrum[n]=static_cast<float>(pcm[start+n]*w);
+            }
+            modem::detail::search_fft::fft(spectrum,false,short_plan);
+            const auto mid=static_cast<std::size_t>(std::round(center/step));
+            auto k=mid;
+            for(auto j=mid-10;j<=mid+10;++j)if(power(j)>power(k))k=j;
+            if(k==mid-10||k==mid+10||power(k)<.01*carrier_power)return {};
+            // Centroid over the central lobe, ignoring the noisy wings.
+            double sum=0.,moment=0.;
+            for(auto j=k-3;j<=k+3;++j) {
+                const double weight=std::max(0.,power(j)-noise_power/3.);
+                sum+=weight;
+                moment+=weight*j;
+            }
+            if(!(sum>0.))return {};
+            return step*moment/sum;
+        };
+        const auto left=estimate(0),right=estimate(window_samples-width);
+        if(!left||!right||std::abs(*left-*right)>88.)return {};
+        center=.5*(*left+*right);
+    }
+    if(!std::isfinite(center) || center < minimum_audio_hz || center > maximum_audio_hz)return {};
+    return {center, span, amp95, true};
+}
+
+bool valid_input(double utc, double dial, std::span<const float> pcm) {
+    return std::isfinite(utc) && utc >= 0 && utc < 253402300800. &&
+        std::isfinite(dial) && dial >= 1.e6 && dial <= 1.e11 &&
+        !pcm.empty() && pcm.size() <= 5 * static_cast<std::size_t>(rate) &&
+        std::ranges::none_of(pcm, [](float x) { return !std::isfinite(x) || std::abs(x) > 16.f; });
+}
+} // namespace
+
+struct PacketCarrier::Impl {
+    tunnel::Mission* mission = nullptr;
+    std::string relay_id;
+    double dial_hz = 0;
+    std::uint64_t receiver = 0;
+    tunnel::Site site{};
+    satellite::GeneralPerturbations parent{};
+    std::optional<double> next_utc;
+    double buffer_utc = 0;
+    std::vector<float> pcm;
+    std::optional<PacketCarrierMeasurement> last;
+
+    void clear() {
+        mission = nullptr;
+        relay_id.clear();
+        dial_hz = 0;
+        next_utc.reset();
+        buffer_utc = 0;
+        pcm.clear();
+        last.reset();
+    }
+
+    void analyze(tunnel::Mission& m, const tunnel::Relay& relay, double dial,
+                 double window_utc, std::span<const float> window) {
+        const auto orbit = m.tracking_orbit(relay.norad, window_utc + .25);
+        const auto look = orbit ? satellite::adjusted_position(*orbit, window_utc + .25,
+            m.station(), m.correction(relay.norad, window_utc + .25).value_or(satellite::Adjustment{}))
+            : std::nullopt;
+        if(!look)return;
+        const double predicted_rf = relay.downlink_hz * (1. - look->range_rate_km_s / 299792.458)
+                                    + m.receive_bias(relay.id, window_utc + .25);
+        const auto observation = measure(window, predicted_rf - dial);
+        if(!observation.valid)return;
+        const double center_utc = window_utc + .25;
+        const double rf = dial + observation.audio_hz;
+        if(!std::isfinite(rf) || rf <= 0)return;
+        last = PacketCarrierMeasurement{center_utc, rf, observation.audio_hz,
+                                        observation.modulation_span_hz};
+        // Relay ID, measured absolute RF, physical audio center and timestamp
+        // are the only passed values. No AX.25 or message state exists here.
+        m.observe({relay.id, center_utc, rf, observation.audio_hz, {}});
+    }
+};
+
+PacketCarrier::PacketCarrier() : impl_(std::make_unique<Impl>()) {}
+PacketCarrier::~PacketCarrier() = default;
+
+void PacketCarrier::reset() { impl_->clear(); }
+
+std::optional<PacketCarrierMeasurement> PacketCarrier::last_measurement() const {
+    return impl_->last;
+}
+
+void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay,
+                            double first_utc, double dial_hz, std::span<const float> pcm,
+                            bool discontinuity) {
+    auto& s = *impl_;
+    if(discontinuity) s.clear();
+    if(!valid_input(first_utc, dial_hz, pcm)) {
+        s.clear();
+        return;
+    }
+    const auto published = mission.orbit(relay.norad);
+    if (!published || !mission.receiver() || relay.format != tunnel::RelayFormat::ax25_afsk1200_fm) {
+        s.clear();
+        return;
+    }
+    if(s.mission != &mission || s.relay_id != relay.id || s.dial_hz != dial_hz ||
+       s.site != mission.station() || s.receiver != mission.receiver() || s.parent != published->gp()) {
+        s.clear();
+        s.mission = &mission;
+        s.site = mission.station();
+        s.receiver = mission.receiver();
+        s.parent = published->gp();
+        s.relay_id = std::string(relay.id);
+        s.dial_hz = dial_hz;
+    }
+    if(s.next_utc) {
+        const double delta = first_utc - *s.next_utc;
+        if(delta < -.001)return; // stale/replayed capture
+        if(std::abs(delta) > .001) {
+            s.pcm.clear();
+            s.next_utc.reset();
+        }
+    }
+    if(s.pcm.empty())s.buffer_utc = first_utc;
+    s.next_utc = first_utc + static_cast<double>(pcm.size()) / rate;
+
+    // Process in bounded half-second frames with quarter-second overlap. Do
+    // not retain arbitrarily long history, even if the caller gives 5 seconds.
+    std::size_t at = 0;
+    while(at < pcm.size()) {
+        const auto need = window_samples - std::min(window_samples, s.pcm.size());
+        const auto count = std::min(need ? need : hop_samples, pcm.size() - at);
+        s.pcm.insert(s.pcm.end(), pcm.begin() + static_cast<std::ptrdiff_t>(at),
+                     pcm.begin() + static_cast<std::ptrdiff_t>(at + count));
+        at += count;
+        if(s.pcm.size() < window_samples)continue;
+        s.analyze(mission, relay, dial_hz, s.buffer_utc, s.pcm);
+        s.pcm.erase(s.pcm.begin(), s.pcm.begin() + static_cast<std::ptrdiff_t>(hop_samples));
+        s.buffer_utc += static_cast<double>(hop_samples) / rate;
+    }
+}
+
+} // namespace datapump::gui::tunnel_ui

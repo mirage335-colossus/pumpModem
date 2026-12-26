@@ -8,6 +8,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/received_text.hpp"
 #include "datapump/runtime.hpp"
+#include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <algorithm>
 #include <array>
@@ -32,6 +33,13 @@ double utc_now() {
 }
 std::filesystem::path path(const std::string& utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(),utf8.end()));
+}
+// Preserve the exact receiver site used by other satellite modems. A
+// rounded six-decimal display value cannot reopen its checked models.
+std::string coordinate_text(double value) {
+    std::array<char,48> buffer{};
+    const auto out=std::to_chars(buffer.data(),buffer.data()+buffer.size(),value);
+    return {buffer.data(),out.ptr};
 }
 double coordinate(const std::string& text,double limit) {
     double value=0;
@@ -76,6 +84,10 @@ struct Controller::Impl {
     tunnel::Keys keys;
     std::vector<tunnel::KeyChoice> loaded;
     std::optional<tunnel::Mission> mission;
+    // The live worker owns its operational mission. It passes move-only
+    // snapshots through the bounded mailbox; the UI never reads worker state.
+    std::optional<tunnel::Mission> operational_mission;
+    bool live_preview_valid=false, noise_preview_valid=false;
     double altitude=0;
     Clock::time_point redraw{},reload{};
     BitmapSource sky;
@@ -94,6 +106,7 @@ struct Controller::Impl {
     struct Updates {
         std::string status,report;
         std::optional<KeyResult> key;
+        std::optional<tunnel::Mission> prediction;
         std::deque<Message> messages;
         std::vector<float> samples;
         bool intensive=false;
@@ -103,6 +116,7 @@ struct Controller::Impl {
     std::atomic_bool done=false;
     execution::Task worker;
     explicit Impl(matrix_ui::SatelliteHardware hw,bool allow):hardware(std::move(hw)),allow_radio(allow) {
+        if(allow_radio)hardware.use_local_defaults(); // discovery is sysfs-only; no rig/audio is claimed here
         auto& channel=f(F::tunnel_channel);
         choices(channel,"0",numbers({0,1,2,3,4,5,6,7,8,9,10},""));
         channel.text="0";channel.options[0].label="0 (default)";
@@ -183,24 +197,51 @@ struct Controller::Impl {
     }
     void preview() {
         if(!mission)return;
+        live_preview_valid=noise_preview_valid=false;
         std::string_view modes;
         try {
             const auto s=settings();
             if(s.site!=mission->station())mission->station(s.site);
             const auto now=utc();
-            if(Clock::now()>=reload) {
+            // The live worker publishes the model it actually uses. Avoid a
+            // second reader/reloader while it is active.
+            if(!busy()&&Clock::now()>=reload) {
                 reload=Clock::now()+std::chrono::minutes(1);
-                mission->reload(satellite::prediction_directory());
+                auto* idle_model=mission.operator->();
+                // A fresh GUI can use offline checked data without first
+                // opening Monitor. Discovery reads identity only; the worker
+                // remains the only owner allowed to claim the radio.
+                if(s.live&&allow_radio&&hardware.discover) {
+                    const auto usb=hardware.discover({},{});
+                    const auto tag=usb&&!usb.serial.empty()?satellite::beacon_receiver_tag(usb.serial):0;
+                    // Re-entering Live should not require writing a checked
+                    // model to disk or having to restart Monitor first.
+                    if(!operational_mission&&tag&&memory.mission.receiver()==tag&&memory.mission.station()==s.site)
+                        operational_mission=memory.mission.snapshot();
+                    if(operational_mission&&operational_mission->station()==s.site)
+                        idle_model=&*operational_mission;
+                    idle_model->receiver(tag);
+                }
+                idle_model->reload(satellite::prediction_directory(),now);
             }
-            const auto* target=choose(*mission,s,now);
-            sky=map(*mission,target?target->id:"",now);
+            const tunnel::Mission* view=mission.operator->();
+            if(s.live&&operational_mission&&operational_mission->station()==s.site)
+                view=&*operational_mission;
+            const auto* target=choose(*view,s,now);
+            sky=map(*view,target?target->id:"",now);
             if(operation==C::tunnel_transmit||operation==C::tunnel_transmit_noise) {
                 redraw=Clock::now()+std::chrono::seconds(5);++revision;return;
             }
             auto& label=f(F::tunnel_rate).text;
             if(!target)label="No compatible Tunnel relay";
             else {
-                const auto fc=mission->forecast(target->id,now,5,86400);
+                const auto fc=view->forecast(target->id,now,5,86400);
+                if(s.live) {
+                    // A single test exchange is independent of the draft.
+                    const auto noise=schedule(s,*target,fc.passes,now+3,0,false,nullptr,true);
+                    noise_preview_valid=noise.window.repetitions&&view->prediction_valid(target->norad,
+                        noise.window.open,noise.window.open+noise.train.exchange);
+                }
                 const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
                 const auto tx=schedule(s,*target,fc.passes,now+3,size,!attachment.empty(),paused()?&memory.tx:nullptr);
                 const auto& plan=tx.window;
@@ -215,8 +256,18 @@ struct Controller::Impl {
                 }
                 line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
                 if(s.live) {
-                    if(!plan.repetitions)line<<" · no fit in 24 h";
+                    if(!plan.repetitions)line<<" · no schedulable window in 24 h";
                     else line<<" · "<<time_label(plan.open)<<(plan.close-plan.open+.001<seconds?" · partial":"");
+                    const double planned_end=std::min(plan.close,plan.open+seconds);
+                    const bool valid=plan.repetitions&&view->prediction_valid(target->norad,
+                        plan.open,planned_end);
+                    live_preview_valid=valid;
+                    if(!fc.corrected)line<<" · published orbit only; no validated local fit";
+                    else if(fc.observed)line<<" · checked orbital fit";
+                    else line<<" · checked phase correction";
+                    if(!plan.repetitions)line<<" · no complete approved window";
+                    else if(!valid)line<<" · prediction not valid through planned window; TX unavailable";
+                    else line<<" · model valid through "<<time_label(fc.valid_until_utc);
                 } else {
                     line<<(plan.repetitions?" · fits ":" · exceeds ")<<s.simulation_seconds<<" s";
                     if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
@@ -274,7 +325,8 @@ struct Controller::Impl {
             if(live()&&(!allow_radio||!station||!f(F::tunnel_approved_live).checked||
                f(F::tunnel_target).selected=="auto"||f(F::tunnel_callsign).text.empty()))return false;
             if(!tunnel::valid_channel(f(F::tunnel_channel).text))return false;
-            if(c==C::tunnel_transmit_noise)return true;
+            if(c==C::tunnel_transmit_noise)return !live()||noise_preview_valid;
+            if(live()&&!live_preview_valid)return false;
             if(keys.signing&&!keys.signing->can_sign())return false;
             if(f(F::tunnel_pass_use).selected=="page"&&
                (keys.signing||!attachment.empty()||f(F::tunnel_message).text.size()>tunnel::page_source_bytes))return false;
@@ -306,6 +358,21 @@ struct Controller::Impl {
         Updates ready;
         {std::lock_guard lock(mutex);std::swap(ready,updates);}
         if(!ready.status.empty())status(std::move(ready.status));
+        if(ready.prediction) {
+            try {
+                if(ready.prediction->station()==settings().site) {
+                    operational_mission=std::move(ready.prediction);
+                    redraw={};
+                } else {
+                    operational_mission.reset();
+                    live_preview_valid=noise_preview_valid=false;
+                    status("Station changed · waiting for a matching satellite prediction snapshot.");
+                }
+            } catch(...) {
+                operational_mission.reset();
+                live_preview_valid=noise_preview_valid=false;
+            }
+        }
         for(auto& item:ready.messages)add(std::move(item));
         if(!ready.samples.empty()){waterfall.append(ready.samples,ready.intensive);++revision;}
         if(!ready.report.empty()) {
@@ -399,6 +466,10 @@ struct Controller::Impl {
         launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
             Events events;
             events.status=[this](std::string line){notify(std::move(line));};
+            events.prediction=[this](tunnel::Mission snapshot) {
+                std::lock_guard lock(mutex);
+                updates.prediction=std::move(snapshot);
+            };
             events.samples=[this](std::span<const float> pcm,bool intensive) {
                 std::lock_guard lock(mutex);
                 constexpr std::size_t limit=4*tunnel::sample_rate;
@@ -425,7 +496,9 @@ Controller::~Controller(){stop();}
 void Controller::show(bool visible,std::optional<satellite::Site> site,std::string call,bool save) {
     auto& p=*impl_;
     if(!visible) {
-        stop();p.memory.tx={};p.memory.listeners.clear();p.visible=false;p.station=false;p.pending.reset();p.services.clear();
+        stop();p.memory.tx={};p.memory.listeners.clear();p.reload={};p.visible=false;p.station=false;p.pending.reset();p.services.clear();
+        p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
+        {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
         p.f(F::tunnel_approved_live).checked=p.f(F::tunnel_monitor_echo).checked=false;
         p.save_predictions=false;return;
     }
@@ -433,8 +506,8 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
     if(!p.mission) {
         p.mission.emplace();
         if(site) {
-            p.f(F::tunnel_latitude).text=std::to_string(site->latitude_deg);
-            p.f(F::tunnel_longitude).text=std::to_string(site->longitude_deg);
+            p.f(F::tunnel_latitude).text=coordinate_text(site->latitude_deg);
+            p.f(F::tunnel_longitude).text=coordinate_text(site->longitude_deg);
             p.altitude=site->altitude_m;
         }
         if(!call.empty())p.f(F::tunnel_callsign).text=std::move(call);
@@ -447,7 +520,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
 void Controller::poll(bool available) {
     auto& p=*impl_;
     if(!p.visible)return;
-    if(p.station!=available){p.station=available;p.refresh();}
+    if(p.station!=available){p.station=available;p.reload={};p.redraw={};p.refresh();}
     if(p.busy())p.drain();
     if(Clock::now()>=p.redraw)p.preview();
 }
@@ -479,7 +552,10 @@ void Controller::edit(F id,std::string text) {
         p.status(tunnel::valid_channel(state.text)?"Group channel selected.":"Use 1–5 lowercase letters or 1–5 digits.");
     }
     if(id==F::tunnel_message)p.redraw={};
-    if(id==F::tunnel_latitude||id==F::tunnel_longitude){p.altitude=0;p.redraw={};}
+    if(id==F::tunnel_latitude||id==F::tunnel_longitude) {
+        p.altitude=0;p.redraw={};p.reload={};p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
+        {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
+    }
     p.f(F::tunnel_approved_live).checked=false;
     ++p.revision;
 }
@@ -515,6 +591,10 @@ void Controller::select(F id,std::string value) {
             p.keys.signing?"AMATEUR zeros · no privacy · SQIsign-I verification.":"AMATEUR zeros · no privacy or signer.");
     }
     if(id==F::tunnel_source||id==F::tunnel_target) {
+        if(id==F::tunnel_source) {
+            p.reload={};
+            if(state.selected!="live")p.operational_mission.reset();
+        }
         const auto* r=tunnel::relay(p.f(F::tunnel_target).selected);
         p.status(p.live()?(r?std::string(r->advisory)+" Confirm activation and authorization before TX.":
             "Auto is receive only. For TX, select a confirmed active service."):"Local simulation · no radio.");

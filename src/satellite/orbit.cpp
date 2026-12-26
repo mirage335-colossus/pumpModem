@@ -230,7 +230,7 @@ struct Orbit::Impl {
     double epoch,half_ndot;
     MeanElements mean;
     GeneralPerturbations full;
-    bool export_alpha5=false,receive_only=false;
+    bool numeric_gp=false, receive_only=false;
     // Present only for an orbit parsed from a catalog TLE. Fit trials avoid
     // allocating or carrying source-record strings.
     std::shared_ptr<const Elements> source_tle;
@@ -287,7 +287,7 @@ Orbit::Orbit(const GeneralPerturbations& gp) {
     auto impl=std::make_shared<Impl>(gp.norad,catalog_field(gp.norad),gp.epoch_utc,
         gp.inclination_deg,gp.node_deg,gp.eccentricity,gp.perigee_deg,
         gp.mean_anomaly_deg,gp.revs_per_day,gp.bstar,gp.half_ndot,gp.sixth_nddot);
-    impl->export_alpha5=true;
+    impl->numeric_gp=true;
     impl_=std::move(impl);
 }
 
@@ -309,23 +309,30 @@ Orbit::Orbit(const Elements& elements) {
 
 Orbit Orbit::from_mean_elements(int norad, double when, double inc, double node,
                                 double ecc, double arg, double anomaly, double motion) {
+    // The old public constructor is intentionally limited to five-digit
+    // temporary IDs. Alpha-5 identity is admitted only by the explicit
+    // observed-element APIs that preserve the spacecraft's real catalog ID.
+    if (norad <= 0 || norad > 99999) invalid();
     return from_observed_elements(norad,when,{inc,node,ecc,arg,anomaly,motion},0.);
 }
 
-Orbit Orbit::from_observed_elements(int norad, double when, MeanElements m, double bstar) {
+Orbit Orbit::from_observed_elements(int norad, double when, MeanElements m, double bstar, const Orbit* fixed_drag) {
+    const bool inherited = fixed_drag && fixed_drag->norad()==norad && !fixed_drag->receive_only() &&
+        fixed_drag->gp().bstar==bstar && bstar>0. && bstar<=.001;
     // Numeric labels here do not imply that any element set was loaded.
-    if (norad <= 0 || norad > 99999 || !std::isfinite(when) ||
+    if (norad <= 0 || norad > 339999 || !std::isfinite(when) ||
         when < -2208988800.0 || when > 7258118400.0 ||
-        !(bstar>=0. && bstar<=max_observed_bstar)) invalid();
-    return Orbit(std::make_shared<Impl>(norad, std::to_string(norad), when,
+        (!inherited && !(bstar>=0. && bstar<=max_observed_bstar))) invalid();
+    auto impl=std::make_shared<Impl>(norad,catalog_field(norad),when,
         m.inclination_deg, m.node_deg, m.eccentricity, m.perigee_deg,
-        m.mean_anomaly_deg, m.revs_per_day, bstar, 0., 0.));
+        m.mean_anomaly_deg, m.revs_per_day, bstar, 0., 0.);
+    return Orbit(std::move(impl));
 }
 
 Orbit Orbit::receive_curve(int norad,double when,MeanElements m,double bstar) {
-    if(norad<=0||norad>99999||!(when>=-2208988800.&&when<=7258118400.)||
+    if(norad<=0||norad>339999||!(when>=-2208988800.&&when<=7258118400.)||
        !(std::abs(bstar)<=max_receive_bstar))invalid();
-    auto impl=std::make_shared<Impl>(norad,std::to_string(norad),when,m.inclination_deg,
+    auto impl=std::make_shared<Impl>(norad,catalog_field(norad),when,m.inclination_deg,
         m.node_deg,m.eccentricity,m.perigee_deg,m.mean_anomaly_deg,m.revs_per_day,bstar,0.,0.);
     impl->receive_only=true;
     return Orbit(std::move(impl));
@@ -368,7 +375,7 @@ std::optional<MeanElements> Orbit::mean_elements_at(double utc) const {
     } catch (const std::invalid_argument&) { return {}; }
 }
 GeneralPerturbations Orbit::gp() const { return impl_->full; }
-bool Orbit::published() const {return impl_->source_tle||impl_->export_alpha5;}
+bool Orbit::published() const {return impl_->source_tle||impl_->numeric_gp;}
 
 Elements Orbit::tle(int number) const {
     if(receive_only())invalid();
@@ -376,7 +383,7 @@ Elements Orbit::tle(int number) const {
         if (number != impl_->id) invalid();
         return *impl_->source_tle;
     }
-    if (number < 1 || number > (impl_->export_alpha5?339999:99999)) invalid();
+    if (!impl_->numeric_gp && (number>99999 || impl_->id>99999) && number!=impl_->id) invalid();
 
     const auto& m = impl_->mean;
     const auto id=catalog_field(number);

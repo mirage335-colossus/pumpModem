@@ -1,6 +1,7 @@
 #include "session.hpp"
 #include "radio.hpp"
 #include "observation.hpp"
+#include "packet_carrier.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/storage.hpp"
@@ -44,6 +45,12 @@ std::string time_label(double utc) {
     std::ostringstream out;
     out<<std::put_time(&tm,"%m-%d %H:%M:%S UTC");
     return out.str();
+}
+bool observation_edge(const satellite::Pass& pass,double utc,bool armed,double last_activity) {
+    const double duration=pass.end_utc-pass.start_utc;
+    if(armed||pass.continuous||duration<300.||utc<pass.start_utc||utc>=pass.end_utc||
+       (last_activity>=pass.start_utc&&last_activity<=utc))return false;
+    return utc<pass.start_utc+24.||utc>=pass.end_utc-24.;
 }
 bool exchange_fits(const Window& plan,double utc,double duration) {
     return plan.repetitions>0&&utc>=plan.open&&duration>0&&utc+duration<=plan.close;
@@ -261,7 +268,13 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(!s.approved||s.target=="auto")throw Error("Choose the confirmed active relay and approve this transmission.");
         validate_call(s.callsign);
     }
-    Mission mission;
+    Memory local;
+    auto& state=s.live?memory:local;
+    auto& mission=state.mission;
+    const auto publish=[&] {
+        if(s.live&&events.prediction)events.prediction(mission.snapshot());
+    };
+    const auto previous_site=mission.station();
     mission.station(s.site);
     std::filesystem::path folder;
     std::optional<Radio> radio;
@@ -270,16 +283,17 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         hw.use_local_defaults();
         const auto usb=hw.discover({},{});
         if(!usb||usb.serial.empty())throw Error(usb.error.empty()?"IC-7100 USB is unavailable.":usb.error);
-        mission.receiver(satellite::beacon_receiver_tag(usb.serial));
-        mission.reload(folder);
-        mission.load_learning_directory(folder,now());
+        const auto tag=satellite::beacon_receiver_tag(usb.serial);
+        const bool restore=previous_site!=s.site||mission.receiver()!=tag;
+        mission.receiver(tag);
+        mission.reload(folder,now());
+        if(restore)mission.load_learning_directory(folder,now());
+        publish();
         radio.emplace(hw);
     }
     auto relay=choose(mission,s,now());
     if(!relay)throw Error("No compatible Tunnel relay.");
     const bool continuing=s.live&&sending&&!noise&&memory.tx.pending();
-    Memory local;
-    auto& state=s.live?memory:local;
     auto divider=s.divider?s.divider:auto_dividers.front();
     if(!available(*relay,divider))throw Error(std::string(unavailable_reason(*relay,divider)));
     Schedule selected;
@@ -301,6 +315,21 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     const auto& train=selected.train;
     const auto& plan=selected.window;
     const auto exchange=train.exchange;
+    const auto planned_end=std::min(plan.close,plan.open+selected.exchanges()*exchange);
+    const auto planned_orbit=mission.tracking_orbit(relay->norad,plan.open);
+    const auto planned_phase=mission.correction(relay->norad,plan.open);
+    // A different publication or independent fit changes the geometry the
+    // operator approved. Reconfirmation of an identical trajectory does not.
+    const auto recheck=[&] {
+        if(!s.live||!sending)return;
+        const double at=std::max(plan.open,now());
+        const auto active=mission.tracking_orbit(relay->norad,at);
+        if(!planned_orbit||!active||active->gp()!=planned_orbit->gp()||
+           mission.correction(relay->norad,at)!=planned_phase||
+           !mission.prediction_valid(relay->norad,at,std::max(at,planned_end)))
+            throw Error("Relay prediction changed or expires during the send. Review and re-arm the pass.");
+    };
+    recheck();
     auto channel=budget(s,*relay);
     const bool ssb=sideband_reception(divider);
     if(ssb)channel.front_end=FrontEnd::usb;
@@ -309,12 +338,15 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     auto listeners=s.live?state.listen_live(s,*relay):
         Memory::Listeners{&state.listen_to(s,*relay,divider,train.page)};
     SidebandTracker tracker;
+    PacketCarrier carrier;
+    double last_activity=0.;
     double held_dial=0;
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
     };
     auto gap=[&] {
         tracker.reset();
+        carrier.reset();
         clear_requested();
         for(auto* rx:listeners)if(rx) {
             if(stop.stop_requested())rx->discontinuity();
@@ -333,18 +365,20 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         events.samples(pcm,divider>=5);
         if(!decode)return;
         clear_requested();
+        const auto before=stripes_seen();
         tunnel::Receiver::consume_group(listeners,pcm);
+        if(s.live&&stripes_seen()>before)last_activity=now();
         for(auto* rx:listeners)if(rx) {
             for(auto& message:rx->take_messages())events.received(std::move(message));
         }
     };
     auto tuning_at=[&](double utc,bool transmitting=false) {
-        auto orbit=mission.orbit(relay->norad);
+        auto orbit=mission.tracking_orbit(relay->norad,utc);
         if(!orbit)throw Error("No elements for this relay.");
         auto look=satellite::adjusted_position(*orbit,utc,s.site,mission.correction(relay->norad,utc).value_or(satellite::Adjustment{}));
         if(!look||(transmitting&&look->elevation_deg<5))throw Error("Relay left the usable pass. TX disarmed.");
         const auto t=doppler_tuning(*relay,look->range_rate_km_s);
-        return RadioTuning{t.downlink_hz,t.uplink_hz};
+        return RadioTuning{t.downlink_hz+mission.receive_bias(relay->id,utc),t.uplink_hz};
     };
     auto transmit_tuning=[&](double midpoint) {
         const auto time=now();
@@ -366,6 +400,10 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         auto block=ssb?radio->receive_ssb(held_dial,12000,stop):
                        radio->receive(std::round(rf/100.)*100.,12000,stop);
         if(block.discontinuity)gap();
+        // Use the real dial and RF motion before digital dechirping.
+        // The keyed interval is excluded by Radio, even for echo review.
+        if(ssb&&!block.pcm.empty())
+            carrier.consume(mission,*relay,block.start_utc,block.rx_hz,block.pcm,block.discontinuity);
         if(ssb&&decode&&!block.pcm.empty()) {
             // Use sample timestamps, not the time the DSP owner emptied
             // the queue. Never span a dial change or a keyed interval.
@@ -384,34 +422,48 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             std::to_string(selected.exchanges())+" exchanges remaining · Cancel disarms");
     }
 
+    double next_reload=now()+30,next_save=now()+60;
+    const auto save=[&] {
+        if(s.save_predictions&&mission.learning_changed())mission.save_learning(folder,now());
+    };
+    const auto refresh=[&](double utc,bool force=false) {
+        bool changed=mission.poll_learning();
+        if(force||utc>=next_reload) {
+            mission.reload(folder,utc);
+            next_reload=utc+30;
+            changed=true;
+        }
+        if(changed)publish();
+        recheck();
+    };
+    const auto finish=[&] {
+        mission.finish_learning();
+        save();
+        publish();
+    };
     if(s.live) {
         Observation observe;
-        double next_report=0,next_reload=now()+60,next_save=now()+60;
-        const auto save=[&] {
-            if(s.save_predictions&&mission.learning_changed())mission.save_learning(folder,now());
-        };
+        double next_report=0;
         bool on_beacon=false;
         while(!stop.stop_requested()&&(!sending||now()<plan.open)) {
             const double utc=now();
             if(utc>=next_save){save();next_save=utc+60;}
-            if(utc>=next_reload) {
-                const int changed=mission.reload(folder);
-                if(changed&&sending)throw Error("New elements arrived. Recheck and re-arm the updated pass.");
-                next_reload=utc+60;
-            }
+            refresh(utc);
             if(!sending&&s.target=="auto") {
                 auto selected=choose(mission,s,utc);
                 if(selected&&selected!=relay) {
                     gap();
                     relay=selected;
+                    last_activity=0.;
+                    held_dial=0.;
                     listeners=state.listen_live(s,*relay);
                 }
             }
             const auto f=mission.forecast(relay->id,utc,5,forecast_seconds);
             const bool prepare=sending&&utc>=plan.open-7;
-            const bool center=f.current.has_value();
-            if(!prepare&&!center) {
-                if(auto dial=observe.dial(mission,utc)) {
+            const bool edge=f.current&&observation_edge(*f.current,utc,sending,last_activity);
+            if(!prepare&&(!f.current||edge)) {
+                if(auto dial=observe.dial(mission,utc,edge?relay->norad:0,edge?relay->id:"")) {
                     auto block=radio->receive_usb(*dial,12000,stop);
                     observe.consume(mission,block.start_utc,block.pcm,block.discontinuity);
                     if(!on_beacon)gap();
@@ -422,18 +474,21 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                     continue;
                 }
             }
-            if(on_beacon) {observe.reset();on_beacon=false;gap();}
+            if(on_beacon) {observe.pause();on_beacon=false;held_dial=0.;gap();}
             if(!sending&&utc>=next_report) {
                 events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
                     (ssb?" · USB-D historical search":" · FM-D")+
                     (s.divider?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
+                    " · "+std::to_string(mission.observation_count(relay->id))+" RF samples"+
+                    (f.observed?" · checked orbit":f.corrected?" · checked phase":" · catalog")+
                     (f.next?" · next "+time_label(f.next->start_utc):""));
                 next_report=utc+3;
             }
             if(f.current||prepare)radio_rx(true);
             else {radio->pause_receive();gap();pause(stop,.5);}
         }
-        if(stop.stop_requested()||!sending){radio->stop();save();return;}
+        if(stop.stop_requested()||!sending){radio->stop();finish();return;}
+        refresh(now(),true);
         save();
     }
     if(stop.stop_requested())return;
@@ -475,6 +530,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         // Neither decoder can join the ends of audio separated by our PTT.
         gap();
         if(s.live) {
+            refresh(now());
             if(now()<plan.open)throw Error("Clock moved outside the armed pass. TX disarmed.");
             if(!exchange_fits(plan,now(),exchange-1.))break;
             const double midpoint=up.size()/96000.;
@@ -483,7 +539,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
                 const auto key_time=now();
-                return exchange_fits(plan,key_time,exchange-1.);
+                return exchange_fits(plan,key_time,exchange-1.)&&
+                    mission.prediction_valid(relay->norad,key_time,key_time+exchange-1.);
             });
             // Fixed turnaround, never an acknowledgement or an input to
             // retransmission. No outgoing-content cache for echo matching.
@@ -511,7 +568,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
         ++sent;
     }
-    if(radio) {radio->stop();gap();}
+    if(radio) {radio->stop();gap();finish();}
     if(stop.stop_requested())return;
     if(s.live&&sent<total) {
         if(noise)throw Error("Pass window closed before the noise transmission.");

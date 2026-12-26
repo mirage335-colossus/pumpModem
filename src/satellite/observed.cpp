@@ -25,6 +25,10 @@ bool bound(const Predictions& data) {
         data.site->altitude_m>=-1000.&&data.site->altitude_m<=100000.;
 }
 bool reference(int id,double hz) {
+    // Tunnel-only spacecraft. Listing a receive reference here does not
+    // enable the corresponding radio mode in another modem.
+    if(id==59112)return hz==145825000.||hz==145840000.;
+    if(id==101098)return hz==435900000.;
     return hz>0&&std::ranges::any_of(catalog(),[&](const Mode& mode) {
         if(mode.geostationary()||id!=mode.norad)return false;
         bool found=false;
@@ -177,7 +181,11 @@ void restore(const fs::path& dir,const std::string& name,const Predictions& data
              >>parent.half_ndot>>parent.sixth_nddot>>epoch>>m.inclination_deg>>m.node_deg
              >>m.eccentricity>>m.perigee_deg>>m.mean_anomaly_deg>>m.revs_per_day>>bstar>>ndot>>nddot)
            ||ndot!=0||nddot!=0||!in.eof())invalid();
-        const ObservedOrbit fit{Orbit::from_observed_elements(id,epoch,m,bstar),verified,hz,bias};
+        std::optional<Orbit> fixed_drag;
+        if (bstar > Orbit::max_observed_bstar && data.elements.contains(id))
+            fixed_drag.emplace(data.elements.at(id));
+        const ObservedOrbit fit{Orbit::from_observed_elements(id,epoch,m,bstar,
+            fixed_drag ? &*fixed_drag : nullptr),verified,hz,bias};
         checked.emplace(id,fit);
         if(!observed_current(id,verified,utc)||!data.elements.contains(id)||record(data,id,verified,&fit)!=line)
             checked.at(id).verified=0; // Incompatible parent. Still validate both companions as a unit.
@@ -197,8 +205,7 @@ void restore(const fs::path& dir,const std::string& name,const Predictions& data
 } // namespace
 
 bool observed_current(int id,double verified,double utc) {
-    const double days=id==44909||id==7530||id==24278?7.:2.;
-    return verified>0&&utc>=verified&&utc<253402300800.&&utc-verified<days*day;
+    return verified>0&&utc>=verified&&utc<253402300800.&&utc-verified<observed_lifetime(id);
 }
 
 std::map<int,ObservedOrbit> ObservedStore::read(const fs::path& dir,const Predictions& data,double utc,

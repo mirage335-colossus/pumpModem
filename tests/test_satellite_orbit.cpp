@@ -204,6 +204,33 @@ void full_precision_gp() {
           "Alpha-5 export catalog fields");
     check(Orbit(alpha.line1,alpha.line2).norad()==100001,"Alpha-5 export identity");
 
+    // A recovery fit may retain a real Alpha-5 spacecraft identity while
+    // remaining an observed, unpublished orbit. Do not let a temporary
+    // five-digit recovery number get silently promoted into Alpha-5.
+    constexpr int ao129=101098;
+    const MeanElements observed_mean{97.4384,65.5275,.0004861,173.1825,186.9476,15.18256293};
+    const auto observed=Orbit::from_observed_elements(ao129,1798154071.456032038,
+        observed_mean,1.0759e-4);
+    check(observed.norad()==ao129&&!observed.published()&&!observed.receive_only(),
+          "observed Alpha-5 fit was marked as a publication");
+    const auto observed_tle=observed.tle(ao129);
+    check(observed_tle.line1.substr(2,5)=="A1098"&&observed_tle.line2.substr(2,5)=="A1098"&&
+          Orbit(observed_tle.line1,observed_tle.line2).norad()==ao129,
+          "observed Alpha-5 identity did not round-trip through TLE");
+    const auto observed_pair=Elements{observed_tle.line1,observed_tle.line2,observed.gp()};
+    check(Orbit(observed_pair).gp()==observed.gp(),
+          "observed Alpha-5 GP/TLE pair did not preserve its full-precision fit");
+    bool observed_alpha5_renumber_rejected=false;
+    try { (void)observed.tle(101099); }
+    catch(const std::invalid_argument&) { observed_alpha5_renumber_rejected=true; }
+    check(observed_alpha5_renumber_rejected,"observed Alpha-5 fit was exported under a different identity");
+
+    const auto curve=Orbit::receive_curve(ao129,1798154071.456032038,observed_mean,1.e-3);
+    check(curve.norad()==ao129&&curve.receive_only()&&!curve.published(),
+          "Alpha-5 receive curve changed publication or receive-only state");
+    check(curve.at(curve.epoch_utc(),{30.5,-97.8,0}).has_value(),
+          "Alpha-5 receive curve failed at its fit epoch");
+
     auto mismatched=gp;
     mismatched.node_deg+=.001;
     bool rejected=false;
