@@ -66,6 +66,10 @@ struct Predictions {
     // whose orbit and saved learning have not changed since the last load.
     void retain_session_learning(const Predictions& session, const Predictions& baseline);
 
+    // Use only with validated elements from the file parser or the shared
+    // session. Invalidate evidence only for a changed parent.
+    int apply_imports(const std::map<int, Elements>& incoming);
+
     // Session-only provenance for automatic saves. A receiver reset, an
     // edited station or new samples alone cannot qualify as a validation.
     struct Validation {
@@ -112,7 +116,8 @@ public:
     // replay when the shared publication set changes, including deletions.
     std::optional<Predictions> read_if_changed(const std::filesystem::path& dir, bool force = false);
     std::vector<int> refresh(const std::filesystem::path& dir, Predictions& current,
-                             Predictions& baseline, bool force = false);
+                             Predictions& baseline, bool force = false,
+                             const std::map<int, Elements>* pending = nullptr);
 private:
     using Clock = std::chrono::steady_clock;
     using Stamp = std::pair<std::filesystem::file_time_type, std::uintmax_t>;
@@ -144,6 +149,7 @@ std::filesystem::path save_validated_prediction_learning(const std::filesystem::
                                                          const Predictions& current,
                                                          Predictions& baseline, double utc);
 // Accepts a Gpredict [Satellite] .sat file, plain TLEs or AMSAT GP KVN.
-// Only known catalog IDs are replaced. Invalid input leaves the object intact.
+// Only supported orbit IDs (including Tunnel) are replaced. Invalid input
+// leaves the object intact.
 int import_elements(Predictions&, std::string_view text);
 }

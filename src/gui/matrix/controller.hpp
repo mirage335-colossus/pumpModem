@@ -14,7 +14,7 @@
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::matrix { struct ReceiveCalibration; }
-namespace datapump::satellite { class ObservationExchange; }
+namespace datapump::satellite { class ObservationExchange; enum class SurveySources; }
 namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
 
 namespace datapump::gui::matrix_ui {
@@ -33,7 +33,11 @@ public:
     ~Controller();
     void selected(bool);
     void satellite_page(bool);
+    void predictions_page(bool);
+    void survey_sources(satellite::SurveySources);
+    std::string prediction_summary() const;
     void set_station_gain(const std::string&);
+    void dismiss_satellite_map();
     void dismiss_satellite_tools();
     void satellite_history(int position,bool dragging);
     bool private_ready() const;

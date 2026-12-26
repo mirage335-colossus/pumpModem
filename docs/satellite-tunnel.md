@@ -1,27 +1,73 @@
 # Satellite Tunnel
 
-Choose **Satellite Tunnel** immediately after Fast Modem. The **Satellite**
-page starts in **Simulation**. The transceiver row defaults to the IC-7100
-profile. Simulation leaves its audio and serial devices closed. There is no
-Console. **Developer mode** adds **Live / Test** and raw coordinate edits.
+Choose **Satellite Tunnel** immediately after Fast Modem. It opens on
+**Satellite** and starts receiving with **IC-7100 USB** as soon as the
+previous modem releases the station. No callsign or transmit approval is
+needed to listen. Opening Tunnel cannot authorize a transmission.
+
+**Source** defaults to **Live audio** on Satellite, the Developer-only
+**Live / Test** page and **Satellite Predictions → Satellite Tunnel**.
+Choosing **Simulation** for an offline test switches all three views
+until you change the source or restart. Sessions without hardware
+access show live audio as unavailable and keep radio actions disabled.
+
+## Continuous reception
+
+Live reception resumes automatically after a send, cancellation or test.
+Tunnel retries an unavailable input after a short delay. **Restart RX**
+reopens the receiver. If the radio reports an unconfirmed PTT release or
+restoration, check the radio before choosing **Retry RX**. An interrupted
+send requires separate approval to resume. Open **Satellite Predictions**
+or **Screensaver** to release the receiver.
+
+Between predicted passes, the IC-7100 listens at the nominal downlink
+when no reference or clock survey is due. Those samples cannot confirm
+a quiet pass or update the orbit.
+
+For an independently tuned receiver, choose **Manual** under **Radio
+control**. Select **Audio device** and, if needed, **Channels** in
+Developer mode. The decoder runs continuously, including outside predicted
+passes. **RF shift (Hz)** records the dial for display. Tune the radio
+yourself and follow Doppler as needed.
+
+* For **Auto** or 5× through 100×, use USB-D with the downlink carrier
+  near 550 Hz in the audio. For a wide IF input, choose **IF 12 kHz** or
+  **IF inverted** under [RX scan](#receiving-a-displaced-signal) and tune
+  the signal to IF center.
+* For 1× through 3×, feed demodulated FM audio to the selected input.
+
+Manual is receive-only. It does not tune the radio, key PTT, send probes,
+collect orbital measurements or scan for time codes. The map and predictions
+remain available as tuning aids.
 
 ## Station and map
 
-Tunnel starts with the station used for satellite passes. Choose **Uplink
-site** and click the map to replace it for Tunnel, or right-click directly.
-Choose **Downlink site** and click the intended receiving location to require
-simultaneous visibility there. **Clear downlink** restores local coverage
-planning. **Full map** offers the same actions. Press Escape or **Back to
-Satellite** to return. The map caption shows the chosen coordinates. A
-geometric footprint does not establish that the relay is active.
+Select **Full Map and Coordinates** above the map. All location controls
+are here, with or without Developer mode. Choose **Uplink (Self)** or
+**Downlink (Other)**, then click the site. Right-click places your station directly. A downlink site
+requires simultaneous visibility there. **Clear downlink** restores local
+coverage planning. The footprint alone cannot establish relay availability.
+
+For either station, choose from quick
+picks, search the full offline catalog under **Filter locations**, browse by
+region and country, or enter latitude and longitude in degrees. South and
+west are negative. Tunnel updates coordinates as you edit. Changing the
+filter preserves both selections. Escape or **Back to Satellite** returns
+to the compact map.
+
+Tunnel takes its initial position from the satellite station. A newer
+station selection, including a GNSS-community position accepted on the
+Legacy GNSS page, updates Self when you return to Tunnel. An older fix
+cannot replace a more recent Tunnel map choice. Other stays independent.
 
 The fixed-channel tuner shows nominal and predicted Doppler-shifted uplink
 and downlink RF centers in MHz. The middle tick is zero Doppler and the
 moving mark indicates the offset on a ±30 ppm scale. Choose a relay with
 **Target / tracking**. A packet relay has no continuous voice passband
-to tune with the wheel. **RF shift (Hz)** shows a receive dial preview
-while idle, then follows the session's tuning, including observation scans.
-The sideband dial includes the audio carrier offset. Live operation uses
+to tune with the wheel. With **IC-7100 USB**, **RF shift (Hz)** shows a
+receive dial preview while idle, then follows the session's tuning,
+including observation scans. The sideband dial includes the audio carrier
+offset. IC-7100 control uses
 the paired IC-7100 USB codec, left input and stereo playback. Tunnel
 sets the radio mode, dial and oscillator profile. **Gain (dBi)** is shared
 with Legacy and Matrix and affects the estimated downlink, including
@@ -51,15 +97,19 @@ negative gain. Power remains the operator's fixed selection.
    and digits, including at least one of each, with an optional SSID from
    -0 to -15. Empty, malformed and placeholder sources block message,
    file, noise and probe sends. Passive listening needs no callsign.
-   Try **Transmit** with a short draft. The simulation reports whether the
+   For an offline test, select **Simulation** before using **Transmit**. The simulation reports whether the
    modeled peer decoded the original bytes. Check **Show simulated RX**
-   to also list its output locally. **Transmit noise** uses one random
+   to show the latest decoded text or attachment in the corresponding
+   list with a **SIM** label. The checkbox also works after the run.
+   Unchecking hides the result. Starting a new simulation send, changing
+   source or using **Clear received** discards it. A failed decode has
+   no inbox entry. **Transmit noise** uses one random
    stripe in the usual outer framing.
    **Simulated pass** defaults to **Predicted pass**. For a repeatable
    comparison, select 415 s and compare **Blocked each end** at 0% and
    10%. With sufficient reserve the preview changes from 100× to 50×.
    Each uses 62 exchanges.
-4. For live work select **IC-7100 USB**. **Listen/stop** uses paired 48 kHz
+4. With **Live audio** and **IC-7100 USB**, Tunnel uses paired 48 kHz
    audio. Auto and 5× through 100× default to USB-D and offer 12 kHz IF. The 1× through
    3× profiles listen in FM-D. All supported uplinks use FM-D. Doppler
    tracking sets the transmit and receive dials independently, including
@@ -123,14 +173,16 @@ replace just one spacecraft. Tunnel propagates the best available numbers
 directly, including epoch and drag. A matching OMM KVN file can supply extra
 digits beyond the TLE. See [compiled GP sources and historical comparisons](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
 The idle preview checks for changes every three seconds. Monitoring checks
-every two seconds and replays the files when arming a send. Removing a
+every two seconds and replays the files when arming a send. Use **Satellite Predictions → Files**
+to manage the shared directory and import, reload or save elements. Use its **Satellite Tunnel** tab
+for RX scan, probe consent, prior quiet-pass confirmation, relay, power, call and divider settings. Removing a
 companion or replacing a publication can withdraw a local solution.
 
-Set the receiving site, select **IC-7100 USB** and leave **Listen** running.
+Set the receiving site and leave Tunnel on **Live audio** with **IC-7100 USB**.
 **Auto** chooses among compatible packet relays. Monitoring collects numeric
 observations even without a Tunnel message. **Active probes** starts off.
-Ordinary listening cannot key the radio. Simulation and an idle map do not
-claim the receiver. No received message, address or delivery result generates
+Ordinary listening cannot key the radio. Simulation and Satellite Predictions
+do not claim the receiver. No received message, address or delivery result generates
 a reply.
 The preview distinguishes the published orbit, a checked timing correction
 and a checked orbital fit. The live display counts accepted measurements for
@@ -309,7 +361,7 @@ checked full orbits produce new element pairs.
 
 ### Receiving a displaced signal
 
-**RX scan** on Satellite and Live / Test controls sideband listening.
+Configure **RX scan** on **Satellite Predictions → Satellite Tunnel**. Satellite and Live / Test use the shared selection.
 Use **USB-D** for a conventional receiver. Each carrier measurement searches
 up to 700 Hz either side of the local prediction within the actual passband.
 If recent publications disagree enough to push the estimated error beyond
@@ -321,10 +373,11 @@ the hint is below the horizon and the publication is visible.
 A candidate holds its actual tuning for 30 seconds. Payload activity protects
 the rest of that pass. The receiver cannot observe all of those tiles at once.
 
-**IF 12 kHz** selects the radio's real IF output centered on 12 kHz.
-Use **IF inverted** if the receiver reverses the spectrum. A paired 48 kHz
-stream must report usable bandwidth through 18 kHz. Tunnel borrows the
-output selector and level, restores AF for other profiles and restores the
+**IF 12 kHz** expects real IF output centered on 12 kHz.
+Use **IF inverted** if the receiver reverses the spectrum. The 48 kHz
+stream must report usable bandwidth through 18 kHz. In Manual, configure
+the IF output yourself. With IC-7100 control, Tunnel borrows the output
+selector and level, restores AF for other profiles and restores the
 original settings on release. Verify the actual radio's spectrum and levels
 before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
 Raw IF provides a simultaneous ±4 kHz carrier search. A separate filtered
@@ -341,19 +394,18 @@ The learner uses the original RF and capture time.
 
 ### Inter-pass clock maintenance
 
-Leave Screensaver with **Auto clock** enabled, then use live **Listen**.
+Leave Screensaver with **Auto clock** enabled, then use **Live audio**
+with **IC-7100 USB**.
 Tunnel looks for dated HF and LF codes when the satellite receiver is free.
 It prioritizes nearby services, rotates across outlets, skips quiet channels
 and yields to satellite observations. A full visit must fit before the
 15-second guard ahead of the next selected pass. Gaps invalidate incomplete
 codes. No timing scan runs while waiting to send an operator message.
 
-**VLF converter** defaults to **Off**. The [radio's coverage](https://www.icomjapan.com/lineup/products/129/)
-excludes the 20.5–25.5 kHz presets. Select **+10 MHz** or **+125 MHz** only
-with an external upconverter providing that offset for VLF and direct
-reception elsewhere. Marked ticks can refine fractions of a second after
-two independent dated services agree. They supply neither a date nor an
-independent vote. See [Auto clock](legacy-clock.md#automatic-satellite-clock-adjustments)
+The transceiver determines which time signals are available. The IC-7100
+scan uses direct reception, including WWV and WWVB. Its [receive range](https://www.icomjapan.com/lineup/products/129/)
+starts at 30 kHz. Tunnel has no converter setting.
+See [Auto clock](legacy-clock.md#automatic-satellite-clock-adjustments)
 for the limits and veto. **Clear received** discards the pending adjustment,
 receiver offset and buffered time evidence along with received messages.
 It cannot undo a completed clock step.
@@ -375,12 +427,19 @@ of an already checked orbit.
 Only use this under supervision on a confirmed active relay whose operator
 permits it. Check [APRS satellite practice](https://www.aprs.org/ariss.html),
 the particular service, station identification, power and channel use first.
-Select **IC-7100 USB**, pin one available 1200-baud relay, choose Auto or
-5× and above, enter the callsign and choose fixed RF power. Check
-**Active probes**, then press **Listen/stop**. To disarm, stop listening
-or uncheck **Active probes**. Changing the target also clears the choice.
-Probe monitoring excludes message and noise sends. Start those explicitly
-after leaving probe mode.
+Use **IC-7100 USB** for this operation. In **Satellite Predictions →
+Satellite Tunnel**, select **Live audio**, pin one available 1200-baud
+relay, choose Auto or 5× and above, enter the callsign and choose fixed
+RF power. Check **Active probes** and, if you already monitored three
+quiet passes, use **Confirm 3 quiet passes**. The manager does not open
+audio or transmit.
+
+Return directly to **Satellite Tunnel**. Reception starts automatically.
+Press **Start probes** to authorize that run. **Stop probes** disarms
+the probes and returns to passive reception. Before starting a run,
+uncheck **Active probes** in Satellite Predictions to withdraw consent.
+Changing the target or leaving the Tunnel/Predictions pair for another
+mode also disarms probes. Probe monitoring excludes message and noise sends.
 
 The [SONATE-2 operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
 describes a half-duplex service with a greeting every two minutes during
@@ -392,7 +451,7 @@ availability nor permission to transmit.
   Each needs at least 60 seconds of usable live audio. Retuning, clock steps
   and switching between ISS bands cannot create extra visits. If you have
   already monitored three quiet passes, **Confirm 3 quiet passes** covers
-  the initial wait for one listening run. It cannot override known traffic.
+  the initial wait for one probe run. It cannot override known traffic.
   This history resides in memory only.
 * A complete Tunnel reception or substantial outside activity resets the
   count. The thresholds are three separate bursts within a minute, six
@@ -484,8 +543,7 @@ The [clock scan check](../tests/test_tunnel_time_scan.cpp) replays the
 [2.5 MHz IC-7100 recording](../tests/fixtures/legacy/ic7100-time/README.md)
 and obtains 2026-12-24 00:00:59 UTC across midnight. The file label does
 not establish a precision clock offset. A forced gap breaks the decode.
-The same scanner recovers a synthetic 1.5 s WWVB error within 25 ms and
-the fractional phase of marked, converter-shifted VLF ticks within 10 ms.
+The same scanner recovers a synthetic 1.5 s WWVB error within 25 ms.
 The [clock tests](../tests/test_satellite_clock.cpp) use a mock clock and
 a temporary receipt directory.
 
@@ -841,8 +899,8 @@ simple engineering assumption. It cannot predict specific trees, obstacles
 or local RF conditions. A fixed duration replaces this geometry for
 controlled comparisons. Auto compares complete trains across relays to
 find the earliest usable simulated opportunity. In live operation a
-downlink site can only shorten a transmit window. Auto listening follows
-local visibility even if the destination is outside the footprint.
+downlink site can only shorten a transmit window. IC-7100 Auto listening
+follows local visibility even if the destination is outside the footprint.
 Transmission still requires a valid prediction covering the exchange.
 
 **Blocked each end** removes an additional fraction of the simulated pass
@@ -893,15 +951,18 @@ requires an independently verified signature.
 
 The developer suites exercise all eight dividers at ten downlink losses from
 110 to 200 dB. Five pass-use projections share each measured waveform trial.
-**Test to fail** keeps the entire grid. For each supported divider and
-spread with no measured failure, it increases loss by 5 dB until a stripe
-fails. At the model limit it continues with new deterministic noise seeds
-until failure or **Stop tests**. Further successful trials there contribute
-to totals without retaining redundant pass projections. Status counts
-successful, failed and stopped trials separately from unavailable pass-use
-rows and skipped relays. The detailed log is limited to 1 MiB. Missing
-coverage or an unsupported-only run cannot establish a successful test.
-The log separates exact
+An ordinary run reports received, failed and stopped trials separately
+from unavailable pass-use rows and skipped relays. Missing coverage or an
+unsupported-only run cannot establish a successful test.
+
+**Test to fail** repeats the selected grid until **Stop tests**, even after
+a miss. Each round uses a fresh deterministic noise realization. Only
+failed waveform trials enter the log, identified by round and trial.
+The running failure count includes older rows that roll out of the 1 MiB
+log. Stopping leaves the log available and excludes the interrupted
+trial from the failure count. Starting a new test clears the previous log.
+
+The ordinary log separates exact
 stripe recovery, timing, CPU cost and tracked buffers from the modeled pass
 budgets. A separate erasure calculation combines surviving exchanges over
 complete sweeps of one record. It checks each initialization coordinate

@@ -197,9 +197,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
         "Blank follows the radio bar. Override with measured total exciter-to-uplink EIRP gain in dB, including converter, amplifier, feedline and antenna.");
     setting(Kind::choice,F::legacy_sat_qo_monitor,{1028,234,152,28},"QO monitoring",
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
-    button(C::legacy_sat_save,{1000,280,180,28},"Save predictions",
-        "Save station settings and numeric predictions. Checked orbits for this station and receiver go to observed/ as TLE and KVN pairs. Local timing corrections keep their parent orbits in references/.");
-    readout(F::legacy_sat_detail,{644,280,352,42},"Station and operating notes",
+    readout(F::legacy_sat_detail,{644,280,536,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
     readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");

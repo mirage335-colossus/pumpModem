@@ -228,11 +228,12 @@ void presentation_and_isolation() {
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==9&&app.field(F::fast_mode).options[2].label=="Satellite Tunnel"&&
+    check(app.field(F::fast_mode).options.size()==10&&app.field(F::fast_mode).options[2].label=="Satellite Tunnel"&&
           app.field(F::fast_mode).options[5].label=="Legacy Modem"&&
           app.field(F::fast_mode).options[6].id=="legacy-satellite"&&
           app.field(F::fast_mode).options[7].label=="Legacy Monitor"&&
-          app.field(F::fast_mode).options[8].label=="Satellite Recovery","Legacy dropdown choice missing");
+          app.field(F::fast_mode).options[8].label=="Satellite Predictions"&&
+          app.field(F::fast_mode).options[9].label=="Satellite Recovery","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
@@ -432,7 +433,9 @@ void tunnel_navigation_isolation() {
 }
 void matrix_to_tunnel_drains_active_owner() {
     using F=ui::Field;using P=ui::Page;using C=ui::Command;
-    Application app({.simulation=true});
+    matrix_ui::SatelliteHardware hardware;
+    hardware.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Test radio disconnected"};};
+    Application app({.simulation=true},std::move(hardware));
     app.start();
     app.select_page(P::console);
     app.activate(C::load_amateur);
@@ -445,7 +448,7 @@ void matrix_to_tunnel_drains_active_owner() {
     if(!app.enabled(C::matrix_cancel))
         throw std::runtime_error("Matrix simulation did not retain an active worker: "+app.field(F::matrix_status).text);
     app.select(F::fast_mode,"tunnel");
-    app.select(F::tunnel_source,"live");
+    check(app.field(F::tunnel_source).selected=="live","Normal Tunnel startup should use Live audio");
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     while(!app.enabled(C::tunnel_listen)&&std::chrono::steady_clock::now()<deadline) {
         app.tick();

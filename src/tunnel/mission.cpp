@@ -260,6 +260,7 @@ struct Mission::Impl {
     Site site{};
     unsigned radius = 5;
     std::shared_ptr<satellite::ObservationExchange> exchange;
+    satellite::ObservationExchange::Imports pending_imports;
     std::uint64_t receiver_tag = 0;
     std::map<int, Elements> elements = satellite::builtin_elements();
     std::map<int, satellite::Orbit> orbits;
@@ -515,24 +516,31 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
     valid_utc(utc);
     auto& d = *impl_;
     const bool new_root = d.disk_directory != directory;
-    if (auto loaded = d.watcher.read_if_changed(directory, force || new_root || d.baseline.elements.empty())) {
+    const auto pending = d.exchange ? d.exchange->pending_imports() : nullptr;
+    // Import, discard and save must be visible even inside the normal
+    // directory polling interval. Keep the real disk baseline for writers.
+    if (auto loaded = d.watcher.read_if_changed(directory, force || new_root ||
+                                               d.baseline.elements.empty() || pending != d.pending_imports)) {
         if (new_root && !d.disk_directory.empty() && !std::filesystem::exists(directory)) return 0;
         d.disk_directory = directory;
         d.baseline = std::move(*loaded);
     }
+    d.pending_imports = pending;
     const auto& data = d.baseline;
     if (d.warnings != data.warnings) d.changed = true;
     d.warnings = data.warnings;
     int count = 0;
-    for (const auto& [id, element] : data.elements) {
+    for (const auto& [id, published] : data.elements) {
         if (!known(id)) continue;
+        const bool staged = pending && pending->contains(id);
+        const auto& element = staged ? pending->at(id) : published;
         auto& orbit = d.orbits.at(id);
         const auto& old = d.elements.at(id);
         if (old != element) {
-            auto candidate = data.tracking_orbit(id);
+            auto candidate = staged ? satellite::Orbit(element) : data.tracking_orbit(id);
             // The shared event timestamp is authoritative, even for an
             // intentional rollback. Protect an unsaved direct import.
-            if (d.manual.contains(id) && candidate.epoch_utc() <= orbit.epoch_utc() &&
+            if (!staged && d.manual.contains(id) && candidate.epoch_utc() <= orbit.epoch_utc() &&
                 !(element.precise && !old.precise &&
                   satellite::Orbit(element.line1,element.line2).gp()==orbit.gp())) continue;
             d.clear_learning(id);
@@ -644,6 +652,7 @@ Mission Mission::snapshot() const {
     v.site = impl_->site;
     v.radius = impl_->radius;
     v.exchange = impl_->exchange;
+    v.pending_imports = impl_->pending_imports;
     v.manual = impl_->manual;
     v.seeds = impl_->seeds;
     v.curves = impl_->curves;

@@ -126,6 +126,21 @@ void prediction_history() {
             baseline.receiver_tag == 888 && baseline.adjustments.at(43803).shift_seconds == 4 &&
             !baseline.adjustments.contains(44909) && baseline.observations.empty(),
             "Single-orbit update lost unrelated state or reused observations");
+    // A matching disk publication can arrive while an operator's import is
+    // still pending. It must not silently qualify that edit for auto-save.
+    {
+        auto raw = initial, review = initial;
+        review.apply_imports(rs.elements);
+        require(!review.observations.contains(44909) && !review.adjustments.contains(44909) &&
+                review.adjustments.contains(43803), "Overlay reused stale evidence or erased a sibling");
+        review.finish_validation(44909, Adjustment{7, 0, now});
+        PredictionWatcher watcher;
+        watcher.refresh(tmp.path, review, raw, true, &rs.elements);
+        require(raw.elements.at(44909) == initial.elements.at(44909) &&
+                review.adjustments.at(44909).shift_seconds == 7 &&
+                save_validated_prediction_learning(tmp.path, review, raw, now).empty(),
+                "Pending overlay contaminated the publication baseline or automatic learning");
+    }
     auto session = initial, refreshed = baseline;
     session.adjustments[43803].shift_seconds = 8;
     session.adjustments[44909].shift_seconds = 7;

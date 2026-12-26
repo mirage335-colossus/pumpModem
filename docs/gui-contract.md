@@ -9,17 +9,36 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Screensaver**, **Fast Modem**, **Satellite Tunnel**, **Matrix Modem**,
-**Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy** and
-**Legacy Monitor**, in that order. Developer mode appends
-[Satellite Recovery](satellite-recovery.md) as the last explicit choice.
-Turning Developer mode off there stops recovery, disarms probes and
-returns to Screensaver. Recovery owns its own exclusive radio session
-only while a live search is running. It offers Overview, Survey, Evidence
-and Predictions with the same stop control throughout.
-Ordinary launches default to Screensaver.
-It shows the Legacy satellite map, rotatable globe and next 24 hours of
-passes without opening audio or radio devices. **Orbit** defaults to **LEO**.
+The Modem dropdown offers **Screensaver**, **Fast Modem**, **Satellite Tunnel**,
+**Matrix Modem**, **Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy**,
+**Legacy Monitor** and **Satellite Predictions**, in that order. Developer mode
+appends [Satellite Recovery](satellite-recovery.md) as the last choice. Turning
+Developer mode off during Recovery stops the search, disarms probes and
+returns to Screensaver. Recovery owns its own exclusive radio session only
+while a live search is running.
+
+**Satellite Predictions** manages the shared catalog without opening audio
+or operating the radio. Entering it releases the passive Tunnel receiver.
+First finish or stop an active Tunnel send, probe run or test, or cancel
+an armed Matrix transmission.
+
+* **Files** shows the shared directory and orbit table. Import one or more
+  satellites from a local file or paste. **Save predictions** keeps staged
+  elements, Matrix station changes and live learning. **Reload predictions**
+  replaces unsaved changes with the local files. Resolve pending imports
+  before using **Save Legacy observations** to keep the Legacy station and
+  checked observations.
+* **Matrix Modem** selects which signals Matrix and Legacy survey during
+  passive maintenance. **Reset Matrix learning** acts on the indicated live
+  or simulated source. Tracking and message operation stay on the modem pages.
+* **Satellite Tunnel** sets RX scan and optional probe settings. Return
+  directly to Tunnel to listen. Only **Start probes** authorizes probe
+  transmissions. **Stop probes** returns to passive reception. Leaving
+  the two modes for another modem disarms probes.
+
+Ordinary launches default to **Screensaver**, which shows the Legacy satellite
+map, rotatable globe and next 24 hours of passes without opening audio or
+radio devices. **Orbit** defaults to **LEO**.
 Choose **GEO** to filter both projections and the pass list. The map shows
 global positions even when the station has no local pass. Changing orbit
 clears the highlighted satellite and pass without changing any modem settings.
@@ -46,21 +65,33 @@ signatures, trust decisions and sender metadata. The optional
 [GNSS-community file](legacy-world-map.md#optional-gnss-community-file)
 has its own independent permission.
 
-[Satellite Tunnel](satellite-tunnel.md) opens directly on Satellite. It starts in
-Simulation and has a separate Developer-only Live / Test page. Its independent
-radio session requires the previous modem to release its devices. Leaving
-Tunnel disarms pending transmissions and releases the radio.
-The shared row shows its IC-7100 profile, paired audio, mode, dial and
-fixed-channel Doppler scale. Target selection determines the channel.
-Both map sizes let the operator place the local uplink and optional remote
-downlink. Escape closes the full-window view. Developer mode also exposes
-raw coordinates.
-Live echo monitoring and simulated inbox delivery each require a separate
-opt-in. A station callsign is required to send, including noise and probes.
-Both pages offer USB-D and 12 kHz IF acquisition. Live listening collects
-inter-pass terrestrial clock evidence when Screensaver Auto clock is enabled.
-Active probes need separate, explicit arming on a pinned relay. See the
-[control sequence](satellite-tunnel.md#optional-active-probes).
+[Satellite Tunnel](satellite-tunnel.md) opens directly on Satellite with
+**Live audio** selected. Developer mode adds a separate Live / Test page.
+The shared source also defaults to Live audio in hardware-disabled
+sessions, where it shows as unavailable. Select **Simulation** explicitly
+for offline testing. Switching pages preserves the selection.
+
+Live Tunnel starts passive reception automatically once the previous
+modem releases its devices. Reception resumes after a send or cancellation.
+The shared row defaults to **IC-7100 USB** with paired audio, mode, dial
+and fixed-channel Doppler scale. Target selection determines the channel.
+[Manual reception](satellite-tunnel.md#continuous-reception) runs continuously
+on the selected audio input, independent of predicted pass times. The
+operator supplies the dial and tuning. Manual cannot transmit, collect
+orbital measurements or scan for time codes. Leaving Tunnel releases the
+receiver.
+
+Tunnel and Matrix offer **Full Map and Coordinates** with independent
+**Uplink (Self)** and **Downlink (Other)** presets, map placement and signed
+coordinates. All location controls are in this view for everyone. Escape
+closes it and cancels a pending placement. Live echo monitoring and display
+of the latest simulated reception have separate switches, both initially
+off. A station callsign is required to send, including noise and probes.
+Select USB-D or 12 kHz IF acquisition under **Satellite Predictions →
+Satellite Tunnel**. Live IC-7100 reception collects inter-pass terrestrial
+clock evidence when Screensaver Auto clock is enabled. See the
+[probe controls](satellite-tunnel.md#optional-active-probes) for prior
+quiet-pass confirmation and authorization.
 
 Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
 opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite
@@ -526,11 +557,11 @@ Keep received text and user-supplied paths out of this export.
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Matrix expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
-and a processing view. Its Satellite tab shares the map, selection, local
-prediction controls and station settings across adapters. The default
-**Pass and radio** and optional **Gpredict** panels share the lower right
-corner. Matrix text, file, transmit noise and waterfall controls remain
-on the page. Repeated right-clicks near the station change its radius.
+and a processing view. Its Satellite tab shares the map, selection, local predictions and station settings across adapters.
+Use the separate **Satellite Predictions** selector option to import, reload or save shared orbital
+files and change prediction maintenance settings. Matrix’s manager tab holds survey-source choices
+and learning reset. The operating page keeps **Pass and radio** and simulation **Relay model** controls. Matrix text, file, transmit noise and waterfall controls remain
+on the page. On the full map, repeated right-clicks near the station change its radius.
 Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
 **Track Matrix** starts on entry so the default live receiver follows
@@ -743,10 +774,9 @@ PC clock does not select a GPSDO or change the audio or RF oscillator model.
 **Matrix Processing**, **Matrix Transmission** and **Test Suites**.
 Simulation-only builds keep **Matrix Transmission** hidden. Leaving a
 developer tab by turning Developer mode off returns to Console.
-On [Satellite](matrix-satellite.md#work-on-the-satellite-tab), Developer
-mode adds **Relay model** and **Calibration** alongside **Pass and radio**
-and **Gpredict**. Turning it off from either advanced pane keeps Satellite
-open and restores **Pass and radio**.
+On [Satellite](matrix-satellite.md#work-on-the-satellite-tab), Developer mode adds **Relay model**
+and **Calibration** alongside **Pass and radio**. Prediction-file and maintenance settings live on
+Satellite Predictions.
 **Matrix Modem** holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its

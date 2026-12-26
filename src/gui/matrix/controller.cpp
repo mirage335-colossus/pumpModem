@@ -913,6 +913,7 @@ struct Controller::Impl {
             text+="\nRadio PEP confirmed for this RF setting and audio device.";
         else text+="\nRadio PEP unconfirmed. Measure the Transmission PEP reference at this RF setting, then Apply + PEP. Manual dials or calibration Off are available.";
     }
+    bool managing_predictions=false;
     std::uint64_t satellite_open_id=0;
     std::atomic<std::uint64_t> audio_generation=0;
     audio::CaptureMonitor capture_stream() {
@@ -3861,7 +3862,7 @@ void Controller::complete_service(ui::ServiceResult result) {
         impl_->satellite_open_id=0;
         std::string failure;
         try {
-            if(!impl_->pending_file||impl_->pending_file->id!=result.id||!impl_->selected||impl_->closing)
+            if(!impl_->pending_file||impl_->pending_file->id!=result.id||!impl_->managing_predictions||impl_->closing)
                 throw Error("Satellite file request expired");
             const auto request=std::exchange(impl_->pending_file,std::nullopt);
             if(!result.cancelled) {
@@ -4333,6 +4334,26 @@ void Controller::set_ft_intensive(bool enabled) {
     impl_->satellites.set_ft_intensive(enabled);
     ++impl_->revision;
 }
+void Controller::predictions_page(bool shown) {
+    auto& p=*impl_;
+    if(p.managing_predictions==shown)return;
+    p.managing_predictions=shown;
+    // The file picker may outlive its page. Never let a late selection
+    // replace orbits under a subsequent operating modem or new dialog.
+    if(!shown&&p.satellite_open_id) {
+        if(p.pending_file&&p.pending_file->id==p.satellite_open_id)p.pending_file.reset();
+        std::erase_if(p.file_requests,[&](const auto& r){return r.id==p.satellite_open_id;});
+        p.satellite_open_id=0;
+    }
+    p.satellites.predictions_page(shown);
+    ++p.revision;
+}
+void Controller::survey_sources(satellite::SurveySources sources) {
+    impl_->satellites.survey_sources(sources);
+}
+std::string Controller::prediction_summary() const {
+    return impl_->satellites.prediction_summary();
+}
 bool Controller::has_map_spots() const {return impl_->satellites.has_map_spots();}
 void Controller::clear_map_spots() {
     impl_->satellites.clear_map_spots();
@@ -4396,6 +4417,10 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned width,unsigned h
     if(!impl_->selected||impl_->closing||transmitting()||impl_->satellites.pending())return;
     impl_->satellites.click(x,y,width,height,rev,right,expanded);
     update_satellite(true);
+}
+void Controller::dismiss_satellite_map() {
+    impl_->satellites.dismiss_map();
+    ++impl_->revision;
 }
 void Controller::dismiss_satellite_tools() {
     // Developer mode can change while another modem owns the window.
@@ -5178,6 +5203,7 @@ void Controller::suggest_fec_channel() {
     edit(Field::matrix_fec_channel,std::move(name));
 }
 void Controller::edit(Field field,std::string value) {
+    if(field==Field::satellite_import&&(!impl_->managing_predictions||impl_->closing))return;
     if(satellite_owns(field))return;
     if(satellite_field(field)) {
         if(field==Field::satellite_rx_latitude||field==Field::satellite_rx_longitude) {
@@ -5614,7 +5640,8 @@ void Controller::activate(Command command) {
 }
 void Controller::activate_impl(Command command,bool scheduled) {
     if(impl_->scheduled_tx&&!scheduled&&!enabled(command))return;
-    if(command==Command::satellite_pick_rx||command==Command::satellite_apply_rx) {
+    if(command==Command::satellite_pick_tx||command==Command::satellite_apply_tx||
+       command==Command::satellite_pick_rx||command==Command::satellite_apply_rx) {
         if(enabled(command)) {
             impl_->satellites.activate(command);
             update_satellite(true);
@@ -5626,7 +5653,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
     }
-    if(command==Command::satellite_follow||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+    if(command==Command::satellite_follow||command==Command::satellite_show_pass||command==Command::satellite_show_model||
        command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration) {
         if(enabled(command)) {impl_->satellites.activate(command);++impl_->revision;}
         return;
@@ -5638,14 +5665,16 @@ void Controller::activate_impl(Command command,bool scheduled) {
             impl_->pending_file=ui::ServiceRequest{impl_->satellite_open_id,ui::ServiceKind::open_file,
                 "Open local Gpredict .sat, TLE or GP KVN file (up to 4 MiB)",{}};
             impl_->file_requests.push_back(*impl_->pending_file);
+        } else if(command!=Command::satellite_set_site) {
+            // File management never invokes the live transceiver path.
+            impl_->satellites.activate(command);
         } else {
-            const auto confirmation=command==Command::satellite_set_site?
-                impl_->satellite_calibration_key(true):std::nullopt;
+            const auto confirmation=impl_->satellite_calibration_key(true);
             // With the pass armed, Apply + PEP can only attest to the
             // already verified, frozen hardware context. Never reapply edits.
             const bool applied=impl_->scheduled_tx?confirmation.has_value():impl_->satellites.activate(command);
             update_satellite(true);
-            if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration()) {
+            if(impl_->automatic_satellite_calibration()) {
                 const auto after=impl_->satellite_calibration_key();
                 impl_->satellite_calibration.confirm(applied,confirmation,after);
                 impl_->satellite_calibration_notice();
@@ -6686,7 +6715,12 @@ void Controller::activate_impl(Command command,bool scheduled) {
 }
 bool Controller::enabled(Command command) const {
     if(command==Command::satellite_follow)return impl_->on_satellite&&!impl_->closing;
-    if(command==Command::satellite_pick_rx||command==Command::satellite_apply_rx)
+    if((command==Command::satellite_schedule||command==Command::matrix_run_operation)&&
+       impl_->satellites.placement_pending())return false;
+    if(command==Command::satellite_pick_tx)
+        return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting()&&
+            impl_->satellites.can_pick_tx();
+    if(command==Command::satellite_apply_tx||command==Command::satellite_pick_rx||command==Command::satellite_apply_rx)
         return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting();
     if(command==Command::satellite_schedule&&impl_->satellites.geo_only())return false;
     if(command==Command::satellite_schedule||
@@ -6715,20 +6749,19 @@ bool Controller::enabled(Command command) const {
     }
     if(command==Command::satellite_listen)
         return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->suite_active();
-    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model)
+    if(command==Command::satellite_show_pass||command==Command::satellite_show_model)
         return impl_->selected&&!impl_->closing;
     if(command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration)
         return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->satellites.pending()&&
             impl_->fields[index(Field::satellite_orbit)].selected!="geo"&&
             (command!=Command::satellite_reset_calibration||impl_->fields[index(Field::satellite_trim_target)].visible);
-    if(command>=Command::satellite_open&&command<=Command::satellite_save&&
-       !impl_->fields[index(Field::satellite_import)].visible)return false;
-    if(command>=Command::satellite_set_site&&command<=Command::satellite_save) {
+    if(command==Command::satellite_set_site)return impl_->selected&&!impl_->closing&&!transmitting();
+    if(command>=Command::satellite_open&&command<=Command::satellite_save) {
 #ifdef __EMSCRIPTEN__
         if(command==Command::satellite_save||command==Command::satellite_reload)return false;
 #endif
-        return impl_->selected&&!impl_->closing&&!transmitting()&&
-            ((command!=Command::satellite_open&&command!=Command::satellite_reload)||!impl_->pending_file);
+        return impl_->managing_predictions&&!impl_->closing&&!transmitting()&&
+               !suspending()&&!impl_->pending_file;
     }
     if((command==Command::matrix_load_link_command||command==Command::matrix_fhss_apply)&&impl_->satellite_carrier)return false;
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.has_text();
@@ -6783,10 +6816,10 @@ bool Controller::enabled(Command command) const {
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
     if(command==Command::satellite_pick_rx&&impl_->satellites.picking_rx())return "Cancel RX pick";
+    if(command==Command::satellite_pick_tx&&impl_->satellites.picking_tx())return "Cancel uplink";
     if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration())return "Apply + PEP";
     if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
     if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[Pass and radio]";
-    if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[Gpredict]";
     if(command==Command::satellite_show_model&&impl_->fields[index(Field::satellite_relay_status)].visible)return "[Relay model]";
     if(command==Command::satellite_show_calibration&&impl_->fields[index(Field::satellite_calibration_status)].visible)return "[Calibration]";
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";

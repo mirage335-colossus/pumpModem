@@ -467,6 +467,10 @@ void SatellitePanel::reload() {
     // Saving later must append only local changes, including a changed site.
     const auto previous=std::move(baseline_);
     baseline_=predictions_;
+    // An import is valid for this session immediately. The baseline still
+    // identifies the disk parents, including for automatic validation saves.
+    pending_imports_=models_?models_->pending_imports():nullptr;
+    if(pending_imports_)predictions_.apply_imports(*pending_imports_);
     if(gnss_radius_miles_)predictions_.radius_miles=*gnss_radius_miles_;
     // Follow an updated shared station when the operator has no local edit.
     const bool using_saved_site=previous.site?previous.site==site_:
@@ -512,6 +516,11 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
     if(!initialized_||!std::isfinite(utc)||utc<=0)return false;
     if(hardware_.monitor&&!observing_&&
        (hardware_.monitor->physical_ptt()||hardware_.monitor->transmit_ready()))return false;
+    if(models_&&models_->pending_imports()!=pending_imports_) {
+        reload();
+        invalidate();
+        return true;
+    }
     const auto tag=beacon_receiver_tag(usb_.serial);
     if(tag&&predictions_.receiver_tag!=tag) {
         predictions_.bind_receiver(tag);
@@ -528,7 +537,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
     try {
         const auto root=baseline_valid_?prediction_directory():std::filesystem::path{};
         if(baseline_valid_) {
-            const auto updates=prediction_watcher_.refresh(root,predictions_,baseline_,force);
+            const auto updates=prediction_watcher_.refresh(root,predictions_,baseline_,force,pending_imports_.get());
             if(!updates.empty()) {
                 // A pending worker may have trained on superseded data.
                 // Unaffected histories stay in predictions_ and seed the
@@ -567,12 +576,21 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
     }
     return false;
 }
-void SatellitePanel::save_predictions() {
-    if(!can_save_predictions())return;
+std::string SatellitePanel::save_for_manager() {
+    if(!can_save_predictions())return "Apply Legacy station edits and finish any pending orbit imports first.";
     try {
+        // An import may have been saved or discarded since leaving Legacy.
+        // Never publish a prior session overlay with the station changes.
+        if(pending_imports_) {
+            reload();
+            if(!can_save_predictions())return "Could not refresh Legacy predictions before saving.";
+        }
         const double utc=std::chrono::duration<double>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         const auto root=prediction_directory();
+        // Leaving the radio discarded transient survey state. Recover only
+        // checked fits for this receiver, site and exact orbit parents.
+        survey_.schedule(root,predictions_,parents_,orbits_,utc,false,true);
         const auto path=save_prediction_changes(root,predictions_,baseline_,utc);
         survey_.persisted_phases(baseline_);
         const auto local=survey_.export_checked(root,predictions_,utc);
@@ -584,6 +602,7 @@ void SatellitePanel::save_predictions() {
     } catch(const std::exception& e) {
         error_=std::string("Could not save predictions · ")+e.what();
     }
+    return error_;
 }
 void SatellitePanel::invalidate() {
     if(lease_)lease_->valid.store(false);

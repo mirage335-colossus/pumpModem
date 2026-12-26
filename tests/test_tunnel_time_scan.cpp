@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
-#include <numbers>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -92,18 +91,6 @@ void real_decoder() {
     }
 }
 
-std::vector<float> vlf_ticks(unsigned seconds) {
-    constexpr unsigned rate=48000;
-    std::vector<float> pcm(std::size_t(seconds)*rate,0.f);
-    for(unsigned second=0;second<seconds;++second) {
-        const unsigned length=second==10?300:10;
-        const std::size_t begin=std::size_t(second)*rate;
-        for(unsigned i=0;i<length*rate/1000;++i)
-            pcm[begin+i]=static_cast<float>(.6*std::sin(2*std::numbers::pi*1000.0*i/rate));
-    }
-    return pcm;
-}
-
 void lf_calendar() {
     using namespace legacy_lf_fixture;
     TimeScan scan;
@@ -133,33 +120,6 @@ void lf_calendar() {
     require(next&&*next!=59000.,"WWVB repeatedly occupied the remaining time scan");
 }
 
-void vlf_phase_only() {
-    TimeScan scan;
-    const datapump::satellite::Site site{43.05,73.617,0};
-    constexpr double host=1798070308.250;
-    require(!scan.dial(host,120,site),"VLF was scanned without an explicit converter");
-    scan.vlf_converter(10000000);
-    const auto dial=scan.dial(host,120,site);
-    require(dial&&*dial>=10019500&&*dial<10030000,"10 MHz converter did not map a known VLF station");
-    const auto pcm=vlf_ticks(44);
-    std::optional<VlfTick> tick;
-    constexpr std::size_t block=24000;
-    for(std::size_t at=0;at<pcm.size()&&!tick;at+=block) {
-        const auto count=std::min(block,pcm.size()-at);
-        scan.consume(host+static_cast<double>(at)/48000.0,std::span(pcm).subspan(at,count),false);
-        tick=scan.take_vlf_tick();
-        require(tick||scan.dial(host+double(at)/48000.,120.-double(at)/48000.,site)==dial,
-                "scheduler abandoned marked VLF ticks");
-        pace(scan,at+count);
-    }
-    require(tick.has_value(),"consistent marked VLF ticks were not emitted");
-    require(tick->converter_id==1&&tick->frequency_hz>=20000&&tick->frequency_hz<30000,
-            "VLF result lost converter or original RF frequency");
-    require(std::abs(tick->phase_ms+250)<10,"VLF phase escaped one-second bound");
-    require(std::abs(tick->host_utc-host)<45.0,"VLF edge timestamp used delivery time instead of sample position");
-    scan.vlf_converter(0);
-    require(!scan.take_vlf_tick(),"disabling VLF converter retained a pending observation");
-}
 }
 
 int main() {
@@ -167,8 +127,7 @@ int main() {
         scheduling();
         real_decoder();
         lf_calendar();
-        vlf_phase_only();
-        std::cout<<"Tunnel terrestrial time scan: native UTC, scheduling, discontinuity, VLF phase passed\n";
+        std::cout<<"Tunnel terrestrial time scan: native UTC, scheduling, discontinuity passed\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr<<"Tunnel terrestrial time scan: "<<error.what()<<'\n';

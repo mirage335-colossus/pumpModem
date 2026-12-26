@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -16,7 +17,9 @@ namespace datapump::satellite {
 class ObservationExchange {
 public:
     struct Receiver { Site site; unsigned radius; std::uint64_t tag; };
+    using Imports = std::shared_ptr<const std::map<int, Elements>>;
 private:
+    Imports imports_;
     std::optional<Receiver> last_receiver_;
     using Models=std::map<int,ObservedOrbit>;
     struct Entry {
@@ -52,6 +55,38 @@ private:
         return observed_scope(data)&&data.elements.contains(id)&&verified>0&&verified<253402300800.;
     }
 public:
+    // The local file editor owns the pending publication. Share only its
+    // validated, changed catalog records, independently of any receiver fit.
+    // Readers keep an immutable snapshot while a new import is prepared.
+    void publish_imports(const Predictions& current, const Predictions& baseline) {
+        std::map<int, Elements> pending;
+        for (const auto& [id, unused] : builtin_elements()) {
+            const auto selected = current.elements.find(id), saved = baseline.elements.find(id);
+            if (selected != current.elements.end() &&
+                (saved == baseline.elements.end() || selected->second != saved->second))
+                pending.insert(*selected);
+        }
+        std::lock_guard lock(mutex_);
+        if (pending.empty()) imports_.reset();
+        else if (!imports_ || *imports_ != pending)
+            imports_ = std::make_shared<const std::map<int, Elements>>(std::move(pending));
+    }
+    // Simulation may use the same chosen orbital elements but must never
+    // consume live receiver evidence or publish observations to a live modem.
+    std::shared_ptr<ObservationExchange> imports_only() const {
+        auto snapshot=std::make_shared<ObservationExchange>();
+        snapshot->imports_=pending_imports();
+        return snapshot;
+    }
+    void clear_imports() {
+        std::lock_guard lock(mutex_);
+        imports_.reset();
+    }
+    Imports pending_imports() const {
+        std::lock_guard lock(mutex_);
+        return imports_;
+    }
+
     // Only a completed fit of a direct spacecraft reference may enter
     // this path. No relative FT track or receive-only search hint.
     void publish_phase(const Predictions& data,int id,const Adjustment& fit) {

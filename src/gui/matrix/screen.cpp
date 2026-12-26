@@ -156,7 +156,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool satellite_field(Field field) {
-    return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
+    return field==Field::satellite_tx_status||(field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
            field==Field::satellite_rx_trim||field==Field::satellite_tx_trim||field==Field::satellite_trim_target||
            field==Field::satellite_peer_gain||field==Field::satellite_calibration_status||
            field==Field::satellite_shared_cn0||field==Field::satellite_indoor_loss||field==Field::satellite_relay_gaps||
@@ -181,8 +181,8 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_pick_rx||command==Command::satellite_apply_rx||command==Command::satellite_follow||
-           command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+    return command==Command::satellite_apply_tx||command==Command::satellite_pick_tx||command==Command::satellite_pick_rx||command==Command::satellite_apply_rx||command==Command::satellite_follow||
+           command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_model||
            command==Command::satellite_show_calibration||command==Command::satellite_reset_calibration||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
            (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -223,10 +223,9 @@ std::array<Control,3> satellite_view_choices() {
 // Keep the boundaries fixed when changing the active pane.
 Rect satellite_tab_cell(Command command,bool developer) {
     switch(command) {
-    case Command::satellite_show_pass:return {734,373,developer?138:233,28};
-    case Command::satellite_show_gpredict:return {developer?872:967,373,developer?96:233,28};
-    case Command::satellite_show_model:return {968,373,116,28};
-    case Command::satellite_show_calibration:return {1084,373,116,28};
+    case Command::satellite_show_pass:return {734,373,developer?166:466,28};
+    case Command::satellite_show_model:return {900,373,150,28};
+    case Command::satellite_show_calibration:return {1050,373,150,28};
     default:return {};
     }
 }
@@ -283,20 +282,17 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_target,{146,22,225,28},"Target",
         "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
     setting(Kind::text,F::satellite_serial,{371,22,224,28},"USB port",
-        "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
-    setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
+        "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply radio.");
+    setting(Kind::choice,F::satellite_power,{595,22,105,28},"TX power",
         "With USB control, Auto can use full radio power. Before TX it checks 20% modeled relay demand, then 25% and 30% for eligible marginal links. No reply or test transmission is used. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
-    setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
+    setting(Kind::choice,F::satellite_margin,{700,22,97,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
-    setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",
+    setting(Kind::choice,F::satellite_noise,{797,22,113,28},"RX noise",
         "Ground receive noise scenario for planning and synthetic audio. No change to radio hardware or gain.");
-    setting(Kind::choice,F::satellite_health,{837,22,112,28},"Spacecraft",
+    setting(Kind::choice,F::satellite_health,{910,22,146,28},"Spacecraft",
         "Simulation only. Reference keeps basic service and eclipse limits. Variable adds power, shared loading, fades and drift. Stressed tests weaker hardware. None predicts actual availability.");
-    setting(Kind::choice,F::satellite_excellent,{949,22,105,28},"High pass",
+    setting(Kind::choice,F::satellite_excellent,{1056,22,144,28},"High pass",
         "Minimum peak elevation for the local pass countdown. No effect on listening or transmitting.");
-    button(C::satellite_full_map,{1054,22,146,28},"Full screen map",
-        "Show the interactive map across the whole window. Back or Escape returns here.");
-
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
@@ -317,29 +313,21 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Simulation only. The 4 W option fixes simulated remote station EIRP for LEO FT4. Other choices model mixed, reference, recording-based or strong callers. No effect on live reception or Matrix link planning.");
     callers.hide_label=true;callers.font_size=12;
     add(callers,{825,51,124,24});
-    button(C::satellite_pick_rx,{0,76,144,25},"Set RX on map",
-        "Click here, then left-click the map to place the reception center for scheduled messages. Click here again to cancel.");
-    auto peer=matrix_page(Kind::choice,F::satellite_peer,C::none,page,0,"RX destination",
-        "Schedule for this destination in Live and Simulation. Choose Default to clear. Full screen map offers city search and precise coordinates.");
-    peer.hide_label=true;peer.font_size=12;
-    add(peer,{145,76,141,25});
-    auto radius=matrix_page(Kind::choice,F::satellite_rx_radius,C::none,page,0,"Reception radius",
-        "After setting a destination, require the entire circle to meet the link margin for the message. Satellite range rings stay unchanged.");
-    radius.hide_label=true;radius.font_size=12;
-    add(radius,{287,76,124,25});
-    button(C::satellite_schedule,{412,76,131,25},"Schedule TX",
+    button(C::satellite_full_map,{0,76,380,25},"Full Map and Coordinates",
+        "Set either station by map, preset or coordinates and choose radii. Back or Escape returns here.");
+    button(C::satellite_schedule,{380,76,165,25},"Schedule TX",
         "In Live Track Matrix, reserve a LEO pass with at least 30 seconds to prepare. Stay on Satellite and supervise. Cancel disarms. For an attended GEO contact use Transmit now.");
     auto clock=matrix_page(Kind::label,F::count,C::none,page,0,"Auto clock",satellite_clock_help);
     clock.purpose=ControlPurpose::presentation;clock.font_size=12;
-    add(clock,{0,103,130,22});
+    add(clock,{0,102,130,22});
     auto clock_status=matrix_page(Kind::label,F::satellite_clock_status,C::none,page,0,"",satellite_clock_help);
     clock_status.purpose=ControlPurpose::presentation;clock_status.font_size=12;
-    add(clock_status,{130,103,415,22});
+    add(clock_status,{130,102,415,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
-        "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
-    map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
-    add(map,{0,128,545,148});
+        "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Open Full Map and Coordinates to place either station.");
+    map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
+    add(map,{0,125,545,151});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
         "Preview the next 24 hours or revisit completed simulation time. Follow returns to the receiver clock. Only the map moves.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
@@ -355,39 +343,33 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
-    setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
-    setting(Kind::text,F::satellite_longitude,{1076,76,124,28},"East lon. °");
-    setting(Kind::text,F::satellite_altitude,{953,123,123,28},"Height m MSL",
-        "Estimated ground elevation. Enter antenna height above mean sea level in metres, including any mast. Clear or type Auto and Apply station to recalculate from offline terrain.");
-    setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
+    setting(Kind::text,F::satellite_offset,{953,76,247,28},"Uplink Δ Hz",
         "Auto selects a shared Matrix channel for each satellite. A number overrides Auto in Hz from the satellite's uplink passband center. Enter 0 for the center. Both stations must use the same channel. See Pass and radio for details.");
-    setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
+    setting(Kind::text,F::satellite_rx_lo,{953,123,123,28},"QO RX LO Hz",
         "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
-    setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
+    setting(Kind::text,F::satellite_tx_lo,{1076,123,124,28},"QO TX LO Hz",
         "Actual low-side upconverter LO in Hz. The radio supplies IF to the converter. Set the measured converter and antenna gain in Pass and radio.");
     setting(Kind::choice,F::satellite_trim_target,{814,426,386,28},"Satellite calibration",
         "Choose a satellite to inspect its optional manual frequency corrections.");
     setting(Kind::text,F::satellite_rx_trim,{814,473,193,28},"RX Hz",
-        "Auto uses the satellite's learned or initial correction. Enter a measured correction and Apply station to override it.");
+        "Auto uses the satellite's learned or initial correction. Enter a measured correction and Apply radio to override it.");
     setting(Kind::text,F::satellite_tx_trim,{1007,473,193,28},"TX Hz",
-        "Optional signed uplink correction. Apply station to use it. This does not change the receive correction.");
+        "Optional signed uplink correction. Apply radio to use it. This does not change the receive correction.");
     button(C::satellite_reset_calibration,{814,520,193,28},"Reset to Auto",
         "Restore automatic receive correction and zero transmit correction for the selected satellite.");
     auto calibration=readout(F::satellite_calibration_status,"Calibration",page,0);
     calibration.scrollable=true;calibration.hide_label=true;
     add(calibration,{814,567,386,116});
-    setting(Kind::choice,F::satellite_peer_gain,{953,170,247,28},"Peer RX gain",
+    setting(Kind::choice,F::satellite_peer_gain,{953,123,247,28},"Peer RX gain",
         "Destination receive antenna gain in dBi for LEO Matrix link planning and pass scheduling. Same follows Antenna gain. Local listening, transmit power and equal-station map coverage retain the local antenna setting.");
-    setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",
-        "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
-    setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
+    setting(Kind::choice,F::satellite_speed,{953,217,247,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
-    setting(Kind::choice,F::satellite_ptt,{1099,264,101,28},"PTT",
+    setting(Kind::choice,F::satellite_ptt,{953,264,247,28},"PTT",
         "Live IC-7100 only. Auto keys for messages, including future passes. Noise needs manual PTT. Manual waits for you on every transmission. CI-V also keys for noise. Supervise the radio. Leaving Satellite stops controlled TX.");
-    setting(Kind::choice,F::satellite_courtesy,{953,264,146,28},"Average power courtesy",
+    setting(Kind::choice,F::satellite_courtesy,{953,170,247,28},"Average power courtesy",
         "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
-    button(C::satellite_set_site,{953,297,123,28},"Apply station",
-        "Apply station, USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
+    button(C::satellite_set_site,{953,297,123,28},"Apply radio",
+        "Apply USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
     button(C::satellite_listen,{1076,297,124,28},"Listen only",
         "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
     auto plan=matrix_page(Kind::label,F::satellite_tx_plan,C::none,page,0,"",
@@ -403,7 +385,6 @@ void add_satellite_screen(std::vector<Control>& controls) {
     action(C::matrix_run_operation,531,373,124);
     action(C::matrix_cancel,655,373,79);
     tab(C::satellite_show_pass,"Pass and radio","Show pass, tuning and link settings.");
-    tab(C::satellite_show_gpredict,"Gpredict","Show local orbital data and prediction files.");
     tab(C::satellite_show_model,"Relay model","Compare simulated relay gain, receiver noise, shared power and loading.");
     tab(C::satellite_show_calibration,"Calibration",
         "Optional manual frequency calibration. Automatic acquisition is used by default.");
@@ -463,24 +444,6 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
     add(relay,{814,557,386,73});
-    auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
-        "Save creates this directory. Matrix loads the latest valid update for each satellite. ~/ means your home directory.");
-    dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;
-    add(dir,{814,426,386,28});
-    auto paste=matrix_page(Kind::text,F::satellite_import,C::none,page,0,"Paste .sat, TLE or GP KVN");
-    paste.multiline=paste.scrollable=paste.tab_navigation=true;paste.byte_limit=1024*1024;
-    paste.purpose=ControlPurpose::setup;
-    add(paste,{814,480,386,76});
-    button(C::satellite_reset_learning,{814,561,193,28},"Reset learning",
-        "Clear the current source’s learned offsets, observations and fits after a clock or radio calibration change. Keep your station, elements and saved files.");
-    button(C::satellite_reload,{1007,561,193,28},"Reload predictions",
-        "Load the shared local prediction files. Replaces unsaved local prediction and station edits.");
-    button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat, TLE or GP KVN file.");
-    button(C::satellite_load,{931,594,122,28},"Import paste","Validate pasted text and update matching satellites.");
-    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save changed orbits as TLE and GP KVN pairs. Checked orbits for this station and receiver go to observed/. Local timing corrections keep their parent orbits in references/.");
-    auto note=readout(F::satellite_feedback,"Prediction file status",page,0);
-    note.hide_label=note.scrollable=true;
-    add(note,{814,631,386,52});
 }
 }
 

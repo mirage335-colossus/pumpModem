@@ -10,7 +10,7 @@
 #include <optional>
 #include <stop_token>
 #include <memory>
-namespace datapump::satellite { class ObservationExchange; }
+namespace datapump::satellite { class ObservationExchange; enum class SurveySources; }
 namespace datapump::gui { struct ScalePoint; class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
 class Controller {
@@ -46,6 +46,9 @@ public:
     void console_page(bool);
     void radio_page(bool,bool time_page=false);
     void exchange(std::shared_ptr<satellite::ObservationExchange>);
+    void survey_sources(satellite::SurveySources);
+    bool can_save_predictions() const;
+    std::string save_predictions();
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence*);
     void set_ft_intensive(bool);

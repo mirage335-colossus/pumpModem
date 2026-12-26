@@ -372,11 +372,60 @@ Memory::Listeners Memory::listen_live(const Settings& s,const tunnel::Relay& rel
     return listeners;
 }
 
+namespace {
+void listen_manual(const Settings& s,Memory& local,Memory& shared,
+                   matrix_ui::SatelliteHardware hw,const Events& events,std::stop_token stop) {
+    // The relay selects compatible decoder geometry only. No pass, clock,
+    // pointing or Doppler prediction gates audio from the operator's radio.
+    const auto divider=s.divider?s.divider:auto_dividers.front();
+    const Relay* relay=nullptr;
+    for(const auto& candidate:relays()) {
+        if((s.target=="auto"||candidate.id==s.target)&&available(candidate,divider)) {
+            relay=&candidate;
+            break;
+        }
+    }
+    if(!relay)throw Error("No compatible Tunnel relay for manual reception.");
+    // Keep untracked stripes out of all spacecraft-specific live assemblies.
+    auto listeners=local.listen_live(s,*relay);
+    const bool ssb=sideband_reception(divider);
+    const bool wide=ssb&&s.wide_if;
+    Radio radio(std::move(hw));
+    IfAudioProjector projector;
+    if(events.tuning)events.tuning(wide?"IF 12 kHz":ssb?"USB-D":"FM-D",s.shift_hz,s.input_device);
+    if(events.status)events.status(wide?"Manual RX · free-running 12 kHz IF · tune the relay to IF center.":
+        ssb?"Manual RX · free-running USB-D · tune the relay carrier to 550 Hz audio.":
+            "Manual RX · free-running FM-D · tune the relay manually.");
+    while(!stop.stop_requested()) {
+        auto block=radio.receive_manual(s.input_device,s.input_channels,wide,12000,stop);
+        if(shared.clear_rx.exchange(false)) {
+            for(auto& [id,rx]:shared.listeners)rx->reset();
+            for(auto* rx:listeners)if(rx)rx->reset();
+            projector.reset();
+            continue;
+        }
+        if(block.discontinuity)for(auto* rx:listeners)if(rx)rx->discontinuity();
+        if(wide)block.pcm=projector.process(block.pcm,block.discontinuity,s.if_inverted);
+        if(block.pcm.empty())continue;
+        if(events.samples)events.samples(block.pcm,ssb);
+        Receiver::consume_group(listeners,block.pcm);
+        for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages())
+            if(events.received)events.received(std::move(message));
+    }
+}
+}
+
 void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& events,std::stop_token stop) {
     using namespace tunnel;
     const auto& s=job.settings;
     const bool sending=job.action!=Action::monitor;
     const bool noise=job.action==Action::noise;
+    Memory local;
+    if(s.live&&s.manual) {
+        if(sending||s.probes)throw Error("Manual Satellite Tunnel is receive only.");
+        listen_manual(s,local,memory,std::move(hw),events,stop);
+        return;
+    }
     auto now=hw.satellite_clock?hw.satellite_clock:std::function<double()>(clock_now);
     const bool probing=s.live&&!sending&&s.probes;
     if(sending||probing) {
@@ -385,7 +434,6 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(s.live&&(!s.approved||s.target=="auto"))
             throw Error("Choose a specific active relay and start the transmission.");
     }
-    Memory local;
     auto& state=s.live?memory:local;
     auto& mission=state.mission;
     const auto publish=[&] {
@@ -393,8 +441,10 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     };
     const auto previous_site=mission.station();
     mission.station(s.site);
-    if(!s.live&&sending&&s.simulation_seconds==0)
+    if(!s.live&&sending&&s.simulation_seconds==0) {
+        mission.exchange(s.simulation_imports);
         mission.reload(satellite::prediction_directory(),now());
+    }
     std::filesystem::path folder;
     std::optional<Radio> radio;
     std::string codec;
@@ -499,7 +549,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages()) {
             if(s.live)state.watch[relay->norad].received(ProbeMonoClock::now(),true);
             else if(!noise&&message.bytes==job.data)++simulated_deliveries;
-            if(s.live||s.echo)events.received(std::move(message));
+            if(events.received)events.received(std::move(message));
         }
     };
     auto gap=[&] {
@@ -547,12 +597,15 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
         return result;
     };
-    auto radio_rx=[&](bool decode,bool probe_reply=false) {
+    auto radio_rx=[&](bool decode,bool probe_reply=false,bool tracked=true) {
         const bool wide=ssb&&s.wide_if&&!sending&&!probe_reply;
         const double delta=probe_reply?probe_shift:survey_hz;
         const double utc=now()+.001*applied_ms;
-        const auto rf=tuning_at(utc).rx_hz;
-        if(ssb)held_dial=sideband_dial(rf+delta,tuning_at(utc+2.5).rx_hz+delta,held_dial);
+        const auto rx_frequency=[&](double at) {
+            return tracked?tuning_at(at).rx_hz:double(relay->downlink_hz);
+        };
+        const auto rf=rx_frequency(utc);
+        if(ssb)held_dial=sideband_dial(rf+delta,rx_frequency(utc+2.5)+delta,held_dial);
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):
                        radio->receive(std::round(rf/100.)*100.,12000,stop);
@@ -560,23 +613,23 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(block.discontinuity)gap();
         // An empty or muted stream cannot establish a quiet channel. Date
         // the last usable audio at capture, never when a backlog is read.
-        last_rx=std::ranges::any_of(block.pcm,[](float v){return std::isfinite(v)&&std::abs(v)>1.e-7f;})
+        last_rx=tracked&&std::ranges::any_of(block.pcm,[](float v){return std::isfinite(v)&&std::abs(v)>1.e-7f;})
             ?block.start_utc+double(block.pcm.size())/sample_rate:0.;
         // Use the real dial and physical sample time before any dechirp.
         // The keyed interval is excluded by Radio, even for echo review.
         block.start_utc+=.001*applied_ms;
         if(ssb&&!block.pcm.empty()) {
             if(wide) {
-                carrier.consume_if(mission,*relay,block.start_utc,block.rx_hz,block.pcm,
+                if(tracked)carrier.consume_if(mission,*relay,block.start_utc,block.rx_hz,block.pcm,
                                    block.discontinuity,s.if_inverted);
                 block.pcm=projector.process(block.pcm,block.discontinuity,s.if_inverted);
                 block.rx_hz-=ssb_carrier_hz;
-            } else carrier.consume(mission,*relay,block.start_utc,block.rx_hz,block.pcm,block.discontinuity);
-            if(auto m=carrier.last_measurement();m&&m->utc>probe_return_until)
+            } else if(tracked)carrier.consume(mission,*relay,block.start_utc,block.rx_hz,block.pcm,block.discontinuity);
+            if(auto m=carrier.last_measurement();tracked&&m&&m->utc>probe_return_until)
                 last_external_rf=std::max(last_external_rf,m->utc);
         }
         if(ssb&&decode&&!block.pcm.empty()) {
-            const auto offset=[&](double at){return tuning_at(at).rx_hz+(probe_reply?0.:delta)-block.rx_hz-ssb_carrier_hz;};
+            const auto offset=[&](double at){return rx_frequency(at)+(probe_reply?0.:delta)-block.rx_hz-ssb_carrier_hz;};
             const auto first=offset(block.start_utc);
             const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
             if(std::max(std::abs(first),std::abs(last))>500) {gap();return;}
@@ -615,7 +668,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         observe.packet_if(s.wide_if,s.if_inverted);
         std::unique_ptr<TimeScan> times;
         double next_report=0;
-        bool on_beacon=false,on_time=false;
+        bool on_beacon=false,on_time=false,nominal=false;
         std::uint64_t pass_id=0;
         ProbeHistory history;
         while(!stop.stop_requested()&&(!sending||now()<plan.open)) {
@@ -679,10 +732,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(!sending&&!f.current&&clock.enabled) {
                 const double idle=(f.next?f.next->start_utc-utc:forecast_seconds)-15.;
                 clock.idle=idle>0.;
-                if(!times) {
-                    times=std::make_unique<TimeScan>();
-                    times->vlf_converter(s.vlf_converter_hz);
-                }
+                if(!times)times=std::make_unique<TimeScan>();
                 if(auto dial=times->dial(host,idle,s.site)) {
                     auto block=radio->receive_time(*dial,12000,stop);
                     report_tuning("USB-D",block.rx_hz);
@@ -690,7 +740,6 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                     on_time=true;
                     if(auto fix=times->consume(block.start_utc,block.pcm,block.discontinuity);
                        fix&&events.time_fix)events.time_fix(*fix,generation);
-                    if(auto tick=times->take_vlf_tick();tick&&events.vlf_tick)events.vlf_tick(*tick,generation);
                     if(utc>=next_report) {
                         events.status("Auto clock · "+times->status()+
                             (f.next?" · next relay "+time_label(f.next->start_utc):""));
@@ -700,6 +749,13 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 }
             }
             if(on_time){times->pause();on_time=false;held_dial=0.;gap();}
+            // Between passes, use spare time for the nominal downlink when
+            // neither a reference nor a clock station is being surveyed.
+            // No orbital evidence or proof of quiet can come from that dial.
+            const bool standby=!f.current&&!prepare;
+            if(nominal!=standby) {
+                gap();held_dial=last_rx=0.;nominal=standby;
+            }
             std::string probe_status;
             const bool fresh_audio=last_rx>=host-1.&&last_rx<=host+.25&&!reset;
             if(!sending&&f.current&&ssb)
@@ -788,7 +844,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 !sending&&ssb&&!s.wide_if&&f.receive_search_hz>0,
                 last_external_rf>utc-30.||last_activity>=f.current->start_utc,survey_hz,f.receive_search_hz):0.;
             if(!sending&&utc>=next_report) {
-                events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
+                events.status(std::string(relay->name)+(f.current?" · listening":" · listening on nominal downlink")+
                     (ssb?(s.wide_if?" · 12 kHz IF + USB search":" · USB-D historical search"):" · FM-D")+
                     (s.divider?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
                     " · "+std::to_string(mission.observation_count(relay->id))+" RF samples"+
@@ -798,9 +854,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                     (f.next?" · next "+time_label(f.next->start_utc):"")+probe_status);
                 next_report=utc+3;
             }
-            if(f.current||prepare) {
-                radio_rx(true);
-            } else {radio->pause_receive();gap();pause(stop,.5);}
+            radio_rx(true,false,!standby);
         }
         if(stop.stop_requested()||!sending){radio->stop();finish();return;}
         refresh(now(),true);

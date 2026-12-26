@@ -3,8 +3,8 @@
 The Satellite tab predicts passes and configures Matrix for a selected linear
 transponder. It also supports passive receive searches with one radio. The
 catalog and initial orbital elements are built in. Data Pump does not contact
-an orbital-data service or start Gpredict. Use locally supplied files or paste
-elements into the tab. The [research notes](../_ref/satellite/Astra-6.3/README.md)
+an orbital-data service or launch Gpredict. Use locally supplied files or paste
+elements in **Satellite Predictions → Files**. The [research notes](../_ref/satellite/Astra-6.3/README.md)
 cover the signal model, sources, catalog and limitations.
 
 Plan for the destination to receive the **complete Matrix FSK message on
@@ -37,14 +37,14 @@ same row for the local antenna. Legacy and Matrix share the setting.
 
 The lower right corner opens on **Pass and radio**. Under the pass details
 you can set **Shared C/N₀** and **Peer indoor loss** for LEO or the reference
-and optional gain overrides for QO-100. Choose **Gpredict** in the same
-row to manage predictions. **Developer mode** adds **Relay model** for simulation experiments
+and optional gain overrides for QO-100. Choose **Satellite Predictions** in the
+Modem menu for shared orbit files and maintenance settings. **Developer mode** adds **Relay model** for simulation experiments
 and **Calibration** for manual LEO frequency corrections. Turning it off
 while either is open returns to **Pass and radio**. Applied settings stay
 in effect. The send draft, received signals, selected text or file details,
 controls and waterfall remain on the same page. Switching panels preserves
-unsent text and unimported elements. **Full screen map** uses the application
-window and keeps both map buttons active. Return with **Back** or Escape.
+unsent text and unimported elements. **Full Map and Coordinates** uses the application
+window. Return with **Back to Satellite** or Escape.
 
 The text and file controls use the same drafts, received messages and
 security settings as Console. Type a message or choose **Use text**. For
@@ -225,7 +225,7 @@ repeater. Use an FM receiver and suitable bandwidth for speech. Neither entry
 produces FT reports, orbit corrections or a Matrix path. Simulated CW and
 FM timing and strength are illustrative.
 
-The view selector below the map starts at **2D map**. In **Full screen map**
+The view selector below the map starts at **2D map**. In **Full Map and Coordinates**
 this flat view can stretch the 2:1 map by up to 50% along either axis.
 
 Choose **3D globe** to see satellites above a round Earth. The first view
@@ -251,8 +251,16 @@ overlapping modes. Camera settings leave predictions, coverage calculations,
 scheduling and the radio unchanged. Shading helps show the shape of Earth
 and does not indicate daylight or satellite power.
 
-Use **Filter locations** to narrow both the **Station** and **RX
-destination** dropdowns as you type. With **Quick picks** selected, a blank
+Open **Full Map and Coordinates** above the small map. This is where
+all operators can set **Uplink (Self)** and **Downlink (Other)**. Pick a
+preset or press the corresponding button and click the map or globe.
+Alternatively, enter signed latitude and longitude for
+either site, then use **Apply station** or **Apply RX** for that row.
+Closing the map discards unapplied Self edits. Pending Other edits block
+scheduling until you apply them or choose a destination. A GNSS-community
+position accepted on the Legacy GNSS page sets Self.
+
+Use **Filter locations** to narrow both dropdowns as you type. With **Quick picks** selected, a blank
 field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).
 Try `sao pau` or `Ontario waterl`. Alternatively choose a **World region**,
 **Country or territory** and optionally a **State / province**. The text
@@ -261,7 +269,7 @@ Browsing leaves both endpoints in place, even when neither matches.
 Choose a city in the appropriate dropdown to move just that endpoint.
 
 City coordinates and offline terrain heights are approximate. Refine them for your
-station. Right-clicking the current map returns to map coordinates.
+station. Right-click the full map to place your station directly.
 With **Default · no RX target**, Simulation puts the destination three
 degrees of latitude toward the equator, about 330 km away. Live uses
 the return path to your own station.
@@ -553,13 +561,13 @@ retransmissions. See [observations, assumptions and native replay tests](../_ref
 
 ## Try a pass without radio hardware
 
-1. Select **Simulation** under **Matrix audio**. On **Full screen map** try
+1. Select **Simulation** under **Matrix audio**. On **Full Map and Coordinates** try
    Austin and **Default · no RX target**, then **Back to Satellite**. Start **Listen only** and leave it
    running. In **Auto**, RS-44 and JO-97 are useful FT4 examples. Quiet
    periods, weak passes and elevation-dependent fades are intentional.
 2. For an FT4 and FT8 exercise without waiting for a low-orbit pass, select
    **GEO only**, choose **QO-100 NB** and place the simulated station in London. Enter the
-   example RX LO `10345000000` and click **Apply station**. Open **Pass and
+   example RX LO `10345000000` and click **Apply radio**. Open **Pass and
    radio** and compare **QO RX dBi** at **35 dBi** and **0 dBi**. Restore
    35 dBi to [try a Matrix message](#qo-100-narrowband).
 3. Choose **1×, 10×, 100× or 1000×**. The clock starts at current UTC and
@@ -820,11 +828,11 @@ link settings. **Run simulation** never arms the live transmitter.
 
 ## Set up the station
 
-1. Open **Satellite**. Right-click a location, choose a place or enter
+1. Open **Satellite → Full Map and Coordinates**. Right-click a location, choose a place or enter
    latitude and east longitude. **Height m MSL** estimates the ground height
    above mean sea level. Replace it with the antenna elevation above sea
    level, including mast height. Clear it or type **Auto** to recalculate.
-   Choose **Apply station** after editing. The [offline terrain table](../_ref/satellite/Astra-6.3/terrain/README.md)
+   Choose **Apply station** after editing. This applies the location independently of radio settings or PEP confirmation. The [offline terrain table](../_ref/satellite/Astra-6.3/terrain/README.md)
    preserves roughly one-mile detail near preset cities and selected steep
    terrain. Elsewhere the estimate can be much coarser. Mapped sea is zero.
    A [geoid correction](../_ref/satellite/Astra-6.3/geoid.md) converts the displayed
@@ -841,7 +849,7 @@ link settings. **Run simulation** never arms the live transmitter.
    the app follows that radio's serial even if the initial port was explicit
    and Linux reassigns it to another radio. To change radios, enter the new
    port and apply the station. If the replacement uses the same explicit
-   port, first clear **USB port** and select **Apply station**, then enter
+   port, first clear **USB port** and select **Apply radio**, then enter
    the port again and apply. Check the resolved port before transmitting.
    **Legacy Monitor** shares this capture.
    A missing radio or an input retry leaves the monitor waiting with no
@@ -933,7 +941,7 @@ To try this without hardware, select **Simulation**, **GEO only**, **Incl. micro
 reference** at **Model only**. For this directional example set **QO TX net dB**
 to **12 dB** and **QO RX dBi** to **35 dBi**. Enter RX LO `10345000000`
 and TX LO `2256000000` in Hz, leave the uplink offset at **Auto** and
-click **Apply station**.
+click **Apply radio**.
 Type `Hi` and click **Run simulation**. The continuous pass allows the
 next suitable waveform opening. Both endpoints must see the satellite.
 Cedar Park, Texas is outside the footprint even though the map shows
@@ -960,7 +968,7 @@ an LNB automatically. The preview never qualifies a live transmission.
   bound for power limiting. **QO RX dBi** is the receiving antenna gain
   toward the spacecraft after losses. Measure your own chain before
   relying on the forecast. The example assumes a directional station.
-- Enter effective low-side RX and TX LOs in Hz and click **Apply station**.
+- Enter effective low-side RX and TX LOs in Hz and click **Apply radio**.
   For example, 10345000000 and 2256000000 translate the default downlink
   and uplink to 144.600 and 144.100 MHz respectively, before subtracting
   the USB audio center and applying Doppler. A 9.75 GHz LNB by itself
@@ -984,11 +992,11 @@ for the measurements behind the model and the limits of this example.
 
 ### Set a reception area
 
-1. On either map, choose **Set RX on map**, then left-click the center
+1. In **Full Map and Coordinates**, choose **Downlink (Other)**, then left-click the center
    of the intended service area. The next left click resumes normal
    satellite selection. Right-click still sets your transmitting station.
-2. Alternatively, choose a city in **RX destination**. For a precise
-   location use **Full screen map**, enter latitude and longitude in
+2. Alternatively, choose a city in **Downlink (Other)**. For a precise
+   location use **Full Map and Coordinates**, enter latitude and longitude in
    degrees, then choose **Apply RX**. South and west are negative.
 3. Leave **RX point** for one location or choose an **RX radius** in
    miles. For example, select **Austin TX** and **RX radius 50 mi** to
@@ -1566,7 +1574,7 @@ operator's limits. Software cannot set a satellite's duty cycle.
 
 ### Work within an area
 
-A new right-click sets a **5 mile** radius, drawn as a point. Repeat near
+On the full map, a new right-click sets a **5 mile** radius, drawn as a point. Repeat near
 the center to cycle through **10, 25, 50, 100, 250 and 500 miles**, then back
 to 5. The center stays fixed. A different location starts at 5 miles again.
 **Site radius** also offers **Exact site** outside the right-click cycle.
@@ -1759,7 +1767,7 @@ rule out another user. FO-29 is SSB/CW only under its published rules.
 
 To coordinate an alternative, enter a signed number in Hz from the
 satellite's **uplink passband center** at both stations and click
-**Apply station**. This setting applies across targets, so pin the relay.
+**Apply radio**. This setting applies across targets, so pin the relay.
 **0** restores the old LEO center for contact with an older build.
 For QO-100 keep **Auto** or coordinate a suitable digital channel.
 Its passband center is a beacon. Return to **Auto** after the contact.
@@ -1801,7 +1809,7 @@ coordinates, a small realistic site radius and recent elements still help.
 Enable **Developer mode** and open **Calibration** in the lower right
 for a measured override. The pane initially follows
 the selected or active LEO mode unless it has an unfinished edit. Choose
-the mode, enter **RX Hz** and **TX Hz**, then choose **Apply station**
+the mode, enter **RX Hz** and **TX Hz**, then choose **Apply radio**
 with the pane open. Applying station coordinates while the pane is hidden
 leaves a draft alone. **Reset to Auto** immediately restores automatic RX
 and zero TX correction for that mode. Entries last for the session.
@@ -1913,7 +1921,7 @@ establishes a unique spacecraft identity or permission to transmit.
 
 ## Import and save local predictions
 
-Choose **Gpredict** and **Open file…** for a local Gpredict `.sat` file,
+Choose **Satellite Predictions → Files → Open file…** for a local Gpredict `.sat` file,
 two- or three-line elements, or an AMSAT GP KVN file. Alternatively paste text and
 choose **Import paste**. Only cataloged objects are updated. Invalid input
 is rejected without replacing the existing set. The tab warns when elements are more
@@ -1924,7 +1932,14 @@ New elements update positions and Doppler. They carry no payload status.
 Check the [mode-specific operating guidance](../_ref/satellite/Astra-6.3/operating-requirements.md)
 and the operator's latest notices. The application never fetches them.
 
-Matrix, Legacy and Screensaver read the same local directory. On Linux it is
+Matrix, Legacy, Screensaver and Satellite Tunnel read the same local directory.
+Validated one-satellite imports staged on **Satellite Predictions → Files** are available to the
+other modems in the same application session. Use **Save predictions** to keep
+a staged import or **Reload predictions** to discard it. Automatic observation
+saving does not commit a staged import. Each running satellite modem refreshes
+its own active orbit state before using a new element.
+
+On Linux the directory is
 `~/.local/share/datapump/satellites-predictions` unless an absolute
 `XDG_DATA_HOME` replaces `~/.local/share`. On macOS it is
 `~/Library/Application Support/datapump/satellites-predictions`, and on
@@ -2058,9 +2073,9 @@ identical update already on disk. Check the station and elements first.
 Changing the station or receiver invalidates earlier fits. Turning saving
 off pauses future automatic writes and leaves existing files intact.
 
-**Save predictions** in Matrix's **Gpredict** panel or Legacy's **Setup**
-appends only changes since that panel last loaded or saved. In Legacy,
-apply pending edits first. Published elements, station changes and live
+**Save predictions** on **Satellite Predictions → Files** appends only changes
+since the shared snapshot loaded. Legacy’s validated prediction updates are also saved from this
+page. Apply Legacy station edits before saving those changes. Published elements, station changes and live
 learning go into separate files, so one save can create several. Saving
 again with no changes to those records writes nothing. You can still
 export a checked orbit again. Simulation results stay out of the files. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
@@ -2120,15 +2135,16 @@ Legacy requires a fresh split after a change. Neither switches geometry
 during playback. Even a revision at the same epoch with the same rounded
 TLE can invalidate a plan.
 
-For an explicit reset use **Gpredict → Reload predictions** in Matrix,
-or **Apply** in Legacy. Matrix reload replaces unsaved prediction and
-station edits. Save anything you want to keep first. Finish or cancel
+For an explicit reset use **Satellite Predictions → Files → Reload predictions**.
+Reload replaces unsaved prediction and station edits. Save anything you want to keep first. Finish or cancel
 any pending Matrix transmission before reloading.
 
 ### Automatic observation between Matrix windows
 
 With **Track Matrix**, **Live audio** and a paired **IC-7100 USB**, leave
-**Pass use** on **Auto · 50%** and **Relay gaps** on **Auto**. Outside Matrix
+**Pass use** on **Auto · 50%** and **Relay gaps** on **Auto**. The shared **Satellite Predictions → Matrix Modem**
+source selector offers **All signals**, **Spacecraft references** or **Relay traffic** for passive surveys.
+This choice is shared with Legacy’s **Maintain predictions** operation. Outside Matrix
 windows, the radio rotates through **all enabled, tunable LEO plans**,
 even when you pin one relay for Matrix. For example, during overlapping
 passes it can leave an RS-44 beacon, check JO-97 for FT4, then return for
@@ -2426,10 +2442,10 @@ corrections. Older files without a fingerprint cannot establish continuity.
 Neither this center nor a simulated signal can retune the uplink.
 
 After recalibration or a receiver change the app cannot detect, use
-**Gpredict → Reset learning** with the live source. This clears the live
+**Satellite Predictions → Matrix Modem → Reset Matrix learning** with the live source. This clears the live
 measurements, fits and diagnostic marks in memory. It keeps the site,
 elements and existing files. Use **Save predictions** to record the reset
-for the next start. In Simulation, Reset learning clears only
+for the next start. In Simulation, **Reset Matrix learning** clears only
 the simulated survey and its history. Finish or cancel a pending transfer
 first.
 

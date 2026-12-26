@@ -16,6 +16,7 @@ namespace datapump::gui::tunnel_ui {
 enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
 struct Settings {
     tunnel::Keys keys;
+    std::shared_ptr<satellite::ObservationExchange> simulation_imports;
     tunnel::Site site;
     // Optional second ground site. Scheduling uses common visibility when set.
     std::optional<tunnel::Site> destination;
@@ -24,8 +25,12 @@ struct Settings {
     unsigned divider=0,power_percent=100; // zero selects by pass
     double volume=1;
     bool live=false,approved=false,echo=false,save_predictions=false;
+    // A manually tuned receiver owns audio only. RF shift is a display
+    // value and never authorizes tuning, probing or orbit observations.
+    bool manual=false;
+    std::string input_device="default",input_channels="left";
+    std::uint64_t shift_hz=0;
     bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
-    unsigned vlf_converter_hz=0;
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
@@ -57,7 +62,6 @@ struct Events {
     std::function<void(tunnel::Message)> received;
     std::function<void(tunnel::Mission)> prediction;
     std::function<void(TimeFix,unsigned)> time_fix;
-    std::function<void(VlfTick,unsigned)> vlf_tick;
     std::function<void(std::string_view,double,std::string_view)> tuning;
 };
 // Locally sealed data only. No received event can create or extend a send.

@@ -1,3 +1,4 @@
+#include "../oscillator_access.hpp"
 #include "radio.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/satellite/uplink.hpp"
@@ -34,6 +35,8 @@ struct Radio::Impl {
     matrix_ui::SatelliteHardware hardware;
     TransportFactory transport;
     matrix_ui::Ic7100Usb usb;
+    std::string manual_device;
+    audio::ChannelMode capture_channel=audio::ChannelMode::left_mono;
     std::unique_ptr<satellite::Rig> rig;
     satellite::RigPlan plan;
     bool configured=false;
@@ -52,6 +55,7 @@ struct Radio::Impl {
         hardware.use_local_defaults();
     }
     void paired() {
+        if(!manual_device.empty())throw std::runtime_error("Stop manual audio before operating the radio");
         const auto current=hardware.discover(usb.port,usb.serial);
         if(!current||current.serial.empty())
             throw std::runtime_error(current.error.empty()?"Paired IC-7100 USB audio unavailable":current.error);
@@ -102,12 +106,12 @@ struct Radio::Impl {
     void ensure_capture(std::stop_token token,bool if_rx=false) {
         check_stop(token);
         if(!capture.joinable()) {
-            capture=std::jthread([this](std::stop_token stop) {
+            capture=std::jthread([this,if_rx](std::stop_token stop) {
                 try {
                     audio::Options options;
-                    options.exclusive=true;
-                    options.minimum_hardware_rate=radio_sample_rate;
-                    options.capture_channels=audio::ChannelMode::left_mono;
+                    options.exclusive=manual_device.empty();
+                    if(options.exclusive||if_rx)options.minimum_hardware_rate=radio_sample_rate;
+                    options.capture_channels=capture_channel;
                     options.request_capture_timing=true;
                     std::optional<audio::TimePrediction> timestamp;
                     options.capture_timing=[&](const auto& stamp){timestamp=stamp;};
@@ -115,7 +119,8 @@ struct Radio::Impl {
                         std::lock_guard lock(mutex);
                         clear_locked();
                     };
-                    audio::capture(radio_sample_rate,usb.pcm,[&](std::span<const float> pcm) {
+                    const auto& device=manual_device.empty()?usb.pcm:manual_device;
+                    audio::capture(radio_sample_rate,device,[&](std::span<const float> pcm) {
                         double first=utc_now()-double(pcm.size())/radio_sample_rate;
                         if(timestamp&&timestamp->quality!=audio::TimingQuality::unavailable&&
                            std::isfinite(double(timestamp->utc_seconds))&&
@@ -132,10 +137,11 @@ struct Radio::Impl {
                         queued+=pcm.size();queue.push_back(std::move(block));
                         ready.notify_all();
                         return true;
-                    },stop,[this](const audio::StreamFormat& format) {
-                        if(format.logical_rate!=radio_sample_rate||format.hardware_rate<radio_sample_rate||
+                    },stop,[this,if_rx](const audio::StreamFormat& format) {
+                        if(format.logical_rate!=radio_sample_rate||
+                           ((manual_device.empty()||if_rx)&&format.hardware_rate<radio_sample_rate)||
                            !(format.usable_passband_hz>=2700))
-                            throw std::runtime_error("Satellite Tunnel requires paired 48 kHz USB audio");
+                            throw std::runtime_error("Satellite Tunnel requires 48 kHz PCM with a 2.7 kHz audio passband");
                         std::lock_guard lock(mutex);
                         capture_passband_hz=format.usable_passband_hz;
                         capture_ready=true;ready.notify_all();
@@ -181,6 +187,9 @@ struct Radio::Impl {
         }
         tune(next,token);
         ensure_capture(token,if_rx);
+        return read(max_samples,token);
+    }
+    RadioBlock read(std::size_t max_samples,std::stop_token token) {
         std::unique_lock lock(mutex);
         ready.wait(lock,token,[this]{return !queue.empty()||capture_error||capture_finished;});
         check_stop(token);
@@ -208,7 +217,7 @@ struct Radio::Impl {
             catch(const std::exception& e) {error=e.what();}
             rig.reset();
         }
-        configured=false;
+        configured=false;manual_device.clear();capture_channel=audio::ChannelMode::left_mono;
         {
             std::lock_guard lock(mutex);
             clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
@@ -229,16 +238,36 @@ RadioBlock Radio::receive_ssb(double hz,std::size_t count,std::stop_token stop) 
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data,true);
 }
 RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {
-    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 USB-D receive dial is below its 30 kHz coverage");
+    if(!std::isfinite(hz)||hz<ic7100.direct_rx_floor_hz)throw std::runtime_error("IC-7100 USB-D receive dial is below its 30 kHz coverage");
     return impl_->receive(hz,count,stop,satellite::RigProfile::data,true);
 }
 RadioBlock Radio::receive_time(double hz,std::size_t count,std::stop_token stop) {
-    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 time receive dial is below its 30 kHz coverage");
+    if(!std::isfinite(hz)||hz<ic7100.direct_rx_floor_hz)throw std::runtime_error("IC-7100 time receive dial is below its 30 kHz coverage");
     return impl_->receive(hz,count,stop,satellite::RigProfile::time_usb);
 }
 RadioBlock Radio::receive_if(double hz,std::size_t count,std::stop_token stop) {
-    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 IF receive dial is below its 30 kHz coverage");
+    if(!std::isfinite(hz)||hz<ic7100.direct_rx_floor_hz)throw std::runtime_error("IC-7100 IF receive dial is below its 30 kHz coverage");
     return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_if);
+}
+RadioBlock Radio::receive_manual(const std::string& device,std::string_view channels,
+                                 bool if_rx,std::size_t count,std::stop_token stop) {
+    check_stop(stop);
+    if(!count||count>radio_max_receive_samples)
+        throw std::runtime_error("Satellite Tunnel receive block must contain 1..48000 samples");
+    if(device.empty()||(channels!="left"&&channels!="right"&&channels!="stereo"))
+        throw std::runtime_error("Select a manual audio device and channel");
+    const auto channel=channels=="stereo"?audio::ChannelMode::stereo:
+        channels=="right"?audio::ChannelMode::right_mono:audio::ChannelMode::left_mono;
+    auto& p=*impl_;
+    if(p.rig||(p.capture.joinable()&&(p.manual_device!=device||p.capture_channel!=channel)))
+        throw std::runtime_error("Stop capture before changing manual audio");
+    if(!p.capture.joinable()) {
+        p.manual_device=device;
+        p.capture_channel=channel;
+        p.capture_dial=0;
+    }
+    p.ensure_capture(stop,if_rx);
+    return p.read(count,stop);
 }
 
 void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const float> pcm,

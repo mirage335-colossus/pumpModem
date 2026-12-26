@@ -3,9 +3,11 @@
 #include "gui/tunnel/screen.hpp"
 #include "gui/tunnel/controller.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -40,28 +42,27 @@ auto request(Application& app,C cmd) {
     check(requests.size()==1,"Missing or multiple file services");
     return requests.front().id;
 }
-void layout(Application& app) {
-    for(const auto page:{P::tunnel_satellite,P::tunnel_live}) {
+void layout(Application& app,std::initializer_list<P> pages={P::tunnel_satellite,P::tunnel_live}) {
+    for(const auto page:pages) {
         app.select_page(page);
         check(app.page()==page,"Page navigation");
+        const bool management=page==P::predictions_tunnel;
         for(const auto w:{ui::min_width,ui::default_width,1920}) {
             const int h=w==ui::min_width?ui::min_height:w==ui::default_width?ui::default_height:1080;
             std::vector<std::pair<ui::Rect,std::string>> cells;
-            bool scan=false,probes=false,prior_quiet=false,prior_help=false,converter=false,clock=false;
+            bool scan=false,probes=false,prior_quiet=false,prior_help=false,clock=false;
             for(const auto& c:ui::console_screen())if(c.page==page&&!c.persistent&&app.control(c).visible) {
                 const auto box=app.control_layout(c,w,h);
                 auto item=box.frame;
                 if(c.field==F::tunnel_acquisition)scan=c.kind==ui::Kind::choice&&item.w>=140;
-                if(c.field==F::tunnel_vlf)converter=c.kind==ui::Kind::choice&&item.w>=140;
                 if(c.field==F::tunnel_probes)probes=c.kind==ui::Kind::toggle&&item.w>=140;
                 if(c.field==F::tunnel_prior_quiet) {
                     prior_quiet=c.kind==ui::Kind::toggle&&item.w>=140&&item.h>=20;
                     prior_help=std::string(c.help).find("three quiet passes")!=std::string::npos&&
-                        std::string(c.help).find("consumed when Listen starts")!=std::string::npos&&
-                        std::string(c.help).find("disabled while a job is running")!=std::string::npos;
+                        std::string(c.help).find("Start probes")!=std::string::npos;
                 }
                 if(c.field==F::tunnel_clock_status)
-                    clock=c.read_only&&c.multiline&&c.scrollable&&item.h>=42&&item.w>=540;
+                    clock=c.read_only&&c.multiline&&c.scrollable&&item.h>=28&&item.w>=440;
                 if(box.has_label){item.h+=item.y-box.label.y;item.y=box.label.y;}
                 check(item.x>=0&&item.y>=0&&item.x+item.w<=w&&item.y+item.h<=h&&item.w>0&&item.h>0,
                       std::string("Outside window · ")+c.label);
@@ -70,11 +71,189 @@ void layout(Application& app) {
                         item.x+item.w<=other.x||item.y+item.h<=other.y,"Overlap · "+name+" / "+c.label);
                 cells.emplace_back(item,c.label);
             }
-            check(cells.size()>=12,"Missing Tunnel controls");
-            check(scan&&probes&&prior_quiet&&prior_help&&converter&&clock,
-                  "Missing, clipped, or unclear prior-quiet confirmation controls");
+            if(management)
+                check(scan&&probes&&prior_quiet&&prior_help,
+                      "Missing, clipped, or unclear prior-quiet confirmation controls");
+            else {
+                check(cells.size()>=12,"Missing Tunnel controls");
+                check(!scan&&!probes&&!prior_quiet,"Prediction controls duplicated in Tunnel");
+                check(clock==(app.field(F::tunnel_source).selected=="live"),"Tunnel clock status misplaced or clipped");
+            }
         }
     }
+}
+void prediction_settings() {
+    // Exercise the real RX worker with a disconnected hardware stub.
+    std::atomic_int discoveries=0;
+    matrix_ui::SatelliteHardware hw;
+    hw.discover=[&](auto,auto){++discoveries;return matrix_ui::Ic7100Usb{.error="Test radio disconnected"};};
+    const auto epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
+    hw.satellite_clock=[epoch]{return epoch;};
+    Application app({},std::move(hw));
+    app.start();
+    app.toggle(F::automatic_file_saving,false);
+    const auto& controls=ui::console_screen();
+    auto field=[&](F id)->const ui::Control& {
+        const auto it=std::ranges::find_if(controls,[&](const auto& c) {
+            return c.page==P::predictions_tunnel&&c.field==id;
+        });
+        check(it!=controls.end()&&app.control(*it).visible,"Missing Tunnel prediction setting");
+        return *it;
+    };
+    const auto& choices=app.field(F::fast_mode).options;
+    check(!app.field(F::developer_mode).checked&&choices.back().id=="predictions"&&
+          choices.back().label=="Satellite Predictions","Satellite Predictions missing for ordinary operators");
+    app.select(F::fast_mode,"predictions");
+    app.tick();
+    check(app.page()==P::predictions_files&&app.page_visible(P::predictions_matrix)&&
+          app.page_visible(P::predictions_tunnel)&&!app.page_visible(P::tunnel_satellite),
+          "Satellite Predictions did not open the shared Files tab");
+    layout(app,{P::predictions_tunnel});
+    for(auto id:{F::tunnel_acquisition,F::tunnel_probes,F::tunnel_prior_quiet})
+        check(std::ranges::none_of(controls,[&](const auto& c){return c.field==id&&c.page!=P::predictions_tunnel;}),
+              "Misplaced prediction control");
+    check(field(F::tunnel_status).read_only&&app.control(field(F::tunnel_source)).state.selected=="live",
+          "Maintenance status or live profile missing");
+    app.select(field(F::tunnel_acquisition),"if");
+    app.select(field(F::tunnel_target),"sonate-2");
+    app.select(field(F::tunnel_divider),"10");
+    app.select(field(F::tunnel_power),"25");
+    app.edit(field(F::tunnel_callsign),"AB3PI-15");
+    const auto& probes=field(F::tunnel_probes);
+    const auto& prior=field(F::tunnel_prior_quiet);
+    const auto limit=std::chrono::steady_clock::now()+3s;
+    while(!app.control(probes).enabled&&std::chrono::steady_clock::now()<limit) {
+        app.tick();std::this_thread::sleep_for(5ms);
+    }
+    check(app.control(probes).enabled&&!app.control(prior).enabled,"Missing prerequisite for active probes · "+
+          app.field(F::tunnel_status).text);
+    app.toggle(probes,true);
+    app.toggle(prior,true);
+    const auto configured=[&]{return app.field(F::tunnel_probes).checked&&app.field(F::tunnel_prior_quiet).checked&&
+        app.field(F::tunnel_target).selected=="sonate-2"&&app.field(F::tunnel_acquisition).selected=="if"&&
+        app.field(F::tunnel_divider).selected=="10"&&app.field(F::tunnel_power).selected=="25"&&
+        app.field(F::tunnel_callsign).text=="AB3PI-15";};
+    check(configured()&&!app.enabled(C::tunnel_listen)&&!app.enabled(C::tunnel_transmit),
+          "Configuring probes made radio controls available");
+    app.select_page(P::predictions_matrix);
+    check(app.field(F::prediction_sources).selected=="all","Default survey dropped references");
+    app.select(F::prediction_sources,"direct");
+    app.toggle(F::satellite_ft_intensive,true);
+    check(app.field(F::satellite_ft_intensive).checked&&app.field(F::legacy_historical_search).checked,
+          "Intensive search in Predictions diverged from the modems");
+    app.toggle(F::tunnel_probes,false);
+    app.select(F::tunnel_acquisition,"inv");
+    app.select_page(P::predictions_files);
+    app.select(F::prediction_sources,"traffic");
+    check(app.field(F::prediction_sources).selected=="direct","An inactive survey control changed configuration");
+    app.select_page(P::predictions_tunnel);
+    app.tick();
+    check(configured()&&!discoveries&&!app.audio_allowed(),"Management changed the receiver or lost settings");
+    app.select(F::fast_mode,"tunnel");
+    app.tick();
+    check(app.page()==P::tunnel_satellite&&configured()&&!app.enabled(C::tunnel_transmit)&&
+          !app.field(F::tunnel_message).enabled,"Tunnel did not adopt the maintenance settings");
+    app.select(F::tunnel_target,"iss-vhf");
+    app.toggle(F::tunnel_probes,true);
+    app.toggle(prior,true);
+    app.select(F::tunnel_acquisition,"usb");
+    check(!app.field(F::tunnel_prior_quiet).checked&&!app.field(F::tunnel_probes).checked&&
+          app.field(F::tunnel_acquisition).selected=="if","Relay change retained consent or hidden controls accepted edits");
+    app.toggle(F::developer_mode,true);
+    check(choices.back().id=="recovery"&&choices[choices.size()-2].id=="predictions",
+          "Satellite Predictions must immediately precede Satellite Recovery");
+    layout(app);
+    app.select(F::fast_mode,"predictions");
+    app.select_page(P::predictions_tunnel);
+    app.tick();
+    app.toggle(probes,true);app.toggle(prior,true);
+    check(app.field(F::tunnel_prior_quiet).checked,"Could not confirm quiet time for a new relay");
+    app.select(F::fast_mode,"screensaver");
+    app.select(F::fast_mode,"satellite");
+    app.select(F::transceiver_gain,"-3");
+    check(app.field(F::transceiver_gain).selected=="-3","Fixture could not establish non-default antenna gain");
+    app.select(F::fast_mode,"predictions");
+    app.select_page(P::predictions_tunnel);
+    app.tick();
+    check(!app.field(F::tunnel_probes).checked&&!app.field(F::tunnel_prior_quiet).checked&&
+          app.field(F::tunnel_acquisition).selected=="if","Leaving Tunnel retained consent or reset the scan");
+    check(app.field(F::prediction_sources).selected=="direct","Survey setting was lost across modems");
+    app.toggle(probes,true);app.toggle(prior,true);
+    app.select(F::fast_mode,"tunnel");
+    check(app.field(F::tunnel_gain).selected=="-3"&&app.field(F::tunnel_prior_quiet).checked&&
+          app.field(F::tunnel_probes).checked,"Returning with existing antenna gain lost probe settings");
+    check(app.field(F::tunnel_source).selected=="live","Returning from Predictions changed the Live audio default");
+    app.select_page(P::tunnel_live);
+    check(app.field(F::tunnel_source).selected=="live","Live / Test changed the shared source");
+    app.select(F::tunnel_source,"simulation");
+    app.select(F::fast_mode,"predictions");
+    app.select_page(P::predictions_tunnel);
+    check(app.field(F::tunnel_source).selected=="simulation"&&!app.field(F::tunnel_probes).checked,
+          "Opening Predictions overrode the explicit simulation source or retained probe consent");
+    app.select(F::fast_mode,"tunnel");
+    check(app.field(F::tunnel_source).selected=="simulation"&&!app.enabled(C::tunnel_listen),
+          "Returning from Predictions silently left Simulation");
+    app.close();
+}
+void continuous_reception() {
+    matrix_ui::SatelliteHardware hw;
+    const auto ui_thread=std::this_thread::get_id();
+    std::atomic_uint attempts=0;
+    hw.discover=[&](auto,auto){
+        if(std::this_thread::get_id()!=ui_thread)++attempts;
+        return matrix_ui::Ic7100Usb{.error="Disconnected fixture"};
+    };
+    tunnel_ui::Controller panel(hw,true);
+    panel.show(true,satellite::Site{30.5,-97.8,0.},"AB3PI");
+    panel.poll(false);
+    check(!panel.running()&&!attempts,"RX started before the previous station owner drained");
+    panel.poll(true);
+    check(panel.passive()&&panel.field(F::tunnel_source).enabled&&panel.field(F::tunnel_target).enabled&&
+          panel.field(F::tunnel_channel).enabled&&!panel.enabled(C::tunnel_cancel),
+          "Automatic passive RX did not start or locked setup");
+    auto until=std::chrono::steady_clock::now()+6s;
+    while(attempts<2&&std::chrono::steady_clock::now()<until) {
+        panel.poll(true);
+        std::this_thread::sleep_for(10ms);
+    }
+    check(attempts==2,"Disconnected receiver failed to retry or spun continuously");
+    panel.toggle(F::tunnel_test_to_fail,true);
+    panel.activate(C::tunnel_suite_iss);
+    check(panel.enabled(C::tunnel_suite_stop),"Passive listening blocked the test suite");
+    panel.activate(C::tunnel_suite_stop);
+    panel.toggle(F::tunnel_test_to_fail,false);
+    const auto summary=panel.field(F::tunnel_status).text;
+    check(summary.starts_with("Tests stopped"),"Live source lost the stopped suite summary");
+    until=std::chrono::steady_clock::now()+3s;
+    while(std::chrono::steady_clock::now()<until) {
+        panel.poll(true);
+        if(attempts>=3&&!panel.running())break;
+        std::this_thread::sleep_for(5ms);
+    }
+    const auto& resumed=panel.field(F::tunnel_status).text;
+    check(attempts>=3&&resumed.starts_with(summary)&&resumed.find("Disconnected fixture")!=std::string::npos,
+          "Automatic RX did not resume and preserve the stopped suite summary");
+    panel.select(F::tunnel_source,"simulation");
+    panel.poll(true);
+    check(!panel.running(),"Simulation retained automatic radio ownership");
+    panel.select(F::tunnel_source,"live");
+    panel.select(F::tunnel_target,"sonate-2");
+    panel.toggle(F::tunnel_probes,true);
+    panel.toggle(F::tunnel_prior_quiet,true);
+    panel.poll(true);
+    check(panel.passive()&&panel.field(F::tunnel_prior_quiet).checked&&
+          std::string_view(panel.listen_label())=="Start probes",
+          "Automatic restart consumed active probe approval");
+    panel.show(true,{}, {},false,5,{},true);
+    panel.poll(true);
+    check(!panel.running()&&!panel.enabled(C::tunnel_listen),"Predictions kept automatic RX running");
+    panel.radio_input(true,"default","left",145825000);
+    check(!panel.field(F::tunnel_probes).enabled&&!panel.field(F::tunnel_probes).checked&&
+          !panel.field(F::tunnel_prior_quiet).checked,"Manual kept automatic probe access");
+    panel.show(true);
+    check(!panel.enabled(C::tunnel_transmit_noise)&&!panel.field(F::tunnel_monitor_echo).visible,
+          "Manual allowed radio output");
+    panel.show(false);
 }
 void interrupted_send() {
     using namespace tunnel_ui;
@@ -271,8 +450,9 @@ void map_and_row(Application& app) {
         check(where!=controls.end(),"Missing shared row or Tunnel field");
         return *where;
     };
-    for(auto id:{F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude})
-        check(!app.control(control(id)).visible,"Raw site edit leaked out of Developer mode");
+    for(auto id:{F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude,
+                 F::tunnel_place,F::tunnel_peer,F::tunnel_area,F::tunnel_place_filter})
+        check(std::ranges::find(controls,id,&ui::Control::field)==controls.end(),"Coordinate editor outside Full Map and Coordinates");
     for(auto id:{F::transceiver_radio,F::transceiver_mode,F::transceiver_device,F::transceiver_rf_shift,
                  F::transceiver_gain,F::transceiver_baseband,F::transceiver_shift,F::transceiver_tuning})
         check(app.control(control(id)).visible,"Shared Tunnel row hidden");
@@ -294,38 +474,77 @@ void map_and_row(Application& app) {
     check(painted,"No tuner bar painted");
     const auto& map=control(F::tunnel_map);
     const auto previous=app.field(F::tunnel_latitude).text;
-    app.activate(C::tunnel_pick_down);
-    auto revision=app.bitmap(map).revision;
-    app.bitmap_pointer(map,400,200,800,400,true,revision-1);
-    check(app.field(F::tunnel_rx_latitude).text.empty(),"Stale map placed a site");
-    app.bitmap_pointer(map,400,200,800,400,true,revision);
-    check(app.field(F::tunnel_latitude).text==previous&&!app.field(F::tunnel_rx_latitude).text.empty(),
-          "Downlink selection changed the uplink site");
+    app.bitmap_pointer(map,400,200,800,400,true,app.bitmap(map).revision,false,false,true);
+    check(!map.secondary_pointer&&app.field(F::tunnel_latitude).text==previous,"Compact map changed Self");
+    for(auto cmd:{C::tunnel_pick_down,C::tunnel_pick_up,C::tunnel_clear_down})
+        check(std::ranges::find(controls,cmd,&ui::Control::command)==controls.end(),"Location control escaped the full map");
     app.activate(C::tunnel_full_map);
     auto overlay=app.overlay();check(bool(overlay),"Full map did not open");
     const auto expanded=std::ranges::find(overlay->controls,ui::Bitmap::tunnel_map,&ui::Control::bitmap);
     check(expanded!=overlay->controls.end()&&expanded->surface&&app.control(*expanded).visible&&app.control(*expanded).enabled,
           "Expanded map is not interactive");
+    app.activate(C::tunnel_pick_down);
+    auto revision=app.bitmap(*expanded).revision;
+    app.bitmap_pointer(*expanded,400,200,800,400,true,revision-1);
+    check(app.field(F::tunnel_rx_latitude).text.empty(),"Stale map placed a site");
+    app.bitmap_pointer(*expanded,400,200,800,400,true,revision);
+    check(app.field(F::tunnel_latitude).text==previous&&!app.field(F::tunnel_rx_latitude).text.empty(),
+          "Downlink selection changed the uplink site");
+    const auto item=[&](F field)->const ui::Control& {
+        const auto c=std::ranges::find(overlay->controls,field,&ui::Control::field);
+        check(c!=overlay->controls.end()&&app.control(*c).visible&&app.control(*c).enabled,
+              "Missing full map editor");
+        return *c;
+    };
+    app.select(item(F::tunnel_peer),"Sydney");
+    app.edit(item(F::tunnel_place_filter),"waterl Ontario");
+    app.select(item(F::tunnel_place),"Waterloo");
+    check(app.field(F::tunnel_place).selected=="Waterloo"&&app.field(F::tunnel_peer).selected=="Sydney"&&
+          app.field(F::tunnel_matches).text.starts_with("1 match "),"City search lost a map endpoint");
+    app.edit(item(F::tunnel_place_filter),"");
+    app.edit(item(F::tunnel_latitude),"30.125");
+    app.edit(item(F::tunnel_longitude),"-97.25");
+    app.edit(item(F::tunnel_rx_latitude),"-11.5");
+    app.edit(item(F::tunnel_rx_longitude),"60.1");
+    check(app.field(F::tunnel_place).selected=="custom"&&app.field(F::tunnel_peer).selected=="map"&&
+          app.field(F::tunnel_latitude).text=="30.125"&&app.field(F::tunnel_longitude).text=="-97.25"&&
+          app.field(F::tunnel_rx_latitude).text=="-11.5"&&app.field(F::tunnel_rx_longitude).text=="60.1",
+          "Full map coordinates unavailable to ordinary operators");
+    app.tick();
     app.activate(C::tunnel_pick_up);
     app.bitmap_pointer(*expanded,350,200,800,400,true,app.bitmap(*expanded).revision);
-    check(app.field(F::tunnel_latitude).text!=previous,"Expanded map ignored uplink");
+    check(app.field(F::tunnel_latitude).text!="30.125","Expanded map ignored uplink");
     app.activate(C::tunnel_clear_down);
     check(app.field(F::tunnel_rx_latitude).text.empty()&&app.field(F::tunnel_rx_longitude).text.empty()&&
           app.overlay_key({ui::Key::escape})&&!app.overlay(),"Map clear or Escape failed");
 }
 void run(bool all) {
-    // Exercise controls only. No listening job or hardware is opened.
+    prediction_settings();
+    continuous_reception();
+    // No physical device can be discovered by the disconnected stub.
     {
         matrix_ui::SatelliteHardware hw;
         const double epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
         hw.satellite_clock=[epoch]{return epoch;};
+        hw.discover=[](auto,auto){return matrix_ui::Ic7100Usb{.error="Test radio disconnected"};};
         tunnel_ui::Controller panel(hw,true);
         panel.show(true,satellite::Site{30.5,-97.8,0.},"AB3PI");
         panel.poll(true);
-        panel.select(F::tunnel_source,"live");
+        check(panel.field(F::tunnel_source).selected=="live"&&
+              panel.field(F::tunnel_source).options.front().label=="Live audio","Normal Tunnel did not default to Live audio");
+        panel.select(F::tunnel_peer,"London");
+        panel.select(F::tunnel_place,"Sydney");
+        panel.show(false);
+        panel.show(true,satellite::Site{30.5,-97.8,0.});
+        check(panel.field(F::tunnel_place).selected=="Sydney","Old station replaced a newer map choice");
+        panel.show(false);
+        panel.show(true,satellite::Site{30.5,-97.8,0.},{},false,5,std::chrono::steady_clock::now());
+        check(std::stod(panel.field(F::tunnel_latitude).text)==30.5&&panel.field(F::tunnel_peer).selected=="London",
+              "A newer station fix failed to update Self independently");
+        panel.activate(C::tunnel_clear_down);
+        panel.poll(true);
         panel.select(F::tunnel_target,"sonate-2");
         panel.select(F::tunnel_acquisition,"if");
-        panel.select(F::tunnel_vlf,"10000000");
         panel.edit(F::tunnel_message,"separate approval");
         for(auto id:{F::tunnel_sim_pass,F::tunnel_blocked_edges,F::tunnel_spread,F::tunnel_simulated_rx})
             check(!panel.field(id).visible&&!panel.field(id).enabled,"Simulation control leaked into live operation");
@@ -393,10 +612,8 @@ void run(bool all) {
           "Tunnel navigation");
     check(!app.enabled(C::tunnel_suite_all)&&!app.enabled(C::tunnel_listen),"Hidden command enabled");
     const auto& scan=app.field(F::tunnel_acquisition);
-    const auto& converter=app.field(F::tunnel_vlf);
-    check(scan.options.size()>=3&&scan.selected==scan.options.front().id&&
-          converter.options.size()>=3&&converter.selected==converter.options.front().id,
-          "Tunnel scan needs direct USB-D and converter Off by default");
+    check(scan.options.size()>=3&&scan.selected==scan.options.front().id,
+          "Tunnel scan needs direct USB-D by default");
     check(!app.field(F::tunnel_probes).checked&&!app.field(F::tunnel_probes).enabled,
           "Simulation allowed active probe arming");
     app.toggle(F::tunnel_probes,true);
@@ -406,14 +623,28 @@ void run(bool all) {
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
           app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
           "Bad defaults");
+    check(app.field(F::tunnel_source).selected=="live"&&!app.field(F::tunnel_source).options.front().enabled&&
+          !app.field(F::tunnel_monitor_echo).enabled&&!app.field(F::tunnel_spread).visible&&
+          !app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_transmit_noise)&&
+          app.field(F::tunnel_status).text.find("Live audio unavailable")!=std::string::npos,
+          "Hardware-disabled session changed the Live audio default or enabled the radio");
+    app.select(F::tunnel_source,"simulation");
+    check(app.field(F::tunnel_source).selected=="simulation"&&app.field(F::tunnel_spread).visible,
+          "Explicit local simulation unavailable");
     map_and_row(app);
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");
     app.select(F::tunnel_target,"ao-129");
     check(app.field(F::tunnel_target).selected=="auto","Unsupported relay was scheduled");
     app.toggle(F::developer_mode,true);
-    app.edit(F::tunnel_latitude,"30.5052");
-    app.edit(F::tunnel_longitude,"-97.8203");
+    app.activate(C::tunnel_full_map);
+    const auto coordinates=app.overlay();
+    check(bool(coordinates),"Full Map and Coordinates did not open in Developer mode");
+    for(const auto& c:coordinates->controls) {
+        if(c.field==F::tunnel_latitude)app.edit(c,"30.5052");
+        if(c.field==F::tunnel_longitude)app.edit(c,"-97.8203");
+    }
+    check(app.overlay_key({ui::Key::escape}),"Could not close full map");
     app.tick();
     check(app.field(F::tunnel_latitude).text=="30.5052"&&app.field(F::tunnel_longitude).text=="-97.8203",
           "Developer coordinates did not override the map position");
@@ -422,10 +653,27 @@ void run(bool all) {
     app.toggle(F::tunnel_test_to_fail,true);
     app.activate(C::tunnel_suite_sonate2);
     check(app.enabled(C::tunnel_suite_stop),"Suite did not start");
+    const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(90);
+    const auto& failures=app.field(F::tunnel_suite_results).text;
+    while(app.enabled(C::tunnel_suite_stop)&&std::chrono::steady_clock::now()<limit&&
+          failures.find(all?"Round 2 ·":"stripe not received")==std::string::npos) {
+        app.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    check(app.enabled(C::tunnel_suite_stop)&&failures.starts_with("Round 1 ·")&&
+          failures.find("stripe not received")!=std::string::npos&&
+          (!all||failures.find("Round 2 ·")!=std::string::npos),"Continuous test did not accumulate misses · "+app.field(F::tunnel_status).text);
     app.activate(C::tunnel_suite_stop);
+    check(!failures.empty()&&failures.find("stripe received")==std::string::npos&&
+          failures.find("Pass assumptions")==std::string::npos,"Success diagnostics in failure log");
     check(app.field(F::tunnel_status).text.starts_with("Tests stopped")&&
           app.field(F::tunnel_status).text.find("failed")!=std::string::npos,
-          "Stopped suite reported completion or lost counts");
+          "Stopped suite reported completion or lost counts · "+app.field(F::tunnel_status).text);
+    const auto stopped=app.field(F::tunnel_status).text;
+    app.toggle(F::tunnel_test_to_fail,false);
+    app.tick();
+    check(!app.field(F::tunnel_test_to_fail).checked&&app.field(F::tunnel_status).text==stopped,
+          "Unchecking after Stop lost the summary · "+app.field(F::tunnel_status).text);
     if(all) {
         app.activate(C::tunnel_suite_all);wait(app,true);
         std::cout<<app.field(F::tunnel_suite_results).text<<'\n';
@@ -464,12 +712,26 @@ void run(bool all) {
           "Preview missed the intermediate pass budget");
     app.select(F::tunnel_spread,"none");
     app.select(F::tunnel_downlink_loss,"110");
-    app.activate(C::tunnel_transmit);wait(app);
+    app.activate(C::tunnel_transmit);
+    app.toggle(F::tunnel_simulated_rx,true);
+    check(app.field(F::tunnel_simulated_rx).checked,"Simulation display locked during a send");
+    app.toggle(F::tunnel_simulated_rx,false);
+    check(app.enabled(C::tunnel_cancel),"Hiding a result stopped the send");
+    wait(app);
     check(app.field(F::tunnel_status).text.find("53 exchanges · 10 blocked")!=std::string::npos&&
           app.field(F::tunnel_status).text.find("peer decoded")!=std::string::npos&&
           app.field(F::tunnel_received).records.empty(),"Default self delivery or failed peer · "+app.field(F::tunnel_status).text);
+    const auto& simulated_rows=app.field(F::tunnel_received).records;
+    app.toggle(F::tunnel_simulated_rx,true);
+    check(simulated_rows.size()==1&&simulated_rows.front().cells.at(0).text.starts_with("SIM · ")&&
+          simulated_rows.front().cells.at(1).text=="CQ TEST","Could not inspect the latest simulated decode");
+    app.toggle(F::tunnel_simulated_rx,false);
+    check(simulated_rows.empty(),"Simulated row persisted while hidden");
     app.toggle(F::tunnel_simulated_rx,true);
     app.activate(C::tunnel_clear_received);
+    app.toggle(F::tunnel_simulated_rx,false);
+    app.toggle(F::tunnel_simulated_rx,true);
+    check(simulated_rows.empty(),"Clear received left a hidden simulated message");
     app.select(F::tunnel_blocked_edges,"0");
     app.select(F::tunnel_sim_pass,"600");
     app.select(F::tunnel_spread,"hf");

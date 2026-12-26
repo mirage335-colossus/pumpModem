@@ -1,4 +1,5 @@
 #include "transceiver.hpp"
+#include "audio_controls.hpp"
 #include "fast/controller.hpp"
 #include "legacy/controller.hpp"
 #include "matrix/controller.hpp"
@@ -68,16 +69,23 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
 bool Transceiver::legacy_satellite() const {
     return modem!="tunnel"&&(force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite));
 }
-void Transceiver::tunnel_profile(std::string mode,std::string dial,std::string device,bool locked) {
-    if(tunnel_mode!=mode||tunnel_dial!=dial||tunnel_device!=device||tunnel_locked!=locked) {
+void Transceiver::tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live) {
+    if(tunnel_mode!=mode||tunnel_dial!=dial||tunnel_device!=device||tunnel_locked!=locked||tunnel_live!=live) {
         tunnel_mode=std::move(mode);
         tunnel_dial=std::move(dial);
         tunnel_device=std::move(device);
         tunnel_locked=locked;
+        tunnel_live=live;
         offset_edit.reset();
         offset_target={};
         ++offset_revision;
     }
+}
+void Transceiver::set_tunnel_devices(const std::vector<audio::Device>& devices) {
+    audio_controls::set_device_options(tunnel_inputs,devices);
+}
+std::uint64_t Transceiver::tunnel_shift() const {
+    return whole_hz(plain_hz(tunnel_fixed_dial).value_or(""));
 }
 bool Transceiver::observing_tx() const {return observing()&&matrix.station_armed();}
 bool Transceiver::locked() const {
@@ -182,6 +190,7 @@ const ui::FieldState& Transceiver::field(F id) const {
     const bool in_fast=modem=="fast";
     const bool in_legacy=modem=="legacy"&&!observing();
     const bool in_tunnel=modem=="tunnel";
+    const bool manual_input=in_tunnel&&tunnel_live&&tunnel_manual();
     const auto paired=radio_audio();
     switch(id) {
     case F::transceiver_gain:
@@ -218,9 +227,9 @@ const ui::FieldState& Transceiver::field(F id) const {
     }
     case F::transceiver_radio:
         if(in_tunnel) {
-            state.options={{ic7100.control,"IC-7100"}};
-            state.selected=ic7100.control;
-            state.enabled=false;
+            state.options={{"manual","Manual"},{ic7100.control,ic7100.name}};
+            state.selected=manual_input?"manual":ic7100.control;
+            state.enabled=tunnel_live&&!lab&&editable;
             break;
         }
         for(auto option:legacy.field(F::legacy_rig).options) {
@@ -250,6 +259,12 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=editable&&!automatic;
         break;
     case F::transceiver_device:
+        if(manual_input) {
+            state=tunnel_inputs;
+            state.enabled=editable;
+            if(state.selected=="default")state.display_text="Default";
+            break;
+        }
         if(in_tunnel) {
             state.selected=tunnel_device;
             state.options={{tunnel_device,tunnel_device.empty()?"Waiting for USB":tunnel_device}};
@@ -267,6 +282,12 @@ const ui::FieldState& Transceiver::field(F id) const {
         }
         break;
     case F::transceiver_channels:
+        if(manual_input) {
+            state.options={{"left","Left"},{"right","Right"},{"stereo","Stereo"}};
+            state.selected=tunnel_channel;
+            state.enabled=editable;
+            break;
+        }
         if(in_tunnel) {
             state.options={{"stereo","L / ST"}};
             state.selected="stereo";
@@ -279,6 +300,11 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=editable&&!paired&&!observing()&&(in_fast?fast.field(F::fast_mono):legacy.field(F::legacy_mono)).enabled;
         break;
     case F::transceiver_rf_shift:
+        if(manual_input) {
+            state.text=tunnel_fixed_dial;
+            state.enabled=editable;
+            break;
+        }
         if(in_tunnel) {
             state.text=tunnel_dial.empty()?"—":tunnel_dial;
             state.enabled=false;
@@ -301,8 +327,8 @@ const ui::FieldState& Transceiver::field(F id) const {
     case F::transceiver_shift: {
         const bool base=id==F::transceiver_baseband;
         if(in_tunnel) {
-            const auto selected=base?std::string("crystal"):std::string("ic-7100");
-            const auto label=base?std::string("Free-run"):std::string("IC-7100");
+            const auto selected=base||manual_input?"crystal":"ic-7100";
+            const auto label=base||manual_input?"Free-run":"IC-7100";
             state.options={{selected,label}};
             state.selected=selected;
             state.display_text=label;
@@ -362,12 +388,22 @@ void Transceiver::edit(F id,const std::string& value) {
         const auto frame=scale();
         if(linear_target(frame))offset_edit=value;
     }
-    else if(id==F::transceiver_rf_shift)set_dial(value);
+    else if(id==F::transceiver_rf_shift) {
+        if(modem=="tunnel")tunnel_fixed_dial=value;
+        else set_dial(value);
+    }
     else if(id==F::transceiver_fhss_lower||id==F::transceiver_fhss_upper)matrix.edit(id,value);
 }
 void Transceiver::select(F id,const std::string& value) {
     const auto& current=field(id);
     if(!current.enabled||!std::ranges::any_of(current.options,[&](const auto& item){return item.enabled&&item.id==value;}))return;
+    if(modem=="tunnel") {
+        // The Tunnel session alone owns capture. Never activate the Legacy
+        // console rig or propagate a fixed receive dial to another modem.
+        if(id==F::transceiver_radio) {tunnel_manual_selected=value=="manual";return;}
+        if(id==F::transceiver_device) {tunnel_inputs.text=tunnel_inputs.selected=value;return;}
+        if(id==F::transceiver_channels) {tunnel_channel=value;return;}
+    }
     switch(id) {
     case F::transceiver_gain:
         if(value==current.selected)return;

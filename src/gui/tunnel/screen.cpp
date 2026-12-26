@@ -61,23 +61,11 @@ const Screen& definitions() {
         auto button=[&](Command cmd,Page p,Rect r,const char* label,const char* help="") {
             add(action(cmd,p,label,help),r);
         };
-        auto maintenance=[&](Page page,int y) {
-            auto place=[&](Control c,Rect cell) {c.developer_only=page==live_page;add(c,cell);};
-            place(setting(Kind::choice,Field::tunnel_acquisition,page,"RX scan",
-                "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF if the receiver reverses the spectrum."),
-                {0,y,176,28});
-            place(setting(Kind::toggle,Field::tunnel_probes,page,"Active probes",
-                "Choose a specific active relay and fixed power. Verify authorization, set your callsign, arm probes and start Listen. After three quiet monitored passes on this relay without a received Tunnel message, and when passive RF is insufficient, a quiet minute can allow up to 12 short APRS packets across the pass for Doppler measurements. Probes pause for outside activity and in-progress Tunnel reception. Stop listening to disarm."),
-                {184,y,170,28});
-            place(setting(Kind::toggle,Field::tunnel_prior_quiet,page,"Confirm 3 quiet passes",
-                "Check only if you have already monitored three quiet passes on this relay without a Satellite Tunnel message. This one-use confirmation skips the initial three-pass monitored wait and is consumed when Listen starts. Check again for a later run. A recent or in-progress Tunnel reception still blocks probes. The checkbox is cleared if probes are turned off or the relay changes, and is disabled while a job is running."),
-                {184,y+31,170,20});
-            place(setting(Kind::choice,Field::tunnel_vlf,page,"VLF converter",
-                "Leave Off for direct reception. For VLF time signals below the radio's tuning range, choose the offset of an external VLF-only upconverter. Other bands use direct reception."),
-                {362,y,166,28});
+        auto clock_status=[&](Page page,Rect cell) {
             auto clock=readout(Field::tunnel_clock_status,page,"Auto clock");
+            clock.developer_only=page==live_page;
             clock.help="Enable Auto clock on Screensaver to collect terrestrial time signals between passes. Clear received rejects a pending clock update.";
-            place(clock,{536,y,656,44});
+            add(clock,cell);
         };
 
         // Satellite: generous row gaps leave room for labels above each control.
@@ -94,50 +82,39 @@ const Screen& definitions() {
               "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437, SONATE-2 and AO-129. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
         field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power");
-        field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,146,28},"Downlink loss");
-        button(Command::tunnel_full_map,regular_page,{728,88,136,28},"Full map","Expand the map. Escape returns to Satellite.");
-        field(Kind::choice,Field::tunnel_margin,regular_page,{872,88,144,28},"Margin");
-        field(Kind::choice,Field::tunnel_indoor,regular_page,{1024,88,168,28},"Indoor loss");
+        field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,188,28},"Downlink loss");
+        field(Kind::choice,Field::tunnel_margin,regular_page,{770,88,198,28},"Margin");
+        field(Kind::choice,Field::tunnel_indoor,regular_page,{976,88,216,28},"Indoor loss");
 
-        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,166,28},"Station callsign",
+        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,220,28},"Station callsign",
               "Required AX.25 source for each send, including test packets. Use uppercase letters and digits with an optional SSID from -0 to -15.");
-        field(Kind::choice,Field::tunnel_pass_use,regular_page,{170,152,152,28},"Pass use",
+        field(Kind::choice,Field::tunnel_pass_use,regular_page,{228,152,228,28},"Pass use",
               "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Extra 50× and 100× replies protect against blocked portions of a pass.");
-        field(Kind::choice,Field::tunnel_source,regular_page,{326,152,150,28},"Source",
+        field(Kind::choice,Field::tunnel_source,regular_page,{464,152,238,28},"Source",
               "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
-        field(Kind::choice,Field::tunnel_spread,regular_page,{480,152,138,28},"Sim. spread");
-        field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{622,152,161,28},"Show simulated RX",
-              "Also display the simulated remote receiver's decoded text and files in the inbox. Off by default.");
-        auto coordinate=[&](Field f,int x,const char* label) {
-            auto c=setting(Kind::text,f,regular_page,label);
-            c.developer_only=true;c.byte_limit=32;
-            add(c,{x,152,102,28});
-        };
-        coordinate(Field::tunnel_latitude,786,"TX lat");
-        coordinate(Field::tunnel_longitude,888,"TX lon");
-        coordinate(Field::tunnel_rx_latitude,990,"RX lat");
-        coordinate(Field::tunnel_rx_longitude,1092,"RX lon");
-        maintenance(regular_page,202);
+        field(Kind::choice,Field::tunnel_spread,regular_page,{710,152,216,28},"Sim. spread");
+        field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{934,152,258,28},"Show simulated RX",
+              "Show or hide decoded simulation results in the inbox, including the latest successful simulation. A failed decode creates no message.");
+        clock_status(regular_page,{710,152,482,36});
 
-        button(Command::tunnel_pick_up,regular_page,{0,258,166,28},"Uplink site","Click the map to place your station.");
-        button(Command::tunnel_pick_down,regular_page,{166,258,170,28},"Downlink site","Click the map to place the intended receiving station.");
-        button(Command::tunnel_clear_down,regular_page,{336,258,166,28},"Clear downlink","Plan for local coverage only.");
+        button(Command::tunnel_full_map,regular_page,{0,202,502,26},"Full Map and Coordinates",
+               "Set the uplink and optional downlink by preset, map or coordinates. Escape returns to Satellite.");
         auto map=plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
-            "Choose Uplink site or Downlink site, then click the map. Right-click places your station directly.");
-        map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-        add(map,{0,290,502,142});
+            "Open Full Map and Coordinates to place either station.");
+        map.wide_bitmap=true;
+        add(map,{0,230,502,221});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
                  "Auto and 5× or slower show the tracked carrier and upper FM sideband. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
-            {0,440,502,228});
+            {0,459,502,209});
         auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
         message.multiline=true;message.scrollable=true;message.tab_navigation=true;
         message.submit=Command::tunnel_transmit;message.byte_limit=65536;
-        add(message,{520,268,672,70});
+        add(message,{520,212,672,126});
         auto attachment=setting(Kind::text,Field::tunnel_attachment,regular_page,"Attachment");
         attachment.read_only=true;add(attachment,{520,358,474,28});
         button(Command::tunnel_attach_file,regular_page,{1002,358,190,28},"Attach file…");
         button(Command::tunnel_use_text,regular_page,{520,404,110,28},"Use text");
-        button(Command::tunnel_listen,regular_page,{638,404,112,28},"Listen/stop");
+        button(Command::tunnel_listen,regular_page,{638,404,112,28},"Restart RX");
         button(Command::tunnel_transmit,regular_page,{758,404,120,28},"Transmit");
         button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise");
         button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
@@ -173,12 +150,13 @@ const Screen& definitions() {
         };
         live_field(Kind::choice,Field::tunnel_target,{0,24,260,28},"Target");
         live_field(Kind::choice,Field::tunnel_divider,{268,24,154,28},"Rate divider",rate_help);
-        live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail");
+        live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail",
+                   "Repeat the selected tests until Stop tests. Only failed trials are logged.");
         live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
                    "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");
         live_field(Kind::text,Field::tunnel_callsign,{800,24,194,28},"Station callsign");
         live_field(Kind::toggle,Field::tunnel_simulated_rx,{594,24,198,28},"Show simulated RX");
-        live_action(Command::tunnel_listen,{1002,24,190,28},"Listen/stop");
+        live_action(Command::tunnel_listen,{1002,24,190,28},"Restart RX");
         live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",
                     "Run each supported rate divider and at least ten downlink-loss points across shortest, 10%, 25%, 50% and 75% pass use.");
         live_action(Command::tunnel_suite_ao129,{170,88,162,30},"Test AO-129");
@@ -187,11 +165,11 @@ const Screen& definitions() {
         live_action(Command::tunnel_suite_stop,{680,88,126,30},"Stop tests");
         live_field(Kind::choice,Field::tunnel_spread,{814,88,176,30},"Spread");
         live_field(Kind::choice,Field::tunnel_source,{998,88,194,30},"Source");
-        maintenance(live_page,142);
+        clock_status(live_page,{0,144,1192,28});
         auto live_message=setting(Kind::text,Field::tunnel_message,live_page,"Message draft");
         live_message.multiline=true;live_message.scrollable=true;live_message.tab_navigation=true;
         live_message.submit=Command::tunnel_transmit;live_message.byte_limit=65536;
-        dev(live_message,{0,208,680,76});
+        dev(live_message,{0,196,680,88});
         live_action(Command::tunnel_transmit,{0,292,130,28},"Transmit");
         live_action(Command::tunnel_transmit_noise,{138,292,160,28},"Transmit noise");
         live_action(Command::tunnel_cancel,{306,292,112,28},"Cancel");
@@ -203,7 +181,7 @@ const Screen& definitions() {
         results.byte_limit=fast_suite_log_byte_limit;
         dev(results,{0,440,680,228});
         dev(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,live_page,"Test waterfall",
-                 "Auto and 5× or slower show the upper sideband after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,194,498,280});
+                 "Auto and 5× or slower show the upper sideband after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,180,498,294});
         dev(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,live_page,"CPU utilization",
                  "Test receiver CPU assignment and utilization."),{694,488,242,180});
         dev(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,live_page,"GPU utilization",
@@ -231,7 +209,7 @@ Rect bounds(const Control& c,Rect page) {
             std::max(0,x(cell.x+cell.w)-x(cell.x)-8),h};
 }
 
-bool owns(Field f) {return f>=Field::tunnel_channel&&f<=Field::tunnel_monitor_echo;}
+bool owns(Field f) {return f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

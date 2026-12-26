@@ -121,8 +121,10 @@ void developer_route() {
     app.activate(C::recovery_start);
     check(app.page()==P::screensaver&&!app.control(start).visible,"Recovery entered without Developer mode");
     app.toggle(developer,true);
-    check(options.back().id=="recovery"&&options.back().label=="Satellite Recovery"&&!options.back().cycle,
-          "Recovery must be the last, deliberate menu selection");
+    check(options.size()>=2&&options[options.size()-2].id=="predictions"&&
+          options[options.size()-2].label=="Satellite Predictions"&&!options[options.size()-2].cycle&&
+          options.back().id=="recovery"&&options.back().label=="Satellite Recovery"&&!options.back().cycle,
+          "Satellite Predictions must precede Recovery at the end of the deliberate menu");
     app.select(selector,"recovery");
     app.tick();
     check(app.page()==P::recovery&&!app.idle_view()&&!app.audio_allowed()&&app.control(developer).visible&&app.control(developer).enabled&&

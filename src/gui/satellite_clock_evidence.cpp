@@ -201,21 +201,6 @@ void SatelliteClockEvidence::fit_broadcast(BroadcastSeries& band,BroadcastSample
     band.fit={latest.host,phase,rate,latest.host-samples[0].host};
 }
 
-void SatelliteClockEvidence::observe_vlf_tick(unsigned converter_id,unsigned frequency_hz,
-        int phase_ms,double host_now) {
-    // The converter selector is explicit and maps to the two supported
-    // local-oscillator plans. This numeric path never accepts an epoch.
-    constexpr std::array<unsigned,5> carriers{20500,23000,25000,25100,25500};
-    if((converter_id!=1&&converter_id!=2)||std::ranges::find(carriers,frequency_hz)==carriers.end()||
-       phase_ms< -500||phase_ms>500||!sane(host_now)||host_now<=discard_through_)return;
-    if(std::ranges::any_of(vlf_ticks_,[&](const auto& p){
-        return p.converter==converter_id&&p.frequency_hz==frequency_hz&&
-               p.host&&std::abs(p.host-host_now)<.5;
-    }))return;
-    auto replace=std::ranges::min_element(vlf_ticks_,{},&VlfTick::host);
-    *replace={converter_id,frequency_hz,host_now,phase_ms};
-}
-
 void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoint_utc,
         double range_km,double utc) {
     if(!caller||!sane(utc)||!sane(midpoint_utc)||midpoint_utc>utc||utc-midpoint_utc>90.||
@@ -557,37 +542,6 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_c
     int correction=int(std::lround(double(sum)/(high-low)));
     const bool outside=source_votes[low].ms>100||source_votes[high-1].ms< -100;
     if(std::abs(correction)>maximum_ms||(deadband&&!outside))return {};
-    // VLF carrier ticks can refine only the fractional phase of a full UTC
-    // consensus. Require two recent ticks from one explicit converter/freq
-    // group and keep the nearest whole-second branch fixed.
-    std::array<int,32> refined{};
-    unsigned nr=0;
-    const int whole=int(std::lround(double(correction)/1000.))*1000;
-    for(unsigned i=0;i<vlf_ticks_.size();++i) {
-        const auto& first=vlf_ticks_[i];
-        if(!first.converter||std::ranges::any_of(vlf_ticks_.begin(),vlf_ticks_.begin()+i,[&](const auto& p){
-            return p.converter==first.converter&&p.frequency_hz==first.frequency_hz;
-        }))continue;
-        std::array<int,32> phases{};
-        unsigned count=0;
-        for(const auto& tick:vlf_ticks_)if(tick.converter==first.converter&&
-           tick.frequency_hz==first.frequency_hz&&tick.host>0&&tick.host<=utc&&utc-tick.host<=65.) {
-            phases[count++]=tick.phase_ms;
-        }
-        if(count<2)continue;
-        std::sort(phases.begin(),phases.begin()+count);
-        const int phase=(phases[(count-1)/2]+phases[count/2])/2;
-        const int candidate=whole+phase;
-        if(std::abs(candidate-correction)<=200&&std::abs(candidate)<=maximum_ms&&
-           std::llround(double(candidate)/1000.)==std::llround(double(whole)/1000.))
-            refined[nr++]=candidate;
-    }
-    if(nr) {
-        std::sort(refined.begin(),refined.begin()+nr);
-        const int candidate=refined[(nr-1)/2];
-        if(std::abs(candidate)<=maximum_ms&&
-           std::llround(double(candidate)/1000.)==std::llround(double(whole)/1000.))correction=candidate;
-    }
     return Point{newest,correction,newest,
                  source_votes[high-1].ms-source_votes[low].ms,outside};
 }

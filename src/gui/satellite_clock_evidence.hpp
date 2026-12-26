@@ -25,10 +25,6 @@ public:
     // Only fixed-size numeric fields cross this boundary.
     void observe_broadcast(unsigned source,unsigned frequency_hz,int ms,
                            double fix_utc,double host_now);
-    // A converter's carrier tick is only a fractional-second check. It
-    // cannot establish or change the full-second UTC branch by itself.
-    void observe_vlf_tick(unsigned converter_id,unsigned frequency_hz,
-                          int phase_ms,double host_now);
     // Signed milliseconds to add to the local system clock.
     std::optional<int> proposal(double utc) const;
     // Only the observing station's estimate of physical time. Hardware
@@ -96,8 +92,6 @@ private:
         std::array<BroadcastSeries,8> frequencies{};
     };
     std::array<BroadcastStation,10> broadcast_{};
-    struct VlfTick {unsigned converter=0,frequency_hz=0;double host=0;int phase_ms=0;};
-    std::array<VlfTick,32> vlf_ticks_{};
     std::optional<Point> broadcast_consensus(double utc,double age,bool deadband) const;
     std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
     void update_coast(double utc,const Sample&);

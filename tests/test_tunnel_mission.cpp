@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/gp.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
@@ -171,6 +172,48 @@ int main() try {
     const auto exported = mission.export_elements();
     check(satellite::parse_gp_kvn(exported.kvn).size() == 3 && exported.tle.find("A1098") != std::string::npos,
           "Tunnel export omitted Alpha-5 or exported maintenance targets");
+
+    // Exercise the shared file editor and the normal live reader together.
+    // A manager import is effective before an explicit save, even during a
+    // cached directory interval. Discard must undo exactly those overrides.
+    {
+        Scratch offline;
+        Mission reader;
+        auto exchange = std::make_shared<satellite::ObservationExchange>();
+        reader.exchange(exchange);
+        reader.reload(offline.path, utc);
+        auto baseline = satellite::load_latest(offline.path);
+        const auto original = baseline.elements;
+        auto edited = baseline;
+        auto unknown = sonate;
+        unknown.norad = 99999;
+        rejects([&] { satellite::import_elements(edited, satellite::gp_kvn(unknown)); },
+                "Shared import installed a non-catalog object");
+        check(satellite::import_elements(edited, fresh) == 1, "Shared import skipped SONATE-2");
+        exchange->publish_imports(edited, baseline);
+        check(reader.reload(offline.path, utc) == 1 && reader.orbit(59112)->gp() == sonate &&
+              reader.elements().at(25544) == original.at(25544), "Partial session import did not reach Tunnel");
+        check(satellite::import_elements(edited, satellite::gp_kvn(ao)) == 1, "Shared import skipped AO-129");
+        exchange->publish_imports(edited, baseline);
+        check(reader.reload(offline.path, utc) == 1 && reader.elements().at(101098) == precise_ao &&
+              reader.orbit(59112)->gp() == sonate && std::filesystem::is_empty(offline.path),
+              "Successive pending imports lost the first object or wrote to disk");
+        Mission simulation;
+        simulation.exchange(exchange->imports_only());
+        exchange->clear_imports();
+        simulation.reload(offline.path, utc);
+        check(simulation.orbit(59112)->gp() == sonate && simulation.elements().at(101098) == precise_ao,
+              "Simulated pass did not retain its isolated imported orbit snapshot");
+        check(reader.reload(offline.path, utc) == 2 && reader.elements() == original,
+              "Discard failed to return Tunnel to the actual disk set");
+        exchange->publish_imports(edited, baseline);
+        check(reader.reload(offline.path, utc) == 2, "Repeat manager import failed");
+        satellite::save_prediction_changes(offline.path, edited, baseline, utc);
+        exchange->clear_imports();
+        reader.reload(offline.path, utc);
+        check(reader.orbit(59112)->gp() == sonate && reader.orbit(101098)->gp() == satellite::Orbit(precise_ao).gp(),
+              "Clearing committed imports exposed a stale disk snapshot");
+    }
 
     // Reuse the script's timestamped local event shape; application code
     // consumes only sanitized numeric files and never performs a download.

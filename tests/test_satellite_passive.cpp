@@ -71,6 +71,43 @@ std::size_t index_of(int norad) {
     check(it!=modes.end(),"missing test satellite");
     return static_cast<std::size_t>(it-modes.begin());
 }
+void source_selection() {
+    Station s;
+    const auto rs=index_of(44909),iss=index_of(25544);
+    const auto& orbit=s.orbits.at(44909);
+    const double t=orbit.epoch_utc();
+    auto center=orbit.at(t+80.,s.site).value();
+    s.data.site=s.site={center.latitude_deg,center.longitude_deg,0};
+    const std::array allowed{rs};
+    s.scan.sources(SurveySources::direct);
+    auto w=s.step(t,allowed);
+    check(w&&w->source==PassiveSource::cw,"spacecraft survey missed RS-44 beacon");
+    s.scan.sources(SurveySources::traffic);
+    std::set<PassiveSource> seen;
+    for(int elapsed=1;elapsed<95;++elapsed) {
+        w=s.step(t+elapsed,allowed);
+        check(w.has_value(),"traffic survey unexpectedly idle");
+        seen.insert(w->source);
+    }
+    check(seen==std::set{PassiveSource::ft,PassiveSource::passband},
+          "traffic survey retained beacon dwell or omitted a relay channel");
+    s.scan.sources(SurveySources::direct);
+    w=s.step(t+95,allowed);
+    check(w&&w->source==PassiveSource::cw,"direct survey retained traffic dwell");
+
+    const auto& fm=s.orbits.at(25544);
+    const auto start=fm.epoch_utc();
+    center=fm.at(start,s.site).value();
+    s.data.site=s.site={center.latitude_deg,center.longitude_deg,0};
+    s.scan.reset();
+    w=s.step(start,std::array{iss});
+    check(w&&w->source==PassiveSource::fm,"FM center excluded from spacecraft references");
+    s.scan.sources(SurveySources::traffic);
+    s.scan.reset();
+    check(!s.step(start+1,std::array{iss}),"traffic selection lost on survey reset");
+    s.scan.sources(SurveySources::all);
+    check(s.step(start+2,std::array{iss}).has_value(),"restoring all signals did not resume FM");
+}
 void overlap() {
     Station s;
     // Give the two receivers' targets almost identical high-elevation
@@ -553,5 +590,5 @@ void reacquire() {
     check(!s.scan.step(s.data,s.orbits,s.site,allowed,t+1201,5,999),"unbound receiver was used");
 }
 }
-int main() try {survey();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
+int main() try {survey();source_selection();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

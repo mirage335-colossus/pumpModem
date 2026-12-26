@@ -2613,10 +2613,11 @@ void presentation_and_retention() {
     check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="matrix",
           "Simulation launch must select Matrix Modem");
     const auto& options=app.field(F::fast_mode).options;
-    const std::array<std::pair<std::string_view,std::string_view>,8> expected{{
+    const std::array<std::pair<std::string_view,std::string_view>,9> expected{{
         {"screensaver","Screensaver"},{"fast","Fast Modem"},{"tunnel","Satellite Tunnel"},{"matrix","Matrix Modem"},
         {"satellite","Satellite Modem"},{"legacy","Legacy Modem"},
-        {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"}}};
+        {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"},
+        {"predictions","Satellite Predictions"}}};
     check(options.size()==expected.size(),"Modem selector option count changed");
     for(std::size_t i=0;i<expected.size();++i)
         check(options[i].id==expected[i].first&&options[i].label==expected[i].second,

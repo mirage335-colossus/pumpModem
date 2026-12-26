@@ -2,6 +2,7 @@
 #include "../bitmap.hpp"
 #include "../matrix/ic7100_hardware.hpp"
 #include "../ui_contract.hpp"
+#include <chrono>
 #include <memory>
 #include <optional>
 
@@ -14,8 +15,12 @@ public:
     ~Controller();
     void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void show(bool visible, std::optional<satellite::Site> site={}, std::string callsign={},
-              bool save_predictions=false,unsigned radius_miles=5);
+              bool save_predictions=false,unsigned radius_miles=5,
+              std::chrono::steady_clock::time_point chosen={},bool managing=false);
     void poll(bool station_available);
+    void radio_input(bool manual,std::string device,std::string channels,std::uint64_t shift_hz);
+    bool passive() const;
+    const char* listen_label() const;
     void service_clock(SatelliteClock&,bool armed,bool visible,double host_utc);
     void stop();
     bool running() const;
@@ -30,6 +35,7 @@ public:
     void complete_service(ui::ServiceResult);
     std::uint64_t revision() const;
     BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;
+    void dismiss_map();
     void map_click(unsigned x,unsigned y,unsigned width,unsigned height,
                    std::uint64_t revision,bool expanded,bool right);
     struct Profile {std::string mode,dial,device;};

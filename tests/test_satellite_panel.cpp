@@ -195,6 +195,7 @@ void saved_height() {
     check(changed.site&&changed.site->altitude_m==274.25&&changed.adjustments.empty()&&changed.observations.empty(),
           "height override lost geoid conversion or reused old beacon context");
 }
+void prediction_controls(const std::filesystem::path& root);
 void prediction_events() {
     const auto root=std::filesystem::temp_directory_path()/("dp-satellite-events-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -213,7 +214,6 @@ void prediction_events() {
     const auto dir=prediction_directory();
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     SatellitePanel panel(fields);
-    check(panel.activate(C::satellite_show_gpredict),"open prediction panel");
     const std::string rs=
         "1 44909U 19096E   20121.19801016  .00000010  00000-0  00000+0 0  9993\n"
         "2 44909  82.5240  27.3787 0217431 339.6534  19.6000 12.79706684 16018";
@@ -240,6 +240,7 @@ void prediction_events() {
     check(panel.activate(C::satellite_save)&&
           fields[static_cast<unsigned>(F::satellite_feedback)].text.find("No prediction changes")!=std::string::npos,
           "reload created spurious changes");
+    prediction_controls(root);
 }
 const ui::Control& control(F f,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.field==f&&c.page==page)return c;
@@ -294,6 +295,23 @@ void moving_globe() {
     panel.edit_position(F::satellite_longitude,std::to_string(station.longitude_deg));
     check(panel.activate(C::satellite_set_site),"globe test station");
     panel.poll(utc,true,false,false);
+    const auto old_rx=get(F::satellite_rx_latitude).text;
+    check(panel.activate(C::satellite_pick_tx)&&panel.picking_tx(),"could not arm 2D station placement");
+    panel.poll(utc,true,false,false);
+    const auto before_toggle=mode_row(get(F::satellite_list).records,0).cells[1].text;
+    const auto map=legacy_ui::map_viewport(801,401);
+    const auto px=unsigned(std::lround(map.x+(station.longitude_deg+180)*(map.width-1)/360.));
+    const auto py=unsigned(std::lround(map.y+(90-station.latitude_deg)*(map.height-1)/180.));
+    panel.click(px,py,801,401,panel.revision(),false);
+    check(!panel.picking_tx()&&get(F::satellite_place).selected=="custom"&&
+          std::abs(std::stod(get(F::satellite_latitude).text)-station.latitude_deg)<.3&&
+          get(F::satellite_rx_latitude).text==old_rx&&
+          mode_row(get(F::satellite_list).records,0).cells[1].text==before_toggle,
+          "2D TX pick did not place only the local station");
+    panel.edit_position(F::satellite_latitude,std::to_string(station.latitude_deg));
+    panel.edit_position(F::satellite_longitude,std::to_string(station.longitude_deg));
+    check(panel.activate(C::satellite_set_site),"could not restore globe test station");
+    panel.poll(utc,true,false,false);
     panel.select(F::satellite_projection,"globe");
     const auto off=[&] {return mode_row(get(F::satellite_list).records,0).cells[1].text.ends_with("OFF");};
     const auto center=[&](bool press) {
@@ -329,6 +347,20 @@ void moving_globe() {
     check(!panel.picking_rx()&&get(F::satellite_peer).selected=="map"&&
           std::abs(std::stod(get(F::satellite_rx_latitude).text)-station.latitude_deg)<.3,
           "split globe did not accept the RX surface point");
+    const auto rx_after=get(F::satellite_rx_latitude).text;
+    const auto tx_before=get(F::satellite_longitude).text;
+    check(panel.activate(C::satellite_pick_tx)&&panel.picking_tx(),"could not arm globe TX placement");
+    panel.poll(utc,true,false,false);
+    check(panel.activate(C::satellite_pick_tx)&&!panel.picking_tx(),"station placement did not cancel");
+    panel.poll(utc,true,false,false);
+    check(panel.activate(C::satellite_pick_tx)&&panel.picking_tx(),"could not re-arm globe TX placement");
+    panel.poll(utc,true,false,false);
+    panel.drag(530,200,800,400,panel.revision(),false,false);
+    panel.click(530,200,800,400,panel.revision(),false);
+    check(!panel.picking_tx()&&get(F::satellite_rx_latitude).text==rx_after&&
+          get(F::satellite_peer).selected=="map"&&
+          std::abs(std::stod(get(F::satellite_longitude).text)-std::stod(tx_before))>1.,
+          "globe TX pick changed RX or failed to place the local station");
 }
 void model() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -1999,8 +2031,7 @@ void satellite_subtabs() {
     check(app.control(fec).label=="FEC channels"&&caption.w>=12*7&&
           caption.x+caption.w<=run.x&&run.w>=14*7+10,
           "Satellite FEC channels caption or Run simulation button does not fit");
-    const auto tabs=std::array{C::satellite_show_pass,C::satellite_show_gpredict,
-                              C::satellite_show_model,C::satellite_show_calibration};
+    const auto tabs=std::array{C::satellite_show_pass,C::satellite_show_model,C::satellite_show_calibration};
     const auto geometry=[&](std::size_t count) {
         for(std::size_t i=0;i<count;++i) {
             const auto& tab=action(tabs[i]);
@@ -2026,9 +2057,9 @@ void satellite_subtabs() {
     }
     for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps})
         check(app.control(control(f)).visible,"ordinary LEO link setting hidden");
-    geometry(2);
+    geometry(1);
     app.toggle(F::developer_mode,true);
-    geometry(4);
+    geometry(3);
     for(auto cmd:{C::satellite_show_model,C::satellite_show_calibration}) {
         app.activate(action(cmd));
         if(cmd==C::satellite_show_calibration)app.edit(control(F::satellite_rx_trim),"321");
@@ -2040,9 +2071,7 @@ void satellite_subtabs() {
     }
     app.activate(action(C::satellite_show_calibration));
     check(app.field(F::satellite_rx_trim).text=="321","closing developer tools discarded a calibration draft");
-    app.activate(action(C::satellite_show_gpredict));
     app.toggle(F::developer_mode,false);
-    check(app.control(control(F::satellite_import)).visible,"Developer mode changed the Gpredict subtab");
     app.activate(action(C::satellite_show_pass));
     app.select(control(F::satellite_orbit),"geo");
     for(auto f:{F::satellite_qo_reference,F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
@@ -2051,6 +2080,96 @@ void satellite_subtabs() {
     app.activate(action(C::satellite_show_model));
     for(auto f:{F::satellite_qo_reference,F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
         check(app.control(control(f)).visible,"QO-100 setting hidden in relay model");
+    app.close();
+}
+void prediction_controls(const std::filesystem::path& root) {
+    Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
+    app.start();app.tick();
+    const auto& paste=control(F::satellite_import,P::predictions_files);
+    const auto& open=action(C::satellite_open,P::predictions_files);
+    const auto& load=action(C::satellite_load,P::predictions_files);
+    const auto& reset=action(C::satellite_reset_learning,P::predictions_matrix);
+    check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
+        return c.page==P::matrix_satellite&&
+            (c.field==F::satellite_directory||c.field==F::satellite_import||c.field==F::satellite_feedback||
+             (c.command>=C::satellite_open&&c.command<=C::satellite_save));
+    }),"prediction management still appears beside the Matrix operating controls");
+    app.edit(control(F::matrix_message_text),"Orbital test");
+    const auto enter=[&] {
+        app.select(F::fast_mode,"predictions");
+        check(app.page()==P::predictions_files&&app.page_visible(P::predictions_matrix)&&
+              app.page_visible(P::predictions_tunnel)&&!app.page_visible(P::matrix_satellite)&&
+              !app.audio_allowed(),"prediction management did not open its radio-free Files view");
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(!app.enabled(C::satellite_open)&&std::chrono::steady_clock::now()<deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));app.tick();
+        }
+        check(app.control(paste).visible&&app.control(paste).enabled&&
+              app.control(control(F::satellite_directory,P::predictions_files)).visible&&
+              app.control(control(F::satellite_feedback,P::predictions_files)).visible,
+              "missing shared prediction directory, import or feedback");
+        for(const auto cmd:{C::satellite_open,C::satellite_load,C::satellite_reload,C::satellite_save})
+            check(app.control(action(cmd,P::predictions_files)).visible&&app.enabled(cmd),"prediction file action unavailable");
+    };
+    enter();
+    const auto& feedback=app.field(F::satellite_feedback).text;
+    const auto directory=app.field(F::satellite_directory).text;
+    check(control(F::satellite_directory,P::predictions_files).read_only&&directory==display_prediction_directory()&&
+          directory.ends_with("/satellites-predictions"),"predictions directory missing");
+    app.edit(F::satellite_directory,"replace");
+    check(app.field(F::satellite_directory).text==directory,"predictions directory edit affected path");
+    app.edit(paste,"pending elements");
+    app.select_page(P::predictions_matrix);
+    check(app.page()==P::predictions_matrix&&app.control(reset).visible&&app.enabled(reset.command),
+          "missing Matrix prediction controls");
+    app.select_page(P::predictions_tunnel);
+    check(app.page()==P::predictions_tunnel,"missing Tunnel prediction controls");
+    app.edit(paste,"hidden edit");
+    const auto prior=feedback;
+    app.activate(load);
+    app.activate(reset);
+    check(feedback==prior&&app.field(F::satellite_import).text=="pending elements",
+          "other prediction controls active on Tunnel");
+    app.select_page(P::predictions_files);
+    app.toggle(F::developer_mode,true);
+    app.toggle(F::developer_mode,false);
+    check(app.control(paste).visible&&app.control(paste).enabled&&app.field(F::satellite_import).text=="pending elements",
+          "subtab or Developer mode change discarded the prediction draft");
+    app.select(F::fast_mode,"satellite");
+    check(app.page()==P::matrix_satellite&&app.control(control(F::satellite_status)).visible&&
+          !app.control(paste).visible&&!app.control(load).visible&&
+          app.field(F::matrix_message_text).text=="Orbital test","manager switch lost Matrix context or exposed Files");
+    enter();
+    check(app.field(F::satellite_import).text=="pending elements","leaving Predictions discarded the import draft");
+    app.edit(paste,"not an orbit");
+    const auto initial=feedback;
+    app.activate(load);
+    check(!feedback.empty()&&feedback!=initial&&feedback.find("Imported")==std::string::npos,
+          "malformed paste had no visible import diagnosis");
+    const auto picker=[&] {
+        app.activate(open);
+        const auto requests=app.take_services();
+        check(requests.size()==1&&requests.front().kind==ui::ServiceKind::open_file,"missing prediction file picker");
+        return requests.front().id;
+    };
+    app.complete_service({.id=picker(),.cancelled=true});
+    check(app.control(open).enabled,"cancelled file picker left the next import blocked");
+    app.complete_service({.id=picker(),.value="//example.invalid/share/filename"});
+    check(feedback.find("Select a local")!=std::string::npos,"remote prediction picker path not rejected");
+    const auto elements=builtin_elements().at(44909);
+    const auto path=root/"one-craft.tle";
+    std::ofstream(path)<<elements.line1<<'\n'<<elements.line2<<'\n';
+    const auto late=picker();
+    app.select(F::fast_mode,"satellite");
+    app.complete_service({.id=late,.value=path.string()});
+    enter();
+    app.complete_service({.id=picker(),.value=path.string()});
+    check(feedback.find("Imported 1 orbit")!=std::string::npos,
+          "late response changed the orbit or local file import failed · "+feedback);
+    check(load_latest(prediction_directory()).elements.at(44909).line1!=elements.line1,
+          "a file preview wrote an unsaved satellite update");
+    app.activate(action(C::satellite_reload,P::predictions_files));
+    check(feedback.find("Reloaded")!=std::string::npos,"shared prediction reload failed · "+feedback);
     app.close();
 }
 void application() {
@@ -2067,8 +2186,8 @@ void application() {
           app.control(control(F::satellite_tx_plan)).label.starts_with("No TX scheduled"),
           "Matrix Satellite missing its permanent plan display");
     const auto& reset=action(C::satellite_reset_calibration);
-    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
-          !app.control(control(F::satellite_directory)).visible&&
+    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import,P::predictions_files)).visible&&
+          !app.control(control(F::satellite_directory,P::predictions_files)).visible&&
           !app.control(control(F::satellite_relay_status)).visible,"wrong default subtab");
     check(!app.control(control(F::satellite_rx_trim)).visible&&!app.control(reset).visible,
           "manual calibration overlapped the default pass view");
@@ -2086,67 +2205,17 @@ void application() {
     check(app.control(control(F::satellite_status)).visible&&!app.control(reset).visible,
           "calibration actions overlapped the restored pass view");
     app.select(control(F::satellite_peer_gain),"same");
-    app.edit(F::satellite_latitude,"40");app.edit(F::satellite_longitude,"-105");
-    check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,
-          "coordinate edit did not update the height field");
-    app.edit(F::satellite_altitude,"1024.25");
-    app.activate(C::satellite_set_site);
-    check(app.field(F::satellite_altitude).text=="1024.25","controller rejected height override");
     const auto bitmap=std::ranges::find(ui::console_screen(),ui::Bitmap::matrix_satellite_map,&ui::Control::bitmap);
-    check(bitmap!=ui::console_screen().end()&&bitmap->secondary_pointer,"missing map pointer");
+    check(bitmap!=ui::console_screen().end()&&!bitmap->secondary_pointer,"small map exposes station placement");
     const auto view=app.bitmap(*bitmap,800);
     check(view.revision!=0,"map did not initialize");
+    const auto initial_lat=app.field(F::satellite_latitude).text;
+    const auto initial_lon=app.field(F::satellite_longitude).text;
+    const auto initial_radius=app.field(F::satellite_radius).selected;
     app.bitmap_pointer(*bitmap,200,100,800,400,true,view.revision,false,false,true);
-    const auto lat=app.field(F::satellite_latitude).text;
-    check(!lat.empty(),"site not set");
-    const auto lon=app.field(F::satellite_longitude).text;
-    const auto height=app.field(F::satellite_altitude).text;
-    const auto point=satellite_site(200,100,800,400).value();
-    check(std::abs(std::stod(height)-terrain_height_m(point.latitude_deg,point.longitude_deg))<.006,
-          "map reused the previous station height");
-    check(app.field(F::satellite_radius).selected=="5","first click radius");
-    for(auto radius:{"10","25","50","100","250","500","5"}) {
-        app.bitmap_pointer(*bitmap,201,101,800,400,true,app.bitmap(*bitmap,800).revision,false,false,true);
-        check(app.field(F::satellite_radius).selected==radius&&app.field(F::satellite_latitude).text==lat&&
-              app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_altitude).text==height,
-              "nearby click changed center, height or skipped radius");
-    }
-    const auto& projection=control(F::satellite_projection);
-    const auto& altitude=control(F::satellite_exaggeration);
-    const auto& rotation=control(F::satellite_rotation);
-    check(!view.pannable&&app.field(projection.field).selected=="flat"&&!app.control(altitude).enabled&&
-          !app.control(rotation).enabled,"flat map must remain the default");
-    app.select(projection,"globe");
-    auto globe=app.bitmap(*bitmap,801);
-    check(globe.pannable&&app.control(altitude).enabled&&app.control(rotation).enabled&&
-          app.field(altitude.field).selected=="1"&&app.field(altitude.field).options.size()==4,"globe controls");
-    app.bitmap_pointer(*bitmap,400,200,801,401,true,globe.revision,false,false,true);
-    check(app.field(F::satellite_radius).selected=="10"&&app.field(F::satellite_latitude).text==lat,
-          "globe did not center on the station or cycle radius");
-    app.select(control(F::satellite_radius),"250");
-    const auto before_drag=app.bitmap(*bitmap,801).revision;
-    app.bitmap_pointer(*bitmap,400,200,801,401,false,before_drag,false,true);
-    app.bitmap_pointer(*bitmap,480,228,801,401,true,before_drag,false,true);
-    const auto after_drag=app.bitmap(*bitmap,801).revision;
-    check(after_drag>before_drag&&app.field(F::satellite_latitude).text==lat&&app.field(F::satellite_longitude).text==lon&&
-          app.field(F::satellite_radius).selected=="250","globe drag did not rotate safely");
-    app.bitmap_pointer(*bitmap,400,200,801,401,true,before_drag,false,false,true);
-    check(app.field(F::satellite_longitude).text==lon,"pre-rotation frame moved station");
-    app.select(rotation,"home");
-    app.select(altitude,"10000");
-    check(app.bitmap(*bitmap,801).revision>after_drag&&app.field(altitude.field).selected=="10000","globe camera controls");
-    app.select(projection,"flat");
-    app.bitmap_pointer(*bitmap,300,110,800,400,true,view.revision,false,false,true);
-    check(app.field(F::satellite_latitude).text==lat,"stale map changed station");
-    const auto& pick=action(C::satellite_pick_rx);
-    check(app.control(pick).enabled&&!app.control(control(F::satellite_rx_radius)).enabled,
-          "missing RX placement or radius without a destination");
-    app.activate(pick);
-    app.bitmap_pointer(*bitmap,222,115,800,400,true,app.bitmap(*bitmap,800).revision,false,false,false);
-    check(app.field(F::satellite_peer).selected=="map"&&app.field(F::satellite_latitude).text==lat&&
-          app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_radius).selected=="250",
-          "placing a reception target moved the transmitting station");
-    app.select(control(F::satellite_rx_radius),"100");
+    check(app.field(F::satellite_latitude).text==initial_lat&&app.field(F::satellite_longitude).text==initial_lon&&
+          app.field(F::satellite_radius).selected==initial_radius,
+          "small map right-click edited station or radius");
     const auto& map_button=action(C::satellite_full_map);
     check(app.control(map_button).visible&&app.control(map_button).enabled,"missing full map button");
     check(app.field(F::satellite_map_filter).selected=="linear","wrong default map scope");
@@ -2165,30 +2234,92 @@ void application() {
     check(app.field(F::satellite_map_filter).selected=="linear","expanded filter did not update inline map");
     auto peer=std::ranges::find(overlay->controls,F::satellite_peer,&ui::Control::field);
     check(city!=overlay->controls.end()&&peer!=overlay->controls.end(),"expanded place controls");
+    const auto inline_pick_tx=std::ranges::find(ui::console_screen(),C::satellite_pick_tx,&ui::Control::command);
+    const auto inline_pick_rx=std::ranges::find(ui::console_screen(),C::satellite_pick_rx,&ui::Control::command);
+    check(inline_pick_tx==ui::console_screen().end()&&inline_pick_rx==ui::console_screen().end()&&
+          std::ranges::find(ui::console_screen(),F::satellite_place,&ui::Control::field)==ui::console_screen().end()&&
+          std::ranges::find(ui::console_screen(),F::satellite_peer,&ui::Control::field)==ui::console_screen().end()&&
+          std::ranges::find(ui::console_screen(),F::satellite_radius,&ui::Control::field)==ui::console_screen().end()&&
+          std::ranges::find(ui::console_screen(),F::satellite_rx_radius,&ui::Control::field)==ui::console_screen().end(),
+          "inline map retained station or radius controls");
+    const auto expanded=[&](F field)->const ui::Control& {
+        auto c=std::ranges::find(overlay->controls,field,&ui::Control::field);
+        check(c!=overlay->controls.end(),"missing expanded control");
+        return *c;
+    };
+    const auto apply_site=std::ranges::find(overlay->controls,C::satellite_apply_tx,&ui::Control::command);
+    check(apply_site!=overlay->controls.end(),"Missing Self apply");
+    app.edit(expanded(F::satellite_latitude),"40");
+    app.edit(expanded(F::satellite_longitude),"-105");
+    check(app.control(*apply_site).enabled,"Self coordinate draft cannot be applied");
+    check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,
+          "full map coordinate edit did not update the height field");
+    app.edit(expanded(F::satellite_altitude),"1024.25");
+    app.activate(*apply_site);
+    check(app.field(F::satellite_altitude).text=="1024.25","full map rejected height override");
+    const auto& station_lat_ctrl=expanded(F::satellite_latitude);
+    const auto& station_lon_ctrl=expanded(F::satellite_longitude);
+    const auto& station_height_ctrl=expanded(F::satellite_altitude);
+    const auto& radius=expanded(F::satellite_radius);
+    const auto& rx_radius=expanded(F::satellite_rx_radius);
+    const auto& full_pick_tx=std::ranges::find(overlay->controls,C::satellite_pick_tx,&ui::Control::command);
+    check(full_pick_tx!=overlay->controls.end()&&app.control(*full_pick_tx).enabled,
+          "full map lost TX placement");
+    app.activate(*full_pick_tx);
+    app.bitmap_pointer(*map,200,100,1200,640,true,app.bitmap(*map,1200).revision,false,false,false);
+    const auto point=satellite_site(200,100,1200,640,true).value();
+    const auto placed_lat=app.field(F::satellite_latitude).text;
+    const auto placed_lon=app.field(F::satellite_longitude).text;
+    const auto placed_height=app.field(F::satellite_altitude).text;
+    check(std::abs(std::stod(placed_height)-terrain_height_m(point.latitude_deg,point.longitude_deg))<.006&&
+          app.field(F::satellite_radius).selected=="5",
+          "full map pick reused the previous station height or radius");
+    for(auto next:{"10","25","50","100","250","500","5"}) {
+        app.bitmap_pointer(*map,201,101,1200,640,true,app.bitmap(*map,1200).revision,false,false,true);
+        check(app.field(F::satellite_radius).selected==next&&app.field(F::satellite_latitude).text==placed_lat&&
+              app.field(F::satellite_longitude).text==placed_lon&&app.field(F::satellite_altitude).text==placed_height,
+              "full map radius click changed center or skipped a radius");
+    }
+    app.select(radius,"250");
     const auto pick_rx=std::ranges::find(overlay->controls,C::satellite_pick_rx,&ui::Control::command);
     const auto apply_rx=std::ranges::find(overlay->controls,C::satellite_apply_rx,&ui::Control::command);
-    check(pick_rx!=overlay->controls.end()&&apply_rx!=overlay->controls.end()&&
-          app.field(F::satellite_rx_radius).selected=="100","full map lost the reception target");
+    check(pick_rx!=overlay->controls.end()&&apply_rx!=overlay->controls.end(),"full map lost reception controls");
     app.activate(*pick_rx);
     app.bitmap_pointer(*map,615,320,1200,640,true,app.bitmap(*map,1200).revision,false,false,false);
+    app.select(rx_radius,"100");
+    check(app.field(F::satellite_rx_radius).selected=="100","full map lost the reception target");
     const auto center=satellite_site(615,320,1200,640,true).value();
     check(std::abs(std::stod(app.field(F::satellite_rx_longitude).text)-center.longitude_deg)<.001&&
-          app.field(F::satellite_latitude).text==lat,"wrong full map RX coordinates");
+          app.field(F::satellite_latitude).text==placed_lat&&app.field(F::satellite_longitude).text==placed_lon&&
+          app.field(F::satellite_radius).selected=="250","wrong full map RX coordinates");
     app.select(*city,"Austin TX");
     app.select(*peer,"London");
     check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(30.2672,-97.7431))<.006,
           "city height missing or replaced by destination");
     check(std::abs(std::stod(app.field(F::satellite_latitude).text)-30.2672)<.001&&
           app.field(F::satellite_peer).selected=="London","place selection failed");
-    const auto expanded=[&](F field)->const ui::Control& {
-        auto c=std::ranges::find(overlay->controls,field,&ui::Control::field);
-        check(c!=overlay->controls.end(),"missing expanded control");
-        return *c;
-    };
-    const auto& rx_radius=expanded(F::satellite_rx_radius);
-    check(peer->placement.left-map->placement.left==control(F::satellite_peer).page_cell.x-bitmap->page_cell.x&&
-          rx_radius.placement.left-map->placement.left==control(F::satellite_rx_radius).page_cell.x-bitmap->page_cell.x&&
-          peer->hide_label&&pick_rx<peer&&peer<apply_rx,"RX quick pick moved relative to the tab");
+    for(auto id:{F::satellite_latitude,F::satellite_longitude,F::satellite_altitude,
+                 F::satellite_rx_latitude,F::satellite_rx_longitude})
+        check(std::ranges::find(ui::console_screen(),id,&ui::Control::field)==ui::console_screen().end()&&
+              app.control(expanded(id)).visible&&app.control(expanded(id)).enabled,
+              "Matrix coordinates must be editable only on the full map");
+    app.edit(station_lat_ctrl,"91");
+    app.activate(*apply_site);
+    check(!app.field(F::satellite_tx_status).text.empty()&&app.field(F::satellite_place).selected=="Austin TX",
+          "Invalid station coordinates silently replaced a preset");
+    app.edit(station_lat_ctrl,"31.125");
+    app.edit(station_lon_ctrl,"-97.25");
+    app.edit(station_height_ctrl,"240.25");
+    app.activate(*apply_site);
+    check(std::abs(std::stod(app.field(F::satellite_altitude).text)-240.25)<.01,"Map height edit ignored");
+    check(std::abs(std::stod(app.field(F::satellite_latitude).text)-31.125)<.001&&
+          std::abs(std::stod(app.field(F::satellite_longitude).text)+97.25)<.001&&
+          app.field(F::satellite_place).selected=="custom"&&app.field(F::satellite_peer).selected=="London",
+          "Matrix full map Self coordinates changed Other or retained a stale preset");
+    app.select(*city,"Austin TX");
+    check(peer->placement.left==city->placement.left&&
+          rx_radius.placement.left==expanded(F::satellite_radius).placement.left&&
+          peer->hide_label&&pick_rx<peer&&peer<apply_rx,"Self and Other pickers must align on the full map");
     for(const auto width:{1194,1244,1920}) {
         const auto layout=[&](const ui::Control& c){return app.control_layout(c,width,920,overlay->controls).frame;};
         const auto row=layout(*pick_rx);
@@ -2205,19 +2336,35 @@ void application() {
         const auto& options=app.field(field).options;
         return std::ranges::find(options,name,&ui::Option::id)!=options.end();
     };
+    const auto lat=app.field(F::satellite_latitude).text,lon=app.field(F::satellite_longitude).text;
+    app.select(radius,"250");
     const auto& full_projection=expanded(F::satellite_projection);
     const auto& full_scale=expanded(F::satellite_exaggeration);
     const auto& full_rotate=expanded(F::satellite_rotation);
     app.select(full_projection,"globe");
+    app.select(full_scale,"10000");
+    app.select(full_projection,"flat");
+    app.select(full_projection,"globe");
     check(app.bitmap(*map,800).pannable&&app.field(full_scale.field).selected=="10000","full map lost altitude");
     for(auto scale:{"1","10","1000","10000"}) {
         app.select(full_scale,scale);
-        check(app.field(altitude.field).selected==scale,"full map altitude control not shared");
+        check(app.field(full_scale.field).selected==scale,"full map altitude control not shared");
     }
     const auto prior_rotation=app.bitmap(*map,800).revision;
     app.select(full_rotate,"east");app.select(full_rotate,"east");
     check(app.bitmap(*map,800).revision>=prior_rotation+2,"repeated rotation did not turn globe");
+    const auto before_drag=app.bitmap(*map,801).revision;
+    app.bitmap_pointer(*map,400,200,801,401,false,before_drag,false,true);
+    app.bitmap_pointer(*map,480,228,801,401,true,before_drag,false,true);
+    const auto after_drag=app.bitmap(*map,801).revision;
+    check(after_drag>before_drag&&app.field(F::satellite_latitude).text==lat&&
+          app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_radius).selected=="250",
+          "full map globe drag edited station or radius");
+    app.bitmap_pointer(*map,400,200,801,401,true,before_drag,false,false,true);
+    check(app.field(F::satellite_longitude).text==lon,"pre-rotation frame moved station");
     app.select(full_projection,"flat");
+    app.bitmap_pointer(*map,300,110,800,400,true,before_drag,false,false,true);
+    check(app.field(F::satellite_latitude).text==lat,"stale full map frame changed station");
     const auto& orbit=expanded(F::satellite_orbit);
     check(app.field(orbit.field).selected=="leo","expanded map lost default orbit");
     app.select(orbit,"geo");
@@ -2288,8 +2435,11 @@ void application() {
     const auto after=app.field(F::satellite_latitude).text;
     app.bitmap_pointer(*map,460,430,1200,640,true,revision,false,false,true);
     check(app.field(F::satellite_latitude).text==after,"expanded map accepted stale click");
+    app.edit(station_lat_ctrl,"-78.5");
+    check(app.field(F::satellite_latitude).text=="-78.5","map draft missing");
     app.activate(*back);
-    check(!app.overlay(),"Back did not restore panel");
+    check(!app.overlay()&&app.field(F::satellite_latitude).text==after,
+          "Back left a hidden station change for Apply radio");
     app.activate(map_button);
     check(app.overlay_key({ui::Key::escape})&&!app.overlay(),"Escape did not restore panel");
 
@@ -2379,28 +2529,14 @@ void application() {
     check(app.control(noise).visible&&!app.control(noise).enabled&&app.control(noise).label=="Transmit noise",
           "missing noise control or playback allowed in simulation");
     check(!app.enabled(C::matrix_attach_file),"file attachment bypassed private mode");
-    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
-          !app.control(control(F::satellite_directory)).visible&&
+    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import,P::predictions_files)).visible&&
+          !app.control(control(F::satellite_directory,P::predictions_files)).visible&&
           !app.control(control(F::satellite_relay_status)).visible,"changing orbit or listening replaced the pass view");
-    app.edit(control(F::satellite_import),"hidden edit");
+    app.edit(control(F::satellite_import,P::predictions_files),"hidden edit");
     check(app.field(F::satellite_import).text.empty(),"hidden import accepted edit");
-    app.activate(action(C::satellite_show_gpredict));
-    check(app.control(noise).visible&&!app.control(noise).enabled,"Gpredict changed noise availability");
-    check(!app.control(control(F::satellite_status)).visible&&app.control(control(F::satellite_import)).visible&&
-          app.control(control(F::satellite_directory)).visible,"Gpredict subtab not shown");
-    for(auto cmd:{C::satellite_open,C::satellite_load,C::satellite_reset_learning,C::satellite_save})
-        check(app.control(action(cmd)).visible,"missing Gpredict action");
-    app.edit(control(F::satellite_import),"pending elements");
-    app.edit(control(F::matrix_message_text),"Orbital test");
-    app.activate(action(C::satellite_show_pass));
-    check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
-          !app.control(action(C::satellite_load)).visible,"Pass subtab not restored");
-    app.activate(action(C::satellite_show_gpredict));
-    check(app.field(F::satellite_import).text=="pending elements"&&
-          app.field(F::matrix_message_text).text=="Orbital test","switching subtabs discarded drafts");
     app.activate(action(C::satellite_show_model));
     check(app.control(control(F::satellite_relay_status)).visible&&
-          !app.control(control(F::satellite_import)).visible&&
+          !app.control(control(F::satellite_import,P::predictions_files)).visible&&
           !app.control(control(F::satellite_status)).visible&&
           app.control(action(C::satellite_show_model)).label=="[Relay model]",
           "relay subtab did not isolate its controls");
@@ -2492,11 +2628,6 @@ void application() {
           "wrong satellite link defaults");
     check(app.field(F::satellite_courtesy).selected=="auto"&&app.field(F::satellite_courtesy).options.size()==4,
           "missing average-power presets");
-    const auto directory=app.field(F::satellite_directory).text;
-    check(control(F::satellite_directory).read_only&&directory==display_prediction_directory()&&
-          directory.ends_with("/satellites-predictions"),"predictions directory missing");
-    app.edit(F::satellite_directory,"replace");
-    check(app.field(F::satellite_directory).text==directory,"predictions directory edit affected path");
     app.edit(F::matrix_fec_channel,"01");
     app.select(control(F::satellite_target),"mode-0");
     const auto elements=builtin_elements().at(44909);
@@ -2552,16 +2683,6 @@ void application() {
           "operator budget not restored");
     app.select_page(P::matrix_satellite);
     check(app.field(F::satellite_operation).selected=="track","return did not resume Matrix tracking");
-    app.activate(action(C::satellite_show_gpredict));
-    app.edit(control(F::satellite_import),"not an orbit");
-    app.activate(C::satellite_load);
-    check(!app.field(F::satellite_status).text.empty(),"no import diagnosis");
-    app.activate(C::satellite_open);
-    const auto requests=app.take_services();
-    check(!requests.empty(),"missing file picker");
-    app.complete_service({.id=requests.back().id,.value="//example.invalid/share/filename"});
-    app.select(control(F::satellite_margin),"8");
-    check(app.field(F::satellite_status).text.find("Select a local")!=std::string::npos,"remote picker path not rejected");
     app.close();
 }
 }

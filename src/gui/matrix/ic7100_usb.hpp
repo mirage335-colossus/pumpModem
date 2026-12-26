@@ -69,8 +69,8 @@ inline Ic7100Usb ic7100_usb(std::string_view requested,std::string_view previous
         }
         if(found.port.empty()&&!previous_serial.empty())
             return fail(requested.empty()?
-                "Previous IC-7100 absent · to change radios, enter its A port and Apply station.":
-                "Previous IC-7100 absent · to replace it on this port, clear USB port and Apply station first.");
+                "Previous IC-7100 absent · to change radios, enter its A port and Apply radio.":
+                "Previous IC-7100 absent · to replace it on this port, clear USB port and Apply radio first.");
         if(found.port.empty())return fail("IC-7100 A port unavailable · check USB or select Manual dials.");
         for(const auto& entry:fs::directory_iterator(sys/"class/sound")) {
             const auto name=entry.path().filename().string();

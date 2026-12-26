@@ -2543,6 +2543,15 @@ void Controller::select(F field,std::string value) {
     if(p.satellites.visible()&&field==F::legacy_profile)p.satellites.profile(config.mode);
     p.settings.config=config;p.f(field).selected=std::move(value);p.changed_settings();
 }
+void Controller::survey_sources(satellite::SurveySources sources) {
+    impl_->satellites.survey_sources(sources);
+}
+bool Controller::can_save_predictions() const {
+    return !transmitting()&&!reviewing_distress()&&impl_->satellites.can_save_predictions();
+}
+std::string Controller::save_predictions() {
+    return impl_->satellites.save_for_manager();
+}
 void Controller::exchange(std::shared_ptr<satellite::ObservationExchange> models) {
     impl_->satellites.exchange(std::move(models));
 }
@@ -2707,9 +2716,6 @@ void Controller::activate(C command) {
         }
         if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup) {
             p.satellites.show_tab(command);++p.revision;return;
-        }
-        if(command==C::legacy_sat_save) {
-            p.satellites.save_predictions();++p.revision;return;
         }
         if(command==C::legacy_sat_apply||command==C::legacy_sat_listen) {
             if(command==C::legacy_sat_apply)p.satellites.apply();
@@ -2961,7 +2967,7 @@ bool Controller::enabled(C command) const {
         return false;
     if(p.guide&&(command==C::legacy_hold_time||command==C::legacy_sync_clock||
                  command==C::legacy_apply_calibration||command==C::legacy_reset_calibration))return false;
-    if(p.observing()&&(command==C::legacy_sat_apply||command==C::legacy_sat_listen||command==C::legacy_sat_save))return false;
+    if(p.observing()&&(command==C::legacy_sat_apply||command==C::legacy_sat_listen))return false;
     if(p.scan)return command==(p.scan->timing()?C::legacy_time_scan:p.scan->ft()?C::legacy_ft_cal_scan:C::legacy_scan_start)||command==C::legacy_clear_received;
     // Applying corrections requires a review of the current checkmarks.
     if(p.f(F::legacy_correction_text).checked&&(command==C::legacy_hold_time||
@@ -2979,9 +2985,6 @@ bool Controller::enabled(C command) const {
     }
     if(command>=C::legacy_sat_satellites&&command<=C::legacy_sat_setup)
         return p.satellites.visible()&&!reviewing_distress();
-    if(command==C::legacy_sat_save)
-        return p.satellites.tab()==C::legacy_sat_setup&&p.satellites.can_save_predictions()&&
-            !transmitting()&&!reviewing_distress();
     if(command==C::legacy_sat_apply||command==C::legacy_sat_listen)
         return p.satellites.visible()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling&&!reviewing_distress();
     if(p.controlled()) {

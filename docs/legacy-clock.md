@@ -91,9 +91,9 @@ the system clock as it currently stands.
   agreement returns or it expires. After a system adjustment, all old
   votes expire. Two agreeing service fits spanning an hour or more can
   still supply an RX drift estimate bounded by the prior observation age
-  and 250 ms uncertainty. Two compatible VLF tick estimates on the
-  same converter and frequency can refine the fractional phase without
-  choosing the whole second. Source agreement cannot authenticate a signal.
+  and 250 ms uncertainty. The radio's direct reception range determines
+  which dated services Tunnel can use. Source agreement cannot authenticate
+  a signal.
   Leaving Tunnel clears its observations before switching to FT timing.
 - Automatic changes require at least **1 second** of estimated drift.
   The outer limit is **4.32 seconds** in either direction, the drift of

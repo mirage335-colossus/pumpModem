@@ -105,7 +105,7 @@ bool ConsoleRig::scan_prepare(const legacy::Frequency& entry,std::string_view se
     // The scan owns its preset independently of the saved Console dial.
     // Skip unsupported VLF entries before any radio or lease change.
     const bool time=entry.group=="Time";
-    if(time&&(entry.dial_hz<30000||(entry.radio_mode!="USB"&&entry.radio_mode!="AM")))return false;
+    if(time&&(entry.dial_hz<ic7100.direct_rx_floor_hz||(entry.radio_mode!="USB"&&entry.radio_mode!="AM")))return false;
     if(!visible_||!entry.dial_hz||!fixed_plan(std::to_string(entry.dial_hz),entry.radio_mode,time))return false;
     // Copy the caller's view before assigning serial_, which may own it.
     const std::string pin(serial);
@@ -177,7 +177,7 @@ bool ConsoleRig::poll(double utc,bool sending) {
     // Below-range CI-V commands can leave a lease unable to restore
     // the original VFO. Only the built-in IC-7100 Time presets use this
     // check. External receivers, converters and manual dials remain usable.
-    if(time_&&plan->rx_dial_hz<30000) {
+    if(time_&&plan->rx_dial_hz<ic7100.direct_rx_floor_hz) {
         if(requested_)release();
         status="Below IC-7100 receive range · use a VLF receiver or converter";
         return changed||was_ready;

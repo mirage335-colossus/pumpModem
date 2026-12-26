@@ -45,11 +45,12 @@ const char* label(Source s) {
     }
     return "";
 }
-std::vector<Channel> channels(const Mode& m) {
+std::vector<Channel> channels(const Mode& m,SurveySources selection=SurveySources::all) {
     std::vector<Channel> result;
     if(m.geostationary())return result;
-    visit_references(m,[&](Source type,double hz){result.push_back({type,hz});});
-    if(!m.receive_only()) {
+    if(selection!=SurveySources::traffic)
+        visit_references(m,[&](Source type,double hz){result.push_back({type,hz});});
+    if(selection!=SurveySources::direct&&!m.receive_only()) {
         result.push_back({Source::ft,listening_center_hz(m)});
         // Zero is an internal key for the rotating, non-reference window.
         result.push_back({Source::passband,0});
@@ -139,6 +140,7 @@ std::optional<double> center_phase(const Orbit& orbit,Site site,double hz,double
 }
 
 struct PassiveSurvey::Impl {
+    SurveySources selection=SurveySources::all;
     std::optional<Site> site;
     std::uint64_t receiver=0;
     unsigned radius=0;
@@ -556,6 +558,7 @@ struct PassiveSurvey::Impl {
             if(i>=catalog().size())return false;
             const auto& m=catalog()[i];
             if(m.geostationary()||!parents.contains(m.norad))return false;
+            if(selection!=SurveySources::all&&channels(m,selection).empty())return false;
             const auto [o,a]=search_model(data,m.norad,utc);
             if(visible(adjusted_position(o,utc,*site,a),m.norad))return true;
             if(!search_hints.contains(m.norad)&&!prior(m.norad,utc))return false;
@@ -610,7 +613,7 @@ struct PassiveSurvey::Impl {
             // or visibility. Search the absolute band between plausible passes.
             const bool blind=!predicted&&!hinted;
             if(blind&&km<=8.)continue;
-            for(const auto ch:channels(m)) {
+            for(const auto ch:channels(m,selection)) {
                 const Key key{i,ch.reference};
                 auto& e=sources[key];
                 const double last_visit=blind?e.blind_visit:e.visit;
@@ -774,6 +777,20 @@ PassiveSurvey::PassiveSurvey():impl_(std::make_unique<Impl>()){}
 PassiveSurvey::~PassiveSurvey()=default;
 void PassiveSurvey::exchange(std::shared_ptr<ObservationExchange> models) {
     impl_->exchange=std::move(models);
+}
+void PassiveSurvey::sources(SurveySources selection) {
+    auto& d=*impl_;
+    if(d.selection==selection)return;
+    d.selection=selection;
+    d.silent_seconds=0.;
+    if(d.current&&selection!=SurveySources::all&&
+       d.current->channel.relay()!=(selection==SurveySources::traffic)) {
+        // Discard queued detections with their old tuning context. A policy
+        // change should never count as an unproductive completed dwell.
+        d.current.reset();
+        d.incoming.clear();
+        d.message.clear();
+    }
 }
 void PassiveSurvey::phase_result(const Predictions& data,int id,std::optional<Adjustment> result) {
     impl_->phase_result(data,id,result);

@@ -1703,7 +1703,9 @@ void test_explicit_prediction_save() {
     check(count()==0,"Pending edits wrote predictions");
     panel.apply();
     check(count()==0&&panel.can_save_predictions(),"Apply wrote predictions or prevented explicit save");
-    panel.save_predictions();
+    panel.show(false);
+    check(panel.can_save_predictions()&&panel.save_for_manager().find("saved")!=std::string::npos,
+          "Leaving Legacy made the applied station unavailable in Satellite Predictions");
     const auto loaded=load_latest(dir);
     check(count()==1&&loaded.site&&std::abs(loaded.site->latitude_deg-30.6)<1e-6,
           "Explicit save did not persist the applied station");

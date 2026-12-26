@@ -1,6 +1,10 @@
 #include "application.hpp"
+#include "fast/controller.hpp"
+#include "legacy/controller.hpp"
+#include "matrix/controller.hpp"
 #include "matrix/ic7100_hardware.hpp"
 #include "satellite_scale.hpp"
+#include "transceiver.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/audio.hpp"
 #include <algorithm>
@@ -95,7 +99,7 @@ void satellite_clock_layout(const Application& app) {
             const auto frame=[&](const auto& c) {
                 return app.control_layout(c,width,legacy?ui::legacy_min_height:ui::matrix_min_height).frame;
             };
-            const auto prior=frame(find(legacy?F::legacy_sat_operation:F::satellite_peer));
+            const auto prior=frame(find(legacy?F::legacy_sat_operation:F::satellite_operation));
             const auto box=frame(caption),text=frame(status),image=frame(map);
             check(box.w>=78&&text.w>=350&&box.x+box.w<text.x&&text.x+text.w<=width&&
                   box.y==text.y&&prior.y+prior.h<=box.y&&box.y+box.h<=image.y&&text.y+text.h<=image.y,
@@ -205,6 +209,46 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     check(app.field(clock.field).checked,"Screensaver could not re-enable automatic clock updates");
     app.close();
     poll_until(app,[&]{return app.finished();},"Screensaver did not close");
+}
+void tunnel_manual_row(const matrix_ui::SatelliteHardware& hardware) {
+    const auto no_audio=[] {return false;};
+    fast_ui::Controller fast(no_audio);
+    legacy_ui::Controller legacy(no_audio,{},hardware);
+    matrix_ui::Controller matrix(no_audio);
+    Transceiver row(fast,legacy,matrix,false);
+    row.view("tunnel",P::tunnel_satellite,false);
+    row.tunnel_profile("USB-D","145823400","paired",false,true);
+    constexpr auto radio=F::transceiver_radio,device=F::transceiver_device;
+    constexpr auto channels=F::transceiver_channels,dial=F::transceiver_rf_shift;
+    check(row.field(radio).selected=="usb"&&row.field(radio).enabled&&
+          !row.field(device).enabled&&!row.field(dial).enabled,"Tunnel needs an editable IC-7100 default");
+    const auto previous=legacy.field(F::legacy_dial).text;
+    row.select(radio,"manual");
+    row.set_tunnel_devices({{"external","External receiver"}});
+    check(row.tunnel_manual()&&row.field(device).enabled&&row.field(channels).enabled&&
+          row.field(dial).enabled&&row.tunnel_input()=="default"&&row.tunnel_shift()==0,
+          "Manual Tunnel receiver lacks an independent audio input or fixed dial");
+    row.select(device,"external");
+    row.select(channels,"right");
+    row.edit(dial,"145.8235M");
+    row.view("screensaver",P::predictions_tunnel,false);
+    row.view("tunnel",P::tunnel_live,false);
+    row.tunnel_profile("FM-D","145825200","paired",false,true);
+    check(row.tunnel_manual()&&row.tunnel_input()=="external"&&row.tunnel_channels()=="right"&&
+          row.tunnel_shift()==145823500&&row.field(dial).text=="145.8235M"&&
+          legacy.field(F::legacy_dial).text==previous&&!row.radio_audio(),
+          "Updated prediction/profile overwrote Manual tuning or handed off radio ownership");
+    row.tunnel_profile("FM-D","145825200","paired",true,true);
+    row.select(radio,"usb");
+    row.edit(dial,"0");
+    check(row.tunnel_manual()&&row.tunnel_shift()==145823500,"Locked Tunnel profile accepted edits");
+    row.tunnel_profile("FM-D","145825200","paired",false,true);
+    row.select(radio,"usb");
+    check(!row.tunnel_manual()&&row.field(device).selected=="paired"&&row.field(dial).text=="145825200",
+          "IC-7100 selection did not restore automatic Tunnel tuning");
+    row.select(radio,"manual");
+    row.edit(dial,"not a frequency");
+    check(row.tunnel_shift()==0,"Invalid Manual dial reused an old frequency");
 }
 void preset(const matrix_ui::SatelliteHardware& hardware) {
     // Use an independent Console so the preset's link assumptions cannot
@@ -763,6 +807,7 @@ int main() {
         double wall=1797778800.;
         hardware.satellite_clock=[&] {return wall;};
         screensaver(hardware);
+        tunnel_manual_row(hardware);
         preset(hardware);
         oscillator_limits(hardware);
         manual_ats(hardware);

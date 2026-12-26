@@ -952,7 +952,8 @@ std::optional<Predictions> PredictionWatcher::read_if_changed(
 }
 
 std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Predictions& current,
-                                            Predictions& baseline, bool force) {
+                                            Predictions& baseline, bool force,
+                                            const std::map<int, Elements>* pending) {
     const bool context_changed = current.site != site_ || current.radius_miles != radius_ ||
                                  current.receiver_tag != receiver_;
     const auto replay = read_if_changed(dir, force || context_changed);
@@ -972,6 +973,7 @@ std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Pr
     }
     std::vector<int> changed;
     for (const auto& [id, elements] : disk.elements) {
+        if (pending && pending->contains(id)) continue;
         const bool new_parent = !same_entry(current.elements, disk.elements, id);
         // Preserve the original save-conflict check for a pending import.
         if (new_parent && !same_entry(current.elements, baseline.elements, id)) continue;
@@ -1286,18 +1288,22 @@ int import_elements(Predictions& p, std::string_view text) {
         if (!a || !b) invalid("Gpredict Satellite section lacks TLE1 or TLE2");
         incoming.emplace(validated_id(*a, *b), Elements{std::string(*a), std::string(*b)});
     } else incoming = kvn ? parse_gp_kvn(text) : parse_tle_file(text);
+    return p.apply_imports(incoming);
+}
+
+int Predictions::apply_imports(const std::map<int, Elements>& incoming) {
+    // The orbit set includes Tunnel-only objects without adding those
+    // services to the Matrix and Legacy radio mode catalog.
+    const auto supported = builtin_elements();
     int count = 0, matched = 0;
-    const auto modes = catalog();
-    for (auto& [id, e] : incoming) {
-        if (std::none_of(modes.begin(), modes.end(), [id](const Mode& mode) {
-            return mode.norad == id;
-        })) continue;
+    for (const auto& [id, e] : incoming) {
+        if (!supported.contains(id)) continue;
         ++matched;
-        auto old = p.elements.find(id);
-        if (old == p.elements.end() || old->second != e) {
-            p.elements[id] = std::move(e);
-            p.historical_disagreement.erase(id);
-            clear_learning(p, id);
+        auto old = elements.find(id);
+        if (old == elements.end() || old->second != e) {
+            elements[id] = e;
+            historical_disagreement.erase(id);
+            clear_learning(*this, id);
             ++count;
         }
     }

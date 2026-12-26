@@ -14,8 +14,10 @@ namespace datapump::gui {
 // presets for other stations remain useful as wider peer allowances.
 struct RadioClass {
     const char *control,*id,*name,*connection,*baseband,*shift;
+    // Direct receive capability for automated scans. Zero means unspecified.
+    unsigned direct_rx_floor_hz=0;
 };
-inline constexpr RadioClass ic7100{"usb","ic-7100","IC-7100","IC-7100 USB","crystal","ic-7100"};
+inline constexpr RadioClass ic7100{"usb","ic-7100","IC-7100","IC-7100 USB","crystal","ic-7100",30000};
 // Operator-tuned SSB receiver with a separate host capture clock. This is
 // not a CI-V device or an additional prior-calibration target.
 inline constexpr RadioClass ats_mini{"ats","ats-mini-v4","ATS Mini V4","ATS Mini V4 (unsupported)","crystal","cb-ssb"};

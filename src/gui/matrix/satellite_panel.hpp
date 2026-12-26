@@ -36,7 +36,13 @@ std::string satellite_tx_plan_text(const SatelliteTransfer&,satellite::Site,doub
 class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware={});
-    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {passive_.exchange(std::move(models));}
+    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {
+        models_=std::move(models);
+        passive_.exchange(models_);
+    }
+    void predictions_page(bool);
+    void survey_sources(satellite::SurveySources sources) {passive_.sources(sources);}
+    std::string prediction_summary() const;
     void set_automatic_file_saving(bool enabled);
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;
@@ -50,6 +56,10 @@ public:
     void edit_position(ui::Field,std::string text);
     void edit_reception(ui::Field,std::string text);
     bool picking_rx() const {return picking_rx_;}
+    void dismiss_map();
+    bool picking_tx() const {return picking_tx_;}
+    bool can_pick_tx() const {return !transfer_&&!transmitting_watts_&&!rx_draft_;}
+    bool placement_pending() const {return picking_rx_||picking_tx_||rx_draft_;}
     bool activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
@@ -211,7 +221,7 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     std::optional<MapReception> reception_;
-    bool picking_rx_=false,rx_draft_=false;
+    bool picking_rx_=false,picking_tx_=false,rx_draft_=false;
     void set_reception(std::optional<satellite::Site>,std::string_view name="map");
     void reception_changed();
     std::string reception_label() const;
@@ -314,7 +324,7 @@ private:
         bool expanded;
         MapView start;
         double degrees_per_pixel;
-        bool pick_rx,editable;
+        bool pick_rx,pick_tx,editable;
         std::optional<std::size_t> target;
     };
     std::optional<Rotation> rotation_;
@@ -350,6 +360,7 @@ private:
     double rx_lo_=0,tx_lo_=0,tx_dial_=0;
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
+    std::shared_ptr<satellite::ObservationExchange> models_;
     satellite::PassiveSurvey passive_;
     SatelliteClockEvidence* clock_evidence_=nullptr;
     std::shared_ptr<std::atomic<int>> capture_correction_=std::make_shared<std::atomic<int>>(0);

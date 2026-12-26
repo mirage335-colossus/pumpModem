@@ -344,43 +344,6 @@ void terrestrial_broadcasts() {
     add(rolling,4,825,14402.38);
     check(!rolling.receive_ms(after+7201.),"two contrary calendars did not revoke RX holdover");
 
-    SatelliteClockEvidence vlf_only;
-    vlf_only.observe_vlf_tick(1,23000,120,epoch+10.);
-    vlf_only.observe_vlf_tick(1,23000,120,epoch+11.);
-    check(!vlf_only.proposal(epoch+12.),"VLF carrier ticks invented a whole-second UTC source");
-    SatelliteClockEvidence vlf;
-    vlf.observe_broadcast(SatelliteClockEvidence::wwvb,60000,1515,
-                          epoch+11.515,epoch+11.6);
-    vlf.observe_broadcast(SatelliteClockEvidence::msf,60000,1515,
-                          epoch+12.515,epoch+12.6);
-    // Both ticks describe a -480 ms fractional correction. The nearby
-    // whole-second branch remains selected by the WWVB/MSF full UTC quorum.
-    vlf.observe_vlf_tick(1,23000,-480,epoch+12.6);
-    vlf.observe_vlf_tick(1,23000,-480,epoch+43.6);
-    check(vlf.proposal(epoch+44.)==1520,
-          "VLF phase refinement failed to preserve the established UTC second");
-    vlf.reset(epoch+44.);
-    check(!vlf.proposal(epoch+45.),"Clear received retained VLF or broadcast phase");
-
-    SatelliteClockEvidence separated_ticks;
-    separated_ticks.observe_broadcast(SatelliteClockEvidence::wwvb,60000,1515,
-                                      epoch+11.515,epoch+11.6);
-    separated_ticks.observe_broadcast(SatelliteClockEvidence::msf,60000,1515,
-                                      epoch+12.515,epoch+12.6);
-    separated_ticks.observe_vlf_tick(1,23000,-480,epoch+12.6);
-    separated_ticks.observe_vlf_tick(1,25000,-480,epoch+13.6);
-    check(separated_ticks.proposal(epoch+14.)==1515,
-          "phase samples from different VLF carrier frequencies were combined");
-
-    SatelliteClockEvidence boundary_tick;
-    boundary_tick.observe_broadcast(SatelliteClockEvidence::wwvb,60000,4319,
-                                    epoch+14.319,epoch+14.4);
-    boundary_tick.observe_broadcast(SatelliteClockEvidence::msf,60000,4319,
-                                    epoch+15.319,epoch+15.4);
-    boundary_tick.observe_vlf_tick(2,23000,500,epoch+15.4);
-    boundary_tick.observe_vlf_tick(2,23000,500,epoch+16.4);
-    check(boundary_tick.proposal(epoch+17.)==4319,
-          "fractional VLF phase changed the whole-second branch or exceeded the daily bound");
 }
 }
 

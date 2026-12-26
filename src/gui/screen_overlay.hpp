@@ -62,128 +62,108 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     view.controls.push_back(timeline);
     return view;
 }
-// The same live map remains interactive at the overlay's current dimensions.
-inline OverlayDefinition tunnel_map_overlay_definition() {
+// Both modems use the same location browser. Each retains its own station,
+// recipient and scheduling policy. The map receives only local pixel coordinates.
+inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
+    using F=Field;
+    using C=Command;
     OverlayDefinition view;
     view.policy.keyboard=OverlayKeyboard::controls;
-    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
-    auto button=[&](Command cmd,const char* label,int left) {
-        Control c{Kind::action,Field::count,cmd};
-        c.scope=ScreenScope::shared;c.label=label;
-        c.placement={.left=left,.top=8,.width=152,.height=30};
+    view.policy.keys={{{Key::escape},C::dismiss_overlay}};
+    const auto scope=tunnel?ScreenScope::shared:ScreenScope::matrix;
+    auto add=[&](Control c) {
         c.instance=static_cast<unsigned>(view.controls.size()+1);
+        c.scope=scope;
         view.controls.push_back(c);
     };
-    button(Command::dismiss_overlay,"Back to Satellite",8);
-    button(Command::tunnel_pick_up,"Uplink site",168);
-    button(Command::tunnel_pick_down,"Downlink site",328);
-    button(Command::tunnel_clear_down,"Clear downlink",488);
-    Control map{Kind::bitmap,Field::tunnel_map};
-    map.bitmap=Bitmap::tunnel_map;map.scope=ScreenScope::shared;
+    auto item=[&](Kind kind,F field,C command,const char* label,int x,int y,int width,
+                  const char* help="",bool labeled=false) {
+        Control c{kind,field,command};
+        c.label=label;c.help=help;c.hide_label=!labeled&&(kind==Kind::choice||kind==Kind::text);
+        c.font_size=12;
+        if(kind==Kind::text)c.byte_limit=field==F::satellite_place_filter||field==F::tunnel_place_filter?128:32;
+        if(kind==Kind::label)c.purpose=ControlPurpose::presentation;
+        c.placement={.left=x,.top=y,.width=width,.height=26};
+        add(c);
+    };
+    Control map{Kind::bitmap,tunnel?F::tunnel_map:F::count};
+    map.bitmap=tunnel?Bitmap::tunnel_map:Bitmap::matrix_satellite_map;
+    map.hide_label=true;map.label="Satellite map";
+    map.help=tunnel?"Choose either station, then click the map. Right-click sets your station.":
+        "Choose either station, then click the map. Otherwise click a satellite to toggle it. Right-click sets your station or adjusts its uncertainty.";
     map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.hide_label=true;map.instance=5;map.label="Tunnel map";
-    map.help="Choose a site and click the map. Right-click sets the uplink. Escape returns to Satellite.";
-    map.placement={.left=8,.top=46,.right=8,.bottom=8};
-    view.controls.push_back(map);
-    return view;
-}
-inline OverlayDefinition satellite_map_overlay_definition() {
-    OverlayDefinition view;
-    view.policy.keyboard=OverlayKeyboard::controls;
-    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
-    Control map{Kind::bitmap};
-    map.bitmap=Bitmap::matrix_satellite_map;map.scope=ScreenScope::matrix;
-    map.hide_label=true;
-    map.help="Set RX on map uses the next left click. Otherwise left-click a satellite to toggle it. Right-click to set your station. Repeat nearby to change its uncertainty radius.";
-    map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.placement={.left=8,.top=116,.right=8,.bottom=34};map.instance=1;
-    Control back{Kind::action,Field::count,Command::dismiss_overlay};
-    back.scope=ScreenScope::matrix;back.label="Back to Satellite";
-    back.help="Return to the Satellite tab, or press Escape.";
-    back.placement={.left=8,.top=24,.width=150,.height=30};back.instance=2;
-    Control place{Kind::choice,Field::satellite_place};
-    place.scope=ScreenScope::matrix;place.label="Station";
-    place.help="Use an approximate city centre and terrain height. Refine the coordinates and height on the Satellite tab.";
-    place.placement={.left=733,.top=24,.width=200,.height=30};place.instance=3;
-    Control area{Kind::choice,Field::satellite_area};
-    area.scope=ScreenScope::matrix;area.label="World region";
-    area.help="Choose a continent to browse countries, or Quick picks for the original shortcuts.";
-    area.placement={.left=168,.top=24,.width=155,.height=30};area.instance=9;
-    Control country{Kind::choice,Field::satellite_country};
-    country.scope=ScreenScope::matrix;country.label="Country or territory";
-    country.help="Filter both city lists. Browsing leaves the station and destination unchanged.";
-    country.placement={.left=333,.top=24,.width=200,.height=30};country.instance=5;
-    Control region{Kind::choice,Field::satellite_region};
-    region.scope=ScreenScope::matrix;region.label="State / province";
-    region.help="Narrow the city lists to a region within the selected country.";
-    region.placement={.left=543,.top=24,.width=180,.height=30};region.instance=6;
-    Control filter_label{Kind::label};
-    filter_label.scope=ScreenScope::matrix;filter_label.label="Filter locations";
-    filter_label.placement={.left=8,.top=57,.width=115,.height=24};filter_label.instance=10;
-    Control filter{Kind::text,Field::satellite_place_filter};
-    filter.scope=ScreenScope::matrix;filter.label="Filter locations";filter.hide_label=true;
-    filter.help="Type part of a city, region or country. Quick picks searches worldwide. Clear the text to reset.";
-    filter.byte_limit=128;
-    filter.placement={.left=125,.top=57,.width=155,.height=24};filter.instance=11;
-    Control matches{Kind::label,Field::satellite_matches};
-    matches.scope=ScreenScope::matrix;matches.purpose=ControlPurpose::presentation;
-    matches.placement={.left=285,.top=57,.width=166,.height=24};matches.instance=12;matches.font_size=12;
-    Control orbit{Kind::choice,Field::satellite_orbit};
-    orbit.scope=ScreenScope::matrix;orbit.label="Orbit";orbit.hide_label=true;
-    orbit.help="Switch the list, map and radio between LEO passes and attended GEO operation. Select the GEO target explicitly.";
-    orbit.placement={.left=455,.top=57,.width=96,.height=24};orbit.instance=14;
-    Control satellites{Kind::choice,Field::satellite_map_filter};
-    satellites.scope=ScreenScope::matrix;satellites.label="Satellites on map";satellites.hide_label=true;
-    satellites.help="Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.";
-    satellites.placement={.left=553,.top=57,.width=123,.height=24};satellites.instance=13;satellites.font_size=12;
-    Control clocks{Kind::label,Field::satellite_utc};
-    clocks.scope=ScreenScope::matrix;clocks.purpose=ControlPurpose::presentation;
-    clocks.placement={.top=57,.right=8,.width=510,.height=24,.anchor_right=true};clocks.instance=7;
-    Control pick{Kind::action,Field::count,Command::satellite_pick_rx};
-    pick.scope=ScreenScope::matrix;pick.label="Set RX on map";
-    pick.help="Then left-click the map to set the reception center. Click this button again to cancel.";
-    // Match the Satellite tab's RX row, including its eight-pixel cell gutters.
-    pick.placement={.left=8,.top=86,.width=136,.height=26};pick.instance=15;
-    Control peer{Kind::choice,Field::satellite_peer};
-    peer.scope=ScreenScope::matrix;peer.label="RX destination";peer.hide_label=true;peer.font_size=12;
-    peer.help="Choose the reception center for Live and Simulation. Default clears the target and restores local live planning and the nearby simulated peer.";
-    peer.placement={.left=153,.top=86,.width=133,.height=26};peer.instance=4;
-    Control radius{Kind::choice,Field::satellite_rx_radius};
-    radius.scope=ScreenScope::matrix;radius.label="Reception radius";radius.hide_label=true;
-    radius.help="Wait for the entire reception area to meet the message margin. The violet circle is separate from satellite footprints.";
-    radius.placement={.left=295,.top=86,.width=116,.height=26};radius.instance=16;radius.font_size=12;
-    Control lat{Kind::text,Field::satellite_rx_latitude};
-    lat.scope=ScreenScope::matrix;lat.label="RX latitude";lat.hide_label=true;lat.byte_limit=32;
-    lat.help="Reception center latitude in degrees north. Use negative values south of the equator.";
-    lat.placement={.left=590,.top=86,.width=100,.height=26};lat.instance=17;
-    Control lon=lat;lon.field=Field::satellite_rx_longitude;lon.label="RX longitude";
-    lon.help="Reception center longitude in degrees east. Use negative values west of Greenwich.";
-    lon.placement.left=736;lon.instance=18;
-    Control apply{Kind::action,Field::count,Command::satellite_apply_rx};
-    apply.scope=ScreenScope::matrix;apply.label="Apply RX";
-    apply.help="Use these coordinates for message scheduling. Your transmitting station stays in place.";
-    apply.placement={.left=844,.top=86,.width=90,.height=26};apply.instance=19;
-    Control status{Kind::label,Field::satellite_rx_status};
-    status.scope=ScreenScope::matrix;status.purpose=ControlPurpose::presentation;
-    status.placement={.left=943,.top=86,.right=8,.height=26};status.instance=20;status.font_size=12;
-    Control north{Kind::label};north.scope=ScreenScope::matrix;north.label="Lat °";
-    north.placement={.left=552,.top=86,.width=38,.height=26};north.instance=21;
-    Control east=north;east.label="Lon °";east.placement.left=698;east.instance=22;
+    map.placement={.left=8,.top=tunnel?116:146,.right=8,.bottom=tunnel?8:34};
+    add(map);
+    item(Kind::action,F::count,C::dismiss_overlay,"Back to Satellite",8,24,152,"Return to Satellite or press Escape.");
+    item(Kind::choice,tunnel?F::tunnel_area:F::satellite_area,C::none,"World region",168,24,155,
+         "Quick picks searches worldwide. Choose a continent to browse countries.",true);
+    item(Kind::choice,tunnel?F::tunnel_country:F::satellite_country,C::none,"Country or territory",331,24,194,
+         "Filter both lists without changing either location.",true);
+    item(Kind::choice,tunnel?F::tunnel_region:F::satellite_region,C::none,"State / province",533,24,180,
+         "Narrow the lists within a country.",true);
+    item(Kind::text,tunnel?F::tunnel_place_filter:F::satellite_place_filter,C::none,"Filter locations",721,24,210,
+         "Enter part of a city, region or country. Clear to reset.",true);
+    item(Kind::label,tunnel?F::tunnel_matches:F::satellite_matches,C::none,"",939,24,240);
+    for(bool self:{true,false}) {
+        const int y=self?56:86;
+        const int place_width=tunnel?270:220;
+        const int radius_x=tunnel?295:379;
+        const int latitude_label_x=tunnel?432:500;
+        const int latitude_text_x=tunnel?516:573;
+        const int longitude_label_x=tunnel?642:659;
+        const int longitude_text_x=tunnel?734:742;
+        const int apply_x=tunnel?860:828;
+        const int status_x=tunnel?860:938;
+        const auto pick=tunnel?(self?C::tunnel_pick_up:C::tunnel_pick_down):
+                               (self?C::satellite_pick_tx:C::satellite_pick_rx);
+        const auto place=tunnel?(self?F::tunnel_place:F::tunnel_peer):(self?F::satellite_place:F::satellite_peer);
+        const auto lat=tunnel?(self?F::tunnel_latitude:F::tunnel_rx_latitude):(self?F::satellite_latitude:F::satellite_rx_latitude);
+        const auto lon=tunnel?(self?F::tunnel_longitude:F::tunnel_rx_longitude):(self?F::satellite_longitude:F::satellite_rx_longitude);
+        const char* label=self?"Uplink (Self)":"Downlink (Other)";
+        item(Kind::action,F::count,pick,label,8,y,136,"Click the map to place this station. Click this button again to cancel.");
+        item(Kind::choice,place,C::none,label,153,y,place_width,"Select a preset from the filtered city list.");
+        if(!tunnel)item(Kind::choice,self?F::satellite_radius:F::satellite_rx_radius,C::none,
+            self?"Site radius":"Reception radius",radius_x,y,110,
+            self?"Local position uncertainty.":"Schedule for reception across this area.");
+        item(Kind::label,F::count,C::none,"Latitude °",latitude_label_x,y,tunnel?82:70);
+        item(Kind::text,lat,C::none,self?"Self latitude":"Other latitude",latitude_text_x,y,tunnel?116:82,"Degrees north. Use negative values south of the equator.");
+        item(Kind::label,F::count,C::none,"Longitude °",longitude_label_x,y,tunnel?90:80);
+        item(Kind::text,lon,C::none,self?"Self longitude":"Other longitude",longitude_text_x,y,tunnel?116:82,"Degrees east. Use negative values west of Greenwich.");
+        if(!tunnel) {
+            item(Kind::action,F::count,self?C::satellite_apply_tx:C::satellite_apply_rx,self?"Apply station":"Apply RX",
+                 apply_x,y,105,"Apply these coordinates to the selected station.");
+            if(self) {
+                item(Kind::label,F::count,C::none,"Height m MSL",938,y,96);
+                item(Kind::text,F::satellite_altitude,C::none,"Height m MSL",1038,y,144,
+                     "Antenna elevation above mean sea level in metres. Clear or type Auto to use the terrain estimate.");
+            } else item(Kind::label,F::satellite_rx_status,C::none,"",status_x,y,244);
+        } else if(!self)item(Kind::action,F::count,C::tunnel_clear_down,"Clear downlink",apply_x,y,150,
+                             "Restore local visibility planning.");
+        else item(Kind::label,F::count,C::none,"Coordinates update as you edit",apply_x,y,294);
+    }
+    if(tunnel)return view;
+    item(Kind::choice,F::satellite_orbit,C::none,"Orbit",8,116,128,"Switch between LEO and attended GEO operation.");
+    item(Kind::choice,F::satellite_map_filter,C::none,"Satellites on map",144,116,180,"Map filter only. Target selection stays unchanged.");
+    item(Kind::label,F::satellite_utc,C::none,"",332,116,630);
+    item(Kind::label,F::satellite_tx_status,C::none,"",970,116,212);
     Control history{Kind::scrollbar,Field::satellite_history};
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
     history.horizontal_scrollbar=true;history.wheel_step=60;history.label="Map time";
     history.help="Review simulation history or preview the next 24 hours. Only the map moves.";
     Control follow{Kind::action,Field::count,Command::satellite_follow};
-    follow.scope=ScreenScope::matrix;follow.label="Follow receiver";follow.instance=26;
+    follow.scope=ScreenScope::matrix;follow.label="Follow receiver";
     follow.help="Return to the current live or processed simulation time.";
     follow.placement={.right=8,.bottom=7,.width=144,.height=22,.anchor_right=true,.anchor_bottom=true};
     auto [projection,exaggeration,rotate]=matrix_ui::satellite_view_choices();
-    projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};projection.instance=23;
-    exaggeration.placement={.left=113,.bottom=7,.width=133,.height=22,.anchor_bottom=true};exaggeration.instance=24;
-    rotate.placement={.left=254,.bottom=7,.width=92,.height=22,.anchor_bottom=true};rotate.instance=25;
-    history.placement={.left=354,.right=160,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
-    view.controls={map,back,area,country,region,place,filter_label,filter,matches,orbit,satellites,clocks,
-                   pick,peer,radius,north,lat,east,lon,apply,status,projection,exaggeration,rotate,history,follow};
+    projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};
+    exaggeration.placement={.left=113,.bottom=7,.width=133,.height=22,.anchor_bottom=true};
+    rotate.placement={.left=254,.bottom=7,.width=92,.height=22,.anchor_bottom=true};
+    history.placement={.left=354,.right=160,.bottom=7,.height=21,.anchor_bottom=true};
+    for(auto& c:{projection,exaggeration,rotate,history,follow})add(c);
     return view;
+}
+
+inline OverlayDefinition tunnel_map_overlay_definition() {
+    return satellite_map_overlay_definition(true);
 }
 }

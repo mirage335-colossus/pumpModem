@@ -25,6 +25,82 @@ Control transceiver(Kind kind,Field field,Slot slot,const char* label,const char
     if(kind==Kind::text)control.byte_limit=32;
     return control;
 }
+// Bind to the same fields used by the operating controllers. No private
+// copy of a station, relay selection or prediction draft lives on this page.
+void add_prediction_controls(std::vector<Control>& result) {
+    using F=Field;
+    using C=Command;
+    auto page=Page::predictions_files;
+    auto item=[&](Kind kind,Field field,Rect cell,const char* label,const char* help="",Command cmd=C::none)->Control& {
+        auto& c=result.emplace_back(Control{kind,field,cmd,Bitmap::none,page,0,label});
+        c.scope=ScreenScope::shared;
+        c.purpose=kind==Kind::label?ControlPurpose::presentation:ControlPurpose::setup;
+        c.page_cell=cell;c.help=help;
+        if(kind==Kind::text&&field!=F::satellite_import&&field!=F::tunnel_callsign) {
+            c.purpose=ControlPurpose::presentation;
+            c.read_only=true;
+            c.scrollable=c.multiline=field!=F::satellite_directory;
+            c.copy_selection=true;
+        }
+        return c;
+    };
+    auto button=[&](Rect cell,Command cmd,const char* label,const char* help) {
+        item(Kind::action,F::count,cell,label,help,cmd);
+    };
+    auto info=[&](int y,const char* text) {item(Kind::label,F::count,{0,y,1200,22},text);};
+    auto summary=[&](int y) {
+        item(Kind::text,F::prediction_summary,{0,y,1200,724-y},"Orbital elements · shared by all satellite modems",
+            "One entry per spacecraft. Import updates only the matching satellites. Reopen Files to refresh the list.");
+    };
+    item(Kind::text,F::satellite_directory,{0,24,792,28},"Shared predictions directory",
+         "Local files only. The separate update script can add dated predictions here.").byte_limit=32768;
+    button({802,24,196,28},C::satellite_reload,"Reload predictions",
+           "Discard unsaved imports and Matrix station edits. Load the latest valid updates from the shared folder.");
+    button({1008,24,192,28},C::satellite_save,"Save predictions",
+           "Save imported orbits and Matrix station updates. Numerical orbit updates include TLE and GP KVN.");
+    auto& paste=item(Kind::text,F::satellite_import,{0,84,792,100},"Paste Gpredict .sat, TLE or GP KVN",
+                     "Import validates known satellites and applies them in memory. Choose Save predictions to keep them.");
+    paste.multiline=paste.scrollable=paste.tab_navigation=true;
+    paste.byte_limit=1024*1024;
+    button({802,84,196,28},C::satellite_open,"Open file…","Validate and import a local .sat, TLE or GP KVN file.");
+    button({1008,84,192,28},C::satellite_load,"Import paste","Apply only the matching satellites in memory.");
+    item(Kind::text,F::satellite_feedback,{802,120,398,64},"File status").hide_label=true;
+    button({0,195,262,28},C::legacy_sat_save,"Save Legacy observations",
+           "Save the station and checked observations from Legacy. Save or reload any pending orbit imports first.");
+    item(Kind::text,F::prediction_legacy_status,{272,195,928,44},"Legacy observation status").hide_label=true;
+    summary(266);
+
+    page=Page::predictions_matrix;
+    info(4,"Passive observation · Matrix Modem and Legacy Modem");
+    item(Kind::choice,F::prediction_sources,{0,56,336,28},"Signals to survey",
+         "Select the references to search during passive maintenance. Checked fits remain available in every mode.");
+    item(Kind::toggle,F::satellite_ft_intensive,{355,56,272,28},"FT4/FT8 Intensive",
+         "Share the intensive history search setting with Matrix and Legacy satellite receivers.");
+    button({968,56,232,28},C::satellite_reset_learning,"Reset Matrix learning",
+           "Discard learning for the Matrix source in use. Keep station, elements and saved files.");
+    info(98,"Track Matrix listens during spare pass time. Use Maintain orbits in Matrix or Maintain predictions in Legacy for dedicated listening.");
+    info(125,"Spacecraft references include beacons, telemetry and FM centers. Relay traffic includes FT4, FT8 and other passband signals.");
+    item(Kind::text,F::satellite_feedback,{0,180,1200,58},"Matrix learning and prediction status");
+    summary(266);
+
+    page=Page::predictions_tunnel;
+    info(4,"Satellite Tunnel listens automatically. To enable transmissions, choose Start probes there. This page never operates the radio.");
+    item(Kind::choice,F::tunnel_source,{0,56,188,28},"Source");
+    item(Kind::choice,F::tunnel_target,{198,56,332,28},"Relay");
+    item(Kind::text,F::tunnel_callsign,{540,56,224,28},"Packet callsign").byte_limit=9;
+    item(Kind::choice,F::tunnel_power,{774,56,202,28},"TX power");
+    item(Kind::choice,F::tunnel_divider,{986,56,214,28},"Rate divider");
+    item(Kind::choice,F::tunnel_acquisition,{0,115,270,28},"RX scan",
+         "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF for reversed spectrum.");
+    item(Kind::toggle,F::tunnel_probes,{289,115,207,28},"Active probes",
+         "Verify authorization, relay activation, callsign and power. Start probes allows short APRS packets when passive measurements are insufficient.");
+    item(Kind::toggle,F::tunnel_prior_quiet,{510,115,367,28},"Confirm 3 quiet passes",
+         "Confirm three quiet passes already monitored on this relay without a Tunnel message. Used once at the next Start probes. Relay changes revoke confirmation.");
+    info(154,"Probes wait for three quiet passes unless confirmed, then pause for other traffic. Stop probes returns to passive reception.");
+    item(Kind::text,F::tunnel_status,{0,202,1200,52},"Probe readiness");
+    summary(282);
+}
+
 }
 const char* window_title() {return "Data Pump";}
 const std::vector<PageDefinition>& pages() {
@@ -55,6 +131,9 @@ const std::vector<PageDefinition>& pages() {
         {.id=Page::legacy_suites,.name="legacy-suites",.title="Sim / Live",
          .tab_width=112,.developer_only=true},
         {Page::screensaver,"screensaver","Screensaver",false,112},
+        {Page::predictions_files,"predictions-files","Files",false,90},
+        {Page::predictions_matrix,"predictions-matrix","Matrix Modem",false,144},
+        {Page::predictions_tunnel,"predictions-tunnel","Satellite Tunnel",false,174},
         {.id=Page::recovery,.name="recovery",.title="Satellite Recovery",
          .tab_width=172,.developer_only=true}
     };
@@ -65,7 +144,7 @@ const std::vector<Control>& console_screen() {
         std::vector<Control> result{
             shared(Kind::label,Field::count,Command::none,"DATA PUMP",Slot::header),
             shared(Kind::choice,Field::fast_mode,Command::none,"",Slot::fast_mode,
-                "Choose Screensaver for map-only viewing, a modem for its console, Satellite Radiotellegraphy for Legacy satellite operation, or Legacy Monitor for a separate window."),
+                "Choose Screensaver for map-only viewing, a modem for its console, Satellite Radiotellegraphy for Legacy satellite operation, Legacy Monitor for a separate window, or Satellite Predictions to manage offline orbits and observation settings."),
             [] {auto c=shared(Kind::label,Field::matrix_header_status,Command::none,"",Slot::matrix_header_status,
                 "Legacy SOS distress notifications and Matrix operation status.");
                 c.purpose=ControlPurpose::presentation;return c;}(),
@@ -247,6 +326,7 @@ const std::vector<Control>& console_screen() {
         tle_text.read_only=true;tle_text.multiline=true;tle_text.scrollable=true;tle_text.copy_selection=true;
         recovery(Kind::text,Field::recovery_tle_status,"Export status",
             "Shows fit evidence, epoch, precision limits, export location and whether the numeric identifier is temporary.").copy_selection=true;
+        add_prediction_controls(result);
         return result;
     }();
     return controls;

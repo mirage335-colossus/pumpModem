@@ -10,6 +10,8 @@
 namespace datapump::satellite {
 class ObservationExchange;
 
+enum class SurveySources { all, direct, traffic };
+
 struct PassiveWindow {
     std::size_t index;
     RigPlan plan;
@@ -30,6 +32,9 @@ public:
     PassiveSurvey(const PassiveSurvey&)=delete;
     PassiveSurvey& operator=(const PassiveSurvey&)=delete;
     void exchange(std::shared_ptr<ObservationExchange>);
+    // Select new listening opportunities. Retain checked models and keep
+    // this preference across receiver changes and resets.
+    void sources(SurveySources);
     // Keep shared phases separate from local validation and disk deltas.
     void phase_result(const Predictions&,int id,std::optional<Adjustment> result);
     void persisted_phases(const Predictions& baseline);

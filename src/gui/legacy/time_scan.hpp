@@ -1,4 +1,5 @@
 #pragma once
+#include "../oscillator_access.hpp"
 #include "frequency_choices.hpp"
 #include "time_choices.hpp"
 #include "datapump/legacy/time_geography.hpp"
@@ -34,7 +35,7 @@ inline std::vector<std::size_t> time_queue(std::string_view scope,double lat,dou
     std::vector<std::size_t> result;
     for(std::size_t i=0;i<catalog.size();++i) {
         const auto& f=catalog[i];
-        if(f.group!="Time"||f.dial_hz<30000||!legacy::detail::time_preset_enabled(f.time_preset))continue;
+        if(f.group!="Time"||f.dial_hz<ic7100.direct_rx_floor_hz||!legacy::detail::time_preset_enabled(f.time_preset))continue;
         if(scope=="hf"&&f.time_preset!=T::wwv_usb)continue;
         if(scope=="regional") {
             // Prefer off-carrier USB over filtered AM. Leave services

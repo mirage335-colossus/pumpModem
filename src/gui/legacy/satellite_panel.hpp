@@ -13,6 +13,7 @@
 #include "datapump/satellite/frequency_trim.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/passive.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include <atomic>
 
 namespace datapump::gui { class SatelliteClockEvidence; }
@@ -108,11 +109,17 @@ public:
     void toggle_tracking();
     void apply();
     bool can_save_predictions() const {
-        return visible_&&!observing_&&!screensaver_&&!dirty_&&baseline_valid_&&
+        return initialized_&&!observing_&&!screensaver_&&!dirty_&&!ft_station_&&!scan_&&baseline_valid_&&
+            (!models_||!models_->pending_imports())&&
             (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&!hardware_.monitor->transmit_ready()));
     }
-    void save_predictions();
-    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {survey_.exchange(std::move(models));}
+    void save_predictions() {if(visible_)save_for_manager();}
+    std::string save_for_manager();
+    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {
+        models_=models;
+        survey_.exchange(std::move(models));
+    }
+    void survey_sources(satellite::SurveySources s) {survey_.sources(s);}
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence* evidence) {clock_=evidence;}
     bool clock_enabled() const {return clock_!=nullptr;}
@@ -184,6 +191,8 @@ private:
     satellite::Predictions predictions_;
     satellite::Predictions baseline_;
     satellite::PredictionWatcher prediction_watcher_;
+    std::shared_ptr<satellite::ObservationExchange> models_;
+    satellite::ObservationExchange::Imports pending_imports_;
     BeaconRecovery recovery_;
     satellite::PassiveSurvey survey_;
     // Application owns the evidence. Only the GUI poll thread uses it.

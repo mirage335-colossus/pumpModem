@@ -1436,8 +1436,9 @@ void recovery_presentation() {
     require(developer&&developer->active_r()&&!developer->value(),"Developer control missing on Screensaver");
     developer->value(1);developer->do_callback();refresh();
     auto* selector=visible_widget_at<NativeChoice>(*window,bounds(F::fast_mode));
-    require(selector&&selector->size()>1&&literal_menu_text(selector->text(selector->size()-2))=="Satellite Recovery",
-            "Recovery is not the final native Developer option");
+    require(selector&&selector->size()>2&&literal_menu_text(selector->text(selector->size()-3))=="Satellite Predictions"&&
+            literal_menu_text(selector->text(selector->size()-2))=="Satellite Recovery",
+            "Satellite Predictions and Recovery are not the final native Developer options");
     selector->picked(selector->menu()+selector->size()-2);refresh();
     require(model.page()==P::recovery&&model.field(F::recovery_source).selected=="simulation"&&
             model.field(F::recovery_source).options.size()==2&&
@@ -1530,12 +1531,13 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==9&&
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==10&&
                 literal_menu_text(choice->text(0))=="Screensaver"&&literal_menu_text(choice->text(1))=="Fast Modem"&&
                 literal_menu_text(choice->text(2))=="Satellite Tunnel"&&
                 literal_menu_text(choice->text(3))=="Matrix Modem"&&literal_menu_text(choice->text(4))=="Satellite Modem"&&
                 literal_menu_text(choice->text(5))=="Legacy Modem"&&literal_menu_text(choice->text(6))=="Satellite Radiotellegraphy"&&
-                literal_menu_text(choice->text(7))=="Legacy Monitor")return choice;
+                literal_menu_text(choice->text(7))=="Legacy Monitor"&&
+                literal_menu_text(choice->text(8))=="Satellite Predictions")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;

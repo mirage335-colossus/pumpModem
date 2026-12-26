@@ -158,6 +158,7 @@ void envelopes_and_edits() {
         const auto initial=initial_bridge.snapshot(360,640);
         check(initial.find("\"audioAllowed\":false")!=std::string::npos,"Screensaver enabled browser audio");
         check(initial.find("Satellite Radiotellegraphy")!=std::string::npos&&
+              initial.find("Satellite Predictions")!=std::string::npos&&
               initial.find("Fast Modem")!=std::string::npos,"Web selector omitted modem choices");
         initial_app.close();
     }

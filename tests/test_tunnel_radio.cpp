@@ -1,6 +1,9 @@
+#include "../src/gui/tunnel/controller.hpp"
 #include "../src/gui/tunnel/radio.hpp"
+#include "../src/gui/tunnel/session.hpp"
 #include "fixture_satellite_radio.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/tunnel/transmit.hpp"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -15,6 +18,8 @@ using namespace datapump;
 using Fake=satellite::fixture::FakeRadio;
 const auto rig=std::make_shared<Fake>();
 const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
+const std::string manual_device="Tunnel manual fixture";
+std::vector<float> manual_pcm;
 std::atomic<unsigned> capture_opens=0;
 std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
@@ -112,6 +117,22 @@ namespace datapump::audio {
 // profile setup, power mapping, interlocks, queue and PTT cleanup are used.
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,
              std::stop_token stop,StreamFormatCallback format,Options options) {
+    if(device==manual_device) {
+        check(rate==48000&&!options.exclusive&&options.capture_channels==ChannelMode::right_mono,
+              "Manual RX did not use shared right-channel capture");
+        ++capture_opens;
+        format({rate,options.minimum_hardware_rate?48000u:44100u,double(capture_passband_hz.load()),4096});
+        auto remaining=std::span<const float>(manual_pcm);
+        while(!remaining.empty()&&!stop.stop_requested()) {
+            const auto n=std::min<std::size_t>(remaining.size(),2400);
+            if(!consume(remaining.first(n)))return;
+            remaining=remaining.subspan(n);
+        }
+        // An ordinary receiver has no EOF. Do not flush a partial decode
+        // by signaling a gap after the last fixture sample.
+        while(!stop.stop_requested())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return;
+    }
     check(rate==48000&&device==codec&&options.exclusive&&options.minimum_hardware_rate==48000&&
           options.capture_channels==ChannelMode::left_mono&&options.request_capture_timing,"Wrong tunnel RX route");
     ++capture_opens;
@@ -372,5 +393,80 @@ int main() try {
     check(rig->commands.size()==before_narrow_path,
           "IF passband failure changed the radio output before verification");
     radio.stop();capture_passband_hz=20000;
+    {
+        const auto keys_before=key_count(),capture_before=capture_opens.load(),played=playback_opens;
+        matrix_ui::SatelliteHardware manual;
+        manual.discover=[](auto,auto)->matrix_ui::Ic7100Usb {
+            throw std::runtime_error("Manual reception searched for the IC-7100");
+        };
+        manual.satellite_clock=[]()->double {throw std::runtime_error("Manual RX consulted a predicted pass");};
+        tunnel_ui::Job job;
+        auto& s=job.settings;
+        s.live=s.manual=true;s.input_device=manual_device;s.input_channels="right";
+        s.divider=1;s.shift_hz=145825000;
+        tunnel_ui::Memory memory;
+        tunnel_ui::Events events;
+        job.action=tunnel_ui::Action::send;
+        rejects([&]{tunnel_ui::run(job,memory,manual,events,{});},"receive only");
+        job.action=tunnel_ui::Action::monitor;s.probes=true;
+        rejects([&]{tunnel_ui::run(job,memory,manual,events,{});},"receive only");
+        check(capture_before==capture_opens,"Rejected Manual TX opened audio");
+        s.probes=false;
+        const Bytes source{'r','x'};
+        const auto sealed=tunnel::seal_page(s.keys,s.channel,source,1766700000);
+        tunnel::Sender sender(sealed,s.divider,1,0,true);
+        while(auto payload=sender.next_payload()) {
+            const auto frame=tunnel::transmit("AB3PI","ARISS",*payload,
+                {.path_repeated=true,.opening_flags=5,.closing_flags=3});
+            manual_pcm.insert(manual_pcm.end(),frame.begin(),frame.end());
+            manual_pcm.resize(manual_pcm.size()+12000);
+        }
+        check(manual_pcm.size()<4*tunnel_ui::radio_sample_rate,"Manual fixture exceeds the capture queue");
+        std::stop_source finish;
+        std::size_t observed=0,recovered=0;
+        events.samples=[&](std::span<const float> pcm,bool ssb) {
+            check(!ssb,"Manual FM audio entered USB-D");
+            observed+=pcm.size();
+            if(observed>=manual_pcm.size())finish.request_stop();
+        };
+        events.received=[&](tunnel::Message message) {
+            check(message.bytes==source,"Manual receiver returned the wrong page");
+            ++recovered;
+        };
+        capture_passband_hz=3900;
+        tunnel_ui::run(job,memory,manual,events,finish.get_token());
+        check(observed==manual_pcm.size()&&recovered==1&&memory.listeners.empty(),
+              "Free-running manual receiver lost the page or used the tracked relay history");
+        s.divider=0;s.wide_if=true;
+        rejects([&]{tunnel_ui::run(job,memory,manual,events,{});},"18 kHz");
+        check(capture_opens==capture_before+2&&key_count()==keys_before&&played==playback_opens,
+              "Manual RX touched PTT or playback or reopened capture");
+
+        // Exercise the same automatic startup and teardown as the GUI. The
+        // invalid map draft should have no bearing on the manual decoder.
+        using F=ui::Field;
+        using C=ui::Command;
+        manual.satellite_clock={};
+        tunnel_ui::Controller panel(manual,true);
+        panel.radio_input(true,manual_device,"right",145825000);
+        panel.show(true);
+        panel.edit(F::tunnel_latitude,"-");
+        panel.select(F::tunnel_divider,"1");
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(panel.field(F::tunnel_received).records.empty()&&std::chrono::steady_clock::now()<limit) {
+            panel.poll(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(panel.passive()&&panel.field(F::tunnel_received).records.size()==1,
+              "Automatic Manual RX failed to present the page");
+        panel.edit(F::tunnel_message,"draft");
+        panel.poll(true);
+        check(panel.passive()&&!panel.enabled(C::tunnel_transmit)&&!panel.enabled(C::tunnel_transmit_noise)&&
+              capture_opens==capture_before+3,"Composing a message interrupted Manual RX or enabled TX");
+        panel.show(true,{}, {},false,5,{},true);
+        panel.poll(true);
+        check(!panel.running()&&key_count()==keys_before&&played==playback_opens,
+              "Prediction settings left the Manual stream running or keyed the radio");
+    }
     std::cout<<"Tunnel FM-D radio fixture passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

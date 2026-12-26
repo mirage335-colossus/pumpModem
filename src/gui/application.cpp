@@ -3,6 +3,7 @@
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
+#include "datapump/satellite/passive.hpp"
 #include "local_access.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
@@ -86,6 +87,10 @@ bool recovery_command(ui::Command command) {
 }
 bool tunnel_suite_command(ui::Command command) {
     return command>=ui::Command::tunnel_suite_sonate2&&command<=ui::Command::tunnel_suite_stop;
+}
+bool prediction_page(ui::Page page) {
+    return page==ui::Page::predictions_files||page==ui::Page::predictions_matrix||
+           page==ui::Page::predictions_tunnel;
 }
 bool tunnel_live_field(ui::Field field) {
     return field==ui::Field::tunnel_test_to_fail||field==ui::Field::tunnel_monitor_echo;
@@ -215,14 +220,12 @@ struct Application::Impl {
         station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke),
         viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
-        if(!launch.smoke&&!launch.simulation_only) {
-            models=std::make_shared<satellite::ObservationExchange>();
-            legacy_controller.exchange(models);
-            matrix_controller.exchange(models);
-            viewer.exchange(models);
-            recovery.exchange(models);
-            tunnel_controller.exchange(models);
-        }
+        models=std::make_shared<satellite::ObservationExchange>();
+        matrix_controller.exchange(models);
+        legacy_controller.exchange(models);
+        viewer.exchange(models);
+        tunnel_controller.exchange(models);
+        if(!launch.smoke&&!launch.simulation_only)recovery.exchange(models);
         fast_controller.set_capture_observer(legacy_controller.observer());
         matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
@@ -256,6 +259,21 @@ struct Application::Impl {
     ui::Command recovery_view=ui::Command::recovery_overview;
     Clock::time_point next_map{};
     bool screensaver() const {return fast_mode.selected=="screensaver";}
+    bool predictions() const {return fast_mode.selected=="predictions";}
+    bool can_manage() const {
+        return !matrix_controller.station_armed()&&(!tunnel_controller.running()||tunnel_controller.passive())&&
+               !legacy_controller.transmitting()&&!recovery.running();
+    }
+    ui::FieldState prediction_sources{.selected="all",.options={
+        {"all","All signals"},{"direct","Spacecraft references"},{"traffic","Relay traffic"}}};
+    ui::FieldState prediction_summary,legacy_save_status;
+    void refresh_manager() {
+        prediction_summary.text=matrix_controller.prediction_summary();
+        legacy_save_status.text=legacy_controller.can_save_predictions()?
+            "Save the applied Legacy station and verified observations.":
+            "Available after applying a Legacy station. Save or reload pending orbit imports first.";
+        ++presentation_revision;
+    }
     bool recovering() const {return fast_mode.selected=="recovery";}
     bool map_mode() const {return screensaver()||recovering();}
     void update_modem_options() {
@@ -270,19 +288,25 @@ struct Application::Impl {
         return controller.suspending()||fast_controller.suspending()||
                legacy_controller.suspending()||matrix_controller.suspending();
     }
+    void sync_tunnel_input() {
+        tunnel_controller.radio_input(station.tunnel_manual(),station.tunnel_input(),
+                                      station.tunnel_channels(),station.tunnel_shift());
+    }
     void sync_tunnel_row() {
         auto profile=tunnel_controller.profile();
         station.tunnel_profile(std::move(profile.mode),std::move(profile.dial),std::move(profile.device),
-                               !tunnel_controller.field(ui::Field::tunnel_gain).enabled);
+                               !tunnel_controller.field(ui::Field::tunnel_gain).enabled,
+                               tunnel_controller.field(ui::Field::tunnel_source).selected=="live");
     }
-    void show_tunnel(bool permit_saves) {
+    void show_tunnel(bool permit_saves,bool managing=false) {
         const auto location=legacy_controller.prediction_station(matrix_controller.scan_station());
+        sync_tunnel_input();
         tunnel_controller.show(true,location.site,legacy_controller.field(ui::Field::legacy_callsign).text,
-                               automatic_saving_armed&&permit_saves,location.radius_miles);
+                               automatic_saving_armed&&permit_saves,location.radius_miles,location.chosen,managing);
         const auto gain=station.field(ui::Field::transceiver_gain).selected;
         if(tunnel_controller.field(ui::Field::tunnel_gain).selected!=gain)
             tunnel_controller.select(ui::Field::tunnel_gain,gain);
-        sync_tunnel_row();
+        if(!managing)sync_tunnel_row();
     }
     void show_map() {
         constexpr auto minimum=ui::Field::legacy_sat_minimum;
@@ -298,7 +322,7 @@ struct Application::Impl {
         } else viewer.show_screensaver(true);
         next_map=Clock::now()+std::chrono::seconds(5);
     }
-    std::vector<audio::Device> previous_devices;
+    std::vector<audio::Device> previous_devices,tunnel_devices;
     // Bind gestures to the displayed relay and controller. A different view
     // of the same satellite must also reject delayed input.
     using ScaleFrame=Transceiver::ScaleFrame;
@@ -450,6 +474,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
         starts_in_screensaver(launch)?"screensaver":"fast";
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
         "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
+    impl_->fast_mode.options.push_back({"predictions","Satellite Predictions",true,ui::TextTone::normal,false});
     impl_->update_modem_options();
     impl_->update_shellcode_availability();
     if(impl_->screensaver()) {
@@ -457,6 +482,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
         impl_->show_map();
     } else if(impl_->tunnel_selected()) impl_->page=launch.page;
     impl_->station.view(impl_->fast_mode.selected,impl_->page,false);
+    if(prediction_page(launch.page))select(ui::Field::fast_mode,"predictions");
     if(!impl_->screensaver())select_page(launch.page);
 }
 Application::~Application()=default;
@@ -489,7 +515,7 @@ void Application::start() {
     }
     impl_->started_session=true;
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
-    if(impl_->map_mode())return;
+    if(impl_->map_mode()||impl_->predictions())return;
     if(impl_->tunnel_selected()) {
         impl_->show_tunnel(!launch.smoke);
         impl_->resources.start();
@@ -504,7 +530,7 @@ bool Application::idle_view() const {
     return impl_->screensaver()&&!closing()&&!impl_->draining();
 }
 bool Application::audio_allowed() const {
-    return !impl_->map_mode()&&!impl_->tunnel_selected()&&!closing()&&!launch.smoke&&!launch.simulation_only;
+    return !impl_->map_mode()&&!impl_->tunnel_selected()&&!impl_->predictions()&&!closing()&&!launch.smoke&&!launch.simulation_only;
 }
 bool Application::tick() {
     const auto now=Clock::now();
@@ -536,9 +562,32 @@ bool Application::tick() {
             return true;
         }
     }
+    if(impl_->predictions()&&!closing()&&!impl_->draining()) {
+        if(now<impl_->next_presentation)return false;
+        impl_->tunnel_controller.poll(impl_->started_session&&!impl_->station.radio_audio());
+        impl_->next_presentation=now+std::chrono::milliseconds(200);
+        return true;
+    }
     if(impl_->tunnel_selected()&&!closing()) {
         if(now>=impl_->next) {
             const auto before=impl_->tunnel_controller.revision();
+            // Manual uses ordinary input devices. The shared discovery worker
+            // only lists choices here. Tunnel alone acquires the input stream.
+            if(impl_->started_session&&impl_->station.tunnel_manual()&&!launch.smoke&&!launch.simulation_only&&
+               impl_->tunnel_controller.field(ui::Field::tunnel_source).selected=="live") {
+                impl_->controller.resume();
+                impl_->controller.start();
+                impl_->controller.poll(false,{});
+                const auto& devices=impl_->controller.audio_devices();
+                if(!devices.empty()&&!std::ranges::equal(impl_->tunnel_devices,devices,[](const auto& a,const auto& b){
+                    return a.id==b.id&&a.description==b.description;
+                })) {
+                    impl_->tunnel_devices=devices;
+                    impl_->station.set_tunnel_devices(devices);
+                    impl_->sync_tunnel_input();
+                    ++impl_->presentation_revision;
+                }
+            }
             impl_->tunnel_controller.service_clock(impl_->satellite_clock,
                 impl_->auto_clock.checked&&impl_->clock_armed&&!launch.smoke&&!launch.simulation_only,
                 !impl_->overlay&&!impl_->draining(),host_utc());
@@ -548,7 +597,7 @@ bool Application::tick() {
             impl_->sync_tunnel_row();
             if(!impl_->draining())impl_->next=now+std::chrono::milliseconds(40);
         }
-        if(!impl_->tunnel_controller.running()&&
+        if((!impl_->tunnel_controller.running()||impl_->tunnel_controller.passive())&&
            (!impl_->developer_mode.checked||page()!=ui::Page::tunnel_live)&&
            impl_->tunnel_controller.field(ui::Field::tunnel_monitor_echo).checked)
             impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
@@ -655,6 +704,14 @@ void Application::close() {
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->predictions()) {
+        if(!this->field(field).enabled)return;
+        if(page()==ui::Page::predictions_files&&field==ui::Field::satellite_import)
+            impl_->matrix_controller.edit(field,std::move(text));
+        if(page()==ui::Page::predictions_tunnel&&field==ui::Field::tunnel_callsign)
+            impl_->tunnel_controller.edit(field,std::move(text));
+        return;
+    }
     if(impl_->recovering()&&recovery_field(field)) {
         if(field==ui::Field::recovery_tle_number&&impl_->recovery_view!=ui::Command::recovery_show_tle)return;
         if(this->field(field).enabled)
@@ -663,7 +720,9 @@ void Application::edit(ui::Field field,std::string text) {
     }
     if(impl_->map_mode())return;
     if(Transceiver::owns(field)) {
-        impl_->station.edit(field,text);++impl_->presentation_revision;return;
+        impl_->station.edit(field,text);
+        if(impl_->tunnel_selected())impl_->sync_tunnel_input();
+        ++impl_->presentation_revision;return;
     }
     if(legacy_ui::owns(field)) {
         if(impl_->legacy_selected()) {impl_->legacy_controller.edit(field,std::move(text));sync_legacy_overlay();}
@@ -712,6 +771,23 @@ void Application::select(ui::Field field,std::string id) {
     }
     if(field==ui::Field::satellite_gain||field==ui::Field::legacy_sat_gain||field==ui::Field::tunnel_gain)field=ui::Field::transceiver_gain;
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(impl_->predictions()&&field!=ui::Field::fast_mode) {
+        using F=ui::Field;
+        if(!this->field(field).enabled)return;
+        if(page()==ui::Page::predictions_matrix&&field==F::prediction_sources) {
+            if(id!="direct"&&id!="traffic"&&id!="all")return;
+            using Sources=satellite::SurveySources;
+            const auto sources=id=="direct"?Sources::direct:id=="traffic"?Sources::traffic:Sources::all;
+            impl_->matrix_controller.survey_sources(sources);
+            impl_->legacy_controller.survey_sources(sources);
+            impl_->prediction_sources.selected=std::move(id);
+            ++impl_->presentation_revision;
+        } else if(page()==ui::Page::predictions_tunnel&&
+                  (field==F::tunnel_acquisition||field==F::tunnel_target||field==F::tunnel_power||
+                   field==F::tunnel_source||field==F::tunnel_divider))
+            impl_->tunnel_controller.select(field,std::move(id));
+        return;
+    }
     if(impl_->recovering()&&field!=ui::Field::fast_mode) {
         if(field==ui::Field::recovery_targets&&impl_->recovery_view!=ui::Command::recovery_overview)return;
         if(field==ui::Field::recovery_tle_target&&impl_->recovery_view!=ui::Command::recovery_show_tle)return;
@@ -733,6 +809,7 @@ void Application::select(ui::Field field,std::string id) {
     if(Transceiver::owns(field)) {
         if(impl_->tunnel_selected())impl_->sync_tunnel_row();
         impl_->station.select(field,id);
+        if(impl_->tunnel_selected())impl_->sync_tunnel_input();
         if(impl_->tunnel_selected()&&field==ui::Field::transceiver_gain&&
            impl_->station.field(field).selected==id)impl_->tunnel_controller.select(ui::Field::tunnel_gain,id);
         if(!page_visible(page()))select_page(ui::Page::console);
@@ -747,6 +824,10 @@ void Application::select(ui::Field field,std::string id) {
         else if(id=="tunnel")destination=ui::Page::tunnel_satellite;
         else if(id=="legacy-satellite") {id="legacy";destination=ui::Page::legacy_satellite;}
         else if(id=="screensaver")destination=ui::Page::screensaver;
+        else if(id=="predictions") {
+            if(!impl_->can_manage())return;
+            destination=ui::Page::predictions_files;
+        }
         else if(id=="recovery") {
             if(!impl_->developer_mode.checked)return;
             destination=ui::Page::recovery;
@@ -754,7 +835,7 @@ void Application::select(ui::Field field,std::string id) {
         if(id=="legacy-monitor") {
             // A detached monitor needs an operating owner. Never leave a
             // device open behind a page that promises map-only operation.
-            if(impl_->map_mode())select(field,"legacy");
+            if(impl_->map_mode()||impl_->predictions())select(field,"legacy");
             impl_->legacy_controller.open_monitor();
             ++impl_->monitor_request;
             impl_->monitor_confirmation=Clock::now()+std::chrono::seconds(1);
@@ -776,9 +857,12 @@ void Application::select(ui::Field field,std::string id) {
             impl_->clock_armed=false;
         }
         // A received-content exception must be explicitly enabled in Matrix.
-        const bool leave_station=id=="screensaver"||id=="recovery"||id=="tunnel";
+        const bool leave_station=id=="screensaver"||id=="recovery"||id=="tunnel"||id=="predictions";
         if(leave_station||impl_->tunnel_selected())impl_->satellite_clock.cancel();
-        if(impl_->tunnel_selected()) {
+        if(impl_->predictions())impl_->matrix_controller.predictions_page(false);
+        // A direct round-trip is how the operator configures the next Listen.
+        // Leaving both views revokes all probe consent.
+        if((impl_->tunnel_selected()||impl_->predictions())&&id!="predictions"&&id!="tunnel") {
             impl_->tunnel_controller.stop();
             impl_->tunnel_controller.show(false);
             impl_->resources.stop();
@@ -791,7 +875,7 @@ void Application::select(ui::Field field,std::string id) {
             impl_->recovery.show(false);
         }
         if(impl_->screensaver())impl_->viewer.show_screensaver(false);
-        if((impl_->map_mode()||impl_->tunnel_selected())&&!leave_station) {
+        if((impl_->map_mode()||impl_->tunnel_selected()||impl_->predictions())&&!leave_station) {
             impl_->controller.resume();
             impl_->fast_controller.resume();
             impl_->legacy_controller.resume();
@@ -825,6 +909,11 @@ void Application::select(ui::Field field,std::string id) {
                 impl_->recovery.show(true,impl_->legacy_controller.satellite_site(),impl_->legacy_controller.satellite_radius());
             } else if(impl_->screensaver()) impl_->show_map();
         }
+        if(impl_->predictions()) {
+            impl_->matrix_controller.predictions_page(true);
+            impl_->show_tunnel(false,true);
+            impl_->refresh_manager();
+        }
         if(impl_->tunnel_selected()) {
             impl_->show_tunnel(!launch.smoke);
             impl_->resources.start();
@@ -857,6 +946,7 @@ void Application::select(ui::Field field,std::string id) {
         if(field==ui::Field::matrix_link_preset)impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
     } else if(tunnel_ui::owns(field)) {
+        if(field==ui::Field::tunnel_acquisition)return;
         if(impl_->tunnel_selected()&&(!tunnel_live_field(field)||
            (impl_->developer_mode.checked&&page()==ui::Page::tunnel_live)))
             impl_->tunnel_controller.select(field,std::move(id));
@@ -870,6 +960,12 @@ void Application::select(const ui::Control& declaration,std::string id) {
 }
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(field==ui::Field::tunnel_probes||field==ui::Field::tunnel_prior_quiet) {
+        if(impl_->predictions()&&page()==ui::Page::predictions_tunnel)
+            impl_->tunnel_controller.toggle(field,value);
+        return;
+    }
+    if(impl_->predictions()&&field!=ui::Field::developer_mode&&field!=ui::Field::satellite_ft_intensive)return;
     if(impl_->map_mode()&&field!=ui::Field::developer_mode) {
         if(field==ui::Field::satellite_auto_clock&&impl_->screensaver()) {
             if(impl_->auto_clock.checked!=value) {
@@ -897,7 +993,7 @@ void Application::toggle(ui::Field field,bool value) {
     if(field==ui::Field::legacy_historical_search||field==ui::Field::satellite_ft_intensive) {
         if(!this->field(field).enabled||impl_->legacy_controller.sos_alert())return;
         if(field==ui::Field::legacy_historical_search?!impl_->legacy_selected():
-           (!impl_->matrix_selected()||page()!=ui::Page::matrix_satellite))return;
+           (!impl_->matrix_selected()||page()!=ui::Page::matrix_satellite)&&page()!=ui::Page::predictions_matrix)return;
         impl_->legacy_controller.set_ft_intensive(value);
         impl_->matrix_controller.set_ft_intensive(value);
         return;
@@ -961,6 +1057,17 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing()||impl_->screensaver())return;
+    if(impl_->predictions()) {
+        if(!enabled(command))return;
+        if(command==ui::Command::legacy_sat_save) {
+            impl_->legacy_save_status.text=impl_->legacy_controller.save_predictions();
+            ++impl_->presentation_revision;
+        } else {
+            impl_->matrix_controller.activate(command);
+            impl_->refresh_manager();
+        }
+        return;
+    }
     if(impl_->recovering()||recovery_command(command)) {
         if(!enabled(command))return;
         if(recovery_tab(command)) {
@@ -1112,7 +1219,7 @@ void Application::set_local_key_files_available(bool available) {
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
     if(control.bitmap==ui::Bitmap::tunnel_map) {
-        if(impl_->tunnel_selected()&&!detached&&click&&!dragging&&accepts_input(control))
+        if(control.surface&&impl_->tunnel_selected()&&!detached&&click&&!dragging&&accepts_input(control))
             impl_->tunnel_controller.map_click(x,y,width,height,revision,control.surface!=0,right);
         return;
     }
@@ -1135,6 +1242,7 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         return;
     }
     if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
+        if(right&&!control.surface)return;
         if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
             if(dragging&&!right)
@@ -1236,6 +1344,9 @@ void Application::install_overlay(ui::OverlayDefinition definition) {
 void Application::dismiss_overlay() {
     if(impl_->overlay) {
         if(impl_->legacy_selected()&&!impl_->practice_guide)impl_->legacy_controller.dismiss_distress();
+        if(impl_->tunnel_selected())impl_->tunnel_controller.dismiss_map();
+        if(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite)
+            impl_->matrix_controller.dismiss_satellite_map();
         impl_->practice_guide=false;
         impl_->overlay.reset();++impl_->presentation_revision;
     }
@@ -1264,17 +1375,26 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    if(prediction_page(declaration.page)) {
+        const auto page=page_bounds(width,height),cell=declaration.page_cell;
+        const auto left=cell.x*page.w/1200;
+        const auto right=(cell.x+cell.w)*page.w/1200;
+        const auto h=declaration.field==ui::Field::prediction_summary?page.h-cell.y-10:cell.h;
+        return ui::control_content_layout(declaration,control(declaration).state,
+            {page.x+left,page.y+cell.y,right-left,std::max(1,h)});
+    }
     if(declaration.page==ui::Page::tunnel_satellite||declaration.page==ui::Page::tunnel_live)
         return ui::control_content_layout(declaration,control(declaration).state,
             tunnel_ui::bounds(declaration,page_bounds(width,height)));
-    if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||
+    if((impl_->map_mode()||impl_->predictions())&&(declaration.field==ui::Field::developer_mode||
        declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving||
        declaration.field==ui::Field::satellite_auto_clock)) {
         const int left=width<1131?ui::margin:169;
         const bool wrap=impl_->screensaver()&&width<1850;
-        const int toggles=wrap?ui::margin:left+181;
+        const int mode_width=impl_->predictions()?226:175;
+        const int toggles=wrap?ui::margin:left+mode_width+6;
         const int y=wrap?48:12;
-        const auto frame=declaration.field==ui::Field::fast_mode?ui::Rect{left,12,175,28}:
+        const auto frame=declaration.field==ui::Field::fast_mode?ui::Rect{left,12,mode_width,28}:
             declaration.field==ui::Field::developer_mode?ui::Rect{toggles,y,150,24}:
             declaration.field==ui::Field::satellite_auto_clock?ui::Rect{toggles+692,y,150,24}:
             ui::Rect{toggles+156,y,530,24};
@@ -1291,7 +1411,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
         return ui::control_content_layout(declaration,control(declaration).state,frame);
     }
     if(!impl_->developer_mode.checked&&declaration.page==ui::Page::matrix_satellite&&
-       (declaration.command==ui::Command::satellite_show_pass||declaration.command==ui::Command::satellite_show_gpredict)) {
+       declaration.command==ui::Command::satellite_show_pass) {
         auto tab=declaration;
         tab.page_cell=matrix_ui::satellite_tab_cell(tab.command,false);
         return ui::control_layout(tab,control(declaration).state,width,height,declarations,false,false,page_bounds(width,height));
@@ -1309,6 +1429,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                               impl_->station.satellite(),impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
+    if(impl_->predictions())return {ui::margin,86,width-2*ui::margin,height-86};
     if(impl_->map_mode()) {
         const int top=impl_->screensaver()&&width<1850?78:54;
         return {ui::margin,top,width-2*ui::margin,height-top};
@@ -1320,6 +1441,7 @@ ui::Rect Application::page_bounds(int width,int height) const {
     return ui::page_rect(width,height);
 }
 ui::Rect Application::tabs_bounds(int width,int height) const {
+    if(impl_->predictions())return {ui::margin,51,width-2*ui::margin,28};
     if(impl_->map_mode())return {};
     if(impl_->fast_selected()||impl_->matrix_selected()||impl_->legacy_selected()||impl_->tunnel_selected())
         return {ui::margin,ui::fast_page_top-28,width-2*ui::margin,28};
@@ -1334,7 +1456,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
         if(suite!=result.end())std::rotate(suite,suite+1,result.end());
     }
     const auto bounds=tabs_bounds(width,height);
-    if(impl_->fast_selected()||matrix||impl_->legacy_selected()||impl_->tunnel_selected()) {
+    if(impl_->fast_selected()||matrix||impl_->legacy_selected()||impl_->tunnel_selected()||impl_->predictions()) {
         int total_width=0;
         for(const auto& tab:result)if(tab.visible)total_width+=tab.frame.w;
         int available=total_width;
@@ -1359,6 +1481,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
+    if(impl_->predictions())return prediction_page(page);
     if(impl_->tunnel_selected())
         return (page==ui::Page::tunnel_satellite||page==ui::Page::tunnel_live)&&
             (page!=ui::Page::tunnel_live||impl_->developer_mode.checked);
@@ -1389,6 +1512,9 @@ bool Application::accepts_input(const ui::Control& declaration) const {
 }
 ControlPresentation Application::control(const ui::Control& declaration) const {
     static const ui::FieldState empty;
+    if(impl_->predictions()&&!prediction_page(declaration.page)&&declaration.slot!=ui::Slot::header&&
+       declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode)
+        return {empty,{},false,false};
     if((declaration.page==ui::Page::screensaver&&!impl_->screensaver())||
        (declaration.page==ui::Page::recovery&&(!impl_->recovering()||
         !recovery_visible(declaration,impl_->recovery_view,
@@ -1399,6 +1525,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(declaration.page==ui::Page::predictions_matrix&&declaration.field==ui::Field::satellite_feedback)
+        view.label=impl_->matrix_controller.field(ui::Field::matrix_source).selected=="simulation"?
+            "Matrix learning · reset applies to simulation only":"Matrix learning · reset applies to live observations";
     if(declaration.field==ui::Field::satellite_clock_status)view.label=state.text;
     if(declaration.field==ui::Field::automatic_file_saving||declaration.field==ui::Field::satellite_auto_clock)
         view.visible=view.enabled=impl_->screensaver();
@@ -1415,10 +1544,6 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=view.enabled=false;
     if(declaration.page==ui::Page::legacy_map&&!impl_->legacy_controller.map_slot_visible(declaration.slot))
         view.visible=false;
-    if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
-        view.visible=field(ui::Field::satellite_import).visible;
-    if(declaration.command==ui::Command::legacy_sat_save)
-        view.visible=field(ui::Field::legacy_sat_latitude).visible;
     if(declaration.command==ui::Command::satellite_reset_calibration)
         view.visible=view.visible&&field(ui::Field::satellite_trim_target).visible;
     if(impl_->matrix_selected()&&impl_->matrix_controller.satellite_owns(declaration.field))view.enabled=false;
@@ -1444,7 +1569,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         if(impl_->auxiliary_active())view.enabled=false;
         if(impl_->matrix_selected()||impl_->legacy_selected())view.visible=false;
     }
-    if(declaration.field==ui::Field::satellite_ft_intensive&&page()!=ui::Page::matrix_satellite)view.visible=false;
+    if(declaration.field==ui::Field::satellite_ft_intensive&&page()!=ui::Page::matrix_satellite&&
+       page()!=ui::Page::predictions_matrix)view.visible=false;
     if(declaration.slot==ui::Slot::ft_intensive&&impl_->legacy_controller.sos_alert())view.visible=false;
     if(declaration.page==ui::Page::legacy_radio&&declaration.field==ui::Field::legacy_transcript)
         view.visible=view.visible&&!field(ui::Field::legacy_rf_detail).visible;
@@ -1488,6 +1614,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
                 impl_->fast_controller.command_label(declaration.command,view.visible&&declaration.page==page()):
                 command_label(declaration.command);
         if(!current.empty()&&!station_cancel)view.label=current;
+        if(declaration.command==ui::Command::tunnel_listen)view.label=impl_->tunnel_controller.listen_label();
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;
         if(declaration.command==ui::Command::acknowledge_key_failure||declaration.command==ui::Command::matrix_toggle_signal_text)
@@ -1541,8 +1668,15 @@ const ui::FieldState& Application::field(ui::Field field) const {
     }
     if(impl_->screensaver()&&viewer_field(field))return impl_->viewer_fields[std::size_t(field)];
     if(Transceiver::owns(field))return impl_->station.field(field);
-    if(field==ui::Field::fast_mode)
-        return impl_->monitor_confirmation==Clock::time_point{}?impl_->fast_mode:impl_->monitor_choice;
+    if(field==ui::Field::prediction_sources)return impl_->prediction_sources;
+    if(field==ui::Field::prediction_summary)return impl_->prediction_summary;
+    if(field==ui::Field::prediction_legacy_status)return impl_->legacy_save_status;
+    if(field==ui::Field::fast_mode) {
+        auto& mode=impl_->monitor_confirmation==Clock::time_point{}?impl_->fast_mode:impl_->monitor_choice;
+        if(auto i=std::ranges::find(mode.options,"predictions",&ui::Option::id);i!=mode.options.end())
+            i->enabled=impl_->can_manage();
+        return mode;
+    }
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
     if(field==ui::Field::matrix_header_status) {
         static const ui::FieldState distress{.text="Legacy SOS Distress Received",
@@ -1589,6 +1723,17 @@ const ui::FieldState& Application::field(ui::Field field) const {
     return unbound;
 }
 bool Application::enabled(ui::Command command) const {
+    using C=ui::Command;
+    if(impl_->predictions()) {
+        if(closing()||impl_->draining())return false;
+        if(page()==ui::Page::predictions_matrix)
+            return command==C::satellite_reset_learning&&impl_->matrix_controller.enabled(command);
+        if(page()!=ui::Page::predictions_files)return false;
+        if(command==C::legacy_sat_save)return impl_->legacy_controller.can_save_predictions();
+        return (command==C::satellite_open||command==C::satellite_load||command==C::satellite_reload||
+                command==C::satellite_save)&&impl_->matrix_controller.enabled(command);
+    }
+    if(command==C::legacy_sat_save||(command>=C::satellite_open&&command<=C::satellite_save))return false;
     if((command==ui::Command::recovery_save||command==ui::Command::recovery_discard)&&
        impl_->recovery_view!=ui::Command::recovery_show_predictions)
         return false;
@@ -1657,7 +1802,9 @@ void Application::complete_service(ui::ServiceResult result) {
     const auto route=found->second;impl_->service_routes.erase(found);result.id=route.original;
     const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():
         route.source==ui::ScreenScope::legacy?impl_->legacy_selected():
-        route.source==ui::ScreenScope::shared?impl_->tunnel_selected():impl_->matrix_selected();
+        route.source==ui::ScreenScope::shared?impl_->tunnel_selected():
+        impl_->matrix_selected()||(route.source==ui::ScreenScope::matrix&&impl_->predictions()&&
+                                  page()==ui::Page::predictions_files);
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
     // Include the shared key and attachment pickers. Preserve the page of
     // the request even if the operator switches tabs before the reply.
@@ -1678,7 +1825,10 @@ void Application::complete_service(ui::ServiceResult result) {
     if(route.source==ui::ScreenScope::fast)impl_->fast_controller.complete_service(std::move(result));
     else if(route.source==ui::ScreenScope::legacy)impl_->legacy_controller.complete_service(std::move(result));
     else if(route.source==ui::ScreenScope::shared)impl_->tunnel_controller.complete_service(std::move(result));
-    else if(route.source==ui::ScreenScope::matrix)impl_->matrix_controller.complete_service(std::move(result));
+    else if(route.source==ui::ScreenScope::matrix) {
+        impl_->matrix_controller.complete_service(std::move(result));
+        if(impl_->predictions())impl_->refresh_manager();
+    }
     else {impl_->controller.complete_service(std::move(result));impl_->sync_matrix_key();}
 }
 void Application::enable_service_completions(bool enabled) {
@@ -1709,7 +1859,9 @@ std::vector<ui::ServiceRequest> Application::take_services() {
         for(auto& request:incoming) {
             const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
             const bool legacy=source==ui::ScreenScope::legacy,tunnel=source==ui::ScreenScope::shared;
-            if(!(fast?impl_->fast_selected():legacy?impl_->legacy_selected():tunnel?impl_->tunnel_selected():impl_->matrix_selected())) {
+            const bool importing=matrix_owned&&impl_->predictions()&&page()==ui::Page::predictions_files&&
+                request.kind==ui::ServiceKind::open_file;
+            if(!importing&&!(fast?impl_->fast_selected():legacy?impl_->legacy_selected():tunnel?impl_->tunnel_selected():impl_->matrix_selected())) {
                 ui::ServiceResult cancelled{request.id,true,{},{}};
                 if(fast)impl_->fast_controller.complete_service(std::move(cancelled));
                 else if(legacy)impl_->legacy_controller.complete_service(std::move(cancelled));
@@ -1721,7 +1873,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
             const auto id=++impl_->next_service;
             auto valid=request.kind==ui::ServiceKind::clipboard?std::make_shared<bool>(true):nullptr;
             request.valid=valid;
-            const bool satellite_file=(impl_->page==ui::Page::matrix_satellite||impl_->tunnel_selected())&&
+            const bool satellite_file=(importing||impl_->page==ui::Page::matrix_satellite||impl_->tunnel_selected())&&
                 (request.kind==ui::ServiceKind::open_file||request.kind==ui::ServiceKind::save_file);
             impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,
                 std::move(valid),request.kind,satellite_file});
@@ -1742,6 +1894,15 @@ void Application::report_error(std::string message) {
 std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->tunnel_controller.revision()+impl_->recovery.revision()+impl_->presentation_revision; }
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
+    if(impl_->predictions()) {
+        if(page_visible(page)&&impl_->page!=page) {
+            impl_->page=page;
+            ++impl_->mode_generation;
+            ++impl_->presentation_revision;
+            impl_->next_presentation={};
+        }
+        return;
+    }
     if(impl_->map_mode())return;
     if(page_visible(page)) {
         const auto legacy_live=[](ui::Page p) {
@@ -1768,7 +1929,7 @@ void Application::select_page(ui::Page page) {
         }
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
-        if(impl_->tunnel_selected()&&!impl_->tunnel_controller.running()) {
+        if(impl_->tunnel_selected()&&(!impl_->tunnel_controller.running()||impl_->tunnel_controller.passive())) {
             if(leaving_tunnel_live)impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
         }
         impl_->station.view(impl_->fast_mode.selected,page,

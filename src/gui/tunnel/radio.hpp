@@ -6,6 +6,8 @@
 #include <memory>
 #include <span>
 #include <stop_token>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace datapump::gui::tunnel_ui {
@@ -59,6 +61,10 @@ public:
     // Switching to AF profiles or stopping restores the borrowed connector
     // setting. This API can never key or prepare the transmitter.
     RadioBlock receive_if(double center_hz,std::size_t count,std::stop_token={});
+    // Free-running capture. Device and channel are fixed until stop().
+    // There is no paired-radio discovery, CI-V command or playback here.
+    RadioBlock receive_manual(const std::string& device,std::string_view channels,
+                              bool if_rx,std::size_t count,std::stop_token={});
     // Explicit idle discard between passes/observations. Keeps the paired
     // codec open, clears queued PCM and never changes PTT. The next receive
     // or transmit call resumes input; this is not successful reception.

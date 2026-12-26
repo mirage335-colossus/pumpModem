@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, tunnel_satellite, tunnel_live, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, tunnel_satellite, tunnel_live, predictions_files, predictions_matrix, predictions_tunnel, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -128,7 +128,9 @@ enum class Field {
     tunnel_pass_use, tunnel_spread, tunnel_volume, tunnel_transmit, tunnel_status, tunnel_rate,
     tunnel_received, tunnel_files, tunnel_map, tunnel_waterfall, tunnel_cpu_plot, tunnel_gpu_plot,
     tunnel_test_to_fail, tunnel_suite_results, tunnel_sim_pass, tunnel_blocked_edges,
-    tunnel_acquisition, tunnel_probes, tunnel_prior_quiet, tunnel_vlf, tunnel_clock_status, tunnel_monitor_echo, count
+    tunnel_acquisition, tunnel_probes, tunnel_prior_quiet, retired_tunnel_converter, tunnel_clock_status, tunnel_monitor_echo,
+    tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
+    prediction_summary, prediction_sources, prediction_legacy_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -182,7 +184,7 @@ enum class Command {
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
-    satellite_set_site, satellite_open, satellite_load, satellite_reload, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
+    satellite_set_site, satellite_open, satellite_load, satellite_reload, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, retired_satellite_show_gpredict, satellite_show_model,
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
     legacy_sat_apply, legacy_sat_save, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
@@ -196,7 +198,7 @@ enum class Command {
     tunnel_suggest_channel, tunnel_open_key, tunnel_generate_key, tunnel_attach_file,
     tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
     tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129,
-    tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop
+    tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop, satellite_pick_tx, satellite_apply_tx
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

@@ -32,7 +32,9 @@ fits anonymous LEO tracks from repeated downlinks and displays and saves
 later-checked local pass predictions. [TLE export](satellite-recovery.md#export-a-recovered-orbit)
 shows checked fits and saves matching TLE and full-precision GP KVN files.
 [Offline prediction updates](matrix-satellite.md#import-and-save-local-predictions)
-work with either file alone or the pair.
+work with either file alone or the pair. The **Satellite Predictions** manager shares file and
+maintenance settings across Matrix, Legacy and Satellite Tunnel while preserving each modem’s
+operating controls.
 
 ## Matrix Modem
 

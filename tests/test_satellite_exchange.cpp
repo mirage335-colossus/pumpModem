@@ -101,7 +101,12 @@ void shared_confidence() {
     survey.schedule(temp.root,data,parents,active,after,false,true);
     check(!active.at(iss).published()&&survey.receive_orbit(iss,after)&&fs::is_empty(temp.root),
           "Passive survey lost a still-usable shared orbit or saved without consent");
-    check(!survey.export_checked(temp.root,data,after).empty(),"Could not export shared checks");
+    // Legacy releases the radio and drops the current dwell on the way
+    // to Files. Explicit export must recover the checked session fit.
+    survey.reset();
+    survey.schedule(temp.root,data,parents,active,after,false,true);
+    check(fs::is_empty(temp.root)&&!survey.export_checked(temp.root,data,after).empty(),
+          "Could not export shared checks after leaving the operating view");
     ObservedStore store;
     const auto saved=store.read(temp.root,data,after,true);
     check(saved.contains(iss)&&saved.at(iss).tested_span_seconds==fit.tested_span_seconds&&

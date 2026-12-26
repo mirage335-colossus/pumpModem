@@ -5,7 +5,9 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <vector>
 
+namespace datapump::audio {struct Device;}
 namespace datapump::gui {
 namespace fast_ui {class Controller;}
 namespace legacy_ui {class Controller;}
@@ -43,7 +45,11 @@ private:
     mutable std::array<ui::FieldState,last-first+1> states;
     std::string modem,force="auto";
     std::string tunnel_mode,tunnel_dial,tunnel_device;
-    bool tunnel_locked=false;
+    // Manual Tunnel audio belongs to its own listener. A moving USB profile
+    // must never overwrite a fixed external receiver's dial or sound card.
+    ui::FieldState tunnel_inputs{.selected="default",.options={{"default","Default audio device"}}};
+    std::string tunnel_channel="left",tunnel_fixed_dial="0";
+    bool tunnel_locked=false,tunnel_live=true,tunnel_manual_selected=false;
     P page=P::console;
     bool running=false,lab=false;
     bool legacy_satellite() const;
@@ -58,7 +64,12 @@ public:
     Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab);
     static bool owns(F field) {return field>=F::transceiver_radio&&field<=F::transceiver_gain;}
     void view(const std::string& selected,P visible,bool live);
-    void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked);
+    void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live=true);
+    void set_tunnel_devices(const std::vector<audio::Device>&);
+    bool tunnel_manual() const {return tunnel_manual_selected;}
+    const std::string& tunnel_input() const {return tunnel_inputs.selected;}
+    const std::string& tunnel_channels() const {return tunnel_channel;}
+    std::uint64_t tunnel_shift() const;
     bool matrix_satellite() const {return force=="matrix";}
     bool observing() const {return modem=="legacy"&&matrix_satellite();}
     bool observing_tx() const;
