@@ -55,7 +55,9 @@ struct Observation::Impl {
         tunnel::AcquisitionTarget target;
         tunnel::Elements parent;
         double since = 0, dial = 0, slope = 0, tuning_bias = 0;
+        bool wide = false;
     };
+    bool wide=false,inverted=false;
     satellite::Detector detector;
     PacketCarrier packet;
     const tunnel::Mission* mission = nullptr;
@@ -84,6 +86,13 @@ struct Observation::Impl {
 
 Observation::Observation() : impl_(std::make_unique<Impl>()) {}
 Observation::~Observation() = default;
+
+void Observation::packet_if(bool enabled,bool inverted) {
+    if(impl_->wide!=enabled || impl_->inverted!=inverted)pause();
+    impl_->wide=enabled;
+    impl_->inverted=inverted;
+}
+bool Observation::using_if() const {return impl_->visit&&impl_->visit->wide;}
 
 void Observation::reset() {
     impl_->clear_visit();
@@ -126,7 +135,7 @@ std::optional<double> Observation::dial(tunnel::Mission& mission, double utc, in
         // Retain the actual physical dial throughout the visit. Following
         // every prediction update could turn a fixed audio spur into Doppler.
         if(utc >= v.since && utc < v.since + visit_seconds && current != candidates.end() &&
-           current->predicted_hz + v.tuning_bias - v.dial >= 350. &&
+           current->predicted_hz + v.tuning_bias - v.dial >= (v.wide?-2650.:350.) &&
            current->predicted_hz + v.tuning_bias - v.dial <= 2650.)
             return v.dial;
         s.clear_visit();
@@ -158,7 +167,8 @@ std::optional<double> Observation::dial(tunnel::Mission& mission, double utc, in
     const double measured = mission.receive_bias(chosen->target.id, utc);
     const double bias = measured != 0 ? measured : satellite::beacon_tuning_bias(
         cold, chosen->target.norad, chosen->target.frequency_hz, utc);
-    const double center_hz = eligible_packet(*chosen) ? 550. : audio_center_hz;
+    const bool wide=s.wide&&eligible_packet(*chosen);
+    const double center_hz = wide ? 0. : eligible_packet(*chosen) ? 550. : audio_center_hz;
     const double dial_hz = std::round(chosen->predicted_hz + bias - center_hz);
     double slope = 0.;
     if(const auto orbit = mission.tracking_orbit(chosen->target.norad, utc)) {
@@ -169,7 +179,7 @@ std::optional<double> Observation::dial(tunnel::Mission& mission, double utc, in
             slope = chosen->target.frequency_hz * (here->range_rate_km_s - next->range_rate_km_s) / light_km_s;
     }
     if(!std::isfinite(dial_hz) || dial_hz <= 0. || !std::isfinite(slope) || std::abs(slope) > 1000.)return {};
-    s.visit = Impl::Visit{chosen->target, mission.elements().at(chosen->target.norad), utc, dial_hz, slope, bias};
+    s.visit = Impl::Visit{chosen->target, mission.elements().at(chosen->target.norad), utc, dial_hz, slope, bias, wide};
     s.last_visit[std::string(chosen->target.id)] = utc;
     return dial_hz;
 }
@@ -203,7 +213,8 @@ void Observation::consume(tunnel::Mission& mission, double start_utc,
     s.next_audio = start_utc + double(samples.size()) / sample_rate;
     if (const auto* r = tunnel::relay(v.target.id);
         !v.target.direct_reference && r && r->format == tunnel::RelayFormat::ax25_afsk1200_fm) {
-        s.packet.consume(mission, *r, start_utc, v.dial, samples, false);
+        if(v.wide)s.packet.consume_if(mission,*r,start_utc,v.dial,samples,false,s.inverted);
+        else s.packet.consume(mission, *r, start_utc, v.dial, samples, false);
         return;
     }
     // No virtual mixing or packet decoding. Physical audio remains a

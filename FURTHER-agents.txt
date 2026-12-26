@@ -18,162 +18,61 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
-Satellite Tunnel
+Matrix Modem FSK through Satellite FM
 ==================================================
 
-Satellite Tunnel.
+I sure hadn't started on the implementation of Satellite Tunnel realizing these were essentially just FM satellites.
 
-Satellite only modem (there is no Console tab, only a Satellite tab).
+The simplex parroting aspect provides some unique benefit, but without the sensitivity benefit, Matrix Modem FSK through a linear transponder pretty much just seems a lot better, especially on account of putting as much energy as possible into a single tone.
 
-The Satellite Tunnel modem selection dropdown option is after Fast Modem.
+Satellite Tunnel may not be used much anyway, and similar to Satellite Recovery, might eventually be hidden unless Developer mode is checked, similar to Satellite Recovery.
 
-Data Pump does NOT itself receive or process received packets, packet headers, etc, due to the anti-malware primary purpose.
+Satellite Tunnel began before it was realized that these digipeaters combined the all disadvantages of FM, inconveniently high baud rate, and packets. Nor was it realized just how inefficient it would be to attempt to embed Data Pump's safer data format as a payload in the packets. It is now clear that using Data Pump to safely communicate with a computer conversing in the native APRS format using directional antennas would be too much more practical to usually ignore.
 
-However, certain highly valuable repeaters are (in a good way that hopefully but not assuredly should make them less likely to suffer permanent disablement) somewhat dumb, replaying a correctly received packets.
 
+That this seems to have been as effective as it was in simulation, raises the question whether using the FM satellites with an asymmetric waveform and whatever tone is required, such as the ISS and SO-50, might be more effective at getting something appropriate to mostly concentrate energy within a single set of tones within the width of ~2.2kHz SSB bandwidth, for ordinary Matrix Modem FSK decoding, with possibly much better sensitivity, especially for paging.
 
-Tunneling can place a block of data within a standard packet (eg. APRS). Satellite Tunnel only generates a valid packet, and never receives a packet. Rather, Satellite Tunnel completely ignores all other information, receiving a fixed size block of pure ciphertext data.
 
-Unlike all other non-Legacy Data Pump transmission formats, this necessarily involves some plaintext (the digipeater accepted packet). Thus, there may be a clearly recognizable plaintext synchronization pattern, plaintext LDPC, etc. Only the actual data, and Reed-Solomon error correction, authentication, etc, must be pure ciphertext in this unique case.
+That and Satellite Tunnel might be useful as fallbacks in case of non-availability of or difficulty using linear transponders for some reason.
 
-Also unlike all other Data Pump transmission formats, Satellite Tunnel does not use time synchronized keystreams, only a simpler combination of UTC timestamp, a discarded random initialization
 
 
+Please add ISS, SO-50, SO-131, UNNE-1B, FM repeater satellites, as unselected by default LEO satellites, in a separate category of FM satellites, similar to receive only satellites being a separate category unselected by default, for Matrix Modem satellite tab.
 
-Satellite Tunnel must not actually attempt to receive the packet header at all. Rather, Satellite Tunnel will use analog constellation decoding on the raw analog symbols that will have been retransmitted as the payload of the packet.
 
 
+Please add to Matrix Modem satellite, the ability to transmit Matrix Modem FSK using asymmetric FM, and receive through SSB downlink, using the FM satellites, as usual for Matrix Modem satellte tab, if the satellites are individually manually selected in the list (individual selection rather than a dropdown is important because use of FM satellites is single-user and if needed should be per-satellite).
 
-Fading, etc, may necessitate appropriate interleaving, redundant blocks, sufficiently long blocks, etc.
+SO-131 is an exception, and should be used with SSB both directions, but still at maximum power, as this satellite is based on SDR, and apparently seems expected to behave essentially as a limiting amplifier transponder. Due to the single user behavior apparently described at https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf as 'FM voice and non-regenerative FSK/AFSK' and 'Regenerative FSK retransmission' operating modes... this should still be categorized as an FM repeater, given the expected similar limitations and possible other users.
 
+SO-131 should not be selected by default on Wednesdays: the Matrix Modem FSK multiple channel capability can be expected not to apply on any single-carrier limiting repeater, so using this by default would be inconsiderate.
 
 
-All Satellite Tunnel satellites are expected to have special requirements (eg. due to satellite tumbling). Simulations must account for each satellite's special requirements, and both transmitter and receiver must be in agreement on a satellite specific format meeting those special requirements.
 
+Auto TX power for FM satellites should always be maximum, up to 150W (usually ~50W for most transceivers such as the IC-7100).
 
+One advantage of FM satellites is there is no real concern for the fragility of the satellite. Linear transponders are aging, potentially fragile, and too much input power can draw too much output power suddenly enough to cause inductive voltage surges or excessive loads. Linear transponders are also multi-user satellites, so unnecessarily high input power can also completely unnecessarily bump other users off the satellite.
 
-No other Data Pump feature other than Satellite Tunnel is allowed to so much as generate, much less receive, any kind of packet. These Satellite Tunnel packets are used ONLY to cause the digipeater to retransmit payloads using an entirely different, safer, data format.
+RS-44 has been one of the most successful for carrying transmissions from Data Pump, but is also a good example - there are usually at least several FT4 transmissions, a few Morse transmissions, and two or three SSB voice transmissions, all clearly receivable omnidirectionally, all from the same satellite.
 
+Getting the amount of input power correct for a linear transponder satellite can be tricky.
 
+For an FM satellite, input AGC and limiter circuitry is the first step on the satellite, and transmitter power output is constant. Maximum uplink power, within reason, maybe 150W, makes sense.
 
-Satellite Tunnel has only one form of 'addressing', a 'channel' defined by an exclusively 1-5 lowercase letters or 1-5 digits title, with the dropdown options '0 (default)', 1 through 10, and Suggest , the latter generates a random five-digit number 10000 to 99999 .
 
-This channel does change the encryption key derivation used for the messages, etc, causing Satellite Tunnel to not receive any wrong-channel message, etc, but the channel definition intentionally does not have enough entropy to provide actual confidentiality between participants with the same keyfile (or between participants with an AMATEUR zeros key set).
 
-This is group messaging, not delivered to a single participant, and intentionally not capable of routing.
+Path loss through a satellite, is a function of, transmit power to a satellite, the satellite's own sensitivity, and transmit power from a satellite.
 
+For these FM satellites, the satellite's own sensitivity is such that the full transmit output power of the satellite will be used if transmission succeeds at all.
 
+Thus for FM satellites, path loss is a function of loss on the downlink side only - margins, receiver antenna, indoor loss (if any).
 
-Keyfile used by Fast Modem, Matrix Modem, etc, should be used for Satellite Tunnel.
 
-Controls for the keyfile may be similar to that of Fast Modem.
 
-Authentication requirements to save files, etc, are similar to that of Fast Modem. Signature rules for which asymmetric signatures should be used, are similar, with the exception that SQIsign-I, version 3.0 (2026), is strictly mandatory to count as authenticated for Satellite Tunnel - symmetric authentication and ECC, etc, other post-quantum signatures, are never considered sufficient without SQIsign-I, version 3.0 (2026) .
 
-Satellite Tunnel uses only confidentiality encryption, only an AES+Serpent cascade, and must as usual, have dedicated entropy for Serpent.
 
 
-
-
-
-
-
-
-
-
-
-Satellite Tunnel implements both a 'Transmit' and 'Transmit noise' feature. Transmit noise however, does not obstruct the constructed 'packet', only generating a properly random paylod.
-
-
-
-
-A rate divider, should divide packet symbols down to a lower rate, usually Auto configuration. If something other than 1x, satellites which do not support this (eg. possibly digipeater satellites using complicated modulation), will be 'greyed out', and not used on schedule. If set to 2x, this the paylod blocks will be transmitted such that the effective rate, is equivalent to half the baud of APRS (ie. 2x is equivalent to 600baud APRS SNR requirements). Options should be offered: 1x, 2x, 3x, 5x, 10x, 100x .
-
-A status message should express the effective rate in Hz (eg. 240Hz symbol rate).
-
-Default rate divider should be 5x (ie. 240Hz rate) .
-
-It is indeed default that digipeaters not supporting this rate divider be disabled by default.
-
-Satellite Tunnel receiver should be able to effectively receive at SNR as low as FSK would be expected to receive at the divided rate.
-
-
-At the default rate or lower, Satellite Tunnel should use a the computationally intnsive high-sensitivity historical search receiver decoder used for Matrix Modem FSK and FT8/FT4 , albeit again with synchronization, error correction, etc, as different from Matrix Modem FSK as is FT8/FT4.
-
-At above the default rate and higher, Satellite Tunnel should use a computationally cheap low-sensitivity synchronous receiver similar to Fast Modem .
-
-
-
-
-TX power is a static control, and the default is Max . Similar to FM satellites, digipeater satellites are not fragile, using limiter, AGC, etc, input circuitry, with their output transmit power demand is unrelated to input transmission power.
-
-
-
-
-Downlink loss, is the Satellite Tunnel equivalent of Path loss, used for auto configuration, etc, of the search/synchronous receivers. Uplink to the digipeater is, due to the digital nature, assumed 0dB path loss.
-
-Downlink antenna gain should default to 0dB. Downlink margin should default to 13dB . Indoor loss should have options for 0dB , 10dB , 13dB , 20dB, 23dB .
-
-
-
-
-Digipeater satellites are received and relayed to the internet. The outer packet used to activate the digipeater satellite should be constructed to also activate internet reception as well, possibly as a fallback, definitely as a diagnostic. However, only the payload that would be decoded by the Data Pump analog modem should be provided, there is no additional payload or other accommodation for receiving the payload without processing as an analog equivalent.
-
-
-
-
-SONATE-2, AO-129, ISS, are the digipeater satellites to add.
-
-These digipeater satellites, visualizations, passes, etc, may be shown on the Screensaver, but for now, should not be shown on the Matrix Modem satellite or Legacy Modem satellite tabs.
-
-The ISS may share satellite predictions improvements, etc.
-
-A few ground digipeaters in the technologically notable Cedar Park, TX, and Austin, TX, area, may be worth adding, if largely covering the entire Austin to Cedar Park region (as does, as an example, the N5OAK FM repeater), operates in a receive-then-transmit delayed veifiable retransmit, and/or is listened to by a publicly available SDR, etc. These would be filtered as a 'Tunnel Ground' addition to the 'LEO, GEO, Tunnel LEO' dropdown, uniquely with a coverage area and location shown on the satellite map, unlike other satellite maps.
-
-Ground 'satellites' must never be added to the other satellite tabs (and is not shown on the Screensaver). Normally Legacy Modem would be used with repeaters instead, digipeaters are given unique treatment due to the shared tunneling requirement and verification capabilities.
-
-
-
-
-
-Offline observation based predictions improvements, as implemented for Matrix Modem, should be also be used for Tunnel Satellite, having the same opportunity outside of the center of passes to use some signals to attempt to maintain and improve satellite predictions.
-
-
-
-
-A Developer mode Live / Test tab must be provided for Satellite Tunnel.
-
-Due to the delayed simplex retransmit, Live testing does not involve full duplex, but only causes the receiver to break up the transmission between 'packets', to receive the simplex digipeater repeats, and the receiver is not ignored for the simplex reply, etc.
-
-Each satellite must have its own simulation test suite button, to test every rate divider and at least 10 downlink loss options within across better than best case to worse than worst case plausible range of path loss with Pass use of Shortest, 10%, 25%, 50%, 75% .
-
-A test suites button to test all satellites, etc, should be available, as well as a Test to Fail checkbox, and as usual an adequately detailed Test suites results to diagnose reception and computational utilization, etc, issues.
-
-
-
-
-For simulation purposes, a spread of HF Best should usually be assumed, a spread declaration of None should also be available for Satellite tunnel. No other spread declarations are expected relevant.
-
-
-
-
-
-Transmitted messages, etc, are not saved as a means of avoiding receiving the echo, rather, either the receiver is simply disabled during the last 'packet' retransmit to ignore the echo, or a bogus random noise trailing 'packet' is transmitted, or preferably both.
-
-
-
-
-At default rate and lower, Satellite Tunnel should show a Matrix Modem FSK style waterfall plot. At higher rate, a simple Fast Modem waterfall style plot should be shown.
-
-
-
-
-Usual CPU/GPU assignment and utilization plots, TX Volume dropdown, should be at the bottom right corner for Satellite Tunnel.
-
-
-
-
-Message, attachment, transmit, signals, files list, etc, should be similar to Fast Modem controls, rather than Matrix Modem, as this will not be used for such very short few-bits messages, and may be used with larger files.
+Please comprehensively implement.
 
 
 

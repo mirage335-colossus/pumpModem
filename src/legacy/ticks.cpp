@@ -1,15 +1,21 @@
 #include "datapump/legacy/ticks.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <utility>
 
 namespace datapump::legacy {
 namespace {
+std::uint32_t sample_position(std::uint64_t milliseconds) {
+    constexpr auto limit=std::numeric_limits<std::uint32_t>::max();
+    return milliseconds>limit/8?limit:static_cast<std::uint32_t>(milliseconds*8);
+}
 // Five milliseconds separates 1000 and 1200 Hz by exactly one cycle.
 // The one millisecond hop gives adequate resolution for the 5 ms WWV ticks.
 constexpr std::size_t window=40,hop=8;
@@ -168,7 +174,8 @@ struct TickDecoder::Impl {
         s.marker=false;
         if(s.run<100)++s.run;
         if(s.run>=20&&(!s.last_report||start-s.last_report>=30000||confirmed)) {
-            if(announce)announce(1000.,{.kind=confirmed?TickObservation::Kind::fast_marker:TickObservation::Kind::fast,.hz=1000});
+            if(announce)announce(1000.,{.kind=confirmed?TickObservation::Kind::fast_marker:TickObservation::Kind::fast,
+                .hz=1000,.sample_index=sample_position(start)});
             s.last_report=start;
         }
     }
@@ -182,7 +189,7 @@ struct TickDecoder::Impl {
         else if(s.run<100)++s.run;
         s.previous=start;
         if(s.run>=40&&(!s.last_report||start-s.last_report>=30000)) {
-            if(announce)announce(1000.,{.kind=TickObservation::Kind::forty,.hz=1000});
+            if(announce)announce(1000.,{.kind=TickObservation::Kind::forty,.hz=1000,.sample_index=sample_position(start)});
             s.last_report=start;
         }
     }
@@ -202,7 +209,7 @@ struct TickDecoder::Impl {
                    dut!=100&&fine!=100&&announce) {
                     announce(1000.,{.kind=TickObservation::Kind::rwm,.hz=1000,
                         .dut_ms=static_cast<std::int16_t>(dut*100),
-                        .fine_ms=static_cast<std::int16_t>(fine*20)});
+                        .fine_ms=static_cast<std::int16_t>(fine*20),.sample_index=sample_position(start)});
                 }
             }
             rwm={true,false,start,0,0};
@@ -348,7 +355,7 @@ struct TickDecoder::Impl {
                 if(announce)announce(tones[t],{
                     .kind=type==Shape::short_tick?TickObservation::Kind::seconds_short:TickObservation::Kind::seconds_100ms,
                     .hz=hz,.marker_ms=static_cast<std::uint16_t>(confirmed_marker?marker_ms(s.marker):0),
-                    .hour=static_cast<std::uint8_t>(confirmed_marker&&s.hour)});
+                    .hour=static_cast<std::uint8_t>(confirmed_marker&&s.hour),.sample_index=sample_position(start)});
                 s.last_report=start;
             }
             s.marker=Shape::none;

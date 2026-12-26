@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 
+namespace datapump::gui {class SatelliteClock;}
 namespace datapump::gui::tunnel_ui {
 class Controller {
 public:
@@ -12,6 +13,7 @@ public:
     ~Controller();
     void show(bool visible, std::optional<satellite::Site> site={}, std::string callsign={}, bool save_predictions=false);
     void poll(bool station_available);
+    void service_clock(SatelliteClock&,bool armed,bool visible,double host_utc);
     void stop();
     bool running() const;
     const ui::FieldState& field(ui::Field) const;

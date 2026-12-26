@@ -65,6 +65,48 @@ void update() {
     other.tick({},epoch+15000,true,true,true,f.path,f.control);
     check(other.status().starts_with("Daily limit"),"second modem ignored the last receipt");
 }
+void terrestrial_update() {
+    Fixture f;
+    f.clock.evidence.reset();
+    const auto broadcast=[&](int seconds) {
+        const auto observe=[&](unsigned source,unsigned hz,int correction) {
+            const double host=epoch+seconds;
+            f.clock.evidence.observe_broadcast(source,hz,correction,
+                host+.001*correction,host+.1);
+        };
+        observe(SatelliteClockEvidence::wwvb,60000,-1000);
+        observe(SatelliteClockEvidence::msf,60000,-1000);
+        observe(SatelliteClockEvidence::dcf77,77500,2200); // one bad source
+    };
+    broadcast(0);
+    f.tick(0);
+    check(f.clock.status().find("-1000 ms in 180 min")!=std::string::npos,
+          "terrestrial full-UTC quorum did not start the operator notice");
+    // The scanner revisits active signals every five minutes during the
+    // visible notice. This verifies rolling anchors retain a stable rate.
+    for(int t=5;t<=10800;t+=5) {
+        if(t%300==0)broadcast(t);
+        f.tick(t);
+    }
+    f.wait(10800);
+    check(f.attempts==1&&f.correct&&f.clock.status().starts_with("Applied "),
+          "terrestrial evidence did not survive the full three-hour review");
+    check(!f.clock.evidence.proposal(epoch+10801.)&&!f.clock.evidence.has_broadcast(),
+          "accepted system time step retained old terrestrial votes");
+    // A buffered observation from before Clear cannot start a second review.
+    f.clock.reject(epoch+10801.);
+    f.clock.evidence.observe_broadcast(SatelliteClockEvidence::wwvb,60000,-1000,
+                                       epoch+10800.,epoch+10802.);
+    check(!f.clock.evidence.has_broadcast(),"Clear accepted a queued pre-clear time frame");
+    broadcast(10803);
+    f.tick(10803);
+    check(f.clock.status().find("min · Clear received")!=std::string::npos&&f.attempts==1,
+          "fresh terrestrial evidence bypassed the renewed review or daily limit");
+    SatelliteClock other;
+    other.tick({},epoch+15000,true,true,true,f.path,f.control);
+    check(other.status().starts_with("Daily limit"),
+          "terrestrial clock step did not retain the existing daily receipt safeguard");
+}
 void below_threshold() {
     Fixture f;
     f.clock.evidence.reset();f.feed(epoch,999);
@@ -225,7 +267,7 @@ void drifting(int ppm,bool sparse=false,bool alternating=false) {
 }
 }
 int main() try {
-    update();below_threshold();invalidation();denied();reject_notice();reject_keeps_daily_limit();
+    update();terrestrial_update();below_threshold();invalidation();denied();reject_notice();reject_keeps_daily_limit();
     reject_during_preparation();
     drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
     drifting(35,true,true);drifting(-35,true,true);

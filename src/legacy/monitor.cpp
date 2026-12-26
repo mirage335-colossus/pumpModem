@@ -87,7 +87,7 @@ struct RadioSignals {
     std::chrono::system_clock::time_point utc_end{};
     CaptureTiming timing{};
     double elapsed=0;
-    bool live=true;
+    bool live=true,time_only=false;
     TimePreset preset;
     double last_hla_tick=-1000;
     double next_status=0,activity_until=0,last_audio=-1000;
@@ -150,8 +150,8 @@ struct RadioSignals {
         };
     }
     using Observation=std::function<void(double,std::string_view)>;
-    RadioSignals(Observation observation,Report send,TimeTuning tuning)
-        :report(std::move(send)),preset(tuning.preset),tones(observation),lowfer(observation) {
+    RadioSignals(Observation observation,Report send,TimeTuning tuning,bool clock_only)
+        :report(std::move(send)),time_only(clock_only),preset(tuning.preset),tones(observation),lowfer(observation) {
         const auto selection=preset;
         if(detail::time_preset_enabled(preset)) {
             const auto hz=preset==TimePreset::wwv||preset==TimePreset::hla?100:1000;
@@ -240,7 +240,7 @@ struct RadioSignals {
     }
     void push(std::span<const float> pcm) {
         processed+=pcm.size();
-        tones.push(pcm);lowfer.push(pcm);
+        if(!time_only){tones.push(pcm);lowfer.push(pcm);}
         if(detail::time_preset_enabled(preset)&&
            std::any_of(pcm.begin(),pcm.end(),[](float x){return std::abs(x)>1e-6f;}))last_audio=elapsed;
         if(raw_hla)raw_hla->push(pcm);
@@ -937,48 +937,54 @@ struct Monitor::Impl {
                         if(std::any_of(next.samples.begin(),next.samples.end(),[](float sample){return !std::isfinite(sample);})) {
                             s->invalidate(Reason::input_loss);continue;
                         }
-                        if(!sos) {
+                        if(!sos&&scope!=Scope::time_only) {
                             if(make_filter)filter=make_filter();
                             sos=std::make_unique<SosHistory>(*s,next,level,scope!=Scope::browser);
                             if(local_rate!=sample_rate)resampler=std::make_unique<audio::Resampler>(local_rate,sample_rate);
                             s->origin(local_segment,next.start());
                         }
-                        if(!browser&&scope!=Scope::sos_only) {
+                        if(scope==Scope::time_only&&!radio) {
+                            if(local_rate!=sample_rate)resampler=std::make_unique<audio::Resampler>(local_rate,sample_rate);
+                            s->origin(local_segment,next.start());
+                        }
+                        if(!radio&&scope!=Scope::sos_only) {
                             const auto epoch=local_segment;
-                            if(scope!=Scope::satellite)ft_capture=std::make_shared<FtCapture>(next);
-                            const bool calibration=s->ft_calibration.load(std::memory_order_acquire);
-                            const auto decoded=[s,epoch,capture=ft_capture](Config config,std::string_view text,
-                                    std::int64_t start,bool grid,std::optional<FtxCalibration> fit) {
-                                const auto end=start+ft_frame_samples(config.mode);
-                                if(end>0) {
-                                    const auto utc=capture->time(start);
-                                    s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
-                                        {},0,0,grid,false,utc,std::move(fit));
-                                }
-                            };
-                            const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
-                                s->detection(epoch,config,text,false,sample_end);
-                            };
-                            browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
-                            if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next,calibration);
-                            else if(calibration)ftx=std::make_unique<FtxBrowser>(historical,
-                                FtxBrowser::CalibrationCallback(decoded));
-                            else {
-                                const auto ordinary=[s,epoch,capture=ft_capture](Config config,
-                                        std::string_view text,std::int64_t start,bool grid) {
+                            if(scope!=Scope::time_only) {
+                                if(scope!=Scope::satellite)ft_capture=std::make_shared<FtCapture>(next);
+                                const bool calibration=s->ft_calibration.load(std::memory_order_acquire);
+                                const auto decoded=[s,epoch,capture=ft_capture](Config config,std::string_view text,
+                                        std::int64_t start,bool grid,std::optional<FtxCalibration> fit) {
                                     const auto end=start+ft_frame_samples(config.mode);
-                                    if(end>0)s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
-                                        {},0,0,grid,false,capture->time(start));
+                                    if(end>0) {
+                                        const auto utc=capture->time(start);
+                                        s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
+                                            {},0,0,grid,false,utc,std::move(fit));
+                                    }
                                 };
-                                ftx=std::make_unique<FtxBrowser>(historical,
-                                    FtxBrowser::GridCallback(ordinary));
+                                const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
+                                    s->detection(epoch,config,text,false,sample_end);
+                                };
+                                browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
+                                if(scope==Scope::satellite)satellite_ft=std::make_unique<SatelliteFt>(*s,next,calibration);
+                                else if(calibration)ftx=std::make_unique<FtxBrowser>(historical,
+                                    FtxBrowser::CalibrationCallback(decoded));
+                                else {
+                                    const auto ordinary=[s,epoch,capture=ft_capture](Config config,
+                                            std::string_view text,std::int64_t start,bool grid) {
+                                        const auto end=start+ft_frame_samples(config.mode);
+                                        if(end>0)s->detection(epoch,config,text,false,static_cast<std::uint64_t>(end),
+                                            {},0,0,grid,false,capture->time(start));
+                                    };
+                                    ftx=std::make_unique<FtxBrowser>(historical,
+                                        FtxBrowser::GridCallback(ordinary));
+                                }
                             }
                             radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label){
                                 Config location;location.carrier_hz=hz;
                                 s->detection(epoch,location,label,true);
                             },[s,epoch](TimeNotice notice,std::optional<TimeFix> fix) {
                                 s->timing(epoch,notice,fix);
-                            },s->time_tuning.load());
+                            },s->time_tuning.load(),scope==Scope::time_only);
                         }
                         if(radio)radio->capture(next);
                         if(satellite_ft)satellite_ft->capture(next);
@@ -992,9 +998,9 @@ struct Monitor::Impl {
                                     if(stop.stop_requested()||!s->valid(local_segment))break;
                                     if(satellite_ft)satellite_ft->push(part,next);
                                     else ftx->push(part);
-                                    radio->push(part);
                                 }
-                                sos->push(part,next.sos_clear);
+                                if(radio)radio->push(part);
+                                if(sos)sos->push(part,next.sos_clear);
                                 s->audio(local_segment,part,browser&&browser->overloaded(),radio?radio->progress():std::nullopt,
                                          radio?std::exchange(radio->phase,{}):std::nullopt);
                                 pcm=pcm.subspan(part.size());
@@ -1023,7 +1029,7 @@ struct Monitor::Impl {
                                 if(source.empty()&&progress.produced<converted.size())break;
                             }
                         }
-                        if(!stop.stop_requested()&&s->valid(local_segment))sos->step();
+                        if(sos&&!stop.stop_requested()&&s->valid(local_segment))sos->step();
                     }
                 }catch(const std::exception& e) {
                     {std::lock_guard lock(s->output_mutex);s->error=e.what();}

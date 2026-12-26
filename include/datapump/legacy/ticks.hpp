@@ -17,6 +17,9 @@ struct TickObservation {
     std::uint16_t hz=0,marker_ms=0;
     std::int16_t dut_ms=0,fine_ms=0;
     std::uint8_t hour=0;
+    // First detected edge in the decoder's 8 kHz capture segment. This is a
+    // sample position, never remote text or a clock value.
+    std::uint32_t sample_index=0; // 8 kHz position; saturates after 6.2 days.
     bool correction() const {
         return kind==Kind::rwm||kind==Kind::hla||kind==Kind::lol;
     }

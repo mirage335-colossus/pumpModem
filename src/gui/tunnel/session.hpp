@@ -6,7 +6,10 @@
 #include <array>
 #include <functional>
 #include <map>
+#include "time_scan.hpp"
+#include "probe.hpp"
 #include <atomic>
+#include <mutex>
 
 namespace datapump::gui::tunnel_ui {
 enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
@@ -17,6 +20,8 @@ struct Settings {
     unsigned divider=0,power_percent=100; // zero selects by pass
     double volume=1;
     bool live=false,approved=false,echo=false,save_predictions=false;
+    bool probes=false,wide_if=false,if_inverted=false;
+    unsigned vlf_converter_hz=0;
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
@@ -46,6 +51,8 @@ struct Events {
     std::function<void(std::span<const float>,bool)> samples;
     std::function<void(tunnel::Message)> received;
     std::function<void(tunnel::Mission)> prediction;
+    std::function<void(TimeFix,unsigned)> time_fix;
+    std::function<void(VlfTick,unsigned)> vlf_tick;
 };
 // Locally sealed data only. No received event can create or extend a send.
 // The same ciphertext/stripe cursor survives a pass end until a new approval.
@@ -59,7 +66,35 @@ struct Outgoing {
     Bytes payload() const;
     bool pending() const {return next<total();}
 };
+// The UI owns UTC consensus and system-clock writes. The serial DSP
+// worker lends only an idle interval and publishes numeric fixes. A reset
+// token also fences a decoder completing a pre-Clear capture.
+struct ClockLink {
+    // Serialize sampling the host time and RX offset with starting or
+    // completing an asynchronous clock step. Never hold this across audio.
+    std::mutex handoff;
+    std::atomic_bool enabled=false,idle=false,applying=false;
+    std::atomic_int receive_ms=0;
+    std::atomic_uint generation=0;
+};
+// Compare successive *corrected* UTC origins. While the OS clock is
+// being set the host and offset may belong to different sides of the step.
+struct CaptureClock {
+    using Time=std::chrono::steady_clock::time_point;
+    struct Change {bool paused=false,host_step=false,reset=false,rebase=false;};
+    CaptureClock(Time mono,double host,int offset,unsigned token)
+        :last_mono(mono),last_host(host),previous_ms(offset),applied_ms(offset),generation(token){}
+    Change advance(tunnel::Mission&,Time mono,double host,int desired_ms,
+                   unsigned token,bool applying,bool new_segment);
+    Time last_mono;
+    double last_host;
+    int previous_ms,applied_ms;
+    unsigned generation;
+    bool interrupted=false;
+};
 struct Memory {
+    ClockLink clock;
+    MaintenanceProbe probes;
     Outgoing tx;
     tunnel::Mission mission;
     // Only the serial DSP worker touches these receivers. The UI can retire
@@ -83,6 +118,8 @@ Window partial_window(const satellite::Pass&,double now,unsigned percent,
 // Only an idle receiver may lend brief pass shoulders to another
 // reference on this spacecraft. Never interrupt a scheduled exchange.
 bool observation_edge(const satellite::Pass&,double utc,bool armed,double last_activity);
+// For stale RF acquisition only, never a TX or scheduling correction.
+double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz=0.);
 bool exchange_fits(const Window&,double utc,double duration);
 const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);

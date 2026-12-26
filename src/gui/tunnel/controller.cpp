@@ -1,6 +1,7 @@
 #include "controller.hpp"
 #include "plots.hpp"
 #include "session.hpp"
+#include "../satellite_clock.hpp"
 #include "screen.hpp"
 #include "../audio_controls.hpp"
 #include "../text_policy.hpp"
@@ -111,7 +112,17 @@ struct Controller::Impl {
         std::vector<float> samples;
         bool intensive=false;
     } updates;
+    // Mailboxes are independent of message delivery and never hold any
+    // strings from a broadcast decoder. A fix takes minutes to acquire.
+    std::optional<TimeFix> time_fix;
+    std::optional<VlfTick> vlf_tick;
     std::mutex mutex;
+    void reset_clock_scan() {
+        ++memory.clock.generation;
+        memory.clock.receive_ms=0;
+        std::lock_guard lock(mutex);
+        time_fix.reset();vlf_tick.reset();
+    }
     C operation=C::none;
     std::atomic_bool done=false;
     execution::Task worker;
@@ -123,6 +134,9 @@ struct Controller::Impl {
         channel.options.push_back({"suggest","Suggest"});
         choices(f(F::tunnel_key),"public",{{"public","AMATEUR zeros"},{"key","Keyfile",false}});
         choices(f(F::tunnel_source),"simulation",{{"simulation","Simulation"},{"live","IC-7100 USB",allow}});
+        choices(f(F::tunnel_acquisition),"usb",{{"usb","USB-D"},{"if","IF 12 kHz"},{"inv","IF inverted"}});
+        choices(f(F::tunnel_vlf),"0",{{"0","Off"},{"10000000","+10 MHz"},{"125000000","+125 MHz"}});
+        f(F::tunnel_clock_status).text="Live listening only";
         choices(f(F::tunnel_target),"auto",{{"auto","Auto · Tunnel LEO"}});
         for(const auto& r:tunnel::relays())f(F::tunnel_target).options.push_back(
             {std::string(r.id),std::string(r.name)+(tunnel::available(r,5)?"":" · track only"),tunnel::available(r,5)});
@@ -174,6 +188,10 @@ struct Controller::Impl {
         s.blocked_percent=value(F::tunnel_blocked_edges);
         s.save_predictions=save_predictions;
         s.approved=f(F::tunnel_approved_live).checked;
+        s.probes=f(F::tunnel_probes).checked;
+        s.wide_if=f(F::tunnel_acquisition).selected!="usb";
+        s.if_inverted=f(F::tunnel_acquisition).selected=="inv";
+        s.vlf_converter_hz=value(F::tunnel_vlf);
         s.echo=f(F::tunnel_monitor_echo).checked;
         s.volume=audio_controls::volume_gain(f(F::tunnel_volume).selected);
         auto& d=s.downlink;
@@ -190,6 +208,13 @@ struct Controller::Impl {
             f(F::tunnel_target).selected!="auto"&&station;
         f(F::tunnel_message).enabled=(!busy()||listening())&&!paused()&&!pending&&attachment.empty();
         if(paused()&&!busy())f(F::tunnel_power).enabled=true;
+        auto& probes=f(F::tunnel_probes);
+        if(!f(F::tunnel_approved_live).checked&&!listening())probes.checked=false;
+        if(probes.checked)f(F::tunnel_message).enabled=false;
+        probes.enabled=f(F::tunnel_approved_live).enabled&&!paused()&&
+            f(F::tunnel_approved_live).checked&&(!divider()||divider()>=5)&&(!busy()||probes.checked);
+        f(F::tunnel_vlf).enabled=live()&&!busy()&&!pending;
+        f(F::tunnel_acquisition).enabled=live()&&!busy()&&!pending;
         f(F::tunnel_monitor_echo).enabled=!busy()&&!pending;
         f(F::tunnel_sim_pass).enabled=!live()&&!busy()&&!pending;
         f(F::tunnel_blocked_edges).enabled=(!live()||f(F::tunnel_divider).selected=="auto")&&!busy()&&!paused()&&!pending;
@@ -202,7 +227,7 @@ struct Controller::Impl {
         try {
             const auto s=settings();
             if(s.site!=mission->station())mission->station(s.site);
-            const auto now=utc();
+            const auto now=utc()+(listening()?.001*memory.clock.receive_ms.load():0.);
             // The live worker publishes the model it actually uses. Avoid a
             // second reader/reloader while it is active.
             if(!busy()&&Clock::now()>=reload) {
@@ -273,7 +298,10 @@ struct Controller::Impl {
                     if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
                 }
                 label=line.str();
-                modes=tunnel::sideband_reception(tx.divider)?" · RX USB-D · TX FM-D":" · RX/TX FM-D";
+                if(!tunnel::sideband_reception(tx.divider))modes=" · RX/TX FM-D";
+                else if(s.live&&s.wide_if)
+                    modes=s.if_inverted?" · Listen IF inverted · TX FM-D":" · Listen IF 12 kHz · TX FM-D";
+                else modes=" · RX USB-D · TX FM-D";
             }
         } catch(const std::exception& e) {f(F::tunnel_rate).text=e.what();}
         auto& label=f(F::tunnel_rate).text;
@@ -316,13 +344,14 @@ struct Controller::Impl {
         if(c==C::tunnel_clear_received)return !inbox.empty()||!f(F::tunnel_status).text.empty();
         if(c==C::tunnel_listen&&operation==c)return true;
         const bool tx=c==C::tunnel_transmit||c==C::tunnel_transmit_noise;
+        if(memory.clock.applying&&(tx||c==C::tunnel_listen))return false;
         if(pending||(busy()&&!(listening()&&tx)))return false;
         if(paused()&&c!=C::tunnel_listen&&c!=C::tunnel_transmit&&c!=C::tunnel_save)return false;
         if(c==C::tunnel_save)return current()&&current()->message.save_allowed();
         if(c==C::tunnel_use_text)return !attachment.empty();
         if(c==C::tunnel_listen)return live()&&station&&allow_radio&&tunnel::valid_channel(f(F::tunnel_channel).text);
         if(c==C::tunnel_transmit||c==C::tunnel_transmit_noise) {
-            if(live()&&(!allow_radio||!station||!f(F::tunnel_approved_live).checked||
+            if(live()&&(f(F::tunnel_probes).checked||!allow_radio||!station||!f(F::tunnel_approved_live).checked||
                f(F::tunnel_target).selected=="auto"||f(F::tunnel_callsign).text.empty()))return false;
             if(!tunnel::valid_channel(f(F::tunnel_channel).text))return false;
             if(c==C::tunnel_transmit_noise)return !live()||noise_preview_valid;
@@ -409,6 +438,7 @@ struct Controller::Impl {
                 ui::ServiceOutput::fast_key_pair:ui::ServiceOutput::standard});
         }
         if(finished) {
+            memory.probes.disarm();
             done=false;operation=C::none;f(F::tunnel_approved_live).checked=false;refresh();redraw={};
             if(memory.tx.pending()&&f(F::tunnel_status).text.find("resume")==std::string::npos)
                 status(f(F::tunnel_status).text+" · Reapprove to resume or Cancel to discard.");
@@ -466,6 +496,14 @@ struct Controller::Impl {
         launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
             Events events;
             events.status=[this](std::string line){notify(std::move(line));};
+            events.time_fix=[this](TimeFix fix,unsigned generation) {
+                std::lock_guard lock(mutex);
+                if(generation==memory.clock.generation)time_fix=fix;
+            };
+            events.vlf_tick=[this](VlfTick tick,unsigned generation) {
+                std::lock_guard lock(mutex);
+                if(generation==memory.clock.generation)vlf_tick=tick;
+            };
             events.prediction=[this](tunnel::Mission snapshot) {
                 std::lock_guard lock(mutex);
                 updates.prediction=std::move(snapshot);
@@ -500,6 +538,7 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
         p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
         p.f(F::tunnel_approved_live).checked=p.f(F::tunnel_monitor_echo).checked=false;
+        p.reset_clock_scan();p.memory.clock.enabled=false;
         p.save_predictions=false;return;
     }
     p.visible=true;p.save_predictions=save;
@@ -524,6 +563,49 @@ void Controller::poll(bool available) {
     if(p.busy())p.drain();
     if(Clock::now()>=p.redraw)p.preview();
 }
+void Controller::service_clock(SatelliteClock& clock,bool armed,bool visible,double host) {
+    auto& p=*impl_;
+    auto& link=p.memory.clock;
+    const bool active=p.allow_radio&&p.visible&&p.live()&&p.listening();
+    const bool enabled=active&&armed;
+    std::lock_guard handoff(link.handoff);
+    const auto tick=std::chrono::steady_clock::now();
+    // The in-flight step owns the discontinuity until its worker finishes.
+    // Ignore pre-step decoder results and publish the final offset together
+    // with releasing the capture worker.
+    const bool stepping=clock.applying();
+    const bool jump=enabled&&!stepping&&clock.discontinuity(tick,host);
+    if(jump||(!enabled&&link.enabled))p.reset_clock_scan();
+    link.enabled=enabled;
+    if(stepping) {
+        std::lock_guard lock(p.mutex);
+        p.time_fix.reset();p.vlf_tick.reset();
+    } else if(enabled&&!jump) {
+        std::lock_guard lock(p.mutex);
+        if(auto& fix=p.time_fix;fix) {
+            clock.evidence.observe_broadcast(fix->source,fix->frequency_hz,fix->ms,fix->utc,host);
+            fix.reset();
+        }
+        if(auto& t=p.vlf_tick;t) {
+            if(host>=t->host_utc-.1&&host-t->host_utc<10)
+                clock.evidence.observe_vlf_tick(t->converter_id,t->frequency_hz,t->phase_ms,t->host_utc);
+            t.reset();
+        }
+    }
+    if(enabled||clock.applying()) {
+        std::filesystem::path root;
+        try {root=satellite::prediction_directory();}catch(const std::exception&){}
+        clock.tick(tick,host,enabled&&visible,link.idle,armed,root,fast_ui::system_clock_control());
+    }
+    if(!clock.applying())link.receive_ms=enabled?clock.evidence.receive_ms(host).value_or(0):0;
+    link.applying=clock.applying();
+    auto message=!armed?std::string("Enable Auto clock on Screensaver"):
+        !active?std::string("Live listening only"):clock.status();
+    if(enabled&&message=="Waiting for FT4/FT8 agreement")
+        message=clock.evidence.has_broadcast()?"Checking independent UTC codes":"Waiting for broadcast UTC between passes";
+    auto& readout=p.f(F::tunnel_clock_status);
+    if(readout.text!=message){readout.text=std::move(message);++p.revision;}
+}
 void Controller::stop() {
     auto& p=*impl_;
     p.resume_listening=false;
@@ -533,6 +615,7 @@ void Controller::stop() {
         if(p.f(F::tunnel_status).text.find("unconfirmed")==std::string::npos)
             p.status("Stopped · transmission disarmed.");
     }
+    p.memory.probes.disarm();
     p.f(F::tunnel_approved_live).checked=false;
     p.refresh();
 }
@@ -557,6 +640,7 @@ void Controller::edit(F id,std::string text) {
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
     }
     p.f(F::tunnel_approved_live).checked=false;
+    p.refresh();
     ++p.revision;
 }
 void Controller::select(F id,std::string value) {
@@ -604,10 +688,14 @@ void Controller::select(F id,std::string value) {
 }
 void Controller::toggle(F id,bool value) {
     auto& p=*impl_;
-    if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_approved_live&&id!=F::tunnel_monitor_echo)return;
+    if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_approved_live&&id!=F::tunnel_monitor_echo&&id!=F::tunnel_probes)return;
     if(!p.visible||(!p.f(id).enabled&&value))return;
     if(!value&&p.f(id).checked&&p.busy()&&!p.listening()&&id!=F::tunnel_test_to_fail)stop();
-    p.f(id).checked=value;++p.revision;
+    if(!value&&p.listening()&&p.f(F::tunnel_probes).checked&&
+       (id==F::tunnel_approved_live||id==F::tunnel_probes))stop();
+    if(id==F::tunnel_probes&&!value&&p.f(id).checked)p.f(F::tunnel_approved_live).checked=false;
+    p.f(id).checked=value;
+    p.refresh();
 }
 bool Controller::enabled(C c) const {return impl_->enabled(c);}
 void Controller::activate(C command) {
@@ -623,6 +711,7 @@ void Controller::activate(C command) {
             return;
         }
         if(command==C::tunnel_clear_received) {
+            p.reset_clock_scan();
             if(p.pending&&p.pending->command==C::tunnel_save) {
                 p.pending.reset();p.services.clear();
             }

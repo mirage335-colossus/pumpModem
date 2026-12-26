@@ -19,6 +19,7 @@ public:
     SatelliteClockEvidence evidence;
     bool discontinuity(Time now,double utc) const;
     const std::string& status() const {return status_;}
+    bool applying() const { return worker_.valid(); }
     bool can_clear() const {return proposed_.has_value()||worker_.valid()||evidence.has_observations();}
     void reject(double utc);
     void cancel();

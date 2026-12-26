@@ -1,5 +1,6 @@
 #include "../src/gui/tunnel/packet_carrier.hpp"
 #include "datapump/tunnel/mission.hpp"
+#include "datapump/tunnel/receiver.hpp"
 #include "datapump/tunnel/simulation.hpp"
 #include "datapump/tunnel/transmit.hpp"
 
@@ -16,6 +17,7 @@
 namespace {
 using namespace datapump;
 using datapump::gui::tunnel_ui::PacketCarrier;
+using datapump::gui::tunnel_ui::IfAudioProjector;
 constexpr int rate=48000;
 constexpr double epoch=1820000000.;
 void check(bool ok,std::string_view message) {
@@ -57,7 +59,8 @@ struct Fixture {
     }
 
     std::vector<float> capture(double utc,double offset_hz,bool packet,unsigned seed,
-                               double drift=0.,bool noise=false) const {
+                               double drift=0.,bool noise=false,
+                               tunnel::FrontEnd front_end=tunnel::FrontEnd::usb) const {
         std::vector<float> source;
         if(packet) {
             std::vector<std::uint8_t> payload(52+seed%13);
@@ -67,7 +70,7 @@ struct Fixture {
                 tunnel::TransmitOptions{.opening_flags=12,.closing_flags=4});
         } else source.assign(rate,0.f);
         tunnel::DownlinkConfig config;
-        config.front_end=tunnel::FrontEnd::usb;
+        config.front_end=front_end;
         config.spread=tunnel::Spread::none;
         config.add_noise=noise;
         config.seed=seed;
@@ -75,7 +78,7 @@ struct Fixture {
         config.rf_drift_hz_s=drift;
         config.reply_delay_seconds=0;
         config.scenario_time_seconds=utc;
-        config.rf_offset_hz=550.+offset_hz;
+        config.rf_offset_hz=(front_end==tunnel::FrontEnd::if12?0.:550.)+offset_hz;
         // Use the native simulator's ordinary regenerated packet default:
         // 2 kHz peak deviation, not a receiver-friendly reduced-deviation case.
         auto down=tunnel::simulate_downlink(source,config);
@@ -185,12 +188,183 @@ void fixed_interferer_and_wrong_frequency() {
         check(f.count()==0,"wrong-frequency modulated packet trained the selected relay");
     }
 }
+
+void wide_if_acquisition() {
+    for(const double offset:{-3850.,-180.,+145.,+3750.}) {
+        Fixture f;
+        const auto utc=f.start;
+        const auto dial=f.dial_at(utc)+550.;
+        const auto samples=f.capture(utc,offset,true,31,0.,true,tunnel::FrontEnd::if12);
+        for(std::size_t at=0;at<samples.size();) {
+            const auto n=std::min<std::size_t>(rate/5,samples.size()-at);
+            f.carrier.consume_if(f.mission,*f.relay,utc+static_cast<double>(at)/rate,dial,
+                std::span(samples).subspan(at,n),at==0);
+            at+=n;
+        }
+        const auto measurement=f.carrier.last_measurement();
+        check(measurement.has_value(),"12 kHz IF packet produced no carrier diagnostic");
+        const double expected=dial+offset;
+        const double error=std::abs(measurement->absolute_rf_hz-expected);
+        if(error>5.)throw std::runtime_error("IF12 center error="+
+            std::to_string(measurement->absolute_rf_hz-expected)+" Hz at offset "+
+            std::to_string(offset));
+        if(std::abs(offset)>500.)
+            check(f.count()==0,"wide IF numeric diagnostic bypassed Mission's attribution bound");
+    }
+}
+
+void if12_rejects_tone_and_wrong_dial() {
+    Fixture f;
+    std::vector<float> tone(rate*3);
+    for(std::size_t i=0;i<tone.size();++i)
+        tone[i]=.35f*std::sin(2*std::numbers::pi*12020.*static_cast<double>(i)/rate);
+    for(std::size_t at=0;at<tone.size();) {
+        const auto n=std::min<std::size_t>(rate/5,tone.size()-at);
+        f.carrier.consume_if(f.mission,*f.relay,f.start+static_cast<double>(at)/rate,
+            f.dial_at(f.start)+550.,std::span(tone).subspan(at,n),at==0);
+        at+=n;
+    }
+    check(f.count()==0&&!f.carrier.last_measurement(),"unmodulated IF tone passed modulation gate");
+
+    Fixture wrong;
+    const auto samples=wrong.capture(wrong.start,0.,true,41,0.,true,tunnel::FrontEnd::if12);
+    for(std::size_t at=0;at<samples.size();) {
+        const auto n=std::min<std::size_t>(rate/5,samples.size()-at);
+        wrong.carrier.consume_if(wrong.mission,*wrong.relay,
+            wrong.start+static_cast<double>(at)/rate,wrong.dial_at(wrong.start)+550.-8000.,
+            std::span(samples).subspan(at,n),at==0);
+        at+=n;
+    }
+    check(wrong.count()==0&&!wrong.carrier.last_measurement(),
+          "packet outside the 12 kHz IF capture span trained relay");
+}
+
+void stale_usb_tile_uses_local_carrier_prior() {
+    Fixture f;
+    const auto dial=f.dial_at(f.start)-5000.; // orbit prediction lies outside USB-D audio
+    const auto samples=f.capture(f.start,0.,true,47);
+    for(std::size_t at=0;at<samples.size();) {
+        const auto n=std::min<std::size_t>(rate/5,samples.size()-at);
+        f.carrier.consume(f.mission,*f.relay,f.start+static_cast<double>(at)/rate,dial,
+            std::span(samples).subspan(at,n),at==0);
+        at+=n;
+    }
+    const auto measurement=f.carrier.last_measurement();
+    check(measurement.has_value(),"displaced narrow USB tile did not find the 550 Hz packet carrier");
+    check(std::abs(measurement->absolute_rf_hz-(dial+550.))<5.,
+          "displaced narrow USB tile did not report dial plus measured carrier offset");
+    check(f.count()==0,"stale USB tile unexpectedly overrode Mission's orbit attribution bound");
+}
+
+void if12_projects_to_usb_audio() {
+    std::vector<std::uint8_t> payload(88);
+    for(std::size_t i=0;i<payload.size();++i)payload[i]=static_cast<std::uint8_t>(33+(i*37)%91);
+    const auto source=tunnel::transmit("W2XYZ","DP0SNX",payload,
+        tunnel::TransmitOptions{.opening_flags=12,.closing_flags=4});
+    for(const bool inverted:{false,true}) {
+        Fixture usb_fixture, projected_fixture, direct_if_fixture;
+        std::vector<float> if_capture(source.size());
+        double phase=0.;
+        constexpr double rf_offset=250.;
+        const double if_offset=inverted?-rf_offset:rf_offset;
+        for(std::size_t n=0;n<source.size();++n) {
+            if_capture[n]=static_cast<float>(.7*std::cos(2*std::numbers::pi*(12000.+if_offset)*n/rate+phase));
+            phase=std::remainder(phase+(inverted?-1.:1.)*2*std::numbers::pi*2000.*source[n]/(.7*rate),
+                                 2*std::numbers::pi);
+        }
+        tunnel::DownlinkConfig config;
+        config.front_end=tunnel::FrontEnd::usb;
+        config.spread=tunnel::Spread::none;
+        config.add_noise=false;
+        config.reply_delay_seconds=0;
+        config.scenario_time_seconds=usb_fixture.start;
+        config.rf_offset_hz=550.+rf_offset;
+        const auto usb=tunnel::simulate_downlink(source,config);
+        check(!usb.samples.empty(),"USB reference simulation failed");
+        IfAudioProjector projector;
+        for(std::size_t at=0;at<if_capture.size();) {
+            const auto n=std::min<std::size_t>(rate/5,if_capture.size()-at);
+            const auto raw=std::span(if_capture).subspan(at,n);
+            const auto projected=projector.process(raw,at==0,inverted);
+            projected_fixture.carrier.consume(projected_fixture.mission,*projected_fixture.relay,
+                projected_fixture.start+static_cast<double>(at)/rate,
+                projected_fixture.dial_at(projected_fixture.start),projected,at==0);
+            direct_if_fixture.carrier.consume_if(direct_if_fixture.mission,*direct_if_fixture.relay,
+                direct_if_fixture.start+static_cast<double>(at)/rate,
+                direct_if_fixture.dial_at(direct_if_fixture.start)+550.,raw,at==0,inverted);
+            at+=n;
+        }
+        for(std::size_t at=0;at<usb.samples.size();) {
+            const auto n=std::min<std::size_t>(rate/5,usb.samples.size()-at);
+            usb_fixture.carrier.consume(usb_fixture.mission,*usb_fixture.relay,
+                usb_fixture.start+static_cast<double>(at)/rate,
+                usb_fixture.dial_at(usb_fixture.start),std::span(usb.samples).subspan(at,n),at==0);
+            at+=n;
+        }
+        const auto a=usb_fixture.carrier.last_measurement();
+        const auto b=projected_fixture.carrier.last_measurement();
+        const auto c=direct_if_fixture.carrier.last_measurement();
+        check(a.has_value()&&b.has_value()&&c.has_value(),
+              "IF projection did not retain USB carrier/modulation evidence");
+        check(std::abs(a->absolute_rf_hz-b->absolute_rf_hz)<3.,
+              "IF projection carrier differs from existing USB-D signal center");
+        check(std::abs(b->absolute_rf_hz-(direct_if_fixture.dial_at(direct_if_fixture.start)+550.+rf_offset))<3.,
+              "inverted/normal IF acquisition mapped RF offset with the wrong polarity");
+        check(std::abs(c->absolute_rf_hz-(direct_if_fixture.dial_at(direct_if_fixture.start)+550.+rf_offset))<3.,
+              "IF numeric measurement mapped RF offset with the wrong polarity");
+    }
+}
+
+void if12_projected_sensitive_payload_decode() {
+    for(const unsigned divider:{5u,10u}) {
+        const auto bytes=std::vector<std::uint8_t>(tunnel::stripe_bytes(divider,true),0);
+        auto expected=bytes;
+        for(std::size_t i=0;i<expected.size();++i)
+            expected[i]=static_cast<std::uint8_t>(23+61*i);
+        const auto payload=tunnel::encode_payload(divider,1,expected,0,false,true);
+        tunnel::DownlinkConfig config;
+        config.front_end=tunnel::FrontEnd::if12;
+        config.spread=tunnel::Spread::none;
+        config.deviation_hz=2000.;
+        config.rf_offset_hz=0.;
+        config.rf_drift_hz_s=0.;
+        config.relay_power_dbm=30.;
+        config.noise_density_dbm_hz=-164.;
+        config.loss_db=30.+164.-48.;
+        config.add_noise=true;
+        config.seed=0x772a+divider;
+        config.reply_delay_seconds=0.;
+        const auto frame=tunnel::transmit("AB3PI","DP0SNX",payload,{true,18,4});
+        const auto capture=tunnel::simulate_downlink(frame,config);
+        check(!capture.samples.empty()&&!capture.telemetry.cancelled,
+              "IF12 sensitive-receiver fixture simulation failed");
+        IfAudioProjector projector;
+        std::vector<float> projected;
+        projected.reserve(capture.samples.size());
+        for(std::size_t at=0;at<capture.samples.size();) {
+            const auto n=std::min<std::size_t>(rate/4,capture.samples.size()-at);
+            const auto block=projector.process(std::span(capture.samples).subspan(at,n),at==0);
+            projected.insert(projected.end(),block.begin(),block.end());
+            at+=n;
+        }
+        const auto result=tunnel::detect(projected,divider,
+            tunnel::Search{.frequency_radius_hz=3.,.intensive=true,.workers=2,.page=true,
+                           .ssb=true,.ssb_radius_hz=450.});
+        check(result&&result->ordinal==1&&result->data==expected,
+              "12 kHz IF projection did not decode the exact low-rate Tunnel stripe");
+    }
+}
 } // namespace
 
 int main() try {
     repeated_sparse_packet_bursts();
     moving_carrier();
     fixed_interferer_and_wrong_frequency();
+    wide_if_acquisition();
+    if12_rejects_tone_and_wrong_dial();
+    stale_usb_tile_uses_local_carrier_prior();
+    if12_projects_to_usb_audio();
+    if12_projected_sensitive_payload_decode();
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';
     return 1;

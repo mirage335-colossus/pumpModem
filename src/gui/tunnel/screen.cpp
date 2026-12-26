@@ -48,7 +48,7 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Auto and 5× or slower use wide USB-D historical search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
+        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Auto and 5× or slower use historical sideband search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         auto add=[&](Control c,Rect cell) {
             c.row=static_cast<unsigned>(cell.y);
             c.unslotted_height=cell.h;
@@ -60,6 +60,21 @@ const Screen& definitions() {
         };
         auto button=[&](Command cmd,Page p,Rect r,const char* label,const char* help="") {
             add(action(cmd,p,label,help),r);
+        };
+        auto maintenance=[&](Page page,int y) {
+            auto place=[&](Control c,Rect cell) {c.developer_only=page==live_page;add(c,cell);};
+            place(setting(Kind::choice,Field::tunnel_acquisition,page,"RX scan",
+                "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF if the receiver reverses the spectrum."),
+                {0,y,176,28});
+            place(setting(Kind::toggle,Field::tunnel_probes,page,"Active probes",
+                "Choose a specific active relay and fixed power. Confirm permission with Approved live, arm probes and start Listen. After prolonged silence, occasional single public packets can elicit a downlink for tracking. Stop listening to disarm."),
+                {184,y,170,28});
+            place(setting(Kind::choice,Field::tunnel_vlf,page,"VLF converter",
+                "Leave Off for direct reception. For VLF time signals below the radio's tuning range, choose the offset of an external VLF-only upconverter. Other bands use direct reception."),
+                {362,y,166,28});
+            auto clock=readout(Field::tunnel_clock_status,page,"Auto clock");
+            clock.help="Enable Auto clock on Screensaver to collect terrestrial time signals between passes. Clear received rejects a pending clock update.";
+            place(clock,{536,y,656,44});
         };
 
         // Satellite: generous row gaps leave room for labels above each control.
@@ -91,17 +106,18 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_spread,regular_page,{874,152,168,28},"Simulation spread");
         field(Kind::toggle,Field::tunnel_approved_live,regular_page,{1050,152,142,28},"Approved live",
               "Confirm relay activation and permission for this traffic and power. Check restrictions on encrypted content. Each send disarms this approval. Long transfers pause for new approval at each pass.");
+        maintenance(regular_page,202);
 
         add(plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
                  "Tunnel satellites and verified ground digipeaters. The station marker uses the entered latitude and longitude."),
-            {0,198,502,206});
+            {0,254,502,178});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
-                 "Auto and 5× or slower show the tracked carrier and upper FM sideband in USB-D. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
+                 "Auto and 5× or slower show the tracked carrier and upper FM sideband. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
             {0,440,502,228});
         auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
         message.multiline=true;message.scrollable=true;message.tab_navigation=true;
         message.submit=Command::tunnel_transmit;message.byte_limit=65536;
-        add(message,{520,216,672,108});
+        add(message,{520,268,672,70});
         auto attachment=setting(Kind::text,Field::tunnel_attachment,regular_page,"Attachment");
         attachment.read_only=true;add(attachment,{520,358,474,28});
         button(Command::tunnel_attach_file,regular_page,{1002,358,190,28},"Attach file…");
@@ -155,22 +171,23 @@ const Screen& definitions() {
         live_action(Command::tunnel_suite_stop,{680,88,126,30},"Stop tests");
         live_field(Kind::choice,Field::tunnel_spread,{814,88,176,30},"Spread");
         live_field(Kind::choice,Field::tunnel_source,{998,88,194,30},"Source");
+        maintenance(live_page,142);
         auto live_message=setting(Kind::text,Field::tunnel_message,live_page,"Message draft");
         live_message.multiline=true;live_message.scrollable=true;live_message.tab_navigation=true;
         live_message.submit=Command::tunnel_transmit;live_message.byte_limit=65536;
-        dev(live_message,{0,152,548,102});
-        live_action(Command::tunnel_transmit,{0,272,130,28},"Transmit");
-        live_action(Command::tunnel_transmit_noise,{138,272,160,28},"Transmit noise");
-        live_action(Command::tunnel_cancel,{306,272,112,28},"Cancel");
+        dev(live_message,{0,208,680,76});
+        live_action(Command::tunnel_transmit,{0,292,130,28},"Transmit");
+        live_action(Command::tunnel_transmit_noise,{138,292,160,28},"Transmit noise");
+        live_action(Command::tunnel_cancel,{306,292,112,28},"Cancel");
         auto live_status=readout(Field::tunnel_status,live_page,"Live status");
-        live_status.hide_label=true;dev(live_status,{0,306,680,42});
+        live_status.hide_label=true;dev(live_status,{0,326,680,42});
         auto live_rate=readout(Field::tunnel_rate,live_page,"Rate and security");
-        live_rate.hide_label=true;dev(live_rate,{0,352,680,42});
+        live_rate.hide_label=true;dev(live_rate,{0,372,680,42});
         auto results=readout(Field::tunnel_suite_results,live_page,"Test suite results");
         results.byte_limit=fast_suite_log_byte_limit;
-        dev(results,{0,420,680,248});
+        dev(results,{0,440,680,228});
         dev(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,live_page,"Test waterfall",
-                 "Auto and 5× or slower show USB-D audio after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,152,498,322});
+                 "Auto and 5× or slower show the upper sideband after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,194,498,280});
         dev(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,live_page,"CPU utilization",
                  "Test receiver CPU assignment and utilization."),{694,488,242,180});
         dev(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,live_page,"GPU utilization",

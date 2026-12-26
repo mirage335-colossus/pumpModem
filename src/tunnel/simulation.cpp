@@ -71,10 +71,12 @@ void validate(const DownlinkConfig& config) {
     finite_range(config.fm_cliff_width_db,.1,30,"synthetic FM cliff width");
     if(config.spread!=Spread::none&&config.spread!=Spread::hf_best)
         throw std::invalid_argument("Tunnel spread must be None or HF Best");
-    if(config.front_end!=FrontEnd::audio&&config.front_end!=FrontEnd::usb&&config.front_end!=FrontEnd::fm)
-        throw std::invalid_argument("Tunnel front end must be audio, USB-D or FM");
+    if(config.front_end!=FrontEnd::audio&&config.front_end!=FrontEnd::usb&&
+       config.front_end!=FrontEnd::fm&&config.front_end!=FrontEnd::if12)
+        throw std::invalid_argument("Tunnel front end must be audio, USB-D, FM or 12 kHz IF");
     finite_range(config.deviation_hz,100,10000,"FM deviation");
-    finite_range(config.rf_offset_hz,-1500,1500,"RF carrier offset");
+    finite_range(config.rf_offset_hz,config.front_end==FrontEnd::if12?-4500.:-1500.,
+                 config.front_end==FrontEnd::if12?4500.:1500.,"RF carrier offset");
     finite_range(config.rf_drift_hz_s,-200,200,"RF drift");
 }
 double scenario_power(const DownlinkConfig& config,double seconds,bool include_cliff=true) {
@@ -271,6 +273,23 @@ ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkC
         if(stop.stop_requested()) {report.cancelled=true;finish();return result;}
         audio.resize(filtered.size());
         for(std::size_t n=0;n<filtered.size();++n)audio[n]=2*filtered[n].real();
+    } else if(config.front_end==FrontEnd::if12) {
+        // Real-sampled IF representation: translate the analytic RF capture
+        // to 12 kHz and retain a nominal ±6 kHz slice. This is an explicit
+        // simulation assumption; a particular radio's IF output may be
+        // narrower or unavailable.
+        const auto taps=lowpass_taps(255,6000);
+        const auto filtered_samples=received.size()+taps.size()-1;
+        report.rf_peak_workspace_bytes=(transmitted.size()+received.size()+filtered_samples)*sizeof(Complex)+
+            taps.size()*sizeof(Complex)+filtered_samples*sizeof(float);
+        auto filtered=convolve(received,taps,stop);
+        if(stop.stop_requested()) {report.cancelled=true;finish();return result;}
+        audio.resize(filtered.size());
+        for(std::size_t n=0;n<filtered.size();++n) {
+            const double phase=2*std::numbers::pi*12000.*static_cast<double>(n)/sample_rate;
+            const auto translated=filtered[n]*std::polar(1.f,static_cast<float>(phase));
+            audio[n]=2*translated.real();
+        }
     } else {
         // Matched conventional FM control: 12 kHz RF channel, phase
         // discriminator, then the same 200–3450 Hz recovered-audio band.
@@ -788,6 +807,7 @@ std::string format_trial(const DownlinkTrial& trial) {
        <<"; "<<trial.decoded_bytes<<" decoded opaque bytes; "
        <<(trial.channel.configuration.front_end==FrontEnd::audio?"equivalent post-FM audio":
           trial.channel.configuration.front_end==FrontEnd::usb?"modeled USB-D RF capture":
+          trial.channel.configuration.front_end==FrontEnd::if12?"modeled 12 kHz IF capture":
           "modeled conventional FM RF capture")<<"; conditional digital uplink";
     const auto& config=trial.channel.configuration;
     out<<"; relay "<<config.relay_power_dbm<<" dBm, floor "<<config.noise_density_dbm_hz

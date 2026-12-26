@@ -60,6 +60,10 @@ symbol geometry and never decodes the outer packet. A local operator chooses
 the payload, authorizes each live send and explicitly saves each verified
 item. Only SQIsign-I v3.0 (2026) verification can authorize Tunnel exports.
 Received content cannot initiate or extend a transmission.
+A separate, default-off [probe approval](satellite-tunnel.md#optional-active-probes)
+permits a local public status pattern on a fixed schedule. Detected activity
+can inhibit it. No payload or sender field controls a probe, and no delivery
+result triggers a retry.
 
 **Data Pump must never turn a transfer into an automatic two-way data
 exchange.** A computer sending a file may itself be compromised. Even a
@@ -114,7 +118,9 @@ World map clock changes require a held reading and an operator request.
 The separate [satellite Auto clock preference](legacy-clock.md#automatic-satellite-clock-adjustments)
 can authorize a bounded phase change and a two-number local receipt.
 The receiver can also use the bounded estimate immediately to date
-passive measurements and center Matrix satellite acquisition. This
+passive measurements and center Matrix satellite acquisition. Tunnel
+uses its own inter-pass terrestrial time-code quorum. Only bounded numeric
+observations enter the clock review. This
 receive-only estimate cannot arm transmission or change a queued launch.
 It never accepts an absolute calendar time, text, a filename or a command
 from an FT transmission. Multiple consistent false senders can still

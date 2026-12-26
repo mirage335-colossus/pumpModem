@@ -50,6 +50,15 @@ public:
     // Passive wide USB-D observation of narrow/CW satellite beacons. The
     // next packet operation explicitly restores its selected RX/TX pair.
     RadioBlock receive_usb(double dial_hz,std::size_t max_samples,std::stop_token={});
+    // Broadcast time codes need slow AGC to preserve their AM pulse envelope.
+    // This profile never prepares a split or keying path.
+    RadioBlock receive_time(double dial_hz,std::size_t max_samples,std::stop_token={});
+    // Receiver-only 12 kHz IF capture from the IC-7100's USB audio interface.
+    // The radio stays in wide FM receive; returned rx_hz is the commanded RF
+    // center, and the returned 48 kHz PCM is the radio's real IF output.
+    // Switching to AF profiles or stopping restores the borrowed connector
+    // setting. This API can never key or prepare the transmitter.
+    RadioBlock receive_if(double center_hz,std::size_t count,std::stop_token={});
     // Explicit idle discard between passes/observations. Keeps the paired
     // codec open, clears queued PCM and never changes PTT. The next receive
     // or transmit call resumes input; this is not successful reception.

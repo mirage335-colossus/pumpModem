@@ -132,7 +132,7 @@ public:
     // revisits up to a minute of PCM when history is enabled, including
     // separately retained continuous corrected intervals when available.
     // History and GPU switches do not break the live decoder's sample clock.
-    enum class Scope { browser, live, sos_only, satellite };
+    enum class Scope { browser, live, sos_only, satellite, time_only };
     void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser,
                    bool ft_gpu=false,bool ft_calibration=false);
     // Latest published position, including detections ahead of their PCM

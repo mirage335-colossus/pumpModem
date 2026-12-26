@@ -229,10 +229,121 @@ void holdover() {
         add(unstable,burst(i+1,pass*240+i,1200+310*pass));
     check(!unstable.receive_ms(epoch+8*3600.),"an implausible oscillator rate enabled holdover");
 }
+
+void terrestrial_broadcasts() {
+    SatelliteClockEvidence evidence;
+    const auto at=[&](unsigned source,unsigned hz,int ms,double host) {
+        const double fix=epoch+host+.001*ms;
+        evidence.observe_broadcast(source,hz,ms,fix,epoch+host+.1);
+    };
+    at(SatelliteClockEvidence::wwvb,60000,1500,10.);
+    check(!evidence.proposal(epoch+11.)&&!evidence.receive_ms(epoch+11.),
+          "a single terrestrial transmitter supplied a clock fix");
+    at(SatelliteClockEvidence::msf,60000,1520,11.);
+    check(evidence.proposal(epoch+12.)==1510&&evidence.receive_ms(epoch+12.)==1510,
+          "independent full-UTC broadcasts did not form a correction");
+
+    SatelliteClockEvidence outlier;
+    const auto add=[&](SatelliteClockEvidence& e,unsigned source,int ms,double host) {
+        e.observe_broadcast(source,source==3?77500:60000,ms,
+                            epoch+host+.001*ms,epoch+host+.1);
+    };
+    add(outlier,2,1100,10.);add(outlier,4,1120,11.);add(outlier,3,-2200,12.);
+    check(outlier.proposal(epoch+13.)==1110,
+          "one bad terrestrial source defeated two agreeing full-UTC sources");
+    SatelliteClockEvidence conflict;
+    add(conflict,2,1000,10.);add(conflict,4,-1000,11.);
+    check(!conflict.proposal(epoch+12.),"conflicting sources produced a guessed clock step");
+
+    SatelliteClockEvidence drifted;
+    const auto drift_at= [&] (unsigned source,unsigned hz,int ms,double host) {
+        drifted.observe_broadcast(source,hz,ms,epoch+host+.001*ms,epoch+host+.1);
+    };
+    drift_at(SatelliteClockEvidence::wwvb,60000,900,0.);
+    drift_at(SatelliteClockEvidence::wwvb,60000,915,300.);
+    drift_at(SatelliteClockEvidence::wwvb,60000,930,600.);
+    drift_at(SatelliteClockEvidence::msf,60000,905,0.);
+    drift_at(SatelliteClockEvidence::msf,60000,920,300.);
+    drift_at(SatelliteClockEvidence::msf,60000,935,600.);
+    check(drifted.proposal(epoch+600.+3*3600.)==1473,
+          "measured plausible oscillator drift did not bridge a three-hour inter-pass gap");
+    check(!drifted.proposal(epoch+600.+7*3600.),
+          "stale terrestrial evidence authorized a clock adjustment");
+    drifted.reset(epoch+600.+3*3600.);
+    check(!drifted.has_broadcast()&&!drifted.proposal(epoch+600.+3*3600.+1.),
+          "Clear received retained terrestrial clock evidence");
+    drifted.observe_broadcast(SatelliteClockEvidence::wwvb,60000,900,
+                              epoch+600.+3*3600.+.9,epoch+600.+3*3600.+2.);
+    check(!drifted.has_broadcast(),"a buffered pre-clear broadcast restored stale clock evidence");
+    drift_at(SatelliteClockEvidence::wwvb,60000,900,600.+3*3600.+3.);
+    check(drifted.has_broadcast(),"fresh broadcast evidence was blocked after Clear received");
+
+    SatelliteClockEvidence invalid;
+    invalid.observe_broadcast(255,60000,500,epoch+.5,epoch+.1);
+    invalid.observe_broadcast(SatelliteClockEvidence::wwvb,10000000,500,epoch+.5,epoch+.1);
+    invalid.observe_broadcast(SatelliteClockEvidence::wwvb,60000,500,epoch+2.,epoch+.1);
+    invalid.observe_broadcast(SatelliteClockEvidence::wwvb,60000,500,epoch+.5,epoch+91.);
+    check(!invalid.has_broadcast(),"invalid source, frequency or stale UTC callback was retained");
+
+    SatelliteClockEvidence implausible_rate;
+    for(int i=0;i<3;++i) {
+        add(implausible_rate,2,1000+i*60,i*600.);
+        add(implausible_rate,4,1010+i*60,i*600.);
+    }
+    check(!implausible_rate.proposal(epoch+1200.+3*3600.),
+          "an implausible broadcast-derived oscillator rate was extrapolated");
+
+    SatelliteClockEvidence one_station_many_bands;
+    one_station_many_bands.observe_broadcast(SatelliteClockEvidence::wwv_wwvh,2500000,1000,
+                                             epoch+11.,epoch+10.1);
+    one_station_many_bands.observe_broadcast(SatelliteClockEvidence::wwv_wwvh,10000000,1000,
+                                             epoch+12.,epoch+11.1);
+    check(!one_station_many_bands.proposal(epoch+13.),
+          "multiple bands from one transmitter were counted as independent sources");
+
+    SatelliteClockEvidence vlf_only;
+    vlf_only.observe_vlf_tick(1,23000,120,epoch+10.);
+    vlf_only.observe_vlf_tick(1,23000,120,epoch+11.);
+    check(!vlf_only.proposal(epoch+12.),"VLF carrier ticks invented a whole-second UTC source");
+    SatelliteClockEvidence vlf;
+    vlf.observe_broadcast(SatelliteClockEvidence::wwvb,60000,1515,
+                          epoch+11.515,epoch+11.6);
+    vlf.observe_broadcast(SatelliteClockEvidence::msf,60000,1515,
+                          epoch+12.515,epoch+12.6);
+    // Both ticks describe a -480 ms fractional correction. The nearby
+    // whole-second branch remains selected by the WWVB/MSF full UTC quorum.
+    vlf.observe_vlf_tick(1,23000,-480,epoch+12.6);
+    vlf.observe_vlf_tick(1,23000,-480,epoch+43.6);
+    check(vlf.proposal(epoch+44.)==1520,
+          "VLF phase refinement failed to preserve the established UTC second");
+    vlf.reset(epoch+44.);
+    check(!vlf.proposal(epoch+45.),"Clear received retained VLF or broadcast phase");
+
+    SatelliteClockEvidence separated_ticks;
+    separated_ticks.observe_broadcast(SatelliteClockEvidence::wwvb,60000,1515,
+                                      epoch+11.515,epoch+11.6);
+    separated_ticks.observe_broadcast(SatelliteClockEvidence::msf,60000,1515,
+                                      epoch+12.515,epoch+12.6);
+    separated_ticks.observe_vlf_tick(1,23000,-480,epoch+12.6);
+    separated_ticks.observe_vlf_tick(1,25000,-480,epoch+13.6);
+    check(separated_ticks.proposal(epoch+14.)==1515,
+          "phase samples from different VLF carrier frequencies were combined");
+
+    SatelliteClockEvidence boundary_tick;
+    boundary_tick.observe_broadcast(SatelliteClockEvidence::wwvb,60000,4319,
+                                    epoch+14.319,epoch+14.4);
+    boundary_tick.observe_broadcast(SatelliteClockEvidence::msf,60000,4319,
+                                    epoch+15.319,epoch+15.4);
+    boundary_tick.observe_vlf_tick(2,23000,500,epoch+15.4);
+    boundary_tick.observe_vlf_tick(2,23000,500,epoch+16.4);
+    check(boundary_tick.proposal(epoch+17.)==4319,
+          "fractional VLF phase changed the whole-second branch or exceeded the daily bound");
+}
 }
 
 int main() try {
     consensus();boundaries();clear_buffered_bursts();slot_ambiguity();returning_callers();buffered_step();holdover();
+    terrestrial_broadcasts();
     calibrated_caller(true);calibrated_caller(false);
     return 0;
 } catch(const std::exception& e) {

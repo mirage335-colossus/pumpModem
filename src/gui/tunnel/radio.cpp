@@ -45,6 +45,7 @@ struct Radio::Impl {
     std::exception_ptr capture_error;
     bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
     double capture_dial=0;
+    double capture_passband_hz=0;
     static constexpr std::size_t queue_limit=4*radio_sample_rate;
 
     Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf):hardware(std::move(hw)),transport(std::move(tf)) {
@@ -80,7 +81,9 @@ struct Radio::Impl {
         // Resetting the decoder at every correction would make a long
         // divided-rate block impossible to collect across a pass.
         const bool changed=!configured||next.profile!=plan.profile||next.wide_rx!=plan.wide_rx||
-            (next.wide_rx&&next.rx_dial_hz!=plan.rx_dial_hz)||
+            ((next.wide_rx||next.profile==satellite::RigProfile::tunnel_if||
+              next.profile==satellite::RigProfile::time_usb)&&
+             next.rx_dial_hz!=plan.rx_dial_hz)||
             std::abs(next.rx_dial_hz-plan.rx_dial_hz)>=1000.;
         if(changed)discard(true);
         try {
@@ -96,7 +99,7 @@ struct Radio::Impl {
         }
         check_stop(token);
     }
-    void ensure_capture(std::stop_token token) {
+    void ensure_capture(std::stop_token token,bool if_rx=false) {
         check_stop(token);
         if(!capture.joinable()) {
             capture=std::jthread([this](std::stop_token stop) {
@@ -134,6 +137,7 @@ struct Radio::Impl {
                            !(format.usable_passband_hz>=2700))
                             throw std::runtime_error("Satellite Tunnel requires paired 48 kHz USB audio");
                         std::lock_guard lock(mutex);
+                        capture_passband_hz=format.usable_passband_hz;
                         capture_ready=true;ready.notify_all();
                     },options);
                 } catch(...) {
@@ -151,22 +155,32 @@ struct Radio::Impl {
         if(capture_error)std::rethrow_exception(capture_error);
         if(capture_finished)throw std::runtime_error("Satellite Tunnel capture stopped unexpectedly");
         if(!capture_ready)throw std::runtime_error("Satellite Tunnel USB capture startup timed out");
+        if(if_rx&&capture_passband_hz<18000.)
+            throw std::runtime_error("12 kHz IF needs a verified USB audio passband through 18 kHz");
     }
-    RadioBlock receive(double hz,std::size_t max_samples,std::stop_token token,bool usb_data,bool ssb=false) {
+    RadioBlock receive(double hz,std::size_t max_samples,std::stop_token token,
+                       satellite::RigProfile profile,bool wide_rx=false) {
         check_stop(token);
         if(!max_samples||max_samples>radio_max_receive_samples)
             throw std::runtime_error("Satellite Tunnel receive block must contain 1..48000 samples");
         const auto frequency=dial(hz);
         auto next=plan;
-        if(!configured||usb_data||plan.profile!=satellite::RigProfile::tunnel_fm_data) {
+        const bool if_rx=profile==satellite::RigProfile::tunnel_if;
+        if(!configured||profile!=satellite::RigProfile::tunnel_fm_data||plan.profile!=profile) {
             next={};
-            next.profile=usb_data?satellite::RigProfile::data:satellite::RigProfile::tunnel_fm_data;
+            next.profile=profile;
             next.receive_only=true;
         }
-        next.wide_rx=usb_data||ssb;
+        next.wide_rx=wide_rx;
         next.rx_dial_hz=frequency;
+        // Prove the existing 48 kHz path carries the complete 12 kHz IF
+        // before changing the radio's shared USB output from AF to IF.
+        if(if_rx) {
+            paired();
+            ensure_capture(token,true);
+        }
         tune(next,token);
-        ensure_capture(token);
+        ensure_capture(token,if_rx);
         std::unique_lock lock(mutex);
         ready.wait(lock,token,[this]{return !queue.empty()||capture_error||capture_finished;});
         check_stop(token);
@@ -197,7 +211,7 @@ struct Radio::Impl {
         configured=false;
         {
             std::lock_guard lock(mutex);
-            clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;
+            clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;capture_passband_hz=0;
         }
         if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel radio restoration unconfirmed: "+error);
     }
@@ -208,9 +222,24 @@ Radio::Radio(matrix_ui::SatelliteHardware hardware,TransportFactory transport):
 Radio::~Radio() {try {stop();}catch(...) {}}
 void Radio::stop() {impl_->stop();}
 void Radio::pause_receive() {impl_->discard(true);}
-RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,false);}
-RadioBlock Radio::receive_ssb(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,false,true);}
-RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,true);}
+RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {
+    return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data);
+}
+RadioBlock Radio::receive_ssb(double hz,std::size_t count,std::stop_token stop) {
+    return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_fm_data,true);
+}
+RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {
+    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 USB-D receive dial is below its 30 kHz coverage");
+    return impl_->receive(hz,count,stop,satellite::RigProfile::data,true);
+}
+RadioBlock Radio::receive_time(double hz,std::size_t count,std::stop_token stop) {
+    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 time receive dial is below its 30 kHz coverage");
+    return impl_->receive(hz,count,stop,satellite::RigProfile::time_usb);
+}
+RadioBlock Radio::receive_if(double hz,std::size_t count,std::stop_token stop) {
+    if(!std::isfinite(hz)||hz<30000.)throw std::runtime_error("IC-7100 IF receive dial is below its 30 kHz coverage");
+    return impl_->receive(hz,count,stop,satellite::RigProfile::tunnel_if);
+}
 
 void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const float> pcm,
                      bool approved,std::stop_token token,std::function<RadioTuning()> doppler,

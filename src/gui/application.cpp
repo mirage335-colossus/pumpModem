@@ -509,6 +509,9 @@ bool Application::tick() {
     if(impl_->tunnel_selected()&&!closing()) {
         if(now>=impl_->next) {
             const auto before=impl_->tunnel_controller.revision();
+            impl_->tunnel_controller.service_clock(impl_->satellite_clock,
+                impl_->auto_clock.checked&&impl_->clock_armed&&!launch.smoke&&!launch.simulation_only,
+                !impl_->overlay&&!impl_->draining(),host_utc());
             impl_->tunnel_controller.poll(impl_->started_session&&!impl_->draining()&&
                                           !impl_->station.radio_audio());
             if(before!=impl_->tunnel_controller.revision())++impl_->presentation_revision;
@@ -740,7 +743,7 @@ void Application::select(ui::Field field,std::string id) {
         }
         // A received-content exception must be explicitly enabled in Matrix.
         const bool leave_station=id=="screensaver"||id=="recovery"||id=="tunnel";
-        if(leave_station)impl_->satellite_clock.cancel();
+        if(leave_station||impl_->tunnel_selected())impl_->satellite_clock.cancel();
         if(impl_->tunnel_selected()) {
             impl_->tunnel_controller.stop();
             impl_->tunnel_controller.show(false);
@@ -937,7 +940,7 @@ void Application::activate(ui::Command command) {
     // Map observations and satellite timing are shared across this instance.
     // Keep each modem's other receive history local to its own action.
     if(command==ui::Command::matrix_clear_received||command==ui::Command::legacy_clear_received||
-       command==ui::Command::fast_clear_received) {
+       command==ui::Command::fast_clear_received||command==ui::Command::tunnel_clear_received) {
         if(!enabled(command))return;
         if(impl_->auto_clock.checked&&impl_->clock_armed) {
             const bool had_timing=impl_->satellite_clock.can_clear();

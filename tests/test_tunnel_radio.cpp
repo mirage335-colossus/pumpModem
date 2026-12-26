@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <deque>
 #include <stdexcept>
 #include <thread>
 
@@ -15,6 +16,7 @@ using Fake=satellite::fixture::FakeRadio;
 const auto rig=std::make_shared<Fake>();
 const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
 std::atomic<unsigned> capture_opens=0;
+std::atomic<unsigned> capture_passband_hz=20000;
 unsigned playback_opens=0,keyed_frames=0;
 unsigned expected_percent=10;
 bool expected_ssb_rx=false;
@@ -23,6 +25,9 @@ std::atomic<unsigned> serial_delay_ms=0;
 thread_local bool filling_audio=false;
 bool muted=false,fail_playback=false,fail_open=false,lose_key_ack=false;
 bool playback_returned=false;
+class Transport;
+Transport* active_transport=nullptr;
+std::uint8_t released_output=0;
 std::stop_source* cancel=nullptr;
 std::string generation="1";
 void check(bool condition,const char* message) {
@@ -52,7 +57,13 @@ void unkeyed() {
 class Transport final:public satellite::CivTransport {
     satellite::fixture::LocalRadio local{rig};
     bool dropped=false;
+    std::deque<std::uint8_t> if_reply;
+    std::uint8_t if_output=0;
 public:
+    ~Transport() override {
+        released_output=if_output;
+        active_transport=nullptr;
+    }
     bool open(std::string& error) override {return local.open(error);}
     void close() noexcept override {local.close();}
     bool write(std::span<const std::uint8_t> frame,Deadline deadline) override {
@@ -60,6 +71,21 @@ public:
         if(playback_returned)
             check(frame[4]==0x1c&&frame[5]==0,"Radio retuned or delayed RX cleanup after PCM drained");
         if(const auto delay=serial_delay_ms.load())std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        if(frame.size()>=9&&frame[4]==0x1a&&frame[5]==0x05&&frame[6]==0&&frame[7]==0x84) {
+            if(frame.size()==10) {
+                if_output=frame[8];
+                for(auto b:{0xfe,0xfe,0xe0,0x88,0xfb,0xfd})if_reply.push_back(std::uint8_t(b));
+            } else {
+                for(auto b:{0xfe,0xfe,0xe0,0x88,0x1a,0x05,0,0x84,int(if_output),0xfd})
+                    if_reply.push_back(std::uint8_t(b));
+            }
+            return true;
+        }
+        if(frame.size()==9&&frame[4]==0x1a&&frame[5]==0x05&&frame[6]==0&&frame[7]==0x86) {
+            for(auto b:{0xfe,0xfe,0xe0,0x88,0x1a,0x05,0,0x86,0,0x50,0xfd})
+                if_reply.push_back(std::uint8_t(b));
+            return true;
+        }
         dropped=false;
         const bool sent=local.write(frame,deadline);
         if(playback_returned&&frame[4]==0x1c&&frame[5]==0&&frame.size()==7) {
@@ -74,8 +100,10 @@ public:
         return sent;
     }
     bool read(std::uint8_t& value,Deadline deadline) override {
+        if(!if_reply.empty()){value=if_reply.front();if_reply.pop_front();return true;}
         return !dropped&&local.read(value,deadline);
     }
+    std::uint8_t output_select() const {return if_output;}
 };
 }
 
@@ -87,7 +115,7 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
     check(rate==48000&&device==codec&&options.exclusive&&options.minimum_hardware_rate==48000&&
           options.capture_channels==ChannelMode::left_mono&&options.request_capture_timing,"Wrong tunnel RX route");
     ++capture_opens;
-    format({rate,48000,3900,4096});
+    format({rate,48000,double(capture_passband_hz.load()),4096});
     std::array<float,480> pcm;
     pcm.fill(.125f);
     while(!stop.stop_requested()) {
@@ -112,6 +140,8 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     format({rate,48000,3900,4096});
     {
         std::lock_guard lock(rig->mutex);
+        check(!active_transport||active_transport->output_select()==0,
+              "Transmit started with IC-7100 IF output selected");
         check(rig->keyed&&rig->split==1&&
               rig->mode[0]==(expected_ssb_rx?Fake::Bytes{1,1,1}:Fake::Bytes{5,1,1})&&
               rig->mode[1]==Fake::Bytes{5,1,1}&&
@@ -153,7 +183,7 @@ int main() try {
     hardware.discover=[](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST",generation,{}};};
     hardware.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture playback",muted};};
     const auto original_frequency=rig->frequency,original_modes=rig->mode,original_power=rig->power;
-    tunnel_ui::Radio radio(hardware,[]{return std::make_unique<Transport>();});
+    tunnel_ui::Radio radio(hardware,[]{auto result=std::make_unique<Transport>();active_transport=result.get();return result;});
     const tunnel_ui::RadioTuning dials{145825000,145825000};
     std::array<float,1440> pcm;pcm.fill(.25f);
     const auto send=[&] {radio.transmit(dials,10,pcm,true);};
@@ -196,8 +226,32 @@ int main() try {
         check(beacon.discontinuity&&!rig->keyed&&rig->mode[0]==Fake::Bytes{1,1,1}&&rig->split==0,
               "Passive beacon observation did not use receive-only USB-D");
     }
+    rejects([&]{radio.receive_usb(29999,480);},"30 kHz");
+    rejects([&]{radio.receive_time(29999,480);},"30 kHz");
+    const auto low_time=radio.receive_time(30000,480);
+    check(low_time.rx_hz==30000&&low_time.discontinuity&&rig->receive_dsp[0x12]==3&&
+          rig->mode[0]==Fake::Bytes{1,1,1}&&rig->split==0&&rig->filter_width==0x34,
+          "Time receiver did not use slow-AGC USB-D at the IC-7100's 30 kHz low edge");
+    check(!radio.receive_time(30000,480).discontinuity&&radio.receive_time(30100,480).discontinuity,
+          "Time receiver did not delimit captures at a small dial change");
+    const auto if_block=radio.receive_if(145825000,480);
+    {
+        std::lock_guard lock(rig->mutex);
+        check(if_block.rx_hz==145825000&&if_block.discontinuity&&active_transport&&
+              active_transport->output_select()==1&&!rig->keyed&&rig->receive_dsp[0x12]==1&&
+              rig->mode[0]==Fake::Bytes{5,0,1}&&rig->split==0,
+              "12 kHz IF API did not select receive-only wide FM at commanded center");
+    }
+    check(radio.receive_if(145825100,480).discontinuity,
+          "IF RF retune was not marked as a receive discontinuity");
+    rejects([&]{radio.receive_if(29999,480);},"30 kHz");
+    const auto af_time=radio.receive_time(59000,480);
+    check(af_time.discontinuity&&active_transport->output_select()==0&&
+          rig->mode[0]==Fake::Bytes{1,1,1}&&rig->receive_dsp[0x12]==3,
+          "IF to USB-D time reception did not restore demodulated AF with slow AGC");
     const auto fm=radio.receive(dials.rx_hz,480);
-    check(fm.discontinuity&&key_count()==0&&capture_opens==1,"Returning to FM keyed or reopened capture");
+    check(fm.discontinuity&&key_count()==0&&capture_opens==1&&rig->receive_dsp[0x12]==1,
+          "Returning to FM keyed, reopened capture or retained borrowed slow AGC");
     {
         std::lock_guard lock(rig->mutex);
         rig->receive_dsp[0x22]=rig->receive_dsp[0x48]=1;
@@ -302,5 +356,21 @@ int main() try {
         std::lock_guard lock(rig->mutex);rig->held_ptt=false;rig->keyed=0;playback_returned=false;
     }
     rejects([&]{radio.stop();},"restoration unconfirmed");
+    const auto final_if=radio.receive_if(60000,480);
+    check(final_if.rx_hz==60000&&active_transport&&active_transport->output_select()==1,
+          "IF was not reacquired after a failed session cleanup");
+    radio.transmit(dials,10,pcm,true);unkeyed();
+    check(active_transport->output_select()==0,
+          "Transmit did not switch from IF to ordinary USB AF");
+    radio.receive_if(60000,480);
+    radio.stop();
+    check(!active_transport&&released_output==0,
+          "Stopping the IF session did not restore the prior AF output selection");
+    capture_passband_hz=3900;
+    const auto before_narrow_path=rig->commands.size();
+    rejects([&]{radio.receive_if(60000,480);},"18 kHz");
+    check(rig->commands.size()==before_narrow_path,
+          "IF passband failure changed the radio output before verification");
+    radio.stop();capture_passband_hz=20000;
     std::cout<<"Tunnel FM-D radio fixture passed\n";
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

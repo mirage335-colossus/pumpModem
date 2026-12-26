@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/gp.hpp"
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/observation.hpp"
 
@@ -40,6 +41,105 @@ struct Case {
     double shift_seconds = 4.;
     int cw_phase = -1;
 };
+
+void displaced_packet_arc(const std::filesystem::path& folder) {
+    using namespace datapump;
+    using namespace datapump::tunnel;
+    constexpr double epoch = 1820000000.;
+    // Place the receiver beneath the propagated ground track. Exercise an
+    // actual change of Doppler *shape*, not a constant receiver bias.
+    for (const bool stale : {false, true}) {
+        Mission mission;
+        const auto gp = satellite::Orbit::from_mean_elements(25544, epoch, 51.6, 120.,
+            .00045, 30., 80., 15.52).gp();
+        check(mission.import_elements(satellite::gp_kvn(gp)) == 1, "No displaced packet fixture");
+        const auto parent = *mission.orbit(25544);
+        const double peak = epoch + (stale ? 9. : 1.) * 86400.;
+        const auto overhead = parent.at(peak, {});
+        check(overhead.has_value(), "Missing displaced packet pass");
+        mission.station({overhead->latitude_deg, overhead->longitude_deg, 0.});
+        mission.receiver(671);
+        auto stationary = mission.snapshot();
+        auto wrong = mission.snapshot();
+        auto rival = mission.snapshot();
+        auto duplicate = gp;
+        duplicate.norad = 59112;
+        check(rival.import_elements(satellite::gp_kvn(duplicate)) == 1, "No stale co-channel fixture");
+        const auto hz = [&](double utc, double shift, double reference) {
+            const auto p = satellite::adjusted_position(parent, utc, mission.station(), {shift, 0., utc});
+            check(p && p->elevation_deg > 0, "Displaced packet fixture not visible");
+            return reference * (1. - p->range_rate_km_s / c_km_s);
+        };
+        const double fixed = hz(peak, 12., 437825000.);
+        for (int i = -3; i <= 3; ++i) {
+            const double utc = peak + i * 4.;
+            const double rf = hz(utc, 12., 437825000.);
+            const double center = hz(utc, 0., 437825000.);
+            const double vhf = hz(utc, 32., 145825000.);
+            const double separation = std::abs(vhf - hz(utc, 0., 145825000.));
+            check(std::abs(rf - center) > 500. && std::abs(rf - center) < 4000. &&
+                  separation > 1000. && separation < 4000., "Displaced packet not in intended search window");
+            const auto result = mission.observe({"iss-uhf", utc, rf, 12000. + rf - center, {}});
+            check(!result.receive_bias_hz, "Displaced acquisition leaked into oscillator calibration");
+            stationary.observe({"iss-uhf", utc, fixed, 12000. + fixed - center, {}});
+            wrong.observe({"iss-uhf", utc, center - 8000., 12000., {}});
+            rival.observe({"iss-vhf", utc, vhf, 12000. + vhf - 145825000., {}});
+            rival.observe({"sonate-2", utc, vhf, 12000. + vhf - 145825000., {}});
+        }
+        check(!stationary.last_observation(25544) && !wrong.last_observation(25544) &&
+              !rival.last_observation(25544) && !rival.last_observation(59112),
+              "Static, wrong-frequency or ambiguous FM trained an orbit");
+        if (!stale) {
+            check(!mission.last_observation(25544), "Fresh elements lost the narrow attribution gate");
+            continue;
+        }
+        check(mission.observation_count("iss-uhf") >= 5 && mission.last_observation(25544) == peak + 12. &&
+              !mission.prediction_valid(25544, peak + 12., peak + 13.) && !mission.last_observation(59112),
+              "Stale phase did not produce an isolated, receive-only moving arc");
+        const auto file = folder / "displaced.tunnelobs";
+        mission.save_learning(file);
+        auto restored = mission.snapshot();
+        check(restored.load_learning(file, peak + 20.) >= 5 &&
+              restored.last_observation(25544) == mission.last_observation(25544),
+              "Stale arc failed motion screening on restart");
+        // Exercise the production worker boundary with real admitted
+        // observations. The OS step may occur between two paused polls.
+        using Timeline = gui::tunnel_ui::CaptureClock;
+        using namespace std::chrono_literals;
+        const auto mono = Timeline::Time{};
+        const auto host = peak + 20.;
+        const auto count = restored.observation_count("iss-uhf");
+        for (int offset : {1500, -1500}) {
+            const double step = .001 * offset;
+            Timeline clock(mono, host, offset, 7);
+            check(clock.advance(restored, mono + 100ms, host + .1, offset, 7, true, false).paused &&
+                  clock.advance(restored, mono + 200ms, host + .2 + step, 0, 7, true, false).paused,
+                  "Clock adjustment admitted capture during application");
+            const auto change = clock.advance(restored, mono + 300ms, host + .3 + step, 0, 7, false, false);
+            check(change.reset && change.rebase && change.host_step &&
+                  std::abs((clock.last_host + .001 * clock.applied_ms) - (host + step) - .3) < 1e-6 &&
+                  restored.observation_count("iss-uhf") == count,
+                  "Replacing an RX offset with its OS step dropped continuous UTC evidence");
+            Timeline cancel(mono, host, offset, 7);
+            cancel.advance(restored, mono + 100ms, host + .1, 0, 7, true, false);
+            const auto failed = cancel.advance(restored, mono + 200ms, host + .2, offset, 7, false, false);
+            check(failed.reset && failed.rebase && !failed.host_step && cancel.applied_ms == offset &&
+                  restored.observation_count("iss-uhf") == count,
+                  "Cancelled clock adjustment lost evidence or kept a partial capture");
+        }
+        Timeline clear(mono, host, 1500, 7);
+        check(clear.advance(restored, mono + 100ms, host + .1, 0, 8, false, false).reset &&
+              clear.applied_ms == 0 && !restored.last_observation(25544),
+              "Clear retained observations in a rejected UTC frame");
+        check(restored.load_learning(file, host) >= 5, "Cannot restore external-step fixture");
+        Timeline external(mono, host, 0, 8);
+        check(external.advance(restored, mono + 100ms, host + 1.6, 0, 8, false, false).host_step,
+              "Missed external clock discontinuity");
+        check(!restored.last_observation(25544) && !restored.learning_changed() &&
+              restored.observation_count("iss-uhf") == 0,
+              "Clock change left partial training or queued a write");
+    }
+}
 
 void run_case(const Case& c, const std::filesystem::path& folder) {
     using namespace datapump;
@@ -219,6 +319,11 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
           restored.forecast(c.relay_a,checked_utc).valid_until_utc==status.valid_until_utc &&
           restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
           "Offline reload did not restore a current maintained prediction");
+    restored.reset_observation_clock();
+    check(!restored.last_observation(c.norad) &&
+          restored.forecast(c.relay_a,checked_utc).valid_until_utc == status.valid_until_utc &&
+          restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
+          "Clock change revoked or prolonged an independently verified model");
 
     satellite::Predictions context;
     context.site = site;
@@ -290,6 +395,7 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
 
 int main() try {
     Scratch scratch;
+    displaced_packet_arc(scratch.path);
     run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false}, scratch.path / "iss");
     run_case({"sonate-cw", "sonate-2", 59112, 145840000., true}, scratch.path / "sonate");
     run_case({"sonate-2", "sonate-2", 59112, 145825000., false}, scratch.path / "sonate-packet");

@@ -36,6 +36,7 @@ if(NOT TARGET datapump_gui_application)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/gui/tunnel/screen.cpp src/gui/tunnel/plots.cpp src/gui/tunnel/controller.cpp
     src/gui/tunnel/session.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp src/gui/tunnel/packet_carrier.cpp
+    src/gui/tunnel/time_scan.cpp src/gui/tunnel/probe.cpp
     src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
     src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp

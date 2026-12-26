@@ -11,9 +11,24 @@ namespace datapump::gui {
 // slot number. No received message, locator or absolute time is retained.
 class SatelliteClockEvidence {
 public:
+    // Stable terrestrial transmitter identities shared with the time-scan
+    // decoder. IDs identify a broadcast service, not a tuned frequency.
+    enum BroadcastSource : unsigned {
+        wwv_wwvh=1, wwvb=2, dcf77=3, msf=4, jjy=5,
+        mikes=6, bpc=7, als162=8, rbu_rtz=9, pcsk225=10
+    };
     void observe(const satellite::Detection&,double range_km,double utc);
     void observe_legacy(bool ft4,std::uint32_t caller,double midpoint_utc,
                         double timing_error_samples,double range_km,double utc);
+    // `ms` is the signed adjustment to add to the host clock at the
+    // observation; `fix_utc` is the decoded full UTC at that instant.
+    // Only fixed-size numeric fields cross this boundary.
+    void observe_broadcast(unsigned source,unsigned frequency_hz,int ms,
+                           double fix_utc,double host_now);
+    // A converter's carrier tick is only a fractional-second check. It
+    // cannot establish or change the full-second UTC branch by itself.
+    void observe_vlf_tick(unsigned converter_id,unsigned frequency_hz,
+                          int phase_ms,double host_now);
     // Signed milliseconds to add to the local system clock.
     std::optional<int> proposal(double utc) const;
     // Only the observing station's estimate of physical time. Hardware
@@ -25,6 +40,7 @@ public:
         discard_through_=discard_through_utc;
     }
     bool has_observations() const;
+    bool has_broadcast() const;
     // A completed step is a phase reference, never a new caller vote.
     void adjusted(double utc,int step_ms=0);
 private:
@@ -57,6 +73,22 @@ private:
     double discard_through_=0;
     double slope_=0; // milliseconds per second of host time
     bool repeated_rate_=false;
+    struct BroadcastSample {double host=0;int ms=0;};
+    struct BroadcastSeries {
+        unsigned frequency_hz=0;
+        std::array<BroadcastSample,4> recent{};
+        // One point per ten-minute interval preserves a bounded multi-hour
+        // rate estimate even while the scanner emits many short visits.
+        std::array<BroadcastSample,24> anchors{};
+    };
+    struct BroadcastStation {
+        unsigned source=0;
+        std::array<BroadcastSeries,8> frequencies{};
+    };
+    std::array<BroadcastStation,10> broadcast_{};
+    struct VlfTick {unsigned converter=0,frequency_hz=0;double host=0;int phase_ms=0;};
+    std::array<VlfTick,32> vlf_ticks_{};
+    std::optional<Point> broadcast_consensus(double utc,double age,bool deadband) const;
     std::optional<Point> consensus(double utc,double age,double slope,bool deadband) const;
     void update_coast(double utc,const Sample&);
     void track(double utc,const Sample& latest);

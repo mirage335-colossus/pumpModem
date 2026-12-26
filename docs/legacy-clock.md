@@ -52,14 +52,15 @@ marks them as historical. They cannot enable clock synchronization.
 ## Automatic satellite clock adjustments
 
 **Auto clock** on Screensaver starts checked. Leave Screensaver with it
-checked to allow both satellite tabs to use live FT4 and FT8 already
-received during normal operation. An application launched directly into
+checked to allow Matrix and Legacy satellite tabs to use live FT4 and FT8
+already received during normal operation. Satellite Tunnel uses terrestrial
+time signals during idle periods of live listening. An application launched directly into
 a modem first needs a visit to Screensaver. The preference is independent
 of automatic prediction saving. It includes permission to record the UTC
 and signed milliseconds of an adjustment. Uncheck it on Screensaver to
 cancel. No automatic clock scan interrupts Console or Fast Modem operation.
 
-The status above either satellite map shows the proposed signed change
+The status on each live satellite page shows the proposed signed change
 and minutes left to review. Positive values advance the system clock.
 Only live satellite operation counts toward the three-hour notice.
 A material change in the proposal, loss of agreement or a clock step
@@ -69,12 +70,23 @@ pending proposal. Simulations, replays and Screensaver cannot adjust time.
 
 To reject a pending proposal during its review period, click **Clear
 received**. This clears received messages and spots along with the shared
-FT timing evidence and its pending notice. Save any messages you want to
+timing evidence and its pending notice. Save any messages you want to
 keep first. Auto clock stays enabled, so new observations can start a new
 proposal with a fresh three-hour review. The daily limit and any clock
 adjustment already completed are unchanged. Satellite receivers return to
 the system clock as it currently stands.
 
+- [Satellite Tunnel](satellite-tunnel.md#inter-pass-clock-maintenance) scans
+  HF and LF between satellite visits. It uses only bounded numeric dated
+  fixes within the 4.32-second limit. A decoded edge can be up to 90 seconds
+  old because some calendars report a prior minute boundary. Multiple
+  frequencies of one service count once. At least two services and a strict
+  majority must agree within 200 ms. Isolated readings age out after ten
+  minutes. Repeated observations can support a bounded drift estimate with
+  a recent fix within four hours. Two compatible VLF tick estimates on the
+  same converter and frequency can refine the fractional phase without
+  choosing the whole second. Source agreement cannot authenticate a signal.
+  Leaving Tunnel clears its observations before switching to FT timing.
 - Automatic changes require at least **1 second** of estimated drift.
   The outer limit is **4.32 seconds** in either direction, the drift of
   a 50 ppm oscillator in 24 hours. FT4 repeats every 7.5 seconds. On

@@ -546,6 +546,7 @@ struct Rig::Impl {
         // distinct modulation inputs. Preserve the calibrated USB drive.
         const auto requested = plan.profile;
         const bool tunnel = requested == RigProfile::tunnel_fm_data;
+        const bool if_output = requested == RigProfile::tunnel_if;
         const bool data = requested == RigProfile::data || console_data(requested) || tunnel;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
@@ -555,8 +556,8 @@ struct Rig::Impl {
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
         if (requested != RigProfile::quiet) next.insert(next.end(), {
             {{0x1a,0x05,0,0x83}, {}, {0}},         // USB audio regardless of squelch
-            {{0x1a,0x05,0,0x84}, {}, {0}},         // demodulated AF, not 12 kHz IF
-            {{0x1a,0x05,0,0x85}, {}, {}},          // ACC/USB AF output level
+            {{0x1a,0x05,0,0x84}, {}, {std::uint8_t(if_output ? 1 : 0)}}, // IF only for receiver-only SDR profile
+            {{0x1a,0x05,0,std::uint8_t(if_output ? 0x86 : 0x85)}, {}, {}}, // active ACC/USB output level
             {{0x21,0x01}, {}, {0}},                // disable RIT, preserve its stored offset
         });
         if (data || time) {
@@ -595,14 +596,15 @@ struct Rig::Impl {
                 // CI-V 1A 03 uses BCD. The full 3.6 kHz SSB-D width
                 // accommodates the outer Matrix carrier hypotheses.
                 setting.applied = {std::max<std::uint8_t>(value[0], plan.wide_rx ? 0x40 : 0x34)};
-            } else if (id == 0x85 || id == 0x89) {
+            } else if (id == 0x85 || id == 0x86 || id == 0x89) {
                 if (value.size() != 2 || value[0] > 2 || (value[1] >> 4) > 9 ||
                     (value[1] & 15) > 9 || (value[0] == 2 && value[1] > 0x55)) {
                     error = "Invalid IC-7100 USB audio level"; return false;
                 }
                 // USB MOD zero is safe for RX. Preserve it. Both the arming
                 // check and the last keying check require nonzero drive.
-                setting.applied = id == 0x85 && value == Bytes{0,0} ? Bytes{1,0x28} : value;
+                // Temporarily unmute only the selected AF or IF output.
+                setting.applied = id != 0x89 && value == Bytes{0,0} ? Bytes{1,0x28} : value;
             } else if (id == 0x12) {
                 if (value.size()!=1 || value[0]<1 || value[0]>3) {
                     error = "Invalid IC-7100 AGC speed"; return false;
@@ -849,13 +851,16 @@ std::string Rig::release(bool restore) {
 std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool quiet = plan.profile == RigProfile::quiet;
     const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
+    const bool tunnel_if = plan.profile == RigProfile::tunnel_if;
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
-    const bool fm = tunnel || quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
+    const bool fm = tunnel || tunnel_if || quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
     const bool am = plan.profile == RigProfile::console_am || plan.profile == RigProfile::time_am;
     const bool rx_data = plan.profile == RigProfile::time_usb;
     const bool data = tunnel || plan.profile == RigProfile::data || simplex_data;
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
+    if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
+        return "IC-7100 12 kHz IF is receive-only";
     if (plan.wide_rx && plan.profile != RigProfile::data && plan.profile != RigProfile::tunnel_fm_data)
         return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||

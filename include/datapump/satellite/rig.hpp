@@ -20,7 +20,10 @@ enum class RigProfile { data, ssb_voice, fm_voice, quiet,
                         // Satellite Tunnel's half-duplex FM-D USB audio.
                         // Split dials permit independent uplink/downlink
                         // Doppler updates; only explicit key_transmit keys it.
-                        tunnel_fm_data };
+                        tunnel_fm_data,
+                        // Receiver-only IC-7100 12 kHz USB IF output. The
+                        // radio remains in wide FM receive; USB carries IF.
+                        tunnel_if };
 constexpr bool console_data(RigProfile profile) {
     return profile==RigProfile::console_usb||profile==RigProfile::console_lsb;
 }

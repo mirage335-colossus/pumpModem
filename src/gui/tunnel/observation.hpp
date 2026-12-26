@@ -11,7 +11,7 @@ namespace datapump::tunnel { class Mission; }
 namespace datapump::gui::tunnel_ui {
 
 // Single DSP owner for passive numeric references. The caller owns the radio
-// and must supply mono 48 kHz USB-D audio only after the returned physical
+// and must supply mono 48 kHz USB-D or IF audio only after the returned physical
 // dial is acknowledged and old capture samples have been flushed. Suspend
 // this owner during a protected Tunnel window or transmission.
 class Observation {
@@ -33,6 +33,9 @@ public:
     // carrier measurements only.
     void consume(tunnel::Mission&, double start_utc, std::span<const float>,
                  bool discontinuity = false);
+    // Physical mode of the current visit. CW/voice stay on USB-D.
+    void packet_if(bool enabled,bool inverted=false);
+    bool using_if() const;
     void reset();
     // End an interrupted survey visit while retaining rotation history so
     // subsequent opportunities are shared fairly between visible references.

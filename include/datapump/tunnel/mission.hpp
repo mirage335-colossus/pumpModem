@@ -161,6 +161,12 @@ public:
     MaintenanceResult observe(const Observation&);
     std::optional<satellite::Adjustment> correction(int norad, double utc) const;
     std::size_t observation_count(std::string_view target_id) const;
+    // Most recent motion-qualified sample across this spacecraft's
+    // independent RF references, including screened local history.
+    std::optional<double> last_observation(int norad) const;
+    // On a UTC discontinuity discard training and partial renewal checks.
+    // Already validated models retain their original expiry.
+    void reset_observation_clock();
 private:
     bool ambiguous(const AcquisitionTarget&, double utc, double rf) const;
     std::size_t restore(const std::filesystem::path&, double as_of_utc, bool incremental);

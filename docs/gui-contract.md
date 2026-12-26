@@ -50,6 +50,10 @@ has its own independent permission.
 Simulation and has a separate Developer-only Live / Test page. Its independent
 radio session requires the previous modem to release its devices. Leaving
 Tunnel disarms pending transmissions and releases the radio.
+Both pages offer USB-D and 12 kHz IF acquisition. Live listening collects
+inter-pass terrestrial clock evidence when Screensaver Auto clock is enabled.
+Active probes need separate, explicit arming on a pinned relay. See the
+[control sequence](satellite-tunnel.md#optional-active-probes).
 
 Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
 opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite
@@ -483,8 +487,9 @@ audio discontinuity or lost feedback. Keep the passage for another attempt.
 On the Legacy World map, the operator must hold a decoded time observation
 or average before requesting a clock change. The separate [Auto clock
 preference on Screensaver](legacy-clock.md#automatic-satellite-clock-adjustments)
-allows the live satellite tabs to propose a small adjustment from agreeing
-FT4/FT8 observations. Both tabs show the same three-hour notice. **Clear
+allows Matrix and Legacy to propose a small adjustment from agreeing
+FT4/FT8 observations. Tunnel uses agreeing terrestrial time codes.
+All three show the same three-hour notice. **Clear
 received** in any modem rejects the shared estimate, including buffered
 bursts that started before the click. A Matrix satellite capture using
 the estimate restarts on system time. Each modem clears its own message

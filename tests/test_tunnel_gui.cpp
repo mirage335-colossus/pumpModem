@@ -1,6 +1,7 @@
 #include "gui/application.hpp"
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/screen.hpp"
+#include "gui/tunnel/controller.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -42,12 +43,18 @@ void layout(Application& app) {
     for(const auto page:{P::tunnel_satellite,P::tunnel_live}) {
         app.select_page(page);
         check(app.page()==page,"Page navigation");
-        for(const auto w:{1194,1920}) {
-            const int h=w==1194?960:1080;
+        for(const auto w:{ui::min_width,ui::default_width,1920}) {
+            const int h=w==ui::min_width?ui::min_height:w==ui::default_width?ui::default_height:1080;
             std::vector<std::pair<ui::Rect,std::string>> cells;
+            bool scan=false,probes=false,converter=false,clock=false;
             for(const auto& c:ui::console_screen())if(c.page==page&&!c.persistent&&app.control(c).visible) {
                 const auto box=app.control_layout(c,w,h);
                 auto item=box.frame;
+                if(c.field==F::tunnel_acquisition)scan=c.kind==ui::Kind::choice&&item.w>=140;
+                if(c.field==F::tunnel_vlf)converter=c.kind==ui::Kind::choice&&item.w>=140;
+                if(c.field==F::tunnel_probes)probes=c.kind==ui::Kind::toggle&&item.w>=140;
+                if(c.field==F::tunnel_clock_status)
+                    clock=c.read_only&&c.multiline&&c.scrollable&&item.h>=42&&item.w>=540;
                 if(box.has_label){item.h+=item.y-box.label.y;item.y=box.label.y;}
                 check(item.x>=0&&item.y>=0&&item.x+item.w<=w&&item.y+item.h<=h&&item.w>0&&item.h>0,
                       std::string("Outside window · ")+c.label);
@@ -57,6 +64,7 @@ void layout(Application& app) {
                 cells.emplace_back(item,c.label);
             }
             check(cells.size()>=12,"Missing Tunnel controls");
+            check(scan&&probes&&converter&&clock,"Missing or clipped prediction maintenance controls");
         }
     }
 }
@@ -201,6 +209,29 @@ void pass_planning() {
           train_for(s,1,185,true).stripes==8,"Signature dropped or misbudgeted");
 }
 void run(bool all) {
+    // Exercise controls only. No listening job or hardware is opened.
+    {
+        tunnel_ui::Controller panel({},true);
+        panel.show(true,satellite::Site{30.5,-97.8,0.},"AB3PI");
+        panel.poll(true);
+        panel.select(F::tunnel_source,"live");
+        panel.select(F::tunnel_target,"sonate-2");
+        panel.select(F::tunnel_acquisition,"if");
+        panel.select(F::tunnel_vlf,"10000000");
+        panel.edit(F::tunnel_message,"separate approval");
+        check(panel.field(F::tunnel_rate).text.find("Listen IF 12 kHz")!=std::string::npos,
+              "Live preview did not reflect the selected IF scan");
+        panel.toggle(F::tunnel_approved_live,true);
+        panel.toggle(F::tunnel_probes,true);
+        check(panel.field(F::tunnel_probes).checked&&panel.enabled(C::tunnel_listen)&&
+              !panel.field(F::tunnel_message).enabled&&!panel.enabled(C::tunnel_transmit)&&
+              !panel.enabled(C::tunnel_transmit_noise),"Probe consent was not scoped to Listen");
+        panel.edit(F::tunnel_message,"changed");
+        panel.toggle(F::tunnel_probes,false);
+        check(!panel.field(F::tunnel_approved_live).checked&&panel.field(F::tunnel_message).enabled&&
+              panel.field(F::tunnel_message).text=="separate approval",
+              "Probe consent leaked to a user job");
+    }
     pass_planning();
     interrupted_send();
     const satellite::Pass pass{100,700,400,90};
@@ -213,6 +244,15 @@ void run(bool all) {
     check(app.page()==P::tunnel_satellite&&!app.page_visible(P::console)&&!app.page_visible(P::tunnel_live),
           "Tunnel navigation");
     check(!app.enabled(C::tunnel_suite_all)&&!app.enabled(C::tunnel_listen),"Hidden command enabled");
+    const auto& scan=app.field(F::tunnel_acquisition);
+    const auto& converter=app.field(F::tunnel_vlf);
+    check(scan.options.size()>=3&&scan.selected==scan.options.front().id&&
+          converter.options.size()>=3&&converter.selected==converter.options.front().id,
+          "Tunnel scan needs direct USB-D and converter Off by default");
+    check(!app.field(F::tunnel_probes).checked&&!app.field(F::tunnel_probes).enabled,
+          "Simulation allowed active probe arming");
+    app.toggle(F::tunnel_probes,true);
+    check(!app.field(F::tunnel_probes).checked,"A direct toggle bypassed probe approval");
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected=="100"&&
           app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&

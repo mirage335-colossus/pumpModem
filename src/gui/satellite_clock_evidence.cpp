@@ -18,7 +18,26 @@ constexpr int maximum_ms=4320;
 constexpr double drift=.050; // 50 ppm in ms/s
 constexpr double rate_band=.006; // 6 ppm accepted returning-caller dispersion
 constexpr double coast_limit=8*3600.;
+constexpr double broadcast_lifetime=6*3600.;
+constexpr double broadcast_fresh=4*3600.;
+constexpr int broadcast_spread_ms=200;
 bool sane(double utc) {return utc>0&&utc<253402300800.;}
+bool broadcast_frequency(unsigned source,unsigned hz) {
+    switch(source) {
+    case SatelliteClockEvidence::wwv_wwvh:
+        return hz==2500000||hz==5000000||hz==10000000||hz==15000000||hz==20000000||hz==25000000;
+    case SatelliteClockEvidence::wwvb: return hz==60000;
+    case SatelliteClockEvidence::dcf77: return hz==77500;
+    case SatelliteClockEvidence::msf: return hz==60000;
+    case SatelliteClockEvidence::jjy: return hz==40000||hz==60000;
+    case SatelliteClockEvidence::mikes: return hz==25000000;
+    case SatelliteClockEvidence::bpc: return hz==68500;
+    case SatelliteClockEvidence::als162: return hz==162000;
+    case SatelliteClockEvidence::rbu_rtz: return hz==66667||hz==50000;
+    case SatelliteClockEvidence::pcsk225: return hz==225000;
+    default: return false;
+    }
+}
 }
 
 void SatelliteClockEvidence::observe(const satellite::Detection& d,double range_km,double utc) {
@@ -41,6 +60,70 @@ void SatelliteClockEvidence::observe_legacy(bool ft4,std::uint32_t caller,double
     // Exclude this coarse decoder-grid timing from unattended changes.
     if(!(timing_error_samples>0&&timing_error_samples<=(ft4?192.:400.)))return;
     record(ft4,caller,midpoint_utc,range_km,utc);
+}
+
+void SatelliteClockEvidence::observe_broadcast(unsigned source,unsigned frequency_hz,int ms,
+        double fix_utc,double host_now) {
+    if(source<wwv_wwvh||source>pcsk225||!broadcast_frequency(source,frequency_hz)||
+       !sane(fix_utc)||!sane(host_now)||ms< -maximum_ms||ms>maximum_ms)return;
+
+    // The full UTC decoded by a broadcast and the scanner's integer offset
+    // must describe the same observation. The residual is decoder/dispatch
+    // age; reject stale callbacks and inconsistent numeric inputs early.
+    const double observed_host=fix_utc-.001*ms;
+    const double callback_age=host_now-observed_host;
+    // A dated LF code may refer to the start of the preceding minute.
+    if(callback_age<-.250||callback_age>90.||observed_host<=discard_through_)return;
+
+    auto station=std::ranges::find(broadcast_,source,&BroadcastStation::source);
+    if(station==broadcast_.end()) {
+        station=std::ranges::find(broadcast_,0u,&BroadcastStation::source);
+        if(station==broadcast_.end())station=std::ranges::min_element(broadcast_,{},[](const auto& s){
+            double latest=0;for(const auto& f:s.frequencies) {
+                for(const auto& p:f.recent)latest=std::max(latest,p.host);
+                for(const auto& p:f.anchors)latest=std::max(latest,p.host);
+            }
+            return latest;
+        });
+        *station={};station->source=source;
+    }
+    auto series=std::ranges::find(station->frequencies,frequency_hz,&BroadcastSeries::frequency_hz);
+    if(series==station->frequencies.end()) {
+        series=std::ranges::find(station->frequencies,0u,&BroadcastSeries::frequency_hz);
+        if(series==station->frequencies.end())series=std::ranges::min_element(station->frequencies,{},[](const auto& f){
+            double latest=0;for(const auto& p:f.recent)latest=std::max(latest,p.host);
+            for(const auto& p:f.anchors)latest=std::max(latest,p.host);return latest;
+        });
+        *series={};series->frequency_hz=frequency_hz;
+    }
+    // Keep one point per observation second, bounded to four numeric samples
+    // per band. Repeated decodes of a cached frame cannot manufacture votes.
+    if(std::ranges::any_of(series->recent,[&](const auto& p){
+        return p.host&&std::abs(p.host-observed_host)<.5;
+    }))return;
+    const auto latest_recent=std::max_element(series->recent.begin(),series->recent.end(),
+                                               [](auto a,auto b){return a.host<b.host;})->host;
+    if(latest_recent&&observed_host<=latest_recent)return;
+    *std::ranges::min_element(series->recent,{},&BroadcastSample::host)={observed_host,ms};
+    const auto latest_anchor=std::max_element(series->anchors.begin(),series->anchors.end(),
+                                               [](auto a,auto b){return a.host<b.host;})->host;
+    if(!latest_anchor||observed_host-latest_anchor>=600.)
+        *std::ranges::min_element(series->anchors,{},&BroadcastSample::host)={observed_host,ms};
+}
+
+void SatelliteClockEvidence::observe_vlf_tick(unsigned converter_id,unsigned frequency_hz,
+        int phase_ms,double host_now) {
+    // The converter selector is explicit and maps to the two supported
+    // local-oscillator plans. This numeric path never accepts an epoch.
+    constexpr std::array<unsigned,5> carriers{20500,23000,25000,25100,25500};
+    if((converter_id!=1&&converter_id!=2)||std::ranges::find(carriers,frequency_hz)==carriers.end()||
+       phase_ms< -500||phase_ms>500||!sane(host_now)||host_now<=discard_through_)return;
+    if(std::ranges::any_of(vlf_ticks_,[&](const auto& p){
+        return p.converter==converter_id&&p.frequency_hz==frequency_hz&&
+               p.host&&std::abs(p.host-host_now)<.5;
+    }))return;
+    auto replace=std::ranges::min_element(vlf_ticks_,{},&VlfTick::host);
+    *replace={converter_id,frequency_hz,host_now,phase_ms};
 }
 
 void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoint_utc,
@@ -120,7 +203,15 @@ void SatelliteClockEvidence::record(bool ft4,std::uint32_t caller,double midpoin
 }
 
 bool SatelliteClockEvidence::has_observations() const {
-    return coast_.utc||std::ranges::any_of(senders_,[](const Sender& sender){return sender.caller!=0;});
+    return coast_.utc||has_broadcast()||std::ranges::any_of(senders_,[](const Sender& sender){return sender.caller!=0;});
+}
+
+bool SatelliteClockEvidence::has_broadcast() const {
+    for(const auto& station:broadcast_)if(station.source)
+        for(const auto& band:station.frequencies)if(band.frequency_hz&&
+           (std::ranges::any_of(band.recent,[](const auto& p){return p.host!=0;})||
+            std::ranges::any_of(band.anchors,[](const auto& p){return p.host!=0;})))return true;
+    return false;
 }
 
 void SatelliteClockEvidence::adjusted(double utc,int step_ms) {
@@ -294,6 +385,124 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::consensus(
     return Point{sum_utc/samples,correction,newest,votes[high-1].ms-votes[low].ms,outside};
 }
 
+std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_consensus(
+        double utc,double age,bool deadband) const {
+    if(!sane(utc)||!(age>0))return {};
+    struct Vote {int ms=0;double newest=0;unsigned source=0;};
+    std::array<Vote,10> source_votes{};
+    unsigned sources=0;
+    for(const auto& station:broadcast_) {
+        if(!station.source)continue;
+        std::array<Vote,8> band_votes{};
+        unsigned bands=0;
+        for(const auto& band:station.frequencies) {
+            if(!band.frequency_hz)continue;
+            std::array<BroadcastSample,28> samples{};
+            unsigned count=0;
+            for(const auto& p:band.recent)if(p.host>0&&p.host<=utc&&utc-p.host<=broadcast_lifetime)
+                samples[count++]=p;
+            for(const auto& p:band.anchors)if(p.host>0&&p.host<=utc&&utc-p.host<=broadcast_lifetime)
+                samples[count++]=p;
+            if(!count)continue;
+            std::sort(samples.begin(),samples.begin()+count,[](auto a,auto b){return a.host<b.host;});
+            unsigned unique=0;
+            for(unsigned i=0;i<count;++i)if(!unique||std::abs(samples[i].host-samples[unique-1].host)>=.5)
+                samples[unique++]=samples[i];
+            count=unique;
+            const auto latest=samples[count-1];
+            if(utc-latest.host>age)continue;
+            double rate=0;
+            bool rate_measured=false;
+            std::array<double,378> rates{};
+            unsigned nr=0;
+            for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;++j) {
+                const double dt=samples[j].host-samples[i].host;
+                if(dt>=600.)rates[nr++]=(samples[j].ms-samples[i].ms)/dt;
+            }
+            if(count>=3&&nr) {
+                std::sort(rates.begin(),rates.begin()+nr);
+                const double candidate=(rates[(nr-1)/2]+rates[nr/2])*.5;
+                // A time source cannot establish a plausible rate outside
+                // the existing 50 ppm free-running clock allowance. The
+                // pairwise spread also has to be tight enough to distinguish
+                // oscillator drift from a propagation change or one bad fix.
+                unsigned stable=0;
+                for(unsigned i=0;i<nr;++i)stable+=std::abs(rates[i]-candidate)<=.020;
+                if(std::abs(candidate)<=drift&&stable*3>=nr*2){rate=candidate;rate_measured=true;}
+            }
+            // Without two separated readings, the newest direct fix remains
+            // useful only during a short scan/notice interval. Avoid a
+            // fictional 3-hour extrapolation from a single carrier fix.
+            if(count<3&&utc-latest.host>600.)continue;
+            if(count>=3&&!rate_measured&&utc-latest.host>600.)continue;
+            band_votes[bands++]={int(std::lround(latest.ms+rate*(utc-latest.host))),latest.host,station.source};
+        }
+        if(!bands)continue;
+        // Eight band slots is an intentionally tiny fixed bound. Keep this
+        // insertion sort explicit; std::sort's implementation emits an
+        // overflow warning for this partial small-array range on some builds.
+        for(unsigned i=1;i<bands;++i) {
+            const auto value=band_votes[i];
+            unsigned j=i;
+            while(j&&value.ms<band_votes[j-1].ms){band_votes[j]=band_votes[j-1];--j;}
+            band_votes[j]=value;
+        }
+        const auto median=band_votes[(bands-1)/2].ms;
+        const auto latest=std::max_element(band_votes.begin(),band_votes.begin()+bands,
+                                           [](auto a,auto b){return a.newest<b.newest;})->newest;
+        source_votes[sources++]={median,latest,station.source};
+    }
+    if(sources<2)return {};
+    std::sort(source_votes.begin(),source_votes.begin()+sources,[](auto a,auto b){return a.ms<b.ms;});
+    unsigned best=0,low=0,high=0;
+    for(unsigned i=0;i<sources;++i) {
+        unsigned j=i+1;
+        while(j<sources&&source_votes[j].ms-source_votes[i].ms<=broadcast_spread_ms)++j;
+        if(j-i>best){best=j-i;low=i;high=j;}
+        else if(j-i==best){low=std::max(low,i);high=std::min(high,j);}
+    }
+    if(high<low+2||(high-low)*2<=sources)return {};
+    int sum=0;
+    double newest=0;
+    for(unsigned i=low;i<high;++i){sum+=source_votes[i].ms;newest=std::max(newest,source_votes[i].newest);}
+    int correction=int(std::lround(double(sum)/(high-low)));
+    const bool outside=source_votes[low].ms>100||source_votes[high-1].ms< -100;
+    if(std::abs(correction)>maximum_ms||(deadband&&!outside))return {};
+    // VLF carrier ticks can refine only the fractional phase of a full UTC
+    // consensus. Require two recent ticks from one explicit converter/freq
+    // group and keep the nearest whole-second branch fixed.
+    std::array<int,32> refined{};
+    unsigned nr=0;
+    const int whole=int(std::lround(double(correction)/1000.))*1000;
+    for(unsigned i=0;i<vlf_ticks_.size();++i) {
+        const auto& first=vlf_ticks_[i];
+        if(!first.converter||std::ranges::any_of(vlf_ticks_.begin(),vlf_ticks_.begin()+i,[&](const auto& p){
+            return p.converter==first.converter&&p.frequency_hz==first.frequency_hz;
+        }))continue;
+        std::array<int,32> phases{};
+        unsigned count=0;
+        for(const auto& tick:vlf_ticks_)if(tick.converter==first.converter&&
+           tick.frequency_hz==first.frequency_hz&&tick.host>0&&tick.host<=utc&&utc-tick.host<=65.) {
+            phases[count++]=tick.phase_ms;
+        }
+        if(count<2)continue;
+        std::sort(phases.begin(),phases.begin()+count);
+        const int phase=(phases[(count-1)/2]+phases[count/2])/2;
+        const int candidate=whole+phase;
+        if(std::abs(candidate-correction)<=200&&std::abs(candidate)<=maximum_ms&&
+           std::llround(double(candidate)/1000.)==std::llround(double(whole)/1000.))
+            refined[nr++]=candidate;
+    }
+    if(nr) {
+        std::sort(refined.begin(),refined.begin()+nr);
+        const int candidate=refined[(nr-1)/2];
+        if(std::abs(candidate)<=maximum_ms&&
+           std::llround(double(candidate)/1000.)==std::llround(double(whole)/1000.))correction=candidate;
+    }
+    return Point{newest,correction,newest,
+                 source_votes[high-1].ms-source_votes[low].ms,outside};
+}
+
 void SatelliteClockEvidence::update_coast(double utc,const Sample& sample) {
     // Only a corroborated rate and a tight, recently supported phase
     // may bridge a gap. A new outlier cannot renew the old estimate.
@@ -314,6 +523,10 @@ void SatelliteClockEvidence::update_coast(double utc,const Sample& sample) {
 
 std::optional<int> SatelliteClockEvidence::receive_ms(double utc) const {
     if(!sane(utc))return {};
+    if(auto fit=broadcast_consensus(utc,broadcast_fresh,false)) {
+        if(std::abs(fit->ms)<=100||std::abs(fit->ms)>audio::max_capture_correction_ms)return {};
+        return fit->ms;
+    }
     const bool recent=anchor_.utc<=utc&&utc-anchor_.utc<=fresh;
     if(recent||!slope_) {
         if(auto fit=consensus(utc,lifetime,recent?slope_:0.,false)) {
@@ -332,6 +545,7 @@ std::optional<int> SatelliteClockEvidence::receive_ms(double utc) const {
 }
 
 std::optional<int> SatelliteClockEvidence::proposal(double utc) const {
+    if(auto fit=broadcast_consensus(utc,broadcast_fresh,true))return fit->ms;
     const double rate=anchor_.utc<=utc&&utc-anchor_.utc<=fresh?slope_:0.;
     const auto fit=consensus(utc,lifetime,rate,true);
     if(!fit)return {};

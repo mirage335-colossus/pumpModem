@@ -35,7 +35,7 @@ public:
     std::array<Bytes,2> freq{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
     std::map<unsigned,Bytes> audio{
         {0x12,{1}}, {0x22,{0}}, {0x40,{0}}, {0x41,{0}}, {0x46,{0}}, {0x48,{0}},
-        {3,{0x34}}, {0x83,{0}}, {0x84,{0}},
+        {3,{0x34}}, {0x83,{0}}, {0x84,{0}}, {0x86,{0,0x50}},
         {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x90,{3}}, {0x91,{3}}};
     // Tone functions and frequencies follow the selected VFO. Seed the
     // other side with a different squelch and an old access tone.
@@ -46,7 +46,7 @@ public:
     };
     std::array<Tones,2> tones{Tones{0x43},Tones{0x4b}};
     bool ignore_tones=false;
-    bool ignore_audio = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
+    bool ignore_audio = false, ignore_if_select = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
     bool lose_on_read=false, lose_on_dial_write=false, lost=false;
     Bytes po_meter{0,0}, alc_meter{0,0x38};
     bool unsupported_po=false, unsupported_alc=false, slow_meters=false;
@@ -123,7 +123,8 @@ public:
                 reply = cmd;
                 reply.insert(reply.end(),value.begin(),value.end());
             } else {
-                if (!ignore_audio) value.assign(cmd.begin()+key.size(),cmd.end());
+                if (!ignore_audio && !(key.back()==0x84&&ignore_if_select))
+                    value.assign(cmd.begin()+key.size(),cmd.end());
                 ack();
             }
         } else if (cmd == Bytes{0x07}) {
@@ -540,6 +541,40 @@ void time_receive_only() {
         return c.size()>=2&&c[0]==0x16&&c[1]==0x12;
     }),"ordinary Console changed AGC");
     check(rig.release().empty(),"ordinary Console failed to release");
+}
+void tunnel_if_receive_only() {
+    auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
+    f->mode[0]={5,0,2};f->audio[0x84]={0};f->audio[0x86]={0,0x50};
+    const auto saved_audio=f->audio;
+    const auto saved_mode=f->mode;
+    const auto saved_freq=f->freq;
+    const RigPlan if_plan{435900000,0,false,true,{},RigProfile::tunnel_if};
+    check(rig.tune(if_plan).empty()&&f->mode[0]==Bytes({5,0,1})&&
+          f->audio[0x84]==Bytes{1}&&f->audio[0x86]==Bytes({0,0x50})&&
+          !rig.key_transmit().empty()&&!f->keyed,
+          "12 kHz IF did not select FM receive output or remained keyable");
+    auto illegal=if_plan;illegal.receive_only=false;illegal.tx_dial_hz=435900000;
+    check(!rig.tune(illegal).empty()&&!f->keyed,"12 kHz IF accepted a transmit-capable plan");
+    // A regular USB-D receiver must actively return the connector to AF.
+    RigPlan usb{30000,0,false,true,{},RigProfile::data};usb.wide_rx=true;
+    check(rig.tune(usb).empty()&&f->mode[0]==Bytes({1,1,1})&&f->audio[0x84]==Bytes{0},
+          "USB-D handoff did not select AF output");
+    check(rig.release().empty()&&f->audio==saved_audio&&f->mode==saved_mode&&f->freq==saved_freq,
+          "IF receiver did not restore borrowed output, mode and dials");
+    f->audio[0x85]={0,0};f->audio[0x86]={0,0};
+    const auto muted=f->audio;
+    check(rig.tune(if_plan).empty()&&rig.tune(if_plan,true).empty()&&
+          f->audio[0x86]==Bytes({1,0x28})&&f->audio[0x85]==Bytes({0,0})&&!f->keyed,
+          "IF receiver failed to unmute IF alone");
+    check(rig.tune(usb).empty()&&f->audio[0x86]==Bytes({0,0})&&f->audio[0x85]==Bytes({1,0x28}),
+          "AF handoff did not restore muted IF and unmute AF");
+    check(rig.release().empty()&&f->audio==muted&&rig.tune(if_plan).empty()&&
+          rig.release().empty()&&f->audio==muted,"Muted AF or IF level not restored on release");
+    auto rejected_transport=std::make_unique<FakeCiv>();auto* rejected=rejected_transport.get();
+    rejected->audio[0x84]={0};rejected->ignore_if_select=true;
+    Rig rejected_rig(std::move(rejected_transport));
+    check(!rejected_rig.tune(if_plan).empty()&&!rejected->keyed,
+          "IF output readback failure was accepted");
 }
 void voice_profiles() {
     const RigPlan park{440000000,0,false,true,{},RigProfile::quiet};
@@ -1019,7 +1054,7 @@ void handoff() {
 int main() {
     try {
         handoff();voice_profiles();console_profiles();
-        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

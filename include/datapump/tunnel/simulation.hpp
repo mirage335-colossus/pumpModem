@@ -13,7 +13,7 @@
 namespace datapump::tunnel {
 
 enum class Spread { none, hf_best };
-enum class FrontEnd { audio, usb, fm };
+enum class FrontEnd { audio, usb, fm, if12 };
 std::string_view spread_name(Spread);
 
 // Audio mode models equivalent post-FM SNR. The USB and FM controls add
@@ -38,6 +38,9 @@ struct DownlinkConfig {
     // RF capture model. At input PCM amplitude 0.7 the FM deviation is
     // deviation_hz. rf_offset_hz is the carrier offset from the receiver dial
     // at capture sample zero. Positive offset places the carrier above USB dial.
+    // if12 emits real 48 kHz PCM with a 12 kHz IF center and a nominal
+    // 12 kHz-wide capture span. It models a receiver front-end boundary, not
+    // a promise that a particular radio exposes this bandwidth.
     FrontEnd front_end=FrontEnd::audio;
     double deviation_hz=2000,rf_offset_hz=550,rf_drift_hz_s=0;
 };

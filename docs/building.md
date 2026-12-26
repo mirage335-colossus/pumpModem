@@ -482,7 +482,9 @@ source and device scope.
 ### Satellite Tunnel
 
 Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
-stream, planning, simulated radio, observation and GUI tests. See the
+stream, planning, simulated radio, observation and GUI tests. The group
+includes recorded WWV replay, probe gating, narrow and wide Doppler
+measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks). See the
 [Satellite Tunnel guide](satellite-tunnel.md#simulation-and-evidence) for the
 additional developer grid and equal-airtime comparison.
 

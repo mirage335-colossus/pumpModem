@@ -22,6 +22,7 @@ constexpr double maximum_audio_hz = 3450.;
 constexpr double minimum_modulation_span_hz = 350.;
 constexpr double maximum_modulation_span_hz = 6500.;
 constexpr std::size_t fft_size = 32768;
+constexpr std::size_t projection_tap_count = 255;
 
 const std::array<double, hilbert_size>& hilbert_taps() {
     static const auto taps = [] {
@@ -37,6 +38,33 @@ const std::array<double, hilbert_size>& hilbert_taps() {
     return taps;
 }
 
+const std::array<std::complex<double>, projection_tap_count>& projection_taps() {
+    static const auto taps = [] {
+        std::array<std::complex<double>, projection_tap_count> result{};
+        constexpr double low_hz = 200., high_hz = 3450.;
+        constexpr double center_hz = (low_hz + high_hz) * .5;
+        double sum = 0.;
+        for(std::size_t k = 0; k < result.size(); ++k) {
+            const double lag = static_cast<double>(k) - (result.size() - 1) / 2.;
+            const auto low = std::abs(lag) < 1e-12 ? 2. * low_hz / rate :
+                std::sin(2. * std::numbers::pi * low_hz * lag / rate) / (std::numbers::pi * lag);
+            const auto high = std::abs(lag) < 1e-12 ? 2. * high_hz / rate :
+                std::sin(2. * std::numbers::pi * high_hz * lag / rate) / (std::numbers::pi * lag);
+            const double ideal = high - low;
+            const double window = .42 - .5 * std::cos(2. * std::numbers::pi * k /
+                    (result.size() - 1)) + .08 * std::cos(4. * std::numbers::pi * k /
+                    (result.size() - 1));
+            const double magnitude = ideal * window;
+            const double angle = 2. * std::numbers::pi * center_hz * lag / rate;
+            result[k] = {magnitude * std::cos(angle), magnitude * std::sin(angle)};
+            sum += magnitude;
+        }
+        for(auto& tap : result)tap /= sum;
+        return result;
+    }();
+    return taps;
+}
+
 struct WindowMeasurement {
     double audio_hz = 0;
     double modulation_span_hz = 0;
@@ -44,7 +72,8 @@ struct WindowMeasurement {
     bool valid = false;
 };
 
-WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz) {
+WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz,
+                          bool if12 = false) {
     // Convert the real USB capture to an analytic signal. The fixed 63-tap
     // Hilbert transform is paired in the inner loop and its startup/endpoint
     // transients are excluded below. This path retains the physical carrier;
@@ -64,8 +93,11 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz) 
     static const modem::detail::search_fft::FloatPlan plan(fft_size);
     modem::detail::search_fft::fft(spectrum, false, plan);
     const double bin_hz = static_cast<double>(rate) / fft_size;
-    const double search_low = std::max(minimum_audio_hz, expected_audio_hz - 700.);
-    const double search_high = std::min(maximum_audio_hz, expected_audio_hz + 700.);
+    const double lower_bound = if12 ? 7500. : minimum_audio_hz;
+    const double upper_bound = if12 ? 16500. : maximum_audio_hz;
+    const double search_half_width = if12 ? 4000. : 700.;
+    const double search_low = std::max(lower_bound, expected_audio_hz - search_half_width);
+    const double search_high = std::min(upper_bound, expected_audio_hz + search_half_width);
     if(search_low >= search_high)return {};
     const auto lo = static_cast<std::size_t>(std::ceil(search_low / bin_hz));
     const auto hi = std::min<std::size_t>(fft_size / 2 - 1,
@@ -76,7 +108,7 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz) 
         const double hz = k * bin_hz;
         const double delta = hz - expected_audio_hz;
         const double power = std::norm(spectrum[k]);
-        const double score = power / (1. + std::pow(delta / 300., 2));
+        const double score = power / (1. + std::pow(delta / (if12 ? 6000. : 300.), 2));
         if(score > best) { best = score; peak = k; }
     }
     if(peak <= lo || peak >= hi)return {};
@@ -194,7 +226,7 @@ WindowMeasurement measure(std::span<const float> pcm, double expected_audio_hz) 
         if(!left||!right||std::abs(*left-*right)>88.)return {};
         center=.5*(*left+*right);
     }
-    if(!std::isfinite(center) || center < minimum_audio_hz || center > maximum_audio_hz)return {};
+    if(!std::isfinite(center) || center < lower_bound || center > upper_bound)return {};
     return {center, span, amp95, true};
 }
 
@@ -210,6 +242,8 @@ struct PacketCarrier::Impl {
     tunnel::Mission* mission = nullptr;
     std::string relay_id;
     double dial_hz = 0;
+    bool if12 = false;
+    bool inverted = false;
     std::uint64_t receiver = 0;
     tunnel::Site site{};
     satellite::GeneralPerturbations parent{};
@@ -222,6 +256,8 @@ struct PacketCarrier::Impl {
         mission = nullptr;
         relay_id.clear();
         dial_hz = 0;
+        if12 = false;
+        inverted = false;
         next_utc.reset();
         buffer_utc = 0;
         pcm.clear();
@@ -237,12 +273,25 @@ struct PacketCarrier::Impl {
         if(!look)return;
         const double predicted_rf = relay.downlink_hz * (1. - look->range_rate_km_s / 299792.458)
                                     + m.receive_bias(relay.id, window_utc + .25);
-        const auto observation = measure(window, predicted_rf - dial);
+        const double predicted_offset = predicted_rf - dial;
+        // With stale elements a narrow USB radio may already be tuned to a
+        // displaced tile, placing the observed carrier at the established
+        // 550 Hz sideband location even though the old orbit prediction lies
+        // outside USB audio. Preserve ordinary prediction-centered tracking;
+        // only use the fixed local prior when it cannot lie in the passband.
+        const bool usb_tile_prior = !if12 &&
+            (predicted_offset < minimum_audio_hz || predicted_offset > maximum_audio_hz ||
+             (std::abs(predicted_offset-550.)>700. &&
+              window_utc-orbit->epoch_utc()>7.*86400.));
+        const double expected_audio = if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
+            : usb_tile_prior ? 550. : predicted_offset;
+        const auto observation = measure(window, expected_audio, if12);
         if(!observation.valid)return;
         const double center_utc = window_utc + .25;
-        const double rf = dial + observation.audio_hz;
+        const double measured_offset = if12 ? observation.audio_hz - 12000. : observation.audio_hz;
+        const double rf = dial + (inverted ? -measured_offset : measured_offset);
         if(!std::isfinite(rf) || rf <= 0)return;
-        last = PacketCarrierMeasurement{center_utc, rf, observation.audio_hz,
+        last = PacketCarrierMeasurement{center_utc, rf, measured_offset,
                                         observation.modulation_span_hz};
         // Relay ID, measured absolute RF, physical audio center and timestamp
         // are the only passed values. No AX.25 or message state exists here.
@@ -259,6 +308,59 @@ std::optional<PacketCarrierMeasurement> PacketCarrier::last_measurement() const 
     return impl_->last;
 }
 
+struct IfAudioProjector::Impl {
+    std::array<std::complex<float>, projection_tap_count> history{};
+    std::size_t cursor = 0;
+    double phase = 0.;
+    bool inverted = false;
+
+    void clear() {
+        history.fill({});
+        cursor = 0;
+        phase = 0.;
+        inverted = false;
+    }
+};
+
+IfAudioProjector::IfAudioProjector() : impl_(std::make_unique<Impl>()) {}
+IfAudioProjector::~IfAudioProjector() = default;
+void IfAudioProjector::reset() { impl_->clear(); }
+
+std::vector<float> IfAudioProjector::process(std::span<const float> if_pcm,
+                                              bool discontinuity, bool inverted) {
+    auto& state = *impl_;
+    if(discontinuity || state.inverted != inverted)state.clear();
+    state.inverted = inverted;
+    if(if_pcm.empty() || if_pcm.size() > 5 * static_cast<std::size_t>(rate) ||
+       std::ranges::any_of(if_pcm, [](float x) {return !std::isfinite(x) || std::abs(x) > 16.f;})) {
+        state.clear();
+        return {};
+    }
+    // Map the IF center to Tunnel's established 550 Hz USB-D carrier. For an
+    // inverted IF, use the opposite-side LO and conjugate so RF above dial
+    // still appears above the 550 Hz audio carrier.
+    const double mixer_hz = inverted ? 12000. + 550. : 12000. - 550.;
+    const double step = -2. * std::numbers::pi * mixer_hz / rate;
+    const auto& taps = projection_taps();
+    std::vector<float> output(if_pcm.size());
+    for(std::size_t n = 0; n < if_pcm.size(); ++n) {
+        const auto oscillator = std::polar(1.f, static_cast<float>(state.phase));
+        std::complex<float> mixed = if_pcm[n] * oscillator;
+        if(inverted)mixed = std::conj(mixed);
+        state.history[state.cursor] = mixed;
+        std::complex<double> filtered{};
+        auto index = state.cursor;
+        for(std::size_t k = 0; k < taps.size(); ++k) {
+            filtered += taps[k] * std::complex<double>(state.history[index]);
+            index = index == 0 ? state.history.size() - 1 : index - 1;
+        }
+        output[n] = static_cast<float>(2. * filtered.real());
+        state.cursor = (state.cursor + 1) % state.history.size();
+        state.phase = std::remainder(state.phase + step, 2. * std::numbers::pi);
+    }
+    return output;
+}
+
 void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay,
                             double first_utc, double dial_hz, std::span<const float> pcm,
                             bool discontinuity) {
@@ -273,7 +375,7 @@ void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay
         s.clear();
         return;
     }
-    if(s.mission != &mission || s.relay_id != relay.id || s.dial_hz != dial_hz ||
+    if(s.mission != &mission || s.relay_id != relay.id || s.dial_hz != dial_hz || s.if12 ||
        s.site != mission.station() || s.receiver != mission.receiver() || s.parent != published->gp()) {
         s.clear();
         s.mission = &mission;
@@ -282,6 +384,8 @@ void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay
         s.parent = published->gp();
         s.relay_id = std::string(relay.id);
         s.dial_hz = dial_hz;
+        s.if12 = false;
+        s.inverted = false;
     }
     if(s.next_utc) {
         const double delta = first_utc - *s.next_utc;
@@ -296,6 +400,57 @@ void PacketCarrier::consume(tunnel::Mission& mission, const tunnel::Relay& relay
 
     // Process in bounded half-second frames with quarter-second overlap. Do
     // not retain arbitrarily long history, even if the caller gives 5 seconds.
+    std::size_t at = 0;
+    while(at < pcm.size()) {
+        const auto need = window_samples - std::min(window_samples, s.pcm.size());
+        const auto count = std::min(need ? need : hop_samples, pcm.size() - at);
+        s.pcm.insert(s.pcm.end(), pcm.begin() + static_cast<std::ptrdiff_t>(at),
+                     pcm.begin() + static_cast<std::ptrdiff_t>(at + count));
+        at += count;
+        if(s.pcm.size() < window_samples)continue;
+        s.analyze(mission, relay, dial_hz, s.buffer_utc, s.pcm);
+        s.pcm.erase(s.pcm.begin(), s.pcm.begin() + static_cast<std::ptrdiff_t>(hop_samples));
+        s.buffer_utc += static_cast<double>(hop_samples) / rate;
+    }
+}
+
+void PacketCarrier::consume_if(tunnel::Mission& mission, const tunnel::Relay& relay,
+                               double first_utc, double dial_hz, std::span<const float> pcm,
+                               bool discontinuity, bool inverted) {
+    auto& s = *impl_;
+    if(discontinuity) s.clear();
+    if(!valid_input(first_utc, dial_hz, pcm)) {
+        s.clear();
+        return;
+    }
+    const auto published = mission.orbit(relay.norad);
+    if (!published || !mission.receiver() || relay.format != tunnel::RelayFormat::ax25_afsk1200_fm) {
+        s.clear();
+        return;
+    }
+    if(s.mission != &mission || s.relay_id != relay.id || s.dial_hz != dial_hz || !s.if12 ||
+       s.inverted != inverted || s.site != mission.station() || s.receiver != mission.receiver() ||
+       s.parent != published->gp()) {
+        s.clear();
+        s.mission = &mission;
+        s.site = mission.station();
+        s.receiver = mission.receiver();
+        s.parent = published->gp();
+        s.relay_id = std::string(relay.id);
+        s.dial_hz = dial_hz;
+        s.if12 = true;
+        s.inverted = inverted;
+    }
+    if(s.next_utc) {
+        const double delta = first_utc - *s.next_utc;
+        if(delta < -.001)return;
+        if(std::abs(delta) > .001) {
+            s.pcm.clear();
+            s.next_utc.reset();
+        }
+    }
+    if(s.pcm.empty())s.buffer_utc = first_utc;
+    s.next_utc = first_utc + static_cast<double>(pcm.size()) / rate;
     std::size_t at = 0;
     while(at < pcm.size()) {
         const auto need = window_samples - std::min(window_samples, s.pcm.size());

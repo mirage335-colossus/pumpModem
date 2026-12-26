@@ -93,9 +93,15 @@ bool fm_reference(const AcquisitionTarget& t) {
     const auto* r = relay(t.id);
     return r && r->format == RelayFormat::ax25_afsk1200_fm;
 }
-bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf) {
+constexpr double stale_fm_reach = 4000.;
+bool stale_fm(const AcquisitionTarget& t, const satellite::Orbit& orbit, double utc, bool corrected) {
+    return fm_reference(t) && orbit.published() && !corrected && utc >= orbit.epoch_utc() + 7.*86400.;
+}
+bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf, bool stale) {
     const double q = 1. - p.range_rate_km_s / light_km_s;
-    if (!satellite::beacon_candidate(t.norad, t.frequency_hz, rf, q, false)) return false;
+    if (!satellite::beacon_candidate(t.norad, t.frequency_hz, rf, q, false))
+        return stale && std::abs(rf - t.frequency_hz*q) <= stale_fm_reach &&
+            satellite::beacon_candidate(t.norad, t.frequency_hz, rf, q, true);
     // An FM digipeater regenerates its own RF carrier. Linear relay
     // passband tones can instead contain arbitrary ground station offsets.
     if (fm_reference(t)) return true;
@@ -106,6 +112,53 @@ bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf) {
             satellite::downlink_candidate(mode, rf, q, false)) return false;
     return true;
 }
+
+// A wide capture alone cannot associate a burst with an old orbit. For an
+// off-center FM hit, try one local phase displacement at the *first* hit,
+// then hold it fixed while the physical RF and audio must demonstrate
+// motion. Re-solving on every burst would fit stationary interference too.
+// This search cue is never exported, applied to a dial or passed to the fit.
+struct AcquisitionArc {
+    std::optional<double> shift;
+    double since = 0.;
+    struct Prediction { double hz; bool restart; };
+    std::optional<Prediction> predict(const satellite::Orbit& orbit, Site site, double utc,
+                                      double frequency, double rf, double nominal, bool stale) {
+        if (!stale || std::abs(rf - nominal) <= satellite::beacon_search_radius_hz) {
+            const bool restart = shift.has_value();
+            shift.reset();
+            return Prediction{nominal, restart};
+        }
+        const auto displaced = [&](double seconds) {
+            return satellite::adjusted_position(orbit, utc, site, {seconds, 0., utc});
+        };
+        const auto hz = [&](const Position& p) {
+            return frequency * (1. - p.range_rate_km_s / light_km_s);
+        };
+        const bool restart = !shift || utc < since || utc - since > 90.;
+        double trial = shift.value_or(0.);
+        if (restart) {
+            // Downlink Doppler falls through a LEO pass. Limit the trial
+            // to three minutes of phase in either direction.
+            double lo = -180., hi = 180.;
+            for (int n = 0; n < 14; ++n) {
+                trial = .5 * (lo + hi);
+                const auto p = displaced(trial);
+                if (!p) return {};
+                if (hz(*p) > rf) lo = trial;
+                else hi = trial;
+            }
+        }
+        const auto p = displaced(trial);
+        if (!p || p->elevation_deg < 0 ||
+            std::abs(hz(*p) - rf) > satellite::beacon_search_radius_hz) return {};
+        if (restart) {
+            shift = trial;
+            since = utc;
+        }
+        return Prediction{hz(*p), restart};
+    }
+};
 
 std::optional<std::pair<std::string, unsigned>> learning_key(std::string_view name) {
     if (!name.ends_with(".tunnelobs")) return {};
@@ -180,6 +233,7 @@ std::span<const AcquisitionTarget> acquisition_targets() { return targets; }
 struct Mission::Impl {
     struct Evidence {
         satellite::BeaconTrack track;
+        AcquisitionArc arc;
         satellite::Recovery recovery;
         // Accepted observations only, at most 96 per reference, separated by
         // at least four seconds. Their original UTC and absolute RF survive save.
@@ -538,10 +592,14 @@ bool Mission::ambiguous(const AcquisitionTarget& t, double time, double rf) cons
             if (r.norad == t.norad || r.downlink_hz != t.frequency_hz) continue;
             const auto other = tracking_orbit(r.norad, time);
             if (!other) continue;
+            const auto phase = correction(r.norad, time);
             const auto rival = satellite::adjusted_position(*other, time, impl_->site,
-                correction(r.norad, time).value_or(satellite::Adjustment{}));
+                phase.value_or(satellite::Adjustment{}));
+            // A stale co-channel rival may be displaced by the same amount
+            // as the source being acquired, even when our own model is fresh.
+            const double radius = stale_fm(t, *other, time, phase.has_value()) ? stale_fm_reach : 1000.;
             if (rival && rival->elevation_deg >= 0 && std::abs(rf -
-                r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= 1000.) return true;
+                r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= radius) return true;
         }
     }
     return false;
@@ -560,21 +618,29 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     if (fm_reference(*t) && !observation.physical_audio_hz) return result;
     if ((observation.physical_audio_hz && !std::isfinite(*observation.physical_audio_hz)) ||
         (observation.peak_db && !std::isfinite(*observation.peak_db))) return result;
+    const auto phase = correction(t->norad, time);
     const auto p = satellite::adjusted_position(*o, time, impl_->site,
-        correction(t->norad, time).value_or(satellite::Adjustment{}));
-    if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf)) return result;
+        phase.value_or(satellite::Adjustment{}));
+    const bool stale = stale_fm(*t, *o, time, phase.has_value());
+    if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)) return result;
     if (ambiguous(*t, time, rf)) return result;
     auto& d = *impl_;
     auto& e = d.evidence.try_emplace(std::string(t->id), t->norad, t->frequency_hz).first->second;
     if (time <= e.last) return result;
-    e.last = time;
     const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
-    result.motion = e.track.observe(time, rf, predicted, false, observation.physical_audio_hz, observation.peak_db);
-    result.receive_bias_hz = e.track.bias(time);
+    const auto trial = e.arc.predict(*o, d.site, time, t->frequency_hz, rf, predicted, stale);
+    if (!trial) return result;
+    if (trial->restart) {
+        e.track.reset();
+        e.pending.clear();
+    }
+    e.last = time;
+    result.motion = e.track.observe(time, rf, trial->hz, false, observation.physical_audio_hz, observation.peak_db);
+    if (!e.arc.shift) result.receive_bias_hz = e.track.bias(time);
     while (!e.pending.empty() && (time - e.pending.front().utc > 90. || e.pending.size() >= 192))
         e.pending.pop_front();
     if (result.motion == satellite::BeaconTrack::Motion::provisional)
-        e.pending.push_back({time, rf, rf - predicted});
+        e.pending.push_back({time, rf, rf - trial->hz});
     if (result.motion != satellite::BeaconTrack::Motion::moving || e.track.disputed(time) || !d.receiver_tag)
         return result;
     const auto& parent = d.orbits.at(t->norad);
@@ -594,7 +660,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             // keyed reference can have several silent intervals in the
             // same confirmed 90-second arc. Retain its agreeing hits.
             if (time - hit.utc >= 4. &&
-                std::abs(hit.residual - (rf - predicted)) <= 12.)
+                std::abs(hit.residual - (rf - trial->hz)) <= 12.)
                 add(hit.utc, hit.rf);
         }
     }
@@ -648,6 +714,25 @@ MaintenanceResult Mission::observe(const Observation& observation) {
 std::size_t Mission::observation_count(std::string_view id) const {
     const auto it = impl_->evidence.find(id);
     return it == impl_->evidence.end() ? 0 : it->second.samples.size();
+}
+std::optional<double> Mission::last_observation(int norad) const {
+    std::optional<double> latest;
+    for (const auto& t : targets) {
+        if (t.norad != norad) continue;
+        const auto it = impl_->evidence.find(t.id);
+        if (it == impl_->evidence.end() || it->second.samples.empty()) continue;
+        const double utc = it->second.samples.back().first;
+        if (!latest || utc > *latest) latest = utc;
+    }
+    return latest;
+}
+void Mission::reset_observation_clock() {
+    auto& d = *impl_;
+    // An outstanding numerical fit owns a frozen copy of the previous
+    // samples. Invalidate its generation, without blocking the capture owner.
+    for (const auto& [id, orbit] : d.orbits) d.invalidate(id);
+    d.evidence.clear();
+    d.learning_dirty = false;
 }
 
 void Mission::save_learning(const std::filesystem::path& file) const {
@@ -814,21 +899,30 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
         // carrier moved. Reconstruct motion screening before fitting. Mark
         // the original coherent contributors to each confirmed 90 s arc.
         satellite::BeaconTrack screen(t->norad, t->frequency_hz);
+        AcquisitionArc arc;
+        std::size_t first = 0;
         std::vector<bool> accepted(samples.size(), false);
-        std::vector<double> residual;
+        std::vector<double> residual(samples.size(), std::numeric_limits<double>::infinity());
+        const auto& model = impl_->observed.contains(t->norad) ?
+            impl_->observed.at(t->norad).orbit : impl_->orbits.at(t->norad);
         for (std::size_t i = 0; i < samples.size(); ++i) {
             const auto [utc, rf] = samples[i];
-            const auto& model = impl_->observed.contains(t->norad) ?
-                impl_->observed.at(t->norad).orbit : impl_->orbits.at(t->norad);
-            const auto p = model.at(utc, impl_->site);
-            if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf) || ambiguous(*t, utc, rf)) {
-                residual.push_back(std::numeric_limits<double>::infinity());
+            const auto phase = correction(t->norad, utc);
+            const auto p = satellite::adjusted_position(model, utc, impl_->site,
+                phase.value_or(satellite::Adjustment{}));
+            const bool stale = stale_fm(*t, model, utc, phase.has_value());
+            if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale) || ambiguous(*t, utc, rf))
                 continue;
-            }
             const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
-            residual.push_back(rf - predicted);
-            if (screen.observe(utc, rf, predicted) == satellite::BeaconTrack::Motion::moving) {
-                for (std::size_t j = i + 1; j-- > 0;) {
+            const auto trial = arc.predict(model, impl_->site, utc, t->frequency_hz, rf, predicted, stale);
+            if (!trial) continue;
+            if (trial->restart) {
+                screen.reset();
+                first = i;
+            }
+            residual[i] = rf - trial->hz;
+            if (screen.observe(utc, rf, trial->hz) == satellite::BeaconTrack::Motion::moving) {
+                for (std::size_t j = i + 1; j-- > first;) {
                     if (utc - samples[j].first > 90.) break;
                     if (std::abs(residual[j] - residual[i]) <= 12.) accepted[j] = true;
                 }
@@ -855,7 +949,9 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             const auto& o = impl_->orbits.at(t->norad);
             const auto& model = impl_->observed.contains(t->norad) ?
                 impl_->observed.at(t->norad).orbit : o;
-            const auto p = model.at(utc, impl_->site);
+            const auto phase = correction(t->norad, utc);
+            const auto p = satellite::adjusted_position(model, utc, impl_->site,
+                phase.value_or(satellite::Adjustment{}));
             if (!p || p->elevation_deg < 0) continue;
             // A restart must not present old validation passes again,
             // especially after a shared fit was withdrawn. New live data
@@ -863,7 +959,13 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             evidence.recovery.seed(o, impl_->site, t->frequency_hz, utc, rf);
             evidence.samples = evidence.recovery.samples();
             evidence.last = utc;
-            evidence.track.observe(utc, rf, t->frequency_hz * (1. - p->range_rate_km_s / light_km_s));
+            const auto trial = evidence.arc.predict(model, impl_->site, utc, t->frequency_hz, rf,
+                t->frequency_hz * (1. - p->range_rate_km_s / light_km_s),
+                stale_fm(*t, model, utc, phase.has_value()));
+            if (trial) {
+                if (trial->restart) evidence.track.reset();
+                evidence.track.observe(utc, rf, trial->hz);
+            }
             ++count;
         }
         evidence.track.recheck_saved_arc();

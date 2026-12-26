@@ -32,7 +32,7 @@ Choose **Developer mode** to add **Live / Test**.
    0% and 10%. With sufficient reserve the preview changes from 100× to
    50×. Each uses 62 exchanges. The default simulated pass is 600 s.
 4. For live work select **IC-7100 USB**. **Listen/stop** uses paired 48 kHz
-   audio. Auto and 5× through 100× listen in wide USB-D. The 1× through
+   audio. Auto and 5× through 100× default to USB-D and offer 12 kHz IF. The 1× through
    3× profiles listen in FM-D. All supported uplinks use FM-D. Doppler
    tracking sets the transmit and receive dials independently, including
    for a relay using the same nominal frequency both ways. Automatic target selection
@@ -89,8 +89,10 @@ establish activation or successful coverage.
 
 Set the receiving site, select **IC-7100 USB** and leave **Listen** running.
 **Auto** chooses among compatible packet relays. Monitoring collects numeric
-observations even without a Tunnel message. It never sends a probe or replies
-to received content. Simulation and an idle map do not claim the receiver.
+observations even without a Tunnel message. **Active probes** starts off.
+Ordinary listening cannot key the radio. Simulation and an idle map do not
+claim the receiver. No received message, address or delivery result generates
+a reply.
 The preview distinguishes the published orbit, a checked timing correction
 and a checked orbital fit. The live display counts accepted measurements for
 the monitored channel. A count alone does not establish a usable orbit.
@@ -156,6 +158,95 @@ coordinates. No packets, messages or audio are saved. Restored history seeds
 the next live fit without counting the same validation pass again. Only
 checked full orbits produce new element pairs.
 
+### Receiving a displaced signal
+
+**RX scan** on Satellite and Live / Test controls sideband listening.
+Use **USB-D** for a conventional receiver. Each carrier measurement searches
+up to 700 Hz either side of the local prediction within the actual passband.
+With uncorrected elements older than seven days, Tunnel revisits the expected
+frequency between 12-second steps reaching ±3.6 kHz in 900 Hz increments.
+A candidate holds its actual tuning for 30 seconds. Payload activity protects
+the rest of that pass. The receiver cannot observe all of those tiles at once.
+
+**IF 12 kHz** selects the radio's real IF output centered on 12 kHz.
+Use **IF inverted** if the receiver reverses the spectrum. A paired 48 kHz
+stream must report usable bandwidth through 18 kHz. Tunnel borrows the
+output selector and level, restores AF for other profiles and restores the
+original settings on release. Verify the actual radio's spectrum and levels
+before relying on it. See the [IC-7100 manual](https://www.icomamerica.com/api/download.php?fl=JTJGdXBsb2FkcyUyRnN1cHBvcnQlMkZtYW51YWwlMkZJQy03MTAwX0VOR19GTV81LnBkZg%3D%3D&post_id=2288#page=36).
+Raw IF provides a simultaneous ±4 kHz carrier search. A separate filtered
+projection feeds the existing historical USB-D payload search. Its payload
+bandwidth stays narrower. FM-D uplinks and the preset USB-D return VFO
+continue to work independently of this choice.
+
+A wide spectral peak is only a candidate. For a displaced stale FM signal
+the receiver tests a local timing displacement within ±180 seconds, holds
+that trial fixed for up to 90 seconds and looks for consistent physical
+motion. Rival predictions on the shared channel, single lines and invalid
+audio cannot supply a checked fit. Trial offsets never move a TX window.
+The learner uses the original RF and capture time.
+
+### Inter-pass clock maintenance
+
+Leave Screensaver with **Auto clock** enabled, then use live **Listen**.
+Tunnel looks for dated HF and LF codes when the satellite receiver is free.
+It prioritizes nearby services, rotates across outlets, skips quiet channels
+and yields to satellite observations. A full visit must fit before the
+15-second guard ahead of the next selected pass. Gaps invalidate incomplete
+codes. No timing scan runs while waiting to send an operator message.
+
+**VLF converter** defaults to **Off**. The [radio's coverage](https://www.icomjapan.com/lineup/products/129/)
+excludes the 20.5–25.5 kHz presets. Select **+10 MHz** or **+125 MHz** only
+with an external upconverter providing that offset for VLF and direct
+reception elsewhere. Marked ticks can refine fractions of a second after
+two independent dated services agree. They supply neither a date nor an
+independent vote. See [Auto clock](legacy-clock.md#automatic-satellite-clock-adjustments)
+for the limits and veto. **Clear received** discards the pending adjustment,
+receiver offset and buffered time evidence along with received messages.
+It cannot undo a completed clock step.
+
+The receiver pauses during an OS clock update and restarts capture afterward.
+It compares corrected UTC with a monotonic timer across the whole pause.
+Replacing a receiver correction with an equal system clock step preserves
+earlier orbit observations. A change in the corrected time origin larger
+than 250 ms, including removal of a rejected correction, discards incompatible
+training samples. Previously validated orbital models remain available.
+
+### Optional active probes
+
+Only use this under supervision on a confirmed active relay whose operator
+permits it. Check [APRS satellite practice](https://www.aprs.org/ariss.html),
+the particular service, station identification, power and channel use first.
+Select **IC-7100 USB**, pin one available 1200-baud relay, choose Auto or
+5× and above, enter the callsign and choose fixed RF power. Check
+**Approved live**, then **Active probes**, then **Listen/stop**. To disarm,
+stop listening or uncheck either control. Message and noise transmission
+need a separate approval after leaving probe mode.
+
+* After 48 hours without useful passive measurements, or 48 hours monitoring
+  without history, the controller can use every other eligible pass. The
+  pass must still have valid predictions. Pending user work takes priority.
+* A qualifying pass offers at most three separate single packets, around
+  40 seconds before peak, at peak and 40 seconds after. The fixed public
+  AX.25 status pattern includes the local callsign in the frame and a local
+  sequence number. It contains no draft, received bytes or authentication
+  data. No reply is decoded to decide the next transmission.
+* The radio must first listen quietly for 60 seconds. Detected outside
+  activity suppresses probes. After a first keying it ends the train.
+  Expected return intervals are excluded from the passive silence test.
+  These are timing assumptions. Overlapping or weak traffic can be missed.
+* A rolling 900-second budget charges twice each packet's rendered airtime
+  plus 250 ms before PTT, up to nine seconds total across targets in this
+  running instance. Failed attempts still consume their slots. This bounds
+  estimated use. Actual digipeater timing and other stations are unknown.
+  The radio listens to the delayed return with the USB-D VFO ready. Only
+  numeric signal measurements enter the same checks used for passive RF.
+
+Short-lived local fits can expire before the quiet interval ends. Probes
+cannot override expiry. In that case recovery needs fresh passive evidence
+or updated elements. A few scattered returns can help but cannot by
+themselves justify extending a prediction.
+
 ### Offline maintenance checks
 
 The [native maintenance test](../tests/test_tunnel_maintenance.cpp) starts
@@ -201,6 +292,68 @@ errors of 0.05, 0.24, 0.61 and 1.93 Hz respectively. The slope is measured
 from the samples, with no need to assume the predicted slope is correct.
 A faint or suppressed carrier can yield no estimate. Neither test demonstrates live accuracy,
 successful delivery or indefinite recovery through long outages.
+
+### Recorded time and long-run experiments
+
+The [clock scan check](../tests/test_tunnel_time_scan.cpp) replays the
+[2.5 MHz IC-7100 recording](../tests/fixtures/legacy/ic7100-time/README.md)
+and obtains 2026-12-24 00:00:59 UTC across midnight. The file label does
+not establish a precision clock offset. A forced gap breaks the decode.
+The same scanner recovers a synthetic 1.5 s WWVB error within 25 ms and
+the fractional phase of marked, converter-shifted VLF ticks within 10 ms.
+The [clock tests](../tests/test_satellite_clock.cpp) use a mock clock and
+a temporary receipt directory.
+
+In the [IF checks](../tests/test_tunnel_packet_carrier.cpp) the simulated
+12 kHz center is a real 48 kHz audio stream with a modeled ±6 kHz slice.
+Center estimates at offsets from −3,850 to +3,750 Hz stayed within 5 Hz.
+Normal and inverted spectra projected to USB-D agree with the carrier
+baseline within 3 Hz. The historical receiver recovered exact 5× and 10×
+page stripes at 48 dB-Hz without spread. This checks the software projection,
+not the physical IF response or field sensitivity of a specific receiver.
+
+The [single-packet experiment](../tests/test_tunnel_probe.cpp) renders
+three independently scheduled regenerated packets with moving RF, noise
+and different arrival phases. A shorter pattern missed the half-second
+measurement window. With the longer public pattern, all three returns
+contributed observations on each path. Worst errors were 1.34 Hz on
+USB-D and 1.31 Hz on IF, rounded up. No data decode was required.
+
+The separate [probe-only orbit experiment](../tests/tunnel_probe_arc.hpp)
+assumes every permitted packet returns with exact numeric RF, a fixed
++31 Hz offset, correct UTC and a one-second orbital phase displacement.
+At 69.65° N, 18.96° E, 48 packets in 47 visits reduced next-pass Doppler
+RMS from 54.36 to 0.30 Hz. This was favorable geometry. Cedar Park
+reached only 15 packets and six retained samples with either a one- or
+two-second displacement before the seven-day cutoff. At 64.84° N,
+147.72° W even 36 packets and 18 samples failed to qualify a fit.
+No time or validity gate was extended to force a result.
+
+The [endurance experiment](../tests/test_tunnel_endurance.cpp) exercises
+the production orbit learner and forecast validity checks on synthetic
+SONATE-2 geometry. The original high-drag catalog extrapolation ran out
+of useful passes well before one year. This controlled test imports a
+synthetic GP with BSTAR 0.000015 for both models, adds a 3.5-second phase
+shift and 0.000018 rev/day to the emitter and injects +31 Hz bias and
+1.5 Hz RMS measurement noise. Up to three opportunities per day include
+missing traffic, failed captures and multi-day outages. It compares an
+18 ppm drifting host to idealized independent daily timing with 25 ms
+RMS residual. It does not replay a year of radio audio or model maneuvers.
+
+| Simulated period | Packet + beacon with timing | Same without timing | Packet only with timing |
+|---|---:|---:|---:|
+| 30 days | 27/38 | 3/38 | 0/38 |
+| 90 days | 119/142 | 10/142 | 0/142 |
+| 365 days | 393/579 | 11/579 | 69/579 |
+
+Each denominator counts checks of a later visible pass beyond the original
+seven-day window. These are overlapping forecasts, not independent trials
+or delivered messages. The timed packet-plus-beacon case had 8.73 Hz RMS
+on accepted forecasts and 17 of 28 late-year checks were valid. Only three
+probe packets were authorized in the corresponding timed probe arm. They
+did not improve that score. The main benefit here was accurate observation
+time plus repeated passive opportunities. These numbers cannot establish
+indefinite unattended service or recovery after a maneuver.
 
 ## One-way format and file handling
 
