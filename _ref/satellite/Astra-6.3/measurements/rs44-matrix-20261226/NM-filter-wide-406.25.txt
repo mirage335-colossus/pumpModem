@@ -1,0 +1,8 @@
+start 1798292156.00000 nominal 145981000.00000 word 122.88000 FSK 0.78125 / 31.25000 Hz copies 3 interleave 1 band 291.16190 opening 2.04800s quiet 5 mix 406.25000
+Offline local spectral attenuation enabled
+Leading 52 seconds marked absent (zero samples) during initial DATA only, no trailing padding.
+actual radius 291.16190
+1798292230.08300 DATA addr=878072378 score=14.25269 cutoff=8.92890 carrier=406.25000 payload=972
+1798292352.97525 DATA addr=878072438 score=14.11654 cutoff=6.96229 carrier=406.25000 payload=1006
+1798292475.86750 DATA addr=878072498 score=10.54075 cutoff=6.96229 carrier=406.25000 payload=767
+seconds=510.00000 receipts=3 data=3 complete=0 gaps=0

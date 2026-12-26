@@ -1,0 +1,15 @@
+start 1798292156.00000 nominal 145981000.00000 word 122.88000 FSK 0.78125 / 31.25000 Hz copies 3 interleave 1 band 291.16190 opening 2.04800s quiet 5 mix 406.25000
+Leading 52 seconds marked absent (zero samples) during initial DATA only, no trailing padding.
+actual radius 15.00000
+Offline local spectral attenuation enabled
+1798292107.20300 DATA addr=878072318 score=14.14373 cutoff=8.72593 carrier=406.25000 payload=505
+1798292230.09525 DATA addr=878072378 score=18.32827 cutoff=6.70000 carrier=406.25000 payload=972
+1798292352.98750 DATA addr=878072438 score=18.35801 cutoff=6.70000 carrier=406.25000 payload=1006
+1798292475.85525 DATA addr=878072498 score=15.29916 cutoff=6.70000 carrier=406.25000 payload=767
+1798292598.74450 QUIET addr=878072558 score=3.24702 cutoff=6.70000 carrier=406.25000
+1798292721.63375 QUIET addr=878072618 score=3.47524 cutoff=6.70000 carrier=406.25000
+1798292844.52300 QUIET addr=878072678 score=3.93110 cutoff=6.70000 carrier=406.25000
+1798292967.41225 QUIET addr=878072738 score=3.63176 cutoff=6.70000 carrier=406.25000
+1798293090.30150 COMPLETE addr=878072798 score=3.17895 cutoff=6.70000 carrier=406.25000
+rendered: ab3pi
+seconds=1155.62375 receipts=9 data=4 complete=1 gaps=0

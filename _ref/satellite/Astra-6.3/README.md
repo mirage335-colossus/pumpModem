@@ -31,6 +31,12 @@ power and frequency plans. It separates long-term guidance from the
 The [Matrix channel study](matrix-channels.md) lists the common frequency
 pairs, occupied-bandwidth checks, operating reports and coexistence limits.
 
+**RS-44 Matrix FSK, 26 December UTC.** The [three-site recordings and replay](measurements/rs44-matrix-20261226/README.md)
+show how New Mexico yielded all four words of `ab3pi` after frequency
+correction and interference filtering. New York supplied the last quiet
+observations. Missing the first word also produced a repeatable wrong
+decode of `bdpi` despite normal completion.
+
 **RS-44 Matrix FSK, 24 December UTC.** The [two SDR recordings and replay](measurements/rs44-matrix-20261224/README.md)
 document four recovered words out of seven in New Mexico, including one
 after premature completion. A separate simulation compares cross-word

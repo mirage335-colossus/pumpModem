@@ -1,0 +1,3 @@
+start 1798292156.00000 nominal 145981000.00000 word 122.88000 FSK 0.78125 / 31.25000 Hz copies 3 interleave 1 band 291.16190 opening 2.04800s quiet 5 mix 0.00000
+actual radius 291.16190
+seconds=458.00000 receipts=0 data=0 complete=0 gaps=0
