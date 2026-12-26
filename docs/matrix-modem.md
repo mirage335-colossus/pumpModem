@@ -1950,29 +1950,44 @@ power, noise, delay and Doppler history of the link. [Nonstationary diffuse limi
 
 #### Cross-word interleaving for coded MFSK
 
-**Use matching builds at both ends.** Fixed-frequency coded MFSK on
-HF and satellite links now spreads repeated DATA words across one another.
-The maximum group size is the smallest of seven, the copy count and the
-number of whole words that fit in four minutes, with a minimum of one.
-Single-look 16 ms tones use a 144 s limit to bound the densest blind
-timing search. This still accommodates seven 20.48 s words.
-RF hopping and other waveforms keep their existing order.
+**Use builds that support the same coded-MFSK layout search at both ends.**
+Fixed-frequency coded MFSK stripes tones across adjacent words whenever its
+public geometry admits more than one lane. The receiver searches the
+single-word layout as well as legal striped widths. FHSS and other
+waveforms retain their own visit ordering. This is a wire-order change for
+new multiword coded-MFSK transmissions. Older receivers that only try the
+contiguous word layout cannot decode a new striped group. A current receiver
+can still consider width one for an older contiguous recording.
+
+The maximum group width is at most seven. It is limited by copy count,
+available tones, and a public placement-history budget. For 16 ms, one-look
+tones, the budget is 35,840 four-millisecond search rows, or seven 20.48 s
+words. All profiles below ten looks keep the 35,840-row cap. Ten or
+more looks allow 128,000 rows and up to 1,024 s per group. The hop depends
+on tone spacing and look count. One- and two-look words cap lanes from four
+through seven according to copy count. Ten-look words with at least 25
+copies have a four-lane cap. A group can use at most 280 rounds below
+ten looks or 200 rounds otherwise. A single long word always fits its own
+layout. These limits come from the public profile, independent of local
+receiver hardware and message contents.
 
 The sender fills groups from the beginning. If the last group would be
 short, it splits the last two groups as evenly as possible. For a maximum
 of seven, a six-word message uses one group of six, eight uses 4+4, thirteen
-uses 6+7 and sixteen uses 7+4+5. A lone word can use only its own airtime.
-At a maximum of two, an odd count necessarily leaves one singleton.
+uses 6+7 and sixteen uses 7+4+5. A single DATA word has no neighboring word
+to interleave with, so it uses width one. At a maximum of two, an odd count
+necessarily leaves one singleton.
 
-Each word keeps its original keyed address, mask and visits. In a group of
-width `d`, word `l` takes 32-tone chunk `d*c + (l + stride*c) % d` in
-zero-based round `c`. The stride is two at odd widths and `d-1` at even
-widths. Rotation keeps a 7.168 s revisit from repeatedly falling in the
-same part of TO-108's seven-second cycle. With only two copies, keep both
-rounds in the same order so one word cannot occupy both central chunks.
-Within a chunk, width seven reverses the visits. At widths two through
-six, visit `i < 31` goes to `(d*i) % 31`, and visit 31 stays last.
-This keeps an intact chunk from resembling an ordinary word at high S/N.
+Each word keeps its keyed UTC address and mask. Within each 32-visit round, a
+public permutation selects the stripe index. A deterministic mixer rotates
+lane order within the stripe. Each stripe carries one tone from each lane.
+Each combination of width and lane has its own visit order. This matters
+because a blind UTC search may consider a later lane's address at the
+opening. With a shared order, sliding by just one tone could pass the
+later word as the first and lose the true opening. Lane zero at width
+seven reverses all visits. The other combinations use distinct strides
+from 1 through 27 modulo 31 and leave visit 31 last. A multiword group stripes its tone
+visits across lanes without changing its payload or adding symbols.
 
 **The transmission remains ciphertext only.** There is no added length,
 lane identifier, header, padding, final symbol or automatic reply. The
@@ -1995,41 +2010,44 @@ capture end and a timeout never supply quiet.
 With a maximum width of seven and 20.48 s words, ruling out continuation
 can require seven word periods (143.36 s) on Console or nine (184.32 s)
 on Matrix Satellite. Only one or two and five respectively count toward
-the configured quiet requirement. This wait adds no RF airtime. A single
+the configured quiet requirement. These bounds apply when the whole message uses seven-lane
+groups; shorter groups require less lookahead. This wait adds no RF airtime. A single
 word can finish after the ordinary quiet count. If an entire transmission
 or all evidence of its end is lost, interleaving cannot guarantee delivery.
 
 The [RS-44 field study](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261224/README.md)
-found deep fades in a seven-word message. The
-[native regression](../tests/test_matrix_interleave.cpp) applies its
-seven measured power ratios to a new transmission with two noise seeds.
-Additional tests exercise short messages, HF outages over a final word,
-a lost continuation lane, an erased group, capture restart and three
-[TO-108 relay phases](matrix-satellite.md#relay-gaps) at ±75 ppm within
-a ±100 ppm search. The original recording used an earlier wire order.
-These replays do not establish field delivery with the new order.
+and archived recordings used earlier contiguous or two-layout ordering.
+They remain observations of those transmissions, not proof that the new
+striped layout was used on air. Native regressions synthesize current layouts
+and exercise short messages, erased lanes and groups, capture restart, long
+multiword RS-44 and separate AO-7 A/B geometries. TO-108 cases vary its
+repeating gate and include a completely missed opening. These are bounded
+simulations of stated cases, not field delivery probabilities or a guarantee
+for every satellite fade.
 
 The [placement check](../tests/matrix_interleave_survival.hpp) covers
 every word of lengths 1 through 28 and every worst-case blackout
-alignment at 40 copies, 62.5 Bd. The entries below are **minimum intact
-tones out of 1,280 per word**. A partially obscured tone counts as lost.
-The first column also describes the previous ungrouped tails. These are
-geometric bounds, not decoding probabilities.
+alignment at 40 copies, 62.5 Bd, with the seven-width stripe permutation.
+The entries below are **minimum intact tones out of 1,280 per word**. A
+partially obscured tone counts as lost. The single-word column is the
+width-one layout. These are geometric bounds, not decoding probabilities.
 
 | Blackout | Single | 2 words | 3 words | 4 words | 5 words | 6 words | 7 words |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 s | 966 | 1,094 | 1,158 | 1,158 | 1,190 | 1,216 | 1,216 |
-| 10 s | 654 | 960 | 1,056 | 1,102 | 1,120 | 1,152 | 1,184 |
-| 20 s | 29 | 640 | 832 | 928 | 992 | 1,056 | 1,088 |
-| 30 s | 0 | 320 | 620 | 768 | 896 | 928 | 992 |
-| 60 s | 0 | 0 | 25 | 320 | 512 | 640 | 736 |
+| 5 s | 966 | 1,122 | 1,174 | 1,200 | 1,216 | 1,226 | 1,234 |
+| 10 s | 654 | 966 | 1,070 | 1,122 | 1,154 | 1,174 | 1,189 |
+| 20 s | 29 | 654 | 862 | 966 | 1,029 | 1,070 | 1,100 |
+| 30 s | 0 | 341 | 654 | 810 | 904 | 966 | 1,011 |
+| 60 s | 0 | 0 | 29 | 341 | 529 | 654 | 743 |
 
-The native `--fade-sweep` replay passed 136 seeded cases at that geometry.
+The native `--fade-sweep` replay passed 136 seeded cases for the
+tone-striped layout at this nominal geometry.
 For lengths 2–15 it placed a 20 s blackout at each word boundary (119
 cases) and at 14 staggered offsets. Three further 13-word tests removed
 60 s. The receiver recovered 1,397 DATA words and verified 680 physical
-quiet slots. The remote run reached its 240 s cutoff after 105 completed
-cases. The local run finished the sweep.
+quiet slots. The new local CPU run finished the sweep. For the previous
+layout the remote run reached its 240 s cutoff after 105 cases and the
+local run finished all 136.
 
 A single word cannot borrow time from neighbors. The separate
 `--pass-fades` replay used a 225.28 s word with 44 copies at 6.25 Bd
@@ -2043,11 +2061,12 @@ for the separate live calendar selection.
 
 #### Receiver cost and long fades
 
-Each width has a separate onset cursor and address cache over the same
-FFT history. Short calls can be acquired before the longest group fills.
+Each searched width has a separate onset cursor and address cache over the
+same FFT history. Short calls can be acquired before the longest group fills.
 For multi-layout profiles the receiver uses one clock hypothesis through
 half a projection step of drift. Above that, an odd grid of three through
-nine includes zero and the configured extremes. The planner checks the
+eleven includes zero and the configured extremes. Single-layout words keep
+the original maximum of nine. The planner checks the
 largest residual slip across **all** legal widths and charges for all
 clock and frequency windows. For example, seven copies at 62.5 Bd and
 ±100 ppm use one clock at widths one through five and three clocks at
@@ -2062,7 +2081,8 @@ at six floats per position. Other CPUs use the portable loop. The planner
 budgets for the unfused trials. Individual words that take
 hours or days keep a single search and their original history duration.
 
-Earlier two-layout Release CPU checks on a Ryzen 5 PRO 5650U, 12 logical processors,
+**Historical measurements for the earlier two-layout receiver.** These Release
+CPU checks on a Ryzen 5 PRO 5650U, 12 logical processors,
 24 receiver workers and 14.9 GiB RAM used two consecutive windows after
 history fill. Values below are wall seconds inside receiver pushes per
 second of incoming IQ. Every timed window advanced by exactly the input
@@ -2091,10 +2111,10 @@ a concurrent HF trial. The six-window table rows use AVX2 without that
 concurrent trial. The difference includes the change in host load.
 Do not count startup as steady listening.
 
-To distinguish these stress cases from the satellite planner's actual
-choices, an earlier two-layout sweep called `shared_satellite_plan` at each of seven
-linear LEO uplink centers, with Auto relay gaps, 20 through 55 dB-Hz
-in 1 dB steps and 3, 8 or 13 dB reserve. Of 756 settings, 123 selected
+These throughput numbers predate the seven-width receiver layout. They do not
+qualify the current search cost. An earlier two-layout sweep called
+`shared_satellite_plan` at each of seven linear LEO uplink centers, with Auto
+relay gaps, 20 through 55 dB-Hz in 1 dB steps and 3, 8 or 13 dB reserve. Of 756 settings, 123 selected
 seven-way interleaving. All used 32 positions and one search window.
 `build/dev/test_satellite_interruptions --timing` checks the highest
 estimated work found for each of the two relays in that subset,
@@ -2158,8 +2178,12 @@ test. Close window ties and continuation retry rankings retain
 double-precision variance. The rebalancer audits
 device samples against the host. Automatic repairs disagreeing work.
 GPU only reports failure if required scoring fails. The device workspace
-is 64 MiB including 1 MiB of headroom. If the complete ring, one bank and
-one trial do not fit, Automatic can still score on the host.
+is 64 MiB including 1 MiB of headroom. If the full history cannot share
+that space with one bank and one trial, the scorer gathers the exact
+projected rows needed by each claimed batch directly into the same
+device workspace. It retains every carrier window and clock hypothesis.
+This can transfer a row more than once. Automatic can still score on the
+host when even the minimum batch cannot fit.
 
 Run `test_matrix_interleave --check-gpu` on a physical Vulkan device for
 unbatched CPU, batched CPU, GPU and Automatic comparisons with identical
@@ -2170,11 +2194,14 @@ Both are registered when `DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE` is enabled.
 Use `--timing-auto` or `--timing-gpu` on the two blind listening probes
 above to include routing and transfer. With `test_matrix_interleave`,
 append `--stress` to a timing option to measure ten consecutive 1.024 s
-intervals at 66 copies. Processing debt adds time over the interval
-and pays down past overruns with any spare time, starting at zero after
-fill. This measures receiver pushes and excludes the GUI and capture.
+intervals at 66 copies. These timing instructions and the throughput table
+above describe the earlier two-layout geometry. Repeat them before applying
+the numbers to the seven-width search. Processing debt adds time over the
+interval and pays down past overruns with any spare time, starting at zero
+after fill. This measures receiver pushes and excludes the GUI and capture.
 
-**Earlier two-layout device measurements, 2026-12-25.** The stress test used the
+**Earlier two-layout device measurements, 2026-12-25.** These measurements do
+not qualify current seven-width search throughput. The stress test used the
 same 860,762,112 word and frequency-window choices in the ten intervals
 on each row. Times are wall seconds per incoming second after filling a
 236.544 s history. All four runs ended with zero debt and no input gaps,
@@ -2237,14 +2264,14 @@ seven- and nine-word cases passed 466 sampled comparisons on each of
 Blackwell and Radeon.
 
 The same seven-width stress geometry on the local 5650U accumulated
-4.95 s of backlog in 10.24 s (1.484 s/s). The 144 s bound above reduces
-this case to four widths spanning 135.168 s. In the subsequent 24-worker
+4.95 s of backlog in 10.24 s (1.484 s/s). This was the earlier search
+before the current public history bounds. In the subsequent 24-worker
 Automatic run on the 5650U and physical Radeon, all ten intervals kept
 up (0.772 s/s mean, 0.965 worst, no debt, 34 clean audits, 0.43% of
-scoring on the GPU). The seven-width comparison above measures the heavier
-geometry before this change.
+scoring on the GPU). These measurements are from earlier wire and receiver
+layouts. None qualify the current receiver's full multi-width search cost.
 
-A fresh four-width run on a full RTX PRO 6000 Blackwell Server Edition
+A subsequent four-width run on a full RTX PRO 6000 Blackwell Server Edition
 (97,887 MiB, MIG disabled, driver 595.112.13, CUDA 13.2.86) with an EPYC
 9554, 27.2 CPU quota, 54 workers and 188 GB RAM limit took 0.106 s/s mean
 and 0.243 worst with zero debt. The Vulkan FP32 path handled 54.15% of

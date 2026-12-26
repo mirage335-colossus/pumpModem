@@ -485,6 +485,12 @@ void uplink_tracking() {
         t.latest_end_utc=t.end_utc+15.;
         t.link.inputs.carrier_hz=carrier;
         t.link.plan=shared_satellite_plan(carrier,55,13,{});
+        // This is a fixed 4.096-second timing fixture, not an assertion
+        // about the profile the Auto planner should currently prefer.
+        const double audio=satellite_audio_hz(carrier);
+        t.link.plan.profile=matrix::Profile{.copies=8,.address_mode=matrix::AddressMode::utc,
+            .waveform=matrix::Waveform::mid_15_62,.audio_carrier_hz=audio,
+            .rf_shift_hz=carrier-audio,.absolute_carrier_hz=carrier,.coded_mfsk=true,.mfsk_looks=1};
         const auto& p=t.link.plan.profile;
         check(p.fsk_rate_hz()==62.5&&p.tone_spacing_hz()==62.5&&p.position_count()==32,
               "unexpected geometry for the short JO-97 train");
@@ -1120,8 +1126,9 @@ void planning() {
     // increasing symbol rate and by dropping redundant copies.
     const auto slower=continuous_link(rs,high,high,{3.5});
     check(slower.plan.fits&&strong.plan.fits&&strong.plan.margin_db>=13&&
-          quote.plan.profile.fsk_rate_hz()>slower.plan.profile.fsk_rate_hz()&&
-          strong.plan.profile.fsk_rate_hz()>=quote.plan.profile.fsk_rate_hz()&&
+          strong.plan.profile.fsk_rate_hz()>slower.plan.profile.fsk_rate_hz()&&
+          strong.plan.profile.copies<slower.plan.profile.copies&&
+          strong.ten_seconds<slower.ten_seconds&&
           strong.plan.profile.copies<quote.plan.profile.copies&&strong.ten_seconds<quote.ten_seconds,
           "Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
@@ -1197,12 +1204,14 @@ void waveform_tradeoff() {
     };
     const auto link=continuous_link(rs,tx,rx,{1,0,18});
     const auto control=narrow(link.inputs);
-    check(control.fits&&control.profile.position_count()==64&&control.profile.tone_spacing_hz()==31.25&&
-          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-133.12)<.001,
+    check(control.fits&&control.profile.position_count()==64&&control.profile.copies==14&&
+          control.profile.mfsk_interleave_depth()==7&&control.profile.tone_spacing_hz()==31.25&&
+          control.profile.fsk_rate_hz()==3.125&&std::abs(satellite_airtime(control.profile,1)-143.36)<.001,
           "lost the denser narrow-reference control");
     const auto& p=link.plan.profile;
-    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.tone_spacing_hz()==62.5&&
-          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-327.68)<.001&&link.plan.search.mfsk_windows()==1&&
+    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.copies==70&&
+          p.mfsk_interleave_depth()==2&&p.tone_spacing_hz()==62.5&&
+          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-358.4)<.001&&link.plan.search.mfsk_windows()==1&&
           std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
           "overlong word was given unjustified narrow-window gain");
     // The six-window 15.36 s candidate now charges all three layouts.
@@ -1211,25 +1220,34 @@ void waveform_tradeoff() {
     const auto& fast=stronger.plan.profile;
     const auto previous=narrow(stronger.inputs);
     check(previous.fits&&previous.margin_db>=18.5&&previous.profile.position_count()==32&&
+          previous.profile.copies==10&&previous.profile.mfsk_interleave_depth()==7&&
           previous.profile.mfsk_looks==4&&previous.search.mfsk_windows()==1&&
           std::abs(satellite_airtime(previous.profile,1)-20.48)<.001&&
-          stronger.plan.fits&&stronger.plan.margin_db>=18.5&&stronger.plan.margin_db<19&&fast.coded_mfsk&&
-          stronger.plan.search.mfsk_windows()==6&&fast.fsk_rate_hz()==6.25&&
-          std::abs(stronger.ten_seconds-15.36)<.001,"lost the faster banked RS-44 forecast");
+          stronger.plan.fits&&stronger.plan.margin_db>=18.5&&stronger.plan.margin_db<19&&
+          stronger.plan.profile.coded_mfsk&&stronger.plan.profile.position_count()==32&&
+          stronger.plan.profile.copies==9&&stronger.plan.profile.mfsk_looks==10&&
+          stronger.plan.profile.mfsk_interleave_depth()==7&&stronger.plan.search.mfsk_windows()==1&&
+          stronger.plan.profile.fsk_rate_hz()==6.25&&std::abs(stronger.ten_seconds-46.08)<.001,
+          "lost the interleaved RS-44 forecast");
     // Four copies at width four span 81.92 s. Their worst allowed
     // drift no longer fits a single inner window over the whole group.
     const auto guarded=continuous_link(rs,tx,rx,{1,3,19});
     const auto uplink_only=narrow(guarded.inputs);
     check(uplink_only.fits&&uplink_only.margin_db>=19&&uplink_only.profile.position_count()==32&&
+          uplink_only.profile.copies==12&&uplink_only.profile.mfsk_interleave_depth()==7&&
           uplink_only.profile.mfsk_looks==4&&
           std::abs(satellite_airtime(uplink_only.profile,1)-24.576)<.001&&
-          guarded.plan.fits&&guarded.plan.margin_db>=19&&guarded.plan.search.mfsk_windows()==1&&
-          guarded.ten_seconds>satellite_airtime(uplink_only.profile,1)&&guarded.ten_seconds<=51.2,
+          guarded.plan.fits&&guarded.plan.margin_db>=19&&guarded.plan.profile.coded_mfsk&&
+          guarded.plan.profile.copies==11&&guarded.plan.profile.mfsk_looks==10&&
+          guarded.plan.profile.mfsk_interleave_depth()==7&&guarded.plan.search.mfsk_windows()==1&&
+          std::abs(guarded.ten_seconds-56.32)<.001,
           "RS-44 reserve ignored the longer blind aperture or lost the full-window fallback");
     const auto wider=continuous_link(rs,tx,rx,{1,6,22});
     check(wider.plan.fits&&wider.plan.margin_db>=22&&wider.plan.profile.position_count()==32&&
+          wider.plan.profile.copies==10&&wider.plan.profile.mfsk_looks==4&&
+          wider.plan.profile.mfsk_interleave_depth()==7&&
           wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
-          std::abs(wider.ten_seconds-6.144)<.001,"forced narrower spacing on a faster wide path");
+          std::abs(wider.ten_seconds-20.48)<.001,"forced narrower spacing on a faster wide path");
     const auto alternate=satellite_15hz_seconds(stronger);
     check(alternate&&std::abs(*alternate-131.072)<.001&&
           continuous_link(rs,tx,rx,{1,3,18.5}).ten_seconds==stronger.ten_seconds,"comparison polluted Auto cache");
@@ -1260,15 +1278,15 @@ void relay_interruptions() {
     check(std::abs(rs.uplink_hz-ao7.uplink_hz)<(rs.bandwidth_hz+ao7.bandwidth_hz)/2&&
           matrix_interruption(rs)!=matrix_interruption(ao7),
           "Overlapping relay policy fixture is invalid");
-    check(cycle.surviving_fraction(13.99,.125)==0&&
-          std::abs(cycle.surviving_fraction(14.,.125)-3.25/14.)<1.e-12&&
+    check(cycle.surviving_fraction(55.99,.125)==0&&
+          std::abs(cycle.surviving_fraction(56.,.125)-11.75/56.)<1.e-12&&
           std::abs(matrix_interruption(rs).surviving_fraction(20.,.125)-9.75/20.)<1.e-12,
           "Finite-word survival bound lost switching or partial-tone allowance");
     const double carrier=to.uplink_hz;
     const auto clear=shared_satellite_plan(carrier,48,8,{});
     const auto gap=shared_satellite_plan(carrier,48,8,cycle);
     const auto again=shared_satellite_plan(carrier,48,8,{});
-    check(clear.fits&&gap.fits&&again.fits&&gap.word_seconds>=14&&
+    check(clear.fits&&gap.fits&&again.fits&&gap.word_seconds>=56&&
           gap.uninterrupted_margin_db&&gap.modeled_outage_fraction>0&&
           std::abs(gap.cn0_db_hz-clear.cn0_db_hz)<1.e-9&&
           *gap.uninterrupted_margin_db>gap.margin_db&&gap.margin_db>=8&&

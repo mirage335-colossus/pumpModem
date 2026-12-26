@@ -1439,16 +1439,21 @@ void interleaved_waterfall_uses_physical_tone_times() {
         }
         return receipt;
     };
-    const auto earlier=make_lane(1),later=make_lane(2);
-    earlier->detector[192].power_db.fill(18.f);
-    // Lane 1 owns the final chunk in round 6, where logical slot 192
-    // arrives last. Lane 2 is committed later but its last visit is earlier.
+    // Lane 3 owns the last tone in the final rotated stripe. Lane 4
+    // is committed later but its last physical visit is earlier.
+    const auto earlier=make_lane(3),later=make_lane(4);
+    const auto last=std::ranges::max_element(earlier->scope_tones,{},&ScopeTone::end_sample);
+    check(last!=earlier->scope_tones.end()&&last->end_sample==end&&!later->scope_tones.empty()&&
+          std::ranges::max_element(later->scope_tones,{},&ScopeTone::end_sample)->end_sample<end,
+          "Waterfall fixture lost its last physical tone");
+    earlier->detector.at(last->slot).power_db.fill(18.f);
+    const auto tone_number=std::to_string(last->slot+1);
     Waterfall waterfall;
     waterfall.configure_profile(profile);
     waterfall.push(earlier);
     waterfall.push(later);
     check(waterfall.cursor().end==end&&waterfall.cursor().receipt==earlier&&
-          waterfall.tone_caption().starts_with("Tone 193 "),
+          waterfall.tone_caption().starts_with("Tone "+tone_number+" "),
           "Matrix interleaved waterfall followed logical word order instead of the last visit");
     Waterfall replay;
     replay.configure_profile(profile);
@@ -1467,9 +1472,9 @@ void interleaved_waterfall_uses_physical_tone_times() {
     constexpr std::array<unsigned char,3> white{255,255,255};
     check(waterfall_pixel(paint_waterfall(replay,64,128),32,127)==white,
           "Matrix interleaved detector power was missing at the actual final aperture");
-    check(!replay.seek_data(end-1,2)&&replay.seek_data(end-1,1)&&
+    check(!replay.seek_data(end-1,later->ordinal)&&replay.seek_data(end-1,earlier->ordinal)&&
           replay.cursor().receipt==earlier&&replay.cursor().end==end&&
-          replay.decision_text().find("tone row 193 of 224")!=std::string::npos,
+          replay.decision_text().find("tone row "+tone_number+" of "+std::to_string(profile.tone_count()))!=std::string::npos,
           "Matrix replay could not seek an interleaved lane by physical time and logical ordinal");
 
     // Exercise the computed aperture without exact scope excerpts to
@@ -1483,13 +1488,20 @@ void interleaved_waterfall_uses_physical_tone_times() {
     tail.configure_profile(profile);
     Waterfall live;
     live.configure_profile(profile);
-    CaptureRow crossing;
-    // The final two chunks in round 1 arrive in the reverse of lane
-    // commit order. Keep the visit at the end of this capture.
-    const auto boundary=(2*group.depth-1)*symbols;
-    crossing.first_sample=epoch+(boundary-1)*profile.tone_samples();
-    live.push_live(std::move(crossing));
+    // Find adjacent visits in reverse commit order. Keep the later
+    // physical visit even when the earlier visit is committed last.
     std::vector<std::size_t> owners(group.depth*profile.tone_count());
+    for(unsigned lane=0;lane<group.depth;++lane)
+        for(std::size_t slot=0;slot<profile.tone_count();++slot)
+            owners.at(profile.mfsk_interleaved_tone(lane,slot,group.depth))=group.first+lane;
+    const auto reversed=std::ranges::adjacent_find(owners,std::ranges::greater{});
+    check(reversed!=owners.end(),"Matrix crossing fixture needs two visits in reverse lane order");
+    const auto boundary=std::size_t(reversed-owners.begin())+1;
+    CaptureRow crossing;
+    crossing.first_sample=epoch+(boundary-1)*profile.tone_samples();
+    crossing.sample_count=2*profile.tone_samples();
+    check(crossing.sample_count<=cell_samples,"Matrix crossing fixture exceeds the capture buffer");
+    live.push_live(std::move(crossing));
     for(unsigned lane=0;lane<group.depth;++lane) {
         auto receipt=std::make_shared<Receipt>();
         receipt->ordinal=group.first+lane;
@@ -1500,8 +1512,6 @@ void interleaved_waterfall_uses_physical_tone_times() {
         receipt->mfsk_lane=lane;
         receipt->mfsk_depth=group.depth;
         receipt->detector.resize(profile.tone_count());
-        for(std::size_t slot=0;slot<profile.tone_count();++slot)
-            owners.at(profile.mfsk_interleaved_tone(lane,slot,group.depth))=receipt->ordinal;
         tail.push(receipt);
         live.push(receipt);
     }
@@ -1520,7 +1530,7 @@ void interleaved_waterfall_uses_physical_tone_times() {
     auto suffix=std::make_shared<Receipt>();
     suffix->decision=Decision::data;
     suffix->score_first_sample=epoch;
-    suffix->mfsk_lane=0;
+    suffix->mfsk_lane=1;
     suffix->mfsk_depth=group.depth;
     suffix->detector.resize(symbols+11);
     Waterfall sparse;
@@ -1528,7 +1538,7 @@ void interleaved_waterfall_uses_physical_tone_times() {
     sparse.push(suffix);
     std::vector<std::size_t> visits;
     for(auto slot=profile.tone_count()-suffix->detector.size();slot<profile.tone_count();++slot)
-        visits.push_back(profile.mfsk_interleaved_tone(0,slot,group.depth));
+        visits.push_back(profile.mfsk_interleaved_tone(*suffix->mfsk_lane,slot,group.depth));
     std::ranges::sort(visits);
     for(std::size_t age=0;age<visits.size();++age) {
         sparse.select_row(age);
@@ -5883,9 +5893,9 @@ void matrix_console_applies_link_presets() {
     // the receiver's seconds per word differ between these two presets.
     constexpr double wideband_seconds=25.1728798;
     constexpr double seconds_per_copy=32.*.16;
-    check(app.field(F::matrix_copies).display_text=="28 (Auto)",
-          "UHF Auto lost the 28-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(28*seconds_per_copy));
+    check(app.field(F::matrix_copies).display_text=="30 (Auto)",
+          "UHF Auto lost the 30-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(30*seconds_per_copy));
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_automatic_mfsk("UHF with FCC FHSS",6.25,.16);
@@ -5962,7 +5972,7 @@ void matrix_console_applies_link_presets() {
           "Returning to Select preset changed the accepted link");
     const auto& eme_estimate=app.field(F::matrix_link_plan).text;
     check(eme_estimate.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos&&
-          eme_estimate.find("32 symbols · 16 ms each · 16 ms coherent integration · 0.51 s per 10-bit word")!=std::string::npos&&
+          eme_estimate.find("32 symbols · 16 ms each · up to 4-word interleaving · 16 ms coherent integration · 0.51 s per 10-bit word")!=std::string::npos&&
           eme_estimate.find("requested 3.00 dB")!=std::string::npos&&
           app.field(F::matrix_console_status).text.starts_with("FSK 62.5 Hz rate / 62.5 Hz spacing"),
           "EME Auto did not select the shorter rate while preserving its requested reserve");

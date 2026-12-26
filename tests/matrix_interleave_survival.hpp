@@ -19,17 +19,16 @@ inline void check_interleave_survival() {
     if (tones != 1280 || p.iq_rate() != 8000 || p.tone_samples() != 128 || p.mfsk_interleave_depth() != 7)
         throw std::runtime_error("RS-44 interruption check lost its 20.48 second word geometry");
 
-    // Exact minima by depth, from a lone word through a full group. A
-    // 20 s blackout used to spare only 29 tones in any leftover word.
-    // Balancing 8 as 4+4 guarantees 928 in both halves, and splitting
-    // 13 as 6+7 guarantees 1,056 in the first six and 1,088 in the rest.
+    // Worst intact tones for arbitrary sample-aligned blackouts. The
+    // previous round-chunk interleaver guaranteed 928 at depth four
+    // through 20 s and 736 at depth seven through 60 s.
     struct Fade { std::size_t seconds; std::array<std::size_t, 7> intact; };
     constexpr std::array fades{
-        Fade{ 5, {966, 1094, 1158, 1158, 1190, 1216, 1216}},
-        Fade{10, {654,  960, 1056, 1102, 1120, 1152, 1184}},
-        Fade{20, { 29,  640,  832,  928,  992, 1056, 1088}},
-        Fade{30, {  0,  320,  620,  768,  896,  928,  992}},
-        Fade{60, {  0,    0,   25,  320,  512,  640,  736}},
+        Fade{ 5, {966, 1122, 1174, 1200, 1216, 1226, 1234}},
+        Fade{10, {654,  966, 1070, 1122, 1154, 1174, 1189}},
+        Fade{20, { 29,  654,  862,  966, 1029, 1070, 1100}},
+        Fade{30, {  0,  341,  654,  810,  904,  966, 1011}},
+        Fade{60, {  0,    0,   29,  341,  529,  654,  743}},
     };
     for (std::size_t length = 1; length <= 28; ++length) {
         const std::vector<std::uint16_t> payloads(length, 173);

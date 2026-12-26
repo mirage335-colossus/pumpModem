@@ -1924,6 +1924,9 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     audio::validate_option_values(options);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
+    if (!std::isfinite(courtesy.edge_ramp_seconds) || courtesy.edge_ramp_seconds < 0 ||
+        courtesy.edge_ramp_seconds > .1)
+        throw Error("Matrix transmission edge ramp is outside its supported range.");
     std::vector<std::optional<AudioWaveform>> waveforms;
     std::vector<std::uint8_t> phases;
     // Only the current word is retained for unbounded playback. Its single-use
@@ -1937,6 +1940,28 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     if (courtesy.enabled()) phases.reserve(prepared_words);
     std::optional<std::uint64_t> opening;
     std::uint64_t prepared_address = ordinal;
+    std::uint64_t active_first_frame = 0, active_after_frame = 0;
+    std::vector<float> edge_ramp;
+    std::size_t first_active_word = 0, after_active_word = 0;
+    if (!noise && courtesy.edge_ramp_seconds > 0) {
+        const auto first = std::ranges::find_if(payloads, [](auto word) { return word != quiet_transmit_slot; });
+        const auto last = std::find_if(payloads.rbegin(), payloads.rend(),
+                                       [](auto word) { return word != quiet_transmit_slot; });
+        if (first != payloads.end()) {
+            first_active_word = static_cast<std::size_t>(first - payloads.begin());
+            const auto last_active_word = payloads.size() - static_cast<std::size_t>(last - payloads.rbegin()) - 1;
+            after_active_word = last_active_word + 1;
+            const auto count = static_cast<std::size_t>(std::llround(courtesy.edge_ramp_seconds * audio_sample_rate));
+            edge_ramp.resize(count);
+            for (std::size_t i = 0; i < count; ++i)
+                edge_ramp[i] = static_cast<float>(.5 - .5 * std::cos(std::numbers::pi * double(i) / count));
+        }
+    }
+    const auto update_edge_bounds = [&] {
+        if (edge_ramp.empty()) return;
+        active_first_frame = detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, first_active_word));
+        active_after_frame = detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, after_active_word));
+    };
     std::optional<PlaybackMonitor> monitor;
     std::optional<PlaybackProgressReporter> progress;
     std::optional<PlaybackCarrier> playback_carrier;
@@ -1952,6 +1977,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     double data_gain = amplitude;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         prepared_address = address;
+        update_edge_bounds();
         opening = opening_address;
         if(tuning) {
             if(!opening)throw Error("Missing Matrix TX tuning time.");
@@ -2071,6 +2097,28 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                     const detail::PowerEnvelope envelope(courtesy.envelope(), phases[noise || streamed ? 0 : word_index]);
                     for (std::size_t i = 0; i < count; ++i)
                         destination[i] *= static_cast<float>(playback.mix(envelope.gain(word_cursor + i, word_frames), i));
+                }
+                if (!edge_ramp.empty() && waveform) {
+                    const auto word_first = detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index));
+                    const auto first_frame = word_first + word_cursor;
+                    const auto after_frame = first_frame + count;
+                    const bool rising = first_frame < active_first_frame + edge_ramp.size() &&
+                                        after_frame > active_first_frame;
+                    const auto falling_first = active_after_frame > edge_ramp.size() ?
+                        active_after_frame - edge_ramp.size() : active_first_frame;
+                    const bool falling = after_frame > falling_first &&
+                                         first_frame < active_after_frame;
+                    if (rising || falling) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            const auto frame = first_frame + i;
+                            float gain = 1.f;
+                            if (rising && frame >= active_first_frame && frame - active_first_frame < edge_ramp.size())
+                                gain = edge_ramp[static_cast<std::size_t>(frame - active_first_frame)];
+                            if (falling && frame < active_after_frame && active_after_frame - frame <= edge_ramp.size())
+                                gain = std::min(gain, edge_ramp[static_cast<std::size_t>(active_after_frame - frame - 1)]);
+                            destination[i] *= gain;
+                        }
+                    }
                 }
                 playback.advance(count);
                 produced += count;

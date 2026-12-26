@@ -58,6 +58,137 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix tone interleaving and satellite fades, 26 December 2026
+
+Use matching builds for [multiword transmissions](matrix-modem.md#cross-word-interleaving-for-coded-mfsk).
+All checks here used local recordings or synthetic signals. The RF
+interruption patterns are engineering tests, not estimates of outage
+probability, transmitter reliability or indoor coverage.
+
+* A common visit order across lanes initially lost the first DATA
+  word. In the two-word fixture, JO-97 at 40 dB-Hz and RS-44 at
+  37 dB-Hz with 10 dB indoor loss admitted 841 as the first word
+  instead of 173. The next lane was then an erasure. Both the declared
+  channel and the moving two-leg model reproduced it. The UTC search
+  included the second address, and a one-tone displacement allowed a
+  partial match. With distinct lane permutations all six paths
+  (including RS-44 at 40 dB-Hz) delivered 173 then 841 and scored
+  completion. No added search trials or lower thresholds were needed.
+  The placement regression compares each pair of the 28 possible
+  width/lane combinations across 256 rounds. At any integer shift per
+  round, at most three of 32 corresponding visits coincide within a
+  width, nine across different widths. This checks geometry. Different
+  keyed tones can still coincide in frequency by chance.
+* The AO-7 mode-pair regression checks both a single word and four
+  words on a modeled illuminated pass. The mode B opening must leave
+  room after A for complete grouped reception, final timing support and
+  a 30 s switch guard. Separate tests reject a short window, an undersized
+  guard and an unrelated orbit. These tests cannot confirm the spacecraft
+  will be in the requested mode at either opening.
+* Stronger interleaving has a cost. The 450 MHz, 40 W, 200 dB loss
+  preset now uses 30 copies (153.6 s per word), up from 28 (143.36 s).
+  In the RS-44 continuous-relay control with six words, two 0 dBi
+  stations, 50 W and 13 dB reserve, the earlier 15 dB indoor-loss
+  case no longer qualifies. At peak the model gives 33.07 dB-Hz and
+  calls for 172.032 s. Just 80 s later it gives 31.68 dB-Hz and calls
+  for 337.92 s. No complete interval met reserve. With 13 dB of
+  indoor loss a 172.032 s train still fits. This is one forecast
+  geometry with relay gaps disabled, separate from the default pass plan.
+* The native CPU `test_matrix_interleave --fade-sweep` recovered 1,397
+  DATA words in 136 seeded replays and scored 680 quiet slots. That test
+  uses a known opening. `--pass-fades` recovered all seven single-word cases.
+  `--long-fades` separately exercised four and seven 122.88 s words and
+  four 128 s or 256 s words with onset search, one complete blackout
+  lasting 105% of one word and three 32 dB fades. The initial four cases
+  searched a clock offset but injected zero. Three more used native
+  bandlimited resampling at +93 ppm on seven 122.88 s words and ±93 ppm
+  on four 256 s words. All seven recovered every word in order and
+  closed on five quiet slots. The 1,024 s case exercises all eleven
+  clock hypotheses and can be too long for a pass.
+* The original four-cycle TO-108 floor passed one early loss sweep
+  but failed the 20 dB batch on the lane-specific ordering. Five
+  instrumented repeats isolated TO-108 (three misses). At 28 dB-Hz
+  the 28.672 s word then recovered both words in six of six uninterrupted
+  controls and only two of six interrupted replays. All four misses had
+  no admitted DATA or completion. The channel settings, UTC, search
+  window and payload stayed fixed. Background noise is fresh on every
+  run. The comparison used a 1.6 s opening every 7 s, a lost opening
+  and an 11 s, 25 dB fade. An explicit minimum of 56 s selected
+  57.344 s and passed all six interrupted trials and all six controls.
+  This motivated an eight-cycle floor for a periodic relay. The final
+  Auto plan at 48 dB-Hz before the extra 20 dB loss selected 56.32 s
+  per word. All six interrupted runs and six controls delivered both
+  words and closed on physical quiet. These are short diagnostic series
+  with a fixed gate phase, not delivery odds.
+* With that floor, `test_satellite_interruptions --loss-sweep`
+  passed all 25 two-word replays. At a fixed initial 48 dB-Hz, the test charges an additional
+  3, 6, 10, 15 or 20 dB of receiver loss without changing TX. Paths
+  include RS-44 repeated 22–27 dB fades, AO-73 drift of 70 Hz and
+  two fades, each AO-7 mode separately and TO-108 with 1.6 s on per
+  seven seconds, a missing opening and a 25 dB fade. This isolates
+  loss and interruption with one second of onset search. The regular
+  suite also recovers both signs of a JO-97 step at 80% of the declared
+  acquisition radius. These cases give no credit for an external SDR
+  frequency error beyond the operator's declared range.
+* `test_satellite_transfer --pass-replay` received word 173 with
+  five physical quiet slots and zero gaps on both TO-108 (two public
+  calendars, 286.72 s) and RS-44 (five, 491.52 s). The blind receiver
+  got no TX profile or timestamps. As in the previous replay it saw
+  37 dB-Hz when on, +97 Hz, a 230 ms UTC error and either periodic
+  gaps or a 60 s central blackout. The initial RS-44 run decoded
+  DATA but stopped after four quiet decisions. The old two-second
+  capture allowance was shorter than a single 160-look tone. The
+  replay now keeps feeding noise through the last fit neighborhood.
+* `test_satellite_transfer --timing-pass` selected AO-7 B, the largest
+  estimated aggregate work of the default public banks. The CPU-only
+  run used 24 software workers, all seven calendars and one noise stream.
+  The first 6,897,664 samples cost 0.419 s/s. Five subsequent 8,192-sample
+  intervals averaged 0.583 s/s (0.477–0.716). Across those 5.12 s each
+  calendar advanced by exactly 40,960 samples, including calendars
+  that only scored in larger batches. No DATA, gaps or exhausted searches
+  occurred. Observed process RSS was about 298 MiB at one late sample,
+  not a peak measurement. Builds and other tests ran concurrently.
+  This is a bounded measurement of blind listening. It cannot certify
+  indefinite real-time service or the cost of tracking a detected message.
+* `test_matrix_simulation` passed, including the 8 dB-Hz, +276 Hz
+  residual case. An earlier equal division of the fixed-time search
+  budget missed that control. The configured opening now assigns half
+  to width one and divides the rest across the wider layouts. Blind
+  UTC acquisition still charges its full grid. A separate hopping
+  regression was traced to charging the fixed-frequency layout count
+  before the hopping dwell was assigned.
+* The 144 and 450 MHz four-worker simulations required about 193
+  and 226 MiB respectively, including the simulated source. The tests
+  verify refusal with 192 MiB and run with 256 MiB. User workspace
+  limits and the shared CPU/GPU scheduler remain in force.
+* Local Release build, GCC 14.2, Ryzen 5 PRO 5650U, 12 logical CPUs,
+  14.9 GiB RAM, physical AMD Radeon Graphics (RADV RENOIR).
+  `test_matrix_interleave --check-gpu` passed all four combinations
+  of seven or nine words and one or six windows. Forced Vulkan
+  scoring passed 466 sampled audits with FP32 projected input.
+  Automatic used CPU alone during one cold start and shared scoring
+  on the other three. A separate comparison verified 24 peaks per
+  ring across 8,192 → 128,000 → 8,192 rows. The large six-window
+  ring exceeds the 64 MiB device lease. This check exercises row
+  gathering, wrapped history and cache restoration. It does not
+  establish a GPU speedup or qualify other adapters.
+* The [archived RS-44 experiment](matrix-satellite.md#rs-44-acquisition-replay)
+  uses its original three-copy, 40-look waveform. With explicit SDR
+  corrections of +1,615 Hz in New York and +406.25 Hz in New Mexico,
+  the 540 s replays admitted three and two DATA words respectively.
+  Neither establishes a complete reception with five quiet slots.
+  This historical waveform cannot test the new lane permutations.
+* All 60 Matrix-labelled tests passed across scoped runs. All 28
+  shared contract tests passed, most recently with
+  `./build.sh test contract --build-jobs 3 --jobs 2`. The sets overlap.
+  These runs include isolated reruns after the panel timeout and the
+  assignment timing failure during concurrent builds. Neither needed a
+  relaxed time limit. The GUI and planner checks now cover the updated
+  copy counts, the controller's interleaving indication, the latest physical
+  tone in overlapping capture rows, and the distinct cost of the
+  AO-7 ramp and path-loss rounding. This is development coverage,
+  not a release run on a single binary.
+
 ## Matrix interleaving and shared GPU scoring, 25 December 2026 UTC
 
 The [wire order](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)

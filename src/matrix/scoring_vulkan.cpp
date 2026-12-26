@@ -911,11 +911,16 @@ struct VulkanScorer final : DeviceScorer {
             // batches reuse a single row-index vector per clock trial.
             const auto descriptor = (3 + tones) * sizeof(std::uint32_t);
             const auto result = batch.windows * sizeof(MfskPeak);
-            const auto per_trial = descriptor + result;
             constexpr auto budget = workspace_limit - workspace_headroom;
-            if (vk::add(vk::add(batch.history.size(), bank_bytes), per_trial) > budget)
-                throw vk::ReceiverWorkspaceError("Matrix MFSK ring and code bank exceed Vulkan workspace");
-            const auto remaining = budget - batch.history.size();
+            // Very long striped groups can have more projected history
+            // than the device lease. In that case gather the actual rows
+            // for each claimed start, keeping all its windows together.
+            // Charge the worst case without assuming overlap across starts.
+            const bool gather = vk::add(vk::add(batch.history.size(), bank_bytes), descriptor + result) > budget;
+            const auto per_trial = descriptor + result + (gather ? tones * row_bytes : 0);
+            const auto remaining = budget - (gather ? 0 : batch.history.size());
+            if (vk::add(bank_bytes, per_trial) > remaining)
+                throw vk::ReceiverWorkspaceError("Matrix MFSK trial and code bank exceed Vulkan workspace");
             const auto base_banks = remaining >= 2 * bank_bytes + 32 * per_trial ? 2u : 1u;
             const auto limit = std::min<std::size_t>({maximum_hypothesis_batch,
                 maximum_tone_hypothesis_work / (tones * batch.windows),
@@ -944,15 +949,17 @@ struct VulkanScorer final : DeviceScorer {
             // Share the same 64 MiB storage and adapter lease as ordinary
             // energy and coherent scoring. No private device pool is created.
             SessionInputs inputs;
-            ensure_buffers({batch.history.size(), maps, limit * descriptor, limit * result}, *mfsk_pipeline, inputs);
+            const auto history_bytes = gather ? limit * tones * row_bytes : batch.history.size();
+            ensure_buffers({history_bytes, maps, limit * descriptor, limit * result}, *mfsk_pipeline, inputs);
             resident_power.reset();
             invalidate_map();
             auto started = vk::Clock::now();
-            upload_mfsk_history(batch, row_bytes, receipt);
+            if (gather) mfsk_resident.stamp.reset(); // A tile cannot satisfy a later ring cache hit.
+            else upload_mfsk_history(batch, row_bytes, receipt);
             const auto base = upload_mfsk_maps(batch, tones, bank_bytes, banks, receipt);
             receipt.upload_seconds += std::chrono::duration<double>(vk::Clock::now() - started).count();
             const Shape push{vk::narrow(tones), batch.positions, batch.capacity, batch.windows,
-                             vk::narrow(batch.history.size() / row_bytes)};
+                             vk::narrow(history_bytes / row_bytes)};
             std::vector<std::uint32_t> indices(tones);
             for (; range.count; range = next()) {
                 started = vk::Clock::now();
@@ -960,10 +967,31 @@ struct VulkanScorer final : DeviceScorer {
                 struct Table { std::uint64_t first; std::uint32_t offset, slack; };
                 std::array<Table, Profile::mfsk_clock_trials> tables{};
                 auto cursor = vk::narrow(3 * range.count);
+                const auto linear = cursor;
+                if (gather)
+                    for (std::uint32_t j = 0; j < push.tones; ++j) dest[cursor++] = j;
                 const auto last = (batch.next_row + push.rows - 1) % push.rows;
                 for (auto i = range.first; i < range.first + range.count; ++i) {
                     const auto [address, clock, row] = batch.addresses[i];
                     if (address >= batch.codes.size()) throw Error("Matrix MFSK address outside code bank");
+                    auto* view = dest + (i - range.first) * 3;
+                    view[0] = vk::narrow(base + address * (code_bytes / 4));
+                    if (gather) {
+                        // Recompute physical indices at this exact start and
+                        // clock, then use a common linear index table over
+                        // the packed rows. No host copy of the ring is needed.
+                        batch.indices(i, indices);
+                        view[1] = linear;
+                        view[2] = vk::narrow((i - range.first) * tones);
+                        auto* rows = static_cast<std::byte*>(buffers[0]->mapped) + view[2] * row_bytes;
+                        for (const auto index : indices) {
+                            if (index >= valid_rows) throw Error("Matrix MFSK index outside projected history");
+                            std::memcpy(rows, batch.history.data() + index * row_bytes, row_bytes);
+                            rows += row_bytes;
+                        }
+                        receipt.row_bytes += tones * row_bytes;
+                        continue;
+                    }
                     Table independent{};
                     auto& table = clock < tables.size() ? tables[clock] : independent;
                     if (!table.offset) {
@@ -979,8 +1007,6 @@ struct VulkanScorer final : DeviceScorer {
                     }
                     if (row < table.first || row - table.first > table.slack)
                         throw Error("Matrix MFSK shift outside projected history");
-                    auto* view = dest + (i - range.first) * 3;
-                    view[0] = vk::narrow(base + address * (code_bytes / 4));
                     view[1] = table.offset;
                     view[2] = vk::narrow(row - table.first);
                 }

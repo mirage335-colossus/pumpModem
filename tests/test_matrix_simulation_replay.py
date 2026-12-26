@@ -278,11 +278,11 @@ assert -.003 <= float(fields["radio_restart_rf_before_hz"]) < -.0025, trial
 assert .0025 < float(fields["radio_restart_rf_after_hz"]) <= .003, trial
 assert float(fields["radio_restart_duration_seconds"]) >= 3.84, trial
 assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
-assert planned["copies"] == "13" and planned["word_seconds"] == "66.56", header
+assert planned["copies"] == "14" and planned["word_seconds"] == "71.68", header
 assert float(planned["estimated_margin_db"]) >= 3., header
-# Thirteen copies use the 2.56 s UTC key grid. The restart does not
-# change the 26-slot stride or supply any of the observed quiet.
-assert fields["admitted_data_address"] == "703125000" and fields["completion_address"] == "703125026", trial
+# Charging all seven interleaving widths requires fourteen copies.
+# The restart supplies no quiet and leaves the 35 × 2.048 s stride intact.
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906285", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # The logged VHF miss had a deep, slowly varying fade across the DATA word.

@@ -424,17 +424,22 @@ BitmapSource iq_overview_source(std::vector<IQChunk> chunks, std::uint64_t first
     },BitmapSampling::continuous,{requested_width,requested_height,0,0});
 }
 // Detector rows and scope slots keep their logical indices. Within a lane
-// the rounds arrive in order, but their visit permutation depends on depth.
+// the rounds arrive in order, but each depth and lane has its own permutation.
 constexpr auto logical_visit=[] {
-    std::array<std::array<unsigned,matrix::symbols>,matrix::Profile::mfsk_max_depth+1> table{};
+    using Round=std::array<unsigned char,matrix::symbols>;
+    constexpr auto limit=matrix::Profile::mfsk_max_depth;
+    std::array<std::array<Round,limit>,limit+1> table{};
     for(unsigned depth=2;depth<table.size();++depth)
-        for(unsigned i=0;i<matrix::symbols;++i)table[depth][matrix::Profile::mfsk_visit(depth,i)]=i;
+        for(unsigned lane=0;lane<depth;++lane)
+            for(unsigned i=0;i<matrix::symbols;++i)
+                table[depth][lane][matrix::Profile::mfsk_visit(depth,i,lane)]=static_cast<unsigned char>(i);
     return table;
 }();
 
 std::size_t chronological_row(const matrix::Receipt& receipt,std::size_t count,std::size_t index) {
-    if(!receipt.mfsk_lane||receipt.mfsk_depth<2||receipt.mfsk_depth>=logical_visit.size())return index;
-    const auto& visits=logical_visit[receipt.mfsk_depth];
+    if(!receipt.mfsk_lane||receipt.mfsk_depth<2||receipt.mfsk_depth>=logical_visit.size()||
+       *receipt.mfsk_lane>=receipt.mfsk_depth)return index;
+    const auto& visits=logical_visit[receipt.mfsk_depth][*receipt.mfsk_lane];
     // When the detector retains a suffix, the initial round contains only
     // its final logical slots. Walk those slots in physical order.
     const auto partial=count%matrix::symbols;

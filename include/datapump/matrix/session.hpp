@@ -64,6 +64,10 @@ struct TransmitWindow {
 struct TransmitPower {
     AveragePower fixed;
     std::shared_ptr<const std::atomic<AveragePower>> automatic;
+    // Optional raised-cosine amplitude ramp at the first and last active
+    // sample of one finite transmission. Satellite AO-7 uses this only on
+    // keyed live messages. Zero leaves the ordinary waveform unchanged.
+    double edge_ramp_seconds = 0;
     // Optional physical-output interlock. Supply all three or none. The
     // playback worker requests readiness once after opening the device and
     // before committing a UTC start. Every nonempty PCM delivery must pass

@@ -893,7 +893,7 @@ void require_scheduled_transmit_window() {
     playback_schedule_lead = saved_lead;
 }
 
-void require_scheduled_audio_translation() {
+void require_scheduled_audio_translation(bool ao7 = false) {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -906,6 +906,7 @@ void require_scheduled_audio_translation() {
     const auto key=Crypto::temporary();
     constexpr std::array<std::uint16_t,2> words{713,81};
     TransmitPower tx;
+    tx.edge_ramp_seconds=ao7?.1:0.;
     tx.window=TransmitWindow{now-seconds(10),now+seconds(60),2,{-280.,-245.,-210.}};
     unsigned ready=0,finished=0;
     tx.ready=[&](std::stop_token){++ready;return true;};
@@ -922,18 +923,24 @@ void require_scheduled_audio_translation() {
         throw std::runtime_error("Matrix scheduled tuning missed a word or the PTT interlock");
     std::vector<double> phase(frames);
     std::vector<float> expected(frames);
+    matrix::detail::TransmissionWordContext reference(profile,key,utc_transmit_word_address(profile,start,0),
+        utc_opening_address(start,profile),words);
     for(unsigned i=0;i<2;++i) {
-        const auto plan=expected_utc_schedule(profile,key,start,i);
-        const AudioWaveform wave(profile,plan,words[i],.4f,profile.smooth_tones()?i*frames:0,
-                                 expected_train_neighbors(profile,key,words,i,0,start));
+        const auto word=reference.prepare(i);
+        const AudioWaveform wave(profile,word.schedule,word.payload,.4f,profile.smooth_tones()?i*frames:0,
+                                 word.adjacent);
         for(std::size_t j=0;j<frames;++j) {
             const double t=delay+double(i*frames+j)/audio_rate;
             phase[j]=2*std::numbers::pi*t*(-280.+.5*t);
         }
         wave.render(expected,0,phase);
-        for(std::size_t j=0;j<frames;++j)
-            if(std::abs(expected[j]-transmitted.back()[i*frames+j])>3.e-6)
-                throw std::runtime_error("Matrix Doppler phase lost UTC opening, schedule or word continuity");
+        for(std::size_t j=0;j<frames;++j) {
+            const auto edge=i?frames-j-1:j;
+            const auto factor=ao7&&edge<audio_rate/10?
+                .5-.5*std::cos(std::numbers::pi*double(edge)/(audio_rate/10)):1.;
+            if(std::abs(factor*expected[j]-transmitted.back()[i*frames+j])>3.e-6)
+                throw std::runtime_error("Matrix Doppler phase or train-edge ramp lost UTC or word continuity");
+        }
     }
     for(auto path : {std::vector<double>{0.}, {-1800.,0.}, {-900.,-900.}, {0.,NAN}}) {
         tx.window->audio_offsets_hz=path;
@@ -2313,18 +2320,22 @@ void require_extended_calibrated_transmit() {
                 " limit=" + std::to_string(report.calibrated_pep_watts));
         const auto coded_data_start = scheduled_data_time(selected);
         auto coded_schedule = expected_utc_schedule(selected, key, coded_data_start, 0);
-        // Two copies put the first round of A and B into physical word
-        // zero. Build that reference from the two original UTC addresses,
-        // independently of the transmitter's compact placement cache.
-        if (selected.copies != 2 || selected.mfsk_interleave_depth() != 2)
-            throw std::runtime_error("Calibrated PCM check lost its two-lane interleaving");
+        // Walk the first physical word independently from the compact
+        // placement cache. It contains contributions from every lane.
+        const auto depth = selected.mfsk_group(words.size(), 0).depth;
+        if (selected.copies != 2 || depth != (selected.mfsk_looks <= 2 ? 4u : 7u))
+            throw std::runtime_error("Calibrated PCM check lost its tone-level interleaving");
         const auto destination = words.front() ^ coded_schedule.word_mask;
-        for (unsigned lane = 0; lane < 2; ++lane) {
+        for (unsigned lane = 0; lane < depth; ++lane) {
             const auto source = expected_utc_schedule(selected, key, coded_data_start, lane);
             const auto masked = words[lane] ^ source.word_mask;
             for (unsigned i = 0; i < symbols; ++i) {
-                const auto visit = i == 31 ? i : (2 * i) % 31;
-                auto& placed = coded_schedule.tones[lane * symbols + visit];
+                constexpr unsigned bases[] = {0,0,6,7,9,12,16,21};
+                const auto stride = lane ? bases[depth] + lane : depth;
+                const auto visit = depth == 7 && !lane ? symbols - 1 - i : i == 31 ? i : stride * i % 31;
+                const auto index = depth * visit + (lane + Profile::mfsk_rotation(visit, depth)) % depth;
+                if (index >= coded_schedule.tones.size()) continue;
+                auto& placed = coded_schedule.tones[index];
                 placed.position[destination] = source.tones[i].position[masked];
                 placed.phase_quarters = source.tones[i].phase_quarters;
                 placed.symbol = source.tones[i].symbol;
@@ -3263,6 +3274,7 @@ int main(int argc, char* argv[]) {
         require_additive_carrier_phase();
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
             require_scheduled_audio_translation();
+            require_scheduled_audio_translation(true);
             require_average_power_courtesy();
             require_live_average_power();
             require_playback_interlock();
@@ -3815,6 +3827,7 @@ int main(int argc, char* argv[]) {
         require_playback_interlock();
         require_scheduled_transmit_window();
         require_scheduled_audio_translation();
+        require_scheduled_audio_translation(true);
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

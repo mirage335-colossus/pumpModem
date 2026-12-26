@@ -6,6 +6,7 @@
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/session.hpp"
 #include "datapump/matrix/workspace.hpp"
+#include "datapump/execution_resources.hpp"
 #include "datapump/tuning.hpp"
 #include "datapump/types.hpp"
 #include "channel_random_process.hpp"
@@ -8615,10 +8616,10 @@ void guarded_mfsk_reception() {
     const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
     const auto& p = plan.profile;
     auto search = plan_search_for_profile(link, p);
-    // Twelve copies cover the three possible interleaving widths at
-    // the specified reserve while keeping each word just over a minute.
+    // Cover seven interleaving widths, charging their acquisition trials.
+    // One extra 5.12 s round over the old three-layout plan is sufficient.
     require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && p.fsk_rate_hz() == 6.25 &&
-            p.copies == 12 && p.mfsk_interleave_depth() == 3 && plan.word_seconds <= 61.441 &&
+            p.copies == 13 && p.mfsk_interleave_depth() == 7 && plan.word_seconds <= 66.561 &&
             plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1.,
             "50 MHz Auto lost the five-bin MFSK plan");
     search.acquisition_window_samples = unsigned(.48 * p.iq_rate());
@@ -8868,7 +8869,7 @@ void matrix_satellite_carrier_tracking() {
     ordinary.satellite_carrier_tracking = false;
     const auto key = datapump::Crypto::amateur();
     unsigned rescued = 0;
-    for (const unsigned seed : {1u, 2u}) for (const int cn0 : {18, 21, 24}) {
+    for (const unsigned seed : {1u, 2u, 3u, 4u}) for (const int cn0 : {15, 18, 19, 20, 21, 24, 27}) {
         Receiver tracked(profile, key, aided), baseline(profile, key, ordinary);
         std::mt19937_64 random(seed);
         std::normal_distribution<double> noise;
@@ -8939,7 +8940,7 @@ void matrix_satellite_carrier_tracking() {
         }
     }
     require(rescued > 0, "Satellite frequency history did not rescue a paired weak DATA decision");
-    std::cout << "Satellite carrier tracking recovered " << rescued << " additional words in 6 paired trials.\n";
+    std::cout << "Satellite carrier tracking recovered " << rescued << " additional words in 28 paired trials.\n";
 
     // Exercise the long RS-44-sized profile at the declared oscillator edge.
     // The same received samples go through the ordinary and satellite paths.
@@ -8991,7 +8992,11 @@ void matrix_satellite_carrier_tracking() {
                 selected.energy_cutoff == long_search.energy_cutoff,
                 "Satellite tracking changed a public frequency or energy hypothesis");
         const auto block = long_profile.block_samples();
-        const auto sample_count = (1 + long_profile.receive_tail_slots(1, selected.quiet_slots)) * block;
+        // Until DATA establishes a singleton the idle receiver must
+        // exclude every legal width at each successive starting word.
+        const auto tail = signal ? long_profile.receive_tail_slots(1, selected.quiet_slots)
+                                 : long_profile.mfsk_interleave_depth();
+        const auto sample_count = (1 + tail) * block;
         std::vector<Sample> iq(sample_count);
         if (signal) {
             constexpr std::uint16_t payload = 341;
@@ -9418,6 +9423,21 @@ void ic7100_link_and_reception(double shift_hz) {
     search.quiet_slots = 1;
     search.keep_detector = false;
     search.keep_tone_scope = false;
+    // Keep the old 192 MiB test as an admission check. More physical
+    // interleaver history plus the simulator's two diffusion slabs need
+    // up to 256 MiB here. Never override a live receiver's budget.
+    const auto source = simulation_source_workspace_bytes(profile, 2);
+    const auto required = estimate_workspace_bytes(profile, search,
+        {.workers=search.workers, .simulation_source_bytes=source,
+         .worker_stack_bytes=datapump::execution::worker_stack_bytes()});
+    bool refused = false;
+    try { check_operation_workspace(profile, search, source); }
+    catch (const datapump::Error& error) {
+        refused = std::string_view(error.what()).find("DSP workspace") != std::string_view::npos;
+    }
+    require(profile.mfsk_interleave_depth() >= 4 && refused == (required > *search.workspace_bytes),
+            "IC-7100 stress geometry lost its multiword history or workspace guard");
+    if (refused) search.workspace_bytes = 256u * 1024 * 1024;
     for (const auto& [seed, sign, payloads, scheduled_offset, arrival_seconds] : cases) {
         // These seeds place RF near each signed tolerance edge while the
         // declared crystal clock and aperiodic oscillator motion remain active.

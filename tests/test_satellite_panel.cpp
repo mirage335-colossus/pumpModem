@@ -1001,30 +1001,30 @@ void row_diagnostics() {
               "missing raw Doppler comparison "+text);
     }
     const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
-    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 0.5s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 1.0s"),
           "RS-44 fade allowance missing or leaked to JO-97 "+line(0)+" / "+line(1));
     check(panel.select(F::satellite_relay_gaps,"off"),"cannot compare uninterrupted service");
     panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 1.0s")&&line(1).ends_with("10b 0.5s"),
+    check(line(0).ends_with("10b 1.5s")&&line(1).ends_with("10b 1.0s"),
           "Auto failed to use the full radio range "+line(0)+" / "+line(1));
     panel.select(F::satellite_power,"2");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 6.1s")&&line(1).ends_with("10b 2.0s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
           "low station cap failed to select a slower complete train "+line(0)+" / "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b 6.1s")&&line(1).ends_with("10b 2.0s"),
+    check(line(0).ends_with("10b 20.5s")&&line(1).ends_with("10b 2.0s"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
     // At 2 W the first common pass needs 31 dB of downlink credit on
     // the quarter-dB assessment grid, including the blind layout search.
     check(line(7).ends_with("10b -31 dB"),"wrong TO-108 continuous shortfall "+line(7));
-    // The bounded offset windows recover a shorter JO-97 waveform at
-    // both caps while preserving each station limit and complete train.
-    for(const auto [watts,duration]:{std::pair{"3","10b 1.5s"},std::pair{"4","10b 1.0s"}}) {
+    // Both caps now reach the same shortest JO-97 waveform after
+    // charging all the interleaved acquisition widths.
+    for(const auto [watts,duration]:{std::pair{"3","10b 1.5s"},std::pair{"4","10b 1.5s"}}) {
         panel.select(F::satellite_power,watts);panel.poll(t,true,false,false);
         check(line(1).ends_with(duration),"a usable JO-97 train was discarded at "+std::string(watts)+" W "+line(1));
     }
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
-    check(line(1).ends_with("10b 0.5s"),"stale automatic budget "+line(1));
+    check(line(1).ends_with("10b 1.0s"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),
           "manual drive retained the former individual carrier clamp "+line(0));
@@ -1934,6 +1934,64 @@ void geo_contact(bool minimum_power) {
           "satellite transfer changed the fixed Console power");
     session.close();
 }
+void ao7_paired_schedule() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_orbit,"leo");
+
+    const auto elements=builtin_elements().at(7530);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site station{30.503322,-97.801092,280};
+    const auto passes=predict_common_passes(orbit,station,station,orbit.epoch_utc(),5*86400.);
+    const auto pass=std::ranges::find_if(passes,[](const Pass& p) {
+        return p.peak_elevation_deg>=35&&p.end_utc-p.start_utc>=180.;
+    });
+    check(pass!=passes.end(),"AO-7 paired schedule has no long predicted pass");
+    const double now=pass->start_utc+5.;
+    panel.poll(now,true,false,false);
+    const auto& target=get(F::satellite_target);
+    check(std::ranges::any_of(target.options,[](const ui::Option& option) {
+        return option.id=="ao7-pair"&&option.enabled;
+    }),"AO-7 paired target option missing");
+    check(panel.select(F::satellite_target,"ao7-pair")&&
+          panel.select(F::satellite_operation,"track"),"AO-7 paired target was not selectable");
+    check(panel.queue_live(now,1,{},true),"AO-7 paired live schedule did not fit");
+    const auto* first=panel.pending();
+    check(first&&first->index<catalog().size()&&catalog()[first->index].norad==7530&&
+          !catalog()[first->index].inverting&&first->quiet==matrix::satellite_quiet_slots&&
+          first->latest_end_utc>=first->end_utc&&
+          get(F::satellite_tx_plan).text.find("then B")!=std::string::npos,
+          "AO-7 A leg or queued B summary missing");
+    const auto first_carrier=first->link.inputs.carrier_hz;
+    const auto first_start=first->start_utc;
+    const auto first_end=first->end_utc;
+    const auto first_latest_end=first->latest_end_utc;
+    const auto first_quiet=first->quiet*double(first->link.plan.profile.max_word_samples())/
+        first->link.plan.profile.iq_rate_hz();
+    check(panel.paired_next(),"AO-7 B was not retained with the queued A leg");
+    check(panel.advance_ao7(first_end+.01),
+          "AO-7 B did not arm after A playback completed");
+    const auto* second=panel.pending();
+    check(second&&catalog()[second->index].norad==7530&&catalog()[second->index].inverting&&
+          second->link.inputs.carrier_hz&&first_carrier&&
+          *second->link.inputs.carrier_hz>*first_carrier&&
+          second->start_utc>=first_latest_end+first_quiet+30.-1.e-5&&
+          second->quiet==matrix::satellite_quiet_slots&&
+          second->start_utc>=first_start,
+          "AO-7 B did not use its independent channel after the first reservation");
+    check(!panel.paired_next()&&!panel.advance_ao7(second->start_utc),
+          "AO-7 paired transition armed more than one B leg");
+    panel.finish_transfer();
+
+    check(target.selected=="ao7-pair"&&panel.queue_live(now,1,{},true)&&
+          panel.paired_next(),"AO-7 pair could not be requeued for cancellation check");
+    panel.finish_transfer("operator cancelled");
+    check(!panel.pending()&&!panel.paired_next()&&!panel.advance_ao7(now),
+          "cancelling AO-7 A left the B transmission armed");
+}
 void scheduled_contact(bool automatic,bool reduced=false) {
     using namespace std::chrono_literals;
     // Keep this clock independent of the host date, USB and wall-clock jitter.
@@ -2800,7 +2858,7 @@ int main(int argc,char** argv) {
         if(!all&&group!="--radio"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
-            plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();scheduled_contact(false,true);console_power_handoff();
+            plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
             places();station_height();gnss_station_application();geo_availability();geo_equipment();geo_contact(false);
             geo_contact(true);scheduled_contact(false);scheduled_contact(true);
         }

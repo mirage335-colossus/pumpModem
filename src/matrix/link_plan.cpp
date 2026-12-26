@@ -18,6 +18,7 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1701,13 +1702,16 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
 
 double Interruption::surviving_fraction(double word, double tone) const {
     if (!(gap_seconds > 0.)) return 1.;
-    // Require two periods, or twice the isolated fade duration.
-    if (word < 2. * std::max(gap_seconds, period_seconds)) return 0.;
+    // Four cycles still lost acquisition when a shortened opening,
+    // missed activation and deep fade coincided. Spread even a lone
+    // word over eight, still debiting a whole opening plus the phase
+    // and switching losses. This does not increase relay duty cycle.
+    if (word < std::max(2. * gap_seconds, 8. * period_seconds)) return 0.;
     double usable = word - gap_seconds - 2. * tone;
     if (period_seconds > 0.) {
         const double cycles = std::floor(word / period_seconds);
         const double tail = word - cycles * period_seconds;
-        const double worst = cycles * on_seconds + std::max(0., tail - (period_seconds - on_seconds));
+        const double worst = (cycles - 1.) * on_seconds + std::max(0., tail - (period_seconds - on_seconds));
         // Discard one placement per possible switching edge. The two
         // loss cases are alternatives, not simultaneous predictions.
         usable = std::min(usable, worst - 2. * (cycles + 1.) * tone);
@@ -2055,7 +2059,9 @@ double periodic_interleave_survival(const Profile& p, const Interruption& relay)
     std::size_t lost = 0;
     // Short messages and the last group may use any smaller width.
     // The contiguous one-word bound is checked separately.
+    const auto slots = std::size_t(std::ceil(relay.on_seconds / tone));
     for (unsigned depth = 2; depth <= p.mfsk_interleave_depth(); ++depth) {
+        const auto extra = 1 + (slots + depth - 2) / depth;
         for (unsigned lane = 0; lane < depth; ++lane) {
             for (std::size_t i = 0; i < count; ++i)
                 phases[i] = std::fmod(p.mfsk_interleaved_tone(lane, i, depth) * tone, period);
@@ -2065,8 +2071,11 @@ double periodic_interleave_survival(const Profile& p, const Interruption& relay)
                 while (end < first + count &&
                        (end < count ? phases[end] : phases[end - count] + period) - phases[first] <= lost_span)
                     ++end;
-                lost = std::max(lost, end - first);
-                if (lost == count) return 0.;
+                // At most one tone per stripe per lane. In the worst
+                // alignment a missed opening touches two partial stripes
+                // as well as all the fully covered stripes between them.
+                lost = std::max(lost, end - first + extra);
+                if (lost >= count) return 0.;
             }
         }
     }
@@ -2103,13 +2112,11 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             p.nominal_shift_hz += 50;
     }
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
-    // Reserve most of the shared search budget for the shorter, denser
-    // layouts. Cyclic gating needs many independent visits even for a
-    // short word. The public calendar builder enforces the combined cap.
-    const auto pass_share = inputs.interruption.minimum_word_seconds > 30. ? 1. / 7. :
-                            inputs.interruption.period_seconds > 0. ? .65 : .235;
+    // The satellite bank charges the actual sum of its distinct calendars.
+    // A long, deeply interleaved profile may use spare work from cheaper
+    // calendars. Each one must still be feasible on its own.
     const auto work_limit = inputs.interruption.minimum_word_seconds > 0. ?
-        short_compact_word_work_limit * pass_share : baseline.fits ? std::max(short_compact_word_work_limit,
+        short_compact_word_work_limit : baseline.fits ? std::max(short_compact_word_work_limit,
         comparable_receive_work * baseline.estimated_receiver_work) : short_compact_word_work_limit;
     const auto memory_limit = baseline.fits ? 2 * reference_workspace(baseline) :
         std::numeric_limits<std::uint64_t>::max();
@@ -2135,7 +2142,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
         for (const auto length : lengths) {
             // Keep the preferred rates whenever one is viable. On a deeper
             // link lengthen the placement without expanding the codebook.
-            if (length > 10 && candidates.size() > preceding) break;
+            if (length > 10 && candidates.size() > preceding && !inputs.interruption.minimum_word_seconds) break;
             p.mfsk_looks = length;
             p.fhss = {};
             p.copies = 1;
@@ -2213,7 +2220,13 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                 const double illuminated = 1. + std::floor(2. * side * p.mfsk_frequency_bin_hz() / p.tone_spacing_hz());
                 // The FHSS dwell is configured only after the initial margin
                 // check. Hopped DATA always uses one layout.
-                const auto single_cutoff = plan.search.energy_cutoff_for(p, true);
+                // A one-copy fixed-frequency profile now also searches
+                // striped groups. Quote the actual single-layout FHSS grid.
+                const auto single_cutoff = [&] {
+                    auto hopped = p;
+                    hopped.fhss.mode = inputs.fhss.mode;
+                    return plan.search.energy_cutoff_for(hopped, true);
+                }();
                 for (p.copies = first_copy_count; p.copies <= max_copies; ++p.copies) {
                     if (minimum > 0. && p.mean_word_seconds() < minimum) continue;
                     // When the copy count crosses a layout boundary the
@@ -2228,7 +2241,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
                     }
                     if (p.tone_count() <= minimum_tones) continue;
                     const auto active = p.tone_count() * tone_seconds(p);
-                    // Even a single word must span the design fade or two cycles.
+                    // Even a single word must span the design fade or eight cycles.
                     auto retained = inputs.interruption.surviving_fraction(active, tone_seconds(p));
                     if (retained * p.tone_count() <= minimum_tones) continue;
                     // Skip even ideally insufficient candidates before constructing
@@ -2329,10 +2342,24 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
         }
     }
     if (candidates.empty()) return {};
-    // Compare actual calendars. In a tie, prefer less emitted energy,
-    // then the faster rate (catalogue order).
-    return *std::ranges::min_element(candidates, {}, [](const LinkPlan& plan) {
-        return std::pair{plan.word_seconds, plan.tx_joules_per_bit};
+    if (inputs.interruption.minimum_word_seconds > 0.) {
+        // Adjacent holds can yield essentially the same on-air duration
+        // with very different start grids and group depths. Preserve the
+        // best spreading before economizing on simultaneous RX work.
+        const double shortest = std::ranges::min_element(candidates, {}, &LinkPlan::word_seconds)->word_seconds;
+        return *std::ranges::min_element(candidates, {}, [shortest](const LinkPlan& plan) {
+            return std::tuple{plan.word_seconds > std::max(shortest * 1.10, shortest + .512001),
+                              plan.profile.mfsk_interleave_depth() == 1,
+                              plan.estimated_receiver_work, plan.word_seconds};
+        });
+    }
+    // Prefer a striped calendar within one tenth of the shortest
+    // airtime. All candidates already satisfy the receiver-work, energy
+    // and workspace bounds. Avoid trading a large rate loss for width.
+    const double shortest = std::ranges::min_element(candidates, {}, &LinkPlan::word_seconds)->word_seconds;
+    return *std::ranges::min_element(candidates, {}, [shortest](const LinkPlan& plan) {
+        return std::tuple{plan.word_seconds > shortest * 1.10, plan.profile.mfsk_interleave_depth() == 1,
+                          plan.word_seconds, plan.tx_joules_per_bit};
     });
 }
 

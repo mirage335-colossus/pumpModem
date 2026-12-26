@@ -49,6 +49,9 @@ struct SatelliteTransfer {
     // Other simulated paths retain the caller's configured arrival delay.
     std::optional<double> propagation_seconds{};
     satellite::UplinkTarget target=satellite::UplinkTarget::normal;
+    // Average receive-energy loss from the AO-7 keyed edge envelope. The
+    // simulator restores this before applying the sample-domain ramp.
+    double edge_ramp_loss_db=0;
     // Independent minima across the reserved interval (including launch
     // slack). These are forecasts. No incoming message or report is used.
     double min_margin_db=0;
@@ -109,4 +112,7 @@ SatellitePassAssessment assess_transfer(const satellite::Orbit&,SatelliteOpportu
     std::size_t payload_words,unsigned quiet,std::optional<unsigned> repeats={},
     SatelliteSchedule schedule=SatelliteSchedule::simulated);
 void apply_transfer(matrix::Simulation&,const SatelliteTransfer&);
+// Fraction of nominal mean RF energy retained by the AO-7-specific 100 ms
+// raised-cosine amplitude ramps at the two edges of one keyed train.
+double ao7_edge_ramp_energy_fraction(double duration_seconds);
 }

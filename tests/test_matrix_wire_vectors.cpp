@@ -2191,11 +2191,11 @@ void check_low_band_auto() {
     link.path_loss_db = 140.;
     link.noise_dbm_hz = -146.;
     link.reserve_db = 3.;
-    // At 3.3 mW the 11-copy calendar no longer covers the full blind
-    // interleaver search at 3 dB reserve. Bound it to one more copy and
-    // exercise the sub-minute calendar immediately above that boundary.
-    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.5, 6.25, 60.},
-                                         {3.3, 6.25, 61.44}, {1., 6.25, 500.}}) {
+    // Charge all blind layouts. Check both sides of the sub-minute
+    // transition (11 to 12 copies) and keep the original weaker links.
+    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.6, 6.25, 56.32},
+                                         {3.5, 6.25, 61.44}, {3.3, 6.25, 66.56},
+                                         {1., 6.25, 517.12}}) {
         link.transmit_dbm = 10. * std::log10(mw);
         const auto plan = plan_link(link, utc);
         require(plan.fits && plan.margin_db >= link.reserve_db && plan.word_seconds <= limit &&
@@ -2249,7 +2249,7 @@ void check_preferred_rates() {
     // must select the same schedule. Cross every preferred rate in turn.
     double previous = weak.word_seconds;
     for (const auto [gain, rate] : {std::pair{6., 6.25}, {10., 6.25}, {16., 15.625},
-                                   {19., 15.625}, {22., 31.25}, {27., 62.5}}) {
+                                   {19., 15.625}, {22., 31.25}, {27., 31.25}, {28., 62.5}}) {
         auto loss = hf, power = hf, noise = hf, margin = hf;
         loss.path_loss_db -= gain;
         power.transmit_dbm += gain;
@@ -2622,29 +2622,35 @@ void check_denser_mfsk_wire(const datapump::Crypto& key) {
         .shift_oscillator = "ic-7100", .spread = "hf-best", .carrier_slew_hz_per_second = 1.};
     in.allow_dense_mfsk = true;
     const auto plan = plan_link(in, {.address_mode = AddressMode::utc});
+    auto wide_only = in;
+    wide_only.allow_dense_mfsk = false;
+    const auto control = plan_link(wide_only, {.address_mode = AddressMode::utc});
     require(plan.fits && plan.profile.coded_mfsk && plan.profile.tone_spacing_hz() == 31.25 &&
-            plan.word_seconds <= 307.2 && plan.margin_db >= 13. && plan.estimated_receiver_work <= 1.,
+            plan.profile.mfsk_interleave_depth() == 3 && plan.profile.copies == 32 &&
+            control.fits && control.margin_db >= in.reserve_db && plan.word_seconds < control.word_seconds &&
+            plan.word_seconds <= 327.68 && plan.margin_db >= 13. && plan.estimated_receiver_work <= 1.,
             "Auto did not admit the shorter qualified dense MFSK calendar");
     auto overhead = in;
     overhead.path_loss_db = 189.;
     overhead.carrier_hz = 145965000.;
     overhead.shift_hz = *overhead.carrier_hz - grid_center_hz;
     overhead.nominal_rf_shift_hz = overhead.shift_hz;
-    // The four-copy dense calendar must now cover four blind layouts.
-    // At the original 189 dB its margin falls below the 13 dB reserve.
+    // Widening the blind history makes the four-copy dense calendar
+    // less competitive. Keep both points on the original reserve curve.
     const auto guarded = plan_link(overhead, {.address_mode = AddressMode::utc});
     require(guarded.fits && guarded.profile.coded_mfsk && guarded.word_seconds <= 24.576 &&
             guarded.margin_db >= overhead.reserve_db && guarded.estimated_receiver_work <= 1.,
             "Auto failed to meet the satellite reserve after charging for interleaving");
-    // Just inside the five-look admission boundary, keep checking the
-    // exact original calendar with the full receiver and reserve limits.
+    // Under the same path assumptions the second point still saves a
+    // complete round while covering all seven interleaved layouts.
     overhead.path_loss_db = 188.77;
     const auto faster = plan_link(overhead, {.address_mode = AddressMode::utc});
-    require(faster.fits && faster.profile.tone_spacing_hz() == 31.25 &&
-            faster.profile.fsk_rate_hz() == 6.25 && faster.profile.mfsk_looks == 5 &&
-            faster.profile.copies == 4 && faster.word_seconds <= 20.48 &&
+    require(faster.fits && faster.profile.tone_spacing_hz() == 62.5 &&
+            faster.profile.fsk_rate_hz() == 15.625 && faster.profile.mfsk_looks == 4 &&
+            faster.profile.mfsk_interleave_depth() == 7 && faster.word_seconds < guarded.word_seconds &&
+            faster.profile.copies == 11 && faster.word_seconds <= 22.528 &&
             faster.margin_db >= overhead.reserve_db && faster.estimated_receiver_work <= 1.,
-            "Auto missed the matched five-look satellite DATA calendar");
+            "Auto missed the shorter interleaved satellite DATA calendar");
     auto broad = in;
     broad.shift_hz = 435110000.;
     const auto uhf = plan_link(broad, {.address_mode = AddressMode::utc});

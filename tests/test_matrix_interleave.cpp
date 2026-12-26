@@ -2,6 +2,8 @@
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/session.hpp"
 #include "matrix/coded_mfsk.hpp"
+#include "matrix/scoring.hpp"
+#include "matrix/fractional.hpp"
 #include "matrix_blind_timing.hpp"
 #include "matrix_interleave_survival.hpp"
 #include "matrix/tone_observation.hpp"
@@ -67,14 +69,15 @@ std::vector<Sample> transmit(const Profile& p, const Crypto& key, std::span<cons
         check(group == p.mfsk_group(payloads.size(), i), "Unbalanced final MFSK groups");
         const auto [first, depth] = group;
         for (std::size_t c = 0; c < p.copies; ++c) {
-            // Rotate each round to avoid repeatedly hitting a periodic relay gap.
-            const auto rotation = p.copies == 2 ? 0 : depth % 2 ? 2 : depth - 1;
-            const auto chunk = first * p.copies + depth * c + (i - first + rotation * c) % depth;
             for (std::size_t t = 0; t < symbols; ++t) {
-                const auto within = depth == 7 ? symbols - 1 - t :
-                                    t == symbols - 1 ? t : depth * t % (symbols - 1);
-                expected[chunk * symbols + within] = selected_tone(schedule.tones[c * symbols + t],
-                                                                 payloads[i] ^ schedule.word_mask);
+                constexpr unsigned bases[] = {0,0,6,7,9,12,16,21};
+                const auto stride = i == first ? depth : bases[depth] + i - first;
+                const auto within = depth == 7 && i == first ? symbols - 1 - t :
+                                    t == symbols - 1 ? t : stride * t % (symbols - 1);
+                const auto stripe = c * symbols + within;
+                const auto lane = (i - first + Profile::mfsk_rotation(stripe, depth)) % depth;
+                expected[first * p.tone_count() + stripe * depth + lane] =
+                    selected_tone(schedule.tones[c * symbols + t], payloads[i] ^ schedule.word_mask);
             }
         }
     }
@@ -321,7 +324,7 @@ void check_pass_fades() {
     constexpr std::array<std::uint16_t, 1> data{173};
     const auto tx = transmit(p, key, data);
     const auto hz = std::size_t(p.iq_rate());
-    check(hz == 8000 && p.tone_samples() == 1280 && tx.size() == 1'802'240 && p.mfsk_interleave_depth() == 1,
+    check(hz == 8000 && p.tone_samples() == 1280 && tx.size() == 1'802'240 && p.mfsk_group(1, 0).depth == 1,
           "Single-word fade check lost its 225.28 s, 6.25 Bd geometry");
     struct Case { const char* name; Blackout fade; };
     const std::array cases{
@@ -433,6 +436,37 @@ void check_periodic_relay(const Crypto& key) {
     }
 }
 
+// In blind UTC acquisition the same address can appear in more than
+// one lane's search. No translation should make the order of visits in
+// one lane look like the other. Count exact coincidences at every
+// displacement, separately for every round of the longest short profile.
+void check_lane_ambiguity() {
+    constexpr Profile p{.copies=256,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
+    constexpr int span = Profile::mfsk_max_depth * symbols;
+    for (unsigned round = 0; round < p.copies; ++round) {
+        std::array<std::array<int,symbols>,28> offsets{};
+        std::array<unsigned,28> widths{};
+        unsigned count = 0;
+        for (unsigned depth = 1; depth <= Profile::mfsk_max_depth; ++depth) {
+            for (unsigned lane = 0; lane < depth; ++lane) {
+                widths[count] = depth;
+                auto& row = offsets[count];
+                for (unsigned i = 0; i < symbols; ++i)
+                    row[i] = int(p.mfsk_interleaved_tone(lane,round*symbols+i,depth) - round*symbols*depth);
+                for (unsigned other = 0; other < count; ++other) {
+                    std::array<unsigned char,2*span> matches{};
+                    for (unsigned i = 0; i < symbols; ++i) {
+                        const auto index = span + row[i] - offsets[other][i];
+                        check(++matches.at(index) <= (depth == widths[other] ? 3 : 9),
+                              "A shifted MFSK lane can impersonate another layout");
+                    }
+                }
+                ++count;
+            }
+        }
+    }
+}
+
 void check_clock_work() {
     Profile p{.copies = 7, .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 1};
     for (unsigned c : {1u, 2u, 6u, 7u, 8u, 9u, 40u, 66u, 80u, 160u}) {
@@ -445,6 +479,8 @@ void check_clock_work() {
             check(trials % 2 && trials >= previous && trials <= Profile::mfsk_clock_trials &&
                   (trials > 1 || slip <= .5) && p.mfsk_slopes_for(0, d) == 1,
                   "MFSK clock grid lost its center, displacement coverage or public bound");
+            if (limit > 1 && trials > 1)
+                check(slip / (trials - 1) <= 1.5, "Clock grid undercovers an intermediate layout");
             previous = trials;
             sum += trials;
         }
@@ -457,7 +493,8 @@ void check_clock_work() {
     check(clock.energy_cutoff_for(p, true) > layouts,
           "Acquisition ignored the extra clocks in a long block with a one-clock short layout");
     p.copies = 1;
-    check(clock.energy_cutoff_for(p, true) < layouts, "Single-layout cutoff charged for another layout");
+    check(p.mfsk_interleave_depth() == 4 && p.mfsk_search_count(100) == 4,
+          "Single-copy acquisition omitted possible tone-striped layouts");
     p.mfsk_looks = 160;
     p.copies = 173;
     check(p.mfsk_interleave_depth() == 1 && p.mfsk_history_span() == p.max_word_samples() &&
@@ -599,10 +636,9 @@ void check_interleaving() {
         // Erase lane zero of the second group in physical time. A miss on
         // that lane must not hide the remaining lanes or close the message.
         const auto [first, depth] = expected_group(hf, n, n - 1);
-        const auto chunk = symbols * hf.tone_samples();
-        for (std::size_t c = 0; c < hf.copies; ++c) {
-            const auto pos = first * hf.block_samples() + (depth * c + (2 * c) % depth) * chunk;
-            std::fill_n(strong.begin() + pos, chunk, Sample{});
+        for (std::size_t i = 0; i < hf.tone_count(); ++i) {
+            const auto pos = first * hf.block_samples() + hf.mfsk_interleaved_tone(0, i, depth) * hf.tone_samples();
+            std::fill_n(strong.begin() + pos, hf.tone_samples(), Sample{});
         }
         receive(hf, key, strong, two_groups, 15317, satellite_quiet_slots, Trial::erased_lane);
     }
@@ -625,8 +661,7 @@ void check_interleaving() {
     std::fill_n(interior.begin() + 3 * w, w, Sample{});
     std::fill_n(interior.begin() + 11 * w + w / 4, w / 2, Sample{});
     receive(hf, key, interior, thirteen, 34777, 2);
-    // Depth two is the only interleaved profile that cannot avoid a
-    // singleton for an odd number of words. Its last word closes normally.
+    // A two-copy train can now spread three words over all its airtime.
     hf.copies = 2;
     const auto pair = std::span(tail).first(2);
     auto middle = transmit(hf, key, pair);
@@ -634,12 +669,25 @@ void check_interleaving() {
     receive(hf, key, middle, pair, 15212, 1);
     const auto three = std::span(tail).first(3);
     receive(hf, key, transmit(hf, key, three), three, 276, 1);
+    hf.copies = 1;
+    for (const auto n : {2u, 3u, 7u, 9u}) {
+        const auto one = std::span(tail).first(n);
+        receive(hf, key, transmit(hf, key, one), one, 371 + n, 2);
+    }
+    // At the projected-history limit a three-word message ends in
+    // a singleton. It must still follow the striped pair and close.
+    hf.copies = 96;
+    check(hf.mfsk_interleave_depth() == 2 && hf.mfsk_group(3, 2).depth == 1,
+          "Expected a two-lane group with an odd singleton tail");
+    receive(hf, key, transmit(hf, key, three), three, 276, 2);
     for (const auto copies : {7u, 8u}) {
         hf.copies = copies;
         for (const auto n : {2u, 7u, 9u, 14u}) check_restart(hf, key, std::span(tail).first(n));
     }
     check_periodic_relay(key);
 }
+#include "matrix_long_interleave.hpp"
+#include "matrix_interleave_large_ring.hpp"
 } // namespace
 
 int main(int argc, char** argv) {
@@ -656,17 +704,23 @@ int main(int argc, char** argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-gpu") {
             check_scoring(true);
+            check_large_ring();
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--fade-sweep") {
             check_fade_sweep();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--long-fades") {
+            check_long_interleave();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--pass-fades") {
             check_pass_fades();
             return 0;
         }
-        check(argc == 1, "Expected no arguments, --check-gpu, --fade-sweep, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check(argc == 1, "Expected no arguments, --check-gpu, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check_lane_ambiguity();
         check_clock_work();
         check_interleave_survival();
         check_scoring(false);

@@ -83,7 +83,7 @@ void expect_complete(const matrix::LinkPlan& plan,matrix::Simulation sim) {
 }
 
 void check_cycle_bound(const matrix::LinkPlan& plan) {
-    check(plan.fits&&plan.word_seconds>=14,"TO-108 waveform does not span two cycles");
+    check(plan.fits&&plan.word_seconds>=56,"TO-108 waveform does not span eight cycles");
     // Independent whole-tone check. A simple seven-copy stride with 1.024 s
     // copies can put a lane entirely inside the recurring 5 s blackout.
     // Test every phase at which a switching edge can touch a tone boundary.
@@ -101,7 +101,9 @@ void check_cycle_bound(const matrix::LinkPlan& plan) {
                     const auto t=(phase+tone*p.mfsk_interleaved_tone(lane,i,depth))%(7*rate);
                     if(t>0&&t+tone<2*rate)++usable;
                 }
-                least=std::min(least,usable);
+                const auto opening=(2*rate+tone-1)/tone;
+                const auto reserve=1+(opening+depth-2)/depth;
+                least=std::min(least,usable>reserve?usable-reserve:0);
             }
         }
     }
@@ -206,17 +208,112 @@ void scheduled_cycle() {
 void step() {
     const auto& relay=mode(43803);
     const auto plan=shared_satellite_plan(relay.uplink_hz,48,8,matrix_interruption(relay,1.));
-    matrix::Simulation sim;
-    // The frequency changes during the interruption near the end of word one.
+    const double jump=.8*plan.search.carrier_radius_hz;
+    check(jump>0&&jump<plan.search.carrier_radius_hz,"JO-97 jump left the declared acquisition range");
+    // Both signs occur after a brief dropout, within one keyed train and
+    // inside the acquisition radius advertised by this plan.
     const double at=plan.word_seconds-.5;
-    sim.path_gains={{{at,1.},std::nullopt}};
-    sim.path_frequencies={{0,0},{at+.49,0},{at+.51,90}};
-    expect_complete(plan,sim);
+    for(const double sign:{-1.,1.}) {
+        matrix::Simulation sim;
+        sim.path_gains={{{at,1.},std::nullopt}};
+        sim.path_frequencies={{0,0},{at+.49,0},{at+.51,sign*jump}};
+        expect_complete(plan,sim);
+    }
+}
+
+void severe_satellite_paths(double extra_loss_db=0.) {
+    // Fix the TX geometry, then reduce only the simulated ground C/N0.
+    // The receiver must not be handed a new waveform for each loss.
+    const auto stressed=[&](const satellite::Mode& relay,matrix::LinkPlan tx,matrix::Simulation sim) {
+        tx.cn0_db_hz-=extra_loss_db;
+        const auto result=run(tx,std::move(sim));
+        if(result.premature||result.completions!=1||!std::ranges::equal(result.decoded,payloads)) {
+            std::cerr<<"NORAD "<<relay.norad<<" at "<<relay.uplink_hz<<" Hz, "<<tx.word_seconds
+                     <<" s/word, "<<extra_loss_db<<" dB extra loss, "<<result.completions
+                     <<" completions, DATA count "<<result.decoded.size()<<'\n';
+            throw std::runtime_error("Interrupted replay failed to recover both words and close");
+        }
+    };
+    // These cases intentionally exceed the single-gap defaults in the
+    // planner. They exercise the rendered waveform and the native blind
+    // receiver rather than only checking the predicted retained energy.
+    const auto& rs44=mode(44909);
+    auto plan=shared_satellite_plan(rs44.uplink_hz,48,8,matrix_interruption(rs44,20.));
+    matrix::Simulation fades;
+    fades.path_gains={{{2.5,14.},-23.},{{plan.word_seconds+1.0,17.},-27.},
+                      {{1.65*plan.word_seconds+3.0,12.},-22.}};
+    stressed(rs44,plan,fades);
+
+    // AO-73's temperature-driven displacement is a separate concern from
+    // fades. A residual linear motion after the modeled correction checks
+    // that the tones remain trackable during a long word.
+    const auto& ao73=mode(39444);
+    plan=shared_satellite_plan(ao73.uplink_hz,48,8,matrix_interruption(ao73,10.));
+    matrix::Simulation thermal;
+    thermal.path_gains={{{1.5,13.},-22.},{{plan.word_seconds+2.,10.},-24.}};
+    thermal.path_frequencies={{0.,0.},{plan.word_seconds,35.},{2*plan.word_seconds,70.}};
+    stressed(ao73,plan,thermal);
+
+    // TO-108 combines a shorter, phase-shifted gate with one fully erased
+    // opening and a separate deep fade. The receiver still needs the real
+    // quiet tail after the train before it can report completion.
+    const auto& to108=mode(44881);
+    plan=shared_satellite_plan(to108.uplink_hz,48,8,matrix_interruption(to108));
+    matrix::Simulation compound;
+    constexpr double period=7., on=1.6, phase=5.75;
+    compound.relay_cycle=matrix::SimulationRelayCycle{period,on,phase};
+    double lost_opening=std::fmod(period-phase,period);
+    while(lost_opening<plan.word_seconds*.75)lost_opening+=period;
+    check(lost_opening+on<2*plan.word_seconds,"TO-108 lost opening is outside the keyed train");
+    compound.path_gains={{{plan.word_seconds*.18,11.},-25.},
+                         {{lost_opening,on+.1},std::nullopt}};
+    stressed(to108,plan,compound);
+
+    // AO-7 A and B are mutually exclusive operating modes. Each branch must
+    // work as an independently selected path through a stressed pass. Do not
+    // model them as simultaneous diversity on one radio or one spacecraft.
+    std::vector<const satellite::Mode*> ao7;
+    for(const auto& candidate:satellite::catalog())
+        if(candidate.norad==7530)ao7.push_back(&candidate);
+    check(ao7.size()==2&&ao7[0]->uplink_hz!=ao7[1]->uplink_hz&&
+          ao7[0]->inverting!=ao7[1]->inverting,"AO-7 A/B mode identity was lost");
+    for(unsigned i=0;i<ao7.size();++i) {
+        plan=shared_satellite_plan(ao7[i]->uplink_hz,48,8,matrix_interruption(*ao7[i],10.));
+        matrix::Simulation mode_path;
+        mode_path.path_gains=i==0?std::vector<matrix::SimulationPathGain>{{{3.,10.},-24.}}:
+                                     std::vector<matrix::SimulationPathGain>{{{plan.word_seconds+1.,12.},-26.}};
+        stressed(*ao7[i],plan,mode_path);
+    }
 }
 }
 
 int main(int argc, char** argv) {
     try {
+        if(argc==2 && std::string_view(argv[1])=="--loss-sweep") {
+            for(double db:{3.,6.,10.,15.,20.}) {
+                severe_satellite_paths(db);
+                std::cout<<"Five stressed paths recovered at "<<db<<" dB additional RX loss"<<std::endl;
+            }
+            return 0;
+        }
+        if(argc==2 && std::string_view(argv[1])=="--calendars") {
+            SatelliteSettings settings{40,12,13};
+            settings.fill_pass=true;
+            for(const auto& m:satellite::catalog()) {
+                if(!pass_data_target(m))continue;
+                double total=0;
+                for(const auto& plan:pass_receive_plans(m,m.uplink_hz+matrix_channel(m).offset_hz,settings)) {
+                    const auto& p=plan.profile;
+                    total+=plan.estimated_receiver_work;
+                    std::cout<<m.norad<<" up="<<m.uplink_hz<<" word="<<plan.word_seconds
+                             <<" copies="<<p.copies<<" looks="<<p.mfsk_looks<<" positions="<<p.position_count()
+                             <<" depth="<<p.mfsk_interleave_depth()<<" work="<<plan.estimated_receiver_work
+                             <<" retained="<<1-plan.modeled_outage_fraction<<" total="<<total<<'\n';
+                }
+                check(total>0.&&total<=1.,"No bounded satellite bank");
+            }
+            return 0;
+        }
         if (const auto compute=matrix::test::timing_compute(argc,argv)) {
             // Use the planner's actual aperture and adaptive group widths.
             for (auto [norad,cn0] : {std::pair{44909,28},std::pair{44881,33}}) {
@@ -230,13 +327,14 @@ int main(int argc, char** argv) {
             return 0;
         }
         continuous_replay=argc==2&&std::string_view(argv[1])=="--continuous-replay";
-        check(argc==1||continuous_replay,"Expected no arguments, --continuous-replay, --timing, --timing-auto or --timing-gpu");
+        check(argc==1||continuous_replay,"Expected no arguments, --loss-sweep, --calendars, --continuous-replay, --timing, --timing-auto or --timing-gpu");
         const auto baseline=shared_satellite_plan(mode(44909).uplink_hz,48,8,{});
         expect_complete(baseline,{});
         cycle();
         scheduled_cycle();
         fading();
         step();
+        severe_satellite_paths();
         std::cout<<"Satellite interruption replays passed\n";
         return 0;
     } catch(const std::exception& e) {

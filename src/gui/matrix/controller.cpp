@@ -769,7 +769,7 @@ struct Controller::Impl {
         datapump::Crypto key;
         std::optional<std::string> device;
         double previous_tick, pair_until;
-        bool opening_seen=false;
+        bool opening_seen=false,cancel_requested=false;
         std::string_view waiting_for{};
     };
     std::optional<ScheduledTx> scheduled_tx;
@@ -2700,6 +2700,9 @@ struct Controller::Impl {
         live_listener=false;
     }
     void stop_playback() {
+        // The audio thread can have already posted a successful drain.
+        // Cancellation still disarms any remaining AO-7 leg before poll.
+        if(scheduled_tx&&transmit_worker)scheduled_tx->cancel_requested=true;
         if(playback.joinable())playback.request_stop();
         transmit_fhss_active=false;
         auto& display=fields[index(Field::matrix_link_rf_shift)].transient_text;
@@ -5011,9 +5014,21 @@ void Controller::poll(bool satellite_visible) {
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
         if(impl_->scheduled_tx) {
-            if(!result.cancelled&&result.error.empty())impl_->consume_scheduled_draft();
-            impl_->clear_pass(!result.error.empty()?"Scheduled TX failed · "+result.error:
-                result.cancelled?"Scheduled TX cancelled.":"Scheduled TX playback complete · delivery unconfirmed.");
+            const bool cancelled=result.cancelled||impl_->scheduled_tx->cancel_requested;
+            const bool played=!cancelled&&result.error.empty();
+            const bool paired=impl_->satellites.paired_next();
+            if(played&&paired&&impl_->satellites.advance_ao7(impl_->satellite_clock())) {
+                // Only an explicitly queued pair can reach this transition.
+                // B gets a fresh launch check and its own UTC addresses.
+                impl_->scheduled_tx->opening_seen=false;
+                impl_->scheduled_tx->waiting_for={};
+                impl_->satellite_attempt.reset();
+            } else {
+                if(played&&!paired)impl_->consume_scheduled_draft();
+                impl_->clear_pass(!result.error.empty()?"Scheduled TX failed · "+result.error:
+                    cancelled?"Scheduled TX cancelled.":paired?"AO-7 A played · B cancelled.":
+                    "Scheduled TX playback complete · delivery unconfirmed.");
+            }
         }
         const bool was_noise=std::exchange(impl_->noise_worker,false);
         impl_->transmit_console_link.reset();
@@ -6429,7 +6444,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
         if(pass) {
             inter_message_quiet_slots=pass->repeats?pass->quiet:0;
             words=pass->repeats?datapump::matrix::acquisition_train(impl_->pass_words,pass->repeats,
-                inter_message_quiet_slots,impl_->pass_private):std::move(impl_->pass_words);
+                inter_message_quiet_slots,impl_->pass_private):
+                impl_->satellites.paired_next()?impl_->pass_words:std::move(impl_->pass_words);
         } else if(command==Command::matrix_transmit&&!impl_->queued_words.empty()) {
             words=std::exchange(impl_->queued_words,{});
             inter_message_quiet_slots=std::exchange(impl_->queued_inter_message_quiet_slots,0);

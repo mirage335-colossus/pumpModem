@@ -54,7 +54,7 @@ void check_matrix_pass_bank() {
             matrix::utc_transmit_word_address(send, opening, 0), matrix::utc_opening_address(opening, send), words);
         const auto block = send.block_samples();
         const auto prefix = send.iq_rate() / 50;
-        std::vector<matrix::Sample> iq(prefix + block * (words.size() + matrix::satellite_quiet_slots + 2));
+        std::vector<matrix::Sample> iq(prefix + block * (words.size() + send.receive_tail_slots(words.size(), matrix::satellite_quiet_slots) + 2));
         for (std::size_t i = 0; i < words.size(); ++i) {
             const auto word = tx.prepare(i);
             matrix::modulate_into(send, word.schedule, word.payload,
@@ -247,7 +247,13 @@ void replay_pass(int norad) {
     // both the periodic outage and the final, physically scored silence.
     std::normal_distribution<float> noise(0.f,float(std::sqrt(rate*.5*std::pow(10.,-3.7))));
     std::array<matrix::Sample,8192> block;
-    const auto limit=prefix+iq.size()+p.block_samples()*p.receive_tail_slots(1,matrix::satellite_quiet_slots)+rate*2;
+    // Keep sampling real receiver noise past the last quiet window.
+    // As in simulate(), allow for the tracked fit and a late opening.
+    // A 160-look tone alone now exceeds the old two-second allowance.
+    const auto guard=2*(p.tone_samples()+plans.front().search.tracking_radius_steps(p)*
+                        p.acquisition_step_samples());
+    const auto limit=prefix+iq.size()+p.block_samples()*p.receive_tail_slots(1,matrix::satellite_quiet_slots)
+        +std::max<std::size_t>(rate*2,guard);
     unsigned decoded=0,quiet=0,completed=0;
     std::cout<<mode.name<<" blind calendars="<<plans.size()<<" DATA_s="<<transfer->link.plan.word_seconds<<std::endl;
     for(std::size_t sent=0;sent<limit&&!completed;sent+=block.size()) {

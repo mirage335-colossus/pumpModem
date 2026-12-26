@@ -1,5 +1,6 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "ao7_diversity.hpp"
 #include "../satellite_ft_activity.hpp"
 #include "../satellite_views.hpp"
 #include "../satellite_power.hpp"
@@ -486,6 +487,10 @@ bool SatellitePanel::refresh_predictions(double utc,bool force,bool replan) {
                 c.correction!=correction(id,transfer_->start_utc))&&c.choices==live_choices()&&
                 c.site==*predictions_.site&&c.radius==predictions_.radius_miles&&
                 c.destination==destination()&&c.offset==offset(transfer_->index)) {
+                // Updated predictions must never cause a completed A to replay.
+                if(field(F::satellite_target).selected=="ao7-pair"&&!second_mode_) {
+                    finish_transfer("AO-7 B cancelled · predictions changed.");return false;
+                }
                 const auto context=c;
                 clear_reservation();
                 if(!schedule(SatelliteSchedule::conditional,utc,context.words,context.repeats,false,
@@ -640,6 +645,8 @@ bool SatellitePanel::automatic_ptt(bool noise) const {
 }
 matrix::TransmitPower SatellitePanel::transmit_power(bool noise,bool allow_drive) {
     auto power=live_courtesy_?matrix::TransmitPower(live_courtesy_->level):matrix::TransmitPower(manual_courtesy());
+    if(!noise&&active_&&*active_<catalog().size()&&catalog()[*active_].norad==7530)
+        power.edge_ramp_seconds=.1;
     if(transmitting_watts_&&monitor_) {
         // These callbacks belong to this one physical playback, never to
         // a receiver, simulation, preview, manual-dials or Console stream.
@@ -814,7 +821,8 @@ bool SatellitePanel::protect_matrix(std::size_t i,double utc) {
     const auto& p=entries_[i].position;
     if(!p||p->elevation_deg<0||mode.receive_only()||!satellite_in_bands(mode,bands()))return false;
     if(mode.norad==7530&&sunlight_fraction(*p,utc)==0)return false;
-    if(field(F::satellite_pass_use).selected!="auto"||field(F::satellite_relay_gaps).selected=="off")
+    const bool paired=field(F::satellite_target).selected=="ao7-pair";
+    if(!paired&&(field(F::satellite_pass_use).selected!="auto"||field(F::satellite_relay_gaps).selected=="off"))
         return true; // No shared central DATA calendar was selected.
     auto orbit=orbits_.at(mode.norad);
     const auto site=*predictions_.site;
@@ -839,6 +847,9 @@ bool SatellitePanel::protect_matrix(std::size_t i,double utc) {
         it=protected_passes_.insert_or_assign(mode.norad,std::move(next)).first;
     }
     const auto& slot=it->second;
+    // Both modes have identical sky positions. A simple elevation
+    // tie-break would never visit B. An admitted word retains RX priority.
+    if(paired)return slot.pass&&mode.inverting==(utc>=slot.pass->peak_utc);
     return slot.pass&&matrix_receive_window(*slot.pass,mode,utc,slot.guard);
 }
 void SatellitePanel::release(bool restore) {
@@ -1377,6 +1388,7 @@ void SatellitePanel::target_options() {
     auto& target=field(F::satellite_target);
     target.options={{"auto",geo_only()?"Select GEO":"Auto"}};
     target.selected=geo_only()?"auto":leo_target_;
+    if(!geo_only())target.options.push_back({"ao7-pair","AO-7 A then B · two TX"});
     for(bool receive_only:{false,true})for(std::size_t i=0;i<entries_.size();++i) {
         const auto& m=catalog()[i];
         if(m.geostationary()!=geo_only()||m.receive_only()!=receive_only)continue;
@@ -1386,7 +1398,7 @@ void SatellitePanel::target_options() {
 bool SatellitePanel::eligible(std::size_t i) const {
     const auto& target=field(F::satellite_target).selected;
     return entries_[i].enabled&&catalog()[i].geostationary()==geo_only()&&
-        (target=="auto"?!geo_only():target==key(i));
+        (target=="auto"?!geo_only():target=="ao7-pair"?catalog()[i].norad==7530:target==key(i));
 }
 void SatellitePanel::model_controls() {
     const bool show=field(F::satellite_status).visible||field(F::satellite_relay_status).visible;
@@ -1411,7 +1423,8 @@ bool SatellitePanel::select(F f,std::string_view id) {
             if(geo_only())return select(F::satellite_target,entries_[i].enabled?"auto":id);
             restart_survey();
             auto& e=entries_[i];e.enabled=!e.enabled;
-            if(!e.enabled&&field(F::satellite_target).selected==id) {
+            if(!e.enabled&&(field(F::satellite_target).selected==id||
+                (field(F::satellite_target).selected=="ao7-pair"&&catalog()[i].norad==7530))) {
                 clear_scale();
                 field(F::satellite_target).selected="auto";
             }
@@ -1506,7 +1519,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
     if(f==F::satellite_orbit)target_options();
     if(f==F::satellite_target) {
         for(std::size_t i=0;i<entries_.size();++i) {
-            if(id==key(i))entries_[i].enabled=true;
+            if(id==key(i)||(id=="ao7-pair"&&catalog()[i].norad==7530))entries_[i].enabled=true;
             else if(geo_only()&&catalog()[i].geostationary())entries_[i].enabled=false;
         }
     }
@@ -1692,7 +1705,7 @@ double SatellitePanel::offset(std::size_t i) const {
 std::optional<std::size_t> SatellitePanel::scale_index() const {
     if(transfer_)return transfer_->index;
     const auto& target=field(F::satellite_target).selected;
-    if(target=="auto")return active_&&eligible(*active_)?active_:std::nullopt;
+    if(target=="auto"||target=="ao7-pair")return active_&&eligible(*active_)?active_:std::nullopt;
     for(std::size_t i=0;i<entries_.size();++i)if(target==key(i))return i;
     return {};
 }
@@ -1800,6 +1813,7 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
         if(!eligible(i)||!e.position)continue;
         const auto& m=catalog()[i];
         if(operation=="track"&&m.geostationary()&&e.position->elevation_deg<5.)continue;
+        if(operation=="track"&&target=="ao7-pair"&&!protect_matrix(i,utc))continue;
         // Keep a deliberate listen and a blind search possible with stale
         // elements. Only Auto following spends this time on another mode.
         if(!survey&&target=="auto"&&m.norad==7530&&sunlight_fraction(*e.position,utc)==0)continue;
@@ -2306,9 +2320,13 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
     forecast(utc);
     std::vector<SatelliteOpportunity> opportunities;
     const auto& target=field(F::satellite_target).selected;
+    const bool paired=target=="ao7-pair"&&live;
     for(std::size_t i=0;i<entries_.size();++i) {
         if(!eligible(i))continue;
         const auto& mode=catalog()[i];
+        if(paired&&offset(i)!=matrix_channel(mode).offset_hz) {
+            error("AO-7 A then B requires the standard Matrix channels.");return false;
+        }
         if(mode.receive_only()) {
             if(target!="auto") {error("Receive-only target · select a linear relay for a Matrix transfer.");return false;}
             continue;
@@ -2322,6 +2340,7 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
             continue;
         }
         if(controlled&&!satellite_dials(mode,x,budget).supported) {
+            if(paired) {error("AO-7 A then B needs both radio paths.");return false;}
             if(mode.norad==43700&&target!="auto") {
                 error("QO-100 dial cannot be encoded for CI-V. Check converter LOs and Apply radio.");
                 return false;
@@ -2349,6 +2368,19 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         if(best&&op.window.start_utc>=best->end_utc)break;
         const auto& mode=catalog()[op.index];
         const auto& orbit=orbits_.at(mode.norad);
+        if(paired) {
+            if(mode.inverting)continue;
+            auto pair=plan_ao7_mode_diversity(orbit,op,*predictions_.site,destination(),budget,
+                earliest,words,matrix::satellite_quiet_slots,30.,repeats);
+            if(!pair||!eligible(pair->mode_b.index)||
+               (!orbit.published()&&!passive_.receive_orbit(mode.norad,pair->mode_b.latest_end_utc))||
+               correction(mode.norad,pair->mode_a.start_utc)!=op.correction||
+               correction(mode.norad,pair->mode_b.latest_end_utc)!=op.correction)continue;
+            planned_correction=op.correction;
+            best=std::move(pair->mode_a);
+            second_mode_=std::move(pair->mode_b);
+            break;
+        }
         auto offer=plan_transfer(orbit,op,*predictions_.site,destination(),
                                  budget,earliest,words,matrix::satellite_quiet_slots,repeats,kind);
         if(!offer||(best&&offer->end_utc>=best->end_utc))continue;
@@ -2359,7 +2391,8 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         best=std::move(offer);
     }
     if(!best) {
-        if(geo_only())error(opportunities.empty()?
+        if(paired)error("No pass fits both AO-7 trains and quiet. Select A or B for a single mode.");
+        else if(geo_only())error(opportunities.empty()?
             "No current GEO path. Check station and destination coverage above 5°.":
             "No GEO link fits now. Check the station, reference, offset and reserve.");
         else if(reception_)error(opportunities.empty()?
@@ -2371,7 +2404,7 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         return false;
     }
     transfer_=std::move(best);
-    field(F::satellite_tx_plan).text=satellite_tx_plan_text(*transfer_,*predictions_.site,utc);
+    field(F::satellite_tx_plan).text=tx_banner(*predictions_.site,utc);
     for(const auto f:{F::satellite_trim_target,F::satellite_rx_trim,F::satellite_tx_trim})
         field(f).enabled=false;
     if(live) {
@@ -2422,8 +2455,35 @@ bool SatellitePanel::live_transfer_valid(double utc,bool force_refresh) {
             matrix_courtesy_spectrum(mode,context.offset,settings(),t->link.plan.profile)))return false;
     return live_path_fits(orbit,*t,context.correction,site,context.destination,rx_miles(),settings(),utc);
 }
+std::string SatellitePanel::tx_banner(Site station,double utc) const {
+    if(!transfer_)return "No TX scheduled";
+    auto text=satellite_tx_plan_text(*transfer_,station,utc);
+    if(second_mode_)text+=" · then B "+local_label(station,second_mode_->start_utc,false)+
+        " for "+number(second_mode_->end_utc-second_mode_->start_utc,1)+" s";
+    return text;
+}
+bool SatellitePanel::advance_ao7(double utc) {
+    if(!second_mode_||!live_context_||!live_transfer()||!std::isfinite(utc)||
+       utc<transfer_->start_utc||utc>=second_mode_->start_utc||live_context_->choices!=live_choices())return false;
+    transfer_=std::exchange(second_mode_,std::nullopt);
+    auto& context=*live_context_;
+    const auto i=transfer_->index;
+    context.offset=offset(i);
+    context.held_rx.reset();
+    context.uplink={};
+    const auto budget=settings();
+    if(budget.automatic_power&&automatic_ptt()&&field(F::matrix_radio_mode).selected!="calibrated")
+        context.uplink=matrix_uplink(context.orbit,context.site,context.correction,*transfer_,
+                                     matrix_tx_trim_hz(catalog()[i],budget));
+    active_=i;
+    last_map_=0;
+    dirty_=true;
+    notice_="AO-7 A playback complete · B armed · Cancel disarms";
+    field(F::satellite_tx_plan).text=tx_banner(context.site,utc);
+    return true;
+}
 void SatellitePanel::clear_reservation() {
-    transfer_.reset();live_context_.reset();
+    transfer_.reset();second_mode_.reset();live_context_.reset();
     field(F::satellite_tx_plan).text="No TX scheduled";
 }
 void SatellitePanel::finish_transfer(std::string message) {
@@ -2939,7 +2999,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         needle_hz_=rx_dial_=0;
         link_summary_=predictions_.site?"No shared path now · awaiting a satellite":"Set a station on the map to plan a link";
         std::ostringstream s;s.imbue(std::locale::classic());
-        field(F::satellite_tx_plan).text=transfer_?satellite_tx_plan_text(*transfer_,station,utc):"No TX scheduled";
+        field(F::satellite_tx_plan).text=tx_banner(station,utc);
         SatellitePlacement placement;
         if(simulate) {
             s<<"Simulation · target "<<speed_<<"×";
@@ -3146,6 +3206,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             else s<<"USB Auto · station limit "<<drive_text(selected)<<"\n";
         }
         if(geo_only())s<<"QO-100 · monitor your own downlink in full duplex\nStay below beacon level. No unattended TX.\n";
+        if(field(F::satellite_target).selected=="ao7-pair")
+            s<<(live?"AO-7 · A before peak, B after · two live trains · verify both paths":
+                     "AO-7 · simulation follows the modeled active mode")<<'\n';
         if(!notice_.empty())s<<notice_<<'\n';
         if(!handoff_warning_.empty())s<<handoff_warning_<<'\n';
         if(!link_error_.empty())s<<link_error_<<'\n';

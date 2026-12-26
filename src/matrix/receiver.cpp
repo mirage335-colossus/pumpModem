@@ -4738,7 +4738,11 @@ struct Receiver::Impl {
             const auto offset = [&](std::size_t i) {
                 return (width > 1 ? profile.mfsk_interleaved_tone(lane, i, width) : i) * profile.tone_samples();
             };
-            if (code.tones[symbols].offset == offset(symbols)) continue;
+            // No second round exists in a one-copy code. Track the
+            // permutation explicitly across bank swaps and address reuse.
+            if (code.layout_width == width && code.layout_lane == lane) continue;
+            code.layout_width = width;
+            code.layout_lane = lane;
             for (std::size_t i = 0; i < code.tones.size(); ++i)
                 code.tones[i].offset = static_cast<std::uint32_t>(offset(i));
         }
@@ -4954,7 +4958,16 @@ struct Receiver::Impl {
         set_mfsk_layout();
         const auto clocks = mfsk_clocks(start);
         const auto slopes = clocks.count;
-        const float cutoff = search.energy_cutoff_for(profile, !aligned);
+        float cutoff = search.energy_cutoff_for(profile, !aligned);
+        const auto depth = profile.mfsk_interleave_depth();
+        if (fixed_timing && depth > 2) {
+            // Fixed timing has one start and one clock. Spend half of the
+            // trajectory allowance on the singleton, the other half on all
+            // fallback widths together. Sum of inverse trial factors across
+            // every width and carrier window is still exactly one.
+            const auto trials = search.mfsk_windows() * 2u * (width == 1 ? 1u : depth - 1);
+            cutoff = detail::carrier_trajectory_cutoff(search.energy_cutoff, trials - 1);
+        }
         SearchPeaks result;
         if (groups.empty()) groups = std::span(&result, 1);
         std::array<std::size_t, max_mfsk_groups> ends{};

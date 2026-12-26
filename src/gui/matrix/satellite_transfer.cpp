@@ -383,7 +383,11 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         double downlink_headroom=min_cn0,required_carrier=-min_cn0;
         // A shared reference is an additional hard condition. The Auto
         // waveform can spend its surplus margin down to the operator reserve.
-        const double required=link.shared_cn0_db_hz.value_or(
+        // Charge the ramp before inverting the two-leg C/N0 budget.
+        const double edge_retained=mode.norad==7530 ? ao7_edge_ramp_energy_fraction(duration) : 1.;
+        if(!(edge_retained>0.))return {};
+        const double edge_loss_db=-10.*std::log10(edge_retained);
+        const double required=edge_loss_db+link.shared_cn0_db_hz.value_or(
             link.plan.cn0_db_hz-link.plan.margin_db+settings.margin_db);
         const int steps=area_steps(duration+slack);
         for(int i=0;i<=steps;++i) {
@@ -412,6 +416,18 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         result.target=target;
         result.min_margin_db=result.link.plan.margin_db+min_cn0-result.link.plan.cn0_db_hz;
         result.downlink_headroom_db=downlink_headroom;
+        if(edge_loss_db>0.) {
+            result.link.plan.block_en0_db-=edge_loss_db;
+            result.link.plan.margin_db-=edge_loss_db;
+            if(result.link.plan.uninterrupted_margin_db)
+                *result.link.plan.uninterrupted_margin_db-=edge_loss_db;
+            result.link.plan.margin_shortfall_db=std::max(0.,result.link.inputs.reserve_db-
+                                                               result.link.plan.margin_db);
+            result.link.plan.fits=result.link.plan.margin_db+1e-8>=result.link.inputs.reserve_db;
+            if(!result.link.plan.fits)return {};
+            result.min_margin_db-=edge_loss_db;
+        }
+        result.edge_ramp_loss_db=edge_loss_db;
         result.required_carrier_eirp_watts=std::pow(10.,required_carrier/10.);
         result.drive_headroom_db=min_cn0-required;
         result.min_carrier_eirp_watts=std::pow(10.,min_carrier/10.);
@@ -833,6 +849,56 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
     }
     return true;
 }
+double ao7_edge_ramp_energy_fraction(double duration_seconds) {
+    constexpr double ramp=.1;
+    constexpr double discrete_edge_adjustment_seconds=1./48000.;
+    if(!(std::isfinite(duration_seconds)&&duration_seconds>=2*ramp))return 0;
+    // A half-cosine amplitude edge integrates to 3/8 of full-power energy.
+    // The discrete PCM table starts at exactly zero, costing one extra sample
+    // across both edges compared with the continuous integral.
+    return 1.-(1.25*ramp+discrete_edge_adjustment_seconds)/duration_seconds;
+}
+
+namespace {
+double ao7_ramp_amplitude(double elapsed,double duration) {
+    constexpr double ramp=.1;
+    const auto edge=[](double x) { return .5-.5*std::cos(std::numbers::pi*std::clamp(x/.1,0.,1.)); };
+    if(elapsed<ramp)return edge(elapsed);
+    if(duration-elapsed<ramp)return edge(duration-elapsed);
+    return 1.;
+}
+
+void add_ao7_ramps(std::vector<matrix::SimulationPathGain>& gains,double duration) {
+    if(!(duration>=.2))return;
+    constexpr double step=.005;
+    std::vector<matrix::SimulationPathGain> shaped;
+    shaped.reserve(gains.size()+40);
+    for(const auto& gain:gains) {
+        const double first=gain.interval.start_seconds,after=first+gain.interval.duration_seconds;
+        std::vector<double> cuts{first,after};
+        for(int i=0;i<=20;++i) {
+            const double t=step*i;
+            if(t>first&&t<after)cuts.push_back(t);
+            const double end=duration-t;
+            if(end>first&&end<after)cuts.push_back(end);
+        }
+        std::ranges::sort(cuts);
+        cuts.erase(std::unique(cuts.begin(),cuts.end()),cuts.end());
+        for(std::size_t i=1;i<cuts.size();++i) {
+            const double a=cuts[i-1],b=cuts[i],mid=(a+b)*.5;
+            auto level=gain.gain_db;
+            if(level) {
+                const double amplitude=ao7_ramp_amplitude(mid,duration);
+                if(amplitude<=0)level.reset();
+                else *level+=20.*std::log10(amplitude);
+            }
+            shaped.push_back({{a,b-a},level});
+        }
+    }
+    gains=std::move(shaped);
+}
+}
+
 void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     if(transfer.schedule!=SatelliteSchedule::simulated)
         throw std::invalid_argument("Conditional satellite forecast has no simulated physical path.");
@@ -871,9 +937,12 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     if(transfer.propagation_seconds)sim.arrival_seconds=*transfer.propagation_seconds;
     sim.courtesy=transfer.link.courtesy;
     sim.full_drive_intervals=transfer.full_drive_intervals;
-    sim.block_en0_db=transfer.link.cn0_db_hz+10*std::log10(profile.data_energy_samples()/profile.iq_rate_hz());
+    sim.block_en0_db=transfer.link.cn0_db_hz+
+        10*std::log10(profile.data_energy_samples()/profile.iq_rate_hz());
     sim.path_gains_from_data=true;
     sim.path_gains=transfer.gains;
+    if(catalog()[transfer.index].norad==7530)
+        add_ao7_ramps(sim.path_gains,transfer.end_utc-transfer.start_utc);
     sim.path_frequencies=std::move(frequencies);
     sim.common_doppler_hz=common;
 }

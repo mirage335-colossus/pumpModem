@@ -708,7 +708,8 @@ void scheduled_live_panel() {
     receiver(point->latitude_deg,point->longitude_deg+((point->longitude_deg>0)?-2.:2.));
     check(panel.select(F::satellite_rx_radius,"5000"),"missing wide RX area");
     panel.poll(armed_at,true,true,false);
-    check(rows.front().cells.at(2).text==range&&rows.front().cells.back().text.ends_with("10b no path"),
+    // The duration is in the pass detail line. A separate activity rating follows it.
+    check(rows.front().cells.at(2).text==range&&rows.front().cells.at(3).text.ends_with("10b no path"),
           "reception area altered the reference footprint or missed the duration diagnostic");
     check(!panel.queue_live(armed_at,2)&&!keyed(),
           "live schedule ignored a reception area larger than the visible Earth cap");

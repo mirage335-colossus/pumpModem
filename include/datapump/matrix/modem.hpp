@@ -285,7 +285,8 @@ struct Profile {
     // allowance fit within the ordinary ±1650 Hz IQ capture.
     static constexpr unsigned mfsk_max_side_bins = 19;
     static_assert(mfsk_max_side_bins * mfsk_bin_hz + 1050. <= wide_offset_iq_edge_hz);
-    static constexpr unsigned mfsk_clock_trials = 9;
+    static constexpr unsigned mfsk_clock_trials = 11;
+    static constexpr unsigned mfsk_single_clock_trials = 9;
     // One keyed placement spans whole FFT looks. The 62.5/125 Hz
     // lattices use 16 ms, the 31.25 Hz lattice 32 ms. Ten 16 ms looks
     // retain the original 6.25-symbol/s wire format.
@@ -299,16 +300,29 @@ struct Profile {
         return mfsk_looks == 1 ? mfsk_base_look_samples() / 4 :
                mfsk_looks <= 10 ? mfsk_base_look_samples() / 2 : mfsk_base_look_samples();
     }
-    // Limit each group to four minutes of shared projection history.
-    // A complete keyed round never crosses a scheduled RF dwell.
+    // Keep the dense blind search within seven 20.48 s words at a
+    // 4 ms hop. Long placements have fewer starts per second. Allow up
+    // to four 256 s words at an 8 ms hop, still bounding total visits
+    // by the short geometry. Never choose wire order from local resources.
+    // RF hopping already distributes visits over the scheduled dwells.
     static constexpr unsigned mfsk_max_depth = 7;
+    static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
-        if (!coded_mfsk || fhss.enabled() || copies < 2 || !max_word_samples()) return 1;
-        // A single 16 ms look needs the densest start and clock grid.
-        // Bound its aperture separately so very deep blind searches can
-        // keep up on integrated hardware. Still span seven 20.48 s words.
-        const unsigned seconds = tone_samples() == mfsk_look_samples ? 144 : 240;
-        return std::max(1u, std::min({mfsk_max_depth, copies, unsigned(seconds * iq_rate() / max_word_samples())}));
+        if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;
+        const auto hop = mfsk_projection_step();
+        const auto budget = mfsk_looks < 10 ? mfsk_group_rows * hop :
+            std::min<std::size_t>(128'000 * hop, 1024 * iq_rate());
+        // Fast short words dominate the number of blind starts per
+        // second. Keep at least four lanes available even for one copy,
+        // and spend the extra layouts on longer trains.
+        // At 6.25 Bd the denser clock history of ≥25 rounds would
+        // otherwise exceed the UHF replay budget. Four lanes at
+        // 50 copies retain 1024 s of time diversity.
+        const auto lanes = mfsk_looks <= 2 ? std::clamp(copies, 4u, mfsk_max_depth) :
+            mfsk_looks == 10 && copies >= 25 ? 4u : mfsk_max_depth;
+        const auto by_visits = ((mfsk_looks < 10 ? 280u : 200u) * symbols) / tone_count();
+        return unsigned(std::max<std::size_t>(1, std::min<std::size_t>(
+            {lanes, by_visits, budget / max_word_samples()})));
     }
     // Local transmit geometry only. Split an incomplete last group and
     // its predecessor evenly, so 8 words at depth 7 become 4+4, not 7+1.
@@ -324,24 +338,32 @@ struct Profile {
         if (word < start + left) return {start, left};
         return {start + left, d + tail - left};
     }
-    // A matching whole round of a different layout can otherwise pass
-    // at high S/N. Each width gets a distinct visit permutation. 31 is
-    // prime, so strides 2..6 visit all 31 residues exactly once.
-    static constexpr unsigned mfsk_visit(unsigned depth, unsigned visit) {
-        static_assert(symbols == 32);
-        if (depth == mfsk_max_depth) return symbols - 1 - visit;
-        return visit == symbols - 1 ? visit : depth * visit % (symbols - 1);
+    // A later word's UTC address can be in the first lane's blind menu.
+    // With identical visit orders a one-tone shift aligns most of that
+    // word to lane zero. Give every (width,lane) a distinct permutation.
+    static constexpr unsigned mfsk_visit(unsigned depth, unsigned visit, unsigned lane = 0) {
+        static_assert(symbols == 32 && mfsk_max_depth == 7);
+        if (!lane && depth == mfsk_max_depth) return symbols - 1 - visit;
+        // Lane zero uses strides 1..6. The other lanes use 7..27 in
+        // triangular order. Each is invertible modulo the prime 31.
+        const auto stride = lane ? 6 + (depth - 1) * (depth - 2) / 2 + lane : depth;
+        return visit == symbols - 1 ? visit : stride * visit % (symbols - 1);
+    }
+    // One tone from each word in every stripe, even with a single
+    // copy. Vary lane order to avoid locking to a periodic relay gate.
+    // The public integer mixer is just a deterministic timing permutation.
+    static constexpr unsigned mfsk_rotation(std::uint32_t stripe, unsigned depth) {
+        auto x = (stripe + 1u) * 0x9e3779b9u;
+        x = (x ^ (x >> 16)) * 0x85ebca6bu;
+        return (x ^ (x >> 13)) % depth;
     }
     constexpr std::size_t mfsk_interleaved_tone(std::size_t lane, std::size_t tone,
                                                 unsigned depth = 0) const {
         if (!depth) depth = mfsk_interleave_depth();
-        const auto round = tone / symbols;
-        // Rotate by a coprime stride to break periodic relay/round lock.
-        // With only two copies, swapping the second round puts
-        // both copies of lane one next to each other in the middle.
-        const auto stride = copies == 2 ? 0u : depth % 2 ? 2u : depth - 1;
-        return (round * depth + (lane + stride * round) % depth) * symbols +
-               mfsk_visit(depth, unsigned(tone % symbols));
+        if (depth == 1) return tone;
+        const auto visit = unsigned(tone % symbols);
+        const auto stripe = tone - visit + mfsk_visit(depth, visit, unsigned(lane));
+        return stripe * depth + (lane + mfsk_rotation(std::uint32_t(stripe), depth)) % depth;
     }
     constexpr std::size_t mfsk_history_span() const {
         return max_word_samples() * mfsk_interleave_depth();
@@ -373,7 +395,7 @@ struct Profile {
     // step up to the grid limit. Keep the original single-layout grid.
     constexpr unsigned mfsk_slopes_for(double ppm, unsigned depth) const {
         const auto radius = max_word_samples() * depth * ppm / ((1.e6 - ppm) * mfsk_projection_step());
-        if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_clock_trials;
+        if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_single_clock_trials;
         if (radius <= .5) return 1;
         for (unsigned n = 3; n < mfsk_clock_trials; n += 2)
             if (radius <= 1.5 * (n - 1)) return n;
@@ -844,6 +866,7 @@ struct MfskCode {
     };
     std::array<std::array<std::uint8_t, words>, symbols> labels{};
     std::vector<Placement> tones;
+    unsigned layout_width = 1, layout_lane = 0;
 };
 }
 

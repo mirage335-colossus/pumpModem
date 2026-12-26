@@ -259,13 +259,12 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
     if(!target||!settings.fill_pass||settings.minimum_word_seconds||settings.gap_seconds==0.)return {};
     auto interruption=matrix_interruption(mode,settings.gap_seconds);
     std::vector<Calendar> calendars;
-    double remaining_work=1.;
     // One, two, four, ... word-size classes. All receivers consider the
     // same finite set, even on a shortened or only partly shared pass.
     // Include the long-message class on short passes. A small private
     // attachment can already use over 90 words. Discard duplicate profiles
     // before counting them against the simultaneous receiver limit.
-    for(unsigned count=1;count<=128&&calendars.size()<matrix::satellite_calendar_limit;count*=2) {
+    for(unsigned count=1;count<=128;count*=2) {
         const double seconds=target/count;
         const double floor=*std::ranges::min_element(pass_word_floors,{},[seconds](int value){
             return std::abs(value-seconds);
@@ -275,17 +274,34 @@ std::vector<Calendar> pass_calendars(const satellite::Mode& mode,double carrier,
         auto plan=settings.shared_cn0_db_hz?
             shared_satellite_plan(carrier,*settings.shared_cn0_db_hz,settings.margin_db,interruption):
             pass_word_plan(carrier,interruption);
-        if(!plan.fits||!(plan.estimated_receiver_work<=remaining_work))continue;
+        if(!plan.fits||!(plan.estimated_receiver_work<=1.))continue;
         if(std::ranges::any_of(calendars,[&](const auto& other) {
             const auto& a=other.plan.profile;
             const auto& b=plan.profile;
             return a.waveform==b.waveform&&a.mfsk_looks==b.mfsk_looks&&a.copies==b.copies;
         }))continue;
         plan.search.quiet_slots=matrix::satellite_quiet_slots;
-        remaining_work-=plan.estimated_receiver_work;
         calendars.push_back({floor,std::move(plan)});
     }
-    return calendars;
+    // Keep the long single-word plan AND reserve a fast calendar for
+    // many-word messages before filling in intermediate lengths. Both
+    // peers do this from public geometry without knowing the draft.
+    if(calendars.empty())return {};
+    double remaining=1.-calendars.front().plan.estimated_receiver_work;
+    std::size_t last=calendars.size()-1;
+    while(last&&!(calendars[last].plan.estimated_receiver_work<=remaining))--last;
+    if(!last)return {std::move(calendars.front())};
+    remaining-=calendars[last].plan.estimated_receiver_work;
+    std::vector<Calendar> accepted;
+    accepted.push_back(std::move(calendars.front()));
+    for(std::size_t i=1;i<last&&accepted.size()+1<matrix::satellite_calendar_limit;++i) {
+        const auto cost=calendars[i].plan.estimated_receiver_work;
+        if(cost>remaining)continue;
+        remaining-=cost;
+        accepted.push_back(std::move(calendars[i]));
+    }
+    accepted.push_back(std::move(calendars[last]));
+    return accepted;
 }
 }
 std::vector<double> pass_word_options(const satellite::Mode& mode,double carrier,const SatelliteSettings& settings) {

@@ -178,23 +178,36 @@ LinkPlan rs44_plan() {
     const auto modes = satellite::catalog();
     const auto it = std::ranges::find(modes, 44909, &satellite::Mode::norad);
     if (it == modes.end()) throw std::runtime_error("RS-44 is missing from catalog");
-    SatelliteSettings settings;
-    settings.fill_pass = true;
-    const auto plans = pass_receive_plans(*it, it->uplink_hz + matrix_channel(*it).offset_hz, settings);
-    for (const auto& p : plans) if (std::abs(p.word_seconds - 122.88) < .001) {
-        auto out = p;
-        out.profile.fec_channel = FecChannel::parse("0");
-        out.profile.validate();
-        out.search.compute = Compute::cpu;
-        out.search.workers = 2;
-        out.search.keep_detector = false;
-        out.search.quiet_slots = satellite_quiet_slots;
-        out.search.satellite_carrier_tracking = true;
-        out.search.track_helper = false;
-        out.search.clock_sync = ClockSync{};
-        return out;
-    }
-    throw std::runtime_error("RS-44 public 122.88 second plan is missing");
+    // Pin the archived Dec 26 capture's on-air geometry. In particular, do
+    // not select an Auto pass-calendar entry here: its selected duration and
+    // current interleave depth are allowed to evolve. The current receiver
+    // searches every interleave width through its declared maximum, including
+    // the contiguous (width 1) layout used by this recording.
+    const double carrier = it->uplink_hz + matrix_channel(*it).offset_hz;
+    LinkInputs inputs{.shift_hz = carrier - 1650., .shift_oscillator = "ic-7100",
+        .spread = "hf-best", .carrier_hz = carrier,
+        .nominal_rf_shift_hz = carrier - 1650.,
+        .rf_reference_hz = .5 * (carrier + it->downlink_hz - matrix_channel(*it).offset_hz)};
+    LinkPlan out;
+    out.profile = Profile{.copies = 3, .address_mode = AddressMode::utc,
+        .waveform = Waveform::mid_15_31, .coded_mfsk = true, .mfsk_looks = 40};
+    out.profile.fec_channel = FecChannel::parse("0");
+    inputs.apply_channel(out.profile);
+    out.profile.validate();
+    if (std::abs(out.profile.mean_word_seconds() - 122.88) > .001 ||
+        std::abs(out.profile.tone_spacing_hz() - 31.25) > .001 ||
+        std::abs(out.profile.fsk_rate_hz() - .78125) > .001 ||
+        out.profile.copies != 3 || out.profile.mfsk_looks != 40)
+        throw std::runtime_error("pinned RS-44 replay geometry changed");
+    out.search = plan_search_for_profile(inputs, out.profile);
+    out.search.compute = Compute::cpu;
+    out.search.workers = 2;
+    out.search.keep_detector = false;
+    out.search.quiet_slots = satellite_quiet_slots;
+    out.search.satellite_carrier_tracking = true;
+    out.search.track_helper = false;
+    out.search.clock_sync = ClockSync{};
+    return out;
 }
 
 void decode(std::vector<Complex> audio, double capture_utc, double correction_hz,

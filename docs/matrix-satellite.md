@@ -459,9 +459,10 @@ See the [recorded contacts and planning checks](../_ref/satellite/Astra-6.3/cont
 One deep fade can erase a short message even if the interleaver spreads
 every word perfectly. Matrix Satellite therefore targets about half a
 typical pass in useful coded DATA. It increases repetitions within the
-waveform. It sends the message once, without filler, a length field, an
-end marker or an acknowledgement. The Console and GEO keep their separate
-timing policies.
+waveform. A normal reservation sends the message once, without filler, a
+length field, an end marker or an acknowledgement. The explicit AO-7
+two-mode target below schedules two independent trains. The Console and
+GEO keep their separate timing policies.
 
 | Relay | Single-site passes | Median duration | Auto DATA target |
 | --- | ---: | ---: | ---: |
@@ -488,8 +489,11 @@ own pass. This comparison excludes RF conditions and launch overhead.
 Each endpoint independently proposes word durations for 1, 2, 4, 8, 16,
 32, 64 and 128 words, rounding to the nearest public minimum and retaining
 up to seven distinct feasible profiles within the combined receiver work
-limit. Those counts guide the search. They impose no message format or
-length restriction.
+limit. It reserves the long profile and the fastest remaining profile
+that fits before filling in intermediate choices. This keeps protection
+for short pages while leaving a practical option for longer attachments.
+The counts guide the search. They impose no message format or length
+restriction.
 Auto uses a fixed 55 dB-Hz reference and 13 dB nominal reserve to select
 geometry. The sender then recomputes the physical margin with its own
 two-leg link budget and enforces its selected reserve. An
@@ -557,7 +561,7 @@ The receive decisions never trigger a reply, retry or power change.
 
 | Relay | What Auto allows for |
 | --- | --- |
-| TO-108 | At least two modeled cycles per word, each with 2 seconds on and 5 seconds off. At 62.5 Bd a 14.336 s word can span both cycles. Check the actual service pattern. |
+| TO-108 | At least eight modeled cycles per word. Budget for one complete missed opening in addition to unfavorable timing. Check the actual service pattern. |
 | RS-44 | A single 10 s deep fade per word. Try **20 s** at both ends for longer fades if the pass has time. Fades can exceed either allowance. |
 | AO-73 | A single 1 s gap per word as a test assumption. Verify the uplink offset when cold and check that the relay is active. |
 | JO-97 | No fixed gap. After a restart, verify the return frequency. A step beyond the receiver search needs retuning. |
@@ -570,12 +574,49 @@ baseline. Simulation still applies the physical fades and TO-108 cycle.
 GEO uses its separate converter and frequency reference settings. Neither
 FM nor beacon-only targets enter Matrix scheduling.
 
-For example, at a shared 40 dB-Hz and 13 dB margin, the TO-108 test
-profile needs 49.152 seconds per coded word. A short test message can
-therefore take several minutes. These are design cases, with no guarantee
-of reception. More drive cannot fill a relay blackout. The receiver still
-scores the actual quiet slots, with no acknowledgments or automatic
-retransmissions. See [observations, assumptions and native replay tests](../_ref/satellite/Astra-6.3/relay-interruptions.md).
+The [TO-108 operating report](https://www.amsat.org/two-way-satellites/to-108/)
+describes roughly two seconds on and five off. A 56 s floor alone
+cannot guarantee eight good openings. The planner checks unfavorable
+phase for every legal lane and width, discounts partly interrupted tones,
+and reserves another lost opening. More drive cannot fill a blackout.
+The [longer minimum](validation.md#matrix-tone-interleaving-and-satellite-fades-26-december-2026)
+costs airtime. A short or obstructed pass may now fit fewer words.
+The receiver still scores actual quiet slots. The
+[earlier replay measurements](../_ref/satellite/Astra-6.3/relay-interruptions.md)
+use the earlier wire order and shorter interruption allowance.
+
+### AO-7 mode diversity
+
+Use **AO-7 A then B · two TX** only when both antenna paths and frequencies
+are suitable. [AO-7 can switch modes on a 24-hour cycle in continuous
+sunlight](https://www.amsat.org/two-way-satellites/ao-7/). Neither a
+mode change during a pass nor activation in sunlight is assured. When
+the mode is known, select just A or B. Keep uplink demand low.
+
+With this target, one attended live send reserves two complete, independently
+decodable transmissions of the same draft. Both must fit the illuminated
+shared pass. The first must leave room for the launch allowance, the usual
+five scored quiet slots, the full interleaver and timing search tail
+and another 30 s for switching. The scheduler
+uses the destination's local pass peak as the split. Set its coordinates
+when known. Without a destination it assumes a colocated listener. A large
+position error can cause the receiver to change modes at the wrong time.
+
+The receiving operator selects the same target and **Track Matrix**.
+Reception favors A before local culmination and B afterward. A message
+already being received keeps priority until its quiet check. Each
+transmission has its own UTC timing, frequency, pass budget and launch
+checks. The second remains conditional on successful local playback of
+the first. Cancel disarms both. Received data never arms a transmission.
+The in-page simulation follows the modeled active mode. The native
+regressions also exercise both reservations and the two paths separately.
+
+Only AO-7 applies a 100 ms raised-cosine amplitude ramp at each end
+of a finite Matrix train. The estimate charges lost energy and the
+simulation approximates each ramp with 5 ms steps. It is a precaution
+for the power-sensitive relay, with no demonstrated guarantee of
+preventing a reset. A power interruption, full eclipse or a frequency
+jump outside the declared search can still defeat reception.
 
 ## Try a pass without radio hardware
 

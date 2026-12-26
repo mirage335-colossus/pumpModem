@@ -132,6 +132,8 @@ public:
         return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
     }
     bool live_transfer_valid(double utc,bool force_refresh=false);
+    bool paired_next() const {return second_mode_.has_value();}
+    bool advance_ao7(double utc);
     std::vector<double> tx_audio_offsets() const {
         return live_context_?live_context_->uplink.audio_offsets_hz:std::vector<double>{};
     }
@@ -278,7 +280,8 @@ private:
     };
     std::map<int,Forecast> forecasts_;
     double forecast_utc_=0,last_live_utc_=0,last_observed_utc_=0;
-    std::optional<SatelliteTransfer> transfer_;
+    std::optional<SatelliteTransfer> transfer_,second_mode_;
+    std::string tx_banner(satellite::Site,double utc) const;
     struct LiveTransferContext {
         satellite::Site site;
         satellite::Adjustment correction;
