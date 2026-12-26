@@ -79,6 +79,54 @@ const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,dou
     return selected;
 }
 
+Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) {
+    using namespace tunnel;
+    const bool compact=!file&&!s.keys.signing&&bytes<=page_source_bytes;
+    const bool page=s.sweep_policy==SweepPolicy::page||
+        (s.sweep_policy==SweepPolicy::automatic&&divider>=5&&compact);
+    if(page&&!compact)throw Error("Page requires unsigned text up to 16 bytes. Choose Auto or a bulk sweep policy.");
+    const auto cell=source_cell_size(divider);
+    const auto records=page?1:(std::max<std::size_t>(1,bytes)+(s.keys.signing?200:0)+cell-1)/cell;
+    unsigned sweeps=0;
+    switch(s.sweep_policy) {
+    case SweepPolicy::page:
+    case SweepPolicy::automatic:
+        if(page)sweeps=divider==100?1:divider<=5?3:2;
+        else sweeps=divider==1||divider>=25?1:2;
+        break;
+    case SweepPolicy::twice:sweeps=2;break;
+    case SweepPolicy::three_times:sweeps=3;break;
+    case SweepPolicy::pass_budget:break;
+    }
+    return {records*stripes_per_record(divider,page),sweeps,exchange_seconds(divider,.35,page),page,
+        page&&divider==100?minimum_slow_page_exchanges:0};
+}
+
+Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t) {
+    for(const auto& pass:passes) {
+        if(t.minimum_stripes) {
+            // The last quarter is additional initialization and repair data.
+            // Select by geometry alone, independent of all received content.
+            for(auto count=t.stripes;count>=t.minimum_stripes;--count) {
+                auto plan=window(pass,now,0,t.exchange*count);
+                if(plan.repetitions) {plan.repetitions=1;plan.page_exchanges=count;return plan;}
+            }
+            continue;
+        }
+        // Keep every page in the first usable pass. Spend spare time on
+        // whole additional sweeps, never sacrifice a complete first sweep.
+        for(unsigned n=std::max(1u,t.sweeps);n>0;--n) {
+            auto plan=window(pass,now,percent,t.seconds(n));
+            if(plan.repetitions) {
+                if(t.sweeps)plan.repetitions=n;
+                return plan;
+            }
+            if(!t.page)break;
+        }
+    }
+    return {};
+}
+
 Window partial_window(const satellite::Pass& pass,double now,unsigned percent,
                       double exchange,std::size_t remaining) {
     if(!remaining||!(exchange>=.001)||!std::isfinite(exchange)||!std::isfinite(now)||
@@ -93,22 +141,24 @@ Window partial_window(const satellite::Pass& pass,double now,unsigned percent,
     return close-opening+1e-6>=exchange?Window{opening,close,1}:Window{};
 }
 std::size_t Outgoing::total() const {
-    return records.empty()?0:records.size()*tunnel::stripes_per_record(divider)*repetitions;
+    if(records.empty())return 0;
+    if(page&&page_exchanges)return page_exchanges;
+    return records.size()*tunnel::stripes_per_record(divider,page)*repetitions;
 }
 Bytes Outgoing::payload() const {
     if(!pending())throw Error("No pending Tunnel payload.");
     // Four public slots allow neighboring source cells to alternate. Finish
     // every sweep of a group before recycling those slots for a larger file.
-    const auto per=tunnel::stripes_per_record(divider)*repetitions;
+    const auto per=tunnel::stripes_per_record(divider,page)*repetitions;
     const auto base=4*(next/(4*per));
     const auto active=std::min<std::size_t>(4,records.size()-base);
     const auto index=next-base*per;
     const unsigned slot=static_cast<unsigned>(index%active);
-    return tunnel::Sender(records[base+slot],divider,repetitions,slot).payload_at(index/active);
+    return tunnel::Sender(records[base+slot],divider,repetitions,slot,page).payload_at(index/active);
 }
-tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay,unsigned d) {
-    auto& rx=listeners[std::string(relay.id)];
-    if(!rx)rx=std::make_unique<tunnel::Receiver>(s.keys,s.channel,d);
+tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay,unsigned d,bool page) {
+    auto& rx=listeners[std::string(relay.id)+"/"+std::to_string(d)+(page?"/page":"/bulk")];
+    if(!rx)rx=std::make_unique<tunnel::Receiver>(s.keys,s.channel,d,tunnel::Search{.page=page});
     rx->discontinuity();
     return *rx;
 }
@@ -146,13 +196,25 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     if(continuing&&memory.tx.divider!=divider)throw Error("Divider changed. Discard the pending send first.");
     Memory local;
     auto& state=s.live?memory:local;
-    auto* monitor=&state.listen_to(s,*relay,divider);
+    Train train;
+    if(continuing)train={memory.tx.total()-memory.tx.next,1,exchange_seconds(divider,.35,memory.tx.page),memory.tx.page};
+    else if(sending&&!noise)train=train_for(s,divider,job.data.size(),job.file);
+    else train={1,1,exchange_seconds(divider),false};
+    const auto exchange=train.exchange;
+    const auto remaining=train.stripes*std::max(1u,train.sweeps);
+    auto* monitor=&state.listen_to(s,*relay,divider,train.page);
+    // The listener needs no foreknowledge of message size or of the
+    // sender's signing policy. Both fixed sync searches use the same PCM.
+    auto* alternate=s.live?&state.listen_to(s,*relay,divider,!train.page):nullptr;
+    auto gap=[&]{monitor->discontinuity();if(alternate)alternate->discontinuity();};
     auto receive=[&](std::span<const float> pcm,bool decode) {
         events.samples(pcm,divider>=5);
         if(!decode)return;
         if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
-        monitor->consume(pcm);
-        for(auto& message:monitor->take_messages())events.received(std::move(message));
+        for(auto* rx:{monitor,alternate})if(rx) {
+            rx->consume(pcm);
+            for(auto& message:rx->take_messages())events.received(std::move(message));
+        }
     };
     auto tune=[&](double ahead=0.) {
         const double utc=now()+ahead;
@@ -168,42 +230,31 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         // transaction for every tiny change during a capture callback.
         const auto rx=std::round(tune().rx_hz/100.)*100.;
         auto block=radio->receive(rx,12000,stop);
-        if(block.discontinuity)monitor->discontinuity();
+        if(block.discontinuity)gap();
         if(!block.pcm.empty())receive(block.pcm,decode);
     };
     if(!s.live&&!sending)throw Error("Choose IC-7100 for listening or Transmit to run a local simulation.");
-    const auto count=noise?1:(job.data.size()+(s.keys.signing?200:0)+source_cell_bytes-1)/source_cell_bytes;
-    const auto stripes=noise?1:stripes_per_record(divider)*count;
-    const double exchange=exchange_seconds(divider);
-    // A fixed sweep count applies to the original sealed train once. A
-    // continuation always charges the exact unsent suffix, even across passes.
-    const auto fixed=s.fixed_sweeps(divider);
-    const auto sweeps=noise||continuing?1u:std::max(1u,fixed);
-    const auto remaining=continuing?memory.tx.total()-memory.tx.next:stripes*sweeps;
-    const double train=remaining*exchange;
     Window plan{0,0,1};
     if(s.live&&sending) {
         const auto start=now();
         const auto forecasts=mission.forecast(relay->id,start,5,forecast_seconds);
         if(std::abs(forecasts.element_age_days)>7&&!forecasts.corrected)
             throw Error("Update this relay’s predictions before live TX. Listening remains available.");
-        for(const auto& pass:{forecasts.current,forecasts.next}) {
-            if(!pass)continue;
-            plan=window(*pass,start+3,noise?0:s.pass_percent,train);
-            if(plan.repetitions)break;
+        const unsigned percent=noise||continuing?0:s.pass_percent;
+        plan=complete_window(forecasts.passes,start+3,percent,train);
+        const bool single_pass=train.page||(s.sweep_policy==SweepPolicy::automatic&&divider>=25);
+        if(!plan.repetitions&&single_pass)
+            throw Error("No complete fit in 24 h. Try a faster divider, a short unsigned page or explicit multi-pass sweeps.");
+        if(!plan.repetitions&&!noise)for(const auto& pass:forecasts.passes) {
+            plan=partial_window(pass,start+3,s.pass_percent,exchange,remaining);
+            if(plan.repetitions){plan.repetitions=std::max(1u,train.sweeps);break;}
         }
-        if(!plan.repetitions&&!noise)for(const auto& pass:{forecasts.current,forecasts.next}) {
-            if(!pass)continue;
-            plan=partial_window(*pass,start+3,s.pass_percent,exchange,remaining);
-            if(plan.repetitions)break;
-        }
-        if(!plan.repetitions)throw Error("No usable window in the current or next pass.");
-        if(continuing||fixed)plan.repetitions=1;
+        if(!plan.repetitions)throw Error("No usable window in 24 h.");
         events.status(std::string(relay->name)+" · armed "+time_label(plan.open)+" to "+time_label(plan.close)+
-            " · "+std::to_string(remaining*plan.repetitions)+" exchanges remaining · Cancel disarms");
+            " · "+std::to_string(plan.page_exchanges?plan.page_exchanges:train.stripes*plan.repetitions)+" exchanges remaining · Cancel disarms");
     } else if(sending&&!noise) {
-        if(!fixed)
-            plan.repetitions=std::max<std::size_t>(1,window({0,600,300,90},0,s.pass_percent,train).repetitions);
+        plan.repetitions=train.sweeps?train.sweeps:
+            std::max<std::size_t>(1,window({0,600,300,90},0,s.pass_percent,train.seconds(1)).repetitions);
     }
 
     if(s.live) {
@@ -226,17 +277,17 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 if(selected&&selected!=relay) {
                     relay=selected;divider=rate(s,*relay);
                     monitor=&state.listen_to(s,*relay,divider);
+                    alternate=&state.listen_to(s,*relay,divider,true);
                 }
             }
             const auto f=mission.forecast(relay->id,utc,5,forecast_seconds);
             const bool prepare=sending&&utc>=plan.open-7;
-            const bool center=f.current&&std::abs(utc-f.current->peak_utc)<
-                .4*(f.current->end_utc-f.current->start_utc);
+            const bool center=f.current.has_value();
             if(!prepare&&!center) {
                 if(auto dial=observe.dial(mission,utc)) {
                     auto block=radio->receive_usb(*dial,12000,stop);
                     observe.consume(mission,block.start_utc,block.pcm,block.discontinuity);
-                    if(!on_beacon)monitor->discontinuity();
+                    if(!on_beacon)gap();
                     on_beacon=true;
                     if(!sending&&utc>=next_report) {
                         events.status("Passive observation · "+std::string(observe.status()));next_report=utc+3;
@@ -244,24 +295,31 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                     continue;
                 }
             }
-            if(on_beacon) {observe.reset();on_beacon=false;monitor->discontinuity();}
+            if(on_beacon) {observe.reset();on_beacon=false;gap();}
             if(!sending&&utc>=next_report) {
                 events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
-                    " · "+std::to_string(monitor->stripes_received())+" stripes"+
+                    " · "+std::to_string(monitor->stripes_received()+(alternate?alternate->stripes_received():0))+" stripes"+
                     (f.next?" · next "+time_label(f.next->start_utc):""));
                 next_report=utc+3;
             }
             if(f.current||prepare)radio_rx(true);
-            else {radio->pause_receive();monitor->discontinuity();pause(stop,.5);}
+            else {radio->pause_receive();gap();pause(stop,.5);}
         }
         if(stop.stop_requested()||!sending){radio->stop();save();return;}
         save();
     }
     if(stop.stop_requested())return;
     const std::string call=s.callsign.empty()?"N0CALL":s.callsign;
-    auto& tx=state.tx;
-    if(!noise&&!continuing)
-        tx={seal_message(s.keys,s.channel,job.data,job.file,static_cast<std::int64_t>(now())),divider,plan.repetitions*sweeps,0};
+    // Pages never leave a resumable cursor after an exception, cancellation
+    // or a slow PTT turnaround. A later attempt starts with fresh randomness.
+    Outgoing page_tx;
+    auto& tx=train.page?page_tx:state.tx;
+    if(!noise&&!continuing) {
+        const auto sealed_at=static_cast<std::int64_t>(now());
+        auto records=train.page?std::vector<Record>{seal_page(s.keys,s.channel,job.data,sealed_at)}:
+            seal_message(s.keys,s.channel,job.data,job.file,sealed_at,divider);
+        tx={std::move(records),divider,plan.repetitions,0,train.page,plan.page_exchanges};
+    }
     job.data.clear();
     const auto total=noise?1:tx.total();
     std::size_t sent=noise?0:tx.next;
@@ -272,7 +330,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         events.status(std::string(s.live?"Live":"Simulation")+" · "+std::string(relay->name)+
             " · "+std::to_string(sent+1)+"/"+std::to_string(total)+" · "+
             std::to_string(divider)+"× · simplex");
-        monitor->discontinuity();
+        // Neither decoder can join the ends of audio separated by our PTT.
+        gap();
         if(s.live) {
             if(now()<plan.open)throw Error("Clock moved outside the armed pass. TX disarmed.");
             if(!exchange_fits(plan,now(),exchange-1.))break;
@@ -310,6 +369,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     if(stop.stop_requested())return;
     if(s.live&&sent<total) {
         if(noise)throw Error("Pass window closed before the noise transmission.");
+        if(train.page)throw Error("Page window closed early. Delivery unconfirmed. No follow-up armed.");
         events.status("Paused · "+std::to_string(sent)+"/"+std::to_string(total)+
             " exchanges sent. Reapprove and Transmit to resume, or Cancel to discard.");
         return;

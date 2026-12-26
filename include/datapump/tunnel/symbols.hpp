@@ -14,27 +14,34 @@ inline constexpr unsigned native_baud=1200;
 inline constexpr unsigned samples_per_bit=sample_rate/native_baud;
 inline constexpr unsigned samples_per_character=8*samples_per_bit;
 inline constexpr unsigned fixed_record_bytes=600;
+inline constexpr unsigned page_record_bytes=160;
+// The first three quarters at 100x carry the whole source, three
+// initializations and 8 parity symbols. A fourth adds 12 more parity symbols.
+inline constexpr unsigned minimum_slow_page_exchanges=60;
 inline constexpr unsigned maximum_payload_bytes=256;
+inline constexpr std::array<unsigned,8> rate_dividers{1,2,3,5,10,25,50,100};
 inline constexpr unsigned sync_characters=16;
 inline constexpr unsigned ordinal_characters=40;
-constexpr unsigned identity_length(unsigned divider) {return divider==100?80:ordinal_characters;}
+constexpr unsigned identity_length(unsigned divider,bool page=false) {return divider==100?(page?48:80):(divider==1&&!page?8:ordinal_characters);}
 // 100x reserves the spare information characters for acquisition.
-constexpr unsigned sync_length(unsigned divider) {return divider==100?48:sync_characters;}
-constexpr unsigned payload_header_characters(unsigned divider) {return sync_length(divider)+identity_length(divider);}
+constexpr unsigned sync_length(unsigned divider,bool page=false) {
+    return divider==100?48:(divider==25||divider==50?24:(divider==1&&!page?8:sync_characters));
+}
+constexpr unsigned payload_header_characters(unsigned divider,bool page=false) {return sync_length(divider,page)+identity_length(divider,page);}
 inline constexpr unsigned maximum_ordinal=599;
 
 // Every information size and receive extent follows this locally selected
 // divider. Received headers and frame lengths cannot change the geometry.
-std::size_t stripe_bytes(unsigned divider);
-std::size_t payload_bytes(unsigned divider);
-std::size_t data_characters(unsigned divider);
-unsigned data_repetitions(unsigned divider);
+std::size_t stripe_bytes(unsigned divider,bool page=false);
+std::size_t payload_bytes(unsigned divider,bool page=false);
+std::size_t data_characters(unsigned divider,bool page=false);
+unsigned data_repetitions(unsigned divider,bool page=false);
 std::span<const std::uint8_t,2> binary_alphabet();
 std::span<const std::uint8_t,32> payload_alphabet();
-std::span<const std::uint8_t> payload_sync(unsigned divider=5);
+std::span<const std::uint8_t> payload_sync(unsigned divider=5,bool page=false);
 std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,unsigned record_slot=0);
 std::vector<std::uint8_t> encode_payload(unsigned divider,unsigned ordinal,
-                                       std::span<const std::uint8_t> data,unsigned record_slot=0,bool half_shift=false);
+                                       std::span<const std::uint8_t> data,unsigned record_slot=0,bool half_shift=false,bool page=false);
 
 // Fixed Bell 202 byte templates for native payload reception and simulations.
 // The state is the incoming NRZI line state. Each admissible character has

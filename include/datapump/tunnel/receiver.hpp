@@ -29,11 +29,14 @@ struct Search {
     unsigned workers=0;
     float minimum_sync=.0028f;
     float minimum_ordinal=.0018f;
+    bool page=false;
 };
 
-// One owner, off the capture callback. At most four seconds of continuous
-// finite 48 kHz mono PCM. Output is one fixed-size ciphertext stripe. This
-// function never recognizes or decodes an AX.25 header, FCS or frame length.
+// One owner, off the capture callback. At most one maximum-size local payload
+// (15.36 seconds) of continuous finite 48 kHz mono PCM, leaving a bounded
+// competing-frame prefix after one maximum payload. Output is one fixed-size
+// ciphertext stripe. This function never recognizes or decodes an AX.25
+// header, FCS or frame length.
 std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,
                              const Search& search={},std::stop_token stop={});
 

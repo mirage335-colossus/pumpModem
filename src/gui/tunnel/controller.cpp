@@ -112,8 +112,9 @@ struct Controller::Impl {
         choices(f(F::tunnel_target),"auto",{{"auto","Auto · Tunnel LEO"}});
         for(const auto& r:tunnel::relays())f(F::tunnel_target).options.push_back(
             {std::string(r.id),std::string(r.name)+(tunnel::available(r,5)?"":" · track only"),tunnel::available(r,5)});
-        choices(f(F::tunnel_divider),"5",numbers({1,2,3,5,10,100},"×"));
-        f(F::tunnel_divider).options.insert(f(F::tunnel_divider).options.begin(),{"auto","Auto"});
+        choices(f(F::tunnel_divider),"5",{{"auto","Auto"}});
+        for(auto divider:tunnel::rate_dividers)f(F::tunnel_divider).options.push_back(
+            {std::to_string(divider),std::to_string(divider)+"×"});
         choices(f(F::tunnel_power),"100",numbers({100,75,50,25,10,5,2,1},"%"));
         f(F::tunnel_power).options.front().label="Max";
         choices(f(F::tunnel_downlink_loss),"135",numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
@@ -124,7 +125,7 @@ struct Controller::Impl {
         f(F::tunnel_pass_use).options.front().label="Shortest";
         auto& use=f(F::tunnel_pass_use).options;
         use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
-        use.insert(use.begin(),{"auto","Auto"});
+        use.insert(use.begin(),{{"auto","Auto"},{"page","Page · one pass"}});
         choices(f(F::tunnel_spread),"hf",{{"hf","HF Best"},{"none","None"}});
         choices(f(F::tunnel_volume),"100",audio_controls::volume_options());
         f(F::tunnel_latitude).text="30.5052";f(F::tunnel_longitude).text="-97.8203";
@@ -145,6 +146,7 @@ struct Controller::Impl {
         s.live=live();s.power_percent=value(F::tunnel_power);
         const auto& policy=f(F::tunnel_pass_use).selected;
         if(policy=="auto")s.sweep_policy=SweepPolicy::automatic;
+        else if(policy=="page")s.sweep_policy=SweepPolicy::page;
         else if(policy=="double")s.sweep_policy=SweepPolicy::twice;
         else if(policy=="triple")s.sweep_policy=SweepPolicy::three_times;
         else s.pass_percent=value(F::tunnel_pass_use);
@@ -181,6 +183,9 @@ struct Controller::Impl {
             }
             const auto* target=choose(*mission,s,now);
             sky=map(*mission,target?target->id:"",now);
+            if(operation==C::tunnel_transmit||operation==C::tunnel_transmit_noise) {
+                redraw=Clock::now()+std::chrono::seconds(5);++revision;return;
+            }
             auto& label=f(F::tunnel_rate).text;
             if(!target)label="No automatic link meets this reserve";
             else {
@@ -188,15 +193,39 @@ struct Controller::Impl {
                 const auto fc=mission->forecast(target->id,now,5,86400);
                 std::ostringstream line;
                 line<<target->name<<" · ";
-                if(divider)line<<1200/divider<<" Hz · "<<(divider>=5?"history":"sync")<<" · ";
-                else line<<"Auto below reserve · ";
-                if(divider&&s.fixed_sweeps(divider))line<<s.fixed_sweeps(divider)<<" sweeps · ";
-                if(fc.current)line<<"in pass to "<<time_label(fc.current->end_utc);
-                else if(fc.next)line<<"next "<<time_label(fc.next->start_utc);
-                else line<<"no pass in 24 h";
+                if(!divider)line<<"Auto below reserve";
+                else {
+                    const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
+                    const auto train=paused()?Train{memory.tx.total()-memory.tx.next,1,
+                        tunnel::exchange_seconds(divider),false}:train_for(s,divider,size,!attachment.empty());
+                    const auto plan=complete_window(fc.passes,now+3,paused()?0:s.pass_percent,train);
+                    const auto sim=window({0,600,300,90},0,s.pass_percent,train.seconds(1));
+                    const auto sweeps=s.live&&plan.repetitions?plan.repetitions:
+                        train.sweeps?train.sweeps:std::max<std::size_t>(1,sim.repetitions);
+                    const auto seconds=s.live&&plan.page_exchanges?train.exchange*plan.page_exchanges:train.seconds(sweeps);
+                    line<<1200/divider<<" Hz · ";
+                    if(paused())line<<train.stripes<<" remaining";
+                    else if(s.live&&plan.page_exchanges)line<<"Page · "<<plan.page_exchanges<<" frames";
+                    else line<<(train.page?"Page ≤16 B":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
+                    line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
+                    if(s.live) {
+                        if(plan.repetitions)line<<" · "<<time_label(plan.open);
+                        else line<<(train.page||(divider>=25&&s.sweep_policy==SweepPolicy::automatic)?
+                            " · no fit in 24 h":" · needs multiple passes");
+                    } else line<<(train.seconds(sweeps)>600?" · exceeds 600 s":" · fits 600 s");
+                }
                 label=line.str();
             }
         } catch(const std::exception& e) {f(F::tunnel_rate).text=e.what();}
+        auto& label=f(F::tunnel_rate).text;
+        label+="\n";
+        const bool private_key=keys.encryption.has_private_confidentiality();
+        if(!keys.signing)label+=private_key?"Private · unsigned · read only":
+            "PUBLIC · NO PRIVACY OR SIGNATURE · anyone can send · read only";
+        else {
+            label+=private_key?"Private":"Public · no privacy";
+            label+=keys.signing->can_sign()?" · SQIsign-I":" · verify only";
+        }
         redraw=Clock::now()+std::chrono::seconds(5);++revision;
     }
     const Item* current() const {
@@ -212,7 +241,8 @@ struct Controller::Impl {
         }
         auto& list=f(message.file?F::tunnel_files:F::tunnel_received);
         const auto id=std::to_string(++next_id);
-        const auto head=(message.authenticated?"SQIsign-I · ":"Unauthenticated · ")+
+        const auto head=(message.authenticated?"SQIsign-I · ":keys.encryption.has_private_confidentiality()?
+            "Private · unsigned · ":"PUBLIC · UNSIGNED · ")+
             std::to_string(message.bytes.size())+" B · "+time_label(double(message.utc));
         const auto body=message.file?"Attachment":received_row_text(std::span(message.bytes).first(std::min<std::size_t>(message.bytes.size(),160)));
         list.records.push_back({id,{{head,4,0,-8,16,12,message.authenticated?ui::TextTone::positive:ui::TextTone::caution},
@@ -237,6 +267,8 @@ struct Controller::Impl {
             if(!tunnel::valid_channel(f(F::tunnel_channel).text))return false;
             if(c==C::tunnel_transmit_noise)return true;
             if(keys.signing&&!keys.signing->can_sign())return false;
+            if(f(F::tunnel_pass_use).selected=="page"&&
+               (keys.signing||!attachment.empty()||f(F::tunnel_message).text.size()>tunnel::page_source_bytes))return false;
             if(!attachment.empty())return keys.signing.has_value();
             return !f(F::tunnel_message).text.empty();
         }
@@ -282,13 +314,18 @@ struct Controller::Impl {
                 entry.options.resize(1);
                 if(keys.encryption.has_private_confidentiality()&&keys.signing)
                     loaded.push_back({"",{Crypto::amateur(),keys.signing}});
+                // A private signing bundle also offers an explicit read-only
+                // choice. Loading it never silently disables signatures.
+                const auto groups=loaded.size();
+                for(std::size_t i=0;i<groups;++i)if(loaded[i].keys.encryption.has_private_confidentiality()&&loaded[i].keys.signing)
+                    loaded.push_back({loaded[i].name,{loaded[i].keys.encryption,{}}});
                 for(const auto& group:loaded) {
                     const auto label=group.keys.encryption.has_private_confidentiality()?
-                        "Private · "+group.name:group.keys.signing&&group.keys.signing->can_sign()?
+                        (group.keys.signing?"Private · ":"Unsigned · ")+group.name:group.keys.signing&&group.keys.signing->can_sign()?
                         "AMATEUR signing":"Verify only";
                     entry.options.push_back({"key"+std::to_string(entry.options.size()),label});
                 }
-                entry.selected=entry.options[1].id;
+                entry.selected=entry.options[1].id;redraw={};
                 f(F::tunnel_key_path).text=r.path;
                 status(r.warning.empty()?"Keyfile loaded. Check the selected key before sending.":r.warning);
             } else status(r.error);
@@ -296,7 +333,7 @@ struct Controller::Impl {
                 ui::ServiceOutput::fast_key_pair:ui::ServiceOutput::standard});
         }
         if(finished) {
-            done=false;operation=C::none;f(F::tunnel_approved_live).checked=false;refresh();
+            done=false;operation=C::none;f(F::tunnel_approved_live).checked=false;refresh();redraw={};
             if(memory.tx.pending()&&f(F::tunnel_status).text.find("resume")==std::string::npos)
                 status(f(F::tunnel_status).text+" · Reapprove to resume or Cancel to discard.");
             if(worker_failed)resume_listening=false;
@@ -323,6 +360,7 @@ struct Controller::Impl {
                     tunnel::SuiteOptions opt;
                     opt.relay_id=r.id;opt.channel=s.downlink;opt.test_to_fail=extend;
                     opt.spreads={s.downlink.spread};
+                    opt.page=s.sweep_policy==SweepPolicy::page;
                     const auto results=tunnel::run_suite(opt,stop,[this](const auto& trial,auto n,auto total) {
                         report(tunnel::format_trial(trial)+"\n");
                         notify(trial.relay_id+" · "+std::to_string(n)+"/"+std::to_string(total)+" trials");
@@ -342,6 +380,7 @@ struct Controller::Impl {
                 job.data.assign(text.begin(),text.end());
             }
         }
+        preview();
         status(s.live?"Checking station and predictions…":"Preparing regenerated downlink…");
         launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
             Events events;
@@ -425,6 +464,7 @@ void Controller::edit(F id,std::string text) {
         state.selected=state.text;
         p.status(tunnel::valid_channel(state.text)?"Group channel selected.":"Use 1–5 lowercase letters or 1–5 digits.");
     }
+    if(id==F::tunnel_message)p.redraw={};
     if(id==F::tunnel_latitude||id==F::tunnel_longitude){p.altitude=0;p.redraw={};}
     p.f(F::tunnel_approved_live).checked=false;
     ++p.revision;
@@ -500,7 +540,7 @@ void Controller::activate(C command) {
         }
         if(command==C::tunnel_suggest_channel){edit(F::tunnel_channel,tunnel::suggest_channel());return;}
         if(command==C::tunnel_use_text) {
-            p.attachment.clear();p.f(F::tunnel_attachment).text.clear();p.refresh();return;
+            p.attachment.clear();p.f(F::tunnel_attachment).text.clear();p.refresh();p.preview();return;
         }
         const bool generate=command==C::tunnel_generate_key;
         const bool save=command==C::tunnel_save;
@@ -539,7 +579,7 @@ void Controller::complete_service(ui::ServiceResult result) {
         if(!result.error.empty())throw Error(result.error);
         if(result.value.empty()||!ui::edit_error(result.value,false,32768).empty())throw Error("Invalid local path.");
         if(request.command==C::tunnel_attach_file) {
-            p.attachment=read_attachment(result.value);
+            p.attachment=read_attachment(result.value);p.redraw={};
             p.f(F::tunnel_attachment).text=std::move(result.value);
             p.status(p.keys.signing?"Attachment ready.":"Select a signing keyfile before sending a file.");
         } else if(request.command==C::tunnel_save) {

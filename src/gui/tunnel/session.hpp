@@ -8,7 +8,7 @@
 #include <atomic>
 
 namespace datapump::gui::tunnel_ui {
-enum class SweepPolicy { pass_budget, automatic, twice, three_times };
+enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
 struct Settings {
     tunnel::Keys keys;
     tunnel::Site site;
@@ -19,18 +19,18 @@ struct Settings {
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::pass_budget;
-    // Resolve after Auto picks the relay and its actual divider. Nothing
-    // from reception can add repetitions to a locally approved transmission.
-    unsigned fixed_sweeps(unsigned resolved_divider) const noexcept {
-        switch(sweep_policy) {
-        case SweepPolicy::automatic:return resolved_divider==100?3:2;
-        case SweepPolicy::twice:return 2;
-        case SweepPolicy::three_times:return 3;
-        case SweepPolicy::pass_budget:return 0;
-        }
-        return 0;
-    }
 };
+// The profile and sweep count depend only on the approved local source,
+// operator choices and the available pass. No feedback from the decoder.
+struct Train {
+    std::size_t stripes=0;
+    unsigned sweeps=0; // zero uses the selected percentage
+    double exchange=0;
+    bool page=false;
+    std::size_t minimum_stripes=0;
+    double seconds(std::size_t count) const {return exchange*stripes*count;}
+};
+Train train_for(const Settings&,unsigned divider,std::size_t bytes,bool file);
 enum class Action { monitor, send, noise };
 struct Job {
     Settings settings;
@@ -49,6 +49,8 @@ struct Outgoing {
     std::vector<tunnel::Record> records;
     unsigned divider=0;
     std::size_t repetitions=1,next=0;
+    bool page=false;
+    std::size_t page_exchanges=0;
     std::size_t total() const;
     Bytes payload() const;
     bool pending() const {return next<total();}
@@ -59,13 +61,14 @@ struct Memory {
     // their contents during a capture without a concurrent reset.
     std::map<std::string,std::unique_ptr<tunnel::Receiver>> listeners;
     std::atomic_bool clear_rx=false;
-    tunnel::Receiver& listen_to(const Settings&,const tunnel::Relay&,unsigned divider);
+    tunnel::Receiver& listen_to(const Settings&,const tunnel::Relay&,unsigned divider,bool page=false);
 };
 struct Window {
     double open=0,close=0;
-    std::size_t repetitions=0;
+    std::size_t repetitions=0,page_exchanges=0;
 };
 Window window(const satellite::Pass&,double now,unsigned percent,double train_seconds);
+Window complete_window(std::span<const satellite::Pass>,double now,unsigned percent,const Train&);
 Window partial_window(const satellite::Pass&,double now,unsigned percent,
                       double exchange,std::size_t remaining);
 bool exchange_fits(const Window&,double utc,double duration);

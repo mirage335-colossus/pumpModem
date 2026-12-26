@@ -77,8 +77,8 @@ unsigned letter_index(std::uint8_t c) {
     const auto it=std::find(a.begin(),a.end(),c);
     return static_cast<unsigned>(it-a.begin());
 }
-std::vector<Complex> sync_wave(bool mark,unsigned divider) {
-    const auto sync=payload_sync(divider);
+std::vector<Complex> sync_wave(bool mark,unsigned divider,bool page) {
+    const auto sync=payload_sync(divider,page);
     std::vector<Complex> result;
     result.reserve(sync.size()*samples_per_character);
     Complex phase{1,0};
@@ -113,14 +113,14 @@ std::vector<Candidate> locate(std::span<const float> pcm,std::size_t length,unsi
     std::vector<Candidate> choices;
     for(bool mark:{false,true}) {
         if(stop.stop_requested())return {};
-        const auto sync=sync_wave(mark,divider);
+        const auto sync=sync_wave(mark,divider,search.page);
         // A 320 ms pilot buys three times the acquisition energy at 100x.
         // Search audio offsets too, since 3 Hz would almost null its integral.
         // Max-pool the frequency bins before peak selection so one arrival
         // cannot consume the candidate budget. Keep the noise-only filter
         // energy threshold fixed as the number of pilot samples increases.
         const unsigned side=divider==100?unsigned(std::ceil(search.frequency_radius_hz/2.)):0;
-        const auto cutoff=search.minimum_sync*sync_characters/sync_length(divider);
+        const auto cutoff=search.minimum_sync*sync_characters/sync_length(divider,search.page);
         std::vector<float> scores(pcm.size()-sync.size()+1);
         std::vector<Complex> kernel(size);
         for(int bin=-int(side);bin<=int(side);++bin) {
@@ -198,9 +198,9 @@ struct Ordinal {
     Complex body_phase{1,0};
     float amplitude=0;
 };
-Ordinal identity(const Projection& p,unsigned divider,bool mark,double radius,
+Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double radius,
                  std::span<const float> pilot,std::stop_token stop) {
-    const auto canonical=fixed_record_bytes/stripe_bytes(divider);
+    const auto canonical=(page?page_record_bytes:fixed_record_bytes)/stripe_bytes(divider,page);
     const auto count=canonical*(divider==5?2:1);
     const auto& codes=identity_codes(mark);
     const auto& bank=templates(mark);
@@ -212,7 +212,7 @@ Ordinal identity(const Projection& p,unsigned divider,bool mark,double radius,
     // pilot alone cannot make a guessed identity look reliable.
     std::array<Complex,sync_length(100)> training{};
     if(divider==100) {
-        const auto symbols=payload_sync(divider);
+        const auto symbols=payload_sync(divider,page);
         Complex phase{1,0};
         // The fixed "{{D" introducer is outside the indexed alphabet.
         for(std::size_t i=symbols.size();i-- > 3;) {
@@ -234,26 +234,26 @@ Ordinal identity(const Projection& p,unsigned divider,bool mark,double radius,
         std::array<Complex,identity_length(100)> shifted{};
         for(unsigned j=0;j<shifted.size();++j)
             shifted[j]=std::polar(1.f,static_cast<float>(-tau*f*j*samples_per_character/sample_rate));
-        for(unsigned slot=0;slot<4;++slot)for(unsigned ordinal=0;ordinal<count;++ordinal) {
+        for(unsigned slot=0;slot<(page?1u:4u);++slot)for(unsigned ordinal=0;ordinal<count;++ordinal) {
             if(stop.stop_requested())return {};
             const auto& code=codes[slot*600+ordinal];
             Complex sum{};
-            for(unsigned j=0;j<identity_length(divider);++j)
+            for(unsigned j=0;j<identity_length(divider,page);++j)
                 sum+=p.rows[j][code.letters[j]]*code.phase[j]*shifted[j];
             const auto score=static_cast<float>(2.*(std::norm(sum+reference)-std::norm(reference))/
-                ((identity_length(divider)+(divider==100?2*(training.size()-3):0))*samples_per_character*p.energy));
+                ((identity_length(divider,page)+(divider==100?2*(training.size()-3):0))*samples_per_character*p.energy));
             if(score>result.score) {
                 // Adjacent frequency hypotheses for the same identity
                 // are refinements, never independent competing codewords.
                 const bool different=ordinal!=result.ordinal||slot!=result.slot;
                 if(different)result.second=result.score;
                 result.ordinal=ordinal;result.slot=slot;result.score=score;result.frequency=f;
-                result.amplitude=2*std::abs(sum)/(identity_length(divider)*samples_per_character);
+                result.amplitude=2*std::abs(sum)/(identity_length(divider,page)*samples_per_character);
                 Complex end{1,0};
-                for(unsigned j=0;j<identity_length(divider);++j)end*=bank.advances[code.letters[j]];
+                for(unsigned j=0;j<identity_length(divider,page);++j)end*=bank.advances[code.letters[j]];
                 const auto carrier=sum+reference;
                 result.body_phase=carrier/std::max(1e-20f,std::abs(carrier))*end*
-                    std::polar(1.f,static_cast<float>(tau*f*identity_length(divider)*samples_per_character/sample_rate));
+                    std::polar(1.f,static_cast<float>(tau*f*identity_length(divider,page)*samples_per_character/sample_rate));
             } else if((ordinal!=result.ordinal||slot!=result.slot)&&score>result.second)result.second=score;
         }
     }
@@ -265,11 +265,11 @@ struct Data {
     float score=0,confidence=0;
     double frequency=0;
 };
-Data data(const Projection& p,unsigned divider,std::size_t bytes,double center,double radius,bool deep,
+Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,double center,double radius,bool deep,
           bool mark,Complex initial_phase,float amplitude,std::stop_token stop) {
     const bool binary=divider>=5;
-    const auto letters=data_characters(divider);
-    const auto repeats=data_repetitions(divider);
+    const auto letters=data_characters(divider,page);
+    const auto repeats=data_repetitions(divider,page);
     const unsigned alphabet=binary?2:32;
     const auto& bank=templates(mark);
     Data best;
@@ -327,7 +327,7 @@ Data data(const Projection& p,unsigned divider,std::size_t bytes,double center,d
             std::vector<std::array<std::uint8_t,2>> previous(letters);
             std::vector<std::array<float,2>> contrasts(letters);
             auto carrier=initial_phase*std::polar(1.f,static_cast<float>(tau*(frequency-center)*
-                .5*identity_length(divider)*samples_per_character/sample_rate));
+                .5*identity_length(divider,page)*samples_per_character/sample_rate));
             for(std::size_t letter=0;letter<letters;++letter) {
                 std::array<double,2> next{-1e100,-1e100};
                 for(unsigned state=0;state<2;++state)for(unsigned bit=0;bit<2;++bit) {
@@ -360,7 +360,7 @@ Data data(const Projection& p,unsigned divider,std::size_t bytes,double center,d
             // positive weight for fades so a complete valid observation
             // remains available to the bounded outer record alternatives.
             auto reference=initial_phase*std::polar(1.f,static_cast<float>(tau*(frequency-center)*
-                .5*identity_length(divider)*samples_per_character/sample_rate));
+                .5*identity_length(divider,page)*samples_per_character/sample_rate));
             unsigned parity=0;
             for(std::size_t byte=0;byte<bytes;++byte) {
                 double support=0.;
@@ -393,20 +393,21 @@ Data data(const Projection& p,unsigned divider,std::size_t bytes,double center,d
 }
 std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candidate c,const Search& search,
                              std::stop_token stop) {
-    const auto head=project(pcm,c.start+sync_length(divider)*samples_per_character,identity_length(divider),c.mark);
-    const auto pilot=pcm.subspan(c.start,divider==100?sync_length(divider)*samples_per_character:0);
-    const auto code=identity(head,divider,c.mark,search.frequency_radius_hz,pilot,stop);
-    if(code.score<search.minimum_ordinal*ordinal_characters/identity_length(divider)||code.score<code.second*1.08f)return {};
-    const auto bytes=stripe_bytes(divider),letters=data_characters(divider);
-    const auto body=project(pcm,c.start+payload_header_characters(divider)*samples_per_character,
-                            letters*data_repetitions(divider),c.mark);
+    const auto head=project(pcm,c.start+sync_length(divider,search.page)*samples_per_character,
+                            identity_length(divider,search.page),c.mark);
+    const auto pilot=pcm.subspan(c.start,divider==100?sync_length(divider,search.page)*samples_per_character:0);
+    const auto code=identity(head,divider,search.page,c.mark,search.frequency_radius_hz,pilot,stop);
+    if(code.score<search.minimum_ordinal*ordinal_characters/identity_length(divider,search.page)||code.score<code.second*1.08f)return {};
+    const auto bytes=stripe_bytes(divider,search.page),letters=data_characters(divider,search.page);
+    const auto body=project(pcm,c.start+payload_header_characters(divider,search.page)*samples_per_character,
+                            letters*data_repetitions(divider,search.page),c.mark);
     const bool deep=search.intensive&&divider>=5;
-    const auto result=data(body,divider,bytes,code.frequency,search.frequency_radius_hz,deep,
+    const auto result=data(body,divider,search.page,bytes,code.frequency,search.frequency_radius_hz,deep,
                            c.mark,code.body_phase,code.amplitude,stop);
     if(result.bytes.size()!=bytes||result.confidence<.035f)return {};
-    Stripe stripe{code.ordinal,code.slot,result.bytes,c.start,c.start+payload_bytes(divider)*samples_per_character,
+    Stripe stripe{code.ordinal,code.slot,result.bytes,c.start,c.start+payload_bytes(divider,search.page)*samples_per_character,
                   result.confidence,c.score,code.score,result.frequency,deep,search.frequency_radius_hz,result.quality};
-    const auto count=fixed_record_bytes/bytes;
+    const auto count=(search.page?page_record_bytes:fixed_record_bytes)/bytes;
     if(divider==5&&stripe.ordinal>=count) {
         stripe.ordinal-=static_cast<unsigned>(count);
         std::rotate(stripe.data.begin(),stripe.data.begin()+static_cast<std::ptrdiff_t>(bytes/2),stripe.data.end());
@@ -418,7 +419,7 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
 }
 
 std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,const Search& search,std::stop_token stop) {
-    const auto length=payload_bytes(divider)*samples_per_character;
+    const auto length=payload_bytes(divider,search.page)*samples_per_character;
     if(pcm.size()<length||stop.stop_requested())return {};
     if(pcm.size()>4*sample_rate||!std::isfinite(search.frequency_radius_hz)||
        search.frequency_radius_hz<0||search.frequency_radius_hz>20||search.workers>256||

@@ -4,6 +4,7 @@
 #include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,8 +56,7 @@ constexpr std::array targets{
 };
 
 bool valid_divider(unsigned divider) {
-    constexpr std::array<unsigned, 6> values{1, 2, 3, 5, 10, 100};
-    return std::ranges::find(values, divider) != values.end();
+    return std::ranges::find(rate_dividers, divider) != rate_dividers.end();
 }
 void valid_site(Site s) {
     if (!std::isfinite(s.latitude_deg) || std::abs(s.latitude_deg) > 90 ||
@@ -305,7 +305,8 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
         cached = impl_->forecasts.insert_or_assign(r->norad,
             Impl::CachedPasses{utc, minimum, horizon, a, std::move(passes)}).first;
     }
-    for (const auto& pass : cached->second.passes) {
+    result.passes = cached->second.passes;
+    for (const auto& pass : result.passes) {
         if (pass.start_utc <= utc && utc < pass.end_utc) result.current = pass;
         else if (pass.start_utc > utc && !result.next) result.next = pass;
     }

@@ -16,8 +16,8 @@
 using namespace datapump::tunnel;
 namespace {
 void check(bool yes,const char* message) {if(!yes)throw std::runtime_error(message);}
-std::vector<std::uint8_t> content(unsigned divider) {
-    std::vector<std::uint8_t> result(stripe_bytes(divider));
+std::vector<std::uint8_t> content(unsigned divider,bool page=false) {
+    std::vector<std::uint8_t> result(stripe_bytes(divider,page));
     for(std::size_t i=0;i<result.size();++i)result[i]=static_cast<std::uint8_t>(i*173+29);
     return result;
 }
@@ -29,10 +29,36 @@ void alphabet_checks() {
             if((c>>bit)&1u)check(++run<5,"stuffing-dependent Tunnel alphabet");else run=0;
         }
     }
-    for(unsigned divider:{1,2,3,5,10,100}) {
-        const auto bytes=content(divider);
-        const auto payload=encode_payload(divider,0,bytes,3);
-        check(payload.size()==payload_bytes(divider)&&payload.size()<=256,"payload geometry");
+    check(rate_dividers==std::array<unsigned,8>{1,2,3,5,10,25,50,100},"rate divider list");
+    for(unsigned divider:rate_dividers)for(bool page:{false,true}) {
+        const auto bytes=content(divider,page);
+        const auto payload=encode_payload(divider,0,bytes,0,false,page);
+        check(payload.size()==payload_bytes(divider,page)&&payload.size()<=256,"payload geometry");
+        check(bytes.size()==stripe_bytes(divider,page),"stripe geometry");
+    }
+}
+void check_page(unsigned divider,bool regenerated) {
+    auto expected=content(divider,true);
+    if(regenerated&&(divider==10||divider==100))expected.front()^=1;
+    const bool half=divider==5&&regenerated;
+    const auto ordinal=static_cast<unsigned>(160/stripe_bytes(divider,true)-1);
+    const auto payload=encode_payload(divider,ordinal,expected,0,half,true);
+    auto pcm=transmit(regenerated?"DP0SNX":"AB3PI",regenerated?"DP0SNX":"ARISS",payload,
+        TransmitOptions{.path_repeated=regenerated,.opening_flags=static_cast<std::uint8_t>(regenerated?4:45)});
+    pcm.insert(pcm.begin(),73,0.f);
+    Search search{.frequency_radius_hz=0,.workers=1,.page=true};
+    const auto result=detect(pcm,divider,search);
+    check(result.has_value(),"native page payload missing");
+    check(result->ordinal==ordinal&&result->record_slot==0&&result->data==expected,
+          "page ciphertext or identity changed through regeneration");
+    check(result->end_sample-result->start_sample==payload.size()*samples_per_character,
+          "page receive geometry changed");
+    if(divider==1&&!regenerated) {
+        auto noisy=pcm;
+        std::mt19937 rng(0x1a7);std::normal_distribution<float> noise(0,.004f);
+        for(auto& x:noisy)x+=noise(rng);
+        const auto weak=detect(noisy,divider,search);
+        check(weak&&weak->data==expected,"short-sync 1x page failed benign strong-AWGN reception");
     }
 }
 void check_frame(unsigned divider,bool regenerated) {
@@ -118,7 +144,7 @@ void weak_offset() {
 }
 void earliest_complete() {
     const auto bytes=content(1);
-    for(unsigned ordinal=0;ordinal<4;++ordinal) {
+    for(unsigned ordinal=0;ordinal+1<fixed_record_bytes/stripe_bytes(1);++ordinal) {
         auto first=transmit("N0CALL","ARISS",encode_payload(1,ordinal,bytes),TransmitOptions{.opening_flags=1});
         auto last=transmit("DP0SNX","DP0SNX",encode_payload(1,ordinal+1,bytes),TransmitOptions{.opening_flags=1});
         std::mt19937 rng(0x49f);std::normal_distribution<float> noise(0,.035f);
@@ -203,7 +229,8 @@ void noise_control() {
 }
 int main()try {
     alphabet_checks();
-    for(unsigned divider:{1,2,3,5,10,100})for(bool repeat:{false,true})check_frame(divider,repeat);
+    for(unsigned divider:rate_dividers)for(bool repeat:{false,true})check_frame(divider,repeat);
+    for(unsigned divider:rate_dividers)for(bool repeat:{false,true})check_page(divider,repeat);
     weak_offset();long_physical_tones();half_shift();interrupted_quality();earliest_complete();noise_control();
     std::cout<<"Tunnel raw payload receiver checks passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

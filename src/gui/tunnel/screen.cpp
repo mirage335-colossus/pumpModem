@@ -83,7 +83,8 @@ const Screen& definitions() {
         field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,180,28},"Station callsign");
         field(Kind::text,Field::tunnel_latitude,regular_page,{188,152,144,28},"Latitude");
         field(Kind::text,Field::tunnel_longitude,regular_page,{340,152,144,28},"Longitude");
-        field(Kind::choice,Field::tunnel_pass_use,regular_page,{492,152,196,28},"Pass use");
+        field(Kind::choice,Field::tunnel_pass_use,regular_page,{492,152,196,28},"Pass use",
+              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Page fits whole sweeps in one pass. Explicit sweep counts and percentages select bulk transfers. Listen searches both formats.");
         field(Kind::choice,Field::tunnel_source,regular_page,{696,152,170,28},"Source",
               "Simulation uses the virtual receiver and channel. Live uses the approved local receiver and transmitter.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{874,152,168,28},"Simulation spread");
@@ -110,8 +111,8 @@ const Screen& definitions() {
         button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
         auto status=readout(Field::tunnel_status,regular_page,"Status");
         status.hide_label=true;add(status,{520,466,672,42});
-        auto rate=setting(Kind::text,Field::tunnel_rate,regular_page,"Effective rate");
-        rate.read_only=true;rate.hide_label=true;add(rate,{520,526,672,28});
+        auto rate=readout(Field::tunnel_rate,regular_page,"Rate and security");
+        rate.hide_label=true;add(rate,{520,512,672,42});
         auto received=setting(Kind::list,Field::tunnel_received,regular_page,"Received messages");
         received.list_row_height=36;received.follow_tail=true;received.reveal_selection=true;
         received.empty_text="No received messages";
@@ -157,7 +158,9 @@ const Screen& definitions() {
         live_action(Command::tunnel_transmit_noise,{138,272,160,28},"Transmit noise");
         live_action(Command::tunnel_cancel,{306,272,112,28},"Cancel");
         auto live_status=readout(Field::tunnel_status,live_page,"Live status");
-        live_status.hide_label=true;dev(live_status,{0,334,548,52});
+        live_status.hide_label=true;dev(live_status,{0,306,680,42});
+        auto live_rate=readout(Field::tunnel_rate,live_page,"Rate and security");
+        live_rate.hide_label=true;dev(live_rate,{0,352,680,42});
         auto results=readout(Field::tunnel_suite_results,live_page,"Test suite results");
         results.byte_limit=fast_suite_log_byte_limit;
         dev(results,{0,420,680,248});

@@ -1,5 +1,6 @@
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/transmit.hpp"
+#include "datapump/tunnel/simulation.hpp"
 
 #include <openssl/sha.h>
 #include <algorithm>
@@ -27,16 +28,19 @@ using namespace datapump;
 using namespace datapump::tunnel;
 namespace {
 using Clock=std::chrono::steady_clock;
-constexpr std::array<unsigned,6> dividers={1,2,3,5,10,100};
+constexpr auto dividers=rate_dividers;
 constexpr double source_power=.245; // 0.7-peak sinusoid, before any outages.
 constexpr std::size_t record_bits=fixed_record_bytes*8;
 constexpr std::string_view source_text="Satellite Tunnel: bounded complete-message sensitivity comparison.";
+constexpr std::string_view page_text="CQ TEST AB3PI";
 constexpr std::uint64_t seed_base=0x6578706572696d65ULL;
 
 void check(bool value,const char* why) {if(!value)throw std::runtime_error(why);}
-Bytes source() {return Bytes(source_text.begin(),source_text.end());}
-void check_message(const Message& message) {
-    check(message.bytes==source()&&!message.file&&!message.authenticated&&!message.save_allowed(),
+Bytes source(bool page=false) {
+    const auto text=page?page_text:source_text;return Bytes(text.begin(),text.end());
+}
+void check_message(const Message& message,bool page=false) {
+    check(message.bytes==source(page)&&!message.file&&!message.authenticated&&!message.save_allowed(),
           "native integrity delivered a changed message or authentication state");
 }
 std::string identity(const Record& record) {
@@ -46,17 +50,23 @@ std::string identity(const Record& record) {
     for(auto byte:digest)text<<std::setw(2)<<unsigned(byte);
     return text.str();
 }
-Record fixture(const Keys& keys,const std::optional<std::filesystem::path>& path) {
+Record fixture(const Keys& keys,const std::optional<std::filesystem::path>& path,
+               bool page=false,unsigned divider=5) {
     Record record{};
     if(path&&std::filesystem::exists(*path)) {
         std::ifstream input(*path,std::ios::binary);
         check(bool(input),"cannot open opaque fixture");
         input.read(reinterpret_cast<char*>(record.data()),static_cast<std::streamsize>(record.size()));
         check(input.gcount()==static_cast<std::streamsize>(record.size())&&
-              input.peek()==std::char_traits<char>::eof(),"fixture must contain exactly 600 ciphertext bytes");
+              input.peek()==std::char_traits<char>::eof(),"fixture must contain exactly 600 opaque record bytes");
     } else {
-        const auto records=seal_message(keys,"0",source(),false,1766700000);
-        check(records.size()==1,"comparison source must fit one fixed record");record=records.front();
+        if(page) {
+            check(source(true).size()<=page_source_bytes,"page source exceeds fixed compact page");
+            record=seal_page(keys,"0",source(true),1766700000);
+        } else {
+            const auto records=seal_message(keys,"0",source(),false,1766700000,divider);
+            check(records.size()==1,"comparison source must fit one fixed record");record=records.front();
+        }
         if(path) {
             std::ofstream output(*path,std::ios::binary|std::ios::trunc);
             check(bool(output),"cannot create opaque fixture");
@@ -64,8 +74,13 @@ Record fixture(const Keys& keys,const std::optional<std::filesystem::path>& path
             check(bool(output),"cannot write opaque fixture");
         }
     }
-    Assembler verify(keys,"0");const auto message=verify.push(record);
-    check(message.has_value(),"opaque fixture failed canonical native integrity");check_message(*message);
+    if(page) {
+        const auto message=open_page(keys,"0",record);
+        check(message.has_value(),"opaque fixture failed compact page integrity");check_message(*message,true);
+    } else {
+        Assembler verify(keys,"0",divider);const auto message=verify.push(record);
+        check(message.has_value(),"opaque fixture failed canonical native integrity");check_message(*message);
+    }
     return record;
 }
 
@@ -103,15 +118,18 @@ struct Outcome {
     double energy=0,seconds=0;
 };
 Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,double cn0,
-               bool outage,std::uint64_t seed,bool noise,Clock::time_point deadline,bool streaming=false,bool normal_search=false,unsigned sweeps=2) {
+               bool outage,std::uint64_t seed,bool noise,Clock::time_point deadline,
+               bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0) {
     const auto start=Clock::now();Outcome result;
     Search search;
+    search.page=page;
     if(!normal_search){search.frequency_radius_hz=0;search.workers=1;}
-    Receiver receiver(keys,"0",divider,search);Sender sender(record,divider,sweeps);
+    Receiver receiver(keys,"0",divider,search);Sender sender(record,divider,sweeps,0,page);
     AudioChannel channel(cn0,outage,seed,noise);
     AudioChannel guard(cn0,false,seed^0x36dac88e4db162d2ULL,noise);
     std::mt19937 chunks(14651);
-    while(auto payload=sender.next_payload()) {
+    while(!limit||sender.payloads_emitted()<limit) {
+        auto payload=sender.next_payload();if(!payload)break;
         if(Clock::now()>=deadline)return result;
         // A real regenerated TX frame: changed source, path H bit and padding.
         // The detector gets ALL raw PCM, and never an extracted packet/header.
@@ -143,14 +161,14 @@ Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,do
                 }
                 result.stripes=receiver.stripes_received();
                 for(auto& message:receiver.take_messages()) {
-                    check_message(message);result.complete=true;
+                    check_message(message,page);result.complete=true;
                 }
             } else if(const auto stripe=detect(pcm,divider,search)) {
                 ++result.stripes;
                 // Do not reject or repair observations using the known source.
                 // Native quality, erasures and integrity decide acceptance.
                 if(auto message=receiver.push_stripe(*stripe)) {
-                    check_message(*message);result.complete=true;
+                    check_message(*message,page);result.complete=true;
                 }
             }
         }
@@ -167,7 +185,7 @@ Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,do
 // optimistic known-timing comparison, not qualified FSK acquisition behavior.
 Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double cn0,
                    bool outage,std::uint64_t seed,bool noise,std::size_t total_samples,
-                   Clock::time_point deadline) {
+                   Clock::time_point deadline,bool page=false) {
     const auto start=Clock::now();Outcome result;
     const std::size_t symbol_samples=samples_per_bit*divider;
     std::array<std::vector<std::complex<float>>,2> tones;
@@ -181,19 +199,20 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
     // continuous even when the transmitted bit changes.
     const auto whole=total_samples/symbol_samples,tail=total_samples%symbol_samples;
     double raw_energy=double(whole*symbol_samples)/2.;
-    const auto last_bit=unsigned((record[(whole%record_bits)/8]>>((whole%record_bits)%8))&1u);
+    const auto bits=page?page_record_bytes*8:record_bits;
+    const auto last_bit=unsigned((record[(whole%bits)/8]>>((whole%bits)%8))&1u);
     for(std::size_t i=0;i<tail;++i) {
         const double x=tones[last_bit][i].imag();raw_energy+=x*x;
     }
     check(raw_energy>0,"empty FSK comparison");
     const auto amplitude=static_cast<float>(std::sqrt(source_power*total_samples/raw_energy));
-    std::array<double,record_bits> evidence{};
-    std::array<bool,record_bits> observed{};
+    std::vector<double> evidence(bits);
+    std::vector<bool> observed(bits);
     AudioChannel channel(cn0,outage,seed,noise);
     for(std::size_t symbol=0,at=0;at<total_samples;++symbol) {
         if((symbol%64)==0&&Clock::now()>=deadline)return result;
         const auto count=std::min(symbol_samples,total_samples-at);
-        const auto position=symbol%record_bits;
+        const auto position=symbol%bits;
         const unsigned bit=(record[position/8]>>(position%8))&1u;
         std::array<double,2> real{},imag{},cc{},ss{},cs{};
         for(std::size_t i=0;i<count;++i) {
@@ -217,7 +236,8 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
         evidence[position]+=power[1]-power[0];observed[position]=true;at+=count;
     }
     Record decision{};std::vector<std::size_t> erased;
-    for(std::size_t byte=0;byte<decision.size();++byte) {
+    const auto active_bytes=bits/8;
+    for(std::size_t byte=0;byte<active_bytes;++byte) {
         bool present=true;
         for(unsigned bit=0;bit<8;++bit) {
             const auto position=8*byte+bit;present&=observed[position];
@@ -226,8 +246,12 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
         }
         if(!present)erased.push_back(byte);
     }
-    Assembler assembler(keys,"0");
-    if(auto message=assembler.push(decision,erased)) {check_message(*message);result.complete=true;}
+    if(page) {
+        if(auto message=open_page(keys,"0",decision,erased)) {check_message(*message,true);result.complete=true;}
+    } else {
+        Assembler assembler(keys,"0",divider);
+        if(auto message=assembler.push(decision,erased)) {check_message(*message);result.complete=true;}
+    }
     result.samples=channel.samples();result.outage_samples=channel.absent();
     result.seconds=std::chrono::duration<double>(Clock::now()-start).count();result.finished=true;
     return result;
@@ -236,10 +260,10 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
 struct Pair {Outcome tunnel,fsk;};
 Pair compare(const Keys& keys,const Record& record,unsigned divider,double cn0,bool outage,
              std::uint64_t seed,bool noise,Clock::time_point deadline,
-             bool streaming=false,bool normal_search=false,unsigned sweeps=2) {
-    Pair pair;pair.tunnel=receive_tunnel(keys,record,divider,cn0,outage,seed,noise,deadline,streaming,normal_search,sweeps);
+             bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0) {
+    Pair pair;pair.tunnel=receive_tunnel(keys,record,divider,cn0,outage,seed,noise,deadline,streaming,normal_search,sweeps,page,limit);
     if(!pair.tunnel.finished)return pair;
-    pair.fsk=binary_fsk(keys,record,divider,cn0,outage,seed,noise,pair.tunnel.samples,deadline);
+    pair.fsk=binary_fsk(keys,record,divider,cn0,outage,seed,noise,pair.tunnel.samples,deadline,page);
     if(pair.fsk.finished) {
         check(pair.fsk.samples==pair.tunnel.samples,"comparison airtime mismatch");
         check(pair.fsk.outage_samples==pair.tunnel.outage_samples,"comparison outage-clock mismatch");
@@ -250,18 +274,27 @@ Pair compare(const Keys& keys,const Record& record,unsigned divider,double cn0,b
     }
     return pair;
 }
-void smoke(const Keys& keys,const Record& record,Clock::time_point deadline) {
+void smoke(const Keys& keys,const Record& record,Clock::time_point deadline,bool page,
+           const std::optional<unsigned>& selected_divider) {
     // Exercise both the fast route and the default divided DATA route before
     // interpreting noisy outcomes. The source and channel are fixed controls;
     // native cryptographic initialization stays fresh unless a fixture is used.
-    for(unsigned divider:{1u,5u}) {
-        const auto pair=compare(keys,record,divider,50,false,seed_base,false,deadline);
+    std::vector<unsigned> controls;
+    if(selected_divider)controls.push_back(*selected_divider);
+    else if(page)controls.push_back(5);
+    else controls={1,5};
+    for(unsigned divider:controls) {
+        const auto profile_record=(!page&&divider==1&&!selected_divider)?fixture(keys,{},false,1):record;
+        const auto pair=compare(keys,profile_record,divider,50,false,seed_base,false,deadline,
+                                false,false,2,page);
         check(pair.tunnel.finished&&pair.fsk.finished,"clean control exceeded experiment budget");
         check(pair.tunnel.complete&&pair.fsk.complete,"clean control failed complete native message recovery");
         check(pair.fsk.bit_errors==0,"clean FSK reference changed ciphertext bits");
-        check((pair.fsk.samples/(samples_per_bit*divider))%record_bits!=0,
+        const auto bits=page?page_record_bytes*8:record_bits;
+        check((pair.fsk.samples/(samples_per_bit*divider))%bits!=0,
               "clean control omitted partial final record repeat");
-        std::cout<<"clean_control=tunnel_and_known_timing_fsk_complete divider="<<divider
+        std::cout<<"clean_control=tunnel_and_known_timing_fsk_complete profile="
+            <<(page?"page_160B":divider==1?"bulk_fast_1x":"bulk_default")<<" divider="<<divider
             <<" partial_final_record=true\n";
     }
 }
@@ -269,7 +302,13 @@ double numeric(std::string_view text) {
     std::size_t used=0;const auto value=std::stod(std::string(text),&used);
     check(used==text.size()&&std::isfinite(value),"invalid numeric argument");return value;
 }
-struct Options {bool all=false,stream=false,normal_search=false;unsigned trials=1,first=0,sweeps=2;double ebn0=12;std::optional<std::filesystem::path> path;};
+struct Options {
+    bool all=false,stream=false,normal_search=false,page=false;
+    unsigned trials=1,first=0,sweeps=2,limit=0;
+    double ebn0=12;
+    std::optional<unsigned> divider;
+    std::optional<std::filesystem::path> path;
+};
 Options options(int argc,char** argv) {
     Options result;bool comparison_option=false;
     for(int i=1;i<argc;++i) {
@@ -277,25 +316,41 @@ Options options(int argc,char** argv) {
         if(option=="--all")result.all=true;
         else if(option=="--stream-outage")result.stream=true;
         else if(option=="--normal-search")result.normal_search=true;
+        else if(option=="--page")result.page=true;
         else if(option=="--help") {
-            std::cout<<"Usage: test_tunnel_sensitivity [--all | --stream-outage [--normal-search] [--sweeps 1..3]] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
-                "--stream-outage: 5x and 100x periodic outages through the streaming receiver.\n"
-                "Default: clean complete-message smoke only. --all: all six dividers, AWGN and AWGN+outages.\n"
-                "The 110 s cap includes controls (300 s for --normal-search with the ordinary frequency and worker settings). --fixture creates/loads one opaque 600-byte native record.\n";
+            std::cout<<"Usage: test_tunnel_sensitivity [--page] [--all | --stream-outage] [--divider 1|2|3|5|10|25|50|100] [--normal-search] [--sweeps 1..3] [--exchanges 60..80] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
+                "--page compares the compact 160-byte unsigned CQ page; default compares bulk 600-byte records.\n"
+                "--stream-outage defaults to dividers 5x and 100x; --divider selects one supported profile. --all compares all dividers unless selected.\n"
+                "--normal-search enables declared frequency search; --sweeps applies to either diagnostic.\n"
+                "Default: clean complete-message smoke only. Fixtures are single-divider opaque native records.\n"
+                "The 110 s cap includes controls (300 s with --normal-search).\n";
             std::exit(0);
         } else {
             check(i+1<argc,"option requires an argument");const std::string_view value=argv[++i];
             if(option=="--ebn0") {comparison_option=true;result.ebn0=numeric(value);check(result.ebn0>=-10&&result.ebn0<=30,"Eb/N0 outside -10..30 dB");}
+            else if(option=="--exchanges") {
+                const auto n=numeric(value);
+                check(n>=minimum_slow_page_exchanges&&n<=stripes_per_record(100,true)&&n==std::floor(n),"bad 100x page length");
+                result.limit=static_cast<unsigned>(n);
+            }
             else if(option=="--sweeps") {const auto n=numeric(value);check(n>=1&&n<=3&&n==std::floor(n),"sweeps outside 1..3");result.sweeps=static_cast<unsigned>(n);}
             else if(option=="--trials") {comparison_option=true;const auto n=numeric(value);check(n>=1&&n<=3&&n==std::floor(n),"trials outside 1..3");result.trials=static_cast<unsigned>(n);}
             else if(option=="--first-trial") {comparison_option=true;const auto n=numeric(value);check(n>=0&&n<=99&&n==std::floor(n),"first trial outside 0..99");result.first=static_cast<unsigned>(n);}
+            else if(option=="--divider") {
+                const auto n=numeric(value);check(n>=1&&n<=100&&n==std::floor(n),"invalid divider");
+                result.divider=static_cast<unsigned>(n);
+                check(std::find(dividers.begin(),dividers.end(),*result.divider)!=dividers.end(),
+                      "divider must be one of 1,2,3,5,10,25,50,100");
+            }
             else if(option=="--fixture")result.path=std::filesystem::path(value);
             else throw std::runtime_error("unknown sensitivity option: "+std::string(option));
         }
     }
-    check(result.sweeps==2||result.stream,"--sweeps requires --stream-outage");
-    check(!result.normal_search||result.stream,"--normal-search requires --stream-outage");
+    check(!result.limit||(result.stream&&result.divider==100&&result.page&&result.sweeps==1),"--exchanges requires a single 100x page sweep in --stream-outage");
+    check(result.sweeps==2||result.stream||result.all,"--sweeps requires --all or --stream-outage");
+    check(!result.normal_search||result.stream||result.all,"--normal-search requires --all or --stream-outage");
     check(!(result.all&&result.stream),"choose one diagnostic");
+    check(!result.path||result.divider.has_value(),"--fixture requires --divider so one native profile is selected");
     check(result.all||result.stream||!comparison_option,"comparison options require a diagnostic");return result;
 }
 }
@@ -303,32 +358,49 @@ Options options(int argc,char** argv) {
 int main(int argc,char** argv)try {
     const auto opt=options(argc,argv);
     const auto start=Clock::now(),deadline=start+std::chrono::seconds(opt.normal_search?300:110);
-    Keys keys;const auto record=fixture(keys,opt.path);
-    std::cout<<std::setprecision(9)<<"record_sha256="<<identity(record)<<" record_bytes="<<record.size()<<'\n';
-    smoke(keys,record,deadline);
+    Keys keys;const auto record=fixture(keys,opt.path,opt.page,opt.divider.value_or(5));
+    const auto geometry=opt.page?"page_160B":"bulk_600B";
+    std::cout<<std::setprecision(9)<<"profile="<<geometry<<" record_sha256="<<identity(record)
+        <<" record_bytes="<<(opt.page?page_record_bytes:record.size())
+        <<" native_storage_bytes="<<record.size()<<'\n';
+    smoke(keys,record,deadline,opt.page,opt.divider);
     if(opt.stream) {
-        for(unsigned trial=opt.first;trial<opt.first+opt.trials;++trial)for(unsigned divider:{5u,100u}) {
+        const std::vector<unsigned> selected=opt.divider?std::vector<unsigned>{*opt.divider}:std::vector<unsigned>{5,100};
+        std::size_t planned=0,completed=0;bool unfinished=false,failed=false;
+        for(unsigned trial=opt.first;trial<opt.first+opt.trials;++trial)for(unsigned divider:selected) {
             const double cn0=opt.ebn0+10*std::log10(double(native_baud)/divider);
             const auto seed=seed_base^(std::uint64_t(divider)<<32)^(0x9e3779b97f4a7c15ULL*trial);
-            const auto pair=compare(keys,record,divider,cn0,true,seed,true,deadline,true,opt.normal_search,opt.sweeps);
+            ++planned;
+            const auto active_record=(!opt.page&&divider==1&&!opt.path)?fixture(keys,{},false,1):record;
+            const auto pair=compare(keys,active_record,divider,cn0,true,seed,true,deadline,true,
+                                    opt.normal_search,opt.sweeps,opt.page,opt.limit);
             const auto& result=pair.tunnel;
-            std::cout<<"stream_outage divider="<<divider<<" seed="<<seed<<" cn0_db_hz="<<cn0
+            const double exchange=exchange_seconds(divider,.35,opt.page);
+            const auto count=opt.limit?opt.limit:stripes_per_record(divider,opt.page)*opt.sweeps;
+            const double planned_seconds=exchange*count;
+            std::cout<<"profile="<<geometry<<" stream_outage divider="<<divider<<" seed="<<seed<<" cn0_db_hz="<<cn0
                 <<" sweeps="<<opt.sweeps<<" zero_offset=true search_hz="<<(opt.normal_search?Search{}.frequency_radius_hz:0.)
                 <<" periodic_loss=0.17 arbitrary_chunks=true workers="<<(opt.normal_search?"auto":"1")
+                <<" modeled_exchange_seconds="<<exchange<<" modeled_stripes="<<count
+                <<" modeled_train_seconds="<<planned_seconds<<" fits_600s_pass="<<(planned_seconds<=600)
                 <<" stripes="<<result.stripes<<" complete="<<result.complete
                 <<" finished="<<result.finished<<" wall_seconds="<<result.seconds
                 <<" audio_seconds="<<double(result.samples)/sample_rate<<" fsk_complete="<<pair.fsk.complete
                 <<" fsk_errors="<<pair.fsk.bit_errors<<" fsk_finished="<<pair.fsk.finished<<std::endl;
-            if(!result.finished||!pair.fsk.finished)return 2;
-            if(!result.complete)return 1;
+            if(!result.finished||!pair.fsk.finished){unfinished=true;continue;}
+            ++completed;
+            failed|=!result.complete;
         }
-        return 0;
+        std::cout<<"completed_comparisons="<<completed<<" planned_comparisons="<<planned
+                 <<" coverage_complete="<<!unfinished<<'\n';
+        return unfinished?2:failed?1:0;
     }
     if(!opt.all) {std::cout<<"Tunnel sensitivity smoke passed; manual comparison: --all\n";return 0;}
-    std::cout<<"diagnostic_only=true trials="<<opt.trials<<" repeats=2 source_power="<<source_power
+    std::cout<<"profile="<<geometry<<" diagnostic_only=true trials="<<opt.trials
+        <<" repeats="<<opt.sweeps<<" source_power="<<source_power
         <<" ebn0_db="<<opt.ebn0<<" ebn0_denominator=1200/divider_reference_gross_binary_bits_per_second\n"
-        <<"post_fm_audio_only=true spread=None offset_hz=0 clock_ppm=0 detector_workers=1"
-        " isolated_regenerated_frame_windows=true fsk_oracle_timing=true fsk_sync_overhead=0\n"
+        <<"post_fm_audio_only=true spread=None offset_hz=0 clock_ppm=0 detector_workers="<<(opt.normal_search?"auto":"1")
+        <<" isolated_regenerated_frame_windows=true fsk_oracle_timing=true fsk_sync_overhead=0\n"
         <<"dsp_stops_at_first_delivery=true tunnel_wall_is_outcome_dependent=true"
         " matched_power_is_before_outages=true no_throughput_or_capacity_claim=true\n"
         <<"outage_period_seconds=17.3 outage_duty=0.17 noise_retained_during_outage=true"
@@ -336,32 +408,42 @@ int main(int argc,char** argv)try {
         <<"Single/few seeded outcomes do not estimate a sensitivity threshold, a delivery probability,"
         " RF-FM behavior, arbitrary stream acquisition, or hardware capacity. Ciphertext is fresh unless --fixture is reused.\n"
         <<"Eb/N0 uses the reference's gross bit rate. record_ebn0_db instead charges the entire equal"
-        " airtime to the same 4800 protected-record bits, including every repeat and Tunnel header.\n"
-        <<"trial,divider,condition,seed,cn0_db_hz,ebn0_db,airtime_s,outage_s,tunnel_complete,fsk_complete,"
+        " airtime to the same "<<(opt.page?"1280 compact page bits":"4800 protected-record bits")
+        <<", including every repeat and Tunnel header.\n"
+        "profile,trial,divider,condition,seed,cn0_db_hz,ebn0_db,airtime_s,outage_s,tunnel_complete,fsk_complete,"
         "tunnel_detected_before_delivery,fsk_final_bit_errors,tunnel_stage,fsk_stage,tunnel_wall_s,fsk_wall_s,"
-        "largest_frame_samples,record_ebn0_db\n";
+        "largest_frame_samples,record_ebn0_db,modeled_train_seconds,fits_600s_pass\n";
     bool unfinished=false;unsigned completed=0;
-    for(unsigned trial=opt.first;trial<opt.first+opt.trials;++trial)for(unsigned divider:dividers)for(bool outage:{false,true}) {
+    std::vector<unsigned> selected;
+    if(opt.divider)selected.push_back(*opt.divider);else selected.assign(dividers.begin(),dividers.end());
+    std::size_t planned=0;
+    for(unsigned trial=opt.first;trial<opt.first+opt.trials;++trial)for(unsigned divider:selected)for(bool outage:{false,true}) {
+        ++planned;
         const double cn0=opt.ebn0+10*std::log10(double(native_baud)/divider);
         // Consecutive seeds alone move the outage by only a sample or two.
         // Separate both its initial phase and the independent noise stream.
         const auto seed=seed_base^(std::uint64_t(divider)<<32)^(0x9e3779b97f4a7c15ULL*trial);
-        if(Clock::now()>=deadline) {unfinished=true;std::cout<<"unexecuted trial="<<trial<<" divider="<<divider<<" outage="<<outage<<" reason=110s_wall_cap\n";continue;}
-        const auto pair=compare(keys,record,divider,cn0,outage,seed,true,deadline);
+        if(Clock::now()>=deadline) {unfinished=true;std::cout<<"unexecuted profile="<<geometry<<" trial="<<trial<<" divider="<<divider<<" outage="<<outage<<" reason=wall_cap\n";continue;}
+        const auto active_record=(!opt.page&&divider==1&&!opt.path)?fixture(keys,{},false,1):record;
+        const auto pair=compare(keys,active_record,divider,cn0,outage,seed,true,deadline,
+                                false,opt.normal_search,opt.sweeps,opt.page);
         if(!pair.tunnel.finished||!pair.fsk.finished) {
-            unfinished=true;std::cout<<"incomplete trial="<<trial<<" divider="<<divider<<" outage="<<outage
-                <<" tunnel_finished="<<pair.tunnel.finished<<" fsk_finished="<<pair.fsk.finished<<" reason=110s_wall_cap\n";continue;
+            unfinished=true;std::cout<<"incomplete profile="<<geometry<<" trial="<<trial<<" divider="<<divider<<" outage="<<outage
+                <<" tunnel_finished="<<pair.tunnel.finished<<" fsk_finished="<<pair.fsk.finished<<" reason=wall_cap\n";continue;
         }
         ++completed;
-        std::cout<<trial<<','<<divider<<','<<(outage?"awgn_and_outage":"awgn")<<','<<seed<<','<<cn0<<','<<opt.ebn0
+        const double modeled_train=exchange_seconds(divider,.35,opt.page)*
+            stripes_per_record(divider,opt.page)*opt.sweeps;
+        std::cout<<geometry<<','<<trial<<','<<divider<<','<<(outage?"awgn_and_outage":"awgn")<<','<<seed<<','<<cn0<<','<<opt.ebn0
             <<','<<double(pair.tunnel.samples)/sample_rate<<','<<double(pair.tunnel.outage_samples)/sample_rate
             <<','<<pair.tunnel.complete<<','<<pair.fsk.complete<<','<<pair.tunnel.stripes<<','<<pair.fsk.bit_errors<<','
             <<(pair.tunnel.complete?"complete":pair.tunnel.stripes?"record_or_integrity":"sync_identity_or_data")<<','
             <<(pair.fsk.complete?"complete":"record_or_integrity")<<','<<pair.tunnel.seconds<<','<<pair.fsk.seconds
             <<','<<pair.tunnel.largest_frame<<','
-            <<cn0-10*std::log10(double(record_bits)*sample_rate/pair.tunnel.samples)<<std::endl;
+            <<cn0-10*std::log10(double((opt.page?page_record_bytes:fixed_record_bytes)*8)*sample_rate/pair.tunnel.samples)
+            <<','<<modeled_train<<','<<(modeled_train<=600)<<std::endl;
     }
-    std::cout<<"completed_comparisons="<<completed<<" planned_comparisons="<<12*opt.trials
+    std::cout<<"completed_comparisons="<<completed<<" planned_comparisons="<<planned
         <<" wall_seconds="<<std::chrono::duration<double>(Clock::now()-start).count()
         <<" coverage_complete="<<!unfinished<<'\n';
     return unfinished?2:0;

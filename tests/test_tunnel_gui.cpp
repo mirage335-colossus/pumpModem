@@ -71,10 +71,10 @@ void interrupted_send() {
     settings.divider=1;
     const auto& relay=*tunnel::relay("iss-vhf");
     Memory memory;
-    Bytes source(tunnel::source_cell_bytes*4+1,0x35);
-    memory.tx={tunnel::seal_message(settings.keys,settings.channel,source,false,1730112345),1,2,0};
+    Bytes source(tunnel::source_cell_size(1)*4+1,0x35);
+    memory.tx={tunnel::seal_message(settings.keys,settings.channel,source,false,1730112345,1),1,2,0};
     auto& tx=memory.tx;
-    check(tx.records.size()==5&&tx.total()==50,"Whole train or public slot reuse geometry");
+    check(tx.records.size()==5&&tx.total()==40,"Whole train or public slot reuse geometry");
     unsigned completed=0;
     for(unsigned pass=0;tx.pending();++pass) {
         // Separate operator-approved windows, dropping different complete
@@ -85,7 +85,7 @@ void interrupted_send() {
             const auto payload=tx.payload();
             check(payload==tx.payload(),"Preparation advanced the pending cursor");
             const auto index=tx.next++;
-            if(index==4||index==29||index==42||index==48)continue;
+            if(index==4||index==29||index==33||index==39)continue;
             auto audio=tunnel::synthesize_payload(payload);
             const auto stripe=tunnel::detect(audio,1);
             check(stripe.has_value(),"Continuation payload detection");
@@ -99,7 +99,49 @@ void interrupted_send() {
     }
     check(completed==1,"Interrupted multi-record transfer incomplete or duplicated");
 }
+void pass_planning() {
+    using namespace tunnel_ui;
+    Settings s;s.sweep_policy=SweepPolicy::automatic;
+    const std::array<satellite::Pass,3> passes{{{0,240,120,10},{600,987,825,24},{1500,2070,1785,75}}};
+    const auto page=train_for(s,100,16,false);
+    const auto plan=complete_window(passes,3,0,page);
+    check(page.page&&page.sweeps==1&&page.stripes==80&&plan.repetitions==1&&plan.open>=1500&&
+          plan.close<=2070&&std::abs(plan.close-plan.open-534.4)<.01,"100x page did not find first complete pass");
+    check(!complete_window(passes,1670,0,page).repetitions,"Partial 100x page escaped admission");
+    const auto shorter=complete_window(passes,1630,0,page);
+    check(shorter.page_exchanges==65&&shorter.repetitions==1,"Short pass did not keep all affordable protection");
+    tunnel::Mission mission;mission.station({30.5052,-97.8203,240});
+    for(const auto* id:{"iss-vhf","sonate-2"}) {
+        const auto epoch=mission.orbit(tunnel::relay(id)->norad)->epoch_utc();
+        std::size_t opportunities=0;
+        double longest=0;
+        for(unsigned day=0;day<7;++day) {
+            const auto start=epoch+day*86400.;
+            const auto forecast=mission.forecast(id,start,5,86400);
+            for(const auto& p:forecast.passes) {
+                longest=std::max(longest,p.end_utc-p.start_utc);
+                const auto fit=complete_window(std::span(&p,1),start+3,0,page);
+                if(!fit.repetitions)continue;
+                check(fit.page_exchanges>=60&&fit.page_exchanges<=80&&fit.close<=p.end_utc&&
+                      fit.close-fit.open+.001>=fit.page_exchanges*page.exchange,"Invalid real pass page admission");
+                ++opportunities;
+            }
+        }
+        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · longest "<<longest<<" s\n";
+        check(opportunities>0,"100x unavailable across the entire reference week");
+    }
+    const auto compact=train_for(s,50,8,false);
+    check(complete_window(passes,3,0,compact).repetitions==1&&
+          complete_window(passes,1051,0,compact).repetitions==2,"50x did not adapt protection to pass length");
+    check(!train_for(s,100,17,false).page&&!train_for(s,100,8,true).page,"Auto lost source content");
+    const auto fast=train_for(s,1,384*22,false);
+    check(!fast.page&&fast.sweeps==1&&fast.stripes==88&&fast.seconds(1)<600,"1x throughput or fit regression");
+    s.keys.signing=fast::AmateurKey::generate();
+    check(!train_for(s,100,1,false).page&&train_for(s,1,184,true).stripes==4&&
+          train_for(s,1,185,true).stripes==8,"Signature dropped or misbudgeted");
+}
 void run(bool all) {
+    pass_planning();
     interrupted_send();
     const satellite::Pass pass{100,700,400,90};
     const auto plan=tunnel_ui::window(pass,0,25,60);
@@ -142,7 +184,13 @@ void run(bool all) {
     app.select(F::tunnel_target,"iss-vhf");
     check(app.field(F::tunnel_pass_use).selected=="auto","Missing interleaved default");
     app.select(F::tunnel_divider,"100");
-    check(app.field(F::tunnel_rate).text.find("3 sweeps")!=std::string::npos,"100x needs more protection");
+    check(app.field(F::tunnel_rate).text.find("534.4 s")!=std::string::npos&&
+          app.field(F::tunnel_rate).text.find("NO PRIVACY OR SIGNATURE")!=std::string::npos,"100x page or warning missing");
+    for(const auto* d:{"25","50"}) {
+        app.select(F::tunnel_divider,d);
+        check(app.field(F::tunnel_divider).selected==d,"Missing intermediate rate");
+    }
+    app.select(F::tunnel_divider,"100");
     app.select(F::tunnel_pass_use,"double");
     check(app.field(F::tunnel_rate).text.find("2 sweeps")!=std::string::npos,"Explicit sweep policy lost");
     app.select(F::tunnel_pass_use,"auto");
@@ -150,7 +198,12 @@ void run(bool all) {
     app.activate(C::tunnel_transmit);wait(app);
     const auto& inbox=app.field(F::tunnel_received).records;
     check(inbox.size()==1&&inbox.front().cells.at(1).text=="CQ TEST","Text round trip · "+app.field(F::tunnel_status).text);
-    check(app.field(F::tunnel_status).text.find("50 exchanges")!=std::string::npos,"Default did not send two sweeps");
+    check(app.field(F::tunnel_status).text.find("24 exchanges")!=std::string::npos,"Default page did not send three sweeps");
+    check(inbox.front().cells.at(0).text.find("PUBLIC · UNSIGNED")!=std::string::npos,"Unsigned public page not flagged");
+    app.select(F::tunnel_pass_use,"page");
+    app.edit(F::tunnel_message,"This exceeds sixteen bytes.");
+    check(!app.enabled(C::tunnel_transmit),"Oversized page enabled");
+    app.edit(F::tunnel_message,"CQ TEST");
     app.select(F::tunnel_pass_use,"0");
     app.select(F::tunnel_downlink_loss,"110");
     app.select(F::tunnel_spread,"none");
@@ -167,6 +220,9 @@ void run(bool all) {
     std::ofstream(file,std::ios::binary).write("AB\0CD",5);
     app.complete_service({request(app,C::tunnel_attach_file),false,file.string()});
     app.select(F::tunnel_divider,"1");
+    app.select(F::tunnel_pass_use,"page");
+    check(!app.enabled(C::tunnel_transmit),"Signed file allowed in unsigned page");
+    app.select(F::tunnel_pass_use,"auto");
     const auto& files=app.field(F::tunnel_files).records;
     auto send=[&] {
         app.activate(C::tunnel_transmit);wait(app);

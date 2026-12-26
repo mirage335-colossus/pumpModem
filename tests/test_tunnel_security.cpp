@@ -155,6 +155,66 @@ void losses_and_mixing() {
     receiver.reset();
     check(receiver.blocks_received()==0&&!receiver.push(first.back()),"reset retained incomplete message data");
 }
+void pages() {
+    const Keys keys;
+    const auto payload=source(page_source_bytes);
+    const auto record=seal_page(keys,"0",payload,utc);
+    check(std::ranges::all_of(std::span(record).subspan(page_record_bytes),[](auto b){return b==0;}),
+          "page did not clear fixed-record tail");
+    const auto opened=open_page(keys,"0",record);
+    check(opened&&opened->bytes==payload&&opened->utc==utc&&!opened->file&&
+          !opened->authenticated&&!opened->save_allowed(),"unsigned page round trip failed");
+    check(!open_page(keys,"1",record),"page crossed channels");
+    const Keys group{Crypto::temporary(),{}};
+    check(!open_page(group,"0",record),"page crossed cipher keys");
+    const auto private_record=seal_page(group,"0",payload,utc);
+    const auto private_page=open_page(group,"0",private_record);
+    check(private_page&&private_page->bytes==payload&&!private_page->authenticated&&
+          !private_page->save_allowed()&&!open_page(keys,"0",private_record),
+          "private page lost confidentiality or acquired signing privileges");
+    refuses([&]{(void)seal_page(keys,"0",{},utc);});
+    refuses([&]{(void)seal_page(keys,"0",source(page_source_bytes+1),utc);});
+    refuses([&]{(void)seal_page(keys,"0",payload,0);});
+    const auto signing=fast::AmateurKey::generate();
+    refuses([&]{(void)seal_page(Keys{Crypto::amateur(),signing},"0",payload,utc);});
+    Temp temp;const auto public_path=temp.path/"public.pub";signing.save_verification(public_path);
+    const auto public_key=load_keys(public_path);
+    refuses([&]{(void)seal_page(public_key,"0",payload,utc);});
+    auto damaged=record;
+    for(std::size_t i=0;i<10;++i)damaged[64+2*i]^=static_cast<std::uint8_t>(i+1);
+    const auto repaired=open_page(keys,"0",damaged);
+    check(repaired&&repaired->bytes==payload,"page encrypted RS did not repair ten unknown symbols");
+    std::array<std::size_t,21> too_many{};
+    for(std::size_t i=0;i<too_many.size();++i)too_many[i]=64+2*i;
+    check(!open_page(keys,"0",record,too_many),"page accepted excess erasures");
+    auto tie=record;tie[16]^=0x80;tie[32]^=0x80;
+    check(!open_page(keys,"0",tie),"page accepted tied nonce copies");
+    auto tail=record;tail[page_record_bytes]=1;
+    check(!open_page(keys,"0",tail),"page accepted nonzero bytes outside fixed wire format");
+    check(!open_page(keys,"0",record,std::array<std::size_t,1>{page_record_bytes}),
+          "page accepted erasure outside compact wire format");
+}
+void fast_profile() {
+    const Keys keys;
+    const auto data=source(16000);
+    const auto records=seal_message(keys,"fast",data,true,utc,1);
+    check(records.size()==(data.size()+fast_source_cell_bytes-1)/fast_source_cell_bytes,
+          "fast profile did not use its 384-byte source cells");
+    Assembler receiver(keys,"fast",1);
+    const auto result=recover(receiver,records,true);
+    check(result&&result->bytes==data&&result->file&&!result->authenticated,
+          "fast unsigned large transfer failed");
+    Assembler wrong(keys,"fast",5);
+    check(!recover(wrong,records),"fast record was accepted under default profile");
+    const auto signing=fast::AmateurKey::generate();
+    const auto large=source(max_message_bytes);
+    const auto signed_records=seal_message(Keys{Crypto::amateur(),signing},"sign",large,true,utc,1);
+    Temp temp;const auto public_path=temp.path/"public.pub";signing.save_verification(public_path);
+    Assembler signed_receiver(load_keys(public_path),"sign",1);
+    const auto signed_result=recover(signed_receiver,signed_records,true);
+    check(signed_result&&signed_result->bytes==large&&signed_result->authenticated&&signed_result->save_allowed(),
+          "fast signed large transfer failed");
+}
 void signatures() {
     Temp temp;
     const auto signing=fast::AmateurKey::generate();
@@ -205,7 +265,7 @@ void signatures() {
 }
 }
 int main() try {
-    channels();bounded_public();repair();losses_and_mixing();signatures();
+    channels();bounded_public();repair();losses_and_mixing();pages();fast_profile();signatures();
     std::cout<<"Satellite Tunnel channel, fixed record, erasure and SQIsign-I checks passed\n";
     return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

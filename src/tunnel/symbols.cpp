@@ -1,5 +1,6 @@
 #include "datapump/tunnel/symbols.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <numbers>
@@ -51,29 +52,39 @@ template<class Callback> void samples(std::span<const std::uint8_t> payload,bool
 }
 }
 
-std::size_t stripe_bytes(unsigned divider) {
+std::size_t stripe_bytes(unsigned divider,bool page) {
+    if(page) switch(divider) {
+    case 1:return 80; case 2:case 3:return 40; case 5:return 20;
+    case 10:return 10; case 25:return 8; case 50:return 4; case 100:return 2;
+    default:throw std::invalid_argument("Unsupported Tunnel rate divider");
+    }
     switch(divider) {
-    case 1:return 120;
+    case 1:return 150;
     case 2:return 60;
     case 3:return 40;
     case 5:return 24;
     case 10:return 12;
+    case 25:return 8;
+    case 50:return 4;
     case 100:return 1;
     default:throw std::invalid_argument("Unsupported Tunnel rate divider");
     }
 }
-std::size_t data_characters(unsigned divider) {
-    const auto width=stripe_bytes(divider);
+std::size_t data_characters(unsigned divider,bool page) {
+    const auto width=stripe_bytes(divider,page);
     return divider>=5?8*width:(8*width+4)/5;
 }
-unsigned data_repetitions(unsigned divider) {
-    (void)stripe_bytes(divider);
+unsigned data_repetitions(unsigned divider,bool page) {
+    (void)stripe_bytes(divider,page);
     // At 100x trade five repeated rows for a second half of the identity
     // code. Fifteen rows still put 120 native symbols behind each data bit.
-    return divider==100?15:divider>=5?divider/5:divider;
+    if(divider==100)return page?10:15;
+    if(divider==25)return 3;
+    if(divider==50)return 6;
+    return divider>=5?divider/5:divider;
 }
-std::size_t payload_bytes(unsigned divider) {
-    const auto bytes=payload_header_characters(divider)+data_characters(divider)*data_repetitions(divider);
+std::size_t payload_bytes(unsigned divider,bool page) {
+    const auto bytes=payload_header_characters(divider,page)+data_characters(divider,page)*data_repetitions(divider,page);
     if(bytes>maximum_payload_bytes)throw std::length_error("Tunnel payload exceeds public geometry");
     return bytes;
 }
@@ -84,8 +95,17 @@ std::span<const std::uint8_t,2> binary_alphabet(){
     static constexpr std::array<std::uint8_t,2> binary{'<','{'};
     return binary;
 }
-std::span<const std::uint8_t> payload_sync(unsigned divider) {
-    return std::span(sync).first(sync_length(divider));
+std::span<const std::uint8_t> payload_sync(unsigned divider,bool page) {
+    if(!page)return std::span(sync).first(sync_length(divider,page));
+    // Reorder the established safe-symbol sequence while preserving its
+    // three-character introducer. Page frames therefore have a distinct
+    // acquisition signature without adding symbols or stuffing risk.
+    static constexpr auto page_sync=[] {
+        auto result=sync;
+        std::reverse(result.begin()+3,result.end());
+        return result;
+    }();
+    return std::span(page_sync).first(sync_length(divider,true));
 }
 std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,unsigned record_slot) {
     if(ordinal>maximum_ordinal||record_slot>3)throw std::invalid_argument("Tunnel stripe identity outside public bounds");
@@ -100,16 +120,17 @@ std::array<std::uint8_t,identity_length(100)> ordinal_symbols(unsigned ordinal,u
     return result;
 }
 std::vector<std::uint8_t> encode_payload(unsigned divider,unsigned ordinal,
-        std::span<const std::uint8_t> data,unsigned record_slot,bool half_shift) {
-    const auto width=stripe_bytes(divider);
-    if(data.size()!=width||ordinal>=fixed_record_bytes/width||(half_shift&&divider!=5))
+        std::span<const std::uint8_t> data,unsigned record_slot,bool half_shift,bool page) {
+    const auto width=stripe_bytes(divider,page);
+    const unsigned extent=page?page_record_bytes:fixed_record_bytes;
+    if(data.size()!=width||ordinal>=extent/width||(half_shift&&divider!=5)||(page&&record_slot!=0))
         throw std::invalid_argument("Tunnel stripe does not match fixed record geometry");
     std::vector<std::uint8_t> result;
-    result.reserve(payload_bytes(divider));
-    const auto training=payload_sync(divider);
+    result.reserve(payload_bytes(divider,page));
+    const auto training=payload_sync(divider,page);
     result.insert(result.end(),training.begin(),training.end());
-    const auto identity=ordinal_symbols(ordinal+(half_shift?fixed_record_bytes/width:0),record_slot);
-    result.insert(result.end(),identity.begin(),identity.begin()+identity_length(divider));
+    const auto identity=ordinal_symbols(ordinal+(half_shift?extent/width:0),record_slot);
+    result.insert(result.end(),identity.begin(),identity.begin()+identity_length(divider,page));
     std::vector<std::uint8_t> packed;
     if(divider>=5) {
         const auto binary=binary_alphabet();
@@ -125,7 +146,7 @@ std::vector<std::uint8_t> encode_payload(unsigned divider,unsigned ordinal,
         }
         if(bits)packed.push_back(alphabet[word]);
     }
-    for(unsigned repeat=0;repeat<data_repetitions(divider);++repeat)
+    for(unsigned repeat=0;repeat<data_repetitions(divider,page);++repeat)
         result.insert(result.end(),packed.begin(),packed.end());
     return result;
 }

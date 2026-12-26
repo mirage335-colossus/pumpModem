@@ -72,8 +72,8 @@ establish activation or successful coverage.
 Use [offline updates](matrix-satellite.md#import-and-save-local-predictions)
 to refresh the local predictions. Live TX checks the age of the elements and
 requires an update for uncorrected elements over seven days old. A change in
-published elements while waiting disarms the plan. Outside protected pass
-centers the receiver can visit narrow direct beacons in USB-D for up to 24 s
+published elements while waiting disarms the plan. Outside a selected relay’s usable pass
+the receiver can visit narrow direct beacons in USB-D for up to 24 s
 per visit. Candidates include SONATE-2 CW, RS-44, AO-7 and FO-29 when visible.
 ISS can reuse compatible observations from the shared predictions directory.
 Intermittent packet service alone does not establish a stable Doppler reference.
@@ -96,9 +96,12 @@ regeneration creates a new waveform from locally known symbols, with different
 flags and path state. No AX.25 address, control, length, flag or FCS is decoded.
 
 The [native receiver](../src/tunnel/receiver.cpp) correlates internal training
-and a protected stripe identity in bounded raw audio. The first five profiles
-use 16 training characters and 40 identity characters. The 100× profile
-uses 48 training characters and 80 identity characters. It tests the identity
+and a protected stripe identity in bounded raw audio. Live listening searches both the
+bulk and page training sequences at the selected divider, including while
+waiting for a scheduled send. Both have a fixed local geometry. Most use
+16 training and 40 identity characters. The 1× bulk format uses 8 and 8,
+25× and 50× use 24 and 40, and 100× uses 48 and 80 for bulk or 48 and 48
+for a page. It tests the identity
 with the phase learned from the training signal. It searches audio offsets
 during acquisition to avoid cancellation over the 320 ms training interval. Both line polarities
 are tested. Public identities select only local fixed stripe slots.
@@ -115,15 +118,37 @@ context. Reed–Solomon parity, the integrity tag, timestamp, message metadata,
 content and any signature are all within the encrypted portion. The clock
 does not select a keystream. UTC describes the source message and does not
 establish replay protection. Decoder storage is fixed before it sees any
-message metadata. A record has 288 source bytes and 64 parity symbols of
-16 bits each. Twice the number of unknown symbol errors plus the number of
-known symbol erasures must be at most 64 for guaranteed inner correction.
-The initialization is voted separately. Even one missing coordinate across
-all four copies prevents delivery. One signed record fits 88 source bytes.
-Doubling the earlier 32-symbol repair budget costs about 22% more records
-for long files. Signed messages of 89–152 bytes now need two records.
+message metadata. The receiver cannot use a received length to allocate
+storage or select a waveform.
 
-**AMATEUR zeros** provides no confidentiality. The same Fast signing bundles,
+| Profile | Source bytes per cell including any signature | 16-bit parity symbols | Signed text or file in one cell |
+|---|---:|---:|---:|
+| 1× bulk | 384 | 16 | 184 B |
+| Other bulk | 288 | 64 | 88 B |
+| Read-only text page | 16 | 20 | Unsigned only |
+
+Twice the unknown symbol errors plus known symbol erasures must fit
+the parity budget for guaranteed inner correction. Initialization votes
+are separate. Even one missing coordinate across all copies prevents
+delivery. The 64-symbol bulk code costs about 22% more records than the
+earlier 32-symbol code for long transfers. The new 1× profile deliberately
+retains less repair capacity for high-quality links.
+
+A page has its own derivation context and an on-air extent of 160 bytes.
+After the 64 initialization bytes, a 96-byte encrypted codeword carries
+UTC, a format value, a bounded byte count, 16 bytes of zero-padded text,
+a 32-byte integrity tag and 40 parity bytes. **The 16-byte limit counts
+UTF-8 bytes.** The receiver checks the tag and padding before display.
+Repetitions of a verified page are suppressed using a four-entry in-memory
+initialization history. This does not prevent replay.
+
+**AMATEUR zeros** provides no confidentiality. Anyone can create a
+convincing unsigned message with this setting. Both transmit screens show
+the warning and received public unsigned text is marked **PUBLIC · UNSIGNED**.
+A private keyring defaults to its signing option. Choose the **Unsigned**
+entry for that group to send private read-only pages. Other group members
+can also originate them. Neither readable text nor a shared-key integrity
+check identifies the sender. The same Fast signing bundles,
 public companions and named private keyring entries can be used here. With
 a private signing keyring, **AMATEUR signing** also permits public traffic
 verified with the public companion. A standalone verification key cannot sign.
@@ -137,66 +162,100 @@ or exit. Saving requires an explicit choice of item and a new destination.
 ## Tone duration and interruption tolerance
 
 The relay always regenerates native 1,200 baud AX.25. Stuffing and NRZI
-constrain uninterrupted tone lengths. In the 5×, 10× and 100× profiles the
+constrain uninterrupted tone lengths. At 5× and slower the
 printable characters `<` and `{` each encode one bit. They hold opposite
 tones for five native intervals (4.167 ms), avoid stuffing and end in the
 same line state they started in. A two-state coherent sequence detector uses
 the phase carried through those transitions. Each 5× stripe sends one row.
-At 10× and 100× the receiver coherently combines two and fifteen rows
-respectively, testing both possible row phases and matching the decoded
+At 10×, 25× and 50× it coherently combines two, three and six rows.
+At 100× it combines ten for a page or fifteen for bulk, testing both
+possible row phases and matching the decoded
 row parity to the phase between repeats. The 1×–3× profiles use a
 32-character alphabet and a cheaper synchronous decision path. The listed
 rates are nominal dividing ratios. Framing, coding, turnarounds and any
 repetitions reduce delivered throughput.
 
-| Divider | Nominal Hz | Bytes per stripe | Exchanges per 600-byte record |
-|---|---:|---:|---:|
-| 1× | 1200 | 120 | 5 |
-| 2× | 600 | 60 | 10 |
-| 3× | 400 | 40 | 15 |
-| 5× | 240 | 24 | 25 |
-| 10× | 120 | 12 | 50 |
-| 100× | 12 | 1 | 600 |
+| Divider | Nominal Hz | Bulk bytes per stripe | Exchanges per bulk cell | Exchanges per page sweep |
+|---|---:|---:|---:|---:|
+| 1× | 1200 | 150 | 4 | 2 |
+| 2× | 600 | 60 | 10 | 4 |
+| 3× | 400 | 40 | 15 | 4 |
+| 5× | 240 | 24 | 25 | 8 |
+| 10× | 120 | 12 | 50 | 16 |
+| 25× | 48 | 8 | 75 | 20 |
+| 50× | 24 | 4 | 150 | 40 |
+| 100× | 12 | 1 | 600 | 60–80 |
 
-**Pass use** defaults to **Auto**. It schedules two sweeps at 1× through
-10× and three at 100×, using the resolved rate even when the divider is
-also Auto. The rate line shows the planned count before transmission.
-The extra sweep at 100× costs 50% more airtime than two sweeps. It gives
-the receiver another opportunity to replace missing or unreliable bytes.
-Choose **2 sweeps** or **3 sweeps** to override this policy.
-**Shortest** asks for one sweep. Transmit noise
-always sends one exchange. The percentage presets prefer complete extra
-sweeps centered on culmination. When an entire train cannot fit,
-the sender can stop between exchanges, retaining the original sealed data
-and cursor only in memory. A later pass requires another explicit approval
-and **Transmit**. Cancel or leaving the modem discards pending work.
-An equipment failure can leave the last transmission uncertain. Check the
-radio before resuming. A receiver should keep listening with matching
-settings across passes. Changing the key, channel, divider or source can
-discard its partial reception.
+Both ends need a build supporting the new page or 1× bulk format.
+Other existing bulk profiles retain their earlier on-air geometry.
+
+### Sending a page or file
+
+**Pass use → Auto** sends unsigned text up to 16 bytes as a page at
+5× or slower. **Page · one pass** also permits the faster rates and
+rejects attachments, longer text and signing keys. The application never
+truncates the source or removes a chosen signature. Live page scheduling
+searches the full 24-hour local forecast above 5° and selects the first
+pass that can fit the page. It prefers three complete sweeps through 5×,
+two at 10× through 50×, or one at 100×. It can reduce the sweep count
+to one to catch an earlier pass. A page interrupted by an equipment fault
+or cancellation has no queued continuation. An approval covers one pass.
+
+At 100× the first 60 replies span three copies of the initialization,
+all 28 inner information symbols and eight repair symbols. Each additional
+reply up to 80 carries more repair or initialization data. The receiver
+uses the same 80 positions for every pass and treats omitted positions
+as erasures. The scheduler charges both directions, a 350 ms reply delay
+and 1.85 s of setup and guard per exchange. The 100× window is therefore
+400.8–534.4 seconds. A shorter pass is skipped. Simulation uses a nominal
+600-second reference pass. The live preview reports the local fit and UTC
+opening. A distant receiver can have a shorter overlapping window.
+
+**Auto** uses bulk for attachments, signed messages, longer text and
+1×–3× traffic. It uses one sweep at 1× or 25× and slower and two at
+2× through 10×. Auto at 25× or slower declines a transfer without a
+single-pass fit. For large transfers, choose a faster divider or explicitly
+use **Shortest** (one bulk sweep), **2 sweeps**, **3 sweeps** or a percentage
+of the pass. These options always select bulk. At 100× one full bulk
+record needs 600 exchanges. The compact mode is essential for paging.
+
+Long bulk transfers can pause between exchanges. A later pass requires
+another approval and **Transmit**. The sender retains the sealed data
+and cursor only in memory. **Cancel** or leaving the modem discards pending
+work. An equipment failure can leave the last transmission uncertain.
+Changing the key, channel, divider or source can discard partial reception.
+**Transmit noise** always sends one exchange.
 
 Neighboring source cells alternate across four public slots. A second 5×
 sweep shifts the body by half a stripe so a dropout at the same point
 damages different bytes. The receiver restores both bytes and confidence
-to their original positions. At 100× the two bytes of each error-correction
+to their original positions. In 100× bulk, the two bytes of each error-correction
 symbol travel in adjacent exchanges. Each sweep permutes those pairs and
 alternates their internal order to spread periodic outages. A simplex
 gap discards incomplete PCM while retaining previous stripe evidence.
 The joiner retains bounded alternatives for fresh data, latest observations
 and confidence-weighted votes. A single disagreement cannot discard an
-entire previous sweep. Only intact messages are delivered. Authentication
+entire previous sweep. For pages, each quarter intersperses a full
+initialization with 12 coded symbols. The 100× layout staggers them
+differently across quarters to avoid aligning repeated outages. If ordinary
+decoding fails, up to two further attempts erase the least reliable whole
+inner symbols within the same RS budget. They preserve the initialization
+vote and full integrity checks. Only intact messages are delivered. Authentication
 requires an independently verified signature.
 
 ## Simulation and evidence
 
-The developer suites exercise the six dividers at ten downlink losses from
+The developer suites exercise all eight dividers at ten downlink losses from
 110 to 200 dB. Five pass-use projections share each measured waveform trial.
 **Test to fail** can extend a successful edge. The log separates exact
 stripe recovery, timing, CPU cost and tracked buffers from the modeled pass
 budgets. A separate erasure calculation combines surviving exchanges over
 complete sweeps of one record. It checks each initialization coordinate
 and counts missing 16-bit symbols against the parity budget. It assumes
-all surviving bytes are correct and excludes incomplete final sweeps.
+all surviving bytes are correct. At 100× a planned page prefix of 60–80
+frames counts. Other incomplete final sweeps are excluded. Select **Page ·
+one pass** before running the developer grid to test page stripes.
+Other pass policies use bulk in this grid.
 The suite uses equivalent post-FM audio, an illustrative transition
 near 40 dB-Hz, 0.1 Hz / 0.5 ms HF Best or None, and deterministic example
 fades and outages. SONATE-2 uses 0.5 W, a 36 s fade and a 6% outage every
@@ -223,13 +282,82 @@ defaults to two sweeps, one worker and a zero-width frequency search.
 before coding overhead.
 `--first-trial 1` changes both noise and initial outage phase. The wall
 limit is 110 s or 300 s for the normal search. A timeout is incomplete
-coverage. The default fixture is fresh. Supply the same `--fixture PATH`
-to compare identical
-protected records across runs.
+coverage. The default fixture is fresh. Supply the same `--fixture PATH --divider N`
+to compare identical protected records across runs.
 Keep any temporary comparison record only for paired development runs and
 remove it when those comparisons finish.
 
-### What changed under interruptions
+### Single-pass checks
+
+`test_tunnel_pass` passes regenerated audio through the streaming
+receiver. It removes complete replies including four consecutive losses
+at 25×, 50× and the 60-exchange 100× page. It also checks a signed
+8,248-byte file on a strong, interruption-free simulated 1× link.
+The 22 records use 88 exchanges in 587.84 modeled seconds, about 112
+delivered file bits/s. This ten-minute benchmark exceeds the longest
+pass in the local reference week. A 450-second window fits 16 complete
+1× records, or 5,944 signed file bytes under the same assumptions.
+The 1× mode cannot repair an entire lost stripe in one sweep.
+
+`test_tunnel_gui` evaluates the seven days starting at each built-in orbit
+epoch at 30.5052° N, 97.8203° W, 240 m. The current fixture gave 21 ISS
+and three SONATE-2 100× windows. The longest passes were 510 and 415 s.
+A rigid 80-exchange requirement would miss every opportunity in that
+sample. These counts assume geometric visibility and say nothing about
+actual relay activation.
+
+For a bounded comparison at the shortest 100× duration, run
+
+```sh
+build/dev/test_tunnel_sensitivity --stream-outage --page --normal-search \
+    --divider 100 --sweeps 1 --exchanges 60 --ebn0 12 --trials 3
+```
+
+The comparison charges the full exchange budget separately. The equal-power
+FSK control and Tunnel share a continuous regenerated-audio outage clock,
+excluding uplinks, receive guards and hardware gaps. Different ciphertext
+and outage phases affect the result.
+
+The streaming comparison below used the normal ±3 Hz search at zero
+actual offset, no spread and a 17% blackout every 17.3 s with noise
+continuing. The binary FSK control knew the timing and used the same
+protected page, downlink airtime and power. Each three-trial batch used
+one fresh initialization. The six-trial rows also include a second batch
+with `--first-trial 3`. The first four rows use trials 3–5.
+
+| Divider | Exchanges | Modeled seconds | Audio C/N₀ (dB-Hz) | Tunnel complete | Known-timing FSK complete |
+|---|---:|---:|---:|---:|---:|
+| 5× | 24 | 147.52 | 35.80 | 3/3 | 3/3 |
+| 10× | 32 | 196.69 | 32.79 | 3/3 | 3/3 |
+| 25× | 40 | 267.20 | 28.81 | 3/3 | 3/3 |
+| 50× | 80 | 534.40 | 25.80 | 3/3 | 3/3 |
+| 100× | 60 | 400.80 | 22.79 | 5/6 | 0/6 |
+| 100× | 60 | 400.80 | 19.79 | 3/6 | 0/6 |
+| 100× | 68 | 454.24 | 19.79 | 3/3 | 0/3 |
+| 100× | 80 | 534.40 | 16.79 | 0/3 | 0/3 |
+
+The shortest 100× page lost a trial even at the nominal 12 dB planning
+point. Additional exchanges provide more repair opportunities, but at
+6 dB even 80 exchanges failed in this sample. These small comparisons
+do not establish an RF sensitivity threshold or a probability of delivery.
+They omit the uplink packet acceptance and FM discriminator thresholds.
+
+In a separate erasure-only check, the first 60 positions tolerated a
+12-exchange blackout at all 60 cyclic starting positions. A periodic-loss
+check varied the period from 12 to 24 s by 0.2 s, the phase in hundredths
+of a cycle and the exchange interval between 1.922 s of contiguous audio
+and 6.68 s of simplex operation. With 17% loss evaluated at each start,
+stride 11 and offsets 0, 14, 9 retained enough data in 11,298 of 12,200
+cases. Stride 7 and offsets 0, 3, 6 retained enough in 10,481. These are
+design comparisons on the same grid used to choose the layout.
+
+The eight-divider HF Best developer grid recovered 29/80 exact bulk
+stripes for each ISS service and 28/80 for SONATE-2. AO-129 contributed
+tracking-only projections. The 1,600 projected rows reuse the waveform
+trials, which deliberately include losses beyond failure. They count
+neither independent messages nor live contacts.
+
+### Earlier bulk interruption experiments
 
 These engineering comparisons use native generated audio. A full two-sweep
 record occupies about 93.4 s of downlink audio at 5× or 2,242 s at 100×,
@@ -263,7 +391,7 @@ between passes matters.
   a 3× example from 6 to 40 wrong bytes out of 40 and left a 1× failure
   unchanged. This is why HF Best Auto favors the slower profiles.
 
-### Complete-message comparison
+### Earlier six-divider bulk comparison
 
 Each row compares six dividers in noise alone and again with the signal
 absent for 17% of every 17.3 s. Noise continues during each outage. The
@@ -306,7 +434,7 @@ plus 11 errors used the full 64-symbol budget. A fresh encrypted record
 (`eea23481fdc0`, trial 1) with changed noise and outage phase also
 completed after 1,307 detections. The known-timing FSK reference recovered
 both records in the same allocated three-sweep airtime. These two examples
-at the lower test point motivated the 100× Auto setting. A complete
+at the lower test point motivated the former three-sweep 100× Auto setting. A complete
 three-sweep 100× train takes about 56 minutes of downlink audio per record
 before any gaps. A long interruption, inadequate coverage over subsequent
 passes or a lost relay uplink can still prevent delivery.

@@ -40,34 +40,49 @@ std::size_t slow_sweep_ordinal(std::size_t position,std::size_t pass) noexcept {
 // opening and inner protection. At 100x a stripe is one byte, so adjacent
 // ordinals remain adjacent halves of a symbol instead.
 std::size_t record_offset(std::size_t stripe,std::size_t byte,
-                          std::size_t stripes,std::size_t width) noexcept {
+                          std::size_t stripes,std::size_t width,bool page) noexcept {
+    if(page) {
+        // Each quarter of a page carries one complete initialization copy
+        // interspersed with 12 encrypted GF16 symbols. Stagger the copies
+        // so a periodic loss at a quarter boundary hits different bytes.
+        const auto word=(stripe*width+byte)/2;
+        const auto quarter=word/20;
+        // Unequal spacings break periodic aliases in the shortest 100x
+        // schedule. A whole-reply loss costs at most one GF16 symbol.
+        constexpr std::array<unsigned,4> stagger{0,14,9,3};
+        const auto j=width==2?(11*(word%20)+stagger[quarter])%20:
+                              (7*(word%20)+3*quarter)%20;
+        const auto coordinate=j<8 ? 8*quarter+j : 32+12*quarter+j-8;
+        return 2*coordinate+byte%2;
+    }
     if(width==1)return stripe;
     return 2*((byte/2)*stripes+stripe)+byte%2;
 }
 }
 
-std::size_t stripes_per_record(unsigned divider) {
-    const auto width=stripe_bytes(divider);
-    if(!width||fixed_record_bytes%width||
+std::size_t stripes_per_record(unsigned divider,bool page) {
+    const auto bytes=page?page_record_bytes:fixed_record_bytes;
+    const auto width=stripe_bytes(divider,page);
+    if(!width||bytes%width||
        (width!=1&&width%2))throw Error("Unsupported Satellite Tunnel stripe geometry");
-    return fixed_record_bytes/width;
+    return bytes/width;
 }
-TransmissionStripe transmission_stripe(unsigned divider,std::size_t index) {
-    const auto stripes=stripes_per_record(divider),pass=index/stripes;
+TransmissionStripe transmission_stripe(unsigned divider,std::size_t index,bool page) {
+    const auto stripes=stripes_per_record(divider,page),pass=index/stripes;
     const auto rotation=((pass%stripes)*sweep_rotation(stripes))%stripes;
-    const auto ordinal=divider==100?slow_sweep_ordinal(index%stripes,pass):(index%stripes+rotation)%stripes;
+    const auto ordinal=divider==100&&!page?slow_sweep_ordinal(index%stripes,pass):(index%stripes+rotation)%stripes;
     return {static_cast<unsigned>(ordinal),divider==5&&pass%2};
 }
-std::size_t record_byte_offset(unsigned divider,unsigned ordinal,std::size_t byte) {
-    const auto width=stripe_bytes(divider),stripes=stripes_per_record(divider);
+std::size_t record_byte_offset(unsigned divider,unsigned ordinal,std::size_t byte,bool page) {
+    const auto width=stripe_bytes(divider,page),stripes=stripes_per_record(divider,page);
     if(ordinal>=stripes||byte>=width)throw Error("Satellite Tunnel stripe coordinate exceeds its fixed geometry");
-    return record_offset(ordinal,byte,stripes,width);
+    return record_offset(ordinal,byte,stripes,width,page);
 }
 
-Sender::Sender(Record record,unsigned divider,std::size_t repeats,unsigned record_slot)
-    :record_(std::move(record)),divider_(divider),record_slot_(record_slot),
-     stripes_(stripes_per_record(divider)) {
-    if(record_slot>=record_slots||!repeats||
+Sender::Sender(Record record,unsigned divider,std::size_t repeats,unsigned record_slot,bool page)
+    :record_(std::move(record)),divider_(divider),record_slot_(record_slot),page_(page),
+     stripes_(stripes_per_record(divider,page)) {
+    if((page&&record_slot)||record_slot>=record_slots||!repeats||
        repeats>std::numeric_limits<std::size_t>::max()/stripes_)
         throw Error("Invalid Satellite Tunnel sender repetition or record slot");
     total_=repeats*stripes_;
@@ -78,18 +93,18 @@ std::optional<Bytes> Sender::next_payload() {
 }
 Bytes Sender::payload_at(std::size_t index) const {
     if(index>=total_)throw Error("Satellite Tunnel payload index exceeds the configured transmission");
-    const auto shape=transmission_stripe(divider_,index);
-    Bytes data(stripe_bytes(divider_));
+    const auto shape=transmission_stripe(divider_,index,page_);
+    Bytes data(stripe_bytes(divider_,page_));
     for(std::size_t b=0;b<data.size();++b)
-        data[b]=record_[record_offset(shape.ordinal,b,stripes_,data.size())];
-    return encode_payload(divider_,shape.ordinal,data,record_slot_,shape.half_shift);
+        data[b]=record_[record_offset(shape.ordinal,b,stripes_,data.size(),page_)];
+    return encode_payload(divider_,shape.ordinal,data,record_slot_,shape.half_shift,page_);
 }
-Bytes noise_payload(unsigned divider,unsigned record_slot) {
-    if(record_slot>=record_slots)throw Error("Invalid Satellite Tunnel noise record slot");
-    Bytes data(stripe_bytes(divider));
+Bytes noise_payload(unsigned divider,unsigned record_slot,bool page) {
+    if((page&&record_slot)||record_slot>=record_slots)throw Error("Invalid Satellite Tunnel noise record slot");
+    Bytes data(stripe_bytes(divider,page));
     if(RAND_bytes(data.data(),static_cast<int>(data.size()))!=1)
         throw Error("Satellite Tunnel noise generation failed");
-    return encode_payload(divider,0,data,record_slot);
+    return encode_payload(divider,0,data,record_slot,false,page);
 }
 
 struct Receiver::Impl {
@@ -140,28 +155,67 @@ struct Receiver::Impl {
     std::size_t pending=0,received=0,dropped=0,attempts=0;
 
     Impl(Keys keys,std::string channel,unsigned d,const Search& s)
-        :assembler(std::move(keys),std::move(channel)),divider(d),search(s),
-         width(stripe_bytes(d)),stripes(stripes_per_record(d)),
-         extent(payload_bytes(d)*samples_per_character) {
+        :assembler(std::move(keys),std::move(channel),d),divider(d),search(s),
+         width(stripe_bytes(d,s.page)),stripes(stripes_per_record(d,s.page)),
+         extent(payload_bytes(d,s.page)*samples_per_character) {
         if(extent>history_limit)throw Error("Satellite Tunnel payload exceeds receive history");
         history.reserve(history_limit);messages.reserve(queue_limit);
     }
 
     std::optional<Message> attempt(Candidate& candidate) {
-        if(candidate.present.count()<minimum_record_observation_bytes)return {};
+        const auto bytes=search.page?page_record_bytes:fixed_record_bytes;
+        const auto minimum=search.page?page_minimum_observation_bytes:
+            minimum_record_observation_bytes+2*(record_parity_symbols-parity_symbols(divider));
+        if(candidate.present.count()<minimum)return {};
         if(candidate.attempted&&candidate.data==candidate.attempted_data&&
            candidate.present==candidate.attempted_present)return {};
         candidate.attempted_data=candidate.data;
         candidate.attempted_present=candidate.present;candidate.attempted=true;
         std::vector<std::size_t> erased;
-        erased.reserve(fixed_record_bytes-candidate.present.count());
-        for(std::size_t at=0;at<fixed_record_bytes;++at)
+        erased.reserve(bytes-candidate.present.count());
+        for(std::size_t at=0;at<bytes;++at)
             if(!candidate.present[at])erased.push_back(at);
-        ++attempts;return assembler.push(candidate.data,erased);
+        ++attempts;
+        if(search.page)return assembler.push_page(candidate.data,erased);
+        return assembler.push(candidate.data,erased);
+    }
+
+    // A fade partway through a reply can leave a reliable identity but
+    // erroneous body bytes. After the normal projections fail, try the
+    // least supported *whole* inner symbols as erasures. A known erasure
+    // costs one parity symbol, an unknown error costs two. Never change
+    // initialization votes, the decoding bound, or the integrity check.
+    std::optional<Message> soft_page(const Collection& collection) {
+        const auto& voted=collection.voted;
+        if(voted.present.count()<page_minimum_observation_bytes)return {};
+        std::array<std::pair<float,std::size_t>,(page_record_bytes-64)/2> rank{};
+        std::size_t missing=0,n=0;
+        for(std::size_t i=64;i<page_record_bytes;i+=2) {
+            if(!voted.present[i]||!voted.present[i+1]){++missing;continue;}
+            const auto confidence=[&](std::size_t at) {
+                const auto& w=collection.evidence[at].weight;
+                return std::abs(w[0]-w[1]);
+            };
+            const float strength=std::min(confidence(i),confidence(i+1));
+            if(strength<.95f)rank[n++]={strength,i};
+        }
+        if(!n||missing>=page_parity_symbols)return {};
+        std::sort(rank.begin(),rank.begin()+n);
+        const auto limit=std::min(n,page_parity_symbols-missing);
+        Candidate alternate=voted;
+        alternate.attempted=false;
+        // At most two additional fixed-codeword attempts per input stripe.
+        for(std::size_t i=0;i<limit;++i) {
+            alternate.present.reset(rank[i].second);
+            alternate.present.reset(rank[i].second+1);
+            if(i+1==(limit+1)/2||i+1==limit)
+                if(auto page=attempt(alternate))return page;
+        }
+        return {};
     }
 
     std::optional<Message> accept(const Stripe& stripe) {
-        if(stripe.record_slot>=record_slots||stripe.ordinal>=stripes||
+        if((search.page&&stripe.record_slot)||stripe.record_slot>=record_slots||stripe.ordinal>=stripes||
            stripe.data.size()!=width)return {};
         if(!stripe.byte_confidence.empty()&&(stripe.byte_confidence.size()!=width||
            std::ranges::any_of(stripe.byte_confidence,[](float x){return !std::isfinite(x)||x<0||x>1;})))return {};
@@ -170,7 +224,7 @@ struct Receiver::Impl {
         const auto support=[&](std::size_t b) {return stripe.byte_confidence.empty()?1.f:stripe.byte_confidence[b];};
         bool conflict=false;
         for(std::size_t b=0;b<width;++b) {
-            const auto at=record_offset(stripe.ordinal,b,stripes,width);
+            const auto at=record_offset(stripe.ordinal,b,stripes,width,search.page);
             conflict|=support(b)>0&&collection.fresh.present[at]&&collection.fresh.data[at]!=stripe.data[b];
         }
         // A fresh replacement can restart without destroying either the
@@ -179,7 +233,7 @@ struct Receiver::Impl {
         for(std::size_t b=0;b<width;++b) {
             const auto weight=support(b);
             if(weight==0)continue;
-            const auto at=record_offset(stripe.ordinal,b,stripes,width);
+            const auto at=record_offset(stripe.ordinal,b,stripes,width,search.page);
             for(auto* candidate:{&collection.latest,&collection.fresh}) {
                 candidate->data[at]=stripe.data[b];candidate->present[at]=true;
             }
@@ -194,6 +248,7 @@ struct Receiver::Impl {
                 duplicate|=projections[i]->data==projections[j]->data&&projections[i]->present==projections[j]->present;
             if(!duplicate)if(auto message=attempt(*projections[i]))return message;
         }
+        if(search.page)return soft_page(collection);
         return {};
     }
 

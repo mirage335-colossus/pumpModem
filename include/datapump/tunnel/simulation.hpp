@@ -76,20 +76,21 @@ ChannelOutput simulate_downlink(std::span<const float>,const DownlinkConfig& = {
 enum class PassUse { shortest, percent10, percent25, percent50, percent75 };
 inline constexpr std::size_t maximum_projected_exchanges=4096;
 struct RecordErasureProjection {
+    std::size_t record_bytes=600;
     std::size_t complete_repeats=0, exchanges_considered=0, ignored_partial_exchanges=0;
     std::size_t available_exchanges=0, observed_record_bytes=0;
     std::size_t missing_initialization_coordinates=16, erased_inner_symbols=268;
     bool feasible=false;
 };
-// One repeated 600-byte record, with whole-exchange known erasures. Only
-// complete sweeps count; the incomplete final sweep is reported and ignored.
+// Whole-exchange known erasures. A 100x page may use a predefined
+// 60–80 stripe sweep. Other incomplete final sweeps are ignored.
 // Surviving bytes are assumed correct. This checks initialization coverage and
 // the native RS erasure bound, not reception, integrity or message delivery.
 RecordErasureProjection project_record_erasures(unsigned divider,
-    std::span<const std::uint8_t> exchange_available);
+    std::span<const std::uint8_t> exchange_available,bool page=false);
 // Charge an entire local exchange, including a delayed regenerated reply,
 // 1 s setup allowance, and 0.85 s receiver/drain guard beyond relay delay.
-double exchange_seconds(unsigned divider,double reply_delay_seconds=.35);
+double exchange_seconds(unsigned divider,double reply_delay_seconds=.35,bool page=false);
 PassUse pass_use(unsigned percent); // 0 means Shortest; otherwise 10/25/50/75.
 std::string_view pass_use_name(PassUse);
 struct PassBudget {
@@ -135,6 +136,8 @@ struct SuiteCase {
     double loss_db=0;
     Spread spread=Spread::hf_best;
     PassUse pass_use=PassUse::shortest;
+    bool page=false;
+    std::size_t record_bytes=600;
     PassBudget pass;
     // Several pass-use budgets can refer to the SAME actual waveform trial.
     // They are neither independent trials nor whole-pass delivery measurements.
@@ -156,6 +159,7 @@ struct SuiteOptions {
     // Test to Fail extends an entirely successful loss grid in 5 dB steps,
     // stopping at the first actual failure or this explicit finite bound.
     double failure_search_limit_db=240;
+    bool page=false;
 };
 struct SuiteReport {
     std::vector<DownlinkTrial> trials;

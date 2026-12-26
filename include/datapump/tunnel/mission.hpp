@@ -56,6 +56,8 @@ Tuning doppler_tuning(const Relay&, double range_rate_km_s);
 struct Forecast {
     std::optional<Position> look;
     std::optional<Pass> current, next;
+    // Every pass returned in the requested forecast horizon, in time order.
+    std::vector<Pass> passes;
     std::optional<Tuning> tuning;
     double element_age_days = 0;
     bool corrected = false;

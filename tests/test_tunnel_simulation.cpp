@@ -73,7 +73,11 @@ void link_budget_and_noise() {
     check(automatic_divider(config)==5&&automatic_divider(config,false)==1,
           "Two-path Auto did not prefer coherent reception where supported");
     config.spread=Spread::none;
-    config.loss_db=150;
+    config.loss_db=151;
+    check(automatic_divider(config)==25,"Auto skipped 25x");
+    config.loss_db=154;
+    check(automatic_divider(config)==50,"Auto skipped 50x");
+    config.loss_db=157;
     check(automatic_divider(config)==100&&!automatic_divider(config,false),
           "Auto missed a slower supported route or enabled unsupported division");
     config.loss_db=200;
@@ -150,6 +154,14 @@ void continuous_scenarios() {
           "ISS scenario silently used the SONATE stress");
 }
 void budgets_and_unavailable_grid() {
+    constexpr std::array<std::size_t,8> page_widths{80,40,40,20,10,8,4,2};
+    for(std::size_t i=0;i<rate_dividers.size();++i)
+        check(stripe_bytes(rate_dividers[i],true)==page_widths[i],
+              "compact page stripe width did not match its fixed profile");
+    check(stripe_bytes(1)==150&&parity_symbols(1)==16&&stripe_bytes(100)==1&&stripe_bytes(100,true)==2,
+          "fast bulk profile or slow default geometry changed");
+    check(exchange_seconds(1,.35,true)<exchange_seconds(1,.35,false),
+          "compact page did not charge its smaller packet geometry");
     check(pass_budget(PassUse::shortest,600,5).complete_exchanges==1&&
           pass_budget(PassUse::percent10,600,5).complete_exchanges==12&&
           pass_budget(PassUse::percent25,600,5).complete_exchanges==30&&
@@ -169,7 +181,7 @@ void budgets_and_unavailable_grid() {
     SuiteOptions options;
     options.relay_id="ao-129";
     const auto unavailable=run_suite(options);
-    check(unavailable.trials.empty()&&unavailable.cases.size()==6*10*2*5,
+    check(unavailable.trials.empty()&&unavailable.cases.size()==8*10*2*5,
           "unsupported target lost mandatory grid rows or fabricated trials");
     check(std::ranges::all_of(unavailable.cases,[](const auto& row) {
         return row.outcome==TrialOutcome::unavailable&&!row.trial_id&&!row.detail.empty();
@@ -223,14 +235,46 @@ void accumulated_erasure_projections() {
     rejected([&]{project_record_erasures(5,empty);},"projection accepted nonbinary exchange availability");
     std::vector<std::uint8_t> excessive(maximum_projected_exchanges+1,1);
     rejected([&]{project_record_erasures(5,excessive);},"projection accepted unbounded exchange work");
+
+    // Check every phase of a contiguous 20% blackout, including a
+    // wrapped loss, in the weakest legal single-pass schedule.
+    std::vector<std::uint8_t> short_pass(minimum_slow_page_exchanges,1);
+    for(std::size_t start=0;start<short_pass.size();++start) {
+        std::ranges::fill(short_pass,1);
+        for(unsigned j=0;j<12;++j)short_pass[(start+j)%short_pass.size()]=0;
+        const auto fit=project_record_erasures(100,short_pass,true);
+        check(fit.feasible&&fit.available_exchanges==48,"100x lost an entire burst phase");
+    }
+    std::vector<std::uint8_t> compact(stripes_per_record(100,true),1);
+    const auto intact_page=project_record_erasures(100,compact,true);
+    check(intact_page.feasible&&intact_page.record_bytes==page_record_bytes&&
+          intact_page.observed_record_bytes==page_record_bytes&&intact_page.erased_inner_symbols==0,
+          "compact page projection did not use its actual 160-byte profile");
+    std::vector<std::uint8_t> page_exchanges(stripes_per_record(100,true),1);
+    std::array<std::size_t,48> page_symbol_position{};
+    for(std::size_t i=0;i<page_exchanges.size();++i) {
+        const auto shape=transmission_stripe(100,i,true);
+        const auto first=record_byte_offset(100,shape.ordinal,0,true);
+        if(first>=64)page_symbol_position[(first-64)/2]=i;
+    }
+    for(unsigned symbol=0;symbol<=page_parity_symbols;++symbol)
+        page_exchanges[page_symbol_position[symbol]]=0;
+    const auto page_over=project_record_erasures(100,page_exchanges,true);
+    check(!page_over.feasible&&page_over.erased_inner_symbols==page_parity_symbols+1&&
+          page_over.record_bytes==page_record_bytes,
+          "compact page projection exceeded its 20-symbol RS erasure bound");
+    page_exchanges[page_symbol_position[page_parity_symbols]]=1;
+    const auto page_boundary=project_record_erasures(100,page_exchanges,true);
+    check(page_boundary.feasible&&page_boundary.erased_inner_symbols==page_parity_symbols,
+          "compact page projection rejected its exact RS erasure boundary");
 }
 void interrupted_repeat_pass_case() {
     SuiteOptions options;options.relay_id="iss-vhf";options.spreads={Spread::none};
     options.synthetic_relay_scenarios=false;options.channel.add_noise=false;
     const double exchange=exchange_seconds(1,options.channel.reply_delay_seconds);
-    options.pass_seconds=10*exchange/.75;
-    options.channel.scenario_time_seconds=11.8;
-    options.channel.outage_period_seconds=5*exchange;options.channel.outage_fraction=.17;
+    options.pass_seconds=8*exchange/.75;
+    options.channel.scenario_time_seconds=9.;
+    options.channel.outage_period_seconds=4*exchange;options.channel.outage_fraction=.17;
     std::stop_source stop;
     const auto report=run_suite(options,stop.get_token(),[&](const auto&,auto,auto){stop.request_stop();});
     check(report.trials.size()==1&&report.cases.size()==5,"interrupted projection fabricated receive trials");
@@ -245,6 +289,27 @@ void interrupted_repeat_pass_case() {
           row.detail.find("not full-record decoding")!=std::string::npos,
           "pass projection overstated physical full-record reception");
 }
+void compact_page_native_trial() {
+    SuiteOptions options;
+    options.relay_id="iss-vhf";options.spreads={Spread::none};options.page=true;
+    options.channel.add_noise=false;options.pass_seconds=600;options.synthetic_relay_scenarios=false;
+    std::stop_source stop;
+    const auto report=run_suite(options,stop.get_token(),
+        [&](const DownlinkTrial&,std::size_t, std::size_t){stop.request_stop();});
+    check(report.trials.size()==1&&report.trials.front().outcome==TrialOutcome::received&&
+          report.trials.front().decoded_bytes==stripe_bytes(1,true),
+          "compact-page native stripe trial did not use page geometry");
+    check(report.cases.size()==5&&report.cases.front().record_bytes==page_record_bytes&&
+          report.cases.front().pass.stripes_per_train==2&&
+          report.cases.front().pass.accumulated_record&&
+          report.cases.front().pass.accumulated_record->record_bytes==page_record_bytes,
+          "compact-page pass projection lost actual geometry");
+    check(std::ranges::all_of(report.cases,[](const auto& row) {
+        return row.outcome==TrialOutcome::received&&row.trial_id&&row.detail.find("no complete-page receiver trial")!=std::string::npos;
+    }),"compact-page projection was presented as complete message reception");
+    check(format_case(report.cases.back()).find("160 bytes")!=std::string::npos,
+          "compact-page formatting omitted its actual size");
+}
 void actual_native_trial_and_interrupt() {
     SuiteOptions options;
     options.relay_id="iss-vhf";options.spreads={Spread::none};
@@ -253,7 +318,7 @@ void actual_native_trial_and_interrupt() {
     const auto report=run_suite(options,stop.get_token(),
         [&](const DownlinkTrial& trial,std::size_t completed,std::size_t planned) {
             ++calls;
-            check(completed==1&&planned==60&&trial.id==1,
+            check(completed==1&&planned==rate_dividers.size()*10&&trial.id==1,
                   "suite progress did not describe actual trial coverage");
             stop.request_stop();
         });
@@ -270,8 +335,8 @@ void actual_native_trial_and_interrupt() {
         check(row.trial_id==measured.id&&row.outcome==TrialOutcome::received,
               "pass-use row did not retain its shared measured waveform provenance");
     check(report.cases.front().pass.complete_trains==1&&
-          report.cases.front().pass.stripes_per_train==5&&
-          report.cases.front().pass.complete_exchanges==5&&
+          report.cases.front().pass.stripes_per_train==4&&
+          report.cases.front().pass.complete_exchanges==4&&
           report.cases.back().pass.complete_exchanges>1,
           "shared waveform erased the pass-use budget distinction");
     check(format_case(report.cases.back()).find("Pass use 75%")!=std::string::npos&&
@@ -297,6 +362,7 @@ int main() {
         accumulated_erasure_projections();
         interrupted_repeat_pass_case();
         actual_native_trial_and_interrupt();
+        compact_page_native_trial();
         std::cout<<"Tunnel simulation checks passed\n";
     }catch(const std::exception& error) {
         std::cerr<<"Tunnel simulation: "<<error.what()<<'\n';return 1;

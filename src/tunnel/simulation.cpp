@@ -4,6 +4,7 @@
 #include "datapump/tunnel/receiver.hpp"
 #include "datapump/tunnel/stream.hpp"
 #include "datapump/tunnel/transmit.hpp"
+#include "datapump/tunnel/symbols.hpp"
 #include "../channel_random_process.hpp"
 
 #include <algorithm>
@@ -26,7 +27,6 @@
 namespace datapump::tunnel {
 namespace {
 using Clock=std::chrono::steady_clock;
-constexpr std::array<unsigned,6> dividers{1,2,3,5,10,100};
 constexpr std::array<PassUse,5> pass_uses{PassUse::shortest,PassUse::percent10,
     PassUse::percent25,PassUse::percent50,PassUse::percent75};
 constexpr std::size_t maximum_source_samples=120*sample_rate;
@@ -145,11 +145,13 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     // random draws; pass-use rows additionally share the exact receive call.
     config.seed=mix(config.seed,mix(static_cast<std::uint64_t>(relay.norad),
                                   divider*2+(spread==Spread::none)));
-    std::vector<std::uint8_t> expected(stripe_bytes(divider));
+    const auto width=stripe_bytes(divider,options.page);
+    std::vector<std::uint8_t> expected(width);
     for(std::size_t i=0;i<expected.size();++i)
         expected[i]=static_cast<std::uint8_t>(mix(config.seed,i));
-    constexpr unsigned ordinal=3,record_slot=2;
-    const auto payload=encode_payload(divider,ordinal,expected,record_slot);
+    const unsigned ordinal=options.page?1:3;
+    const unsigned record_slot=options.page?0:2;
+    const auto payload=encode_payload(divider,ordinal,expected,record_slot,false,options.page);
     result.payload_bytes=payload.size();
     const auto uplink=transmit("N0CALL",relay.digipeater_path,payload);
     // This is conditional DIGITAL regeneration. We never receive the uplink
@@ -171,6 +173,7 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     }
     Search search;
     search.intensive=divider>=5;
+    search.page=options.page;
     const auto decoded=detect(capture.samples,divider,search,stop);
     if(decoded) {
         result.decoded_bytes=decoded->data.size();result.confidence=decoded->confidence;
@@ -178,7 +181,8 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     if(stop.stop_requested())result.outcome=TrialOutcome::cancelled;
     else if(decoded&&decoded->ordinal==ordinal&&decoded->record_slot==record_slot&&decoded->data==expected) {
         result.outcome=TrialOutcome::received;
-        result.detail=divider>=5?"native historical payload search":"native synchronous payload search";
+        result.detail=options.page?"native compact-page stripe search":
+            divider>=5?"native historical payload search":"native synchronous payload search";
     } else {
         result.outcome=TrialOutcome::not_received;
         result.detail=decoded?"detected stripe differed from the source oracle":
@@ -191,11 +195,16 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
                const DownlinkTrial* measured) {
     auto config=relay_config(relay,options);
     config.loss_db=loss;config.spread=spread;
-    const auto stripes=(fixed_record_bytes+stripe_bytes(divider)-1)/stripe_bytes(divider);
+    const auto record_bytes=options.page?page_record_bytes:fixed_record_bytes;
+    auto stripes=stripes_per_record(divider,options.page);
+    if(options.page&&divider==100)
+        stripes=std::clamp<std::size_t>(std::size_t(options.pass_seconds/exchange_seconds),
+                                        minimum_slow_page_exchanges,stripes);
     for(const auto use:pass_uses) {
         SuiteCase row;
         row.relay_id=relay.id;row.divider=divider;row.loss_db=loss;
         row.spread=spread;row.pass_use=use;
+        row.page=options.page;row.record_bytes=record_bytes;
         row.pass=pass_budget(use,options.pass_seconds,exchange_seconds,stripes);
         const double window_start=config.scenario_time_seconds+
             (options.pass_seconds-row.pass.usable_seconds)*.5;
@@ -229,10 +238,12 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
                 current_train=0;train_feasible=true;
             }
         }
-        if(bounded_projection)row.pass.accumulated_record=project_record_erasures(divider,exchange_available);
+        if(bounded_projection)row.pass.accumulated_record=
+            project_record_erasures(divider,exchange_available,options.page);
         if(measured) {
             row.trial_id=measured->id;row.outcome=measured->outcome;
-            row.detail="shared measured stripe; known-erasure projection across complete same-record repeats, not full-record decoding";
+            row.detail=options.page?"page stripe measured; projected byte coverage is not complete-page decoding":
+                "shared measured stripe; known-erasure projection across complete same-record repeats, not full-record decoding";
             if(row.pass.complete_trains==0) {
                 row.outcome=TrialOutcome::unavailable;
                 row.detail="pass-use window cannot fit one complete fixed-record train";
@@ -242,6 +253,8 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
             } else if(!row.pass.accumulated_record->feasible) {
                 row.outcome=TrialOutcome::unavailable;
                 row.detail="synthetic interruptions exceed initialization coverage or inner RS erasure capacity across complete repeats";
+            } else if(options.page) {
+                row.detail="shared measured page stripe, projected erasure coverage only, no complete-page receiver trial";
             }
         } else {
             row.outcome=TrialOutcome::unavailable;
@@ -287,7 +300,7 @@ LinkBudget link_budget(const DownlinkConfig& config) {
 }
 std::optional<unsigned> automatic_divider(const DownlinkConfig& config,bool division_supported) {
     const auto budget=link_budget(config);
-    for(const auto divider:dividers) {
+    for(const auto divider:rate_dividers) {
         if(!division_supported&&divider!=1)continue;
         // Under the two-path declaration a strong carrier can still lose
         // entire fast-mode stripes. Prefer the coherent long-tone family
@@ -402,21 +415,28 @@ std::string_view pass_use_name(PassUse use) {
     }
     return "Unknown";
 }
-RecordErasureProjection project_record_erasures(unsigned divider,std::span<const std::uint8_t> available) {
-    const auto stripes=stripes_per_record(divider),width=stripe_bytes(divider);
+RecordErasureProjection project_record_erasures(unsigned divider,
+        std::span<const std::uint8_t> available,bool page) {
+    const auto stripes=stripes_per_record(divider,page),width=stripe_bytes(divider,page);
+    const auto record_bytes=page?page_record_bytes:fixed_record_bytes;
+    const auto parity=page?page_parity_symbols:parity_symbols(divider);
     if(available.size()>maximum_projected_exchanges||
        std::ranges::any_of(available,[](auto value){return value>1;}))
         throw std::invalid_argument("Tunnel erasure projection exceeds its bounded binary exchange inventory");
     RecordErasureProjection result;
+    result.record_bytes=record_bytes;
+    result.erased_inner_symbols=(record_bytes-64)/2;
     result.complete_repeats=available.size()/stripes;
     result.exchanges_considered=result.complete_repeats*stripes;
+    if(page&&divider==100&&available.size()>=minimum_slow_page_exchanges&&available.size()<stripes)
+        result.exchanges_considered=available.size();
     result.ignored_partial_exchanges=available.size()-result.exchanges_considered;
     std::bitset<fixed_record_bytes> observed;
     for(std::size_t index=0;index<result.exchanges_considered;++index)if(available[index]) {
         ++result.available_exchanges;
-        const auto shape=transmission_stripe(divider,index);
+        const auto shape=transmission_stripe(divider,index,page);
         for(std::size_t byte=0;byte<width;++byte)
-            observed[record_byte_offset(divider,shape.ordinal,byte)]=true;
+            observed[record_byte_offset(divider,shape.ordinal,byte,page)]=true;
     }
     result.observed_record_bytes=observed.count();
     result.missing_initialization_coordinates=0;
@@ -426,9 +446,9 @@ RecordErasureProjection project_record_erasures(unsigned divider,std::span<const
         result.missing_initialization_coordinates+=!present;
     }
     result.erased_inner_symbols=0;
-    for(std::size_t byte=64;byte<fixed_record_bytes;byte+=2)
+    for(std::size_t byte=64;byte<record_bytes;byte+=2)
         result.erased_inner_symbols+=!observed[byte]||!observed[byte+1];
-    result.feasible=result.missing_initialization_coordinates==0&&result.erased_inner_symbols<=record_parity_symbols;
+    result.feasible=result.missing_initialization_coordinates==0&&result.erased_inner_symbols<=parity;
     return result;
 }
 
@@ -442,11 +462,11 @@ PassUse pass_use(unsigned percent) {
     default:throw std::invalid_argument("Tunnel pass-use percentage is invalid");
     }
 }
-double exchange_seconds(unsigned divider,double delay) {
+double exchange_seconds(unsigned divider,double delay,bool page) {
     finite_range(delay,0,120,"relay delay");
     // Printable body has no bit stuffing. 80 bytes cover our 48 flags,
     // addresses, control, PID and stuffed FCS, with conservative padding.
-    return 2*(payload_bytes(divider)+80)/150.+1.85+delay;
+    return 2*(payload_bytes(divider,page)+80)/150.+1.85+delay;
 }
 PassBudget pass_budget(PassUse use,double pass_seconds,double exchange_seconds,
                        std::size_t stripes_per_train) {
@@ -501,11 +521,11 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
     SuiteReport result;
     std::size_t planned=0;
     for(const auto& target:relays())if(!options.relay_id||*options.relay_id==target.id)
-        for(const auto divider:dividers)if(available(target,divider))
+        for(const auto divider:rate_dividers)if(available(target,divider))
             planned+=losses.size()*spreads.size();
     for(const auto& target:relays()) {
         if(options.relay_id&&*options.relay_id!=target.id)continue;
-        for(const auto divider:dividers)for(const auto spread:options.spreads) {
+        for(const auto divider:rate_dividers)for(const auto spread:options.spreads) {
             bool observed_failure=false;
             const auto run=[&](double loss) {
                 if(stop.stop_requested()) {result.cancelled=true;return false;}
@@ -517,7 +537,7 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
                                                result.trials.size()+1,stop));
                 const auto& measured=result.trials.back();
                 observed_failure=observed_failure||measured.outcome==TrialOutcome::not_received;
-                const double exchange=exchange_seconds(divider,options.channel.reply_delay_seconds);
+                const double exchange=exchange_seconds(divider,options.channel.reply_delay_seconds,options.page);
                 add_cases(result,target,divider,loss,spread,std::max(.001,exchange),options,&measured);
                 if(progress)progress(measured,result.trials.size(),planned);
                 if(measured.outcome==TrialOutcome::cancelled||stop.stop_requested()) {
@@ -577,12 +597,15 @@ std::string format_case(const SuiteCase& row) {
        <<" blocked, "<<row.pass.faded_exchanges<<" faded; "<<row.pass.feasible_trains
        <<'/'<<row.pass.complete_trains<<" uninterrupted model-feasible fixed-record trains ("
        <<row.pass.stripes_per_train<<" stripes/train)";
+    if(row.page)out<<"; fixed compact page "<<row.record_bytes<<" bytes";
     if(row.pass.accumulated_record) {
         const auto& record=*row.pass.accumulated_record;
-        out<<"; combined erasure-only record "<<(record.feasible?"feasible":"infeasible")
-           <<" over "<<record.complete_repeats<<" complete repeats, "<<record.observed_record_bytes
-           <<"/600 bytes, "<<record.missing_initialization_coordinates<<"/16 initialization coordinates missing, "
-           <<record.erased_inner_symbols<<"/"<<record_parity_symbols<<" inner erasure symbols";
+        out<<"; combined erasure-only "<<(row.page?"page ":"record ")
+           <<(record.feasible?"feasible":"infeasible")
+           <<" over "<<record.exchanges_considered<<" credited exchanges, "<<record.observed_record_bytes
+           <<'/'<<record.record_bytes<<" bytes, "<<record.missing_initialization_coordinates
+           <<"/16 initialization coordinates missing, "<<record.erased_inner_symbols<<'/'
+           <<(row.page?page_parity_symbols:parity_symbols(row.divider))<<" inner erasure symbols";
         if(record.ignored_partial_exchanges)out<<"; "<<record.ignored_partial_exchanges
             <<" incomplete-repeat exchanges not credited";
     }

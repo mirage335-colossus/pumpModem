@@ -22,31 +22,26 @@ template<class F> void rejects(F action,const char* why) {
 
 // Independent fixed-symbol fixture: distribute consecutive RS symbols to
 // successive stripe columns. No decoded message fields select its geometry.
-std::vector<Stripe> fixture(const Record& record,unsigned divider,unsigned slot=0) {
-    const auto n=stripes_per_record(divider),width=stripe_bytes(divider);
+std::vector<Stripe> fixture(const Record& record,unsigned divider,unsigned slot=0,bool page=false) {
+    const auto n=stripes_per_record(divider,page),width=stripe_bytes(divider,page);
     std::vector<Stripe> out(n);
     for(std::size_t i=0;i<n;++i) {
         out[i].ordinal=static_cast<unsigned>(i);out[i].record_slot=slot;
         out[i].data.resize(width);
     }
-    if(width==1) {
-        for(std::size_t i=0;i<record.size();++i)out[i].data[0]=record[i];
-    } else {
-        for(std::size_t symbol=0;symbol<record.size()/2;++symbol) {
-            const auto column=symbol%n,row=symbol/n;
-            out[column].data[2*row]=record[2*symbol];
-            out[column].data[2*row+1]=record[2*symbol+1];
-        }
-    }
+    for(std::size_t ordinal=0;ordinal<n;++ordinal)
+        for(std::size_t byte=0;byte<width;++byte)
+            out[ordinal].data[byte]=record[record_byte_offset(divider,
+                static_cast<unsigned>(ordinal),byte,page)];
     return out;
 }
 
 void fixed_geometry_and_sender() {
     Record record{};
     for(std::size_t i=0;i<record.size();++i)record[i]=static_cast<std::uint8_t>(i*37+19);
-    constexpr std::array<unsigned,6> dividers={1,2,3,5,10,100};
-    constexpr std::array<std::size_t,6> counts={5,10,15,25,50,600};
-    constexpr std::array<std::size_t,6> rotations={3,7,8,13,27,301};
+    constexpr std::array<unsigned,8> dividers={1,2,3,5,10,25,50,100};
+    constexpr std::array<std::size_t,8> counts={4,10,15,25,50,75,150,600};
+    constexpr std::array<std::size_t,8> rotations={3,7,8,13,27,38,77,301};
     for(std::size_t d=0;d<dividers.size();++d) {
         const auto divider=dividers[d];const auto stripes=fixture(record,divider,3);
         std::set<Bytes> all_payloads;
@@ -129,8 +124,8 @@ void recovery_and_message_assembly() {
     for(const auto& stripe:fixture(records[0],5))check(!wrong.push_stripe(stripe),"wrong channel delivered");
     check(wrong.blocks_received()==0,"wrong channel admitted a record");
 
-    const auto one=seal_message(keys,"0",Bytes{1,2,3,4},false,1766700000).front();
-    for(unsigned divider:{1U,2U,3U,5U,10U,100U}) {
+    for(unsigned divider:{1U,2U,3U,5U,10U,25U,50U,100U}) {
+        const auto one=seal_message(keys,"0",Bytes{1,2,3,4},false,1766700000,divider).front();
         Receiver rx(keys,"0",divider);std::optional<Message> message;
         auto stripes=fixture(one,divider);
         for(const auto& stripe:stripes)if(auto value=rx.push_stripe(stripe))message=std::move(value);
@@ -142,8 +137,9 @@ void recovery_and_message_assembly() {
     }
     // A surviving nonce copy and the inner RS bound admit 424 observed
     // bytes. A coarse global erasure gate must not discard that valid shape.
+    const auto edge_record=seal_message(keys,"0",Bytes{1,2,3,4},false,1766700000,100).front();
     Receiver edge(keys,"0",100);std::optional<Message> edge_message;
-    for(const auto& stripe:fixture(one,100)) {
+    for(const auto& stripe:fixture(edge_record,100)) {
         if(stripe.ordinal>=16&&stripe.ordinal<64+2*record_parity_symbols)continue;
         if(auto message=edge.push_stripe(stripe))edge_message=std::move(message);
     }
@@ -200,7 +196,7 @@ void conflicting_repeats_preserve_progress() {
 
 void raw_pcm_repeated_drop_recovery() {
     Keys keys;const Bytes source={'r','a','w',' ','a','u','d','i','o'};
-    const auto record=seal_message(keys,"0",source,false,1766700000).front();
+    const auto record=seal_message(keys,"0",source,false,1766700000,1).front();
     Search search;search.workers=1;search.frequency_radius_hz=0;
     Receiver receiver(keys,"0",1,search);Sender sender(record,1,2);
     const auto expected=fixture(record,1);
@@ -209,10 +205,10 @@ void raw_pcm_repeated_drop_recovery() {
         const auto index=packet++;
         // Neither pass contains a whole recoverable record. Rotating the
         // second pass lets independent retransmission losses cover the gaps.
-        if(index==0||index==1||index==5||index==9)continue;
+        if(index==0||index==1||index==4||index==7)continue;
         auto pcm=transmit("N0CALL","ARISS",*payload);
         const auto decoded=detect(pcm,1,search);
-        const auto ordinal=(index%5+(index/5)*3)%5;
+        const auto ordinal=(index%4+(index/4)*3)%4;
         if(!decoded||decoded->ordinal!=ordinal||decoded->data!=expected[ordinal].data)
             throw std::runtime_error("raw payload exact stripe mismatch at packet "+std::to_string(index)+
                 ", ordinal "+(decoded?std::to_string(decoded->ordinal):std::string("none")));
@@ -225,14 +221,14 @@ void raw_pcm_repeated_drop_recovery() {
         }
         auto messages=receiver.take_messages();
         for(auto& message:messages)delivered.push_back(std::move(message));
-        if(index<7)check(delivered.empty(),"incomplete retransmission coverage delivered a message");
-        if(index==7)check(delivered.size()==1,"one missing fast stripe was not repaired");
+        if(index<6)check(delivered.empty(),"incomplete retransmission coverage delivered a message");
+        if(index==6)check(delivered.size()==1,"cross-pass fast stripe coverage did not complete");
         check(receiver.buffered_samples()<=4*sample_rate,"bounded raw PCM history");
     }
     if(delivered.size()!=1||delivered.front().bytes!=source)
         throw std::runtime_error("raw analog payload recovery: "+std::to_string(delivered.size())+
             " messages, "+std::to_string(receiver.stripes_received())+" stripes");
-    check(receiver.stripes_received()==6,"raw payload DSP executed without header or tail detections");
+    check(receiver.stripes_received()==4,"raw payload DSP executed without header or tail detections");
     const auto observed=receiver.stripes_received();
     receiver.consume(std::array<float,1>{std::numeric_limits<float>::quiet_NaN()});
     check(receiver.buffered_samples()==0&&receiver.stripes_received()==observed,"nonfinite discontinuity preserves accepted observations");
@@ -304,6 +300,68 @@ void raw_pcm_periodic_body_blackout() {
     check(result&&result->bytes==source,"periodic 120ms body blackout did not recover complete record");
     check(receiver.assembly_attempts()<=3*receiver.stripes_received(),"periodic fade assembly budget exceeded");
 }
+
+void page_soft_erasures() {
+    const Bytes source={'r','e','p','a','i','r'};
+    const auto record=seal_page(Keys{},"0",source,1766700000);
+    auto stripes=fixture(record,100,0,true);
+    Receiver receiver(Keys{},"0",100,Search{.page=true});
+    std::size_t damaged=0;std::optional<Message> result;
+    for(auto& stripe:stripes) {
+        const auto at=record_byte_offset(100,stripe.ordinal,0,true);
+        if(at>=64&&damaged<15) {
+            stripe.data[0]^=0x6a;stripe.byte_confidence={.02f,.9f};++damaged;
+        }
+        if(auto m=receiver.push_stripe(stripe))result=std::move(m);
+    }
+    check(damaged==15&&result&&result->bytes==source&&!result->save_allowed()&&
+          receiver.assembly_attempts()<=5*stripes.size(),"weak page symbols were not recovered as bounded erasures");
+}
+void short_page_interruption_and_replay() {
+    Keys keys;
+    const Bytes source={'C','Q',' ','A','B','3','P','I',' ','E','M','1','0'};
+    const auto record=seal_page(keys,"0",source,1766700000);
+    for(auto rate:rate_dividers) {
+        const auto page_stripes=fixture(record,rate,0,true);
+        Receiver rate_receiver(keys,"0",rate,Search{.workers=1,.page=true});
+        Sender rate_sender(record,rate,1,0,true);
+        std::optional<Message> decoded;
+        for(std::size_t i=0;i<rate_sender.payloads_total();++i) {
+            const auto payload=rate_sender.payload_at(i);
+            check(payload.size()<=maximum_payload_bytes,"page payload exceeded fixed APRS bound");
+            const auto shape=transmission_stripe(rate,i,true);
+            if(auto value=rate_receiver.push_stripe(page_stripes.at(shape.ordinal)))decoded=std::move(value);
+        }
+        check(decoded&&decoded->bytes==source,"compact page failed at a public rate divider");
+    }
+    constexpr unsigned divider=10;
+    const auto stripes=fixture(record,divider,0,true);
+    check(stripes.size()==stripes_per_record(divider,true),"page stripe geometry");
+    Search search;search.workers=1;search.frequency_radius_hz=0;search.page=true;
+    Receiver receiver(keys,"0",divider,search);
+    Sender sender(record,divider,2,0,true);
+    std::optional<Message> result;
+    for(std::size_t i=0;i<sender.payloads_total();++i) {
+        const auto pass=i/sender.stripes_per_pass();
+        // A short contiguous fade in each sweep removes four different
+        // stripes total. Each lost stripe is an identified RS erasure.
+        if((pass==0&&i>=3&&i<5)||(pass==1&&i>=sender.stripes_per_pass()+3&&
+                                 i<sender.stripes_per_pass()+5))continue;
+        const auto shape=transmission_stripe(divider,i,true);
+        if(auto value=receiver.push_stripe(stripes.at(shape.ordinal)))result=std::move(value);
+    }
+    check(result&&result->bytes==source&&!result->authenticated&&!result->save_allowed(),
+          "short page failed after bounded contiguous interruption erasures");
+    check(receiver.blocks_received()==0,"short page retained an assembler slot");
+    for(const auto& stripe:stripes)
+        check(!receiver.push_stripe(stripe),"replayed page was delivered twice");
+    receiver.reset();
+    std::optional<Message> after_reset;
+    for(const auto& stripe:stripes)
+        if(auto value=receiver.push_stripe(stripe))after_reset=std::move(value);
+    check(after_reset&&after_reset->bytes==source,"receiver reset did not clear page replay state");
+    rejects([&]{Sender invalid(record,divider,1,1,true);},"page accepted a nonzero record slot");
+}
 }
 
 int main() {
@@ -314,6 +372,8 @@ int main() {
         raw_pcm_repeated_drop_recovery();
         raw_pcm_weak_interrupted_repeats();
         raw_pcm_periodic_body_blackout();
+        short_page_interruption_and_replay();
+        page_soft_erasures();
         std::cout<<"Satellite Tunnel stream checks passed\n";
         return 0;
     } catch(const std::exception& error) {

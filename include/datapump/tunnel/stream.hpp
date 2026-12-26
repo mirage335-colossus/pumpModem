@@ -9,18 +9,18 @@ namespace datapump::tunnel {
 
 // Each sweep has fixed geometry selected locally by the rate divider. Whole
 // missing stripes remain erasures; no received length selects an allocation.
-std::size_t stripes_per_record(unsigned divider);
+std::size_t stripes_per_record(unsigned divider,bool page=false);
 struct TransmissionStripe {
     unsigned ordinal=0;
     bool half_shift=false;
 };
 // Pure public geometry shared by Sender and bounded planning projections.
-TransmissionStripe transmission_stripe(unsigned divider,std::size_t emission_index);
-std::size_t record_byte_offset(unsigned divider,unsigned canonical_ordinal,std::size_t stripe_byte);
+TransmissionStripe transmission_stripe(unsigned divider,std::size_t emission_index,bool page=false);
+std::size_t record_byte_offset(unsigned divider,unsigned canonical_ordinal,std::size_t stripe_byte,bool page=false);
 
 class Sender final {
 public:
-    Sender(Record,unsigned divider,std::size_t repeats=2,unsigned record_slot=0);
+    Sender(Record,unsigned divider,std::size_t repeats=2,unsigned record_slot=0,bool page=false);
     Bytes payload_at(std::size_t index) const;
     std::optional<Bytes> next_payload();
     std::size_t payloads_emitted() const noexcept {return emitted_;}
@@ -29,12 +29,13 @@ public:
 private:
     Record record_{};
     unsigned divider_=5,record_slot_=0;
+    bool page_=false;
     std::size_t stripes_=0,total_=0,emitted_=0;
 };
 
 // Exactly one explicit noise stripe, suitable for the same TX-only outer
 // packet writer. This function never appends noise to an ordinary Sender.
-Bytes noise_payload(unsigned divider,unsigned record_slot=0);
+Bytes noise_payload(unsigned divider,unsigned record_slot=0,bool page=false);
 
 class Receiver final {
 public:
@@ -56,6 +57,7 @@ public:
     // Up to three fixed projections retain latest bytes, competing weighted
     // votes, and a fresh replacement. Optional byte evidence must be finite
     // [0,1], exactly stripe-sized; zero support never replaces a known byte.
+    // Pages may try two additional erasure sets on the voted inner data.
     std::optional<Message> push_stripe(const Stripe&);
 
     // A PTT/audio discontinuity discards only unprocessed PCM. Accepted stripe

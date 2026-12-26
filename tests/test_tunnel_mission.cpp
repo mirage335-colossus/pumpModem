@@ -48,11 +48,11 @@ int main() try {
     check(relays().size() == 4, "Independent Tunnel catalog has wrong RF profile count");
     for (const auto& r : relays()) {
         check(r.activation_required && !r.advisory.empty(), "Relay activation warning missing");
-        for (unsigned divider : {1U, 2U, 3U, 5U, 10U, 100U}) {
+        for (unsigned divider : {1U, 2U, 3U, 5U, 10U, 25U, 50U, 100U}) {
             check(available(r, divider) == (r.format == RelayFormat::ax25_afsk1200), "Waveform availability inconsistent");
             if (available(r, divider)) check(effective_symbol_rate(r, divider) == 1200. / divider, "Effective rate wrong");
         }
-        check(!available(r, 0) && !available(r, 4), "Unsupported rate divider accepted");
+        check(!available(r, 0) && !available(r, 4) && !available(r, 20), "Unsupported rate divider accepted");
     }
     check(relay("iss-vhf")->uplink_hz == 145825000 && relay("iss-uhf")->downlink_hz == 437825000,
           "ARISS frequencies wrong");
@@ -81,13 +81,19 @@ int main() try {
     check(map.size() == 3 && std::ranges::count(map, 25544, &MapPosition::norad) == 1,
           "Map duplicated ISS frequencies or invented a ground station");
     const auto forecast = mission.forecast("iss-vhf", utc);
-    check(forecast.look && forecast.tuning && (forecast.current || forecast.next), "ISS pass forecast unavailable");
+    check(forecast.look && forecast.tuning && (forecast.current || forecast.next) && !forecast.passes.empty(),
+          "ISS pass forecast unavailable");
+    check(std::ranges::is_sorted(forecast.passes, {}, &Pass::start_utc) &&
+          (!forecast.next || std::ranges::find(forecast.passes, forecast.next->start_utc, &Pass::start_utc) != forecast.passes.end()),
+          "Forecast omitted or misordered a pass in its horizon");
     const auto pass = forecast.next ? *forecast.next : *forecast.current;
     const double inside = pass.start_utc + std::min(30., (pass.end_utc - pass.start_utc) / 4.);
     const auto current = mission.forecast("iss-vhf", inside);
     const auto later = mission.forecast("iss-vhf", inside + 31.);
     check(current.current && later.current && std::abs(current.current->start_utc - pass.start_utc) < .1 &&
           std::abs(later.current->start_utc - current.current->start_utc) < .1, "Current pass start drifted with cache refresh");
+    check(std::ranges::any_of(current.passes,[&](const auto& p){return p.start_utc==current.current->start_utc;}) &&
+          current.passes.size()>=1,"Current forecast did not include all cached horizon passes");
     rejects([&] { mission.forecast("missing", utc); }, "Unknown target forecast accepted");
     rejects([&] { mission.station({91, 0, 0}); }, "Invalid station accepted");
     check(mission.station().latitude_deg == 30.5052, "Invalid station changed mission");
