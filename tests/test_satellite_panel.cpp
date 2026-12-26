@@ -296,7 +296,7 @@ void moving_globe() {
     check(panel.activate(C::satellite_set_site),"globe test station");
     panel.poll(utc,true,false,false);
     const auto old_rx=get(F::satellite_rx_latitude).text;
-    check(mode_row(get(F::satellite_list).records,0).cells.back().text=="FT 13",
+    check(mode_row(get(F::satellite_list).records,0).cells.back().text=="FT High",
           "Matrix satellite list omitted the historical public FT activity marker");
     check(panel.activate(C::satellite_pick_tx)&&panel.picking_tx(),"could not arm 2D station placement");
     panel.poll(utc,true,false,false);

@@ -1033,12 +1033,13 @@ void test_gnss_station_application() {
 
 void test_pass_list() {
     using datapump::gui::public_ft_activity;
-    check(public_ft_activity(44909)=="13"&&public_ft_activity(43803)=="1.5"&&
-          public_ft_activity(43700)=="197"&&public_ft_activity(44881)=="V low"&&
-          public_ft_activity(39444)=="Rare"&&public_ft_activity(24278)=="—"&&
-          public_ft_activity(999999)=="?","Public activity must distinguish reports, limits and missing evidence");
-    for(const auto& m:catalog())check(public_ft_activity(m.norad)!="?","Missing FT guidance");
-    for(const auto& r:tunnel::relays())check(public_ft_activity(r.norad)=="—","Packet relay FT rating");
+    check(public_ft_activity(44909).contacts_per_run=="13"&&public_ft_activity(43803).contacts_per_run=="1.5"&&
+          public_ft_activity(43700).contacts_per_run=="197"&&public_ft_activity(43803).rating=="FT Med"&&
+          public_ft_activity(44881).rating=="FT V Low"&&public_ft_activity(44881).contacts_per_run.empty()&&
+          public_ft_activity(39444).rating=="FT Rare"&&public_ft_activity(24278).rating=="FT N/A"&&
+          public_ft_activity(999999).rating=="FT ?","Public activity must distinguish reports, limits and missing evidence");
+    for(const auto& m:catalog())check(public_ft_activity(m.norad).rating!="FT ?","Missing FT guidance");
+    for(const auto& r:tunnel::relays())check(public_ft_activity(r.norad).rating=="FT N/A","Packet relay FT rating");
     using C=ui::Command;
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
@@ -1068,7 +1069,32 @@ void test_pass_list() {
         for(const auto& row:state.records)if(row.enabled)ids.push_back(row.id);
         return ids;
     };
-    const auto all=pass_ids(viewer_fields[static_cast<std::size_t>(F::legacy_sat_passes)]);
+    const auto& forecast=viewer_fields[static_cast<std::size_t>(F::legacy_sat_passes)];
+    const auto all=pass_ids(forecast);
+    const auto check_ratings=[](const auto& passes,bool wide) {
+        const auto head=std::ranges::find(passes.records,"head",&ui::Record::id);
+        check(head!=passes.records.end()&&head->cells.at(5).text==(wide?"FT rating":"Rating"),
+              "Pass list lacks a rating heading");
+        for(const auto& row:passes.records)if(row.enabled) {
+            const auto& rating=row.cells.at(5);
+            check(rating.text.starts_with("FT ")&&rating.tone==ui::TextTone::data&&rating.bold&&
+                  rating.x>=row.cells[0].x+row.cells[0].w&&rating.x+rating.w<=row.cells[1].x&&
+                  rating.w>=int(rating.text.size())*(wide?8:7)&&
+                  (wide||row.cells[4].x+row.cells[4].w<=400),
+                  "Scrolled pass lost its rating label or clipped the forecast");
+            if(row.id.starts_with("pass-44909-"))
+                check(rating.text=="FT High"&&row.cells.at(6).text==(wide?"13":"13/run"),
+                      "RS-44 lost its rating or measured contacts per run");
+            if(row.id.starts_with("pass-62391-"))
+                check(rating.text=="FT N/A","Beacon was assigned an FT popularity score");
+        }
+    };
+    check_ratings(list,false);
+    check_ratings(forecast,true);
+    for(auto projection:{"globe","sky","flat"}) {
+        viewer.select(F::legacy_sat_projection,projection);
+        check_ratings(forecast,std::string_view(projection)=="flat");
+    }
     const auto visible=pass_ids(list);
     check(visible==all,"Legacy shows "+std::to_string(visible.size())+" passes but Screensaver shows "+
           std::to_string(all.size())+" for the same station and day");
@@ -1169,9 +1195,10 @@ void test_pass_list() {
     const auto& satellites=field(F::legacy_sat_list).records;
     const auto satellite=std::ranges::find(satellites,std::to_string(index_of(44909)),&ui::Record::id);
     check(first_pass!=list.records.end()&&satellite!=satellites.end()&&
-          first_pass->cells.size()==7&&row.cells.size()==7&&satellite->cells.size()==5,
+          first_pass->cells.size()==8&&row.cells.size()==8&&satellite->cells.size()==6,
           "Missing uncertainty or public activity line in the pass list");
-    check(row.cells[5].text==public_ft_activity(44909),"Pass table omitted public FT activity");
+    check(row.cells[5].text=="FT High"&&satellite->cells[4].text==row.cells[5].text,
+          "Legacy Satellites and Passes disagree on public FT activity");
     const auto uncertainty=first_pass->cells.back().text;
     check(uncertainty.starts_with("Start ±")&&uncertainty.find("s")!=std::string::npos&&
           uncertainty.find("Doppler ±")!=std::string::npos&&uncertainty.find("Hz")!=std::string::npos&&

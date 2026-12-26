@@ -155,8 +155,10 @@ Each row shows the start in station time, peak elevation, total time above
 the cutoff and wait until rise. **Now** marks a pass already in progress.
 Both AO-7 modes share a row unless you pin one mode and choose
 **Match radio**. **Dark** means AO-7 is in eclipse at the peak.
-[**FT/run**](gui-contract.md#satellite-maps-and-antenna-pointing) shows
-contacts per reported FT4 run or a qualitative rating where data are sparse.
+The [**FT rating**](gui-contract.md#satellite-maps-and-antenna-pointing)
+beside each name summarizes public FT activity. For example, **FT High**
+and **13/run** on RS-44 indicate high popularity and about 13 completed
+contacts per reported FT4 run. **FT N/A** means no applicable FT path.
 Visibility alone cannot confirm an active relay.
 
 **How early should I listen?** The second line under **Satellites** describes

@@ -28,21 +28,36 @@ std::string local_start(Site site,double utc) {
     const auto zone=stamp.substr(20,stamp.find(' ',20)-20);
     return stamp.substr(5,zone.size()>3?11:14)+" "+zone;
 }
+enum class PassLayout { legacy, below_map, beside_map };
+constexpr int uncertainty_column=570;
+
 ui::Record columns(std::string id,std::string satellite,std::string start,std::string peak,
-                   std::string span,std::string until,ui::TextTone tone,bool header,bool wide) {
-    if(wide)return {std::move(id),{
+                   std::string span,std::string until,ui::TextTone tone,bool header,PassLayout layout,
+                   FtActivity ft) {
+    const auto rating_tone=header?ui::TextTone::normal:ui::TextTone::data;
+    // The narrowest viewer is 420 px including the scrollbar. Keep the
+    // rating beside the name, and put the measured rate on line two.
+    if(layout==PassLayout::below_map)return {std::move(id),{
         {std::move(satellite),8,10,100,22,13,tone,header},
-        {std::move(start),110,10,158,22,13,tone,header},
-        {std::move(peak),270,10,58,22,13,tone,header},
-        {std::move(span),330,10,78,22,13,tone,header},
-        {std::move(until),410,10,78,22,13,tone,header}},!header};
+        {std::move(start),250,10,150,22,13,tone,header},
+        {std::move(peak),404,10,40,22,13,tone,header},
+        {std::move(span),448,10,56,22,13,tone,header},
+        {std::move(until),508,10,56,22,13,tone,header},
+        {std::string(ft.rating),110,10,78,22,13,rating_tone,true},
+        {std::string(ft.contacts_per_run),190,10,56,22,13,tone,header}},!header};
     const int height=header?40:20;
-    return {std::move(id),{
+    ui::Record row{std::move(id),{
         {std::move(satellite),4,0,81,height,12,tone,header},
-        {std::move(start),86,0,131,height,12,tone,header},
-        {std::move(peak),218,0,33,height,12,tone,header},
-        {std::move(span),252,0,48,height,12,tone,header},
-        {std::move(until),303,0,43,height,12,tone,header}},!header};
+        {std::move(start),147,0,130,height,12,tone,header},
+        {std::move(peak),278,0,31,height,12,tone,header},
+        {std::move(span),310,0,45,height,12,tone,header},
+        {std::move(until),356,0,44,height,12,tone,header},
+        {std::string(ft.rating),86,0,60,height,12,rating_tone,true}},!header};
+    if(!header&&!ft.contacts_per_run.empty()) {
+        const bool side=layout==PassLayout::beside_map;
+        row.cells.push_back({std::string(ft.contacts_per_run)+"/run",side?4:409,side?19:0,54,20,12});
+    }
+    return row;
 }
 
 }
@@ -69,7 +84,10 @@ double reference_rf(const Mode& mode,bool beacon) {
     return beacon&&mode.selected_beacon_hz()?mode.selected_beacon_hz():mode.downlink_hz;
 }
 
-void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool wide,bool observed) {
+void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool observed,
+              PassLayout layout=PassLayout::legacy,bool show_rate=false) {
+    const bool wide=layout==PassLayout::below_map;
+    const bool side=layout==PassLayout::beside_map;
     std::string text="Start ";
     if(estimate.start_seconds) {
         const auto ticks=std::max(1L,std::lround(std::ceil(*estimate.start_seconds*10)));
@@ -80,7 +98,9 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
         const double hz=*estimate.rate_km_s*rf/299792.458;
         text+="±"+std::to_string(std::max(1L,std::lround(std::ceil(hz))))+" Hz";
         text+=now?" now":" peak";
-        if(estimate.orbit_rate_km_s&&estimate.site_rate_km_s) {
+        // The sidebar has room for the combined uncertainty and source.
+        // Leave the component breakdown to the wider lists.
+        if(!side&&estimate.orbit_rate_km_s&&estimate.site_rate_km_s) {
             const auto component=[&](double rate) {
                 return std::max(0L,std::lround(std::ceil(std::abs(rate)*rf/299792.458)));
             };
@@ -89,7 +109,8 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
         }
     } else text+="—";
     if(estimate.rate_km_s||estimate.start_seconds) {
-        text+=estimate.historical?" · hist. ":" · est. ";
+        if(side)text+=estimate.historical?"  hist. ":"  est. ";
+        else text+=estimate.historical?" · hist. ":" · est. ";
         switch(estimate.source) {
         case PassUncertainty::elements:text+=observed?"Local fit":"TLE";break;
         case PassUncertainty::corrected:text+="Fit (age)";break;
@@ -97,7 +118,7 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
         case PassUncertainty::mixed:text+="Fit/TLE";break;
         }
     }
-    row.cells.push_back({std::move(text),wide?550:5,wide?10:19,-2,20,12,ui::TextTone::muted});
+    row.cells.push_back({std::move(text),wide?uncertainty_column:side&&show_rate?60:5,wide?10:19,-2,20,12,ui::TextTone::muted});
 }
 }
 
@@ -125,7 +146,7 @@ void SatellitePanel::annotate_satellites() {
             return w.norad==id&&w.pass.end_utc>map_now_&&w.pass.start_utc<=map_now_+day;
         });
         if(window!=forecast_->windows.end()) {
-            annotate(rows[i],reference_rf(mode,beacon),window->uncertainty,window->pass.continuous,false,observed);
+            annotate(rows[i],reference_rf(mode,beacon),window->uncertainty,window->pass.continuous,observed);
             continue;
         }
         PassUncertainty fallback;
@@ -139,7 +160,7 @@ void SatellitePanel::annotate_satellites() {
                 correction,
                 spread==forecast_->spreads.end()?std::nullopt:std::optional{spread->second});
         }
-        annotate(rows[i],reference_rf(mode,beacon),fallback,true,false,observed);
+        annotate(rows[i],reference_rf(mode,beacon),fallback,true,observed);
     }
 }
 
@@ -204,10 +225,12 @@ void SatellitePanel::update_passes() {
         if(orbit.published()&&std::abs(now-orbit.epoch_utc())>7*day)stale=true;
     }
     if(stale)note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
-    const bool wide=screensaver_&&f(F::legacy_sat_projection).selected=="flat";
-    rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",ui::TextTone::normal,true,wide));
-    rows.back().cells.push_back({"FT/run",wide?490:347,wide?10:0,48,wide?22:40,12,ui::TextTone::normal,true});
-    if(wide)rows.back().cells.push_back({"Estimated uncertainty",550,10,-2,22,13,ui::TextTone::normal,true});
+    const auto layout=!screensaver_?PassLayout::legacy:
+        f(F::legacy_sat_projection).selected=="flat"?PassLayout::below_map:PassLayout::beside_map;
+    const bool wide=layout==PassLayout::below_map;
+    rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",
+        ui::TextTone::normal,true,layout,{wide?"FT rating":"Rating","FT/run"}));
+    if(wide)rows.back().cells.push_back({"Estimated uncertainty",uncertainty_column,10,-2,22,13,ui::TextTone::normal,true});
     const auto headings=rows.size();
     for(const auto& w:forecast_->windows) {
         const auto& pass=w.pass;
@@ -234,10 +257,11 @@ void SatellitePanel::update_passes() {
             }
         }
         if(list.selected==w.id)pass_focus_=index;
+        const auto ft=public_ft_activity(w.norad);
         rows.push_back(columns(w.id,name,pass.continuous?"Continuous":local_start(site_,pass.start_utc),
             std::to_string(std::lround(pass.peak_elevation_deg))+"°",
             pass.continuous?"24h+":interval(std::lround(pass.end_utc-pass.start_utc)),
-            underway?"Now":interval(std::ceil(pass.start_utc-now)),tone,false,wide));
+            underway?"Now":interval(std::ceil(pass.start_utc-now)),tone,false,layout,ft));
         const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
         double rf=tunnel_only?0.:reference_rf(modes[*index],beacon);
         if(tunnel_only) {
@@ -249,9 +273,8 @@ void SatellitePanel::update_passes() {
         if(grouped&&w.norad==7530)for(const auto& location:map_positions_)
             if(location.index<modes.size()&&(!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
-        rows.back().cells.push_back({std::string(public_ft_activity(w.norad)),wide?490:347,
-            wide?10:0,48,wide?22:20,12,ui::TextTone::muted});
-        annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide,!orbits_.at(w.norad).published());
+        annotate(rows.back(),rf,w.uncertainty,pass.continuous,!orbits_.at(w.norad).published(),
+                 layout,!ft.contacts_per_run.empty());
     }
     if(rows.size()==headings) {
         if(!available)

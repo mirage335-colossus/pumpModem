@@ -153,8 +153,10 @@ with UTC as a fallback.
   to look up or down. **Rotate** also offers **Face north**, **Zenith**
   and **Follow satellite**. Follow starts on the active satellite if
   visible, otherwise the highest visible one. Dragging releases it.
-  The horizon starts near the bottom of the view, leaving a narrow strip
-  for the compass. True azimuth increases clockwise from north. The compass ticks sit on
+  The default view puts the horizon about 19 pixels above the bottom
+  across the entire width, leaving room for compass bearings. Looking
+  higher or following a high pass can move the horizon out of view.
+  True azimuth increases clockwise from north. The compass ticks sit on
   the geometric horizon and the dashed arcs mark 30° and 60° elevation.
   Each visible satellite shows its own azimuth and elevation alongside
   its approach and the path ahead. The lower-left readout gives the
@@ -170,15 +172,19 @@ with UTC as a fallback.
   The disks are enlarged for recognition. The sky omits refraction,
   local obstructions and weather.
 
-The compact **FT/run** rating (**FT** on Matrix) shows average completed
-contacts per publicly reported FT4 run in the
-[December 2026 survey](../_ref/satellite/Astra-6.3/ft-pass-popularity.md).
-For example, RS-44 had 402 contacts in 31 reported runs, about 13 per
-run. Silent passes are absent and GEO runs can be much longer than LEO
-passes. Sparse or intermittent service gets a qualitative rating. **—**
-means there is no applicable FT path. **?** means unknown.
-Ratings are bundled offline and have no effect on
-scheduling or power.
+**FT rating** shows historical popularity beside each satellite in
+Screensaver and Legacy pass forecasts. Legacy and Matrix satellite lists
+use the same ratings. **FT High** and **FT Med** indicate high and moderate
+activity. **FT Low**, **FT Rare** and **FT V Low** flag intermittent,
+sparse or very limited activity. **FT N/A** indicates no applicable FT
+path for the listed service. **FT ?** indicates missing evidence.
+
+Where the [December 2026 survey](../_ref/satellite/Astra-6.3/ft-pass-popularity.md)
+provides a count, **FT/run** shows average completed FT4 contacts per
+reported run. For example, RS-44 had 402 contacts in 31 reported runs,
+shown as **13/run** in compact forecasts. Silent passes are absent and GEO
+runs can be much longer than LEO passes. The ratings are bundled offline
+and have no effect on scheduling or power.
 
 **World Map PNT** keeps its own geographic projection for received reports.
 

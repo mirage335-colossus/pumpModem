@@ -1390,6 +1390,25 @@ void screensaver_presentation() {
     auto* map=find_widget.template operator()<NativeBitmap>(*window,find_widget);
     auto* passes=find_widget.template operator()<NativeRecords>(*window,find_widget);
     require(selector&&orbit&&projection&&map&&passes&&map->pointer,"Screensaver omitted map, pass list or display choices");
+    const auto rating_visible=[&] {
+        const auto& rows=app.application.field(F::legacy_sat_passes).records;
+        const auto pass=std::ranges::find_if(rows,[](const auto& row){return row.enabled;});
+        require(pass!=rows.end(),"No forecast to check for a visible rating");
+        const auto cell=std::ranges::find_if(pass->cells,[](const auto& c){return c.text.starts_with("FT ");});
+        require(cell!=pass->cells.end(),"Missing self-labelled FT rating");
+        const auto* row=record_widget(*passes,cell->text);
+        require(row&&row->visible_r()&&row->y()>=passes->y()&&row->y()+row->h()<=passes->y()+passes->h(),
+                "First rated pass is outside the view");
+        for(int i=0;i<row->children();++i) {
+            const auto* label=row->child(i);
+            if(!label->label()||label->label()!=cell->text)continue;
+            fl_font(label->labelfont(),label->labelsize());
+            require(label->x()>=passes->x()&&label->x()+label->w()<=passes->x()+passes->w()-Fl::scrollbar_size()&&
+                    fl_width(label->label())<=label->w(),"FT rating clipped in the native forecast");
+            return;
+        }
+        throw std::runtime_error("No native FT label on the first pass");
+    };
     auto* simple=dynamic_cast<NativeCheckbox*>(find_button(*window,"Simple mode",true));
     auto* developer=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode",true));
     require(simple&&developer&&simple->active_r()&&!simple->value()&&orbit->value()==0&&
@@ -1422,10 +1441,12 @@ void screensaver_presentation() {
     projection->picked(projection->menu()+2);settle();
     require(!terrain->visible_r()&&app.application.field(F::legacy_sat_projection).selected=="sky"&&
             find_choice(*window,"Rotate",find_choice),"Planetarium lost rotation or retained terrain controls");
+    rating_visible();
     projection->picked(projection->menu()+10);settle();
     require(app.application.field(F::legacy_sat_projection).selected=="NW","Northwest projection not selectable");
     projection->picked(projection->menu());settle();
     require(app.application.field(F::legacy_sat_projection).selected=="flat","Screensaver map selection did not reach the shared view");
+    rating_visible();
     const auto& rows=app.application.field(F::legacy_sat_passes).records;
     const auto pass=std::ranges::find_if(rows,[](const auto& row){return row.enabled;});
     require(pass!=rows.end()&&passes->selected,"Screensaver has no selectable predicted passes");

@@ -23,7 +23,7 @@ struct Pointing {
     satellite::Site observer{};
     bool sky_view=false;
     double pitch_deg=0,focal=1;
-    static double focal_length(unsigned w,unsigned h) {return std::max({1.,.57*h,.29*w});}
+    static double focal_length(unsigned w,unsigned h) {return std::max({1.,.49*h,.29*w});}
     static double drag_step(unsigned w,unsigned h) {return 180./std::numbers::pi/focal_length(w,h);}
 
     Pointing(unsigned w,unsigned h,MapView view,std::span<const MapSatellite> sats)
@@ -38,12 +38,9 @@ struct Pointing {
         if(sky_view) {
             focal=focal_length(w,h);
             pitch_deg=std::isfinite(view.pitch_deg)?std::clamp(view.pitch_deg,0.,90.):MapView::horizon_pitch;
-            // Put the horizon near the foot of the viewport. Keep just
-            // enough ground for compass markings in a short inline pane.
-            if(view.follow_sky||pitch_deg==MapView::horizon_pitch) {
-                const double margin=std::max(.065*h,19.);
-                pitch_deg=2.*std::atan(std::max(0.,.5*h-margin)/(2.*focal))/deg;
-            }
+            // Reserve only the compass strip, even on a large display.
+            const double home=2.*std::atan(std::max(0.,.5*h-19.)/(2.*focal))/deg;
+            if(view.follow_sky||pitch_deg==MapView::horizon_pitch)pitch_deg=home;
             // Frame the selected pass or, without a selection, the highest
             // visible satellite. Manual panning releases this follow mode.
             if(view.follow_sky) {
@@ -61,7 +58,14 @@ struct Pointing {
                 }
                 pitch_deg=std::max(pitch_deg,best-std::min(25.,.68*half_angle));
             }
-            tilt_sin=std::sin(pitch_deg*deg);tilt_cos=std::cos(pitch_deg*deg);
+            // Use an off-axis crop of a level stereographic view. Tilting
+            // around the screen centre bows the horizon up at both edges,
+            // wasting much of a wide pane on ground. For higher sights
+            // blend back to a centred projection at zenith. The ray through
+            // (cx,cy) always has the elevation shown on the readout.
+            const double tilt=90.*std::max(0.,pitch_deg-home)/(90.-home);
+            origin_y=cy+2.*focal*std::tan(.5*(pitch_deg-tilt)*deg);
+            tilt_sin=std::sin(tilt*deg);tilt_cos=std::cos(tilt*deg);
             return;
         }
 
@@ -162,15 +166,15 @@ struct Pointing {
     MapPoint3 sky(Look a) const {
         const auto p=ray(a);
         // Do not connect segments across the singularity behind the viewer.
-        // All four viewport corners are within 110° of the optical axis.
+        // Even the furthest off-axis corner has z > -0.3.
         if(p.z<-.6)return {cx,cy,-180};
         const double k=2.*focal/(1.+p.z);
-        return {cx+k*p.x,cy+k*p.y,a.elevation_deg};
+        return {cx+k*p.x,origin_y+k*p.y,a.elevation_deg};
     }
     double sky_height(double x,double y) const {
         // Sine of elevation from the same inverse projection, used for
         // exact clipping of the ground and shading the horizon.
-        const double u=(x-cx)/(2.*focal),v=(cy-y)/(2.*focal);
+        const double u=(x-cx)/(2.*focal),v=(origin_y-y)/(2.*focal);
         const double r2=u*u+v*v;
         return ((1.-r2)*tilt_sin+2.*v*tilt_cos)/(1.+r2);
     }
@@ -187,7 +191,7 @@ private:
     static constexpr double deg=std::numbers::pi/180.;
     static constexpr double pi=std::numbers::pi;
     double center_lat=0,center_lon=0;
-    double tilt_sin=0,tilt_cos=1;
+    double origin_y=0,tilt_sin=0,tilt_cos=1;
 
     static bool valid(double lat,double lon) {
         return std::isfinite(lat)&&std::isfinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180;

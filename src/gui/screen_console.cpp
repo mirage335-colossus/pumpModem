@@ -216,7 +216,7 @@ const std::vector<Control>& console_screen() {
             "Preview the next 24 hours. Release to play at 1×. The left edge returns to live time.");
         timeline.horizontal_scrollbar=true;timeline.wheel_step=60;result.push_back(timeline);
         auto passes=viewer(Kind::list,Field::legacy_sat_passes,Bitmap::none,"Predicted passes · next 24 hours",
-            "Select a pass to preview its peak. FT/run is public FT4 contacts per reported run (Dec 2026), or a qualitative rating.");
+            "Select a pass to preview its peak. FT rates popularity. /run shows public FT4 contacts per reported run (Dec 2026). N/A means no applicable FT path.");
         passes.list_row_height=40;passes.scrollable=true;result.push_back(passes);
         result.push_back(viewer(Kind::choice,Field::satellite_orbit,Bitmap::none,"Orbit",
             "Choose LEO, GEO or all LEO spacecraft including Satellite Tunnel relays."));

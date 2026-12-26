@@ -232,6 +232,30 @@ void pointing_geometry() {
           below.y>horizon.y&&dome.sky({20,25}).x>dome.cx&&dome.sky({180,0}).z<0&&
           std::abs(dome.sky_height(horizon.x,horizon.y))<1e-8&&
           dome.sky_height(below.x,below.y)<0,"First-person horizon or handedness is wrong");
+    // A low centre alone is insufficient. The old tilted view exposed
+    // a large wedge of ground on either side, especially in short panes.
+    for(const auto [width,height]:{std::pair{595u,128u},{800u,700u},{1920u,970u}}) {
+        auto north=sky;
+        north.rotate_sky("home");
+        north.rotate_sky("east");
+        const Pointing frame(width,height,north,{});
+        for(const double x:{0.,frame.cx,double(width-1)}) {
+            const double y=height-19.5;
+            check(std::abs(frame.sky_height(x,y))<1e-9&&frame.sky_height(x,y-1)>0&&
+                  frame.sky_height(x,y+1)<0,"Ground rose above the compass strip");
+        }
+        for(double delta:{-50.,0.,50.}) {
+            const auto p=frame.sky({frame.bearing_deg+delta,0});
+            check(std::abs(p.y-(height-19.5))<1e-8,"Bearing tick detached from the horizon");
+        }
+        north.rotate_sky("up");
+        const Pointing lifted(width,height,north,{});
+        const auto center=lifted.sky({lifted.bearing_deg,lifted.pitch_deg});
+        check(std::abs(center.y-lifted.cy)<1e-8&&
+              std::abs(lifted.sky_height(center.x,center.y)-
+                       std::sin(lifted.pitch_deg*std::numbers::pi/180))<1e-8,
+              "Tilted planetarium readout disagrees with the centre of the image");
+    }
     const Pointing narrow(595,128,sky,{});
     const auto low=narrow.sky({0,0});
     std::vector<MapSatellite> high{{"Overhead",0,0,500,true,true}};

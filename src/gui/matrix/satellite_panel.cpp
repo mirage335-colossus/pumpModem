@@ -2540,7 +2540,7 @@ void SatellitePanel::refresh_map(double utc) {
         }
         const double age=(utc-orbits_.at(m.norad).epoch_utc())/day;
         row.cells.push_back({line,30,16,-6,17,12,age<0||age>7?Tone::caution:Tone::muted});
-        row.cells.push_back({"FT "+std::string(public_ft_activity(m.norad)),161,0,60,20,11,Tone::muted});
+        row.cells.push_back({std::string(public_ft_activity(m.norad).rating),161,0,60,20,11,Tone::data,true});
         list.records.push_back(std::move(row));
     };
     for(std::size_t i=0;i<entries_.size();++i)

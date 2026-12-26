@@ -6,6 +6,7 @@
 #include "../satellite_power.hpp"
 #include "../satellite_locations.hpp"
 #include "../satellite_ft.hpp"
+#include "../satellite_ft_activity.hpp"
 #include "../satellite_clock_evidence.hpp"
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/legacy/ftx.hpp"
@@ -1714,7 +1715,8 @@ void SatellitePanel::update(double utc,const legacy::Config& config,bool sending
         ui::Record row;row.id=id;
         row.cells={{std::string(m.name),5,0,101,20,12},{p?fixed(p->elevation_deg,1)+"°":"—",108,0,54,20,12},
             {candidate?mhz(candidate->rx_dial_hz):"—",164,0,116,20,12},
-            {reason.empty()?"Visible":reason,282,0,-2,20,12,reason.empty()?ui::TextTone::positive:ui::TextTone::muted}};
+            {reason.empty()?"Visible":reason,282,0,109,20,12,reason.empty()?ui::TextTone::positive:ui::TextTone::muted},
+            {std::string(public_ft_activity(m.norad).rating),394,0,75,20,12,ui::TextTone::data,true}};
         rows.push_back(std::move(row));
     }
     if(maintaining&&tracking()&&usb_&&!sending&&!dirty_&&!observing_) {

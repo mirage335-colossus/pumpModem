@@ -603,12 +603,13 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         std::optional<Planetarium> sky;
         if(r.sky()) {
             sky.emplace(*local,utc,r.width,r.height);
-            sky_guides(*local,*sky,r,lines,labels);
             if(r.width>=220&&r.height>=90) {
                 const auto az=(std::lround(local->bearing_deg)+360)%360;
                 const std::string pointing="TRUE AZ "+std::to_string(az)+"  EL "+std::to_string(std::lround(local->pitch_deg));
                 labels.push_back({5,int(r.height)-17,site?pointing:"SET SELF POSITION",site?cyan:yellow,true,1,true});
             }
+            // Reserve the readout before placing bearings in the same strip.
+            sky_guides(*local,*sky,r,lines,labels);
         } else if(local)compass_rose(*local,r,lines,labels);
         const auto radius=site?radius_display(r,*site,radius_miles):RadiusDisplay{};
         // Project all points once per paint, including reception reports.
