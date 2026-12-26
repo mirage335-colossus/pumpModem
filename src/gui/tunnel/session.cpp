@@ -17,6 +17,7 @@ namespace {
 using namespace std::chrono_literals;
 using namespace tunnel;
 constexpr double forecast_seconds=86400;
+constexpr std::array auto_dividers{100u,50u};
 double clock_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
@@ -51,7 +52,9 @@ Window window(const satellite::Pass& pass,double now,unsigned percent,double tra
        !(pass.end_utc>pass.start_utc)||now>=pass.end_utc)return {};
     // Choose complete extra sweeps, never a partial last record.
     const double duration=pass.end_utc-pass.start_utc;
-    if(train>duration||train>pass.end_utc-now)return {};
+    // Subtracting two Unix timestamps can shorten an exact boundary
+    // by a fraction of a microsecond. Never move the actual horizon.
+    if(train>duration+1e-6||train>pass.end_utc-now+1e-6)return {};
     const double budget=tunnel::pass_budget(tunnel::pass_use(percent),duration,train).usable_seconds;
     const double start=std::max(now,std::clamp(pass.peak_utc-budget/2,pass.start_utc,pass.end_utc-budget));
     const auto count=std::size_t(std::min(1024.,std::floor((std::min(budget,pass.end_utc-start)+1e-6)/train)));
@@ -63,15 +66,12 @@ tunnel::DownlinkConfig budget(const Settings& s,const tunnel::Relay& r) {
     tunnel::configure_relay_channel(result,r.id);
     return result;
 }
-unsigned rate(const Settings& s,const tunnel::Relay& r) {
-    return s.divider?s.divider:tunnel::automatic_divider(budget(s,r),r.rate_division_supported).value_or(0);
-}
 const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,double utc) {
     if(s.target!="auto")return tunnel::relay(s.target);
     const tunnel::Relay* selected=nullptr;
     double best=1e30;
     for(const auto& r:tunnel::relays()) {
-        if(!tunnel::available(r,rate(s,r)))continue;
+        if(!tunnel::available(r,s.divider?s.divider:auto_dividers.front()))continue;
         const auto f=mission.forecast(r.id,utc,5,forecast_seconds);
         const double score=f.current?-f.current->peak_elevation_deg:f.next?f.next->start_utc-utc:1e20;
         if(score<best){selected=&r;best=score;}
@@ -98,18 +98,23 @@ Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) 
     case SweepPolicy::three_times:sweeps=3;break;
     case SweepPolicy::pass_budget:break;
     }
-    return {records*stripes_per_record(divider,page),sweeps,exchange_seconds(divider,.35,page),page,
-        page&&divider==100?minimum_slow_page_exchanges:0};
+    const auto stripes=records*stripes_per_record(divider,page);
+    const auto minimum=page&&divider==100?minimum_slow_page_exchanges:page&&divider==50?stripes:0;
+    return {stripes,sweeps,exchange_seconds(divider,.35,page),page,minimum};
 }
 
 Window complete_window(std::span<const satellite::Pass> passes,double now,unsigned percent,const Train& t) {
     for(const auto& pass:passes) {
         if(t.minimum_stripes) {
-            // The last quarter is additional initialization and repair data.
-            // Select by geometry alone, independent of all received content.
-            for(auto count=t.stripes;count>=t.minimum_stripes;--count) {
+            // Spend spare exchanges on remaining 100× symbols or a
+            // partial second 50× sweep. No receiver feedback is involved.
+            for(auto count=t.stripes*t.sweeps;count>=t.minimum_stripes;--count) {
                 auto plan=window(pass,now,0,t.exchange*count);
-                if(plan.repetitions) {plan.repetitions=1;plan.page_exchanges=count;return plan;}
+                if(plan.repetitions) {
+                    plan.repetitions=(count+t.stripes-1)/t.stripes;
+                    plan.page_exchanges=count;
+                    return plan;
+                }
             }
             continue;
         }
@@ -125,6 +130,77 @@ Window complete_window(std::span<const satellite::Pass> passes,double now,unsign
         }
     }
     return {};
+}
+
+std::size_t Schedule::exchanges() const {
+    if(window.page_exchanges)return window.page_exchanges;
+    if(train.minimum_stripes)return train.minimum_stripes;
+    return train.stripes*(window.repetitions?window.repetitions:std::max(1u,train.sweeps));
+}
+
+Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const satellite::Pass> passes,
+                  double ready,std::size_t bytes,bool file,const Outgoing* resume,bool noise) {
+    using namespace tunnel;
+    const double duration=s.simulation_seconds;
+    const satellite::Pass simulated{0,duration,duration/2,90};
+    if(!s.live){passes=std::span(&simulated,1);ready=0;}
+    const auto fixed=resume?resume->divider:s.divider;
+    if(resume&&s.divider&&s.divider!=fixed)throw Error("Divider changed. Discard the pending send first.");
+    const auto rates=fixed?std::span(&fixed,1):std::span<const unsigned>(auto_dividers);
+    std::array<Schedule,2> candidates{};
+    std::size_t count=0;
+    for(const auto d:rates) {
+        if(!available(relay,d))continue;
+        if(!s.divider&&s.live&&planning_margin_db(budget(s,relay),d)<0)continue;
+        auto& candidate=candidates[count++];
+        candidate.divider=d;
+        if(resume)candidate.train={resume->total()-resume->next,1,exchange_seconds(d),false};
+        else if(noise)candidate.train={1,1,exchange_seconds(d),false};
+        else candidate.train=train_for(s,d,bytes,file);
+        candidate.single_pass=noise||candidate.train.page||
+            (!resume&&s.sweep_policy==SweepPolicy::automatic&&d>=25);
+    }
+    if(!count) {
+        const auto reason=unavailable_reason(relay,rates.front());
+        if(!reason.empty())throw Error(std::string(reason));
+        throw Error("Auto below downlink reserve. Check loss, gain and margin.");
+    }
+    // Time first, sensitivity second. A later long pass must never
+    // displace an earlier opportunity to deliver a complete page.
+    for(const auto& pass:passes) {
+        for(std::size_t i=0;i<count;++i) {
+            auto& c=candidates[i];
+            c.window=complete_window(std::span(&pass,1),ready,noise||resume?0:s.pass_percent,c.train);
+            if(!c.window.repetitions)continue;
+            // If both profiles meet reserve, budget the minimum 100×
+            // train in the clear part of the pass. Still send the extra
+            // repair frames at the edges, even if the mask is pessimistic.
+            if(s.blocked_percent&&c.train.page&&c.divider==100&&i+1<count) {
+                const auto edge=(pass.end_utc-pass.start_utc)*s.blocked_percent*.01;
+                const auto clear=std::min(pass.end_utc-edge,c.window.close)-
+                                 std::max(pass.start_utc+edge,c.window.open);
+                if(clear+1e-6<c.train.minimum_stripes*c.train.exchange)continue;
+            }
+            return c;
+        }
+    }
+    // No complete fit. An explicitly selected bulk policy may still
+    // split work across approvals. Keep the shortest eligible train.
+    auto result=candidates[count-1];
+    if(!result.single_pass&&s.live)for(const auto& pass:passes) {
+        result.window=partial_window(pass,ready,s.pass_percent,result.train.exchange,result.exchanges());
+        if(result.window.repetitions) {
+            result.window.repetitions=std::max(1u,result.train.sweeps);
+            break;
+        }
+    }
+    return result;
+}
+
+bool blocked_in_simulation(const Settings& s,const Schedule& plan,std::size_t index) {
+    if(s.live||!s.blocked_percent||!plan.window.repetitions)return false;
+    return tunnel::pass_edge_blocked(s.simulation_seconds,plan.exchange_start(index)+plan.train.exchange/2,
+                                     s.blocked_percent);
 }
 
 Window partial_window(const satellite::Pass& pass,double now,unsigned percent,
@@ -162,6 +238,16 @@ tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay
     rx->discontinuity();
     return *rx;
 }
+Memory::Listeners Memory::listen_live(const Settings& s,const tunnel::Relay& relay) {
+    Listeners listeners{};
+    std::size_t n=0;
+    const auto rates=s.divider?std::span(&s.divider,1):std::span<const unsigned>(auto_dividers);
+    for(auto d:rates)if(tunnel::available(relay,d)) {
+        listeners[n++]=&listen_to(s,relay,d,true);
+        listeners[n++]=&listen_to(s,relay,d,false);
+    }
+    return listeners;
+}
 
 void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& events,std::stop_token stop) {
     using namespace tunnel;
@@ -188,30 +274,47 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         radio.emplace(hw);
     }
     auto relay=choose(mission,s,now());
-    if(!relay)throw Error("No relay meets the downlink reserve. Check loss, gain or the rate divider.");
-    auto divider=rate(s,*relay);
-    if(!available(*relay,divider))throw Error(std::string(unavailable_reason(*relay,divider)));
-    auto channel=budget(s,*relay);
+    if(!relay)throw Error("No compatible Tunnel relay.");
     const bool continuing=s.live&&sending&&!noise&&memory.tx.pending();
-    if(continuing&&memory.tx.divider!=divider)throw Error("Divider changed. Discard the pending send first.");
     Memory local;
     auto& state=s.live?memory:local;
-    Train train;
-    if(continuing)train={memory.tx.total()-memory.tx.next,1,exchange_seconds(divider,.35,memory.tx.page),memory.tx.page};
-    else if(sending&&!noise)train=train_for(s,divider,job.data.size(),job.file);
-    else train={1,1,exchange_seconds(divider),false};
+    auto divider=s.divider?s.divider:auto_dividers.front();
+    if(!available(*relay,divider))throw Error(std::string(unavailable_reason(*relay,divider)));
+    Schedule selected;
+    if(sending) {
+        const auto start=now();
+        const auto forecast=s.live?mission.forecast(relay->id,start,5,forecast_seconds):Forecast{};
+        if(s.live&&std::abs(forecast.element_age_days)>7&&!forecast.corrected)
+            throw Error("Update this relay’s predictions before live TX. Listening remains available.");
+        selected=schedule(s,*relay,forecast.passes,start+3,job.data.size(),job.file,
+                          continuing?&state.tx:nullptr,noise);
+        divider=selected.divider;
+        if(!selected.window.repetitions) {
+            if(s.live)throw Error("No usable fit in 24 h. Choose a faster divider or explicit multi-pass sweeps.");
+            if(s.blocked_percent||selected.train.page||(!s.divider&&selected.single_pass))
+                throw Error("No fit in the simulated pass. Choose a longer pass or a faster divider.");
+            selected.window.repetitions=std::max(1u,selected.train.sweeps);
+        }
+    }
+    const auto& train=selected.train;
+    const auto& plan=selected.window;
     const auto exchange=train.exchange;
-    const auto remaining=train.stripes*std::max(1u,train.sweeps);
-    auto* monitor=&state.listen_to(s,*relay,divider,train.page);
-    // The listener needs no foreknowledge of message size or of the
-    // sender's signing policy. Both fixed sync searches use the same PCM.
-    auto* alternate=s.live?&state.listen_to(s,*relay,divider,!train.page):nullptr;
-    auto gap=[&]{monitor->discontinuity();if(alternate)alternate->discontinuity();};
+    auto channel=budget(s,*relay);
+    // Even when waiting for our own transmission, an Auto listener
+    // cannot predict which part of the orbit the other station sees.
+    auto listeners=s.live?state.listen_live(s,*relay):
+        Memory::Listeners{&state.listen_to(s,*relay,divider,train.page)};
+    auto gap=[&]{for(auto* rx:listeners)if(rx)rx->discontinuity();};
+    auto stripes_seen=[&] {
+        std::size_t n=0;
+        for(auto* rx:listeners)if(rx)n+=rx->stripes_received();
+        return n;
+    };
     auto receive=[&](std::span<const float> pcm,bool decode) {
         events.samples(pcm,divider>=5);
         if(!decode)return;
         if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
-        for(auto* rx:{monitor,alternate})if(rx) {
+        for(auto* rx:listeners)if(rx) {
             rx->consume(pcm);
             for(auto& message:rx->take_messages())events.received(std::move(message));
         }
@@ -234,27 +337,10 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(!block.pcm.empty())receive(block.pcm,decode);
     };
     if(!s.live&&!sending)throw Error("Choose IC-7100 for listening or Transmit to run a local simulation.");
-    Window plan{0,0,1};
     if(s.live&&sending) {
-        const auto start=now();
-        const auto forecasts=mission.forecast(relay->id,start,5,forecast_seconds);
-        if(std::abs(forecasts.element_age_days)>7&&!forecasts.corrected)
-            throw Error("Update this relay’s predictions before live TX. Listening remains available.");
-        const unsigned percent=noise||continuing?0:s.pass_percent;
-        plan=complete_window(forecasts.passes,start+3,percent,train);
-        const bool single_pass=train.page||(s.sweep_policy==SweepPolicy::automatic&&divider>=25);
-        if(!plan.repetitions&&single_pass)
-            throw Error("No complete fit in 24 h. Try a faster divider, a short unsigned page or explicit multi-pass sweeps.");
-        if(!plan.repetitions&&!noise)for(const auto& pass:forecasts.passes) {
-            plan=partial_window(pass,start+3,s.pass_percent,exchange,remaining);
-            if(plan.repetitions){plan.repetitions=std::max(1u,train.sweeps);break;}
-        }
-        if(!plan.repetitions)throw Error("No usable window in 24 h.");
-        events.status(std::string(relay->name)+" · armed "+time_label(plan.open)+" to "+time_label(plan.close)+
-            " · "+std::to_string(plan.page_exchanges?plan.page_exchanges:train.stripes*plan.repetitions)+" exchanges remaining · Cancel disarms");
-    } else if(sending&&!noise) {
-        plan.repetitions=train.sweeps?train.sweeps:
-            std::max<std::size_t>(1,window({0,600,300,90},0,s.pass_percent,train.seconds(1)).repetitions);
+        events.status(std::string(relay->name)+" · "+std::to_string(divider)+"× · armed "+
+            time_label(plan.open)+" to "+time_label(plan.close)+" · "+
+            std::to_string(selected.exchanges())+" exchanges remaining · Cancel disarms");
     }
 
     if(s.live) {
@@ -275,9 +361,9 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(!sending&&s.target=="auto") {
                 auto selected=choose(mission,s,utc);
                 if(selected&&selected!=relay) {
-                    relay=selected;divider=rate(s,*relay);
-                    monitor=&state.listen_to(s,*relay,divider);
-                    alternate=&state.listen_to(s,*relay,divider,true);
+                    gap();
+                    relay=selected;
+                    listeners=state.listen_live(s,*relay);
                 }
             }
             const auto f=mission.forecast(relay->id,utc,5,forecast_seconds);
@@ -298,7 +384,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(on_beacon) {observe.reset();on_beacon=false;gap();}
             if(!sending&&utc>=next_report) {
                 events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
-                    " · "+std::to_string(monitor->stripes_received()+(alternate?alternate->stripes_received():0))+" stripes"+
+                    (s.divider?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
                     (f.next?" · next "+time_label(f.next->start_utc):""));
                 next_report=utc+3;
             }
@@ -322,8 +408,22 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     }
     job.data.clear();
     const auto total=noise?1:tx.total();
-    std::size_t sent=noise?0:tx.next;
+    std::size_t sent=noise?0:tx.next,blocked=0;
     while(!stop.stop_requested()&&sent<total) {
+        if(s.live&&plan.page_exchanges) {
+            // Early rig turnaround must not squeeze the whole page into
+            // the rising edge. Leave surplus time in RX, without advancing
+            // any later exchange or extending the end of the armed pass.
+            const auto slot=selected.exchange_start(sent);
+            while(!stop.stop_requested()) {
+                const auto utc=now();
+                if(utc>=slot)break;
+                if(!std::isfinite(utc)||utc<plan.open||slot-utc>exchange)
+                    throw Error("Clock moved outside the armed page. TX disarmed.");
+                radio_rx(s.echo);
+            }
+            if(stop.stop_requested())break;
+        }
         const auto payload=noise?noise_payload(divider):tx.payload();
         auto up=transmit(call,relay->digipeater_path,payload);
         for(auto& sample:up)sample=float(std::clamp(sample*s.volume,-1.,1.));
@@ -349,6 +449,11 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(!noise)++tx.next;
             while(!stop.stop_requested()&&execution::Clock::now()<until)
                 radio_rx(s.echo);
+        } else if(!noise&&blocked_in_simulation(s,selected,sent)) {
+            // A ground obstruction removes the entire reply. The next
+            // surviving reply still uses its original scenario time.
+            ++blocked;
+            ++tx.next;
         } else {
             // The relay regenerates the waveform. No packet parser, even
             // for simulation. Alter path bit and flag padding on the return.
@@ -376,7 +481,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     }
     if(!noise)tx={};
     events.status(std::string(s.live?"TX playback complete · delivery unconfirmed":
-        "Simulation complete")+" · "+std::to_string(sent)+" exchanges · "+
-        std::to_string(monitor->stripes_received())+" stripes observed");
+        "Simulation complete")+" · "+std::to_string(divider)+"× · "+std::to_string(sent)+" exchanges · "+
+        (blocked?std::to_string(blocked)+" blocked · ":"")+std::to_string(stripes_seen())+" stripes observed");
 }
 }

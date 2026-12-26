@@ -48,6 +48,7 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
+        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Choose a faster rate manually for bulk transfers.";
         auto add=[&](Control c,Rect cell) {
             c.row=static_cast<unsigned>(cell.y);
             c.unslotted_height=cell.h;
@@ -73,7 +74,7 @@ const Screen& definitions() {
 
         field(Kind::choice,Field::tunnel_target,regular_page,{0,88,272,28},"Target / tracking",
               "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437, SONATE-2 and AO-129. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
-        field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider");
+        field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power");
         field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,146,28},"Downlink loss");
         field(Kind::choice,Field::tunnel_gain,regular_page,{728,88,136,28},"Downlink gain");
@@ -84,7 +85,7 @@ const Screen& definitions() {
         field(Kind::text,Field::tunnel_latitude,regular_page,{188,152,144,28},"Latitude");
         field(Kind::text,Field::tunnel_longitude,regular_page,{340,152,144,28},"Longitude");
         field(Kind::choice,Field::tunnel_pass_use,regular_page,{492,152,196,28},"Pass use",
-              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Page fits whole sweeps in one pass. Explicit sweep counts and percentages select bulk transfers. Listen searches both formats.");
+              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Pages stay within one pass. Extra 50× and 100× replies protect against blocked portions of a pass. Explicit sweep counts and percentages select bulk transfers.");
         field(Kind::choice,Field::tunnel_source,regular_page,{696,152,170,28},"Source",
               "Simulation uses the virtual receiver and channel. Live uses the approved local receiver and transmitter.");
         field(Kind::choice,Field::tunnel_spread,regular_page,{874,152,168,28},"Simulation spread");
@@ -121,6 +122,10 @@ const Screen& definitions() {
         files.list_row_height=30;files.empty_text="No received files";files.reveal_selection=true;
         add(files,{520,642,352,33});
         button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
+        field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
+              "Local usable window above 5° for a simulation. Live sends use actual orbital predictions.");
+        field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
+              "Expected time lost at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies. Live listening stays on throughout the pass.");
         field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume");
         add(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,regular_page,"CPU utilization",
                  "Receiver CPU assignment and utilization."),{888,560,146,108});
@@ -136,7 +141,7 @@ const Screen& definitions() {
             dev(action(c,live_page,label,help),r);
         };
         live_field(Kind::choice,Field::tunnel_target,{0,24,260,28},"Target");
-        live_field(Kind::choice,Field::tunnel_divider,{268,24,154,28},"Rate divider");
+        live_field(Kind::choice,Field::tunnel_divider,{268,24,154,28},"Rate divider",rate_help);
         live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail");
         live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
                    "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");

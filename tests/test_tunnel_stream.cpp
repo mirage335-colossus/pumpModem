@@ -317,6 +317,27 @@ void page_soft_erasures() {
     check(damaged==15&&result&&result->bytes==source&&!result->save_allowed()&&
           receiver.assembly_attempts()<=5*stripes.size(),"weak page symbols were not recovered as bounded erasures");
 }
+void interrupted_initialization() {
+    const Bytes source={'C','Q'};
+    const auto record=seal_page(Keys{},"0",source,1766700000);
+    const auto stripes=fixture(record,100,0,true);
+    for(float weak:{.1f,1.f}) {
+        Receiver rx(Keys{},"0",100,Search{.page=true});
+        std::optional<Message> got;
+        for(auto stripe:stripes) {
+            const auto offset=record_byte_offset(100,stripe.ordinal,0,true);
+            if(offset==32||offset==48)continue; // two lost initialization copies
+            if(offset==0) {
+                stripe.data[0]^=1;
+                stripe.byte_confidence={weak,1.f};
+            }
+            if(auto m=rx.push_stripe(stripe))got=std::move(m);
+        }
+        if(weak<1)check(got&&got->bytes==source&&!got->save_allowed(),"weak initialization conflict lost a page");
+        else check(!got,"equally supported initialization conflict was guessed");
+        check(rx.assembly_attempts()<=6*rx.stripes_received(),"exceeded bounded page attempts");
+    }
+}
 void short_page_interruption_and_replay() {
     Keys keys;
     const Bytes source={'C','Q',' ','A','B','3','P','I',' ','E','M','1','0'};
@@ -373,6 +394,7 @@ int main() {
         raw_pcm_weak_interrupted_repeats();
         raw_pcm_periodic_body_blackout();
         short_page_interruption_and_replay();
+        interrupted_initialization();
         page_soft_erasures();
         std::cout<<"Satellite Tunnel stream checks passed\n";
         return 0;

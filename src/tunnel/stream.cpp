@@ -69,6 +69,12 @@ std::size_t stripes_per_record(unsigned divider,bool page) {
 }
 TransmissionStripe transmission_stripe(unsigned divider,std::size_t index,bool page) {
     const auto stripes=stripes_per_record(divider,page),pass=index/stripes;
+    // A 50× pass may have room for only a few extra replies. Repeat
+    // the rising-edge data first, while the satellite is still high.
+    // Reverse small groups to avoid repeating a fixed periodic dropout
+    // at the same positions. The receiver uses the original ordinals.
+    if(page&&divider==50&&pass==1)
+        return {static_cast<unsigned>((index%stripes)^3u),false};
     const auto rotation=((pass%stripes)*sweep_rotation(stripes))%stripes;
     const auto ordinal=divider==100&&!page?slow_sweep_ordinal(index%stripes,pass):(index%stripes+rotation)%stripes;
     return {static_cast<unsigned>(ordinal),divider==5&&pass%2};
@@ -180,6 +186,38 @@ struct Receiver::Impl {
         return assembler.push(candidate.data,erased);
     }
 
+    // After the ordinary projections fail, pool support across the four
+    // observed copies of each initialization byte. Drop weaker conflicts
+    // only on a clear lead. Never supply a missing byte or bypass the tag.
+    std::optional<Message> pooled_page(const Collection& collection) {
+        const auto& voted=collection.voted;
+        if(voted.present.count()<page_minimum_observation_bytes)return {};
+        Candidate pooled=voted;
+        bool changed=false;
+        for(unsigned i=0;i<16;++i) {
+            float best=0,second=0;
+            std::uint8_t winner=0;
+            for(unsigned j=i;j<64;j+=16)if(voted.present[j]) {
+                float total=0;
+                for(unsigned k=i;k<64;k+=16)if(voted.present[k]&&voted.data[k]==voted.data[j]) {
+                    const auto& e=collection.evidence[k];
+                    total+=std::abs(e.weight[0]-e.weight[1]);
+                }
+                if(total>best) {second=best;best=total;winner=voted.data[j];}
+                else if(voted.data[j]!=winner)second=std::max(second,total);
+            }
+            if(best<=0)return {};
+            if(second<=0||best-second<=.1f*best)continue;
+            for(unsigned j=i;j<64;j+=16)if(voted.present[j]&&voted.data[j]!=winner) {
+                pooled.present.reset(j);
+                changed=true;
+            }
+        }
+        if(!changed)return {};
+        pooled.attempted=false;
+        return attempt(pooled);
+    }
+
     // A fade partway through a reply can leave a reliable identity but
     // erroneous body bytes. After the normal projections fail, try the
     // least supported *whole* inner symbols as erasures. A known erasure
@@ -248,7 +286,10 @@ struct Receiver::Impl {
                 duplicate|=projections[i]->data==projections[j]->data&&projections[i]->present==projections[j]->present;
             if(!duplicate)if(auto message=attempt(*projections[i]))return message;
         }
-        if(search.page)return soft_page(collection);
+        if(search.page) {
+            if(auto message=pooled_page(collection))return message;
+            return soft_page(collection);
+        }
         return {};
     }
 

@@ -43,10 +43,9 @@ struct LinkBudget {
     double received_power_dbm=0, cn0_db_hz=0, planning_cn0_db_hz=0;
 };
 LinkBudget link_budget(const DownlinkConfig&);
-// Conservative uncoded noncoherent-FSK planning heuristic, not a qualified
-// sensitivity result. Select the fastest eligible divider meeting its reserve;
-// no value means that even 100x misses this planning allowance.
-std::optional<unsigned> automatic_divider(const DownlinkConfig&,bool division_supported=true);
+// Remaining allowance after the requested reserve at one nominated rate.
+// A planning heuristic only. Pass fit and relay support are separate checks.
+double planning_margin_db(const DownlinkConfig&,unsigned divider);
 
 struct ChannelTelemetry {
     DownlinkConfig configuration;
@@ -82,8 +81,8 @@ struct RecordErasureProjection {
     std::size_t missing_initialization_coordinates=16, erased_inner_symbols=268;
     bool feasible=false;
 };
-// Whole-exchange known erasures. A 100x page may use a predefined
-// 60–80 stripe sweep. Other incomplete final sweeps are ignored.
+// Whole-exchange known erasures. Include 60–80 exchanges at 100x and
+// 40–80 at 50x for pages. Other incomplete final sweeps are ignored.
 // Surviving bytes are assumed correct. This checks initialization coverage and
 // the native RS erasure bound, not reception, integrity or message delivery.
 RecordErasureProjection project_record_erasures(unsigned divider,
@@ -91,6 +90,9 @@ RecordErasureProjection project_record_erasures(unsigned divider,
 // Charge an entire local exchange, including a delayed regenerated reply,
 // 1 s setup allowance, and 0.85 s receiver/drain guard beyond relay delay.
 double exchange_seconds(unsigned divider,double reply_delay_seconds=.35,bool page=false);
+// A shadow at either horizon costs a complete regenerated reply if the
+// midpoint of its exchange falls inside that portion of the local pass.
+bool pass_edge_blocked(double seconds,double midpoint,unsigned percent);
 PassUse pass_use(unsigned percent); // 0 means Shortest; otherwise 10/25/50/75.
 std::string_view pass_use_name(PassUse);
 struct PassBudget {
@@ -155,6 +157,7 @@ struct SuiteOptions {
     std::vector<double> losses_db{110,120,130,140,150,160,170,180,190,200};
     std::vector<Spread> spreads{Spread::hf_best,Spread::none};
     double pass_seconds=600;
+    unsigned blocked_percent=0; // each end of the pass
     bool test_to_fail=false;
     // Test to Fail extends an entirely successful loss grid in 5 dB steps,
     // stopping at the first actual failure or this explicit finite bound.

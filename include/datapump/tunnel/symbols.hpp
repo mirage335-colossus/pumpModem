@@ -15,8 +15,8 @@ inline constexpr unsigned samples_per_bit=sample_rate/native_baud;
 inline constexpr unsigned samples_per_character=8*samples_per_bit;
 inline constexpr unsigned fixed_record_bytes=600;
 inline constexpr unsigned page_record_bytes=160;
-// The first three quarters at 100x carry the whole source, three
-// initializations and 8 parity symbols. A fourth adds 12 more parity symbols.
+// Shortest prefix of the 100x page emission permutation. Its missing
+// ordinals are ordinary erasures, with no in-band length or rate change.
 inline constexpr unsigned minimum_slow_page_exchanges=60;
 inline constexpr unsigned maximum_payload_bytes=256;
 inline constexpr std::array<unsigned,8> rate_dividers{1,2,3,5,10,25,50,100};

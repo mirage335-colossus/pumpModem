@@ -67,21 +67,14 @@ void link_budget_and_noise() {
     config.loss_db-=10;config.margin_db=50;
     check(simulate_downlink(input,config).samples==a.samples,
           "planning margin incorrectly attenuated physical samples");
-    config.margin_db=13;config.loss_db=110;
-    check(automatic_divider(config)==1,"Auto did not choose the fastest supported route");
-    config.spread=Spread::hf_best;
-    check(automatic_divider(config)==5&&automatic_divider(config,false)==1,
-          "Two-path Auto did not prefer coherent reception where supported");
-    config.spread=Spread::none;
-    config.loss_db=151;
-    check(automatic_divider(config)==25,"Auto skipped 25x");
-    config.loss_db=154;
-    check(automatic_divider(config)==50,"Auto skipped 50x");
-    config.loss_db=157;
-    check(automatic_divider(config)==100&&!automatic_divider(config,false),
-          "Auto missed a slower supported route or enabled unsupported division");
+    config.margin_db=13;config.loss_db=157;
+    check(planning_margin_db(config,100)>0&&planning_margin_db(config,50)<0,
+          "planning reserve did not distinguish the slow profiles");
+    check(std::abs(planning_margin_db(config,100)-planning_margin_db(config,50)-10*std::log10(2.))<1e-9,
+          "nominal halving of the rate changed the wrong allowance");
     config.loss_db=200;
-    check(!automatic_divider(config),"Auto invented a qualified route below its planning allowance");
+    check(planning_margin_db(config,100)<0,"weak link incorrectly met the Auto reserve");
+    rejected([&]{planning_margin_db(config,0);},"unknown rate used in link budget");
 }
 void gaussian_channel_and_limits() {
     const auto input=tone();
@@ -194,6 +187,25 @@ void budgets_and_unavailable_grid() {
     rejected([&]{run_suite(options);},"suite accepted a foreign catalog target");
 }
 void accumulated_erasure_projections() {
+    // Every supported prefix, including the shortest 100x transmission
+    // and the partial second 50x sweep. Test unequal local horizons too.
+    for(unsigned d:{50u,100u})for(unsigned n=d==50?40:60;n<=80;++n) {
+        for(unsigned rise=0;rise<=n/10;++rise)for(unsigned set=0;set<=n/10;++set) {
+            std::vector<std::uint8_t> intervals(n,1);
+            std::fill_n(intervals.begin(),rise,0);
+            std::fill_n(intervals.rbegin(),set,0);
+            const auto delivered=project_record_erasures(d,intervals,true);
+            check(delivered.feasible&&delivered.exchanges_considered==n&&
+                  delivered.available_exchanges==n-rise-set,"blocked page edges lost projected coverage");
+        }
+    }
+    std::vector<std::uint8_t> rise_loss(48,1);
+    std::fill_n(rise_loss.begin(),8,0);
+    check(project_record_erasures(50,rise_loss,true).observed_record_bytes==page_record_bytes,
+          "partial second sweep failed to restore rising-edge data");
+    check(pass_edge_blocked(400,39,10)&&!pass_edge_blocked(400,40,10)&&
+          !pass_edge_blocked(400,359,10)&&pass_edge_blocked(400,360,10),
+          "obstruction did not follow the two pass edges");
     std::vector<std::uint8_t> exchanges(50,1);
     for(std::size_t i=0;i<exchanges.size();++i) {
         const auto ordinal=transmission_stripe(5,i).ordinal;

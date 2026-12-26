@@ -200,6 +200,9 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
     if(options.page&&divider==100)
         stripes=std::clamp<std::size_t>(std::size_t(options.pass_seconds/exchange_seconds),
                                         minimum_slow_page_exchanges,stripes);
+    if(options.page&&divider==50)
+        stripes=std::clamp<std::size_t>(std::size_t(options.pass_seconds/exchange_seconds),
+                                        stripes,2*stripes);
     for(const auto use:pass_uses) {
         SuiteCase row;
         row.relay_id=relay.id;row.divider=divider;row.loss_db=loss;
@@ -216,7 +219,8 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
         if(bounded_projection)exchange_available.reserve(row.pass.complete_exchanges);
         bool train_feasible=true;
         for(std::size_t i=0;i<row.pass.complete_exchanges;++i) {
-            bool blocked=false,faded=false;
+            const double midpoint=(options.pass_seconds-row.pass.usable_seconds)*.5+(i+.5)*exchange_seconds;
+            bool blocked=pass_edge_blocked(options.pass_seconds,midpoint,options.blocked_percent),faded=false;
             // Five deterministic probes per downlink span evaluate modeled
             // availability. They are not five independent receive trials.
             const double uplink=measured?measured->uplink_samples/double(sample_rate):0;
@@ -298,20 +302,10 @@ LinkBudget link_budget(const DownlinkConfig& config) {
     result.planning_cn0_db_hz=result.cn0_db_hz-config.margin_db;
     return result;
 }
-std::optional<unsigned> automatic_divider(const DownlinkConfig& config,bool division_supported) {
-    const auto budget=link_budget(config);
-    for(const auto divider:rate_dividers) {
-        if(!division_supported&&divider!=1)continue;
-        // Under the two-path declaration a strong carrier can still lose
-        // entire fast-mode stripes. Prefer the coherent long-tone family
-        // whenever the relay supports it. Explicit dividers stay available.
-        if(division_supported&&config.spread==Spread::hf_best&&divider<5)continue;
-        // Explicit engineering reserve at the effective information-symbol
-        // rate. This is not a fitted sensitivity curve or qualification gate.
-        const double required=10*std::log10(double(native_baud)/divider)+12;
-        if(budget.planning_cn0_db_hz>=required)return divider;
-    }
-    return {};
+double planning_margin_db(const DownlinkConfig& config,unsigned divider) {
+    if(std::ranges::find(rate_dividers,divider)==rate_dividers.end())
+        throw std::invalid_argument("Invalid Tunnel rate divider");
+    return link_budget(config).planning_cn0_db_hz-(10*std::log10(double(native_baud)/divider)+12);
 }
 ChannelOutput simulate_downlink(std::span<const float> input,const DownlinkConfig& config,
                                 std::stop_token stop) {
@@ -428,7 +422,8 @@ RecordErasureProjection project_record_erasures(unsigned divider,
     result.erased_inner_symbols=(record_bytes-64)/2;
     result.complete_repeats=available.size()/stripes;
     result.exchanges_considered=result.complete_repeats*stripes;
-    if(page&&divider==100&&available.size()>=minimum_slow_page_exchanges&&available.size()<stripes)
+    if(page&&((divider==100&&available.size()>=minimum_slow_page_exchanges&&available.size()<stripes)||
+              (divider==50&&available.size()>=stripes&&available.size()<2*stripes)))
         result.exchanges_considered=available.size();
     result.ignored_partial_exchanges=available.size()-result.exchanges_considered;
     std::bitset<fixed_record_bytes> observed;
@@ -468,6 +463,10 @@ double exchange_seconds(unsigned divider,double delay,bool page) {
     // addresses, control, PID and stuffed FCS, with conservative padding.
     return 2*(payload_bytes(divider,page)+80)/150.+1.85+delay;
 }
+bool pass_edge_blocked(double seconds,double midpoint,unsigned percent) {
+    const auto edge=seconds*(percent*.01);
+    return percent&&(midpoint<edge||midpoint>=seconds-edge);
+}
 PassBudget pass_budget(PassUse use,double pass_seconds,double exchange_seconds,
                        std::size_t stripes_per_train) {
     finite_range(pass_seconds,.001,7*86400,"pass duration");
@@ -498,6 +497,7 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
     const auto start=Clock::now();
     validate(options.channel);
     finite_range(options.pass_seconds,.001,7200,"suite pass duration");
+    finite_range(options.blocked_percent,0,50,"blocked portion at each end");
     finite_range(options.failure_search_limit_db,0,300,"failure search limit");
     if(options.losses_db.size()<10||options.losses_db.size()>64)
         throw std::invalid_argument("Tunnel suite needs 10 to 64 distinct loss levels");

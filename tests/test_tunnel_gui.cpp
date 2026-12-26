@@ -101,7 +101,10 @@ void interrupted_send() {
 }
 void pass_planning() {
     using namespace tunnel_ui;
-    Settings s;s.sweep_policy=SweepPolicy::automatic;
+    Settings s;
+    check(!s.divider&&s.sweep_policy==SweepPolicy::automatic,"Settings must default to Auto");
+    s.live=true;
+    const auto& relay=*tunnel::relay("iss-vhf");
     const std::array<satellite::Pass,3> passes{{{0,240,120,10},{600,987,825,24},{1500,2070,1785,75}}};
     const auto page=train_for(s,100,16,false);
     const auto plan=complete_window(passes,3,0,page);
@@ -110,10 +113,50 @@ void pass_planning() {
     check(!complete_window(passes,1670,0,page).repetitions,"Partial 100x page escaped admission");
     const auto shorter=complete_window(passes,1630,0,page);
     check(shorter.page_exchanges==65&&shorter.repetitions==1,"Short pass did not keep all affordable protection");
+    const auto first=schedule(s,relay,passes,3,16,false);
+    check(first.divider==50&&first.exchanges()==57&&first.window.open>=600&&first.window.close<=987,
+          "Auto skipped a usable earlier 50x page or failed to add a partial second sweep");
+    check(first.exchange_start(0)==first.window.open&&
+          std::abs(first.exchange_start(56)+first.train.exchange-first.window.close)<1e-6,
+          "Slow page cadence does not cover the scheduled interval");
+    const auto late=schedule(s,relay,passes,721,16,false);
+    check(late.divider==100&&late.exchanges()==80&&late.window.open>=1500,
+          "Auto did not prefer 100x within a long pass");
+    for(auto [length,rate]:{std::pair{267.19,0u},{267.2,50u},{400.79,50u},{400.8,100u},{415.,100u}}) {
+        for(double start:{0.,1798200000.}) {
+            const satellite::Pass edge{start,start+length,start+length/2,45};
+            auto tx=schedule(s,relay,std::span(&edge,1),start,16,false);
+            check((tx.window.repetitions?tx.divider:0)==rate,"Auto pass boundary was wrong at "+std::to_string(length));
+        }
+    }
+    const std::array<satellite::Pass,2> obstructed{{{0,415,205,70},{600,1110,855,78}}};
+    s.blocked_percent=10;
+    const auto sheltered=schedule(s,relay,obstructed,0,16,false);
+    check(sheltered.divider==50&&sheltered.exchanges()==62&&!blocked_in_simulation(s,sheltered,0)&&
+          schedule(s,relay,obstructed,415,16,false).divider==100,
+          "Auto missed a blocked edge or muted live RX");
+    s.divider=100;
+    check(schedule(s,relay,obstructed,0,16,false).divider==100,"Blockage overrode a manual rate");
+    s.divider=0;
+    s.blocked_percent=0;
+    Outgoing resume;
+    resume.records.resize(1);resume.divider=50;resume.next=145;
+    s.sweep_policy=SweepPolicy::pass_budget;
+    const auto tail=schedule(s,relay,passes,3,0,false,&resume);
+    check(tail.divider==50&&tail.exchanges()==5&&tail.window.repetitions==1,"Auto changed a paused bulk transfer");
+    s.sweep_policy=SweepPolicy::automatic;
+    check(!schedule(s,relay,passes,0,17,false).window.repetitions&&
+          !schedule(s,relay,passes,0,1,true).window.repetitions,"Auto shortened bulk or chose a fast divider");
+    s.downlink.loss_db=157; // 100x meets reserve, 50x does not
+    check(schedule(s,relay,passes,0,16,false).window.open>=1500,"Dropped the requested reserve for an early pass");
+    s.downlink.loss_db=140;
+    s.divider=1;
+    check(schedule(s,relay,passes,0,16,false).divider==1,"Overrode a manual high-speed link");
+    s.divider=0;
     tunnel::Mission mission;mission.station({30.5052,-97.8203,240});
     for(const auto* id:{"iss-vhf","sonate-2"}) {
         const auto epoch=mission.orbit(tunnel::relay(id)->norad)->epoch_utc();
-        std::size_t opportunities=0;
+        std::size_t opportunities=0,fallback=0;
         double longest=0;
         for(unsigned day=0;day<7;++day) {
             const auto start=epoch+day*86400.;
@@ -121,18 +164,26 @@ void pass_planning() {
             for(const auto& p:forecast.passes) {
                 longest=std::max(longest,p.end_utc-p.start_utc);
                 const auto fit=complete_window(std::span(&p,1),start+3,0,page);
+                const auto automatic=schedule(s,*tunnel::relay(id),std::span(&p,1),start+3,16,false);
+                if(automatic.window.repetitions) {
+                    check(automatic.divider==(fit.repetitions?100u:50u)&&
+                          automatic.window.close<=p.end_utc&&automatic.window.open>=p.start_utc&&
+                          automatic.window.close-automatic.window.open+.001>=automatic.exchanges()*automatic.train.exchange,
+                          "Auto scheduled a page past the horizon or chose a lower divider");
+                    fallback+=automatic.divider==50;
+                } else check(p.end_utc-std::max(p.start_utc,start+3)<267.2,"Missed an available 50x pass");
                 if(!fit.repetitions)continue;
                 check(fit.page_exchanges>=60&&fit.page_exchanges<=80&&fit.close<=p.end_utc&&
                       fit.close-fit.open+.001>=fit.page_exchanges*page.exchange,"Invalid real pass page admission");
                 ++opportunities;
             }
         }
-        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · longest "<<longest<<" s\n";
-        check(opportunities>0,"100x unavailable across the entire reference week");
+        std::cout<<id<<" built-in week · "<<opportunities<<" 100x windows · "<<fallback<<" 50x fallbacks · longest "<<longest<<" s\n";
+        check(opportunities>0&&fallback>0,"Missing one Auto rate throughout the reference week");
     }
     const auto compact=train_for(s,50,8,false);
-    check(complete_window(passes,3,0,compact).repetitions==1&&
-          complete_window(passes,1051,0,compact).repetitions==2,"50x did not adapt protection to pass length");
+    check(complete_window(passes,3,0,compact).page_exchanges==57&&
+          complete_window(passes,1051,0,compact).page_exchanges==80,"50x did not adapt protection to pass length");
     check(!train_for(s,100,17,false).page&&!train_for(s,100,8,true).page,"Auto lost source content");
     const auto fast=train_for(s,1,384*22,false);
     check(!fast.page&&fast.sweeps==1&&fast.stripes==88&&fast.seconds(1)<600,"1x throughput or fit regression");
@@ -154,9 +205,9 @@ void run(bool all) {
           "Tunnel navigation");
     check(!app.enabled(C::tunnel_suite_all)&&!app.enabled(C::tunnel_listen),"Hidden command enabled");
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected=="100"&&
-          app.field(F::tunnel_divider).selected=="5"&&app.field(F::tunnel_gain).selected=="0"&&
+          app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
-          app.field(F::tunnel_rate).text.find("240 Hz")!=std::string::npos,"Bad defaults");
+          app.field(F::tunnel_rate).text.find("100× · 12 Hz")!=std::string::npos,"Bad defaults");
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");
     app.select(F::tunnel_target,"ao-129");
@@ -183,6 +234,27 @@ void run(bool all) {
           app.enabled(C::tunnel_transmit),"Suggest failed");
     app.select(F::tunnel_target,"iss-vhf");
     check(app.field(F::tunnel_pass_use).selected=="auto","Missing interleaved default");
+    app.select(F::tunnel_sim_pass,"240");
+    check(app.field(F::tunnel_rate).text.find("exceeds 240 s")!=std::string::npos,"Short pass appeared usable");
+    app.select(F::tunnel_sim_pass,"415");
+    check(app.field(F::tunnel_rate).text.find("100× · 12 Hz · Page · 62 frames")!=std::string::npos,
+          "Clear pass did not prefer 100x");
+    app.select(F::tunnel_blocked_edges,"10");
+    check(app.field(F::tunnel_rate).text.find("50× · 24 Hz · Page · 62 frames")!=std::string::npos,
+          "Auto did not budget for expected loss at the horizons");
+    app.select(F::tunnel_sim_pass,"360");
+    check(app.field(F::tunnel_rate).text.find("50× · 24 Hz · Page · 53 frames")!=std::string::npos,
+          "Preview missed the intermediate pass budget");
+    app.select(F::tunnel_spread,"none");
+    app.select(F::tunnel_downlink_loss,"110");
+    app.activate(C::tunnel_transmit);wait(app);
+    check(app.field(F::tunnel_status).text.find("53 exchanges · 10 blocked")!=std::string::npos&&
+          app.field(F::tunnel_received).records.size()==1,"Auto fallback through obstruction · "+app.field(F::tunnel_status).text);
+    app.activate(C::tunnel_clear_received);
+    app.select(F::tunnel_blocked_edges,"0");
+    app.select(F::tunnel_sim_pass,"600");
+    app.select(F::tunnel_spread,"hf");
+    app.select(F::tunnel_downlink_loss,"135");
     app.select(F::tunnel_divider,"100");
     check(app.field(F::tunnel_rate).text.find("534.4 s")!=std::string::npos&&
           app.field(F::tunnel_rate).text.find("NO PRIVACY OR SIGNATURE")!=std::string::npos,"100x page or warning missing");

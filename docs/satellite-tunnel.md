@@ -7,26 +7,30 @@ Choose **Developer mode** to add **Live / Test**.
 
 ## Operating procedure
 
-1. Choose the same relay, group channel, key and rate divider at both ends.
+1. Choose the same relay, group channel and key at both ends.
    The initial channel is **0**. A custom channel consists of one to five
    lowercase ASCII letters or one to five digits. Leading zeros matter.
    **Suggest** draws a number from 10000 through 99999. This group selector
    separates the keys used on air. Anyone with the same keyfile can try other
    channels. It gives no routing, personal addressing or access control.
-2. Start with **5×**, 0 dBi receive gain, 13 dB reserve, no indoor loss
-   and **HF Best**. **None** removes the two-path spread. Enter the loss on
-   the path *from* the spacecraft. Auto uses the fastest eligible divider
-   with the requested downlink reserve. With HF Best it starts at 5× when
-   division is supported because strong two-path signals can defeat the
-   faster synchronous modes. With None it starts at 1×. Manual rate choices
-   remain available. Its planning allowance is 12 dB above
-   the nominal rate in dB-Hz, before reserve. This is a heuristic. Stations
-   with different assumptions can make different choices. Match the displayed
-   rate explicitly if necessary.
+2. Leave **Rate divider** and **Pass use** on **Auto** for short pages.
+   On the earliest usable pass Auto prefers 100× (12 Hz), then 50× (24 Hz).
+   Auto reception covers both, even when the stations see different pass
+   durations. To use 1× through 25×, select the same rate manually at both
+   stations. The defaults are 0 dBi receive gain, 13 dB reserve, no indoor
+   loss and **HF Best**. **None** removes the simulated two-path spread.
+   Enter the loss on the path *from* the spacecraft. Live Auto requires a
+   modeled downlink C/N₀ of at least 12 dB plus 10 log₁₀(nominal rate)
+   plus the requested reserve. This engineering estimate gives 100× a
+   nominal 3 dB advantage. It cannot predict which individual replies
+   will arrive. Simulation permits testing below reserve and flags it.
 3. Try **Transmit** with a short draft. A successful simulation shows the
    reconstructed message in the received list. **Transmit noise** constructs
    one transmission with a random data stripe. It leaves the outer framing
    intact. Simulation exercises the receiver even on the ordinary page.
+   Set **Simulated pass** to 415 s, then compare **Blocked each end** at
+   0% and 10%. With sufficient reserve the preview changes from 100× to
+   50×. Each uses 62 exchanges. The default simulated pass is 600 s.
 4. For live work select **IC-7100 USB**. **Listen/stop** uses paired 48 kHz
    USB audio and Doppler-corrected FM data mode. Automatic target selection
    is for listening. Choose a specific active service for transmission.
@@ -96,9 +100,11 @@ regeneration creates a new waveform from locally known symbols, with different
 flags and path state. No AX.25 address, control, length, flag or FCS is decoded.
 
 The [native receiver](../src/tunnel/receiver.cpp) correlates internal training
-and a protected stripe identity in bounded raw audio. Live listening searches both the
-bulk and page training sequences at the selected divider, including while
-waiting for a scheduled send. Both have a fixed local geometry. Most use
+and a protected stripe identity in bounded raw audio. Live listening searches
+both bulk and page training sequences, including while waiting for a
+scheduled send. Auto feeds the same capture to four local decoders, one
+per format at each of 100× and 50×. A manual choice runs only the two
+formats at that rate. All have fixed local geometry. Most use
 16 training and 40 identity characters. The 1× bulk format uses 8 and 8,
 25× and 50× use 24 and 40, and 100× uses 48 and 80 for bulk or 48 and 48
 for a page. It tests the identity
@@ -196,9 +202,11 @@ Other existing bulk profiles retain their earlier on-air geometry.
 rejects attachments, longer text and signing keys. The application never
 truncates the source or removes a chosen signature. Live page scheduling
 searches the full 24-hour local forecast above 5° and selects the first
-pass that can fit the page. It prefers three complete sweeps through 5×,
-two at 10× through 50×, or one at 100×. It can reduce the sweep count
-to one to catch an earlier pass. A page interrupted by an equipment fault
+pass that can fit the page. Auto takes an earlier 50× opportunity before
+waiting for a longer 100× pass. If neither rate fits, the preview reports
+the shortfall and Auto never drops to a faster profile. At manual rates
+through 5× the planner prefers three complete sweeps, and at 10× and 25×
+it prefers two. It can reduce these counts to one. A page interrupted by an equipment fault
 or cancellation has no queued continuation. An approval covers one pass.
 
 At 100× the first 60 replies span three copies of the initialization,
@@ -206,18 +214,37 @@ all 28 inner information symbols and eight repair symbols. Each additional
 reply up to 80 carries more repair or initialization data. The receiver
 uses the same 80 positions for every pass and treats omitted positions
 as erasures. The scheduler charges both directions, a 350 ms reply delay
-and 1.85 s of setup and guard per exchange. The 100× window is therefore
-400.8–534.4 seconds. A shorter pass is skipped. Simulation uses a nominal
-600-second reference pass. The live preview reports the local fit and UTC
-opening. A distant receiver can have a shorter overlapping window.
+and 1.85 s of setup and guard per exchange. Each 50× or 100× page
+exchange costs 6.68 s. The 100× train spans 400.8–534.4 s.
 
-**Auto** uses bulk for attachments, signed messages, longer text and
+At 50× the first 40 replies take 267.2 s. Every extra exchange through
+80 adds redundancy, even when a second full sweep would overrun the pass.
+The extra replies repeat rising-edge data first, reversing each group of
+four to vary the timing of repeated symbols. Stripe identities stay the
+same. At both slow rates the train is centered as close to peak elevation
+as possible. A fast radio waits in receive between scheduled exchanges.
+Slow turnaround cannot extend the approved closing time.
+
+**Blocked each end** estimates the fraction of the local pass lost at
+*each* horizon. At the default 0%, all time above 5° counts. When both
+rates meet reserve, Auto prefers 100× only if the planned interval includes
+at least 400.8 s clear of the estimated obstructions. Otherwise it uses
+50× if its first sweep fits the full available window. With 10% at each
+end, a full symmetric pass needs about 501 s for 100×. The estimate does
+not shorten the train, mute live reception, override a manual divider, or
+relax the link reserve. A marginal 50× page may still be lost. The live
+preview reports the local fit and UTC opening. Actual visibility of a
+distant station can overlap only part of that interval.
+
+**Pass use → Auto** uses bulk for attachments, signed messages, longer text and
 1×–3× traffic. It uses one sweep at 1× or 25× and slower and two at
 2× through 10×. Auto at 25× or slower declines a transfer without a
 single-pass fit. For large transfers, choose a faster divider or explicitly
 use **Shortest** (one bulk sweep), **2 sweeps**, **3 sweeps** or a percentage
-of the pass. These options always select bulk. At 100× one full bulk
-record needs 600 exchanges. The compact mode is essential for paging.
+of the pass. These options always select bulk. At 50× one full bulk
+record needs 150 exchanges and at 100× it needs 600. Neither fits the
+sample LEO passes. An explicitly approved multi-pass transfer keeps the
+original divider across continuations.
 
 Long bulk transfers can pause between exchanges. A later pass requires
 another approval and **Transmit**. The sender retains the sealed data
@@ -238,9 +265,12 @@ and confidence-weighted votes. A single disagreement cannot discard an
 entire previous sweep. For pages, each quarter intersperses a full
 initialization with 12 coded symbols. The 100× layout staggers them
 differently across quarters to avoid aligning repeated outages. If ordinary
-decoding fails, up to two further attempts erase the least reliable whole
-inner symbols within the same RS budget. They preserve the initialization
-vote and full integrity checks. Only intact messages are delivered. Authentication
+page decoding fails, one additional attempt pools confidence across copies
+of each initialization byte. Only a lead greater than 10% of the winning
+support permits dropping conflicting observations. A missing coordinate
+still prevents recovery. Up to two separate attempts erase the least
+reliable whole inner symbols within the same RS budget. All attempts
+require the original integrity check. Only intact messages are delivered. Authentication
 requires an independently verified signature.
 
 ## Simulation and evidence
@@ -252,8 +282,12 @@ stripe recovery, timing, CPU cost and tracked buffers from the modeled pass
 budgets. A separate erasure calculation combines surviving exchanges over
 complete sweeps of one record. It checks each initialization coordinate
 and counts missing 16-bit symbols against the parity budget. It assumes
-all surviving bytes are correct. At 100× a planned page prefix of 60–80
-frames counts. Other incomplete final sweeps are excluded. Select **Page ·
+all surviving bytes are correct. Page projections count the 60–80 frames
+at 100× or 40–80 at 50×, including a partial second sweep. Both the
+developer projections and ordinary simulation exclude replies whose
+exchange midpoints fall in the blocked portion at either end. The
+ordinary simulation sends the entire train through the local receiver
+apart from those missing replies. Select **Page ·
 one pass** before running the developer grid to test page stripes.
 Other pass policies use bulk in this grid.
 The suite uses equivalent post-FM audio, an illustrative transition
@@ -291,7 +325,14 @@ remove it when those comparisons finish.
 
 `test_tunnel_pass` passes regenerated audio through the streaming
 receiver. It removes complete replies including four consecutive losses
-at 25×, 50× and the 60-exchange 100× page. It also checks a signed
+at 25×, 50× and the 60-exchange 100× page. Separate trials remove 10%
+from the beginning, end or both ends of the shortest 50× and 100× pages.
+Both rates recovered through the four Auto listeners when the local
+forecast would have picked the other rate. An erasure-only check also
+covers all 40–80 and 60–80 exchange counts with independent losses of
+up to 10% at each end. Those checks assume the remaining replies are
+correct. The GUI simulation recovered a 53-exchange page with 10
+blocked replies in a 360 s pass. The pass test also checks a signed
 8,248-byte file on a strong, interruption-free simulated 1× link.
 The 22 records use 88 exchanges in 587.84 modeled seconds, about 112
 delivered file bits/s. This ten-minute benchmark exceeds the longest
@@ -300,8 +341,11 @@ pass in the local reference week. A 450-second window fits 16 complete
 The 1× mode cannot repair an entire lost stripe in one sweep.
 
 `test_tunnel_gui` evaluates the seven days starting at each built-in orbit
-epoch at 30.5052° N, 97.8203° W, 240 m. The current fixture gave 21 ISS
-and three SONATE-2 100× windows. The longest passes were 510 and 415 s.
+epoch at 30.5052° N, 97.8203° W, 240 m. At 5° minimum elevation, zero
+additional obstruction and sufficient downlink reserve, Auto found 21
+ISS and three SONATE-2 100× windows. The 50× fallback added eight ISS
+and eleven SONATE-2 windows, for 43 opportunities across both orbits.
+The longest passes were 510 and 415 s.
 A rigid 80-exchange requirement would miss every opportunity in that
 sample. These counts assume geometric visibility and say nothing about
 actual relay activation.
@@ -318,7 +362,40 @@ FSK control and Tunnel share a continuous regenerated-audio outage clock,
 excluding uplinks, receive guards and hardware gaps. Different ciphertext
 and outage phases affect the result.
 
-The streaming comparison below used the normal ±3 Hz search at zero
+### Combined horizon loss and periodic interruption
+
+For matched runs, use the same temporary `--fixture PATH`, trial indices
+and `--exchanges 60` with the preceding command. Add `--lost-leading 6
+--lost-trailing 6` to omit six replies on each side. For the 50× half use
+`--divider 50 --sweeps 2 --ebn0 8.98970004336`. This matches the 100×
+12 dB trial at 22.79 dB-Hz. Each pair uses 400.8 modeled seconds, common
+noise seeds and the same protected message. A 17% blackout repeats every
+17.3 s of regenerated audio. Boundary losses are additional. These tests
+use zero actual frequency offset, ±3 Hz search and no spread.
+
+| Exchanges | Lost at each end | 100× complete | 50× complete |
+|---|---:|---:|---:|
+| 60 | 0 | 3/3 | 3/3 |
+| 60 | 6 | 0/6 | 6/6 |
+| 68 | 6 | 0/3 | 3/3 |
+| 76 | 7 | 3/3 | 3/3 |
+
+Trials 0–2 used one initialization for both 60-exchange cases. Trials
+3–5 shared a second fresh initialization across both rates and all three
+obstructed durations. The longer trains test
+additional airtime. Two alternative 100× transmission orders improved
+some erasure projections but reduced the first unobstructed result to
+1/3 and 2/3 without recovering the blocked pages. The original 100×
+order was retained. Pooling confidence helped resolve conflicting copies
+in a focused receiver test but did not rescue the shortest combined-loss
+case. These small samples motivate reserving room for a clear interval
+when obstruction is expected. They do not establish a sensitivity ranking
+or a guaranteed minimum pass length.
+
+### Earlier single-pass comparison
+
+The following comparison predates the revised 50× second sweep and the
+additional page confidence check. It used the normal ±3 Hz search at zero
 actual offset, no spread and a 17% blackout every 17.3 s with noise
 continuing. The binary FSK control knew the timing and used the same
 protected page, downlink airtime and power. Each three-trial batch used
@@ -389,7 +466,7 @@ between passes matters.
   measured probabilities. Strong two-path audio sometimes defeated even
   the fast profiles. A trial equalizer helped one 2× example but worsened
   a 3× example from 6 to 40 wrong bytes out of 40 and left a 1× failure
-  unchanged. This is why HF Best Auto favors the slower profiles.
+  unchanged. Choose the fast profiles manually only with a suitable link.
 
 ### Earlier six-divider bulk comparison
 

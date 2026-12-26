@@ -127,7 +127,7 @@ enum class Field {
     tunnel_divider, tunnel_power, tunnel_downlink_loss, tunnel_gain, tunnel_margin, tunnel_indoor,
     tunnel_pass_use, tunnel_spread, tunnel_volume, tunnel_transmit, tunnel_status, tunnel_rate,
     tunnel_received, tunnel_files, tunnel_map, tunnel_waterfall, tunnel_cpu_plot, tunnel_gpu_plot,
-    tunnel_test_to_fail, tunnel_suite_results, tunnel_monitor_echo, count
+    tunnel_test_to_fail, tunnel_suite_results, tunnel_sim_pass, tunnel_blocked_edges, tunnel_monitor_echo, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

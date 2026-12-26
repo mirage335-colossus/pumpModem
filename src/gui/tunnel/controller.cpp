@@ -112,9 +112,11 @@ struct Controller::Impl {
         choices(f(F::tunnel_target),"auto",{{"auto","Auto · Tunnel LEO"}});
         for(const auto& r:tunnel::relays())f(F::tunnel_target).options.push_back(
             {std::string(r.id),std::string(r.name)+(tunnel::available(r,5)?"":" · track only"),tunnel::available(r,5)});
-        choices(f(F::tunnel_divider),"5",{{"auto","Auto"}});
+        choices(f(F::tunnel_divider),"auto",{{"auto","Auto"}});
         for(auto divider:tunnel::rate_dividers)f(F::tunnel_divider).options.push_back(
             {std::to_string(divider),std::to_string(divider)+"×"});
+        choices(f(F::tunnel_sim_pass),"600",numbers({240,270,300,360,400,415,450,510,600}," s"));
+        choices(f(F::tunnel_blocked_edges),"0",numbers({0,5,10,15,20,25},"%"));
         choices(f(F::tunnel_power),"100",numbers({100,75,50,25,10,5,2,1},"%"));
         f(F::tunnel_power).options.front().label="Max";
         choices(f(F::tunnel_downlink_loss),"135",numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
@@ -149,7 +151,9 @@ struct Controller::Impl {
         else if(policy=="page")s.sweep_policy=SweepPolicy::page;
         else if(policy=="double")s.sweep_policy=SweepPolicy::twice;
         else if(policy=="triple")s.sweep_policy=SweepPolicy::three_times;
-        else s.pass_percent=value(F::tunnel_pass_use);
+        else {s.sweep_policy=SweepPolicy::pass_budget;s.pass_percent=value(F::tunnel_pass_use);}
+        s.simulation_seconds=value(F::tunnel_sim_pass);
+        s.blocked_percent=value(F::tunnel_blocked_edges);
         s.save_predictions=save_predictions;
         s.approved=f(F::tunnel_approved_live).checked;
         s.echo=f(F::tunnel_monitor_echo).checked;
@@ -169,6 +173,8 @@ struct Controller::Impl {
         f(F::tunnel_message).enabled=(!busy()||listening())&&!paused()&&!pending&&attachment.empty();
         if(paused()&&!busy())f(F::tunnel_power).enabled=true;
         f(F::tunnel_monitor_echo).enabled=!busy()&&!pending;
+        f(F::tunnel_sim_pass).enabled=!live()&&!busy()&&!pending;
+        f(F::tunnel_blocked_edges).enabled=(!live()||f(F::tunnel_divider).selected=="auto")&&!busy()&&!paused()&&!pending;
         ++revision;
     }
     void preview() {
@@ -187,32 +193,28 @@ struct Controller::Impl {
                 redraw=Clock::now()+std::chrono::seconds(5);++revision;return;
             }
             auto& label=f(F::tunnel_rate).text;
-            if(!target)label="No automatic link meets this reserve";
+            if(!target)label="No compatible Tunnel relay";
             else {
-                const auto divider=rate(s,*target);
                 const auto fc=mission->forecast(target->id,now,5,86400);
+                const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
+                const auto tx=schedule(s,*target,fc.passes,now+3,size,!attachment.empty(),paused()?&memory.tx:nullptr);
+                const auto& plan=tx.window;
+                const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
-                line<<target->name<<" · ";
-                if(!divider)line<<"Auto below reserve";
+                line<<target->name<<" · "<<tx.divider<<"× · "<<1200/tx.divider<<" Hz · ";
+                if(paused())line<<tx.train.stripes<<" remaining";
+                else if(tx.train.minimum_stripes)line<<"Page · "<<tx.exchanges()<<(plan.page_exchanges?" frames":" min frames");
                 else {
-                    const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
-                    const auto train=paused()?Train{memory.tx.total()-memory.tx.next,1,
-                        tunnel::exchange_seconds(divider),false}:train_for(s,divider,size,!attachment.empty());
-                    const auto plan=complete_window(fc.passes,now+3,paused()?0:s.pass_percent,train);
-                    const auto sim=window({0,600,300,90},0,s.pass_percent,train.seconds(1));
-                    const auto sweeps=s.live&&plan.repetitions?plan.repetitions:
-                        train.sweeps?train.sweeps:std::max<std::size_t>(1,sim.repetitions);
-                    const auto seconds=s.live&&plan.page_exchanges?train.exchange*plan.page_exchanges:train.seconds(sweeps);
-                    line<<1200/divider<<" Hz · ";
-                    if(paused())line<<train.stripes<<" remaining";
-                    else if(s.live&&plan.page_exchanges)line<<"Page · "<<plan.page_exchanges<<" frames";
-                    else line<<(train.page?"Page ≤16 B":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
-                    line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
-                    if(s.live) {
-                        if(plan.repetitions)line<<" · "<<time_label(plan.open);
-                        else line<<(train.page||(divider>=25&&s.sweep_policy==SweepPolicy::automatic)?
-                            " · no fit in 24 h":" · needs multiple passes");
-                    } else line<<(train.seconds(sweeps)>600?" · exceeds 600 s":" · fits 600 s");
+                    const auto sweeps=plan.repetitions?plan.repetitions:std::max(1u,tx.train.sweeps);
+                    line<<(tx.train.page?"Page ≤16 B":"Bulk")<<" · "<<sweeps<<(sweeps==1?" sweep":" sweeps");
+                }
+                line<<" · "<<std::fixed<<std::setprecision(1)<<seconds<<" s";
+                if(s.live) {
+                    if(!plan.repetitions)line<<" · no fit in 24 h";
+                    else line<<" · "<<time_label(plan.open)<<(plan.close-plan.open+.001<seconds?" · partial":"");
+                } else {
+                    line<<(plan.repetitions?" · fits ":" · exceeds ")<<s.simulation_seconds<<" s";
+                    if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
                 }
                 label=line.str();
             }
@@ -350,6 +352,8 @@ struct Controller::Impl {
         if(suite(c)) {
             auto& log=f(F::tunnel_suite_results).text;
             log="Conditional downlink · regenerated audio · CPU · one measured stripe per trial ID\n";
+            log+="Simulated pass "+std::to_string(s.simulation_seconds)+" s · "+
+                 std::to_string(s.blocked_percent)+"% blocked at each end\n";
             const bool extend=f(F::tunnel_test_to_fail).checked;
             launch(c,[this,c,s,extend](std::stop_token stop) {
                 for(const auto& r:tunnel::relays()) {
@@ -359,7 +363,8 @@ struct Controller::Impl {
                     if(c==C::tunnel_suite_ao129&&r.norad!=101098)continue;
                     tunnel::SuiteOptions opt;
                     opt.relay_id=r.id;opt.channel=s.downlink;opt.test_to_fail=extend;
-                    opt.spreads={s.downlink.spread};
+                    opt.spreads={s.downlink.spread};opt.pass_seconds=s.simulation_seconds;
+                    opt.blocked_percent=s.blocked_percent;
                     opt.page=s.sweep_policy==SweepPolicy::page;
                     const auto results=tunnel::run_suite(opt,stop,[this](const auto& trial,auto n,auto total) {
                         report(tunnel::format_trial(trial)+"\n");

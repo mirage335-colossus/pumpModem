@@ -57,7 +57,8 @@ public:
     // Up to three fixed projections retain latest bytes, competing weighted
     // votes, and a fresh replacement. Optional byte evidence must be finite
     // [0,1], exactly stripe-sized; zero support never replaces a known byte.
-    // Pages may try two additional erasure sets on the voted inner data.
+    // Pages can also pool observed initialization copies by confidence
+    // once and try two additional erasure sets on voted inner data.
     std::optional<Message> push_stripe(const Stripe&);
 
     // A PTT/audio discontinuity discards only unprocessed PCM. Accepted stripe

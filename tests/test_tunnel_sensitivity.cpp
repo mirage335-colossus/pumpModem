@@ -116,15 +116,19 @@ struct Outcome {
     bool complete=false,finished=false;
     std::size_t samples=0,outage_samples=0,stripes=0,bit_errors=0,largest_frame=0;
     double energy=0,seconds=0;
+    std::size_t leading_samples=0,trailing_samples=0;
 };
 Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,double cn0,
                bool outage,std::uint64_t seed,bool noise,Clock::time_point deadline,
-               bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0) {
+               bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0,
+               unsigned lost_leading=0,unsigned lost_trailing=0) {
     const auto start=Clock::now();Outcome result;
     Search search;
     search.page=page;
     if(!normal_search){search.frequency_radius_hz=0;search.workers=1;}
     Receiver receiver(keys,"0",divider,search);Sender sender(record,divider,sweeps,0,page);
+    const auto planned=limit?limit:stripes_per_record(divider,page)*sweeps;
+    check(lost_leading+lost_trailing<=planned,"edge losses exceed transmission");
     AudioChannel channel(cn0,outage,seed,noise);
     AudioChannel guard(cn0,false,seed^0x36dac88e4db162d2ULL,noise);
     std::mt19937 chunks(14651);
@@ -139,7 +143,15 @@ Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,do
         double energy=0;for(float x:pcm)energy+=double(x)*x;
         check(energy>0,"zero transmitter power");
         const auto gain=static_cast<float>(std::sqrt(source_power*pcm.size()/energy));
-        for(auto& x:pcm) {x*=gain;result.energy+=double(x)*x;x=channel.sample(x);}
+        const auto frame=sender.payloads_emitted()-1;
+        const bool erased=frame<lost_leading||frame>=planned-lost_trailing;
+        if(frame<lost_leading)result.leading_samples+=pcm.size();
+        if(frame>=planned-lost_trailing)result.trailing_samples+=pcm.size();
+        for(auto& x:pcm) {
+            x*=gain;
+            result.energy+=double(x)*x;
+            x=channel.sample(erased?0.f:x);
+        }
         // Continue sending/charging the WHOLE finite train after delivery, but
         // no further DSP can change its complete-message success outcome.
         if(!result.complete) {
@@ -185,7 +197,7 @@ Outcome receive_tunnel(const Keys& keys,const Record& record,unsigned divider,do
 // optimistic known-timing comparison, not qualified FSK acquisition behavior.
 Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double cn0,
                    bool outage,std::uint64_t seed,bool noise,std::size_t total_samples,
-                   Clock::time_point deadline,bool page=false) {
+                   Clock::time_point deadline,bool page,std::size_t leading_samples,std::size_t trailing_samples) {
     const auto start=Clock::now();Outcome result;
     const std::size_t symbol_samples=samples_per_bit*divider;
     std::array<std::vector<std::complex<float>>,2> tones;
@@ -216,8 +228,12 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
         const unsigned bit=(record[position/8]>>(position%8))&1u;
         std::array<double,2> real{},imag{},cc{},ss{},cs{};
         for(std::size_t i=0;i<count;++i) {
-            const float tx=amplitude*tones[bit][i].imag();result.energy+=double(tx)*tx;
-            const float rx=channel.sample(tx);
+            // Match exact lost packet durations (including variable stuffing).
+            // Lost receive audio still costs the entire source energy.
+            const bool erased=at+i<leading_samples||at+i>=total_samples-trailing_samples;
+            const float tx=amplitude*tones[bit][i].imag();
+            result.energy+=double(tx)*tx;
+            const float rx=channel.sample(erased?0.f:tx);
             for(unsigned b=0;b<2;++b) {
                 const auto wave=tones[b][i];
                 real[b]+=rx*wave.real();imag[b]+=rx*wave.imag();
@@ -260,10 +276,13 @@ Outcome binary_fsk(const Keys& keys,const Record& record,unsigned divider,double
 struct Pair {Outcome tunnel,fsk;};
 Pair compare(const Keys& keys,const Record& record,unsigned divider,double cn0,bool outage,
              std::uint64_t seed,bool noise,Clock::time_point deadline,
-             bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0) {
-    Pair pair;pair.tunnel=receive_tunnel(keys,record,divider,cn0,outage,seed,noise,deadline,streaming,normal_search,sweeps,page,limit);
+             bool streaming=false,bool normal_search=false,unsigned sweeps=2,bool page=false,unsigned limit=0,
+             unsigned lost_leading=0,unsigned lost_trailing=0) {
+    Pair pair;pair.tunnel=receive_tunnel(keys,record,divider,cn0,outage,seed,noise,deadline,streaming,normal_search,sweeps,page,limit,
+                                        lost_leading,lost_trailing);
     if(!pair.tunnel.finished)return pair;
-    pair.fsk=binary_fsk(keys,record,divider,cn0,outage,seed,noise,pair.tunnel.samples,deadline,page);
+    pair.fsk=binary_fsk(keys,record,divider,cn0,outage,seed,noise,pair.tunnel.samples,deadline,page,
+                        pair.tunnel.leading_samples,pair.tunnel.trailing_samples);
     if(pair.fsk.finished) {
         check(pair.fsk.samples==pair.tunnel.samples,"comparison airtime mismatch");
         check(pair.fsk.outage_samples==pair.tunnel.outage_samples,"comparison outage-clock mismatch");
@@ -305,6 +324,7 @@ double numeric(std::string_view text) {
 struct Options {
     bool all=false,stream=false,normal_search=false,page=false;
     unsigned trials=1,first=0,sweeps=2,limit=0;
+    unsigned lost_leading=0,lost_trailing=0;
     double ebn0=12;
     std::optional<unsigned> divider;
     std::optional<std::filesystem::path> path;
@@ -318,11 +338,12 @@ Options options(int argc,char** argv) {
         else if(option=="--normal-search")result.normal_search=true;
         else if(option=="--page")result.page=true;
         else if(option=="--help") {
-            std::cout<<"Usage: test_tunnel_sensitivity [--page] [--all | --stream-outage] [--divider 1|2|3|5|10|25|50|100] [--normal-search] [--sweeps 1..3] [--exchanges 60..80] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
+            std::cout<<"Usage: test_tunnel_sensitivity [--page] [--all | --stream-outage] [--divider 1|2|3|5|10|25|50|100] [--normal-search] [--sweeps 1..3] [--exchanges N] [--lost-leading N] [--lost-trailing N] [--ebn0 DB] [--trials 1..3] [--first-trial 0..99] [--fixture PATH]\n"
                 "--page compares the compact 160-byte unsigned CQ page; default compares bulk 600-byte records.\n"
                 "--stream-outage defaults to dividers 5x and 100x; --divider selects one supported profile. --all compares all dividers unless selected.\n"
-                "--normal-search enables declared frequency search; --sweeps applies to either diagnostic.\n"
-                "Default: clean complete-message smoke only. Fixtures are single-divider opaque native records.\n"
+                "--normal-search enables declared frequency search; --exchanges selects an exact page prefix.\n"
+                "--lost-leading and --lost-trailing erase whole replies at the pass edges while charging their airtime.\n"
+                "Default: clean complete-message smoke only. Compact pages can share a fixture across dividers.\n"
                 "The 110 s cap includes controls (300 s with --normal-search).\n";
             std::exit(0);
         } else {
@@ -330,8 +351,16 @@ Options options(int argc,char** argv) {
             if(option=="--ebn0") {comparison_option=true;result.ebn0=numeric(value);check(result.ebn0>=-10&&result.ebn0<=30,"Eb/N0 outside -10..30 dB");}
             else if(option=="--exchanges") {
                 const auto n=numeric(value);
-                check(n>=minimum_slow_page_exchanges&&n<=stripes_per_record(100,true)&&n==std::floor(n),"bad 100x page length");
+                check(n>=stripes_per_record(50,true)&&n<=stripes_per_record(100,true)&&n==std::floor(n),"bad page prefix length");
                 result.limit=static_cast<unsigned>(n);
+            }
+            else if(option=="--lost-leading") {
+                const auto n=numeric(value);check(n>=0&&n<=80&&n==std::floor(n),"bad leading loss count");
+                result.lost_leading=static_cast<unsigned>(n);
+            }
+            else if(option=="--lost-trailing") {
+                const auto n=numeric(value);check(n>=0&&n<=80&&n==std::floor(n),"bad trailing loss count");
+                result.lost_trailing=static_cast<unsigned>(n);
             }
             else if(option=="--sweeps") {const auto n=numeric(value);check(n>=1&&n<=3&&n==std::floor(n),"sweeps outside 1..3");result.sweeps=static_cast<unsigned>(n);}
             else if(option=="--trials") {comparison_option=true;const auto n=numeric(value);check(n>=1&&n<=3&&n==std::floor(n),"trials outside 1..3");result.trials=static_cast<unsigned>(n);}
@@ -346,7 +375,23 @@ Options options(int argc,char** argv) {
             else throw std::runtime_error("unknown sensitivity option: "+std::string(option));
         }
     }
-    check(!result.limit||(result.stream&&result.divider==100&&result.page&&result.sweeps==1),"--exchanges requires a single 100x page sweep in --stream-outage");
+    check(!result.limit||(result.stream&&result.page&&(result.divider==50||result.divider==100)),
+          "--exchanges requires a 50x or 100x page in --stream-outage");
+    if(result.limit) {
+        const auto per_sweep=stripes_per_record(*result.divider,true);
+        check(result.limit>=(*result.divider==50?per_sweep:minimum_slow_page_exchanges),
+              "page prefix is shorter than one complete required sweep");
+        check(result.limit<=per_sweep*result.sweeps,"page prefix exceeds selected sweeps");
+        if(*result.divider==100)check(result.sweeps==1,"100x page prefixes use one sweep");
+        if(*result.divider==50&&result.limit>per_sweep&&result.sweeps!=2)
+            throw std::runtime_error("50x prefixes above 40 require two sweeps");
+    }
+    check((!result.lost_leading&&!result.lost_trailing)||(result.stream&&result.page&&
+          (result.divider==50||result.divider==100)),"edge loss requires a 50x or 100x page stream diagnostic");
+    const auto exchanges=result.limit?result.limit:(result.page&&result.divider?
+        stripes_per_record(*result.divider,true)*result.sweeps:0);
+    if(result.lost_leading||result.lost_trailing)
+        check(result.lost_leading+result.lost_trailing<exchanges,"edge losses must leave at least one exchange");
     check(result.sweeps==2||result.stream||result.all,"--sweeps requires --all or --stream-outage");
     check(!result.normal_search||result.stream||result.all,"--normal-search requires --all or --stream-outage");
     check(!(result.all&&result.stream),"choose one diagnostic");
@@ -369,19 +414,25 @@ int main(int argc,char** argv)try {
         std::size_t planned=0,completed=0;bool unfinished=false,failed=false;
         for(unsigned trial=opt.first;trial<opt.first+opt.trials;++trial)for(unsigned divider:selected) {
             const double cn0=opt.ebn0+10*std::log10(double(native_baud)/divider);
-            const auto seed=seed_base^(std::uint64_t(divider)<<32)^(0x9e3779b97f4a7c15ULL*trial);
+            // A fixed fixture and page prefix use the same noise/outage
+            // realization across 50x and 100x. Airtime differs by design.
+            const auto seed=seed_base^(std::uint64_t(opt.page&&opt.limit?100:divider)<<32)^
+                (0x9e3779b97f4a7c15ULL*trial);
             ++planned;
             const auto active_record=(!opt.page&&divider==1&&!opt.path)?fixture(keys,{},false,1):record;
             const auto pair=compare(keys,active_record,divider,cn0,true,seed,true,deadline,true,
-                                    opt.normal_search,opt.sweeps,opt.page,opt.limit);
+                                    opt.normal_search,opt.sweeps,opt.page,opt.limit,
+                                    opt.lost_leading,opt.lost_trailing);
             const auto& result=pair.tunnel;
             const double exchange=exchange_seconds(divider,.35,opt.page);
             const auto count=opt.limit?opt.limit:stripes_per_record(divider,opt.page)*opt.sweeps;
             const double planned_seconds=exchange*count;
             std::cout<<"profile="<<geometry<<" stream_outage divider="<<divider<<" seed="<<seed<<" cn0_db_hz="<<cn0
-                <<" sweeps="<<opt.sweeps<<" zero_offset=true search_hz="<<(opt.normal_search?Search{}.frequency_radius_hz:0.)
+                <<" sweeps="<<opt.sweeps<<" lost_leading="<<opt.lost_leading<<" lost_trailing="<<opt.lost_trailing
+                <<" zero_offset=true search_hz="<<(opt.normal_search?Search{}.frequency_radius_hz:0.)
                 <<" periodic_loss=0.17 arbitrary_chunks=true workers="<<(opt.normal_search?"auto":"1")
                 <<" modeled_exchange_seconds="<<exchange<<" modeled_stripes="<<count
+                <<" page_ebn0_db="<<opt.ebn0
                 <<" modeled_train_seconds="<<planned_seconds<<" fits_600s_pass="<<(planned_seconds<=600)
                 <<" stripes="<<result.stripes<<" complete="<<result.complete
                 <<" finished="<<result.finished<<" wall_seconds="<<result.seconds
