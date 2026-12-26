@@ -32,9 +32,15 @@ public:
     bool fresh(std::uint64_t revision) const {return fresh_&&revision==revision_;}
     std::uint64_t revision() const {return revision_;}
     bool reports(std::span<const MapPoint>,std::uint64_t revision);
-    void projection(bool globe,satellite::Site home,const std::map<int,satellite::Orbit>&,
+    void terrain(double scale) {view_.terrain_scale=scale;++revision_;}
+    void set_view(std::string_view id,satellite::Site home,const std::map<int,satellite::Orbit>&,
                     const std::map<int,satellite::Adjustment>&);
     void rotate(std::string_view direction,satellite::Site home);
+    bool finish_rotation() {
+        if(!view_.finish_rotation())return false;
+        ++revision_;
+        return true;
+    }
     bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     std::optional<std::size_t> target(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false);
     std::optional<satellite::Site> location(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false) const;

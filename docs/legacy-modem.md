@@ -5,7 +5,7 @@ Choose **Legacy Modem** in the Modem dropdown to open Console. Choose
 **Console** normally starts simplex reception on the selected audio device.
 After a switch from Matrix Satellite it observes Matrix instead.
 **Web of trust** manages independent Legacy signing keys.
-**[World map](legacy-world-map.md)** plots received
+**[World Map PNT](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
 stations. Enable **Developer mode** to reveal **Morse practice** and
@@ -41,9 +41,10 @@ on the top row. With **Auto**, opening the tab starts receive
 tracking on native Linux. **Stop tracking** releases the
 radio and stays in effect until you choose **Start tracking**. The
 **Satellite Matrix** shortcut in the main dropdown opens Matrix instead.
-For a device-free view of the map, globe and next 24 hours of passes, choose
+For a device-free view of the satellites and next 24 hours of passes, choose
 **Screensaver**. Its orbit dropdown filters the map and pass list to **LEO**
-(default), **GEO**, or **LEO Tunnel**. Its satellite selections and pass previews are for
+(default), **GEO**, or **LEO Tunnel** (all LEO satellites including Tunnel).
+Its satellite selections and pass previews are for
 visualization only. Entering Screensaver releases active radio and audio
 control and cancels pending transmissions.
 
@@ -92,16 +93,18 @@ stopped.
    Left-click a satellite on the live map to pin it. Click it again to
    return to **Auto**. Right-click Earth
    to place your station. Rings show geometric visibility at the selected
-   minimum elevation. Tracks project forward. Green dots come from Legacy
+   minimum elevation. Geographic tracks project forward. Green dots come from Legacy
    station reports and do not establish which satellite carried a message.
-   Choose **3D globe** and drag to rotate the view. **Full map** expands
-   either projection. Set **Uplink (Self) radius** here to indicate your
+   Choose **3D globe** and drag to rotate the view. For [antenna pointing](gui-contract.md#satellite-maps-and-antenna-pointing),
+   use a compass-aligned **2D zoom** view or **Planetarium**. **Full map**
+   expands the current view. Set **Uplink (Self) radius** here to indicate your
    location uncertainty. It defaults to 5 miles. Developer mode adds
    latitude and longitude fields in **Setup**. Choose **GEO** under
    **Orbit** to view QO-100. Changing this filter alone leaves the radio
    on its current target.
-   Drag the scrollbar below either map to preview up to 24 hours ahead.
-   The caption shows the selected station time. Positions, forward tracks,
+   Drag the scrollbar below the map to preview up to 24 hours ahead.
+   Release to watch the pass advance in real time from the selected
+   moment. The clock shows the station time at that point in the pass. Positions, tracks,
    rings and daylight follow that time. The darker side of Earth is night.
    The radio and pass list stay live. You can rotate the preview without
    selecting a new target. Return to the left edge for live map controls.
@@ -152,6 +155,8 @@ Each row shows the start in station time, peak elevation, total time above
 the cutoff and wait until rise. **Now** marks a pass already in progress.
 Both AO-7 modes share a row unless you pin one mode and choose
 **Match radio**. **Dark** means AO-7 is in eclipse at the peak.
+[**FT/run**](gui-contract.md#satellite-maps-and-antenna-pointing) shows
+contacts per reported FT4 run or a qualitative rating where data are sparse.
 Visibility alone cannot confirm an active relay.
 
 **How early should I listen?** The second line under **Satellites** describes
@@ -179,7 +184,7 @@ trajectories. **TLE** uses element age. **Hist.** marks the
 age-based allowance when the data cannot support a narrower estimate.
 **Fit/TLE** means the correction expires between rise and peak.
 
-Click a pass to highlight the satellite on the map or globe at its peak.
+Click a pass to highlight the satellite at its peak in the current view.
 If the peak falls outside the preview window, the map shows the nearest
 available time. The live radio target stays unchanged and no transmission
 is scheduled. Drag the scrollbar to the left edge to return to live time.
@@ -651,7 +656,7 @@ unsigned filter or losing trust in a displayed signer closes the snapshot.
 
 **Clear received** empties **Received and transmitted text**, closes
 the label snapshot and clears the hovered key, last signature check and
-shared waterfall history. It also removes spots from the World map and
+shared waterfall history. It also removes spots from **World Map PNT** and
 both satellite maps, including hidden reports. Your draft, tuning and keys
 are preserved. Reception and any transmission in progress continue.
 
@@ -939,13 +944,13 @@ to Satellite under **Auto** hands tuning to the tracker. Returning to Console
 reacquires the fixed dial if direct control is still selected.
 
 Broadcast time decoding starts only on an explicit Time preset, including a
-[World map time scan](legacy-clock.md#scan-and-review-several-references).
+[World Map PNT time scan](legacy-clock.md#scan-and-review-several-references).
 A separate live FT8 cue can estimate relative slot timing. For time
 reception, use a path that passes the required audio. The LF decoders listen for a 1000 Hz beat, independently of the
 chat marker. The following observations share the existing capture
 stream. Click a receive-only label to inspect it without retuning chat.
 
-* Use **World map → Time signal** or **Frequencies → Time**.
+* Use **World Map PNT → Time signal** or **Frequencies → Time**.
   [WWV/WWVH](legacy-wwv.md) can use 100 Hz audio in AM or either
   sideband around a 1000 Hz USB beat. For
   [WWVB, DCF77, MSF and JJY](legacy-lf-time.md), set USB 1000 Hz
@@ -954,7 +959,7 @@ stream. Click a receive-only label to inspect it without retuning chat.
   [PCSK225](legacy-pcsk.md). Use the explicit **MIKES** preset for
   its UTC interpretation of a DCF-like signal at 25 MHz.
 * A validated calendar produces a UTC waterfall label, an RX timestamp and a signed
-  [clock correction](legacy-clock.md) on **World map**. Inspect the
+  [clock correction](legacy-clock.md) on **World Map PNT**. Inspect the
   source, sign and size. **Hold latest time** freezes the choice.
   **Sync system clock** is a separate, privileged action. Radio time
   is unauthenticated. Recordings, propagation delay, receiver filters,

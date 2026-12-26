@@ -1,4 +1,5 @@
 #include "world_map.hpp"
+#include "datapump/satellite/terrain.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -162,51 +163,204 @@ const EarthTexture& earth_texture() {
     static const EarthTexture texture;
     return texture;
 }
+struct ColorSample {double r,g,b;};
+ColorSample surface_color(double land,double grid,double light) {
+    const auto mix=[](ColorSample a,ColorSample b,double t) {
+        return ColorSample{a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};
+    };
+    auto c=mix({23,67,96},{89,128,110},land);
+    c=mix(c,{139,181,185},.24*grid);
+    return {c.r*light,c.g*light,c.b*light};
+}
+struct ReliefTexture {
+    static constexpr unsigned width=720,height=360;
+    std::vector<std::int16_t> metres;
+    ReliefTexture():metres(width*height) {
+        for(unsigned y=0;y<height;++y) {
+            const double lat=90.-180.*(double(y)+.5)/height;
+            for(unsigned x=0;x<width;++x) {
+                const double lon=-180.+360.*(double(x)+.5)/width;
+                metres[y*width+x]=static_cast<std::int16_t>(std::clamp(
+                    std::lround(satellite::terrain_height_m(lat,lon)),-12000L,12000L));
+            }
+        }
+    }
+    double sample(double lat,double lon) const {
+        // Stored values describe cell centres, not the north/west edges.
+        double px=(lon+180.)*(width/360.)-.5;
+        px-=std::floor(px/width)*width;
+        const double py=std::clamp((90.-lat)*(height/180.)-.5,0.,double(height-1));
+        const auto ix=static_cast<unsigned>(std::floor(px)),iy=static_cast<unsigned>(std::floor(py));
+        const unsigned x0=ix%width,x1=(x0+1)%width,y0=iy,y1=std::min(iy+1,height-1);
+        const double fx=px-ix,fy=py-iy;
+        const double a=metres[y0*width+x0],b=metres[y0*width+x1];
+        const double c=metres[y1*width+x0],d=metres[y1*width+x1];
+        return (a+(b-a)*fx)*(1.-fy)+(c+(d-c)*fx)*fy;
+    }
+};
+const ReliefTexture& relief_texture() {
+    static const ReliefTexture texture;
+    return texture;
+}
+// Project a small radial mesh from the near pole of the camera out past
+// the limb. Each spoke is filled continuously, front to back. Only portions
+// extending beyond the previous silhouette can contribute. Inverting a
+// local height guess per pixel instead can leave holes below raised peaks.
+struct ReliefProjection {
+    static constexpr unsigned count=720,resolution=256;
+    struct Spoke {
+        double edge=1.;
+        std::array<float,284> height{}; // 1 + 12 km at 50x < 1.1 radii
+    };
+    std::vector<Spoke> spokes;
+    double latitude=0,longitude=0,scale=0;
+
+    void prepare(const EarthDisk& disk,double exaggeration) {
+        if(scale==exaggeration&&latitude==disk.latitude_deg&&longitude==disk.longitude_deg)return;
+        spokes.resize(count);
+        scale=exaggeration;latitude=disk.latitude_deg;longitude=disk.longitude_deg;
+        const double rad=std::numbers::pi/180.;
+        const double sl=std::sin(latitude*rad),cl=std::cos(latitude*rad);
+        const auto& terrain=relief_texture();
+        // At 50x even a 12 km summit more than 25° behind the
+        // geometric limb cannot extend beyond the sea-level disk.
+        for(unsigned i=0;i<count;++i) {
+            const double a=i*2*std::numbers::pi/count;
+            const double east=std::cos(a),north=std::sin(a);
+            auto& spoke=spokes[i];
+            double last=-1.,previous=0.;
+            unsigned next=0;
+            for(int step=0;step<=230;++step) {
+                const double r=std::sin(step*.5*rad),z=std::cos(step*.5*rad);
+                const double lat=std::asin(std::clamp(north*r*cl+z*sl,-1.,1.))/rad;
+                const double lon=longitude+std::atan2(east*r,z*cl-north*r*sl)/rad;
+                const double h=std::max(0.,terrain.sample(lat,lon));
+                const double projected=r*(1.+scale*h/6371000.);
+                if(projected>last) {
+                    while(next<=projected*resolution&&next<spoke.height.size()) {
+                        const auto t=(double(next)/resolution-last)/(projected-last);
+                        spoke.height[next++]=float(std::lerp(previous,h,t));
+                    }
+                    last=projected;
+                }
+                previous=h;
+            }
+            std::fill(spoke.height.begin()+next,spoke.height.end(),spoke.height[next-1]);
+            spoke.edge=std::max(1.,last);
+        }
+    }
+    std::pair<double,double> sample(double x,double y,double distance) const {
+        double u=std::atan2(y,x)*(count/(2.*std::numbers::pi));
+        if(u<0)u+=count;
+        const unsigned i=unsigned(u)%count;
+        const auto& a=spokes[i];const auto& b=spokes[(i+1)%count];
+        const double v=std::min(distance*resolution,double(a.height.size()-2));
+        const unsigned j=unsigned(v);
+        const auto height=[&](const Spoke& s) {return std::lerp(s.height[j],s.height[j+1],v-j);};
+        const double t=u-std::floor(u);
+        return {std::lerp(a.edge,b.edge,t),std::lerp(height(a),height(b),t)};
+    }
+};
+
 }
 
-void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb) {
+void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb,
+               double terrain_scale,bool stereo) {
+    if(rgb.size()<3||rgb.size()%3)return;
     // Bound the disk before projection to keep all arithmetic finite.
     if(!std::isfinite(disk.x)||!std::isfinite(disk.y)||!std::isfinite(disk.radius)||
        !std::isfinite(disk.latitude_deg)||!std::isfinite(disk.longitude_deg)||
        disk.radius<1e-9||disk.radius>1e6||std::abs(disk.x)>1e7||std::abs(disk.y)>1e7||
        std::abs(disk.latitude_deg)>90||std::abs(disk.longitude_deg)>180)return;
     const double dy=double(y)-disk.y,r=disk.radius;
-    if(std::abs(dy)>r+3.)return;
+    terrain_scale=std::clamp(std::isfinite(terrain_scale)?terrain_scale:1.,0.,50.);
+    const double max_radius=r*(1.+12000.*terrain_scale/6371000.)+3.;
+    if(std::abs(dy)>max_radius)return;
     const double lat0=disk.latitude_deg*std::numbers::pi/180.;
     const double sl=std::sin(lat0),cl=std::cos(lat0);
     constexpr double degrees=180./std::numbers::pi;
     const auto& texture=earth_texture();
-    for(std::size_t i=0;i<rgb.size()/3;++i) {
-        const double dx=double(left)+double(i)-disk.x;
-        if(std::abs(dx)>r+3.)continue;
+    static thread_local ReliefProjection relief;
+    if(terrain_scale>0)relief.prepare(disk,terrain_scale);
+    constexpr std::size_t halo=3; // eye_offset is bounded to 2.5 pixels.
+    thread_local std::vector<ColorSample> pixels;
+    thread_local std::vector<double> depth;
+    const std::size_t count=rgb.size()/3;
+    pixels.resize(count+halo*2);
+    depth.assign(count+halo*2,0.);
+    // The halo is projected using absolute screen x, so a split damage row
+    // gets the same stereo samples as a full-width paint. Outside the
+    // caller's row, extend its existing background edge color.
+    for(std::size_t i=0;i<pixels.size();++i) {
+        const auto source=std::clamp<std::ptrdiff_t>(
+            static_cast<std::ptrdiff_t>(i)-static_cast<std::ptrdiff_t>(halo),0,
+            static_cast<std::ptrdiff_t>(count?count-1:0));
+        pixels[i]={double(rgb[3*static_cast<std::size_t>(source)]),
+                   double(rgb[3*static_cast<std::size_t>(source)+1]),
+                   double(rgb[3*static_cast<std::size_t>(source)+2])};
+    }
+    for(std::size_t i=0;i<pixels.size();++i) {
+        const double absolute_x=double(left)+double(i)-double(halo);
+        const double dx=absolute_x-disk.x;
+        if(std::abs(dx)>max_radius)continue;
         const double distance=std::hypot(dx,dy);
-        if(distance>=r+3.)continue;
-        Color old{double(rgb[3*i]),double(rgb[3*i+1]),double(rgb[3*i+2])};
+        if(distance>=max_radius)continue;
+        ColorSample pixel=pixels[i];
         // A very small Earth can be smaller than a pixel. Limit its total
         // coverage rather than turning it into an oversized opaque marker.
         const double area_scale=std::min(1.,std::numbers::pi*r*r);
-        const double coverage=std::clamp(r+.5-distance,0.,1.)*area_scale;
-        const double rim=std::clamp(1.-std::max(0.,distance-r)/3.,0.,1.);
-        Color pixel=blend(old,{64,176,224},.42*rim*rim*area_scale);
-        if(coverage>0) {
-            const double scale=std::max(r,distance);
-            const double ex=dx/scale,ny=-dy/scale;
+        const auto [extent,terrain_m]=terrain_scale>0?relief.sample(dx,-dy,distance/r):std::pair{1.,0.};
+        const double actual_radius=r*extent;
+        const double rim=std::clamp(1.-std::max(0.,distance-actual_radius)/3.,0.,1.);
+        const double limb=.36*rim*rim*area_scale;
+        pixel={pixel.r+(64.-pixel.r)*limb,
+               pixel.g+(176.-pixel.g)*limb,
+               pixel.b+(224.-pixel.b)*limb};
+        if(distance<actual_radius+.5) {
+            const double local_radius=std::max(distance,r*(1.+terrain_scale*terrain_m/6371000.));
+            const double ex=dx/local_radius,ny=-dy/local_radius;
             const double z=std::sqrt(std::max(0.,1.-ex*ex-ny*ny));
             const double lat=std::asin(std::clamp(ny*cl+z*sl,-1.,1.))*degrees;
-            double lon=disk.longitude_deg+std::atan2(ex,z*cl-ny*sl)*degrees;
-            if(lon>=180.)lon-=360.;
-            if(lon< -180.)lon+=360.;
-            const auto [land,grid]=texture.sample(lat,lon);
-            Color surface=blend({23,67,96},{89,128,110},land);
-            surface=blend(surface,{139,181,185},.24*grid);
-            // Fixed, soft screen-space illumination gives depth without
-            // implying a simulation of solar illumination.
-            const double light=std::clamp(.43+.50*z-.14*ex+.17*ny,.28,1.12);
-            surface={surface.r*light,surface.g*light,surface.b*light};
-            pixel=blend(pixel,surface,coverage);
+            const double lon=disk.longitude_deg+std::atan2(ex,z*cl-ny*sl)*degrees;
+            auto [land,grid]=texture.sample(lat,lon);
+            if(distance>r&&terrain_m>0.)land=1.;
+            // Keep ridges darker than the orbit overlays, even at 50x.
+            const double light=std::clamp(.41+.45*z-.12*ex+.15*ny-.08*land+
+                                          std::min(.22,terrain_m*terrain_scale/1100000.),.23,.98);
+            const auto surface=surface_color(land,grid,light);
+            const double edge_coverage=std::clamp(actual_radius+.5-distance,0.,1.)*area_scale;
+            pixel={pixel.r+(surface.r-pixel.r)*edge_coverage,
+                   pixel.g+(surface.g-pixel.g)*edge_coverage,
+                   pixel.b+(surface.b-pixel.b)*edge_coverage};
+            depth[i]=z*local_radius;
         }
-        rgb[3*i]=byte(pixel.r);rgb[3*i+1]=byte(pixel.g);rgb[3*i+2]=byte(pixel.b);
+        pixels[i]=pixel;
     }
+    for(std::size_t i=0;i<count;++i) {
+        const std::size_t center=i+halo;
+        const double offset=stereo?eye_offset(depth[center],r):0.;
+        if(offset==0.) {
+            rgb[3*i]=byte(pixels[center].r);rgb[3*i+1]=byte(pixels[center].g);
+            rgb[3*i+2]=byte(pixels[center].b);continue;
+        }
+        // Interpolate subpixel disparities to avoid stair steps on coasts.
+        const auto channel=[&](double offset,double ColorSample::*component) {
+            const double x=double(center)+offset;
+            const auto a=static_cast<std::size_t>(x);
+            return byte(std::lerp(pixels[a].*component,pixels[a+1].*component,x-a));
+        };
+        rgb[3*i]=channel(-offset,&ColorSample::r);
+        rgb[3*i+1]=channel(offset,&ColorSample::g);
+        rgb[3*i+2]=channel(offset,&ColorSample::b);
+    }
+}
+
+std::array<unsigned char,3> earth_color(double latitude_deg,double longitude_deg) {
+    if(!std::isfinite(latitude_deg)||!std::isfinite(longitude_deg)||
+       std::abs(latitude_deg)>90||std::abs(longitude_deg)>180)return {23,67,96};
+    const auto [land,grid]=earth_texture().sample(latitude_deg,longitude_deg);
+    const auto c=surface_color(land,grid,.78);
+    return {byte(c.r),byte(c.g),byte(c.b)};
 }
 
 MapViewport map_viewport(unsigned width,unsigned height,bool expanded) {

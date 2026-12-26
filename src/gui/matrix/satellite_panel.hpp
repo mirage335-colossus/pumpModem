@@ -66,6 +66,11 @@ public:
     static bool view_control(ui::Field f) {
         return f==ui::Field::satellite_projection||f==ui::Field::satellite_rotation;
     }
+    bool finish_rotation() {
+        if(!view_.finish_rotation())return false;
+        ++revision_;
+        return true;
+    }
     bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     // Returns true on a new presentation snapshot or tuning decision.

@@ -68,7 +68,7 @@ void satellite_clock_layout(const Application& app) {
           toggle.kind==ui::Kind::toggle&&std::string_view(toggle.help).find("Clear received")!=std::string_view::npos&&app.control(toggle).visible&&
           app.control(toggle).enabled&&app.field(toggle.field).checked,
           "Auto clock should have a single default-on control on Screensaver");
-    for(const int width:{880,1040,1244,1700,1849,1850,1920}) {
+    for(const int width:{880,1040,1130,1131,1244,1700,1920,1999,2000}) {
         const auto frame=[&](const auto& c){return app.control_layout(c,width,760).frame;};
         const auto saving=frame(row(F::automatic_file_saving)),box=frame(toggle);
         const auto simple=frame(row(F::simple_mode)),mode=frame(row(F::fast_mode)),developer=frame(row(F::developer_mode));
@@ -214,8 +214,6 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     app.start();
     satellite_clock_layout(app);
     const auto& clock=row(F::satellite_auto_clock);
-    app.toggle(clock,false);
-    check(!app.field(clock.field).checked,"Screensaver could not disable automatic clock updates");
     const auto& map=declaration([](const auto& c){return c.page==P::screensaver&&c.bitmap==ui::Bitmap::legacy_sat_map;});
     const auto& list=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::legacy_sat_passes;});
     check(app.page()==P::screensaver&&app.idle_view()&&app.control(map).visible&&app.control(list).visible&&
@@ -227,10 +225,37 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
         std::this_thread::sleep_for(42ms);
         check(!app.tick()&&app.bitmap(map).revision==scene,"Idle map repainted at modem cadence");
     }
-    for(const auto projection:{"globe","flat"}) {
-        app.select(F::legacy_sat_projection,projection);
-        check(app.tick()&&app.bitmap(map).pannable==(std::string_view(projection)=="globe"),
+    const auto& terrain=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::screensaver_terrain;});
+    check(app.field(F::legacy_sat_projection).options.size()==11&&!app.control(terrain).visible&&
+          list.list_row_height==40,"Incomplete Screensaver views or expanded forecast rows");
+    for(const std::string_view projection:{"globe","sky","N","NE","E","SE","S","SW","W","NW","flat"}) {
+        app.select(F::legacy_sat_projection,std::string(projection));
+        check(app.tick()&&app.field(F::legacy_sat_projection).selected==projection&&
+              app.bitmap(map).pannable==(projection=="globe"||projection=="sky")&&
+              app.control(terrain).visible==(projection=="globe"),
               "Screensaver did not apply the projection");
+        if(projection=="globe") {
+            satellite_clock_layout(app);
+            const auto revision=app.bitmap(map).revision;
+            app.select(terrain,"50");
+            check(app.field(terrain.field).selected=="50"&&app.bitmap(map).revision!=revision,
+                  "Terrain control did not repaint the globe");
+            app.tick();
+            const auto press=app.bitmap(map).revision,initial=app.revision();
+            app.bitmap_pointer(map,160,110,320,220,false,press,false,true);
+            app.bitmap_pointer(map,180,110,320,220,true,press,false,true);
+            check(app.tick()&&app.revision()!=initial&&app.bitmap(map).revision!=press,
+                  "Globe drag waited for the idle orbit refresh");
+            const auto drag=app.bitmap(map).revision;
+            app.bitmap_pointer(map,194,116,320,220,true,drag,false,true);
+            check(app.tick()&&app.bitmap(map).revision!=drag,"Second drag frame was throttled");
+            const auto preview=app.bitmap(map).revision,moving=app.revision();
+            // A drag need not generate a release click. The final sample
+            // alone must trigger one full-detail frame, then return to idle.
+            std::this_thread::sleep_for(170ms);
+            check(app.tick()&&app.bitmap(map).revision!=preview&&app.revision()!=moving&&!app.tick(),
+                  "Globe did not settle to one detailed frame after motion");
+        }
         for(const auto size:{app.window_sizing(),WindowSizing{ui::legacy_min_width,ui::legacy_min_height}}) {
             const auto image=app.control_layout(map,size.width,size.height).frame;
             const auto passes=app.control_layout(list,size.width,size.height).frame;
@@ -238,6 +263,19 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
                   (image.x+image.w<passes.x||image.y+image.h<passes.y),"Map or passes obscured");
         }
     }
+    const auto& scrub=declaration([](const auto& c){return c.page==P::screensaver&&c.field==F::legacy_sat_history;});
+    app.select(F::legacy_sat_projection,"sky");
+    app.scroll(scrub,7200,true);
+    app.scroll(scrub,7200,false);
+    app.tick();
+    const auto released=app.bitmap(map);
+    std::this_thread::sleep_for(1050ms);
+    check(app.tick()&&app.bitmap(map).revision!=released.revision&&app.bitmap(map).caption!=released.caption,
+          "Screensaver planetarium did not play after a scrub release with the receiver clock stopped");
+    app.scroll(scrub,0,false);
+    app.tick();
+    app.toggle(clock,false);
+    check(!app.field(clock.field).checked,"Screensaver could not disable automatic clock updates");
     const auto& rows=app.field(list.field).records;
     const auto pass=std::ranges::find_if(rows,[](const auto& r){return r.enabled;});
     check(pass!=rows.end(),"Missing Screensaver forecast");

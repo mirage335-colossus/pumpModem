@@ -610,6 +610,9 @@ void supported_sizes() {
               "Audio volume labels overlap the preceding modem controls or waterfall");
         const auto active_slot=[](Slot slot) {
             switch(slot) {
+            // Screensaver lays these out in Application::control_layout.
+            // test_satellite_transceiver checks both header arrangements.
+            case Slot::automatic_file_saving:case Slot::satellite_auto_clock:case Slot::simple_mode:
             case Slot::reserved_legacy_history:case Slot::reserved_legacy_gpu:
             case Slot::transceiver_scale:case Slot::transceiver_gain:
             case Slot::legacy_console_dial:case Slot::legacy_rig:case Slot::legacy_console_sideband:
@@ -639,7 +642,7 @@ void supported_sizes() {
             if(active_slot(slot))
                 check(rect.w>0&&rect.h>0&&contains_desktop_slot(size,slot,rect),
                       "A surviving modem control falls outside its window or scrollable suite content");
-            else check(rect==Rect{},"A retired control retained reserved desktop space");
+            else check(rect==Rect{},"A hidden or retired control reserved space on an operating page");
         }
         const auto mode=layout[Slot::fast_mode],gpu=layout[Slot::gpu];
         const auto developer=layout[Slot::developer_mode],shellcode=layout[Slot::shellcode_mode];

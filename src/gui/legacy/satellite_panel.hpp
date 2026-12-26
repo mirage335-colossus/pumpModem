@@ -74,6 +74,7 @@ public:
     void show_screensaver(bool value,std::optional<satellite::Site> station={},
                           std::optional<unsigned> radius={},std::uint64_t receiver=0);
     void poll_screensaver();
+    bool playing_map() const {return map_time_.playing();}
     double observation_utc() const;
     bool visible() const { return visible_; }
     bool tracking() const {
@@ -99,6 +100,7 @@ public:
     void seek_map(int position,bool dragging);
     bool map_reports(std::span<const MapPoint> points,std::uint64_t revision) {return map_.reports(points,revision);}
     bool map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right=false,bool expanded=false);
+    bool finish_rotation() {return map_.finish_rotation();}
     bool map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded=false) {
         return visible_&&map_.drag(x,y,w,h,revision,motion,expanded);
     }

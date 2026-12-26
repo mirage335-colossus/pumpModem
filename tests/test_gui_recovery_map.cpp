@@ -37,7 +37,7 @@ void anonymous_predictions_are_mapped_and_selectable() {
     check(map.caption().find("Visibility ≥ 5°")!=std::string::npos,
           "Unknown track map omitted geometric coverage context");
 
-    map.projection(true,home,unknown,{});
+    map.set_view("globe",home,unknown,{});
     matrix_ui::MapView view{true,home.latitude_deg,home.longitude_deg,1};
     const matrix_ui::SatelliteGlobe camera(width,height,view,{});
     const auto point=camera.project(camera.orbit,at->latitude_deg,at->longitude_deg,at->altitude_km);

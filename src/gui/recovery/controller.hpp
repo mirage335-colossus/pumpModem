@@ -30,7 +30,8 @@ public:
     BitmapSource bitmap() const;
     std::uint64_t map_revision() const;
     void map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right=false);
-    void map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion);
+    bool finish_rotation();
+    bool map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion);
     std::string caption() const;
 private:
     struct Impl;

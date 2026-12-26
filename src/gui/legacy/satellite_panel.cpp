@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "../satellite_views.hpp"
 #include "ft_calibration_quality.hpp"
 #include "ft_region.hpp"
 #include "ft_scan.hpp"
@@ -359,12 +360,9 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,matrix_ui::Satel
     gain.options=ui::satellite_gain_options();
     gain.selected="0";
     auto& projection=f(F::legacy_sat_projection);
-    projection.options={{"flat","2D map"},{"globe","3D globe"}};
+    projection.options=ui::satellite_projections();
     projection.selected="flat";
-    auto& rotate=f(F::legacy_sat_rotation);
-    rotate.options={{"rotate","Rotate"},{"home","Center station"},{"east","East 30°"},{"west","West 30°"},
-                    {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
-    rotate.selected="rotate";rotate.enabled=false;
+    ui::satellite_rotation_choices(f(F::legacy_sat_rotation),projection.selected);
     f(F::legacy_sat_history).scroll=map_time_.scroll();
     hardware_.use_local_defaults();
     setup_visibility();
@@ -675,6 +673,10 @@ void SatellitePanel::show_screensaver(bool value,std::optional<Site> station,
     tracking_=!value;
     if(value) {
         tab_=ui::Command::legacy_sat_passes;
+        auto& terrain=f(F::screensaver_terrain);
+        terrain.options={{"1","Terrain 1×"},{"10","Terrain 10×"},{"25","Terrain 25×"},{"50","Terrain 50×"}};
+        if(terrain.selected.empty())terrain.selected="10";
+        terrain.visible=f(F::legacy_sat_projection).selected=="globe";
         auto& orbit=f(F::satellite_orbit);
         orbit.options={{"leo","LEO"},{"geo","GEO"},{"leo-tunnel","LEO Tunnel"}};
         if(orbit.selected!="geo"&&orbit.selected!="leo-tunnel")orbit.selected="leo";
@@ -714,32 +716,35 @@ double SatellitePanel::observation_utc() const {
 void SatellitePanel::poll_screensaver() {
     if(!screensaver_||!visible_)return;
     const double utc=observation_utc();
-    if(!std::isfinite(utc)||utc<=0||(map_now_==utc&&map_.fresh(map_.revision())))return;
+    if(!std::isfinite(utc)||utc<=0)return;
+    if(map_now_==utc&&map_.fresh(map_.revision())) {
+        if(map_time_.advance()) {
+            f(F::legacy_sat_history).scroll=map_time_.scroll();
+            render_map();
+        }
+        return;
+    }
     refresh_predictions(utc);
     map_now_=utc;
     map_minimum_=std::stod(f(F::legacy_sat_minimum).selected);
     map_positions_.clear();
     const auto orbit_filter=f(F::satellite_orbit).selected;
+    // The renderer and pass list group by NORAD. Keep all mode entries
+    // for the larger A/B Doppler bound, preferring the packet label for ISS
+    // when Tunnel is included.
+    const auto add=[&](std::size_t index,int norad,std::string_view name) {
+        if(const auto orbit=orbits_.find(norad);orbit!=orbits_.end())
+            if(auto p=adjusted_position(orbit->second,utc,site_,tracking_fit(norad,utc)))
+                map_positions_.push_back({index,*p,true,norad,name});
+    };
     if(orbit_filter=="leo-tunnel") {
         const auto relays=tunnel::relays();
-        for(std::size_t i=0;i<relays.size();++i) {
-            const auto& relay=relays[i];
-            const auto orbit=orbits_.find(relay.norad);
-            if(orbit==orbits_.end())continue;
-            const auto p=adjusted_position(orbit->second,utc,site_,tracking_fit(relay.norad,utc));
-            if(p)map_positions_.push_back({catalog().size()+i,*p,true,relay.norad,relay.name});
-        }
-    } else {
-        const bool geo=orbit_filter=="geo";
-        for(std::size_t i=0;i<catalog().size();++i) {
-            const auto& mode=catalog()[i];
-            if(mode.geostationary()!=geo)continue;
-            const auto orbit=orbits_.find(mode.norad);
-            std::optional<Position> p;
-            if(orbit!=orbits_.end())
-                p=adjusted_position(orbit->second,utc,site_,tracking_fit(mode.norad,utc));
-            if(p)map_positions_.push_back({i,*p,true,mode.norad,mode.name});
-        }
+        for(std::size_t i=0;i<relays.size();++i)
+            add(catalog().size()+i,relays[i].norad,relays[i].name);
+    }
+    for(std::size_t i=0;i<catalog().size();++i) {
+        const auto& mode=catalog()[i];
+        if(mode.geostationary()==(orbit_filter=="geo"))add(i,mode.norad,mode.name);
     }
     const bool previewing=map_time_.selection().has_value();
     map_time_.update(utc,utc);
@@ -778,7 +783,7 @@ bool SatellitePanel::operator_audio_tx() const {
 void SatellitePanel::render_map() {
     const auto preview=map_time_.selection();
     // Keep the radio's live positions intact. A view change must be immediate
-    // even on a paused preview and must never change the tracked target.
+    // even during a preview and must never change the tracked target.
     std::span<const SatelliteMap::Location> pins=map_positions_;
     std::vector<SatelliteMap::Location> filtered;
     if(!screensaver_) {
@@ -1336,6 +1341,15 @@ void SatellitePanel::scan_finish() {
 }
 bool SatellitePanel::select(F field,std::string_view value) {
     if(!visible_)return false;
+    if(screensaver_&&field==F::screensaver_terrain) {
+        auto& terrain=f(field);
+        if(!terrain.visible||terrain.selected==value)return false;
+        const auto choice=std::ranges::find(terrain.options,value,&ui::Option::id);
+        if(choice==terrain.options.end())return false;
+        terrain.selected=value;
+        map_.terrain(std::stod(choice->id));
+        return true;
+    }
     if(screensaver_&&field==F::satellite_orbit) {
         auto& orbit=f(field);
         if((value!="leo"&&value!="geo"&&value!="leo-tunnel")||orbit.selected==value)return false;
@@ -1424,9 +1438,9 @@ bool SatellitePanel::select(F field,std::string_view value) {
             [&](const auto& option){return option.enabled&&option.id==value;}))return false;
         if(field==F::legacy_sat_projection) {
             state.selected=value;
-            const bool globe=value=="globe";
-            map_.projection(globe,site_,orbits_,map_adjustments());
-            f(F::legacy_sat_rotation).enabled=globe;
+            map_.set_view(value,site_,orbits_,map_adjustments());
+            ui::satellite_rotation_choices(f(F::legacy_sat_rotation),value);
+            if(screensaver_)f(F::screensaver_terrain).visible=value=="globe";
             if(screensaver_&&map_now_)update_passes();
         } else map_.rotate(value,site_);
         return true;

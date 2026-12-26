@@ -50,7 +50,8 @@ coverage planning. The footprint alone cannot establish relay availability.
 Set the radius beside **Uplink (Self)** to your location uncertainty.
 The default is 5 miles. For either station, choose from quick picks, search
 the full offline catalog under **Filter locations** or browse by region and
-country. Developer mode also allows latitude and longitude entry in degrees.
+country. All operators can also enter latitude and longitude in degrees
+on the full map.
 South and west are negative. Tunnel updates coordinates as you edit. Changing the
 filter preserves both selections. Escape or **Back to Satellite** returns
 to the compact map.

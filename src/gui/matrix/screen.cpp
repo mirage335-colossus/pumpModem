@@ -211,9 +211,9 @@ std::array<Control,2> satellite_view_choices() {
     };
     return {
         choice(Field::satellite_projection,"Map view",
-            "Choose 2D map or 3D globe at true scale. Drag to rotate the globe or use Rotate. Click a satellite to toggle it."),
-        choice(Field::satellite_rotation,"Rotate globe",
-            "Turn the view in steps or center on your station. You can also drag either globe.")
+            "Show the world, globe, local sky or a satellite footprint with the chosen compass bearing up. Click a satellite to toggle it."),
+        choice(Field::satellite_rotation,"Rotation",
+            "Rotate the globe or sky in steps or by dragging. Sky bearings are from Self.")
     };
 }
 
@@ -325,17 +325,17 @@ void add_satellite_screen(std::vector<Control>& controls) {
     map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
     add(map,{0,125,545,151});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
-        "Preview the next 24 hours or revisit completed simulation time. Follow returns to the receiver clock. Only the map moves.");
+        "Drag to preview the next 24 hours or revisit history. Release for 1× playback. Follow receiver returns to the receiver clock.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     history.wheel_step=60;
     add(history,{0,278,545,22});
     auto [projection,rotate]=satellite_view_choices();
-    add(projection,{0,302,105,22});
-    add(rotate,{105,302,100,22});
-    button(C::satellite_follow,{205,302,199,22},"Follow receiver",
+    add(projection,{0,302,144,22});
+    add(rotate,{144,302,143,22});
+    button(C::satellite_follow,{287,302,178,22},"Follow receiver",
         "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "R is the nominal FSK radius in km. The GEO map shows visibility above 5° even without an equipped station. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
+        "FT is public FT4 contacts per reported run (Dec 2026), or a qualitative rating. R is the nominal FSK radius in km. The GEO map shows visibility above 5° even without an equipped station. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_offset,{953,76,247,28},"Uplink Δ Hz",

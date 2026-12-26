@@ -37,7 +37,7 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     Control map{Kind::bitmap};
     map.bitmap=Bitmap::legacy_sat_map;map.scope=ScreenScope::legacy;
     map.hide_label=true;map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.help="Drag the globe to rotate. Select a satellite or right-click to set your station. Escape returns to Satellite.";
+    map.help="Drag the globe or sky to rotate. Select a satellite or right-click on Earth to set your station. Escape returns to Satellite.";
     map.placement={.left=8,.top=64,.right=8,.bottom=32};map.instance=1;
     Control back{Kind::action,Field::count,Command::dismiss_overlay};
     back.scope=ScreenScope::legacy;back.label="Back to Satellite";
@@ -51,13 +51,13 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
         view.controls.push_back(c);
     };
     choice(Field::legacy_sat_projection,169,"Map view");
-    choice(Field::legacy_sat_rotation,341,"Rotate globe");
+    choice(Field::legacy_sat_rotation,341,"Rotation");
     choice(Field::legacy_sat_orbit,513,"Orbit");
     choice(Field::legacy_sat_radius,685,"Uplink (Self) radius");
     Control timeline{Kind::scrollbar,Field::legacy_sat_history};
     timeline.scope=ScreenScope::legacy;timeline.purpose=ControlPurpose::presentation;
     timeline.horizontal_scrollbar=true;timeline.wheel_step=60;timeline.label="Map time";
-    timeline.help="Drag right to preview the next 24 hours. Drag to the left edge for the live map.";
+    timeline.help="Drag right to preview the next 24 hours. Release to play at 1×. The left edge returns to live time.";
     timeline.placement={.left=8,.right=8,.bottom=7,.height=19,.anchor_bottom=true};
     timeline.instance=static_cast<unsigned>(view.controls.size()+1);
     view.controls.push_back(timeline);
@@ -126,8 +126,8 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
         if(self||!tunnel)item(Kind::choice,tunnel?F::tunnel_radius:self?F::satellite_radius:F::satellite_rx_radius,
             C::none,self?"Uplink (Self) radius":"Reception radius",radius_x,y,110,
             self?"Uncertainty in your location. Choose Exact site only for known coordinates.":"Schedule for reception across this area.");
-        // Hide manual entry as a unit, including its captions and Apply buttons.
-        const auto coordinates_begin=view.controls.size();
+        // Full-window maps keep precise coordinate entry available in ordinary
+        // mode, alongside the map placement and preset controls.
         item(Kind::label,F::count,C::none,"Latitude °",latitude_label_x,y,70);
         item(Kind::text,lat,C::none,self?"Self latitude":"Other latitude",latitude_text_x,y,tunnel?116:82,"Degrees north. Use negative values south of the equator.");
         item(Kind::label,F::count,C::none,"Longitude °",longitude_label_x,y,80);
@@ -141,7 +141,6 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
                      "Antenna elevation above mean sea level in metres. Clear or type Auto to use the terrain estimate.");
             }
         } else if(self)item(Kind::label,F::count,C::none,"Coordinates update as you edit",apply_x,y,275);
-        for(auto i=coordinates_begin;i<view.controls.size();++i)view.controls[i].developer_only=true;
         if(!self) {
             if(tunnel)item(Kind::action,F::count,C::tunnel_clear_down,"Clear downlink",radius_x,y,110,
                            "Restore local visibility planning.");
@@ -156,15 +155,15 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     Control history{Kind::scrollbar,Field::satellite_history};
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
     history.horizontal_scrollbar=true;history.wheel_step=60;history.label="Map time";
-    history.help="Review simulation history or preview the next 24 hours. Only the map moves.";
+    history.help="Review history or preview the next 24 hours. Release for 1× playback, or follow at the receiver marker.";
     Control follow{Kind::action,Field::count,Command::satellite_follow};
     follow.scope=ScreenScope::matrix;follow.label="Follow receiver";
     follow.help="Return to the current live or processed simulation time.";
     follow.placement={.right=8,.bottom=7,.width=144,.height=22,.anchor_right=true,.anchor_bottom=true};
     auto [projection,rotate]=matrix_ui::satellite_view_choices();
-    projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};
-    rotate.placement={.left=113,.bottom=7,.width=92,.height=22,.anchor_bottom=true};
-    history.placement={.left=213,.right=160,.bottom=7,.height=21,.anchor_bottom=true};
+    projection.placement={.left=8,.bottom=7,.width=144,.height=22,.anchor_bottom=true};
+    rotate.placement={.left=160,.bottom=7,.width=144,.height=22,.anchor_bottom=true};
+    history.placement={.left=312,.right=160,.bottom=7,.height=21,.anchor_bottom=true};
     for(auto& c:{projection,rotate,history,follow})add(c);
     return view;
 }

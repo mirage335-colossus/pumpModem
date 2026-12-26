@@ -1396,7 +1396,7 @@ void screensaver_presentation() {
             selector->x()+selector->w()<simple->x()&&simple->x()+simple->w()<orbit->x(),
             "Missing Screensaver defaults or overlapping controls");
     const auto settle=[&] {
-        const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+        const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(170);
         while(std::chrono::steady_clock::now()<until)Fl::wait(.005);
     };
     simple->value(1);simple->do_callback();settle();
@@ -1406,20 +1406,31 @@ void screensaver_presentation() {
     require(developer->visible_r()&&selector->size()==10&&literal_menu_text(selector->text(4))=="Satellite Matrix",
             "Leaving Simple mode failed to restore the native selector");
     require(orbit->size()==4&&literal_menu_text(orbit->text(2))=="LEO Tunnel","Tunnel orbit selector missing");
-    orbit->picked(orbit->menu()+2);app.application.tick();Fl::check();
+    orbit->picked(orbit->menu()+2);settle();
     require(app.application.field(F::satellite_orbit).selected=="leo-tunnel","Tunnel view failed");
-    orbit->picked(orbit->menu()+1);app.application.tick();Fl::check();
+    orbit->picked(orbit->menu()+1);settle();
     require(app.application.field(F::satellite_orbit).selected=="geo","Screensaver GEO selection failed");
-    orbit->picked(orbit->menu());app.application.tick();Fl::check();
-    projection->picked(projection->menu()+1);app.application.tick();Fl::check();
+    orbit->picked(orbit->menu());settle();
+    projection->picked(projection->menu()+1);settle();
     require(app.application.field(F::legacy_sat_projection).selected=="globe","Screensaver globe selection did not reach the shared view");
-    projection->picked(projection->menu());app.application.tick();Fl::check();
+    auto* terrain=find_choice(*window,"Terrain 1×",find_choice);
+    require(terrain&&terrain->active_r(),"Terrain choice missing on Screensaver globe");
+    require(projection->size()==12&&literal_menu_text(projection->text(2))=="Planetarium",
+            "Missing Planetarium or compass projections");
+    terrain->picked(terrain->menu()+2);settle();
+    require(app.application.field(F::screensaver_terrain).selected=="25","Cannot choose terrain scale");
+    projection->picked(projection->menu()+2);settle();
+    require(!terrain->visible_r()&&app.application.field(F::legacy_sat_projection).selected=="sky"&&
+            find_choice(*window,"Rotate",find_choice),"Planetarium lost rotation or retained terrain controls");
+    projection->picked(projection->menu()+10);settle();
+    require(app.application.field(F::legacy_sat_projection).selected=="NW","Northwest projection not selectable");
+    projection->picked(projection->menu());settle();
     require(app.application.field(F::legacy_sat_projection).selected=="flat","Screensaver map selection did not reach the shared view");
     const auto& rows=app.application.field(F::legacy_sat_passes).records;
     const auto pass=std::ranges::find_if(rows,[](const auto& row){return row.enabled;});
     require(pass!=rows.end()&&passes->selected,"Screensaver has no selectable predicted passes");
     const auto pass_id=pass->id;
-    passes->selected(pass_id);app.application.tick();Fl::check();
+    passes->selected(pass_id);settle();
     require(app.application.field(F::legacy_sat_passes).selected==pass_id&&
         app.application.field(F::fast_mode).selected=="screensaver","Pass preview changed the modem selection");
 }
@@ -2258,8 +2269,8 @@ void fast_mode_visibility() {
         require(app.application.page()==ui::Page::legacy_trust&&generate&&generate->visible_r()&&
             quarantine&&quarantine->visible_r(),"Legacy trust controls are unavailable");
         capture_fast_layout(*window,"legacy-trust");
-        auto* map=find_button(*window,"World map");
-        require(map&&map->visible_r(),"Legacy World map tab is missing");
+        auto* map=find_button(*window,"World Map PNT");
+        require(map&&map->visible_r(),"Legacy World Map PNT tab is missing");
         map->do_callback();refresh();
         auto* clear_map=find_button(*window,"Clear map");
         auto* contestia=find_button(*window,"Contestia");

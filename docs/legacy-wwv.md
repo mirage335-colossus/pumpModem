@@ -12,7 +12,7 @@ second. The minute begins with no subcarrier pulse. Six long markers
 separate the date fields. The transmitted date describes the minute's
 beginning, even though its full code is received almost a minute later.
 
-Choose a WWV/WWVH entry in **World map → Time signal** or **Frequencies →
+Choose a WWV/WWVH entry in **World Map PNT → Time signal** or **Frequencies →
 Time** to enable this receiver. Entering the same frequency manually leaves
 broadcast time decoding off. For the AM entry, use AM or AM-D on the
 IC-7100 and send AF audio to the application. Select

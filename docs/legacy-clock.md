@@ -9,7 +9,7 @@ sample boundary. The signed correction advances that reference to the
 time of review. The RX instant can consequently be almost a minute old
 even on a live signal. Long error messages take priority over the timestamp.
 
-The [World map receiver](legacy-world-map.md#review-a-radio-time-correction)
+The [World Map PNT receiver](legacy-world-map.md#review-a-radio-time-correction)
 also shows acquisition before a calendar is available. Elapsed audio,
 marker patterns, provisional frames and unverified partial time codes
 cannot authorize a correction. A capture gap or a new preset discards
@@ -217,10 +217,10 @@ you cannot tolerate those risks.
 For an operator-tuned ATS Mini V4 use the [WWV guide](#ats-mini-v4-wwv-guide).
 The following automatic radio controls apply to the IC-7100.
 
-On **Legacy Modem → World map**, choose a scope and a precision target,
+On **Legacy Modem → World Map PNT**, choose a scope and a precision target,
 then **Scan time · IC-7100**. The scan uses direct USB control and the
 paired codec for a receive-only scan. **Stop time scan** or leaving
-World map ends it early. The **Time** and **Frequency** panels show the
+World Map PNT ends it early. The **Time** and **Frequency** panels show the
 two sets of results. Switching between them keeps the scan running.
 Check the site shown below the map before starting. Change it
 by applying the local station on Legacy Satellite. A saved station is
@@ -259,7 +259,7 @@ system clock unchanged.
 
 ### Local 10 MHz reference
 
-Check **10 MHz ref** at the bottom left of **World map** before starting
+Check **10 MHz ref** at the bottom left of **World Map PNT** before starting
 **Scan time · IC-7100** if a locked GPS-disciplined oscillator (GPSDO) or
 atomic standard supplies a dominant, unmodulated 10 MHz signal at the
 receiver. The box starts off. It also works when a scan borrows the IC-7100
@@ -489,13 +489,13 @@ precise. Only explicit Time presets enable broadcast time decoding.
 
 ## FT time and FT frequency
 
-Open **Legacy Modem → World map** with **Satellite Tuning** on **Auto**.
+Open **Legacy Modem → World Map PNT** with **Satellite Tuning** on **Auto**.
 Check **Satellite FT4** if you want to prioritize usable passes, then click
 **Scan FT8/FT4**. Terrestrial FT8 and FT4 are always included. No Console
 profile, frequency list, active tracking session or manual radio change is
 needed. The scan temporarily uses a paired IC-7100 and its USB input, even
 from Manual. A forced tuning owner must release control first. Stop with
-the same button or leave World map to restore the previous setup.
+the same button or leave World Map PNT to restore the previous setup.
 
 The scan only receives. Decoded activity affects the order of local
 presets. A message cannot specify a tuning command, request a reply,
@@ -821,7 +821,7 @@ The ordinary receiver fit uses the following checks.
   Routine scans cannot establish the much tighter GPSDO model or prove
   that two oscillators share a reference.
 
-In **Developer mode**, open **Legacy Modem → World map → Prior calibration**
+In **Developer mode**, open **Legacy Modem → World Map PNT → Prior calibration**
 to declare independently established accuracy. Choose **IC-7100** for
 the same Free-run baseband and IC-7100 shift limits that selecting that
 radio loads. **No declaration** withdraws the claim. This control leaves
@@ -847,7 +847,7 @@ remain in memory until reset or exit, even when marked stale.
    receiver throughout. Leave enough headroom to avoid clipping. This is
    a manually tuned receive profile. It does not open a radio control port.
    Turning Developer mode off ends the guide and returns the profile to **Manual**.
-2. On **Legacy Modem → World map**, select **Quick + time** and click
+2. On **Legacy Modem → World Map PNT**, select **Quick + time** and click
    **Guide WWV**. Use **ALL** band and **USB** (upper sideband) on the
    radio. Tune the **dial shown**, initially 4,999,000 Hz for 5 MHz WWV.
    Keep a wide SSB passband, squelch open, and leave fine tuning and
@@ -1241,7 +1241,7 @@ have a separate fixed-size history of the latest 16 events between polls.
 Older annotations can roll off without affecting the latest fix. A time
 of day, tick sequence, HLA or BPL candidate, or extended WWVB symbol
 cannot supply a clock adjustment. The GUI renders its own labels from
-numeric fields for the World map and waterfall. They bypass chat, command,
+numeric fields for the World Map PNT and waterfall. They bypass chat, command,
 station and message processing.
 
 The native monitor tests check source and preset pairs, unsupported numeric

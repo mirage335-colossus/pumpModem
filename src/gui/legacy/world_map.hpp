@@ -1,5 +1,8 @@
 #pragma once
 #include "../bitmap.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -31,8 +34,23 @@ std::optional<std::size_t> map_hit(std::span<const MapPoint> points,
 
 // Orthographic globe in pixel coordinates. The center is the view direction,
 // with geographic north up and east to the right.
-struct EarthDisk {double x=0,y=0,radius=0,latitude_deg=0,longitude_deg=0;};
+struct EarthDisk {
+    double x=0,y=0,radius=0,latitude_deg=0,longitude_deg=0;
+    bool operator==(const EarthDisk&) const = default;
+};
 // Paint Earth and its thin atmospheric limb into an existing RGB row. Pixels
 // in space outside the limb are left untouched. left is the row's global x.
-void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb);
+// terrain_scale affects the rendered Earth relief only. stereo paints a
+// compact red/cyan anaglyph with bounded parallax for the apparent surface.
+void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb,
+               double terrain_scale,bool stereo);
+std::array<unsigned char,3> earth_color(double latitude_deg,double longitude_deg);
+// Pixel displacement for one eye. The red left-eye image shifts right for
+// positive depth, and the cyan right-eye image shifts left.
+inline double eye_offset(double depth_px,double radius_px) {
+    if(!(radius_px>0)||!std::isfinite(depth_px)||!std::isfinite(radius_px))return 0;
+    // Keep nearby surface details within a couple of pixels of each
+    // other. Preserve disparity above the surface for low Earth orbits.
+    return std::clamp(1.35*depth_px/std::max(80.,radius_px),-2.5,2.5);
+}
 }

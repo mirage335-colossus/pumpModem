@@ -208,6 +208,16 @@ void shared_ft_controls() {
             check(r.x+r.w<=f.x||f.x+f.w<=r.x||r.y+r.h<=f.y||f.y+f.h<=r.y,"Legacy full map controls overlap");
         frames.push_back(r);
     }
+    const auto projection=std::ranges::find(overlay->controls,F::legacy_sat_projection,&ui::Control::field);
+    check(projection!=overlay->controls.end(),"Legacy full map cannot switch projections");
+    app.select(*projection,"sky");
+    check(app.field(projection->field).selected=="sky"&&app.control(*rotation).enabled,
+          "Legacy full map cannot rotate the local sky");
+    app.select(*rotation,"east");
+    app.select(*projection,"NW");
+    check(app.field(projection->field).selected=="NW"&&!app.control(*rotation).enabled,
+          "Legacy full map did not lock compass north-west up");
+    app.select(*projection,"globe");
     app.select(*radius,"25");
     check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.page()==P::legacy_satellite&&
           app.field(F::legacy_sat_projection).selected=="globe"&&app.field(F::legacy_sat_radius).selected=="25",

@@ -2,6 +2,11 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+The [Sun and Moon calculations](planetarium-bodies.md),
+[bright planet positions](planetarium-planets.md) and
+[bright star references](planetarium-stars.md) support first-person
+antenna pointing from the local station.
+
 The [Satellite Recovery experiments](recovery-workbench.md) connect
 blind scans and fragment association to local revisit forecasts and
 held-out beacon and FT4 measurements.
@@ -200,6 +205,8 @@ after a frequency step and the limits of interleaving across each relay.
 **[Using Gpredict, TLE and OMM with Data Pump](satellite-integration.md)** — A guide from orbit import and pass prediction to the moving radio dial and the Matrix sample clock. For an offline check, start with the [annotated RS-44 element set](tle-and-omm.md#one-record-all-the-way-through) and [compare the Gpredict and Vallado results](tracking-comparison.md).
 
 **[Worldwide list of working SSB transponder satellites](operational-ssb-satellites.md)** — Six spacecraft and seven reported linear modes in the December 2026 survey. The catalog gives frequency pairs, sidebands, tracking IDs, availability conditions, recent reports and the evidence for disputed or retired entries.
+
+**[Public FT4 pass popularity evidence](ft-pass-popularity.md)** — Dated OscarWatch activity counts and limits behind the qualitative satellite labels, including the distinction between sparse evidence, mode incompatibility and a genuine zero.
 
 Could a small station with a fixed, broadly covering antenna and an IC-7100 send a weak page through an amateur SSB satellite without causing noticeable interference? **The predictable part of Doppler is a promising starting point. Dependable delivery and low impact remain separate, unproven hypotheses.** A useful service may be possible for selected paths and scheduled windows. The evidence here does not support a blanket claim of reliable anytime paging, a particular radiated power or a guaranteed number of days between orbit updates.
 

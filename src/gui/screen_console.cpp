@@ -124,7 +124,7 @@ const std::vector<PageDefinition>& pages() {
         {.id=Page::legacy_templates,.name="legacy-templates",.title="Templates",
          .tab_width=108,.scrollable=true},
         {Page::legacy_trust,"legacy-trust","Web of trust",false,125},
-        {Page::legacy_map,"legacy-map","World map",false,108},
+        {Page::legacy_map,"legacy-map","World Map PNT",false,150},
         {Page::legacy_radio,"legacy-radio","Frequencies",false,124},
         {.id=Page::legacy_practice,.name="legacy-practice",.title="Morse practice",
          .tab_width=142,.developer_only=true},
@@ -213,17 +213,19 @@ const std::vector<Control>& console_screen() {
         map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
         result.push_back(map);
         auto timeline=viewer(Kind::scrollbar,Field::legacy_sat_history,Bitmap::none,"Map time",
-            "Preview the next 24 hours. Return to the left edge to follow the current time.");
+            "Preview the next 24 hours. Release to play at 1×. The left edge returns to live time.");
         timeline.horizontal_scrollbar=true;timeline.wheel_step=60;result.push_back(timeline);
         auto passes=viewer(Kind::list,Field::legacy_sat_passes,Bitmap::none,"Predicted passes · next 24 hours",
-            "Select a pass to preview its peak on the map.");
+            "Select a pass to preview its peak. FT/run is public FT4 contacts per reported run (Dec 2026), or a qualitative rating.");
         passes.list_row_height=40;passes.scrollable=true;result.push_back(passes);
         result.push_back(viewer(Kind::choice,Field::satellite_orbit,Bitmap::none,"Orbit",
-            "Choose LEO, GEO or Satellite Tunnel relays for the map and pass list."));
+            "Choose LEO, GEO or all LEO spacecraft including Satellite Tunnel relays."));
         result.push_back(viewer(Kind::choice,Field::legacy_sat_projection,Bitmap::none,"Map view",
-            "Switch between the world map and the rotatable globe."));
+            "Choose a map, globe, your local sky, or a satellite footprint with the selected compass bearing up."));
         result.push_back(viewer(Kind::choice,Field::legacy_sat_rotation,Bitmap::none,"Rotation",
-            "Rotate the globe or drag it directly."));
+            "Turn the globe or sky here or drag directly on the display."));
+        result.push_back(viewer(Kind::choice,Field::screensaver_terrain,Bitmap::none,"Terrain",
+            "Exaggerate Earth relief on this globe only. Satellite altitudes and antenna bearings do not change."));
         auto recovery=[&](Kind kind,Field field,const char* label,const char* help,
                           Command command=Command::none) -> Control& {
             auto& c=result.emplace_back(Control{kind,field,command,Bitmap::none,Page::recovery,0,label});

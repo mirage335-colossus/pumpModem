@@ -2,11 +2,12 @@
 #include "ui_contract.hpp"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <optional>
 
 namespace datapump::gui {
-// The map cursor is an absolute UTC instant. Only the owner of the radio
-// or simulation clock can advance "now". The scrollbar measures seconds.
+// The scrollbar measures seconds. The receiver owns the live pivot.
+// Released previews advance at 1x, independent of receiver/DSP progress.
 class SatelliteTimeline {
     struct Range {
         double now=0,first=0;
@@ -15,15 +16,31 @@ class SatelliteTimeline {
     // Keep both ends still during a drag, even at 1000x simulation speed.
     std::optional<Range> drag_;
     std::optional<double> selected_;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point resumed_{};
 public:
     static constexpr int ahead=24*60*60;
-    void update(double now,double earliest) {
+    bool playing() const {return selected_.has_value()&&!drag_;}
+    // Advance in whole display seconds, carrying sub-second time across
+    // polls. Never derive playback speed from the simulated UTC clock.
+    bool advance(Clock::time_point wall=Clock::now()) {
+        if(!playing()||wall<=resumed_)return false;
+        const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(wall-resumed_);
+        if(!elapsed.count())return false;
+        resumed_+=elapsed;
+        *selected_+=double(elapsed.count());
+        return true;
+    }
+    void update(double now,double earliest,Clock::time_point wall=Clock::now()) {
+        advance(wall);
         if(now<range_.now)follow();
         range_={now,std::min(earliest,now)};
-        if(drag_&&earliest<now&&drag_->now<earliest)drag_.reset();
+        if(drag_&&earliest<now&&drag_->now<earliest)drag_=range_;
         if(selected_&&*selected_<range_.first) {
             if(range_.first==now)selected_.reset();
-            else selected_=range_.first;
+            else if(drag_)selected_=range_.first;
+            // During playback, retain the selected time even when the
+            // receiver evicts old observations. Only geometry remains.
         }
     }
     void follow() {drag_.reset();selected_.reset();}
@@ -34,18 +51,23 @@ public:
         const int pivot=axis.past(),maximum=pivot+ahead;
         // Quantize once from the same origin as the live marker. Rounding
         // the past and future separately makes a held cursor jitter by 1 s.
-        const int position=selected_?static_cast<int>(std::ceil(*selected_-axis.first)):pivot;
-        return {std::clamp(position,0,maximum),maximum,maximum/32};
+        const double position=selected_?std::ceil(*selected_-axis.first):pivot;
+        return {static_cast<int>(std::clamp(position,0.,double(maximum))),maximum,maximum/32};
     }
-    void seek(int position,bool dragging) {
+    void seek(int position,bool dragging,Clock::time_point wall=Clock::now()) {
         if(dragging&&!drag_)drag_=range_;
         const auto axis=drag_.value_or(range_);
         const int pivot=axis.past();
         position=std::clamp(position,0,pivot+ahead);
+        // Only an explicit seek to the receiver marker resumes following.
+        // The receiver passing a playing preview never captures it.
         if(position==pivot)selected_.reset();
         else selected_=std::max(range_.first,position<pivot?
             axis.first+position:axis.now+(position-pivot));
-        if(!dragging)drag_.reset();
+        if(!dragging) {
+            drag_.reset();
+            resumed_=wall;
+        }
     }
 };
 }

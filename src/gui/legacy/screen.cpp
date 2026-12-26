@@ -153,7 +153,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     map.purpose=ControlPurpose::presentation;
     add(map,{0,53,644,249});
     auto timeline=placed(Kind::scrollbar,F::legacy_sat_history,"Map time",Slot::none,page,
-        "Drag right to preview the next 24 hours. Drag to the left edge for the live map. The radio keeps tracking live.");
+        "Drag right to preview the next 24 hours. Release to play at 1×. The left edge returns to live time. The radio stays live.");
     timeline.purpose=ControlPurpose::presentation;timeline.horizontal_scrollbar=true;timeline.wheel_step=60;
     add(timeline,{0,303,644,17});
     auto tab=[&](C command,Rect cell,const char* label,const char* help) {
@@ -169,7 +169,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     list.list_row_height=40;list.scrollable=list.hide_label=true;
     add(list,{644,78,536,237});
     auto passes=placed(Kind::list,F::legacy_sat_passes,"Predicted passes",Slot::none,page,
-        "Station time, peak, duration and wait. Estimated start and peak RX Doppler uncertainties include orbit and site radius, shown separately in Hz. Hist. uses archived orbit comparisons. A dash means no reliable crossing. Select a pass to preview its peak. The radio stays live.");
+        "Station time, peak, duration and wait. Estimated start and peak RX Doppler uncertainties include orbit and site radius, shown separately in Hz. Hist. uses archived orbit comparisons. FT/run is public FT4 contacts per reported run (Dec 2026), or a qualitative rating. A dash means no reliable crossing. Select a pass to preview its peak. The radio stays live.");
     passes.list_row_height=40;passes.scrollable=passes.hide_label=true;
     passes.purpose=ControlPurpose::presentation;
     add(passes,{644,78,536,237});
@@ -206,7 +206,7 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     setting(Kind::choice,F::legacy_sat_orbit,{590,339,104,28},"Orbit",
         "Show LEO or GEO satellites on this Legacy map and in its pass list.");
     setting(Kind::choice,F::legacy_sat_projection,{694,339,157,28},"Map view",
-        "Switch between the world map and the rotatable globe.");
+        "Show the world, globe, local sky or a satellite footprint with the chosen compass bearing up. Drag the globe or sky to rotate.");
     button(C::legacy_sat_full_map,{851,339,156,28},"Full map","Expand the satellite map. Press Escape to return.");
     add(ft_slot(page),{1007,339,173,28});
     shared(Slot::legacy_ft_status,{590,369,590,22});

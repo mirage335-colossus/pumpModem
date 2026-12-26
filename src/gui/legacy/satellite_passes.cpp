@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "../satellite_ft_activity.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/tunnel/mission.hpp"
@@ -41,7 +42,7 @@ ui::Record columns(std::string id,std::string satellite,std::string start,std::s
         {std::move(start),86,0,131,height,12,tone,header},
         {std::move(peak),218,0,33,height,12,tone,header},
         {std::move(span),252,0,48,height,12,tone,header},
-        {std::move(until),303,0,-1,height,12,tone,header}},!header};
+        {std::move(until),303,0,43,height,12,tone,header}},!header};
 }
 
 }
@@ -96,7 +97,7 @@ void annotate(ui::Record& row,double rf,PassUncertainty estimate,bool now,bool w
         case PassUncertainty::mixed:text+="Fit/TLE";break;
         }
     }
-    row.cells.push_back({std::move(text),wide?490:5,wide?10:19,-2,20,12,ui::TextTone::muted});
+    row.cells.push_back({std::move(text),wide?550:5,wide?10:19,-2,20,12,ui::TextTone::muted});
 }
 }
 
@@ -205,7 +206,8 @@ void SatellitePanel::update_passes() {
     if(stale)note("old-elements","TLE over 7 days from epoch · check predictions",ui::TextTone::caution);
     const bool wide=screensaver_&&f(F::legacy_sat_projection).selected=="flat";
     rows.push_back(columns("head","Satellite","Start · next 24 h","Peak","Length","Wait",ui::TextTone::normal,true,wide));
-    if(wide)rows.back().cells.push_back({"Estimated uncertainty",490,10,-2,22,13,ui::TextTone::normal,true});
+    rows.back().cells.push_back({"FT/run",wide?490:347,wide?10:0,48,wide?22:40,12,ui::TextTone::normal,true});
+    if(wide)rows.back().cells.push_back({"Estimated uncertainty",550,10,-2,22,13,ui::TextTone::normal,true});
     const auto headings=rows.size();
     for(const auto& w:forecast_->windows) {
         const auto& pass=w.pass;
@@ -247,6 +249,8 @@ void SatellitePanel::update_passes() {
         if(grouped&&w.norad==7530)for(const auto& location:map_positions_)
             if(location.index<modes.size()&&(!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
+        rows.back().cells.push_back({std::string(public_ft_activity(w.norad)),wide?490:347,
+            wide?10:0,48,wide?22:20,12,ui::TextTone::muted});
         annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide,!orbits_.at(w.norad).published());
     }
     if(rows.size()==headings) {

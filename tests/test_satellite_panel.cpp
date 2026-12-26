@@ -296,6 +296,8 @@ void moving_globe() {
     check(panel.activate(C::satellite_set_site),"globe test station");
     panel.poll(utc,true,false,false);
     const auto old_rx=get(F::satellite_rx_latitude).text;
+    check(mode_row(get(F::satellite_list).records,0).cells.back().text=="FT 13",
+          "Matrix satellite list omitted the historical public FT activity marker");
     check(panel.activate(C::satellite_pick_tx)&&panel.picking_tx(),"could not arm 2D station placement");
     panel.poll(utc,true,false,false);
     const auto before_toggle=mode_row(get(F::satellite_list).records,0).cells[1].text;
@@ -312,6 +314,13 @@ void moving_globe() {
     panel.edit_position(F::satellite_longitude,std::to_string(station.longitude_deg));
     check(panel.activate(C::satellite_set_site),"could not restore globe test station");
     panel.poll(utc,true,false,false);
+    check(panel.select(F::satellite_projection,"sky")&&get(F::satellite_rotation).enabled&&
+          !panel.drag(400,200,801,401,panel.revision(),false,false)&&
+          panel.drag(420,200,801,401,panel.revision(),true,false)&&panel.select(F::satellite_rotation,"home"),
+          "Matrix local sky did not rotate");
+    check(panel.select(F::satellite_projection,"SE")&&!get(F::satellite_rotation).enabled&&
+          mode_row(get(F::satellite_list).records,0).cells[1].text==before_toggle,
+          "Matrix regional view did not lock the bearing or changed the mode");
     panel.select(F::satellite_projection,"globe");
     const auto off=[&] {return mode_row(get(F::satellite_list).records,0).cells[1].text.ends_with("OFF");};
     const auto center=[&](bool press) {
@@ -1081,13 +1090,37 @@ void accelerated_map() {
     get(F::matrix_source).selected="simulation";
     constexpr double t=1800000000.;
     SatelliteTimeline timeline;
-    timeline.update(t,t);
-    timeline.seek(3600,false);
+    using namespace std::chrono_literals;
+    const auto start=std::chrono::steady_clock::time_point{};
+    timeline.update(t,t,start);
+    timeline.seek(3600,true,start);
     for(double elapsed:{.125,.5,.875,1.,199.25,3600.375,3601.}) {
-        timeline.update(t+elapsed,t);
-        check(timeline.scroll().position==3600&&timeline.utc()==t+3600,
-              "fractional simulation steps moved a held map cursor");
+        timeline.update(t+elapsed,t,start+4s);
+        check(!timeline.playing()&&timeline.scroll().position==3600&&timeline.utc()==t+3600,
+              "fractional simulation steps moved the dragged cursor");
     }
+    timeline.seek(3600,false,start+4s);
+    timeline.update(t+4601,t,start+5050ms);
+    check(timeline.playing()&&timeline.utc()==t+3601&&timeline.scroll().position==3601,
+          "Released history cursor ran at simulation speed or included drag time");
+    check(!timeline.advance(start+5999ms)&&timeline.advance(start+6s)&&timeline.utc()==t+3602,
+          "A stalled decoder stalled the preview or dropped fractional wall time");
+    timeline.seek(timeline.scroll().maximum,false,start+6s);
+    timeline.update(t+4604,t,start+9s);
+    check(timeline.utc()==t+4604+86400,"Released future preview did not advance in real time");
+    timeline.follow();
+    check(!timeline.advance(start+15s)&&timeline.utc()==t+4604,"Follow kept playing a preview");
+    timeline.seek(4604,false,start+15s);
+    timeline.update(t+5604,t,start+16s);
+    check(!timeline.playing()&&timeline.utc()==t+5604,"Release at the pivot did not follow simulation");
+    timeline.seek(6300,false,start+16s);
+    timeline.update(t+6604,t,start+17s);
+    check(timeline.playing()&&timeline.utc()==t+6301,"Simulation caught and accelerated a preview");
+    timeline.update(t+8*86400,t+86400,start+702s);
+    check(timeline.utc()==t+6986&&timeline.scroll().position==0&&timeline.scroll().maximum==8*86400,
+          "Evicting old spots pulled the map along at simulation speed");
+    timeline.update(t+8*86400+1000,t+86400+1000,start+703s);
+    check(timeline.utc()==t+6987,"Expired history stopped playing at 1x");
     check(get(F::satellite_speed).selected=="1000","wrong startup speed");
     panel.poll(t,true,false,false);
     check(get(F::satellite_place).selected=="Cedar Park TX"&&get(F::satellite_latitude).text=="30.5129000"&&
@@ -1158,6 +1191,10 @@ void accelerated_map() {
     check(bar.enabled&&bar.scroll.maximum==8*86400&&bar.scroll.position==0&&
           panel.map_caption().find("2027-01-16 00:11:30 CST")!=std::string::npos,
           "expired drag range blocked review or exceeded the seven-day window");
+    check(panel.seek(0,false),"Could not play oldest retained map");
+    panel.poll(t+79190.5+606,true,false,false);
+    check(panel.map_caption().ends_with("Geometry only")&&bar.scroll.position==0,
+          "Expired preview inherited later observations or jumped to the oldest history");
     check(panel.activate(C::satellite_follow)&&panel.map_caption().starts_with("Following latest"),
           "cannot resume after seven-day window rollover");
 }
@@ -1196,8 +1233,8 @@ void simulated_reception() {
           !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
     check(panel.map_caption().starts_with("Preview")&&!panel.map_caption().ends_with(" · 0 grids")&&
           map_pixels(panel)!=held_preview,"missing held preview update: "+panel.map_caption());
-    check(get(F::satellite_history).scroll.position==3600,
-          "held preview cursor moved to "+std::to_string(get(F::satellite_history).scroll.position));
+    const auto cursor=get(F::satellite_history).scroll.position;
+    check(cursor>=3600&&cursor<=3608,"Preview ran ahead of elapsed wall time");
     const auto& report=get(F::satellite_status).text;
     check(report.find("By relay · decoded / in band")!=std::string::npos&&
           report.find(std::string(catalog()[2].name)+" · FT4 ")!=std::string::npos&&
@@ -2223,9 +2260,8 @@ void application() {
     for(auto f:{F::satellite_latitude,F::satellite_longitude,F::satellite_altitude,
                 F::satellite_rx_latitude,F::satellite_rx_longitude,F::satellite_radius,F::satellite_place}) {
         const auto c=std::ranges::find(ordinary->controls,f,&ui::Control::field);
-        const bool visible=f==F::satellite_radius||f==F::satellite_place;
-        check(c!=ordinary->controls.end()&&app.control(*c).visible==visible&&app.control(*c).enabled==visible,
-              "Incorrect standard Matrix full map coordinate controls");
+        check(c!=ordinary->controls.end()&&app.control(*c).visible&&app.control(*c).enabled,
+              "Matrix full map coordinate controls must remain editable in ordinary mode");
     }
     check(app.overlay_key({ui::Key::escape}),"Cannot exit ordinary full map");
     app.toggle(F::developer_mode,true);
@@ -2499,7 +2535,8 @@ void application() {
     }),"obsolete High pass dropdown remains on the Matrix satellite page");
     for(const auto& r:app.field(F::satellite_list).records) {
         if(!r.enabled)continue;
-        const auto& text=r.cells.back().text;
+        check(r.cells.size()==5&&r.cells.back().text.starts_with("FT "),"missing FT rating");
+        const auto& text=r.cells[3].text;
         check(text.find("High ")!=std::string::npos&&text.find(r.id=="mode-8"||r.id=="mode-9"||r.id=="mode-10"?"RX only":"10b ")!=std::string::npos,
               "incomplete prediction row");
     }

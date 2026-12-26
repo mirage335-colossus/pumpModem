@@ -1,5 +1,5 @@
 #include "satellite_map.hpp"
-#include "../matrix/satellite_globe.hpp"
+#include "../matrix/pointing.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -16,6 +16,7 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
     auto old_indices=std::move(indices_);
     auto old_pins=std::move(pins_);
     auto old_norads=std::move(norads_);
+    view_.observer=site;
     utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;unknown_=false;
     pins_.clear();indices_.clear();norads_.clear();
     for(const auto& item:positions) {
@@ -47,7 +48,7 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
     if(reuse&&indices_==old_indices&&norads_==old_norads&&old_pins.size()==pins_.size()) {
         for(std::size_t i=0;i<pins_.size();++i) {
             pins_[i].track=std::move(old_pins[i].track);
-            if(!pins_[i].track.empty())
+            if(!view_.sky&&!pins_[i].track.empty())
                 pins_[i].track.front()={pins_[i].latitude_deg,pins_[i].longitude_deg,pins_[i].altitude_km*1000.};
         }
     } else sample_tracks(orbits,adjustments);
@@ -101,20 +102,24 @@ void SatelliteMap::sample_tracks(const std::map<int,Orbit>& orbits,const std::ma
         },view_);
     }
 }
-void SatelliteMap::projection(bool globe,Site home,const std::map<int,Orbit>& orbits,
+void SatelliteMap::set_view(std::string_view id,Site home,const std::map<int,Orbit>& orbits,
                               const std::map<int,Adjustment>& adjustments) {
-    view_.globe=globe;
-    if(globe&&!oriented_) {
+    view_.projection(id);
+    view_.observer=home;
+    if(view_.globe&&!oriented_) {
         view_.latitude_deg=home.latitude_deg;view_.longitude_deg=home.longitude_deg;
         oriented_=true;
     }
-    // Both projections start at the time of the painted frame. Only the
-    // globe draws a complete period. Changing the camera never retunes.
+    // Resample the displayed arc without changing radio tuning.
     if(fresh_)sample_tracks(orbits,adjustments);
     drag_.reset();++revision_;
 }
 void SatelliteMap::rotate(std::string_view direction,Site home) {
-    if(direction=="home") {view_.latitude_deg=home.latitude_deg;view_.longitude_deg=home.longitude_deg;}
+    if(view_.sky) {
+        view_=matrix_ui::Pointing::facing(view_,pins_);
+        view_.rotate_sky(direction);
+    }
+    else if(direction=="home") {view_.latitude_deg=home.latitude_deg;view_.longitude_deg=home.longitude_deg;}
     else if(direction=="east")view_.longitude_deg+=30;
     else if(direction=="west")view_.longitude_deg-=30;
     else if(direction=="north")view_.latitude_deg+=20;
@@ -126,20 +131,19 @@ void SatelliteMap::rotate(std::string_view direction,Site home) {
 }
 bool SatelliteMap::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
     if(!motion)drag_.reset();
-    if(!view_.globe||x>=w||y>=h||w>16384||h>16384)return false;
+    if(!view_.rotatable()||x>=w||y>=h||w>16384||h>16384)return false;
     if(!motion) {
         const matrix_ui::SatelliteGlobe camera(w,h,view_,pins_);
         // Remember the painted pin on press. A release after another orbit
         // update cannot select a different station under the same pointer.
-        drag_=Drag{x,y,w,h,expanded,false,view_,90./std::max(1.,camera.surface.radius),
+        drag_=Drag{x,y,w,h,expanded,false,matrix_ui::Pointing::facing(view_,pins_,w,h),view_.sky?matrix_ui::Pointing::drag_step(w,h):90./std::max(1.,camera.surface.radius),
                    fresh(revision)?hit(x,y,w,h,expanded):std::nullopt};
         return false;
     }
     if(!drag_||drag_->w!=w||drag_->h!=h||drag_->expanded!=expanded)return false;
     drag_->moved=true;
     const auto& d=*drag_;
-    view_.longitude_deg=std::remainder(d.start.longitude_deg-(double(x)-d.x)*d.degrees_per_pixel,360.);
-    view_.latitude_deg=std::clamp(d.start.latitude_deg+(double(y)-d.y)*d.degrees_per_pixel,-90.,90.);
+    view_.drag_from(d.start,double(x)-d.x,double(y)-d.y,d.degrees_per_pixel);
     ++revision_;return true;
 }
 bool SatelliteMap::reports(std::span<const MapPoint> points,std::uint64_t revision) {
@@ -159,7 +163,7 @@ std::optional<std::size_t> SatelliteMap::hit(unsigned x,unsigned y,unsigned w,un
 }
 std::optional<std::size_t> SatelliteMap::target(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded) {
     const auto candidate=hit(x,y,w,h,expanded);
-    if(view_.globe&&drag_) {
+    if(view_.rotatable()&&drag_) {
         const auto d=*drag_;
         drag_.reset();
         if(d.moved||x!=d.x||y!=d.y||w!=d.w||h!=d.h||d.expanded!=expanded||candidate!=d.target)return {};
@@ -173,6 +177,7 @@ BitmapSource SatelliteMap::bitmap(bool expanded,unsigned radius_miles) const {
     return matrix_ui::satellite_map(pins_,site_,radius_miles,reports_,expanded,{},view_,utc_);
 }
 std::string SatelliteMap::caption() const {
+    if(view_.sky)return "Planetarium · Self · true azimuth and elevation · drag to rotate";
     const auto camera=view_.globe?"3D globe · ":std::string{};
     return camera+"Visibility ≥ "+std::to_string(int(minimum_deg_))+"° · "+std::to_string(reports_.size())+" Legacy reports";
 }

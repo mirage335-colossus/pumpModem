@@ -1,5 +1,6 @@
 #include "../src/gui/matrix/satellite_map.hpp"
 #include "../src/gui/matrix/satellite_globe.hpp"
+#include "../src/gui/matrix/planetarium.hpp"
 #include "../src/gui/legacy/world_map.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include <algorithm>
@@ -84,6 +85,17 @@ void globe() {
     for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
         check(render(source,260,475,format,false).pixels()==render(source,260,475,format,true).pixels(),
               "Partial damage changed globe rendering");
+    // Reuse the camera between paints. Relief changes must invalidate its
+    // background, while sunlight continues to follow the time cursor.
+    MapView relief=view;
+    auto frame=[&](double utc,bool tiled=false) {
+        return render(satellite_map(pins,{},5,{},true,{},relief,utc),w,h,PixelFormat::rgb24,tiled);
+    };
+    const auto initial=frame(1800000000.);
+    relief.terrain_scale=50.;
+    const auto changed=frame(1800000000.);
+    check(initial.pixels()!=changed.pixels()&&changed.pixels()==frame(1800000000.,true).pixels()&&
+          changed.pixels()!=frame(1800043200.).pixels(),"Globe cache retained stale terrain or sunlight");
     const MapView geo{true,0,0};
     const std::vector<MapSatellite> high{{"GEO",0,90,35786,true,false,0,{}}};
     const SatelliteGlobe large(w,h,geo,high);
@@ -148,11 +160,298 @@ void solar_shading() {
         check(view.latitude_deg<0?a==b:a[1]<b[1]-15,"Globe camera did not rotate sunlight with Earth");
     }
 }
+
+datapump::satellite::Site offset_site(datapump::satellite::Site origin,double bearing_deg,
+                                      double distance_rad,double altitude_m=0) {
+    constexpr double deg=std::numbers::pi/180.;
+    const double lat1=origin.latitude_deg*deg,lon1=origin.longitude_deg*deg;
+    const double bearing=bearing_deg*deg;
+    const double lat2=std::asin(std::sin(lat1)*std::cos(distance_rad)+
+        std::cos(lat1)*std::sin(distance_rad)*std::cos(bearing));
+    const double lon2=lon1+std::atan2(std::sin(bearing)*std::sin(distance_rad)*std::cos(lat1),
+        std::cos(distance_rad)-std::sin(lat1)*std::sin(lat2));
+    return {lat2/deg,std::remainder(lon2/deg,360.),altitude_m};
+}
+
+void pointing_geometry() {
+    constexpr unsigned w=501,h=401;
+    datapump::satellite::Site observer{68.2,179.6,312};
+    std::vector<MapSatellite> sats{
+        {"low",observer.latitude_deg,observer.longitude_deg,500,true,false,0,{}},
+        {"selected",72.1,-179.2,750,true,true,0,{}}
+    };
+    sats[1].coverage_rad=.24;
+    // Each of the eight zoom choices puts its named direction at the top.
+    // The round-trip also checks the inverse at a high-latitude date line.
+    for(int compass=0;compass<8;++compass) {
+        MapView view;
+        view.compass=compass;
+        view.observer=observer;
+        const Pointing camera(w,h,view,sats);
+        const auto center=camera.project(sats[1].latitude_deg,sats[1].longitude_deg);
+        check(std::hypot(center.x-camera.cx,center.y-camera.cy)<1e-6,
+              "Selected satellite did not own the regional map center");
+        const auto target=offset_site({sats[1].latitude_deg,sats[1].longitude_deg,0},
+                                      compass*45.,.035);
+        const auto projected=camera.project(target.latitude_deg,target.longitude_deg);
+        check(projected.y<camera.cy&&std::abs(projected.x-camera.cx)<1e-5,
+              "Compass orientation did not place requested bearing at north");
+        const auto inverse=camera.location(projected.x,projected.y);
+        check(inverse&&std::abs(inverse->latitude_deg-target.latitude_deg)<1e-7&&
+              std::abs(std::remainder(inverse->longitude_deg-target.longitude_deg,360.))<1e-7,
+              "Zoom-map inverse pick lost a date-line or compass bearing");
+    }
+
+    MapView no_selection;
+    no_selection.observer=observer;
+    auto unselected=sats;
+    unselected[1].active=false;
+    const Pointing highest(w,h,no_selection,unselected);
+    const auto highest_center=highest.project(sats[0].latitude_deg,sats[0].longitude_deg);
+    check(std::hypot(highest_center.x-highest.cx,highest_center.y-highest.cy)<1e-6,
+          "Regional map did not center the highest satellite when none is selected");
+
+    // At the equator, equal-latitude and equal-longitude satellites provide
+    // clean east and north azimuth checks. A same-location orbit is zenith.
+    datapump::satellite::Site equator{0,0,100};
+    MapView sky;
+    sky.sky=true;
+    sky.observer=equator;
+    const Pointing dome(w,h,sky,{});
+    const auto overhead=dome.look({0,0,1000000});
+    const auto east=dome.look({0,1,500000});
+    const auto north=dome.look({1,0,500000});
+    const auto far=dome.look({0,30,500000});
+    const auto horizon=dome.sky({0,0});
+    const auto below=dome.sky({0,-12});
+    const auto centre=dome.sky({0,dome.pitch_deg});
+    check(overhead.elevation_deg>89.99&&east.azimuth_deg>89&&east.azimuth_deg<91&&
+          (north.azimuth_deg<1||north.azimuth_deg>359)&&north.elevation_deg>0&&
+          far.elevation_deg<0,"Topocentric azimuth/elevation failed cardinal or horizon checks");
+    check(std::hypot(centre.x-dome.cx,centre.y-dome.cy)<1e-8&&horizon.y>.9*h&&horizon.y+17<h&&
+          below.y>horizon.y&&dome.sky({20,25}).x>dome.cx&&dome.sky({180,0}).z<0&&
+          std::abs(dome.sky_height(horizon.x,horizon.y))<1e-8&&
+          dome.sky_height(below.x,below.y)<0,"First-person horizon or handedness is wrong");
+    const Pointing narrow(595,128,sky,{});
+    const auto low=narrow.sky({0,0});
+    std::vector<MapSatellite> high{{"Overhead",0,0,500,true,true}};
+    const Pointing following(595,128,sky,high);
+    const auto zenith=following.sky({following.bearing_deg,90});
+    check(low.y>105&&low.y<111&&zenith.y>=10&&zenith.y<64,
+          "Shallow inline map lost the horizon or overhead satellite");
+    for(int i=0;i<6;++i)sky.rotate_sky("east");
+    const Pointing turned(w,h,sky,{});
+    check(turned.sky({0,30}).x<turned.cx&&std::abs(turned.sky({90,25}).x-turned.cx)<1e-7,
+          "Planetarium rotation did not turn the sky with the view");
+    auto manual=sky;
+    manual.drag_from(sky,15.,25.,1.);
+    check(manual.pitch_deg==MapView::horizon_pitch+25&&manual.azimuth_deg==75&&!manual.follow_sky,
+          "Vertical drag did not change elevation or release auto-follow");
+    manual.rotate_sky("zenith");
+    const Pointing upward(w,h,manual,{});
+    check(std::abs(upward.sky({60,90}).y-upward.cy)<1e-7,"Cannot look straight up");
+
+    // Focus is chosen from public display flags and does not alter observer
+    // geometry or pass prediction inputs.
+    check(std::isfinite(dome.radius)&&dome.radius>0&&
+          std::abs(dome.observer.latitude_deg-equator.latitude_deg)<1e-12&&
+          std::abs(dome.look({0,1,500000}).elevation_deg-east.elevation_deg)<1e-8,
+          "Planetarium lost the configured ground observer");
+}
+
+void celestial_references() {
+    using datapump::satellite::Site;
+    // Independent USNO altitude and azimuth checks. See planetarium-bodies.md.
+    auto near=[](Pointing::Look a,double az,double el) {
+        return std::abs(a.azimuth_deg-az)<.45&&std::abs(a.elevation_deg-el)<.45;
+    };
+    const auto texas=sky_bodies({32.976292,-96.582335,156},1712601792.5);
+    const auto sf=sky_bodies({37.76,-122.44,0},1741924542.);
+    check(texas&&near(texas->sun,188.8,64.4)&&near(texas->moon,188.8,64.4)&&texas->illuminated<.001&&
+          sf&&near(sf->moon,103.3,21.1)&&sf->sun.elevation_deg<0&&sf->illuminated>.999,
+          "Sun or Moon bearing, parallax or phase disagrees with USNO eclipse circumstances");
+    check(!sky_bodies({91,0,0},1712601792.5)&&!sky_bodies({},std::numeric_limits<double>::quiet_NaN()),
+          "Invalid sky epoch or observer accepted");
+    bool orion=false,dipper=false,crux=false;
+    sky_figures({30,168.33232,0},946728000.,[&](const SkyFigure& f) {
+        for(const auto& [a,b]:f.lines)check(a<f.stars.size()&&b<f.stars.size(),"Bad star index");
+        if(f.name=="Orion")orion=f.stars.size()>=7&&near(f.stars.front().look,180.,67.407);
+        if(f.name=="Big Dipper")dipper=f.stars.size()==7&&f.lines.size()==7;
+    });
+    sky_figures({-30,-93.81106,0},946728000.,[&](const SkyFigure& f) {
+        if(f.name=="Southern Cross")crux=near(f.stars.front().look,180.,56.901);
+    });
+    check(orion&&dipper&&crux,"Lost the urban asterisms or the J2000 meridian");
+    constexpr unsigned w=641,h=401;
+    MapView sky;sky.sky=true;sky.follow_sky=false;
+    sky.observer={30.5,-97.8,0};sky.azimuth_deg=130.;sky.pitch_deg=40;
+    constexpr double night=1798257600.,day=1798308000.;
+    const Pointing view(w,h,sky,{});
+    const Planetarium dark(view,night,w,h),bright(view,day,w,h);
+    check(dark.sun.z<0&&dark.stars.size()>=7&&
+          std::ranges::any_of(dark.captions,[](auto c){return c.name=="Orion";})&&
+          bright.sun.z>0&&bright.stars.empty(),"Local day, night or star visibility incorrect");
+    // Geometric alt/az from independent 2025-01-01 00 UTC ephemerides.
+    // See planetarium-planets.md for the source and rounding limits.
+    constexpr double epoch=1735689600.;
+    const Site greenwich{51.5,0,0};
+    const auto planets=sky_planets(greenwich,epoch);
+    check(near(planets[0].look,38.11,-55.91)&&near(planets[1].look,295.11,-35.17)&&
+          near(planets[2].look,136.97,56.37)&&near(planets[3].look,227.92,52.80)&&
+          near(planets[4].look,284.57,-21.25),"Bright-planet directions disagree with ephemerides");
+    sky.observer=greenwich;sky.azimuth_deg=180.;sky.pitch_deg=50.;
+    const Planetarium winter(Pointing(w,h,sky,{}),epoch,w,h);
+    check(std::ranges::count_if(winter.captions,[](auto c){return c.planet;})==2&&
+          std::ranges::any_of(winter.captions,[](auto c){return c.name=="Jupiter";})&&
+          std::ranges::any_of(winter.captions,[](auto c){return c.name=="Mars";}),
+          "Planetarium should show only Mars and Jupiter above this winter horizon");
+    sky.observer={30.5,-97.8,0};
+    // Point directly at each body and verify the disk reaches the actual bitmap.
+    const auto body_at=[&](Site site,double utc,Pointing::Look a) {
+        sky.observer=site;sky.azimuth_deg=a.azimuth_deg;sky.pitch_deg=a.elevation_deg;
+        const auto map=render(satellite_map({},site,5,{},true,{},sky,utc),w,h,PixelFormat::rgb24,false);
+        const auto c=rgb(map,w/2,h/2);
+        return c[0]>210&&c[1]>210&&c[2]>150;
+    };
+    check(body_at(sky.observer,day,sky_bodies(sky.observer,day)->sun)&&
+          body_at({37.76,-122.44,0},1741924542.,sf->moon)&&
+          body_at(greenwich,epoch,planets[3].look),"Sun, full Moon or Jupiter missing from sky");
+}
+
+void pointing_rendering() {
+    constexpr unsigned w=601,h=401;
+    constexpr double utc=1800000010.;
+    const datapump::satellite::Site home{30,-97,210};
+    MapView compass;
+    compass.observer=home;
+    compass.compass=1;
+    std::vector<MapSatellite> sat{{"RS-44",32,-95,800,true,true,2,
+        {{30,-97,800000},{31,-96,810000},{32,-95,800000}}}};
+    sat[0].coverage_rad=.35;
+    auto colored=render(satellite_map(sat,home,5,{},true,{},compass,utc),w,h,PixelFormat::rgb24,false);
+    auto blank=render(satellite_map({},home,5,{},true,{},MapView{.observer=home},utc),w,h,PixelFormat::rgb24,false);
+    check(colored.pixels()!=blank.pixels(),"Regional satellite view omitted the active track");
+    for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1}) {
+        const auto source=satellite_map(sat,home,5,{},true,{},compass,utc);
+        check(render(source,w,h,format,false).pixels()==render(source,w,h,format,true).pixels(),
+              "Compass zoom changed across tiled map damage");
+    }
+    MapView north_view;north_view.observer=home;north_view.compass=0;
+    const auto north_map=render(satellite_map(sat,home,5,{},true,{},north_view,utc),
+                                w,h,PixelFormat::rgb24,false);
+    check(north_map.pixels()!=colored.pixels(),"Compass dropdown did not rotate the regional map");
+
+    // Only objects above the observer's horizon belong in the planetarium.
+    const datapump::satellite::Site equator{0,0,100};
+    MapView sky;sky.sky=true;sky.observer=equator;
+    std::vector<MapSatellite> above{{"above",0,1,500,true,true,0,{{0,.5,500000},{0,1.5,500000}}}};
+    std::vector<MapSatellite> hidden{{"below",0,30,500,true,true,0,{{0,29,500000},{0,30,500000}}}};
+    const Pointing sky_camera(w,h,sky,above);
+    const auto at=sky_camera.look({above[0].latitude_deg,above[0].longitude_deg,
+                                   above[0].altitude_km*1000.});
+    const auto marker=sky_camera.sky(at);
+    check(at.elevation_deg>0&&satellite_hit(above,unsigned(std::lround(marker.x)),
+          unsigned(std::lround(marker.y)),w,h,true,sky)==0,
+          "Planetarium marker hit did not follow its topocentric sky position");
+    check(!satellite_site(unsigned(w/2),unsigned(h/2),w,h,true,sky,above),
+          "Planetarium click was treated as a ground coordinate");
+    auto empty_sky=render(satellite_map({},equator,5,{},true,{},sky,utc),w,h,PixelFormat::rgb24,false);
+    auto hidden_sky=render(satellite_map(hidden,equator,5,{},true,{},sky,utc),w,h,PixelFormat::rgb24,false);
+    check(hidden_sky.pixels()==empty_sky.pixels(),"Below-horizon satellite appeared in the planetarium");
+    MapView unknown;unknown.sky=true;
+    const auto no_site=render(satellite_map(above,{},5,{},true,{},unknown,utc),w,h,PixelFormat::rgb24,false);
+    const auto no_site_empty=render(satellite_map({}, {},5,{},true,{},unknown,utc),w,h,PixelFormat::rgb24,false);
+    check(no_site.pixels()==no_site_empty.pixels()&&!satellite_hit(above,unsigned(marker.x),unsigned(marker.y),w,h,true,unknown),
+          "A missing site created a spurious view from the equator");
+    for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1}) {
+        const auto source=satellite_map(above,equator,5,{},true,{},sky,utc);
+        check(render(source,w,h,format,false).pixels()==render(source,w,h,format,true).pixels(),
+              "Planetarium changed across tiled map damage");
+    }
+    auto sky_with_track=render(satellite_map(above,equator,5,{},true,{},sky,utc),w,h,PixelFormat::rgb24,false);
+    auto sky_without_track=above;
+    sky_without_track[0].track.clear();
+    auto point_only=render(satellite_map(sky_without_track,equator,5,{},true,{},sky,utc),w,h,PixelFormat::rgb24,false);
+    check(sky_with_track.pixels()!=point_only.pixels(),"Visible planetarium orbit arc was omitted");
+
+    // A second of simulated time should alter the transparent on-map clock
+    // while leaving the comparison window limited to its top-left overlay.
+    const auto clock_a=render(satellite_map({},home,5,{},true,{},MapView{.observer=home},utc),
+                              w,h,PixelFormat::rgb24,false);
+    const auto clock_b=render(satellite_map({},home,5,{},true,{},MapView{.observer=home},utc+1),
+                              w,h,PixelFormat::rgb24,false);
+    bool clock_changed=false;
+    const auto area=legacy_ui::map_viewport(w,h,true);
+    for(unsigned y=area.y;y<area.y+24&&!clock_changed;++y)for(unsigned x=area.x;x<area.x+280;++x)
+        if(rgb(clock_a,x,y)!=rgb(clock_b,x,y)){clock_changed=true;break;}
+    check(clock_changed,"On-map clock did not track a one-second preview step");
+
+    using legacy_ui::EarthDisk;
+    check(legacy_ui::eye_offset(1,100)>0&&legacy_ui::eye_offset(-1,100)<0&&
+          legacy_ui::eye_offset(1000,100)==2.5&&legacy_ui::eye_offset(-1000,100)==-2.5,
+          "Anaglyph disparity was not signed and bounded");
+    constexpr unsigned size=321;
+    const EarthDisk disk{160,160,145,20,-30};
+    auto relief_image=[&](double scale,bool stereo) {
+        BitmapImage image(size,size,PixelFormat::rgb24);
+        std::vector<unsigned char> row(size*3,7);
+        for(unsigned y=0;y<size;++y) {
+            std::fill(row.begin(),row.end(),7);
+            legacy_ui::earth_row(disk,0,y,row,scale,stereo);
+            image.blit(0,y,{size,1,row.size(),PixelFormat::rgb24,row.data()});
+        }
+        return image;
+    };
+    // At longitude 88° E, the north limb seen from 60° S crosses
+    // Tibet. A visible raised summit must be connected to the globe.
+    for(const bool stereo:{false,true}) {
+        std::vector<unsigned char> row(3*size,7);
+        bool space=false;
+        for(int y=16;y>=0;--y) {
+            std::fill(row.begin(),row.end(),7);
+            legacy_ui::earth_row({160,160,145,-60,88},0,unsigned(y),row,50,stereo);
+            const bool empty=row[480]==7&&row[481]==7&&row[482]==7;
+            check(!space||empty,"Floating terrain beyond the globe edge");
+            space|=empty;
+            if(y==10)check(!space,"No mountain relief above the sea-level limb");
+        }
+        check(space,"Exaggerated terrain extends past the expected bound");
+    }
+    const auto relief_one=relief_image(1,false);
+    const auto relief_many=relief_image(25,false);
+    const auto plain=relief_image(10,false);
+    const auto stereo=relief_image(10,true);
+    check(relief_one.pixels()!=relief_many.pixels()&&stereo.pixels()!=plain.pixels(),
+          "Terrain exaggeration or anaglyph globe rendering had no visible effect");
+    MapView drag;
+    drag.globe=true;
+    drag.drag_from(MapView{.globe=true},20.,-28.,1.);
+    const auto preview=satellite_map({},home,5,{},true,{},drag,utc);
+    const auto quick=render(preview,w,h,PixelFormat::rgb24,false);
+    check(drag.rotating&&quick.pixels()==render(preview,w,h,PixelFormat::rgb24,true).pixels()&&
+          drag.finish_rotation()&&!drag.finish_rotation(),"Globe drag lost tiled sampling or failed to settle");
+    const auto settled=satellite_map({},home,5,{},true,{},drag,utc);
+    check(quick.pixels()!=render(settled,w,h,PixelFormat::rgb24,false).pixels(),
+          "Globe preview did not return to detailed rendering");
+    // Also exercise partial rows within a single land-bearing eye pair.
+    const auto tiles=render(BitmapSource([&](const BitmapRequest& req,const BitmapSink& sink,bool) {
+        for(unsigned y=req.damage.y;y<req.damage.y+req.damage.height;++y) {
+            std::vector<unsigned char> row(req.damage.width*3,7);
+            legacy_ui::earth_row(disk,req.damage.x,y,row,10,true);
+            sink(req.damage.x,y,{req.damage.width,1,row.size(),PixelFormat::rgb24,row.data()});
+        }
+    }),size,size,PixelFormat::rgb24,true);
+    check(tiles.pixels()==stereo.pixels(),"Stereo globe had seams across partial damage");
+
+}
 }
 int main() {
     try {
         globe();
         solar_shading();
+        pointing_geometry();
+        celestial_references();
+        pointing_rendering();
         // Live and historical views both pass the displayed UTC. No points
         // may precede it, even when the simulation has advanced since seek.
         for(const double displayed:{1800000000.,1800000500.,1799990000.}) {

@@ -100,7 +100,8 @@ public:
     bool satellite_owns(ui::Field) const;
     void clear_map_spots();
     bool has_map_spots() const;
-    void satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool motion,bool expanded);
+    bool finish_rotation();
+    bool satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool motion,bool expanded);
     void satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     void close();
     bool ready_to_close() const;

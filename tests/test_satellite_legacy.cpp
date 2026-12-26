@@ -1,5 +1,6 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
 #include "../src/gui/legacy/ft_region.hpp"
+#include "../src/gui/satellite_ft_activity.hpp"
 #include "../src/gui/legacy/ft_scan.hpp"
 #include "../src/gui/satellite_clock_evidence.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
@@ -12,6 +13,7 @@
 #include "datapump/satellite/station_time.hpp"
 #include "datapump/satellite/terrain.hpp"
 #include "datapump/satellite/uplink.hpp"
+#include "datapump/tunnel/mission.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include "datapump/modem.hpp"
 #include "datapump/resampler.hpp"
@@ -951,7 +953,18 @@ void test_screensaver() {
     check(panel.select(F::satellite_orbit,"leo")&&field(F::legacy_sat_list).selected.empty()&&
           panel.select(F::legacy_sat_passes,pass_id),"LEO passes did not return after switching orbits");
     check(panel.select(F::satellite_orbit,"leo-tunnel"),"Could not select Tunnel orbits");
-    for(const auto name:{"ISS ARISS","SONATE-2","AO-129"}) {
+    std::set<int> expected_leo_ids;
+    for(const auto& mode:catalog())if(!mode.geostationary())expected_leo_ids.insert(mode.norad);
+    for(const auto& relay:tunnel::relays())expected_leo_ids.insert(relay.norad);
+    for(const int norad:expected_leo_ids) {
+        const auto& rows=field(F::legacy_sat_passes).records;
+        const auto prefix="pass-"+std::to_string(norad)+"-";
+        const auto pass_row=std::ranges::find_if(rows,[&](const auto& row){
+            return row.enabled&&row.id.starts_with(prefix);
+        });
+        check(pass_row!=rows.end(),"LEO Tunnel omitted physical spacecraft NORAD "+std::to_string(norad));
+    }
+    for(const auto name:{"ISS ARISS","SONATE-2","AO-129","RS-44 V/u","JO-97 U/v","SO-50 FM"}) {
         const auto& rows=field(F::legacy_sat_passes).records;
         const auto relay=std::ranges::find_if(rows,[&](const auto& row){
             return row.enabled&&row.cells.front().text.starts_with(name);
@@ -1019,6 +1032,13 @@ void test_gnss_station_application() {
 }
 
 void test_pass_list() {
+    using datapump::gui::public_ft_activity;
+    check(public_ft_activity(44909)=="13"&&public_ft_activity(43803)=="1.5"&&
+          public_ft_activity(43700)=="197"&&public_ft_activity(44881)=="V low"&&
+          public_ft_activity(39444)=="Rare"&&public_ft_activity(24278)=="—"&&
+          public_ft_activity(999999)=="?","Public activity must distinguish reports, limits and missing evidence");
+    for(const auto& m:catalog())check(public_ft_activity(m.norad)!="?","Missing FT guidance");
+    for(const auto& r:tunnel::relays())check(public_ft_activity(r.norad)=="—","Packet relay FT rating");
     using C=ui::Command;
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto field=[&](F f)->auto& {return fields[static_cast<std::size_t>(f)];};
@@ -1149,8 +1169,9 @@ void test_pass_list() {
     const auto& satellites=field(F::legacy_sat_list).records;
     const auto satellite=std::ranges::find(satellites,std::to_string(index_of(44909)),&ui::Record::id);
     check(first_pass!=list.records.end()&&satellite!=satellites.end()&&
-          first_pass->cells.size()==6&&satellite->cells.size()==5,
-          "Missing uncertainty line in the pass or satellite list");
+          first_pass->cells.size()==7&&row.cells.size()==7&&satellite->cells.size()==5,
+          "Missing uncertainty or public activity line in the pass list");
+    check(row.cells[5].text==public_ft_activity(44909),"Pass table omitted public FT activity");
     const auto uncertainty=first_pass->cells.back().text;
     check(uncertainty.starts_with("Start ±")&&uncertainty.find("s")!=std::string::npos&&
           uncertainty.find("Doppler ±")!=std::string::npos&&uncertainty.find("Hz")!=std::string::npos&&

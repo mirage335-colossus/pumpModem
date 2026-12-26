@@ -36,12 +36,14 @@ an armed Matrix transmission.
   transmissions. **Stop probes** returns to passive reception. Leaving
   the two modes for another modem disarms probes.
 
-Ordinary launches default to **Screensaver**, which shows the Legacy satellite
-map, rotatable globe and next 24 hours of passes without opening audio or
-radio devices. **Orbit** defaults to **LEO**. Choose **GEO** for geostationary
-satellites or **LEO Tunnel** for the digital relay satellites shared with
-Satellite Tunnel. These filters affect the map and pass list. The map shows
-global positions even when the station has no local pass. Changing orbit
+Ordinary launches default to **Screensaver**, which shows the
+[satellite views](#satellite-maps-and-antenna-pointing) and next 24 hours
+of passes without opening audio or radio devices. **Orbit** defaults to
+**LEO**. Choose **GEO** for geostationary satellites or **LEO Tunnel**
+to add Tunnel spacecraft to the full LEO list. A spacecraft listed by
+both services, such as the ISS, appears once. These filters affect the
+map and pass list. The world map shows global positions even when the
+station has no local pass. Changing orbit
 clears the highlighted satellite and pass without changing any modem settings.
 Screensaver uses the station and minimum elevation applied in Legacy. A fresh
 launch uses the locally saved station, falling back to Cedar Park, Texas.
@@ -93,9 +95,10 @@ receiver.
 
 Tunnel and Matrix offer **Full Map and Coordinates** with independent
 **Uplink (Self)** and **Downlink (Other)** presets and map placement.
-These full maps and the Legacy full map offer a Self uncertainty radius,
-initially 5 miles. Developer mode adds editable latitude and longitude, plus
-height on Matrix. Escape closes the map and cancels a pending placement. Live echo monitoring and display
+All operators can edit both sites' coordinates on these full maps and
+Self height on Matrix. These maps and the Legacy full map offer a Self
+uncertainty radius, initially 5 miles. Escape closes the map and cancels
+a pending placement. Live echo monitoring and display
 of the latest simulated reception have separate switches, both initially
 off. A station callsign is required to send, including noise and probes.
 Select USB-D or 12 kHz IF acquisition under **Satellite Predictions →
@@ -119,6 +122,65 @@ explicit modem selection supersedes the confirmation. Mode changes and
 pending key loads preserve active intent without starting a session with a
 different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
+
+### Satellite maps and antenna pointing
+
+**Screensaver**, **Satellite Matrix** and **Legacy Modem → Satellite**
+share the following views. Changing the projection leaves the radio alone.
+The outlined clock in the upper left shows the station time at the
+displayed instant, including during a preview or simulation. It uses
+`YYYY-MM-DD HH:MM:SS TZ` and the [offline time zones](../_ref/satellite/Astra-6.3/station-time.md)
+with UTC as a fallback.
+
+* **2D map** shows the world. **2D zoom N** through **2D zoom NW** put
+  the chosen compass bearing at the top. A compass rose shows the other
+  directions. The view centers on the active satellite's subpoint, or
+  the highest satellite in the view if none is active. The central map
+  disk covers about twice the projected footprint area when available.
+* **3D globe** shows a full orbit ahead. Drag to rotate. Color displays
+  give a subtle red/cyan stereo effect, with red over the left eye.
+  Screensaver alone offers **Terrain** at 1×, 10× (default), 25× and 50×.
+  During a drag, the globe samples a coarser Earth and keeps tracks,
+  labels and selection at display resolution. After 140 ms of stillness
+  it restores stereo and relief. Screensaver refreshes the stationary
+  live globe every five seconds and the sky or a playing preview every second.
+  The relief comes from a coarse sample of the offline elevation data.
+  Radial profiles fill the slopes from the visible face to the limb.
+  Exaggeration changes the drawing only. It has no effect on orbital
+  altitude, visibility, Doppler or the station height.
+* **Planetarium** looks out from **Uplink (Self)**. Set Self at the
+  antenna on a geographic view. Drag horizontally to turn and vertically
+  to look up or down. **Rotate** also offers **Face north**, **Zenith**
+  and **Follow satellite**. Follow starts on the active satellite if
+  visible, otherwise the highest visible one. Dragging releases it.
+  The horizon starts near the bottom of the view, leaving a narrow strip
+  for the compass. True azimuth increases clockwise from north. The compass ticks sit on
+  the geometric horizon and the dashed arcs mark 30° and 60° elevation.
+  Each visible satellite shows its own azimuth and elevation alongside
+  its approach and the path ahead. The lower-left readout gives the
+  direction the camera is facing.
+
+  The [Sun and phase-shaded Moon](../_ref/satellite/Astra-6.3/planetarium-bodies.md),
+  [bright planets](../_ref/satellite/Astra-6.3/planetarium-planets.md)
+  and [star patterns](../_ref/satellite/Astra-6.3/planetarium-stars.md)
+  follow the displayed time and station. Mercury, Venus, Mars, Jupiter
+  and Saturn appear in warm white when above the horizon and bright
+  enough for the simulated twilight. Stars appear once the Sun is
+  more than 5° below the horizon.
+  The disks are enlarged for recognition. The sky omits refraction,
+  local obstructions and weather.
+
+The compact **FT/run** rating (**FT** on Matrix) shows average completed
+contacts per publicly reported FT4 run in the
+[December 2026 survey](../_ref/satellite/Astra-6.3/ft-pass-popularity.md).
+For example, RS-44 had 402 contacts in 31 reported runs, about 13 per
+run. Silent passes are absent and GEO runs can be much longer than LEO
+passes. Sparse or intermittent service gets a qualitative rating. **—**
+means there is no applicable FT path. **?** means unknown.
+Ratings are bundled offline and have no effect on
+scheduling or power.
+
+**World Map PNT** keeps its own geographic projection for received reports.
 
 ### Shared transceiver controls
 
@@ -220,7 +282,7 @@ Receive calibration, converter shifts and Doppler stay off this scale.
 
 ### Legacy operation
 
-Legacy has **Console**, **Satellite**, **Templates**, **Web of trust**, **World map** and
+Legacy has **Console**, **Satellite**, **Templates**, **Web of trust**, **World Map PNT** and
 **Frequencies** tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
 [Legacy Satellite](legacy-modem.md#live-satellite-operation) shares the
 draft, waterfall, receiver and monitor with Console. Console optionally
@@ -232,6 +294,10 @@ Both modems keep a horizontal time scrollbar below each satellite map and
 globe, including the expanded view. The shared cursor for each modem
 previews 24 hours of orbital geometry and day/night shading without
 advancing the receiver, scheduling a message or tuning the radio.
+A drag holds the selected time. Release away from the receiver marker
+starts real-time playback from that instant, even during accelerated or
+stalled simulation. Release at the marker to follow the receiver. This applies
+to Screensaver, the compact maps and their full-window counterparts.
 Legacy follows live time at the left edge. Matrix also retains simulation
 history and provides **Follow receiver** to return from either direction.
 Legacy's **Satellites** and **Passes** rows share a second line for
@@ -535,7 +601,7 @@ renderer clock, independently of the audio decoder. Show net and target
 WPM, time, clean interval and errors. Interrupt the check on key cancellation,
 audio discontinuity or lost feedback. Keep the passage for another attempt.
 
-On the Legacy World map, the operator must hold a decoded time observation
+On **Legacy Modem → World Map PNT**, the operator must hold a decoded time observation
 or average before requesting a clock change. The separate [Auto clock
 preference on Screensaver](legacy-clock.md#automatic-satellite-clock-adjustments)
 allows Matrix and Legacy to propose a small adjustment from agreeing
@@ -550,7 +616,7 @@ gather satellite timing or apply clock updates.
 
 The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.
-The [World map](legacy-world-map.md) shares one received-report history,
+[World Map PNT](legacy-world-map.md) shares one received-report history,
 filter state and selection across adapters. A marker click refers to the
 painted map revision and opens **Reports** for that marker. The report
 list also reaches overlapping markers. **Reports**, **Time**, **Frequency**,
@@ -593,9 +659,9 @@ the painted target on release because the simulation can advance during a
 click. The **Rotate** selector also works on click-only hosts. Camera changes
 do not restart the survey. The expanded map's local geographic
 selectors and editable location filter narrow both endpoint lists without
-moving either endpoint. Both map sizes share the current and processed UTC
-readout and a horizontal simulation history control. Review leaves processing
-running and disables map edits. The right edge resumes following. The
+moving either endpoint. Both map sizes share the station time readout
+and a horizontal simulation history control. Review leaves processing
+running and disables map edits. **Follow receiver** resumes following. The
 default simulation target is 1000×. Show actual processing speed separately.
 A simulated send waits for shared
 visibility and its actual train duration before scoring the capture. Passive simulation and direct serial

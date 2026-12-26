@@ -131,7 +131,7 @@ enum class Field {
     tunnel_acquisition, tunnel_probes, tunnel_prior_quiet, retired_tunnel_converter, tunnel_clock_status, tunnel_monitor_echo,
     tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
     prediction_summary, prediction_sources, prediction_legacy_status,
-    simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, count
+    simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, screensaver_terrain, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

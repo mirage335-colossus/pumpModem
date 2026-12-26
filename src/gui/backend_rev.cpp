@@ -833,14 +833,15 @@ struct ListView : theme::RevBox {
 
 class ScrollbarView : public theme::RevBox {
 public:
-    ScrollbarView(re::Element* parent,bool has_end_arrow):theme::RevBox(parent,{&column}) {
+    ScrollbarView(re::Element* parent,bool has_end_arrow,bool horizontal=false)
+        :theme::RevBox(parent,{&column}),horizontal_(horizontal) {
         using Role=theme::WidgetRole;
         style->background.color=theme::rev_color(Role::canvas);
         style->border.color=theme::rev_color(Role::border);
         style->border.width=1_px;
-        thumb_=new theme::RevBox(this,{&column});
-        thumb_->style->background.color=theme::rev_color(Role::secondary_text);
-        if(has_end_arrow) {
+        handle_=new theme::RevBox(this,{&column});
+        handle_->style->background.color=theme::rev_color(Role::secondary_text);
+        if(has_end_arrow&&!horizontal_) {
             arrow_=new theme::RevButton(this,re::Button::Params::Secondary("▼"));
             arrow_->style->padding={0_px,0_px,0_px,0_px};
             arrow_->tabStop=false;
@@ -865,15 +866,17 @@ public:
         });
         onMouseDown([this](re::Event& event) {
             if(!event.mouse.lb||!input_allowed())return;
-            const double y=static_cast<double>(event.mouse.pos.y)-rect.y;
-            if(arrow_rect_.h&&y>=arrow_rect_.y)return;
-            grab_offset_=y>=thumb_rect_.y&&y<thumb_rect_.y+thumb_rect_.h?
-                y-thumb_rect_.y:thumb_rect_.h/2.0;
-            send(event,pointer_position(y),true);
+            const auto along=coordinate(event);
+            if(arrow_rect_.h&&along>=arrow_rect_.y)return;
+            const auto offset=along-inset-thumb_.offset;
+            const bool grabbed=offset>=0&&offset<thumb_.length;
+            grab_offset_=grabbed?offset:thumb_.length/2.0;
+            // Pressing the thumb must not quantize seconds to whole pixels.
+            send(event,grabbed?state_.position:pointer_position(along),true);
         });
         onDrag([this](re::Event& event) {
             if(grab_offset_&&event.mouse.lb&&input_allowed())
-                send(event,pointer_position(static_cast<double>(event.mouse.pos.y)-rect.y),true);
+                send(event,pointer_position(coordinate(event)),true);
         });
         onMouseUp([this](re::Event& event) {
             if(grab_offset_&&!event.mouse.lb) {
@@ -899,17 +902,19 @@ public:
         if(targetFlags.focus&&!resolved.disabled)resolved.style.border.color=theme::rev_color(theme::WidgetRole::focus);
     }
     void mouseWheel(re::Event& event) override {
-        const float detents=event.mouse.wheel.y/120.0f;
+        const auto& wheel=event.mouse.wheel;
+        const float detents=(horizontal_&&wheel.x!=0?wheel.x:wheel.y)/120.0f;
         if(input_allowed()&&detents!=0) {
+            if(grab_offset_) {event.propagate=false;return;}
             const int rows=std::max(1,static_cast<int>(std::lround(std::abs(detents))));
             send(event,state_.position+(detents<0?rows:-rows)*wheel_rows,false);
         }
     }
     void keyDown(re::Event& event) override {
-        if(!targetFlags.focus||!input_allowed())return;
+        if(!targetFlags.focus||!input_allowed()||grab_offset_)return;
         int position=state_.position;
-        if(event.keyboard.arrows.up)--position;
-        else if(event.keyboard.arrows.down)++position;
+        if(horizontal_?event.keyboard.arrows.left:event.keyboard.arrows.up)--position;
+        else if(horizontal_?event.keyboard.arrows.right:event.keyboard.arrows.down)++position;
         else if(event.keyboard.key=="pageup")position-=state_.page;
         else if(event.keyboard.key=="pagedown")position+=state_.page;
         else if(event.keyboard.key=="home")position=0;
@@ -918,21 +923,23 @@ public:
         send(event,position,false);
     }
 private:
-    re::Box* thumb_=nullptr;
+    const bool horizontal_;
+    re::Box* handle_=nullptr;
     theme::RevButton* arrow_=nullptr;
+    ui::ScrollbarLayout thumb_{};
     ui::Rect thumb_rect_{},arrow_rect_{};
     ui::ScrollPosition state_{};
     std::optional<double> grab_offset_;
     int width_=0,height_=0;
     static constexpr int inset=2;
 
-    int track_height() const {return std::max(0,height_-arrow_rect_.h-2*inset);}
-    int travel() const {return std::max(0,track_height()-thumb_rect_.h);}
-    int pointer_position(double y) const {
-        const auto span=travel();
-        if(!span)return state_.position;
-        const auto ratio=std::clamp((y-*grab_offset_-inset)/span,0.0,1.0);
-        return static_cast<int>(std::lround(ratio*state_.maximum));
+    double coordinate(const re::Event& event) const {
+        return horizontal_?static_cast<double>(event.mouse.pos.x)-rect.x:
+                           static_cast<double>(event.mouse.pos.y)-rect.y;
+    }
+    int pointer_position(double along) const {
+        if(!thumb_.travel)return state_.position;
+        return thumb_.position_at(static_cast<int>(std::lround(along-*grab_offset_-inset)),state_.maximum);
     }
     void update_thumb() {
         const auto arrow_bounds=ui::scrollbar_end_arrow({0,0,width_,height_},arrow_!=nullptr);
@@ -941,15 +948,14 @@ private:
             place(arrow_,arrow_rect_);
             if(shared)shared->layoutDirty=true;
         }
-        const int length=track_height();
-        const auto page_fraction=static_cast<double>(state_.page)/(state_.page+state_.maximum);
-        const int height=std::clamp(static_cast<int>(std::lround(length*page_fraction)),std::min(10,length),length);
-        const int y=inset+(state_.maximum?static_cast<int>(std::lround(
-            static_cast<double>(state_.position)*(length-height)/state_.maximum)):0);
-        const ui::Rect thumb{inset,y,std::max(0,width_-2*inset),height};
+        const int extent=horizontal_?width_:height_-arrow_rect_.h;
+        thumb_=ui::scrollbar_layout(extent-2*inset,10,state_);
+        const int span=std::max(0,(horizontal_?height_:width_)-2*inset);
+        const ui::Rect thumb=horizontal_?ui::Rect{inset+thumb_.offset,inset,thumb_.length,span}:
+                                         ui::Rect{inset,inset+thumb_.offset,span,thumb_.length};
         if(thumb==thumb_rect_)return;
         thumb_rect_=thumb;
-        place(thumb_,thumb);
+        place(handle_,thumb);
         if(shared)shared->layoutDirty=true;
     }
     void send(re::Event& event,int position,bool dragging) {
@@ -1658,7 +1664,7 @@ public:
                     }
                     break;
                 case ui::Kind::scrollbar:
-                    b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none);
+                    b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none,c.horizontal_scrollbar);
                     b.scrollbar->wheel_rows=c.wheel_step;
                     b.scrollbar->input_allowed=callback(lifetime,alive,[this,scrollbar=b.scrollbar]{return allows_input(scrollbar);});
                     b.scrollbar->changed=callback(lifetime,alive,[this,control=&c](int position,bool dragging){application.scroll(*control,position,dragging);});

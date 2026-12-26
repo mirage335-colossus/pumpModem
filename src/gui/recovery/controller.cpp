@@ -472,8 +472,8 @@ struct Controller::Impl {
         return !cq.empty()&&std::ranges::any_of(targets,[&](auto i){return probe_allowed(i,bands());});
     }
     void project_map() {
-        if(discovery()||(cold()&&!live()))map.projection(choice(F::recovery_projection)=="globe",sky.site,cold_orbits,{});
-        else map.projection(choice(F::recovery_projection)=="globe",sky.site,display().orbits,display().adjustments);
+        if(discovery()||(cold()&&!live()))map.set_view(choice(F::recovery_projection),sky.site,cold_orbits,{});
+        else map.set_view(choice(F::recovery_projection),sky.site,display().orbits,display().adjustments);
     }
     std::string problem() {
         if(!available)return "Waiting for the previous modem to release the station.";
@@ -998,9 +998,16 @@ void Controller::map_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
         }
     } else if(auto i=p.map.target(x,y,w,h))p.change_target(*i);
 }
-void Controller::map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t rev,bool motion) {
+bool Controller::finish_rotation() {
+    if(!impl_->map.finish_rotation())return false;
+    ++impl_->revision;
+    return true;
+}
+bool Controller::map_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t rev,bool motion) {
     auto& p=*impl_;
-    if(p.visible&&p.map.drag(x,y,w,h,rev,motion,false))++p.revision;
+    if(!p.visible||!p.map.drag(x,y,w,h,rev,motion,false))return false;
+    ++p.revision;
+    return true;
 }
 std::string Controller::caption() const {
     if(impl_->discovery())return "Anonymous orbit estimates · geometric visibility ≥3° · select a fit for Predictions";

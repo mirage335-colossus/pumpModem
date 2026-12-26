@@ -1,8 +1,11 @@
-# Legacy world map
+# Legacy World Map PNT
 
-Choose **Legacy Modem → World map**. Reception continues on all Legacy tabs. The map uses decoded input from the tuned receiver and the signal
-browser. It does not plot the transmit draft, request your position, send
-reports to a server or download map tiles.
+Choose **Legacy Modem → World Map PNT** for received locations and
+positioning, navigation and timing (PNT). Reception continues on all
+Legacy tabs. This geographic map uses decoded input from the tuned
+receiver and the signal browser. It does not plot the transmit draft,
+request your position, send reports to a server or download map tiles.
+For antenna pointing, use the [satellite views](gui-contract.md#satellite-maps-and-antenna-pointing).
 
 The buttons at the upper right change the panel beside or below the map.
 The FT controls use a second row or stack beside the map when space
@@ -36,7 +39,7 @@ bottom. **Stop FT scan** ends reception for either kind of FT scan.
 
 ## Community GNSS
 
-Open **Legacy Modem → World map → GNSS** and click **Scan FT8/FT4**.
+Open **Legacy Modem → World Map PNT → GNSS** and click **Scan FT8/FT4**.
 Check **Satellite FT4** first to include eligible passes. Starting the
 scan here gives the local bands early visits. A verified FT frequency
 list scan or direct **FT4 search** on Legacy Satellite can also contribute.
@@ -140,7 +143,7 @@ describe the geographic bias and limits.
 1. Apply a nearby station on either satellite map, or use a saved one.
    Select a radius of at most 50 miles. The factory location and broad
    community regions are too uncertain to use as the starting point.
-2. While stationary, open **Legacy Modem → World map → GNSS** and click
+2. While stationary, open **Legacy Modem → World Map PNT → GNSS** and click
    **Record parked**. This starts a receive-only scan or redirects an
    existing FT scan to 2 m FT8, 70 cm FT8 and 2 m FT4. The scanner holds
    a promising dial to hear repeats. Satellite and HF visits pause.
@@ -249,7 +252,7 @@ uncertainty. The map and scanner both work offline.
 * The **FT8/FT4**, **PSK**, **Olivia**, **Contestia** and **Morse** boxes start checked.
   Uncheck a family to hide its retained reports and stop collecting new ones.
   Re-enable it to see earlier observations. **Clear map** removes the
-  session's history, including hidden observations, from the World map
+  session's history, including hidden observations, from **World Map PNT**
   and the Legacy satellite map. The top-bar **Clear received** in any
   modem also clears Matrix satellite spots and the active modem's
   receive history. Fresh reports can put a station back on the map.
@@ -395,7 +398,7 @@ instead of Ctrl.
 
 Reception and the live estimates continue while the snapshots stay fixed.
 Uncheck **Select text** to see the latest checkmarks, review a time, sync
-the clock or apply calibration. Leaving World map, starting a new time
+the clock or apply calibration. Leaving World Map PNT, starting a new time
 scan or using **Clear received** also closes the snapshots.
 
 **Hold correction** reviews one checked time offset. **Hold average**

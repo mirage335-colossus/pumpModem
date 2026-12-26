@@ -3188,9 +3188,16 @@ void Controller::satellite_seek(int position,bool dragging) {
     p.satellites.seek_map(position,dragging);
     ++p.revision;
 }
-void Controller::satellite_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
+bool Controller::finish_rotation() {
+    if(!impl_->satellites.finish_rotation())return false;
+    ++impl_->revision;
+    return true;
+}
+bool Controller::satellite_drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
     auto& p=*impl_;
-    if(p.selected&&!p.closing&&!reviewing_distress()&&p.satellites.map_drag(x,y,w,h,revision,motion,expanded))++p.revision;
+    if(!p.selected||p.closing||reviewing_distress()||!p.satellites.map_drag(x,y,w,h,revision,motion,expanded))return false;
+    ++p.revision;
+    return true;
 }
 void Controller::satellite_click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
     auto& p=*impl_;

@@ -2,6 +2,7 @@
 #include "transceiver.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
+#include "satellite_views.hpp"
 #include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/passive.hpp"
 #include "local_access.hpp"
@@ -72,7 +73,7 @@ bool starts_in_tunnel(const Launch& launch) {
 }
 bool viewer_field(ui::Field id) {
     return legacy_ui::SatellitePanel::view_control(id)||id==ui::Field::legacy_sat_passes||
-           id==ui::Field::legacy_sat_history||id==ui::Field::satellite_orbit;
+           id==ui::Field::legacy_sat_history||id==ui::Field::satellite_orbit||id==ui::Field::screensaver_terrain;
 }
 bool recovery_field(ui::Field id) {
     return id>=ui::Field::recovery_warning&&id<=ui::Field::recovery_width;
@@ -186,23 +187,25 @@ ui::Rect recovery_rect(const ui::Control& c,ui::Rect page,ui::Command tab,bool d
     if(c.field==F::recovery_status)return {x,y+h-bottom,w/2-5,bottom};
     return {x+w/2+5,y+h-bottom,w-w/2-5,bottom};
 }
-ui::Rect viewer_rect(const ui::Control& c,ui::Rect page,bool globe) {
+ui::Rect viewer_rect(const ui::Control& c,ui::Rect page,std::string_view projection) {
     // Give a round globe the full height when there is room to put
     // the forecast beside it. A flat world map benefits from full width.
     const int x=page.x,y=page.y,w=std::max(0,page.w),h=std::max(0,page.h-8);
-    const bool beside=globe&&w>=960;
-    const int width=beside?w-410:w;
+    const bool beside=projection!="flat"&&w>=960;
+    const int width=beside?w-430:w;
     const int height=beside?std::max(0,h-20):std::max(0,(h-44)*2/3);
     if(c.bitmap==ui::Bitmap::legacy_sat_map)return {x,y,width,height};
     if(c.field==ui::Field::legacy_sat_history)return {x,y+height+2,width,18};
     if(c.field==ui::Field::legacy_sat_passes) {
-        if(beside)return {x+width+10,y+18,400,h-18};
+        if(beside)return {x+width+10,y+18,420,h-18};
         return {x,y+height+44,w,std::max(0,h-height-44)};
     }
     const int column=c.field==ui::Field::satellite_orbit?0:
-                     c.field==ui::Field::legacy_sat_projection?1:2;
-    const int choice=std::clamp((w-480)/3-8,112,152);
-    return {x+w-(3-column)*(choice+8)+8,12,choice,28};
+                     c.field==ui::Field::legacy_sat_projection?1:
+                     c.field==ui::Field::legacy_sat_rotation?2:3;
+    const int count=projection=="globe"?4:3;
+    const int choice=std::clamp((w-(w<1100?320:480))/count-8,104,152);
+    return {x+w-(count-column)*(choice+8)+8,12,choice,28};
 }
 }
 struct Application::Impl {
@@ -324,7 +327,13 @@ struct Application::Impl {
         } else if(recent) {
             viewer.show_screensaver(true,recent->site,recent->radius,recent->tag);
         } else viewer.show_screensaver(true);
-        next_map=Clock::now()+std::chrono::seconds(5);
+        next_map=Clock::now()+map_interval();
+    }
+    std::chrono::seconds map_interval() const {
+        // Even at rest, a near-zenith bearing can change substantially in
+        // five seconds. A released preview also has a running 1x clock.
+        const bool sky=viewer_fields[std::size_t(ui::Field::legacy_sat_projection)].selected=="sky";
+        return std::chrono::seconds(sky||viewer.playing_map()?1:5);
     }
     std::vector<audio::Device> previous_devices,tunnel_devices;
     // Bind gestures to the displayed relay and controller. A different view
@@ -342,6 +351,27 @@ struct Application::Impl {
         return shown_scale;
     }
     Clock::time_point next=Clock::now(),next_presentation=next,started=next,completed=next;
+    // Hosts send absolute drag samples but may suppress the release after
+    // motion. Coalesce samples into the next presentation, then repaint the
+    // detailed globe once the pointer rests, even while the button is down.
+    Clock::time_point rotation_due{};
+    void rotated(bool moved) {
+        if(!moved)return;
+        rotation_due=Clock::now()+std::chrono::milliseconds(140);
+        if(screensaver())++presentation_revision;
+        next_presentation={};
+    }
+    void settle_rotation(Clock::time_point now) {
+        if(rotation_due==Clock::time_point{}||now<rotation_due)return;
+        rotation_due={};
+        // A page change may have hidden the rotated map in the meantime.
+        bool changed=viewer.finish_rotation();
+        if(changed)++presentation_revision;
+        changed|=matrix_controller.finish_rotation();
+        changed|=legacy_controller.finish_rotation();
+        changed|=recovery.finish_rotation();
+        if(changed)next_presentation={};
+    }
     bool started_session=false,passed=false;
     std::string traced_error;
     Clock::time_point next_trace=Clock::now();
@@ -539,8 +569,13 @@ bool Application::audio_allowed() const {
 }
 bool Application::tick() {
     const auto now=Clock::now();
+    impl_->settle_rotation(now);
     if(impl_->recovering()&&!closing()) {
-        if(now<impl_->next)return false;
+        if(now<impl_->next) {
+            if(impl_->next_presentation!=Clock::time_point{})return false;
+            impl_->next_presentation=now+std::chrono::milliseconds(100);
+            return true;
+        }
         const bool available=!impl_->draining();
         impl_->recovery.poll(available&&impl_->started_session);
         // Former owners need ordinary polling until their cancellation has
@@ -555,7 +590,7 @@ bool Application::tick() {
     if(impl_->screensaver()&&!closing()) {
         if(now>=impl_->next_map) {
             impl_->viewer.poll_screensaver();
-            impl_->next_map=now+std::chrono::seconds(5);
+            impl_->next_map=now+impl_->map_interval();
             ++impl_->presentation_revision;
             impl_->next_presentation={};
         }
@@ -806,6 +841,7 @@ void Application::select(ui::Field field,std::string id) {
     }
     if(impl_->screensaver()&&field!=ui::Field::fast_mode) {
         if(viewer_field(field)&&impl_->viewer.select(field,id)) {
+            impl_->next_map=std::min(impl_->next_map,Clock::now()+impl_->map_interval());
             ++impl_->presentation_revision;
             impl_->next_presentation={};
         }
@@ -1067,8 +1103,11 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
         impl_->next_presentation={};
     }
     else if(declaration.field==ui::Field::legacy_sat_history) {
-        if(impl_->screensaver())impl_->viewer.seek_map(position,dragging);
-        else impl_->legacy_controller.satellite_seek(position,dragging);
+        if(impl_->screensaver()) {
+            impl_->viewer.seek_map(position,dragging);
+            if(!dragging)impl_->next_map=Clock::now()+impl_->map_interval();
+            ++impl_->presentation_revision;
+        } else impl_->legacy_controller.satellite_seek(position,dragging);
         impl_->next_presentation={};
     }
     else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position,dragging);
@@ -1265,10 +1304,10 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
             if(dragging&&!right)
-                impl_->matrix_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0);
+                impl_->rotated(impl_->matrix_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0));
             else if(!dragging)
                 impl_->matrix_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
-            impl_->next_presentation={};
+            if(!dragging)impl_->next_presentation={};
         }
         return;
     }
@@ -1276,16 +1315,16 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
             if(impl_->recovering()) {
-                if(dragging&&!right)impl_->recovery.map_drag(x,y,width,height,revision,click);
+                if(dragging&&!right)impl_->rotated(impl_->recovery.map_drag(x,y,width,height,revision,click));
                 else if(!dragging)impl_->recovery.map_click(x,y,width,height,revision,right);
             } else if(impl_->screensaver()) {
-                if(dragging&&!right)impl_->viewer.map_drag(x,y,width,height,revision,click,true);
+                if(dragging&&!right)impl_->rotated(impl_->viewer.map_drag(x,y,width,height,revision,click,true));
                 else if(!dragging)impl_->viewer.map_click(x,y,width,height,revision,right,true);
             } else if(dragging&&!right)
-                impl_->legacy_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0);
+                impl_->rotated(impl_->legacy_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0));
             else if(!dragging)
                 impl_->legacy_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
-            impl_->next_presentation={};
+            if(!dragging)impl_->next_presentation={};
         }
         return;
     }
@@ -1410,7 +1449,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
        declaration.field==ui::Field::automatic_file_saving||
        declaration.field==ui::Field::satellite_auto_clock)) {
         const int left=width<1131?ui::margin:169;
-        const bool wrap=impl_->screensaver()&&width<1850;
+        const bool wrap=impl_->screensaver()&&width<2000;
         const int mode_width=impl_->predictions()?226:175;
         const int simple=left+mode_width+6;
         const int toggles=wrap?ui::margin:simple+(impl_->screensaver()?134:0);
@@ -1429,7 +1468,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                 impl_->recovery.field(ui::Field::recovery_prediction_view).visible));
     if(declaration.page==ui::Page::screensaver) {
         const auto frame=viewer_rect(declaration,page_bounds(width,height),
-                                     field(ui::Field::legacy_sat_projection).selected=="globe");
+                                     field(ui::Field::legacy_sat_projection).selected);
         return ui::control_content_layout(declaration,control(declaration).state,frame);
     }
     if(!impl_->developer_mode.checked&&declaration.page==ui::Page::matrix_satellite&&
@@ -1453,7 +1492,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->predictions())return {ui::margin,86,width-2*ui::margin,height-86};
     if(impl_->map_mode()) {
-        const int top=impl_->screensaver()&&width<1850?78:54;
+        const int top=impl_->screensaver()&&width<2000?78:54;
         return {ui::margin,top,width-2*ui::margin,height-top};
     }
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
@@ -2028,7 +2067,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         BitmapPresentation view;
         view.source=impl_->viewer.map_bitmap(true);
         view.revision=impl_->viewer.map_revision();
-        view.pannable=field(ui::Field::legacy_sat_projection).selected=="globe";
+        view.pannable=ui::rotatable_map(field(ui::Field::legacy_sat_projection).selected);
         view.title=control.label;
         view.caption=impl_->viewer.map_caption();
         return view;
@@ -2118,7 +2157,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         if(view.title.empty())view.title=control.label;
         view.caption=impl_->matrix_controller.bitmap_caption(control.bitmap,width);
         view.pannable=control.bitmap==ui::Bitmap::matrix_satellite_map&&
-            impl_->matrix_controller.field(ui::Field::satellite_projection).selected=="globe";
+            ui::rotatable_map(impl_->matrix_controller.field(ui::Field::satellite_projection).selected);
         if(control.bitmap==ui::Bitmap::matrix_qr)
             view.caption_tone=impl_->matrix_controller.field(ui::Field::matrix_qr_brightness).selected=="normal"?
                 ui::TextTone::inverse:ui::TextTone::muted;
@@ -2132,7 +2171,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         }
         if(control.bitmap==ui::Bitmap::legacy_sat_map) {
             BitmapPresentation view;view.source=impl_->legacy_controller.satellite_map(control.surface!=0);
-            view.pannable=field(ui::Field::legacy_sat_projection).selected=="globe";
+            view.pannable=ui::rotatable_map(field(ui::Field::legacy_sat_projection).selected);
             view.revision=impl_->legacy_controller.satellite_map_revision();
             view.title=control.label;view.caption=impl_->legacy_controller.satellite_map_caption();
             return view;

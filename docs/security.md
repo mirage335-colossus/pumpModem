@@ -114,7 +114,7 @@ isolation of a station equipped to transmit and receive.
 
 Legacy radio time uses a [numeric observation boundary](legacy-clock.md#numeric-boundary-for-radio-time).
 The clock path accepts no received text or variable-length payloads.
-World map clock changes require a held reading and an operator request.
+World Map PNT clock changes require a held reading and an operator request.
 The separate [satellite Auto clock preference](legacy-clock.md#automatic-satellite-clock-adjustments)
 can authorize a bounded phase change and a two-number local receipt.
 The receiver can also use the bounded estimate immediately to date

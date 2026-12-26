@@ -233,6 +233,11 @@ FM timing and strength are illustrative.
 
 The view selector below the map starts at **2D map**. In **Full Map and Coordinates**
 this flat view can stretch the 2:1 map by up to 50% along either axis.
+Use [**2D zoom** or **Planetarium**](gui-contract.md#satellite-maps-and-antenna-pointing)
+to follow a footprint or point an antenna from Self. The
+[**FT** rating](../_ref/satellite/Astra-6.3/ft-pass-popularity.md) gives
+contacts per reported FT4 run or a qualitative rating, independently of
+your own reception indicators.
 
 Choose **3D globe** to see satellites above a round Earth. The first view
 centers on your station. Drag to turn the globe, or use **Rotate** to
@@ -257,7 +262,7 @@ Open **Full Map and Coordinates** above the small map. This is where
 all operators can set **Uplink (Self)** and **Downlink (Other)**. Pick a
 preset or press the corresponding button and click the map or globe.
 Choose the radius beside Self to describe your position uncertainty. It
-defaults to 5 miles. In Developer mode, you can enter signed coordinates for
+defaults to 5 miles. All operators can enter signed coordinates for
 either site, then use **Apply station** or **Apply RX** for that row.
 Closing the map discards unapplied Self edits. Pending Other edits block
 scheduling until you apply them or choose a destination. A GNSS-community
@@ -278,22 +283,29 @@ degrees of latitude toward the equator, about 330 km away. Live uses
 the return path to your own station.
 
 **Now** and **Sim** above the map show the current and completed simulation
-times at the station. History, reception markers and scheduled openings
+times at the station. The clock on the map follows the selected preview
+time. History, reception markers and scheduled openings
 use the same station, with daylight saving evaluated at each instant.
 **Pass and radio** includes the UTC offset. The [offline timezone map](../_ref/satellite/Astra-6.3/station-time.md)
 uses bundled OpenStreetMap-derived timezone boundaries and IANA rules.
 Unresolved border or ocean locations fall back to UTC. Orbital calculations,
 waveform timing and prediction filenames continue to use UTC.
 
-Each track starts at the satellite marker and shows only the predicted
+Each geographic track starts at the satellite marker and shows the predicted
 path ahead. **3D globe** shows one full orbital period. Earth turns during
 that time, so the track can finish at a different longitude. A geostationary
 satellite may trace only a small path. **2D map** shows three quarters of
-a period, up to 90 minutes.
+a period, up to 90 minutes. **Planetarium** also shows the approach to the
+current position, clipped at the local horizon.
 
 Drag the horizontal scrollbar below the map to **preview the next 24 hours**
 in Live or Simulation. The right end is one day beyond the receiver clock.
 In Simulation the left part of the bar also covers completed history.
+While you drag, the selected time stays fixed. Release to watch the pass
+at normal speed, one second per second, regardless of receiver progress
+or simulation speed. Releasing at the receiver's current position is
+the exception and resumes following. If the running simulation later
+catches up with the preview, playback stays at 1×.
 **Follow receiver** returns to the current live or processed simulation
 time. The caption shows the selected station time. The tab and expanded
 map share the same cursor, including when you rotate the globe.
@@ -304,10 +316,14 @@ The map computes sunlight, positions, forward tracks and footprints
 directly for the selected instant using local data. Previewing a later
 pass does not wait for signal processing or run it ahead. The receiver,
 clocks, list, radio status and waterfall keep advancing independently.
-Clicks on a held map cannot move the station or toggle a relay.
+Clicks during a preview cannot move the station or toggle a relay.
 
 History is local to the session. The display retains up to seven simulated
-days or 32,768 changes, whichever fills first. Positions are recalculated
+days or 32,768 changes, whichever fills first. If an accelerated
+simulation evicts the observations you are reviewing, the map keeps
+playing at 1× with the thumb at the left edge. **Geometry only** means
+that evidence, grid dots and historical link estimates are no longer
+available for that instant. Positions are recalculated
 for the requested second. Rings use the link settings in effect at the
 displayed time. The **R** values in the list follow the latest time.
 Switching orbit returns to the latest map and keeps the history available.
@@ -830,9 +846,9 @@ link settings. **Run simulation** never arms the live transmitter.
 
 ## Set up the station
 
-1. Open **Satellite → Full Map and Coordinates**. Right-click a location
-   or choose a place. In Developer mode you can also enter latitude and
-   east longitude. **Height m MSL** estimates the ground height
+1. Open **Satellite → Full Map and Coordinates**. Right-click a location,
+   choose a place or enter latitude and east longitude.
+   **Height m MSL** estimates the ground height
    above mean sea level. Replace it with the antenna elevation above sea
    level, including mast height. Clear it or type **Auto** to recalculate.
    Choose **Apply station** after editing. This applies the location independently of radio settings or PEP confirmation. The [offline terrain table](../_ref/satellite/Astra-6.3/terrain/README.md)
@@ -998,9 +1014,9 @@ for the measurements behind the model and the limits of this example.
 1. In **Full Map and Coordinates**, choose **Downlink (Other)**, then left-click the center
    of the intended service area. The next left click resumes normal
    satellite selection. Right-click still sets your transmitting station.
-2. Alternatively, choose a city in **Downlink (Other)**. To enter a precise
-   location, enable **Developer mode** before opening **Full Map and Coordinates**.
-   Enter latitude and longitude in degrees, then choose **Apply RX**.
+2. Alternatively, choose a city in **Downlink (Other)**. For a precise
+   location, enter latitude and longitude in degrees on the full map,
+   then choose **Apply RX**.
    South and west are negative.
 3. Leave **RX point** for one location or choose an **RX radius** in
    miles. For example, select **Austin TX** and **RX radius 50 mi** to

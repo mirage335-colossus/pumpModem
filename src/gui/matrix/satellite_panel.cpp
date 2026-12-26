@@ -1,8 +1,10 @@
 #include "../satellite_clock_evidence.hpp"
 #include "satellite_panel.hpp"
+#include "../satellite_ft_activity.hpp"
+#include "../satellite_views.hpp"
 #include "../satellite_power.hpp"
 #include "../satellite_ft.hpp"
-#include "satellite_globe.hpp"
+#include "pointing.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/downlink.hpp"
@@ -250,12 +252,9 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     filter.options={{"linear","Linear SSB only"},{"all","All satellites"}};
     filter.selected="linear";
     auto& projection=field(F::satellite_projection);
-    projection.options={{"flat","2D map"},{"globe","3D globe"}};
+    projection.options=ui::satellite_projections();
     projection.selected="flat";
-    auto& rotate=field(F::satellite_rotation);
-    rotate.options={{"rotate","Rotate"},{"home","Center station"},{"east","East 30°"},{"west","West 30°"},
-                    {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
-    rotate.selected="rotate";rotate.enabled=false;
+    ui::satellite_rotation_choices(field(F::satellite_rotation),projection.selected);
     auto& gain=field(F::satellite_gain);
     gain.options=ui::satellite_gain_options();
     gain.selected="0";
@@ -1468,9 +1467,12 @@ bool SatellitePanel::select(F f,std::string_view id) {
         rotation_.reset();
         if(f==F::satellite_projection) {
             state.selected=id;
-            view_.globe=id=="globe";
+            view_.projection(id);
             for(std::size_t i=0;i<pins_.size();++i)pins_[i].track=track_sources_[i].sample(view_);
-            field(F::satellite_rotation).enabled=view_.globe;
+            ui::satellite_rotation_choices(field(F::satellite_rotation),id);
+        } else if(view_.sky) {
+            view_=Pointing::facing(view_,pins_);
+            view_.rotate_sky(id);
         } else {
             // A momentary choice also works on hosts without pointer drag.
             if(id=="east")view_.longitude_deg+=30;
@@ -1611,13 +1613,13 @@ bool SatellitePanel::select(F f,std::string_view id) {
     return true;
 }
 bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
-    if(!view_.globe||!initialized_||x>=w||y>=h||w>16384||h>16384)return false;
+    if(!view_.rotatable()||!initialized_||x>=w||y>=h||w>16384||h>16384)return false;
     if(!motion) {
         rotation_.reset();
         const SatelliteGlobe camera(w,h,view_,pins_);
         // One diameter sweeps a hemisphere, even when the fitted Earth in
         // the orbital view is smaller than a pixel.
-        rotation_=Rotation{x,y,w,h,expanded,view_,90./std::max(1.,camera.surface.radius),picking_rx_,picking_tx_,
+        rotation_=Rotation{x,y,w,h,expanded,Pointing::facing(view_,pins_,w,h),view_.sky?Pointing::drag_step(w,h):90./std::max(1.,camera.surface.radius),picking_rx_,picking_tx_,
                            revision==revision_&&!dirty_&&!timeline_.selection()&&!transfer_&&!transmitting_watts_,{}};
         if(rotation_->editable&&!picking_rx_&&!picking_tx_)
             if(const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))rotation_->target=track_sources_.at(*pin).index;
@@ -1626,8 +1628,7 @@ bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint6
     if(!rotation_||rotation_->w!=w||rotation_->h!=h||rotation_->expanded!=expanded)return false;
     rotation_->editable=false;
     const auto& a=*rotation_;
-    view_.longitude_deg=std::remainder(a.start.longitude_deg-(double(x)-a.x)*a.degrees_per_pixel,360.);
-    view_.latitude_deg=std::clamp(a.start.latitude_deg+(double(y)-a.y)*a.degrees_per_pixel,-90.,90.);
+    view_.drag_from(a.start,double(x)-a.x,double(y)-a.y,a.degrees_per_pixel);
     ++revision_;
     return true;
 }
@@ -1636,7 +1637,7 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
     // A quick press and release can span several simulated frames. Require
     // the same target under both painted points. Direct clicks from hosts
     // without drag support still use the single displayed revision above.
-    if(view_.globe&&!right&&rotation_) {
+    if(view_.rotatable()&&!right&&rotation_) {
         const auto a=*rotation_;
         rotation_.reset();
         if(!a.editable||a.pick_rx!=picking_rx_||a.pick_tx!=picking_tx_||x!=a.x||y!=a.y||w!=a.w||h!=a.h||expanded!=a.expanded)return;
@@ -1651,6 +1652,11 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
         if(auto site=satellite_site(x,y,w,h,expanded,view_,pins_)) {
             const auto viewport=legacy_ui::map_viewport(w,h,expanded);
             const auto near_station=[&](Site previous) {
+                if(view_.compass>=0) {
+                    const Pointing camera(w,h,view_,pins_);
+                    const auto p=camera.project(previous.latitude_deg,previous.longitude_deg);
+                    return std::hypot(p.x-x,p.y-y)<=std::max(4.,5*1.609344*camera.scale/6371.);
+                }
                 if(!view_.globe)return same_region_click(previous,*site,viewport.width,viewport.height);
                 const SatelliteGlobe camera(w,h,view_,pins_);
                 const auto p=camera.project(camera.surface,previous.latitude_deg,previous.longitude_deg);
@@ -2468,8 +2474,8 @@ void SatellitePanel::refresh_map(double utc) {
         row.cells.push_back({e.evidence?"+":"X",7,0,18,33,18,
             e.evidence==2?Tone::positive:e.evidence==1?Tone::caution:Tone::alert,true});
         const std::string title=(i==active_?"> ":"")+std::string(m.name)+(e.enabled?"  ON":"  OFF");
-        row.cells.push_back({title,30,0,136,20,13,e.enabled?Tone::normal:Tone::muted,true});
-        std::string detail=e.evidence?e.source+" "+local_label(*predictions_.site,e.observed,false):"Unconfirmed";
+        row.cells.push_back({title,30,0,129,20,13,e.enabled?Tone::normal:Tone::muted,true});
+        std::string detail=e.evidence?e.source+" "+local_label(*predictions_.site,e.observed,false):"Unverified";
         const bool excluded=!m.receive_only()&&!satellite_in_bands(m,reference.bands);
         const bool unsupported=reference.automatic_power&&!satellite_dials(m,offset(i),reference).supported;
         const bool opt_in=!e.enabled&&(m.geostationary()||!direct_radio(m));
@@ -2483,7 +2489,7 @@ void SatellitePanel::refresh_map(double utc) {
             const bool model=km>0&&m.norad==43700&&field(F::satellite_qo_reference).selected=="model";
             detail=range+(model?" model · ":" · ")+detail;
         }
-        row.cells.push_back({detail,169,0,-5,20,12});
+        row.cells.push_back({detail,223,0,-5,20,11});
         std::string line=predictions_.site?"Orbit unavailable":"Set station for High and 10b";
         if(e.position&&predictions_.site) {
             auto& f=forecasts_.at(m.norad);
@@ -2534,6 +2540,7 @@ void SatellitePanel::refresh_map(double utc) {
         }
         const double age=(utc-orbits_.at(m.norad).epoch_utc())/day;
         row.cells.push_back({line,30,16,-6,17,12,age<0||age>7?Tone::caution:Tone::muted});
+        row.cells.push_back({"FT "+std::string(public_ft_activity(m.norad)),161,0,60,20,11,Tone::muted});
         list.records.push_back(std::move(row));
     };
     for(std::size_t i=0;i<entries_.size();++i)
@@ -2569,12 +2576,15 @@ std::vector<Site> SatellitePanel::TrackSource::sample(MapView view) const {
     return future_track(utc,orbit.period_seconds(),[this](double when){return at(when);},view);
 }
 void SatellitePanel::render_map(double utc,const MapState& state) {
-    if(simulating_)map_grids_=grid_history_.at(utc);
+    const bool expired=simulating_&&utc<state.utc;
+    if(expired)map_grids_.clear();
+    else if(simulating_)map_grids_=grid_history_.at(utc);
     else {
         map_grids_.clear();
         for(const auto& fix:fixes_)if(fix.utc<=utc&&utc-fix.utc<=day)map_grids_.push_back(*fix.qth);
     }
-    map_radius_=state.radius;
+    map_radius_=expired?0:state.radius;
+    view_.observer=predictions_.site.value_or(MapView{}.observer);
     pins_.clear();track_sources_.clear();
     for(std::size_t i=0;i<state.modes.size();++i) {
         const auto& m=catalog()[i];
@@ -2583,7 +2593,7 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
         const auto a=state.adjustments.find(m.norad);
         const auto& orbit=orbits_.at(m.norad);
         TrackSource source{i,utc,orbit,predictions_.site.value_or(Site{}),
-                           a!=state.adjustments.end()?a->second:Adjustment{}};
+                           !expired&&a!=state.adjustments.end()?a->second:Adjustment{}};
         if(!simulating_&&!transfer_&&!geo_only()&&field(F::satellite_rig).selected=="auto"&&
            (field(F::satellite_operation).selected=="track"||field(F::satellite_operation).selected=="maintain"))
             std::tie(source.orbit,source.fit)=passive_.reception(predictions_,orbit,utc);
@@ -2592,8 +2602,8 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
         const auto& marker=state.modes[i];
         const bool recent=marker.observed<=utc&&utc-marker.observed<=day;
         MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
-                         marker.enabled,marker.active,recent?marker.evidence:0,{}};
-        if(!m.receive_only()) {
+                         expired||marker.enabled,!expired&&marker.active,expired?-1:recent?marker.evidence:0,{}};
+        if(!expired&&!m.receive_only()) {
             // Show the geographic service area even with no usable converter
             // or station. Keep the list's RF estimate and TX checks separate.
             pin.coverage_rad=m.geostationary()?visibility_radius(p->altitude_km,5.):
@@ -2624,6 +2634,8 @@ void SatellitePanel::update_history(double utc) {
         state.modes.push_back({e.enabled,i==active_,e.evidence,e.observed,offset(i)});
     }
     const double previous=last_map_;
+    const auto held=timeline_.selection();
+    const bool was_retained=held&&!history_.empty()&&*held>=history_.front().utc;
     last_map_=utc;
     // Live preview needs only the latest settings. In simulation timestamp
     // each change at the completed step, never before the decoder result.
@@ -2635,11 +2647,12 @@ void SatellitePanel::update_history(double utc) {
     while(history_.size()>32768||(history_.size()>1&&history_[1].utc<=cutoff))history_.pop_front();
     history_.front().utc=std::max(cutoff,history_.front().utc);
     grid_history_.discard_before(history_.front().utc);
-    const auto held=timeline_.selection();
+    const bool just_expired=simulating_&&was_retained&&*held<history_.front().utc;
     timeline_.update(utc,history_.front().utc);
-    // Late decodes can add a dot to an already held map at the time of
+    // Late decodes can add a dot to a preview at the time of
     // the burst. Later bursts must never change an earlier map.
-    if(!held||grids_changed_||held!=timeline_.selection()||(*held>=previous&&(*held<utc||changed)))
+    if(!held||grids_changed_||held!=timeline_.selection()||just_expired||
+       (*held>=previous&&(*held<utc||changed)))
         render_cursor();
     else field(F::satellite_history).scroll=timeline_.scroll();
     grids_changed_=false;
@@ -2653,7 +2666,10 @@ bool SatellitePanel::seek(int position,bool dragging) {
 std::string SatellitePanel::map_caption() const {
     if(const auto utc=timeline_.selection()) {
         const auto label=*utc>last_map_?"Preview · ":"Map history · ";
-        return label+local_label(*predictions_.site,*utc,true)+" · "+std::to_string(map_grids_.size())+
+        const std::string title=std::string(label)+(timeline_.playing()?"1× · ":"")+
+            local_label(*predictions_.site,*utc,true);
+        if(simulating_&&!history_.empty()&&*utc<history_.front().utc)return title+" · Geometry only";
+        return title+" · "+std::to_string(map_grids_.size())+
             (map_grids_.size()==1?" grid":" grids");
     }
     if(simulating_)return "Following latest · nominal FSK range · dashed = relay off · dots = grids";
@@ -3751,6 +3767,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         field(F::satellite_status).text=channel_summary(placement)+s.str();
         if(field(F::satellite_relay_status).visible)update_relay_model(utc);
         if(visible&&(dirty_||utc<last_map_||utc-last_map_>=1.))refresh_map(utc);
+        // A stalled simulation still has an independent orbit viewer.
+        else if(visible&&!history_.empty()&&timeline_.advance())render_cursor();
         dirty_=false;
     } catch(const std::exception& e) {
         release();channel_.reset();matrix_search_.reset();dirty_=false;field(F::satellite_status).text=e.what();

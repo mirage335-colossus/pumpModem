@@ -1,5 +1,40 @@
 // Included inside RevApp only by the native conformance executable.
+    void verify_scrollbar_axes() {
+        for(bool horizontal:{true,false}) {
+            ScrollbarView bar(this,false,horizontal);
+            bar.input_allowed=[] {return true;};
+            std::vector<std::pair<int,bool>> events;
+            bar.changed=[&](int position,bool dragging) {events.emplace_back(position,dragging);};
+            bar.resize_track(horizontal?400:18,horizontal?18:400);
+            bar.apply({0,86400,2700});
+            re::Event pointer;
+            const auto move=[&](int along) {
+                pointer.propagate=true;
+                pointer.mouse.pos.x=bar.rect.x+(horizontal?along:9);
+                pointer.mouse.pos.y=bar.rect.y+(horizontal?9:along);
+            };
+            pointer.mouse.lb.id=1;
+            move(200);bar.mouseDown(pointer);
+            move(399);bar.mouseDrag(pointer);
+            pointer.mouse.lb.id=-1;pointer.propagate=true;bar.mouseUp(pointer);
+            if(events!=std::vector<std::pair<int,bool>>{{43200,true},{86400,true},{86400,false}})
+                throw std::runtime_error("Rev scrollbar lost its axis, range or drag release");
+            bar.targetFlags.focus=true;
+            re::Event key;
+            if(horizontal)key.keyboard.arrows.left.id=1;
+            else key.keyboard.arrows.up.id=1;
+            bar.keyDown(key);
+            if(events.back()!=std::pair{86399,false})
+                throw std::runtime_error("Rev scrollbar failed to step on its own axis");
+            // An exact timestamp can fall between drawable thumb positions.
+            pointer.mouse.lb.id=1;move(394);bar.mouseDown(pointer);
+            pointer.propagate=true;bar.loseFocus(pointer);
+            if(events.size()!=6||events[4]!=std::pair{86399,true}||events[5]!=std::pair{86399,false})
+                throw std::runtime_error("Rev scrollbar moved on press or lost focus without release");
+        }
+    }
     void verify_matrix_suite_scrolling() {
+        verify_scrollbar_axes();
         const auto settle=[&] {for(unsigned frame=0;frame<4;++frame){apply();native_frame();}};
         application.toggle(ui::Field::developer_mode,true);
         select_page(ui::Page::matrix_test_suite);settle();

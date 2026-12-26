@@ -213,7 +213,7 @@ See the [evidence, paired uplinks and FM repeater notes](../_ref/satellite/Astra
 
 ## Time signals
 
-**World map → Time signal** and **Frequencies → Time** use the same catalog.
+**World Map PNT → Time signal** and **Frequencies → Time** use the same catalog.
 Select a named entry to enable broadcast time decoding for the chosen
 service or, at 60 kHz, the three services sharing that preset.
 **Current dial** turns these decoders off without changing the dial.

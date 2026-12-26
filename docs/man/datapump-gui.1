@@ -14,8 +14,12 @@ sends and receives text, raw bits and files through an audio interface.
 It provides a message editor, file attachments, clipboard actions, QR previews
 and live signal plots.
 .PP
-An ordinary launch opens Fast Modem and listens on the selected audio device.
-The Modem menu also offers Matrix Modem, Legacy Modem and Legacy Monitor.
+An ordinary launch opens Screensaver without claiming a radio or audio device.
+Choose LEO Tunnel to include Tunnel spacecraft among all LEO satellites.
+Screensaver, Satellite Matrix and Legacy Satellite offer a world map,
+a globe, compass-oriented regional maps and a rotatable Planetarium
+for antenna pointing from the local station.
+Choose a modem from the Modem menu to begin operation.
 Legacy Monitor opens the monitor and returns the selector to the active modem.
 A thin red line marks a waterfall interruption shorter than one second.
 A thick red bar marks a longer, ongoing or unmeasured interruption,
@@ -37,7 +41,7 @@ Frequencies includes WSPR, FT8 and FT4 USB dial presets. WSPR is receive only.
 Transmitted text uses dimmer orange than unsigned received text.
 .PP
 Clear received empties Received and transmitted text and waterfall history.
-It preserves drafts, tuning, keys, map reports and any transmission in progress.
+It clears received map reports and preserves drafts, tuning, keys and any transmission in progress.
 .PP
 Each letter enters at the top and descends with its signal.
 Later letters appear above it. Read a vertical strip from bottom to top.
@@ -70,7 +74,7 @@ Zero selects audio only. USB adds the audio tone
 and LSB subtracts it. Time, LowFER, CTCSS, DCS and tone burst observations
 are receive only.
 .PP
-World map previews the signed radio time correction in milliseconds.
+World Map PNT previews the signed radio time correction in milliseconds.
 Positive corrections advance the clock. Check the source before choosing
 Hold latest time and then Sync system clock. Radio time is unauthenticated
 and receive latency is uncalibrated. Never synchronize from a recording.
@@ -107,7 +111,7 @@ The field below it shows the latest signature result. Check Web of trust
 for the sender's public key if the signer is missing.
 Block Unsigned hides unverified received text, including these records.
 .PP
-World map plots received grid locators and QTH coordinates offline.
+World Map PNT plots received grid locators and QTH coordinates offline.
 Select a marker or list entry for details. The FT8/FT4, PSK, Olivia,
 Contestia and Morse checkboxes control which reports are collected and shown.
 .SS Matrix Modem

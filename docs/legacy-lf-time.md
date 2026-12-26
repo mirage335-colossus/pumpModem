@@ -57,7 +57,7 @@ envelope for this station remains unmeasured.
 
 ## Audio setup
 
-Choose the matching entry in **World map → Time signal** or **Frequencies
+Choose the matching entry in **World Map PNT → Time signal** or **Frequencies
 → Time**. With manual radio control, tune the receiver separately while
 keeping that preset selected in Legacy. Typing a dial in the application
 or choosing **Current dial** turns off time decoding.
@@ -183,7 +183,7 @@ Its measurements neither calibrate these four formats nor this radio path.
 
 ## Checks
 
-The World map controls are checked against every row in the Time group.
+The World Map PNT controls are checked against every row in the Time group.
 The capture regression selects the 60 kHz preset, injects 182 seconds
 of synthetic WWVB with a 1003.7 Hz beat and phase reversals, and checks
 the acquisition readout, UTC date and invalidation on retune. Accelerated

@@ -115,7 +115,8 @@ public:
     std::string satellite_map_caption() const;
     void satellite_seek(int position,bool dragging);
     void satellite_click(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool,bool expanded=false);
-    void satellite_drag(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool motion,bool expanded);
+    bool finish_rotation();
+    bool satellite_drag(unsigned,unsigned,unsigned,unsigned,std::uint64_t,bool motion,bool expanded);
     BitmapSource map_bitmap() const;
     bool map_slot_visible(ui::Slot) const;
     void clear_map_spots();

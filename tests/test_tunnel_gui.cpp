@@ -510,8 +510,8 @@ void map_and_row(Application& app) {
     app.edit(item(F::tunnel_place_filter),"");
     for(auto id:{F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude}) {
         const auto c=std::ranges::find(overlay->controls,id,&ui::Control::field);
-        check(c!=overlay->controls.end()&&!app.control(*c).visible&&!app.control(*c).enabled,
-              "Raw Tunnel coordinates require Developer mode");
+        check(c!=overlay->controls.end()&&app.control(*c).visible&&app.control(*c).enabled,
+              "Full map coordinates should be editable in ordinary mode");
     }
     check(app.overlay_key({ui::Key::escape}),"Could not leave the standard full map");
     app.toggle(F::developer_mode,true);

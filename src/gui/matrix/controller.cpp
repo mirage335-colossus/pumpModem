@@ -4440,9 +4440,16 @@ void Controller::satellite_page(bool shown) {
     }
     ++p.revision;
 }
-void Controller::satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t rev,bool motion,bool expanded) {
-    if(!impl_->selected||impl_->closing||!impl_->on_satellite)return;
-    if(impl_->satellites.drag(x,y,width,height,rev,motion,expanded))++impl_->revision;
+bool Controller::finish_rotation() {
+    if(!impl_->satellites.finish_rotation())return false;
+    ++impl_->revision;
+    return true;
+}
+bool Controller::satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t rev,bool motion,bool expanded) {
+    auto& p=*impl_;
+    if(!p.selected||p.closing||!p.on_satellite||!p.satellites.drag(x,y,width,height,rev,motion,expanded))return false;
+    ++p.revision;
+    return true;
 }
 void Controller::satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t rev,bool right,bool expanded) {
     if(!impl_->selected||impl_->closing||transmitting()||impl_->satellites.pending())return;

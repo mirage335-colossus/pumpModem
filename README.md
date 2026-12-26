@@ -23,8 +23,10 @@ Transmission authority comes from the local operator.
 ## Modem availability
 
 Fast, Matrix and Legacy are available. Ordinary launches open **Screensaver**,
-which displays LEO, GEO or LEO Tunnel satellite maps and upcoming passes
-without claiming audio or radio devices. **Simple mode** is off by default
+which displays [satellite maps, antenna pointing views](docs/gui-contract.md#satellite-maps-and-antenna-pointing)
+and upcoming passes without claiming audio or radio devices. Choose
+**LEO Tunnel** to include Tunnel spacecraft alongside the other LEO satellites.
+**Simple mode** is off by default
 and can hide advanced satellite pages and settings. Choose a modem in the
 selector to begin operating.
 Robust Modem has been retired. Its historical
@@ -48,7 +50,7 @@ evidence.
 **Legacy Modem** monitors BPSK31/63/125, QPSK31, [Olivia and Contestia](docs/legacy-mfsk.md),
 Morse, FT8 and FT4.
 Select a decoded signal on the live waterfall to tune. The offline
-[World map](docs/legacy-world-map.md) plots received grids and QTH reports.
+[World Map PNT](docs/legacy-world-map.md) plots received grids and QTH reports.
 PSK and Olivia support readable signed chat and public-key exchange. See the
 [Legacy reference](docs/legacy-modem.md).
 
