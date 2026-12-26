@@ -62,12 +62,7 @@ void pause(std::stop_token stop,double seconds) {
     const auto until=execution::Clock::now()+std::chrono::duration<double>(seconds);
     while(!stop.stop_requested()&&execution::Clock::now()<until)execution::sleep_for(20ms);
 }
-void validate_call(std::string_view call) {
-    const auto base=call.substr(0,call.find('-'));
-    if(base=="NOCALL"||!std::ranges::any_of(base,[](char x){return x>='0'&&x<='9';})||
-       !std::ranges::any_of(base,[](char x){return x>='A'&&x<='Z';}))
-        throw Error("Enter your station callsign for live transmission.");
-}
+
 }
 std::string time_label(double utc) {
     const auto when=static_cast<std::time_t>(utc);
@@ -119,17 +114,48 @@ tunnel::DownlinkConfig budget(const Settings& s,const tunnel::Relay& r) {
     tunnel::configure_relay_channel(result,r.id);
     return result;
 }
-const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,double utc) {
+const tunnel::Relay* choose(const tunnel::Mission& mission,const Settings& s,double utc,
+                            std::size_t bytes,bool file,bool noise) {
     if(s.target!="auto")return tunnel::relay(s.target);
     const tunnel::Relay* selected=nullptr;
     double best=1e30;
     for(const auto& r:tunnel::relays()) {
         if(!tunnel::available(r,s.divider?s.divider:auto_dividers.front()))continue;
-        const auto f=mission.forecast(r.id,utc,5,forecast_seconds);
-        const double score=f.current?-f.current->peak_elevation_deg:f.next?f.next->start_utc-utc:1e20;
+        double score=1e20;
+        if(!s.live&&!s.simulation_seconds) {
+            // Compare complete simulated opportunities, not just the first rise.
+            // Keep a relay for the no-fit diagnostic if none of them can carry it.
+            const auto plan=schedule(s,r,{},utc+3,bytes,file,nullptr,noise,&mission);
+            if(plan.window.repetitions)score=plan.window.open-utc;
+        } else {
+            // Live Auto is receive only. The listening station can hear a
+            // pass even if a proposed remote destination cannot.
+            const auto f=mission.forecast(r.id,utc,5,forecast_seconds);
+            score=f.current?-f.current->peak_elevation_deg:f.next?f.next->start_utc-utc:1e20;
+        }
         if(score<best){selected=&r;best=score;}
     }
     return selected;
+}
+
+double masked_seconds(const satellite::Pass& visible,std::span<const satellite::Pass> baseline) {
+    for(const auto& pass:baseline) {
+        if(pass.end_utc<=visible.start_utc||pass.start_utc>=visible.end_utc)continue;
+        return std::max(0.,visible.start_utc-pass.start_utc)+std::max(0.,pass.end_utc-visible.end_utc);
+    }
+    return 0;
+}
+
+std::vector<satellite::Pass> pass_geometry(const Settings& s,const tunnel::Mission& mission,
+        const tunnel::Relay& relay,double ready,double horizon,double minimum) {
+    auto orbit=mission.tracking_orbit(relay.norad,ready);
+    if(!orbit)orbit=mission.orbit(relay.norad);
+    if(!orbit)return {};
+    const auto adjustment=mission.correction(relay.norad,ready).value_or(satellite::Adjustment{});
+    if(s.destination)
+        return satellite::predict_common_passes(*orbit,s.site,*s.destination,ready,horizon,
+                                                adjustment,minimum,0);
+    return satellite::predict_passes(*orbit,s.site,ready,horizon,adjustment,minimum);
 }
 
 Train train_for(const Settings& s,unsigned divider,std::size_t bytes,bool file) {
@@ -195,9 +221,38 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
                   double ready,std::size_t bytes,bool file,const Outgoing* resume,bool noise,
                   const tunnel::Mission* predictions) {
     using namespace tunnel;
-    const double duration=s.simulation_seconds;
-    const satellite::Pass simulated{0,duration,duration/2,90};
-    if(!s.live){passes=std::span(&simulated,1);ready=0;}
+    std::vector<satellite::Pass> geometry, unmasked_geometry;
+    satellite::Pass simulated{};
+    const bool predicted=!s.live&&s.simulation_seconds==0;
+    if(s.live&&s.destination) {
+        // Keep the local approved forecast as an independent hard bound.
+        // The second station can only shorten the usable common window.
+        if(predictions) {
+            const auto common=pass_geometry(s,*predictions,relay,ready,forecast_seconds,5);
+            for(const auto& local:passes)for(const auto& remote:common) {
+                const double begin=std::max(local.start_utc,remote.start_utc);
+                const double end=std::min(local.end_utc,remote.end_utc);
+                if(end<=begin)continue;
+                auto overlap=remote;
+                overlap.start_utc=begin;overlap.end_utc=end;
+                overlap.peak_utc=std::clamp(remote.peak_utc,begin,end);
+                geometry.push_back(overlap);
+            }
+        }
+        passes=geometry;
+    } else if(!s.live&&s.simulation_seconds>0) {
+        const double duration=s.simulation_seconds;
+        simulated={0,duration,duration/2,90};
+        passes=std::span(&simulated,1);ready=0;
+    } else if(predicted) {
+        // Ten degrees represents a routine low-elevation vegetation/roof mask.
+        // The 5 degree live threshold remains a geometry floor and is not a TX grant.
+        if(predictions) {
+            geometry=pass_geometry(s,*predictions,relay,ready,forecast_seconds,10);
+            unmasked_geometry=pass_geometry(s,*predictions,relay,ready,forecast_seconds,5);
+        }
+        passes=geometry;
+    }
     const auto fixed=resume?resume->divider:s.divider;
     if(resume&&s.divider&&s.divider!=fixed)throw Error("Divider changed. Discard the pending send first.");
     const auto rates=fixed?std::span(&fixed,1):std::span<const unsigned>(auto_dividers);
@@ -224,6 +279,10 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     for(const auto& pass:passes) {
         for(std::size_t i=0;i<count;++i) {
             auto& c=candidates[i];
+            c.predicted_geometry=predicted;
+            c.predicted_overlap_seconds=pass.end_utc-pass.start_utc;
+            c.predicted_pass_start_utc=pass.start_utc;
+            c.edge_obstructed_seconds=masked_seconds(pass,unmasked_geometry);
             auto usable=pass;
             if(s.live && predictions && !fixed && c.train.page) {
                 const double guard=predictions->page_guard_seconds(relay.norad,pass.end_utc);
@@ -260,8 +319,10 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
 
 bool blocked_in_simulation(const Settings& s,const Schedule& plan,std::size_t index) {
     if(s.live||!s.blocked_percent||!plan.window.repetitions)return false;
-    return tunnel::pass_edge_blocked(s.simulation_seconds,plan.exchange_start(index)+plan.train.exchange/2,
-                                     s.blocked_percent);
+    const double duration=plan.predicted_geometry?plan.predicted_overlap_seconds:s.simulation_seconds;
+    const double start=plan.predicted_geometry?plan.predicted_pass_start_utc:0.;
+    return tunnel::pass_edge_blocked(duration,
+        plan.exchange_start(index)+plan.train.exchange/2-start,s.blocked_percent);
 }
 
 Window partial_window(const satellite::Pass& pass,double now,unsigned percent,
@@ -318,9 +379,11 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     const bool noise=job.action==Action::noise;
     auto now=hw.satellite_clock?hw.satellite_clock:std::function<double()>(clock_now);
     const bool probing=s.live&&!sending&&s.probes;
-    if(s.live&&(sending||probing)) {
-        if(!s.approved||s.target=="auto")throw Error("Choose the confirmed active relay and approve this transmission.");
-        validate_call(s.callsign);
+    if(sending||probing) {
+        if(!valid_station_callsign(s.callsign))
+            throw Error("Enter the station callsign for the AX.25 source address.");
+        if(s.live&&(!s.approved||s.target=="auto"))
+            throw Error("Choose a specific active relay and start the transmission.");
     }
     Memory local;
     auto& state=s.live?memory:local;
@@ -330,13 +393,20 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     };
     const auto previous_site=mission.station();
     mission.station(s.site);
+    if(!s.live&&sending&&s.simulation_seconds==0)
+        mission.reload(satellite::prediction_directory(),now());
     std::filesystem::path folder;
     std::optional<Radio> radio;
+    std::string codec;
+    const auto report_tuning=[&](std::string_view mode,double dial) {
+        if(events.tuning)events.tuning(mode,dial,codec);
+    };
     if(s.live) {
         folder=satellite::prediction_directory();
         hw.use_local_defaults();
         const auto usb=hw.discover({},{});
         if(!usb||usb.serial.empty())throw Error(usb.error.empty()?"IC-7100 USB is unavailable.":usb.error);
+        codec=usb.pcm;
         const auto tag=satellite::beacon_receiver_tag(usb.serial);
         const bool restore=previous_site!=s.site||mission.receiver()!=tag||mission.radius_miles()!=s.radius_miles;
         if(restore)for(auto& [id,watch]:state.watch)watch.change_station();
@@ -347,23 +417,21 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         publish();
         radio.emplace(hw);
     }
-    auto relay=choose(mission,s,now());
+    const auto start=now();
+    auto relay=choose(mission,s,start,job.data.size(),job.file,noise);
     if(!relay)throw Error("No compatible Tunnel relay.");
     const bool continuing=s.live&&sending&&!noise&&memory.tx.pending();
     auto divider=s.divider?s.divider:auto_dividers.front();
     if(!available(*relay,divider))throw Error(std::string(unavailable_reason(*relay,divider)));
     Schedule selected;
     if(sending) {
-        const auto start=now();
         const auto forecast=s.live?mission.forecast(relay->id,start,5,forecast_seconds):Forecast{};
         selected=schedule(s,*relay,forecast.passes,start+3,job.data.size(),job.file,
                           continuing?&state.tx:nullptr,noise,&mission);
         divider=selected.divider;
         if(!selected.window.repetitions) {
             if(s.live)throw Error("No usable fit in 24 h. Choose a faster divider or explicit multi-pass sweeps.");
-            if(s.blocked_percent||selected.train.page||(!s.divider&&selected.single_pass))
-                throw Error("No fit in the simulated pass. Choose a longer pass or a faster divider.");
-            selected.window.repetitions=std::max(1u,selected.train.sweeps);
+            throw Error("No fit in the simulated pass. Choose a longer pass or a faster divider.");
         }
     }
     const auto& train=selected.train;
@@ -422,6 +490,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
         return counts;
     };
+    std::size_t simulated_deliveries=0;
     const auto drain=[&](auto before) {
         if(s.live&&before!=progress()) {
             last_activity=now();
@@ -429,7 +498,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
         for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages()) {
             if(s.live)state.watch[relay->norad].received(ProbeMonoClock::now(),true);
-            events.received(std::move(message));
+            else if(!noise&&message.bytes==job.data)++simulated_deliveries;
+            if(s.live||s.echo)events.received(std::move(message));
         }
     };
     auto gap=[&] {
@@ -486,6 +556,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         auto block=wide?radio->receive_if(held_dial+ssb_carrier_hz,12000,stop):
                    ssb?radio->receive_ssb(held_dial,12000,stop):
                        radio->receive(std::round(rf/100.)*100.,12000,stop);
+        report_tuning(wide?"IF 12 kHz":ssb?"USB-D":"FM-D",block.rx_hz);
         if(block.discontinuity)gap();
         // An empty or muted stream cannot establish a quiet channel. Date
         // the last usable audio at capture, never when a backlog is read.
@@ -593,6 +664,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                     if(on_time){times->pause();on_time=false;}
                     auto block=observe.using_if()?radio->receive_if(*dial,12000,stop):
                                                   radio->receive_usb(*dial,12000,stop);
+                    report_tuning(observe.using_if()?"IF 12 kHz":"USB-D",block.rx_hz);
                     if(!on_beacon)gap();
                     on_beacon=true;
                     observe.consume(mission,block.start_utc+.001*applied_ms,block.pcm,block.discontinuity);
@@ -613,6 +685,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 }
                 if(auto dial=times->dial(host,idle,s.site)) {
                     auto block=radio->receive_time(*dial,12000,stop);
+                    report_tuning("USB-D",block.rx_hz);
                     if(!on_time)gap();
                     on_time=true;
                     if(auto fix=times->consume(block.start_utc,block.pcm,block.discontinuity);
@@ -694,7 +767,9 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                             if(!allowed())continue;
                             probe_shift=probe_rx_offset(frame->slot);
                             const auto tune=[&]{return transmit_tuning(.5*duration);};
-                            radio->transmit(tune(),s.power_percent,up,s.approved,stop,tune,allowed);
+                            const auto initial=tune();
+                            report_tuning("FM-D TX",initial.tx_hz);
+                            radio->transmit(initial,s.power_percent,up,s.approved,stop,tune,allowed);
                             // The pre-tuned USB-D VFO listens immediately after
                             // release, before any return to an IF capture.
                             probe_return_until=now()+duration+2.+.001*applied_ms;
@@ -732,7 +807,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         save();
     }
     if(stop.stop_requested())return;
-    const std::string call=s.callsign.empty()?"N0CALL":s.callsign;
+    const auto& call=s.callsign;
     // Pages never leave a resumable cursor after an exception, cancellation
     // or a slow PTT turnaround. A later attempt starts with fresh randomness.
     Outgoing page_tx;
@@ -743,7 +818,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             seal_message(s.keys,s.channel,job.data,job.file,sealed_at,divider);
         tx={std::move(records),divider,plan.repetitions,0,train.page,plan.page_exchanges};
     }
-    job.data.clear();
+    if(s.live)job.data.clear();
     const auto total=noise?1:tx.total();
     std::size_t sent=noise?0:tx.next,blocked=0;
     while(!stop.stop_requested()&&sent<total) {
@@ -775,6 +850,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(!exchange_fits(plan,now(),exchange-1.))break;
             const double midpoint=up.size()/96000.;
             const auto t=transmit_tuning(midpoint);
+            report_tuning("FM-D TX",t.tx_hz);
             radio->transmit(t,s.power_percent,up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
@@ -815,12 +891,12 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(noise)throw Error("Pass window closed before the noise transmission.");
         if(train.page)throw Error("Page window closed early. Delivery unconfirmed. No follow-up armed.");
         events.status("Paused · "+std::to_string(sent)+"/"+std::to_string(total)+
-            " exchanges sent. Reapprove and Transmit to resume, or Cancel to discard.");
+            " exchanges sent. Press Transmit to resume, or Cancel to discard.");
         return;
     }
     if(!noise)tx={};
     events.status(std::string(s.live?"TX playback complete · delivery unconfirmed":
-        "Simulation complete")+" · "+std::to_string(divider)+"× · "+std::to_string(sent)+" exchanges · "+
+        noise?"Simulation complete":simulated_deliveries?"Simulation complete · peer decoded":"Simulation complete · no peer decode")+" · "+std::to_string(divider)+"× · "+std::to_string(sent)+" exchanges · "+
         (blocked?std::to_string(blocked)+" blocked · ":"")+std::to_string(stripes_seen())+" stripes observed");
 }
 }

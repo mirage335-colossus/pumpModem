@@ -67,10 +67,10 @@ const Screen& definitions() {
                 "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF if the receiver reverses the spectrum."),
                 {0,y,176,28});
             place(setting(Kind::toggle,Field::tunnel_probes,page,"Active probes",
-                "Choose a specific active relay and fixed power. Confirm permission with Approved live, arm probes and start Listen. After three quiet monitored passes on this relay without a received Tunnel message, and when passive RF is insufficient, a quiet minute can allow up to 12 short APRS packets across the pass for Doppler measurements. Probes pause for outside activity and in-progress Tunnel reception. Stop listening to disarm."),
+                "Choose a specific active relay and fixed power. Verify authorization, set your callsign, arm probes and start Listen. After three quiet monitored passes on this relay without a received Tunnel message, and when passive RF is insufficient, a quiet minute can allow up to 12 short APRS packets across the pass for Doppler measurements. Probes pause for outside activity and in-progress Tunnel reception. Stop listening to disarm."),
                 {184,y,170,28});
             place(setting(Kind::toggle,Field::tunnel_prior_quiet,page,"Confirm 3 quiet passes",
-                "Check only if you have already monitored three quiet passes on this relay without a Satellite Tunnel message. This one-use confirmation skips the initial three-pass monitored wait and is consumed when Listen starts. Check again for a later run. A recent or in-progress Tunnel reception still blocks probes. The checkbox is cleared if probes or approval are turned off or the relay changes, and is disabled while a job is running."),
+                "Check only if you have already monitored three quiet passes on this relay without a Satellite Tunnel message. This one-use confirmation skips the initial three-pass monitored wait and is consumed when Listen starts. Check again for a later run. A recent or in-progress Tunnel reception still blocks probes. The checkbox is cleared if probes are turned off or the relay changes, and is disabled while a job is running."),
                 {184,y+31,170,20});
             place(setting(Kind::choice,Field::tunnel_vlf,page,"VLF converter",
                 "Leave Off for direct reception. For VLF time signals below the radio's tuning range, choose the offset of an external VLF-only upconverter. Other bands use direct reception."),
@@ -95,25 +95,37 @@ const Screen& definitions() {
         field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider",rate_help);
         field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power");
         field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,146,28},"Downlink loss");
-        field(Kind::choice,Field::tunnel_gain,regular_page,{728,88,136,28},"Downlink gain");
+        button(Command::tunnel_full_map,regular_page,{728,88,136,28},"Full map","Expand the map. Escape returns to Satellite.");
         field(Kind::choice,Field::tunnel_margin,regular_page,{872,88,144,28},"Margin");
         field(Kind::choice,Field::tunnel_indoor,regular_page,{1024,88,168,28},"Indoor loss");
 
-        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,180,28},"Station callsign");
-        field(Kind::text,Field::tunnel_latitude,regular_page,{188,152,144,28},"Latitude");
-        field(Kind::text,Field::tunnel_longitude,regular_page,{340,152,144,28},"Longitude");
-        field(Kind::choice,Field::tunnel_pass_use,regular_page,{492,152,196,28},"Pass use",
-              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Pages stay within one pass. Extra 50× and 100× replies protect against blocked portions of a pass. Explicit sweep counts and percentages select bulk transfers.");
-        field(Kind::choice,Field::tunnel_source,regular_page,{696,152,170,28},"Source",
-              "Simulation uses the virtual receiver and channel. Live uses the approved local receiver and transmitter.");
-        field(Kind::choice,Field::tunnel_spread,regular_page,{874,152,168,28},"Simulation spread");
-        field(Kind::toggle,Field::tunnel_approved_live,regular_page,{1050,152,142,28},"Approved live",
-              "Confirm relay activation and permission for this traffic and power. Check restrictions on encrypted content. Each send disarms this approval. Long transfers pause for new approval at each pass.");
+        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,166,28},"Station callsign",
+              "Required AX.25 source for each send, including test packets. Use uppercase letters and digits with an optional SSID from -0 to -15.");
+        field(Kind::choice,Field::tunnel_pass_use,regular_page,{170,152,152,28},"Pass use",
+              "Auto uses a read-only page for unsigned text up to 16 bytes at 5× and slower. Extra 50× and 100× replies protect against blocked portions of a pass.");
+        field(Kind::choice,Field::tunnel_source,regular_page,{326,152,150,28},"Source",
+              "Simulation uses a virtual receiving station. Live uses the paired IC-7100. Verify the active service and authorization before sending.");
+        field(Kind::choice,Field::tunnel_spread,regular_page,{480,152,138,28},"Sim. spread");
+        field(Kind::toggle,Field::tunnel_simulated_rx,regular_page,{622,152,161,28},"Show simulated RX",
+              "Also display the simulated remote receiver's decoded text and files in the inbox. Off by default.");
+        auto coordinate=[&](Field f,int x,const char* label) {
+            auto c=setting(Kind::text,f,regular_page,label);
+            c.developer_only=true;c.byte_limit=32;
+            add(c,{x,152,102,28});
+        };
+        coordinate(Field::tunnel_latitude,786,"TX lat");
+        coordinate(Field::tunnel_longitude,888,"TX lon");
+        coordinate(Field::tunnel_rx_latitude,990,"RX lat");
+        coordinate(Field::tunnel_rx_longitude,1092,"RX lon");
         maintenance(regular_page,202);
 
-        add(plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
-                 "Tunnel satellites and verified ground digipeaters. The station marker uses the entered latitude and longitude."),
-            {0,254,502,178});
+        button(Command::tunnel_pick_up,regular_page,{0,258,166,28},"Uplink site","Click the map to place your station.");
+        button(Command::tunnel_pick_down,regular_page,{166,258,170,28},"Downlink site","Click the map to place the intended receiving station.");
+        button(Command::tunnel_clear_down,regular_page,{336,258,166,28},"Clear downlink","Plan for local coverage only.");
+        auto map=plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
+            "Choose Uplink site or Downlink site, then click the map. Right-click places your station directly.");
+        map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
+        add(map,{0,290,502,142});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
                  "Auto and 5× or slower show the tracked carrier and upper FM sideband. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
             {0,440,502,228});
@@ -142,9 +154,9 @@ const Screen& definitions() {
         add(files,{520,642,352,33});
         button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
         field(Kind::choice,Field::tunnel_sim_pass,regular_page,{676,696,196,28},"Simulated pass",
-              "Local usable window above 5° for a simulation. Live sends use actual orbital predictions.");
+              "Predicted pass uses common coverage above a 10° tree line. Choose a fixed duration to reproduce a test.");
         field(Kind::choice,Field::tunnel_blocked_edges,regular_page,{888,690,146,28},"Blocked each end",
-              "Expected time lost at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies. Live listening stays on throughout the pass.");
+              "Extra simulated loss at each horizon. Auto favors 50× when the clear interval is too short for 100× and both meet reserve. Simulation also removes those replies.");
         field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume");
         add(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,regular_page,"CPU utilization",
                  "Receiver CPU assignment and utilization."),{888,560,146,108});
@@ -164,7 +176,8 @@ const Screen& definitions() {
         live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail");
         live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
                    "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");
-        live_field(Kind::toggle,Field::tunnel_approved_live,{800,24,194,28},"Approved live");
+        live_field(Kind::text,Field::tunnel_callsign,{800,24,194,28},"Station callsign");
+        live_field(Kind::toggle,Field::tunnel_simulated_rx,{594,24,198,28},"Show simulated RX");
         live_action(Command::tunnel_listen,{1002,24,190,28},"Listen/stop");
         live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",
                     "Run each supported rate divider and at least ten downlink-loss points across shortest, 10%, 25%, 50% and 75% pass use.");

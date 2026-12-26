@@ -14,6 +14,9 @@
 
 namespace datapump::gui::tunnel_ui {
 
+// Common station check for local drafts, maintenance probes and final job admission.
+bool valid_station_callsign(std::string_view call);
+
 using ProbeMonoClock = std::chrono::steady_clock;
 
 // All gate inputs are supplied by the active, operator-tended session. Ages

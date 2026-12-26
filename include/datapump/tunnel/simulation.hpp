@@ -173,8 +173,8 @@ struct SuiteOptions {
     unsigned blocked_percent=0; // each end of the pass
     bool test_to_fail=false;
     // Test to Fail extends an entirely successful loss grid in 5 dB steps,
-    // stopping at the first actual failure or this explicit finite bound.
-    double failure_search_limit_db=240;
+    // then varies the noise realization at this loss until a miss or Stop.
+    double failure_search_limit_db=300;
     bool page=false;
     bool ssb_slow=false; // use the RF USB-D front end for 5x and slower trials
 };
@@ -182,6 +182,11 @@ struct SuiteReport {
     std::vector<DownlinkTrial> trials;
     std::vector<SuiteCase> cases;
     bool cancelled=false;
+    // Repeated successes at the same maximum loss are streamed to progress.
+    // Retain their totals instead of an unbounded sequence of identical budgets.
+    std::size_t repeated_successes=0;
+    double repeated_cpu_seconds=0;
+    std::size_t measured_trials() const {return trials.size()+repeated_successes;}
     double wall_seconds=0;
 };
 // Required grid: every divider, >=10 distinct losses, all five pass-use

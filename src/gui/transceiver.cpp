@@ -66,13 +66,25 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
     });
 }
 bool Transceiver::legacy_satellite() const {
-    return force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite);
+    return modem!="tunnel"&&(force=="legacy"||(force=="auto"&&modem=="legacy"&&page==P::legacy_satellite));
+}
+void Transceiver::tunnel_profile(std::string mode,std::string dial,std::string device,bool locked) {
+    if(tunnel_mode!=mode||tunnel_dial!=dial||tunnel_device!=device||tunnel_locked!=locked) {
+        tunnel_mode=std::move(mode);
+        tunnel_dial=std::move(dial);
+        tunnel_device=std::move(device);
+        tunnel_locked=locked;
+        offset_edit.reset();
+        offset_target={};
+        ++offset_revision;
+    }
 }
 bool Transceiver::observing_tx() const {return observing()&&matrix.station_armed();}
 bool Transceiver::locked() const {
     return matrix.station_armed()||legacy.transmitting()||legacy.scanning()||fast.transmitting();
 }
 bool Transceiver::direct() const {
+    if(modem=="tunnel")return false;
     if(matrix_satellite())return matrix.field(F::satellite_rig).selected=="auto";
     if(legacy_satellite())return legacy.satellite_tracking();
     return legacy.scanning()||legacy.field(F::legacy_rig).selected=="usb";
@@ -90,7 +102,7 @@ void Transceiver::view(const std::string& selected,P visible,bool live) {
         visible=modem=="legacy"&&page==P::legacy_satellite?P::legacy_satellite:P::console;
     if(modem!=selected||page!=visible)offset_edit.reset();
     modem=selected;page=visible;running=live&&modem!="screensaver";
-    if(modem=="screensaver")force="auto";
+    if(modem=="screensaver"||modem=="tunnel")force="auto";
     else if(modem=="matrix"&&page==P::matrix_satellite)force="matrix";
     else if(modem!="legacy"&&force=="matrix")force="auto";
     reconcile();
@@ -142,7 +154,7 @@ OscillatorAccess Transceiver::oscillator_access() const {
     return legacy.oscillator_access(matrix_satellite()?matrix.radio_serial():legacy.radio_serial());
 }
 void Transceiver::check_oscillators() {
-    if((!direct()&&!ats())||modem=="screensaver"||matrix.station_armed()||legacy.transmitting()||fast.transmitting())return;
+    if((!direct()&&!ats())||modem=="screensaver"||modem=="tunnel"||matrix.station_armed()||legacy.transmitting()||fast.transmitting())return;
     // A temporary scanner may borrow USB from a manual station.
     if(legacy.scanning()&&legacy.field(F::legacy_rig).selected!="usb")return;
     // Revalidate restored drafts and presets as well as direct edits. The
@@ -165,10 +177,11 @@ void Transceiver::check_oscillators() {
 const ui::FieldState& Transceiver::field(F id) const {
     auto& state=states[static_cast<unsigned>(id)-first];
     state={};
-    const bool editable=!locked();
+    const bool editable=!locked()&&!(modem=="tunnel"&&tunnel_locked);
     const bool automatic=satellite()||legacy.scanning();
     const bool in_fast=modem=="fast";
     const bool in_legacy=modem=="legacy"&&!observing();
+    const bool in_tunnel=modem=="tunnel";
     const auto paired=radio_audio();
     switch(id) {
     case F::transceiver_gain:
@@ -177,6 +190,13 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=state.visible&&editable&&!matrix.satellite_owns(F::satellite_gain);
         return state;
     case F::transceiver_tuning: {
+        if(in_tunnel) {
+            state.options={{"tunnel","Tunnel"}};
+            state.selected="tunnel";
+            state.text="Tunnel";
+            state.enabled=false;
+            break;
+        }
         const bool pinned=modem=="matrix"&&page==P::matrix_satellite;
         const auto frame=scale();
         const auto* m=linear_target(frame);
@@ -197,6 +217,12 @@ const ui::FieldState& Transceiver::field(F id) const {
         break;
     }
     case F::transceiver_radio:
+        if(in_tunnel) {
+            state.options={{ic7100.control,"IC-7100"}};
+            state.selected=ic7100.control;
+            state.enabled=false;
+            break;
+        }
         for(auto option:legacy.field(F::legacy_rig).options) {
             if(option.id==ats_mini.control&&(automatic||lab))continue;
             if(option.id==ic7100.control)option.enabled=!lab||matrix_satellite();
@@ -206,6 +232,13 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=editable&&!observing()&&(!lab||matrix_satellite());
         break;
     case F::transceiver_mode:
+        if(in_tunnel) {
+            const auto mode=tunnel_mode.empty()?std::string("USB"):tunnel_mode;
+            state.options={{mode,mode}};
+            state.selected=mode;
+            state.enabled=false;
+            break;
+        }
         state=legacy.field(F::legacy_sideband);
         if(automatic) {
             auto mode=matrix_satellite()?matrix.radio_mode():legacy.radio_mode();
@@ -217,6 +250,12 @@ const ui::FieldState& Transceiver::field(F id) const {
         state.enabled=editable&&!automatic;
         break;
     case F::transceiver_device:
+        if(in_tunnel) {
+            state.selected=tunnel_device;
+            state.options={{tunnel_device,tunnel_device.empty()?"Waiting for USB":tunnel_device}};
+            state.enabled=false;
+            break;
+        }
         if(paired) {
             state.selected=*paired;
             state.options={{*paired,paired->empty()?"Waiting for USB":*paired}};
@@ -228,12 +267,23 @@ const ui::FieldState& Transceiver::field(F id) const {
         }
         break;
     case F::transceiver_channels:
+        if(in_tunnel) {
+            state.options={{"stereo","L / ST"}};
+            state.selected="stereo";
+            state.enabled=false;
+            break;
+        }
         state.options={{"left","Left"},{"right","Right"},{"stereo","Stereo"}};
         state.selected=paired?"stereo":in_fast?fast.field(F::fast_mono).selected:legacy.field(F::legacy_mono).selected;
         if(paired)state.options={{"stereo","L / ST"}};
         state.enabled=editable&&!paired&&!observing()&&(in_fast?fast.field(F::fast_mono):legacy.field(F::legacy_mono)).enabled;
         break;
     case F::transceiver_rf_shift:
+        if(in_tunnel) {
+            state.text=tunnel_dial.empty()?"—":tunnel_dial;
+            state.enabled=false;
+            break;
+        }
         state=in_fast?fast.field(F::fast_sim_shift_hz):in_legacy?legacy.field(F::legacy_dial):matrix.field(F::matrix_link_rf_shift);
         if(in_legacy) {
             state.options=legacy.field(F::legacy_shift_oscillator).options;
@@ -250,6 +300,15 @@ const ui::FieldState& Transceiver::field(F id) const {
     case F::transceiver_baseband:
     case F::transceiver_shift: {
         const bool base=id==F::transceiver_baseband;
+        if(in_tunnel) {
+            const auto selected=base?std::string("crystal"):std::string("ic-7100");
+            const auto label=base?std::string("Free-run"):std::string("IC-7100");
+            state.options={{selected,label}};
+            state.selected=selected;
+            state.display_text=label;
+            state.enabled=false;
+            break;
+        }
         state=in_fast?fast.field(base?F::fast_sim_baseband_oscillator:F::fast_sim_shift_oscillator):
             matrix.field(base?F::matrix_link_baseband:F::matrix_link_shift_oscillator);
         if(direct()||ats()) {
@@ -383,7 +442,7 @@ std::string Transceiver::commit_offset() {
     return {};
 }
 bool Transceiver::tune(const ScalePoint& point) {
-    if(locked()||!satellite())return false;
+    if(locked()||modem=="tunnel"||!satellite())return false;
     if(matrix_satellite()) {
         if(!matrix.tune_scale(point))return false;
     } else {

@@ -103,13 +103,13 @@ const std::vector<Control>& console_screen() {
             transceiver(Kind::choice,Field::transceiver_shift,Slot::transceiver_shift,"Shift osc.",
                 "Allow for both stations' RF errors. Use a wider model for a less stable peer. Direct control limits precision to supported radio classes."),
             transceiver(Kind::choice,Field::transceiver_gain,Slot::transceiver_gain,"Gain (dBi)",
-                "Antenna gain toward the satellite minus feedline loss. Shared by Legacy and Matrix for satellite power and Matrix receive estimates. Peer and QO-100 gains follow this value unless overridden."),
+                "Antenna gain toward the satellite minus feedline loss. Shared by Legacy and Matrix for satellite power, and by Matrix and Tunnel for receive estimates. Peer and QO-100 gains follow this value unless overridden."),
             transceiver(Kind::text,Field::transceiver_fhss_lower,Slot::transceiver_fhss_lower,"FHSS Lower",
                 "Lower hopping offset in Hz from RF shift. Satellite hopping is disabled."),
             transceiver(Kind::text,Field::transceiver_fhss_upper,Slot::transceiver_fhss_upper,"FHSS Upper",
                 "Upper offset in Hz from RF shift. Auto adds the configured hop span. Use 0 for a negative lower offset. Satellite hopping is disabled."),
             [] {auto scale=shared(Kind::bitmap,Field::count,Command::none,"Satellite tuning",Slot::transceiver_scale,
-                "Scroll in 100 Hz steps without snapping. Click FT to recall search. Amber shows the modeled USB passband (300–2700 Hz) inside the FT decoder range (0–3900 Hz). Radio filters vary. Green shows Matrix carrier search inside the full FSK tone range. Dim green is a forecast. Hover for frequencies or type a downlink offset in Satellite Tuning. Beacons are receive only.");
+                "Tunnel shows fixed nominal and Doppler-shifted channels. On linear transponders, scroll in 100 Hz steps without snapping. Click FT to recall search. Amber shows the modeled USB passband (300–2700 Hz) inside the FT decoder range (0–3900 Hz). Radio filters vary. Green shows Matrix carrier search inside the full FSK tone range. Dim green is a forecast. Hover for frequencies or type a downlink offset in Satellite Tuning. Beacons are receive only.");
                 scale.bitmap=Bitmap::satellite_tuning_bar;
                 scale.bitmap_caption=BitmapCaption::compact;
                 scale.pointer_coordinates=scale.bitmap_wheel=scale.hide_label=scale.wide_bitmap=true;

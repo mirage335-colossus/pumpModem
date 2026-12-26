@@ -5,14 +5,7 @@
 #include <cstdio>
 
 namespace datapump::gui::tunnel_ui {
-namespace {
-using Clock = ProbeMonoClock;
-constexpr double spacing_seconds=12.;
-constexpr double slot_lateness_seconds = 5.;
-constexpr double keyed_guard_seconds = .25;
-constexpr double tail_seconds=slot_lateness_seconds+6.;
-
-bool usable_callsign(std::string_view call) {
+bool valid_station_callsign(std::string_view call) {
     // Match the session's live station requirements and reject identifiers the
     // AX.25 packet renderer cannot encode before showing a probe as available.
     if(call.empty() || call.size() > 9 || call.front() == '-' || call.back() == '-') return false;
@@ -39,10 +32,17 @@ bool usable_callsign(std::string_view call) {
         }
         if(ssid > 15) return false;
     }
-    return base >= 1 && base <= 6 &&
+    return base_call != "N0CALL" && base >= 1 && base <= 6 &&
         std::ranges::any_of(base_call, [](char c) { return c >= '0' && c <= '9'; }) &&
         std::ranges::any_of(base_call, [](char c) { return c >= 'A' && c <= 'Z'; });
 }
+
+namespace {
+using Clock = ProbeMonoClock;
+constexpr double spacing_seconds=12.;
+constexpr double slot_lateness_seconds = 5.;
+constexpr double keyed_guard_seconds = .25;
+constexpr double tail_seconds=slot_lateness_seconds+6.;
 
 bool supported(const tunnel::Relay* r) {
     return r && r->format == tunnel::RelayFormat::ax25_afsk1200_fm &&
@@ -57,7 +57,7 @@ ProbeBlock base_block(const ProbeContext& c) {
     if(!c.operator_monitoring) return ProbeBlock::not_monitoring;
     if(!c.prediction_valid||!std::isfinite(c.utc_now))return ProbeBlock::invalid_prediction;
     if(!supported(tunnel::relay(c.relay_id))) return ProbeBlock::unsupported_relay;
-    if(!usable_callsign(c.callsign)) return ProbeBlock::invalid_station;
+    if(!valid_station_callsign(c.callsign)) return ProbeBlock::invalid_station;
     if(c.active_user_job || c.scheduled_user_job) return ProbeBlock::user_job;
     if(c.recent_traffic) return ProbeBlock::recent_traffic;
     if(c.receiving_tunnel) return ProbeBlock::receiving_tunnel;

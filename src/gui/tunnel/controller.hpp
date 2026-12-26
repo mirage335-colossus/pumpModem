@@ -29,7 +29,11 @@ public:
     std::vector<ui::ServiceCompletion> take_service_completions();
     void complete_service(ui::ServiceResult);
     std::uint64_t revision() const;
-    BitmapSource bitmap(ui::Bitmap) const;
+    BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;
+    void map_click(unsigned x,unsigned y,unsigned width,unsigned height,
+                   std::uint64_t revision,bool expanded,bool right);
+    struct Profile {std::string mode,dial,device;};
+    Profile profile() const;
     std::string caption(ui::Bitmap) const;
 private:
     struct Impl;

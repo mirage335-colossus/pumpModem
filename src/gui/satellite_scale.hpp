@@ -35,5 +35,8 @@ std::string satellite_scale_hover(const satellite::Mode&, unsigned x, unsigned w
                                   ScaleWindows windows={});
 // Zero denotes no current tuning. The optional USB dial follows the active
 // FT search in nominal downlink coordinates. Otherwise preview the preset.
+// Fixed digipeater channels. Mark the Doppler shift without offering
+// passband gestures that would move a packet off the relay frequency.
+BitmapSource fixed_channel_scale(std::string name,ScalePoint nominal,std::optional<ScalePoint> predicted);
 BitmapSource satellite_scale(const satellite::Mode&, double downlink_hz, ScaleWindows windows={});
 }

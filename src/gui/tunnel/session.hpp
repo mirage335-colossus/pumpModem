@@ -6,6 +6,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include "time_scan.hpp"
 #include "probe.hpp"
 #include <atomic>
@@ -16,6 +17,8 @@ enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
 struct Settings {
     tunnel::Keys keys;
     tunnel::Site site;
+    // Optional second ground site. Scheduling uses common visibility when set.
+    std::optional<tunnel::Site> destination;
     unsigned radius_miles=5;
     std::string channel="0",target="auto",callsign;
     unsigned divider=0,power_percent=100; // zero selects by pass
@@ -26,7 +29,8 @@ struct Settings {
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
     SweepPolicy sweep_policy=SweepPolicy::automatic;
-    unsigned simulation_seconds=600;
+    // Zero selects orbit-predicted geometry; nonzero is an explicit fixture pass.
+    unsigned simulation_seconds=0;
     unsigned blocked_percent=0; // expected loss at each end of the pass
 };
 // The profile and sweep count depend only on the approved local source,
@@ -54,6 +58,7 @@ struct Events {
     std::function<void(tunnel::Mission)> prediction;
     std::function<void(TimeFix,unsigned)> time_fix;
     std::function<void(VlfTick,unsigned)> vlf_tick;
+    std::function<void(std::string_view,double,std::string_view)> tuning;
 };
 // Locally sealed data only. No received event can create or extend a send.
 // The same ciphertext/stripe cursor survives a pass end until a new approval.
@@ -126,13 +131,24 @@ bool observation_edge(const satellite::Pass&,double utc,bool armed,double last_a
 // For stale RF acquisition only, never a TX or scheduling correction.
 double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz=0.,double reach_hz=4000.);
 bool exchange_fits(const Window&,double utc,double duration);
-const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc);
+const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc,
+                            std::size_t bytes=0,bool file=false,bool noise=false);
+double masked_seconds(const satellite::Pass& visible,std::span<const satellite::Pass> baseline);
+// Predicted visibility independent of divider eligibility, for preview and suite accounting.
+std::vector<satellite::Pass> pass_geometry(const Settings&,const tunnel::Mission&,
+    const tunnel::Relay&,double ready,double horizon_seconds=86400,double minimum_elevation_deg=10);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);
 struct Schedule {
     unsigned divider=0;
     Train train;
     Window window;
     bool single_pass=false;
+    // Geometry retained for preview reporting and deterministic simulation.
+    double predicted_overlap_seconds=0;
+    // Time excluded by the low-elevation mask before additional packet losses.
+    double edge_obstructed_seconds=0;
+    double predicted_pass_start_utc=0;
+    bool predicted_geometry=false;
     std::size_t exchanges() const;
     double exchange_start(std::size_t index) const {return window.open+index*train.exchange;}
 };

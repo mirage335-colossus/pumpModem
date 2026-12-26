@@ -389,6 +389,41 @@ void compact_page_native_trial() {
     check(format_case(report.cases.back()).find("160 bytes")!=std::string::npos,
           "compact-page formatting omitted its actual size");
 }
+void failure_search() {
+    SuiteOptions options;
+    options.relay_id="iss-vhf";options.spreads={Spread::none};
+    options.test_to_fail=true;
+    options.synthetic_relay_scenarios=false;
+    options.losses_db={90,91,92,93,94,95,96,97,98,99};
+    // Force a strong-signal ceiling. Even repeated successes may only
+    // conclude on a genuine miss or an explicit operator stop.
+    options.failure_search_limit_db=100;
+    options.channel.add_noise=false;
+    std::stop_source stop;
+    std::uint64_t last_seed=0;
+    const auto held=run_suite(options,stop.get_token(),[&](const auto& trial,auto done,auto planned) {
+        check(trial.divider==1&&trial.outcome==TrialOutcome::received&&trial.id==done&&done<=planned,
+              "Test to fail left the first divider without a failure");
+        if(done>10) {
+            check(trial.loss_db==100&&trial.channel.configuration.seed!=last_seed,
+                  "At-ceiling trials reused the same realization or exceeded the model");
+            last_seed=trial.channel.configuration.seed;
+        }
+        if(done==14)stop.request_stop();
+    });
+    check(held.cancelled&&held.measured_trials()==14&&held.repeated_successes==3&&
+          held.trials.size()==11&&held.cases.size()==55,
+          "Test to fail ended early or stored repeated trials indefinitely");
+    options.failure_search_limit_db=300;
+    options.channel.add_noise=true;
+    std::stop_source found;
+    const auto missed=run_suite(options,found.get_token(),[&](const auto& trial,auto done,auto) {
+        if(trial.outcome==TrialOutcome::not_received||done>=52)found.request_stop();
+    });
+    check(missed.trials.size()>10&&missed.trials.back().outcome==TrialOutcome::not_received&&
+          summarize_suite(missed).find("1 receive failures")!=std::string::npos,
+          "Test to fail failed to find or count an actual noisy miss");
+}
 void actual_native_trial_and_interrupt() {
     SuiteOptions options;
     options.relay_id="iss-vhf";options.spreads={Spread::none};
@@ -441,6 +476,7 @@ int main() {
         budgets_and_unavailable_grid();
         accumulated_erasure_projections();
         interrupted_repeat_pass_case();
+        failure_search();
         actual_native_trial_and_interrupt();
         compact_page_native_trial();
         std::cout<<"Tunnel simulation checks passed\n";

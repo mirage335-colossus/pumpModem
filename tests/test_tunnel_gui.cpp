@@ -182,6 +182,40 @@ void pass_planning() {
               !mission.prediction_valid(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
               "UI prediction preview did not expose the published-model expiry boundary");
         const auto norad=tunnel::relay(id)->norad;
+        Settings geo;
+        geo.site=mission.station();geo.divider=1;geo.target=id;
+        auto plan_for=[&]{return schedule(geo,*tunnel::relay(id),initial.passes,epoch,5,false,nullptr,false,&mission);};
+        const auto local=plan_for();
+        check(!geo.simulation_seconds&&local.predicted_geometry&&local.window.repetitions&&
+            local.edge_obstructed_seconds>0&&local.predicted_overlap_seconds>0&&local.predicted_pass_start_utc>=epoch,
+            "Default pass did not use local geometry and a vegetation mask");
+        geo.destination=satellite::Site{31.,-97.,0.};
+        const auto both=plan_for();
+        check(both.window.repetitions&&both.edge_obstructed_seconds>0,"Nearby site lost all common coverage");
+        geo.live=true;
+        const auto live=plan_for();
+        check(live.window.repetitions&&std::ranges::any_of(initial.passes,[&](const auto& p) {
+            return live.window.open>=p.start_utc&&live.window.close<=p.end_utc;
+        }),"Remote site extended an authorized local pass");
+        geo.destination=satellite::Site{-30.5052,82.1797,0.};
+        check(!plan_for().window.repetitions,"Opposite sides of Earth had a shared live pass");
+        geo.target="auto";
+        const auto listening=choose(mission,geo,epoch);
+        auto local_rx=geo;local_rx.destination.reset();
+        check(listening&&listening==choose(mission,local_rx,epoch),
+              "Remote TX destination prevented local listening");
+        geo.live=false;
+        check(!plan_for().window.repetitions,"Simulation invented common coverage");
+        geo.destination.reset();
+        geo.divider=0;
+        const auto simulated=choose(mission,geo,epoch,5);
+        check(simulated,"Auto lost its relay");
+        const auto chosen=schedule(geo,*simulated,{},epoch+3,5,false,nullptr,false,&mission);
+        for(const auto& candidate:tunnel::relays())if(tunnel::available(candidate,100)) {
+            auto alt=schedule(geo,candidate,{},epoch+3,5,false,nullptr,false,&mission);
+            check(!alt.window.repetitions||(chosen.window.repetitions&&chosen.window.open<=alt.window.open),
+                  "Auto missed an earlier usable common pass");
+        }
         const double edge=initial.valid_until_utc;
         check(initial.probe_until_utc>edge+10. &&
               mission.prediction_valid(norad,edge-60.,edge-.01) &&
@@ -230,10 +264,62 @@ void pass_planning() {
     check(!train_for(s,100,1,false).page&&train_for(s,1,184,true).stripes==4&&
           train_for(s,1,185,true).stripes==8,"Signature dropped or misbudgeted");
 }
+void map_and_row(Application& app) {
+    const auto& controls=ui::console_screen();
+    auto control=[&](F id)->const auto& {
+        const auto where=std::ranges::find(controls,id,&ui::Control::field);
+        check(where!=controls.end(),"Missing shared row or Tunnel field");
+        return *where;
+    };
+    for(auto id:{F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude})
+        check(!app.control(control(id)).visible,"Raw site edit leaked out of Developer mode");
+    for(auto id:{F::transceiver_radio,F::transceiver_mode,F::transceiver_device,F::transceiver_rf_shift,
+                 F::transceiver_gain,F::transceiver_baseband,F::transceiver_shift,F::transceiver_tuning})
+        check(app.control(control(id)).visible,"Shared Tunnel row hidden");
+    check(app.field(F::transceiver_radio).selected=="usb"&&app.field(F::transceiver_mode).selected=="USB-D"&&
+          app.field(F::transceiver_device).selected=="Simulation"&&app.field(F::transceiver_baseband).selected=="crystal"&&
+          app.field(F::transceiver_shift).selected=="ic-7100"&&!app.field(F::transceiver_rf_shift).text.empty(),
+          "Tunnel did not adopt the IC-7100 profile");
+    app.select(F::transceiver_gain,"-3");
+    check(app.field(F::tunnel_gain).selected=="-3"&&app.field(F::satellite_gain).selected=="-3","Shared gain disconnected");
+    app.select(F::transceiver_gain,"0");
+    app.select(F::tunnel_divider,"1");
+    check(app.field(F::transceiver_mode).selected=="FM-D","Rate changed without updating shared mode");
+    app.select(F::tunnel_divider,"auto");
+    auto frame=std::ranges::find(controls,ui::Bitmap::satellite_tuning_bar,&ui::Control::bitmap);
+    check(frame!=controls.end()&&app.control(*frame).visible,"Fixed channel tuner missing");
+    bool painted=false;
+    app.bitmap(*frame).source.paint(full_bitmap_request(540,36,false,true),
+        [&](unsigned,unsigned,PixelBlock){painted=true;});
+    check(painted,"No tuner bar painted");
+    const auto& map=control(F::tunnel_map);
+    const auto previous=app.field(F::tunnel_latitude).text;
+    app.activate(C::tunnel_pick_down);
+    auto revision=app.bitmap(map).revision;
+    app.bitmap_pointer(map,400,200,800,400,true,revision-1);
+    check(app.field(F::tunnel_rx_latitude).text.empty(),"Stale map placed a site");
+    app.bitmap_pointer(map,400,200,800,400,true,revision);
+    check(app.field(F::tunnel_latitude).text==previous&&!app.field(F::tunnel_rx_latitude).text.empty(),
+          "Downlink selection changed the uplink site");
+    app.activate(C::tunnel_full_map);
+    auto overlay=app.overlay();check(bool(overlay),"Full map did not open");
+    const auto expanded=std::ranges::find(overlay->controls,ui::Bitmap::tunnel_map,&ui::Control::bitmap);
+    check(expanded!=overlay->controls.end()&&expanded->surface&&app.control(*expanded).visible&&app.control(*expanded).enabled,
+          "Expanded map is not interactive");
+    app.activate(C::tunnel_pick_up);
+    app.bitmap_pointer(*expanded,350,200,800,400,true,app.bitmap(*expanded).revision);
+    check(app.field(F::tunnel_latitude).text!=previous,"Expanded map ignored uplink");
+    app.activate(C::tunnel_clear_down);
+    check(app.field(F::tunnel_rx_latitude).text.empty()&&app.field(F::tunnel_rx_longitude).text.empty()&&
+          app.overlay_key({ui::Key::escape})&&!app.overlay(),"Map clear or Escape failed");
+}
 void run(bool all) {
     // Exercise controls only. No listening job or hardware is opened.
     {
-        tunnel_ui::Controller panel({},true);
+        matrix_ui::SatelliteHardware hw;
+        const double epoch=tunnel::Mission{}.orbit(59112)->epoch_utc();
+        hw.satellite_clock=[epoch]{return epoch;};
+        tunnel_ui::Controller panel(hw,true);
         panel.show(true,satellite::Site{30.5,-97.8,0.},"AB3PI");
         panel.poll(true);
         panel.select(F::tunnel_source,"live");
@@ -241,9 +327,18 @@ void run(bool all) {
         panel.select(F::tunnel_acquisition,"if");
         panel.select(F::tunnel_vlf,"10000000");
         panel.edit(F::tunnel_message,"separate approval");
+        for(auto id:{F::tunnel_sim_pass,F::tunnel_blocked_edges,F::tunnel_spread,F::tunnel_simulated_rx})
+            check(!panel.field(id).visible&&!panel.field(id).enabled,"Simulation control leaked into live operation");
+        check(!panel.field(F::tunnel_monitor_echo).checked,"Echo decoded by default");
+        for(const auto* invalid:{"","N0CALL","NOCALL","AB3PI-16","AB3PI-","A1!","1234","ABCD","a1bc"}) {
+            panel.edit(F::tunnel_callsign,invalid);
+            check(!panel.field(F::tunnel_probes).enabled&&!panel.enabled(C::tunnel_transmit)&&
+                !panel.enabled(C::tunnel_transmit_noise)&&panel.enabled(C::tunnel_listen),
+                "Invalid source admitted or receive-only listening blocked");
+        }
+        panel.edit(F::tunnel_callsign,"AB3PI-15");
         check(panel.field(F::tunnel_rate).text.find("Listen IF 12 kHz")!=std::string::npos,
               "Live preview did not reflect the selected IF scan");
-        panel.toggle(F::tunnel_approved_live,true);
         check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_prior_quiet).enabled,
               "Prior silence confirmation was not opt-in");
         panel.toggle(F::tunnel_prior_quiet,true);
@@ -261,7 +356,6 @@ void run(bool all) {
         check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_probes).checked,
               "Prior silence confirmation carried over to another relay");
         panel.select(F::tunnel_target,"sonate-2");
-        panel.toggle(F::tunnel_approved_live,true);
         panel.toggle(F::tunnel_probes,true);
         check(!panel.field(F::tunnel_prior_quiet).checked,
               "Re-arming probes restored a prior relay confirmation");
@@ -269,9 +363,17 @@ void run(bool all) {
         check(!panel.field(F::tunnel_prior_quiet).checked,
               "Message edit retained prior silence confirmation after approval was revoked");
         panel.toggle(F::tunnel_probes,false);
-        check(!panel.field(F::tunnel_approved_live).checked&&panel.field(F::tunnel_message).enabled&&
+        check(!panel.field(F::tunnel_probes).checked&&panel.field(F::tunnel_message).enabled&&
               panel.field(F::tunnel_message).text=="separate approval",
               "Probe consent leaked to a user job");
+        panel.select(F::tunnel_divider,"1");
+        check(panel.enabled(C::tunnel_transmit)&&panel.enabled(C::tunnel_transmit_noise),
+              "Valid live draft still required another approval · "+panel.field(F::tunnel_rate).text);
+        panel.toggle(F::tunnel_monitor_echo,true);
+        check(panel.field(F::tunnel_monitor_echo).checked,"Echo monitoring could not be enabled");
+        panel.select(F::tunnel_source,"simulation");
+        panel.select(F::tunnel_source,"live");
+        check(!panel.field(F::tunnel_monitor_echo).checked,"Live echo persisted across source changes");
     }
     pass_planning();
     interrupted_send();
@@ -280,7 +382,12 @@ void run(bool all) {
     check(plan.open==325&&plan.close==475&&plan.repetitions==2,"Pass did not center whole sweeps");
     check(!tunnel_ui::window(pass,641,0,60).repetitions&&
           tunnel_ui::window(pass,640,0,60).repetitions==1,"Late train admission");
-    Application app({.simulation_only=true});
+    // Keep the predicted suite independent of the host date and future
+    // orbital aging, including when exercising the full --all grid.
+    matrix_ui::SatelliteHardware simulated;
+    const auto anchor=tunnel::Mission{}.orbit(25544)->epoch_utc();
+    simulated.satellite_clock=[anchor]{return anchor;};
+    Application app({.simulation_only=true},simulated);
     app.start();app.select(F::fast_mode,"tunnel");app.tick();
     check(app.page()==P::tunnel_satellite&&!app.page_visible(P::console)&&!app.page_visible(P::tunnel_live),
           "Tunnel navigation");
@@ -297,21 +404,41 @@ void run(bool all) {
     check(app.field(F::tunnel_channel).text=="0"&&app.field(F::tunnel_power).selected=="100"&&
           app.field(F::tunnel_divider).selected=="auto"&&app.field(F::tunnel_gain).selected=="0"&&
           app.field(F::tunnel_margin).selected=="13"&&app.field(F::tunnel_spread).selected=="hf"&&
-          app.field(F::tunnel_rate).text.find("100× · 12 Hz")!=std::string::npos,"Bad defaults");
+          app.field(F::tunnel_sim_pass).selected=="0"&&!app.field(F::tunnel_simulated_rx).checked,
+          "Bad defaults");
+    map_and_row(app);
     app.select(F::tunnel_source,"live");
     check(app.field(F::tunnel_source).selected=="simulation","Simulation claimed radio");
     app.select(F::tunnel_target,"ao-129");
     check(app.field(F::tunnel_target).selected=="auto","Unsupported relay was scheduled");
-    app.toggle(F::developer_mode,true);layout(app);
-    check(app.field(F::tunnel_monitor_echo).checked,"Developer echo did not follow page");
+    app.toggle(F::developer_mode,true);
+    app.edit(F::tunnel_latitude,"30.5052");
+    app.edit(F::tunnel_longitude,"-97.8203");
+    app.tick();
+    check(app.field(F::tunnel_latitude).text=="30.5052"&&app.field(F::tunnel_longitude).text=="-97.8203",
+          "Developer coordinates did not override the map position");
+    layout(app);
+    check(!app.field(F::tunnel_monitor_echo).checked,"Developer page armed echo without consent");
+    app.toggle(F::tunnel_test_to_fail,true);
+    app.activate(C::tunnel_suite_sonate2);
+    check(app.enabled(C::tunnel_suite_stop),"Suite did not start");
+    app.activate(C::tunnel_suite_stop);
+    check(app.field(F::tunnel_status).text.starts_with("Tests stopped")&&
+          app.field(F::tunnel_status).text.find("failed")!=std::string::npos,
+          "Stopped suite reported completion or lost counts");
     if(all) {
         app.activate(C::tunnel_suite_all);wait(app,true);
         std::cout<<app.field(F::tunnel_suite_results).text<<'\n';
-        check(app.field(F::tunnel_status).text.starts_with("Tests complete"),app.field(F::tunnel_status).text);
+        const auto& result=app.field(F::tunnel_status).text;
+        check(result.starts_with("Tests complete")&&result.find(" failed")!=std::string::npos&&
+              result.find(" received")!=std::string::npos,result);
     }
     app.select_page(P::tunnel_satellite);
     check(!app.field(F::tunnel_monitor_echo).checked,"Developer echo leaked");
     app.edit(F::tunnel_message,"CQ TEST");
+    app.edit(F::tunnel_callsign,"");
+    check(!app.enabled(C::tunnel_transmit)&&!app.enabled(C::tunnel_transmit_noise),"Unset AX.25 source allowed");
+    app.edit(F::tunnel_callsign,"AB3PI");
     app.edit(F::tunnel_channel,"a1");
     check(!app.enabled(C::tunnel_transmit),"Mixed channel accepted");
     const auto& controls=ui::console_screen();
@@ -339,7 +466,9 @@ void run(bool all) {
     app.select(F::tunnel_downlink_loss,"110");
     app.activate(C::tunnel_transmit);wait(app);
     check(app.field(F::tunnel_status).text.find("53 exchanges · 10 blocked")!=std::string::npos&&
-          app.field(F::tunnel_received).records.size()==1,"Auto fallback through obstruction · "+app.field(F::tunnel_status).text);
+          app.field(F::tunnel_status).text.find("peer decoded")!=std::string::npos&&
+          app.field(F::tunnel_received).records.empty(),"Default self delivery or failed peer · "+app.field(F::tunnel_status).text);
+    app.toggle(F::tunnel_simulated_rx,true);
     app.activate(C::tunnel_clear_received);
     app.select(F::tunnel_blocked_edges,"0");
     app.select(F::tunnel_sim_pass,"600");

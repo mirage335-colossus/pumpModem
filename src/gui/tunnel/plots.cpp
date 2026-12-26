@@ -2,6 +2,7 @@
 
 #include "../matrix/satellite_map.hpp"
 #include "../plot_render.hpp"
+#include "../satellite_scale.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/tunnel/symbols.hpp"
 
@@ -51,9 +52,11 @@ std::vector<double> spectrum(std::span<const float> samples) {
     }
     return db;
 }
+
 }
 
-BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, double utc) {
+BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, double utc,
+                 std::optional<tunnel::Site> destination, bool expanded) {
     std::vector<matrix_ui::MapSatellite> items;
     const auto station = mission.station();
     const auto known = mission.map_positions(utc);
@@ -92,7 +95,15 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
             });
         items.push_back(std::move(item));
     }
-    return matrix_ui::satellite_map(std::move(items), station, 5, {}, false, {}, {}, utc);
+    std::optional<matrix_ui::MapReception> reception;
+    if(destination)reception=matrix_ui::MapReception{*destination,0};
+    return matrix_ui::satellite_map(std::move(items), station, mission.radius_miles(), {}, expanded, reception, {}, utc);
+}
+
+BitmapSource tuner(const tunnel::Relay& relay,const tunnel::Forecast& forecast) {
+    std::optional<ScalePoint> predicted;
+    if(forecast.tuning)predicted=ScalePoint{forecast.tuning->downlink_hz,forecast.tuning->uplink_hz};
+    return fixed_channel_scale(std::string(relay.name),{relay.downlink_hz,relay.uplink_hz},predicted);
 }
 
 std::string waterfall_caption(unsigned divider) {

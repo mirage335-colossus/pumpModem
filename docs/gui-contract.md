@@ -50,6 +50,13 @@ has its own independent permission.
 Simulation and has a separate Developer-only Live / Test page. Its independent
 radio session requires the previous modem to release its devices. Leaving
 Tunnel disarms pending transmissions and releases the radio.
+The shared row shows its IC-7100 profile, paired audio, mode, dial and
+fixed-channel Doppler scale. Target selection determines the channel.
+Both map sizes let the operator place the local uplink and optional remote
+downlink. Escape closes the full-window view. Developer mode also exposes
+raw coordinates.
+Live echo monitoring and simulated inbox delivery each require a separate
+opt-in. A station callsign is required to send, including noise and probes.
 Both pages offer USB-D and 12 kHz IF acquisition. Live listening collects
 inter-pass terrestrial clock evidence when Screensaver Auto clock is enabled.
 Active probes need separate, explicit arming on a pinned relay. See the
@@ -139,14 +146,16 @@ changes ownership. No received message can arm a send.
 
 Outside satellite operation, Developer mode exposes the editable
 **FHSS Lower** and **FHSS Upper** [Matrix hop offsets](matrix-modem.md#matrix-rf-hopping).
-When either satellite owner supplies tuning, suspend hopping and show
-**Gain (dBi)** beside the oscillator selectors. Both satellite modems share
+When a satellite owner supplies tuning, suspend hopping and show
+**Gain (dBi)** beside the oscillator selectors. Legacy, Matrix and Tunnel share
 one net antenna gain toward the spacecraft, including feedline loss.
 It defaults to **0 dBi** and accepts whole dBi from **−12** through **+40**.
 Changing owners preserves this setting. Lock it during an armed Matrix
 send. Ordinary fixed-dial operation has no satellite gain control.
 The [Legacy power plan](legacy-modem.md#live-satellite-operation) and
 [Matrix link budget](matrix-satellite.md#choosing-tx-power) use this gain.
+[Tunnel](satellite-tunnel.md#station-and-map) uses it for the downlink
+estimate and holds it while a job owns the settings.
 The Matrix peer and QO-100 paths follow it by default. Explicit path
 settings replace the corresponding gain and leave the shared value alone.
 

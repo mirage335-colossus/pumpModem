@@ -75,6 +75,26 @@ void map_snapshot_views() {
     mission.station({30.5052,-97.8203,240});
     const auto epoch=mission.orbit(25544)->epoch_utc()+120.;
     const auto original=render_map(tunnel_ui::map(mission,"iss-vhf",epoch));
+    for(bool expanded:{false,true}) {
+        const auto remote=datapump::tunnel::Site{42.5,-71.2,0};
+        check(render_map(tunnel_ui::map(mission,"iss-vhf",epoch,remote,expanded))!=
+              render_map(tunnel_ui::map(mission,"iss-vhf",epoch,{},expanded)),
+              "Map omitted the downlink site");
+    }
+    const auto& relay=*datapump::tunnel::relay("iss-vhf");
+    const auto scale=[&](double speed) {
+        datapump::tunnel::Forecast forecast;
+        forecast.tuning=datapump::tunnel::doppler_tuning(relay,speed);
+        BitmapImage image(520,48,PixelFormat::rgb24);
+        tunnel_ui::tuner(relay,forecast).paint(full_bitmap_request(520,48,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image.pixels();
+    };
+    const auto rising=scale(-6.),setting=scale(6.);
+    const auto half=rising.size()/2;
+    check(!std::equal(rising.begin(),rising.begin()+half,setting.begin())&&
+          !std::equal(rising.begin()+half,rising.end(),setting.begin()+half),
+          "One or both tuner bands ignored the change in Doppler");
     auto snapshot=mission.snapshot();
     check(render_map(tunnel_ui::map(snapshot,"iss-vhf",epoch))==original,
           "Operational mission snapshot changed satellite map projection");

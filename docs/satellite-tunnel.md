@@ -1,9 +1,31 @@
 # Satellite Tunnel
 
 Choose **Satellite Tunnel** immediately after Fast Modem. The **Satellite**
-page starts in **Simulation**. It uses the entered station coordinates and
-the local orbital catalog without opening the radio. There is no Console.
-Choose **Developer mode** to add **Live / Test**.
+page starts in **Simulation**. The transceiver row defaults to the IC-7100
+profile. Simulation leaves its audio and serial devices closed. There is no
+Console. **Developer mode** adds **Live / Test** and raw coordinate edits.
+
+## Station and map
+
+Tunnel starts with the station used for satellite passes. Choose **Uplink
+site** and click the map to replace it for Tunnel, or right-click directly.
+Choose **Downlink site** and click the intended receiving location to require
+simultaneous visibility there. **Clear downlink** restores local coverage
+planning. **Full map** offers the same actions. Press Escape or **Back to
+Satellite** to return. The map caption shows the chosen coordinates. A
+geometric footprint does not establish that the relay is active.
+
+The fixed-channel tuner shows nominal and predicted Doppler-shifted uplink
+and downlink RF centers in MHz. The middle tick is zero Doppler and the
+moving mark indicates the offset on a ±30 ppm scale. Choose a relay with
+**Target / tracking**. A packet relay has no continuous voice passband
+to tune with the wheel. **RF shift (Hz)** shows a receive dial preview
+while idle, then follows the session's tuning, including observation scans.
+The sideband dial includes the audio carrier offset. Live operation uses
+the paired IC-7100 USB codec, left input and stereo playback. Tunnel
+sets the radio mode, dial and oscillator profile. **Gain (dBi)** is shared
+with Legacy and Matrix and affects the estimated downlink, including
+negative gain. Power remains the operator's fixed selection.
 
 ## Operating procedure
 
@@ -24,13 +46,19 @@ Choose **Developer mode** to add **Live / Test**.
    plus the requested reserve. This engineering estimate gives 100× a
    nominal 3 dB advantage. It cannot predict which individual replies
    will arrive. Simulation permits testing below reserve and flags it.
-3. Try **Transmit** with a short draft. A successful simulation shows the
-   reconstructed message in the received list. **Transmit noise** constructs
-   one transmission with a random data stripe. It leaves the outer framing
-   intact. Simulation exercises the receiver even on the ordinary page.
-   Set **Simulated pass** to 415 s, then compare **Blocked each end** at
-   0% and 10%. With sufficient reserve the preview changes from 100× to
-   50×. Each uses 62 exchanges. The default simulated pass is 600 s.
+3. Set **Station callsign**. Tunnel uses it as the AX.25 source address
+   even if the text contains a callsign. Enter up to six uppercase letters
+   and digits, including at least one of each, with an optional SSID from
+   -0 to -15. Empty, malformed and placeholder sources block message,
+   file, noise and probe sends. Passive listening needs no callsign.
+   Try **Transmit** with a short draft. The simulation reports whether the
+   modeled peer decoded the original bytes. Check **Show simulated RX**
+   to also list its output locally. **Transmit noise** uses one random
+   stripe in the usual outer framing.
+   **Simulated pass** defaults to **Predicted pass**. For a repeatable
+   comparison, select 415 s and compare **Blocked each end** at 0% and
+   10%. With sufficient reserve the preview changes from 100× to 50×.
+   Each uses 62 exchanges.
 4. For live work select **IC-7100 USB**. **Listen/stop** uses paired 48 kHz
    audio. Auto and 5× through 100× default to USB-D and offer 12 kHz IF. The 1× through
    3× profiles listen in FM-D. All supported uplinks use FM-D. Doppler
@@ -40,9 +68,10 @@ Choose **Developer mode** to add **Live / Test**.
    Verify your callsign, station, frequencies, authorization, RF power,
    deviation, and relay availability. **Max** requests 100% RF POWER.
    The setting is fixed. Neither the RF percentage nor audio volume measures
-   radiated power. **Approved live** must be checked before each send.
-   Review the displayed UTC window. **Cancel** disarms a send.
-5. **Live / Test** enables monitoring of delayed replies. Each exchange
+   radiated power. Review the displayed UTC window. **Transmit** or
+   **Transmit noise** authorizes that send. **Cancel** disarms it.
+5. **Decode live echoes** on **Live / Test** is off by default, including
+   when opening the tab. Enable it explicitly for a loopback test. Each exchange
    releases PTT and listens on the downlink. A locally completed playback
    gives no delivery assurance. An ordinary live send blanks decoding during
    its expected reply intervals, including the final one. FEC can complete
@@ -52,8 +81,8 @@ Choose **Developer mode** to add **Live / Test**.
 
 Use only traffic and power authorized for the operator, service and relay.
 In the US, [47 CFR 97.113(a)(4)](https://www.law.cornell.edu/cfr/text/47/97.113)
-restricts amateur traffic encoded to obscure its meaning. Neither a public key
-setting nor the approval control establishes permission. The digital uplink
+restricts amateur traffic encoded to obscure its meaning. Selecting public keys
+does not establish permission. The digital uplink
 must be received successfully by the relay before any of the downlink
 processing helps. Tests assume that acceptance. A rejected or colliding uplink
 can lose the entire transmission.
@@ -348,9 +377,10 @@ permits it. Check [APRS satellite practice](https://www.aprs.org/ariss.html),
 the particular service, station identification, power and channel use first.
 Select **IC-7100 USB**, pin one available 1200-baud relay, choose Auto or
 5× and above, enter the callsign and choose fixed RF power. Check
-**Approved live**, then **Active probes**, then **Listen/stop**. To disarm,
-stop listening or uncheck either control. Message and noise transmission
-need a separate approval after leaving probe mode.
+**Active probes**, then press **Listen/stop**. To disarm, stop listening
+or uncheck **Active probes**. Changing the target also clears the choice.
+Probe monitoring excludes message and noise sends. Start those explicitly
+after leaving probe mode.
 
 The [SONATE-2 operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
 describes a half-duplex service with a greeting every two minutes during
@@ -785,7 +815,7 @@ waiting for a longer 100× pass. If neither rate fits, the preview reports
 the shortfall and Auto never drops to a faster profile. At manual rates
 through 5× the planner prefers three complete sweeps, and at 10× and 25×
 it prefers two. It can reduce these counts to one. A page interrupted by an equipment fault
-or cancellation has no queued continuation. An approval covers one pass.
+or cancellation has no queued continuation. A Transmit action covers one pass.
 
 At 100× the first 60 replies span three copies of the initialization,
 all 28 inner information symbols and eight repair symbols. Each additional
@@ -803,16 +833,24 @@ same. At both slow rates the train is centered as close to peak elevation
 as possible. A fast radio waits in receive between scheduled exchanges.
 Slow turnaround cannot extend the approved closing time.
 
-**Blocked each end** estimates the fraction of the local pass lost at
-*each* horizon. At the default 0%, all time above 5° counts. When both
-rates meet reserve, Auto prefers 100× only if the planned interval includes
-at least 400.8 s clear of the estimated obstructions. Otherwise it uses
-50× if its first sweep fits the full available window. With 10% at each
-end, a full symmetric pass needs about 501 s for 100×. The estimate does
-not shorten the train, mute live reception, override a manual divider, or
-relax the link reserve. A marginal 50× page may still be lost. The live
-preview reports the local fit and UTC opening. Actual visibility of a
-distant station can overlap only part of that interval.
+The default **Predicted pass** searches the next 24 hours using local
+orbital elements and the selected sites. The simulation masks elevations
+below 10° to approximate vegetation or rooftops. The preview shows the
+remaining overlap and the time lost compared with a 5° horizon. This is a
+simple engineering assumption. It cannot predict specific trees, obstacles
+or local RF conditions. A fixed duration replaces this geometry for
+controlled comparisons. Auto compares complete trains across relays to
+find the earliest usable simulated opportunity. In live operation a
+downlink site can only shorten a transmit window. Auto listening follows
+local visibility even if the destination is outside the footprint.
+Transmission still requires a valid prediction covering the exchange.
+
+**Blocked each end** removes an additional fraction of the simulated pass
+at each end. When both rates meet reserve, Auto prefers 100× if the plan
+includes at least 400.8 s clear of those obstructions. Otherwise it uses
+50× if the first sweep fits. With 10% at each end, a symmetric pass needs
+about 501 s for 100×. Edge replies are still sent and can be lost.
+Simulation-only settings are hidden during live operation.
 
 **Pass use → Auto** uses bulk for attachments, signed messages, longer text and
 1×–3× traffic. It uses one sweep at 1× or 25× and slower and two at
@@ -825,7 +863,7 @@ sample LEO passes. An explicitly approved multi-pass transfer keeps the
 original divider across continuations.
 
 Long bulk transfers can pause between exchanges. A later pass requires
-another approval and **Transmit**. The sender retains the sealed data
+another explicit click on **Transmit**. The sender retains the sealed data
 and cursor only in memory. **Cancel** or leaving the modem discards pending
 work. An equipment failure can leave the last transmission uncertain.
 Changing the key, channel, divider or source can discard partial reception.
@@ -855,7 +893,15 @@ requires an independently verified signature.
 
 The developer suites exercise all eight dividers at ten downlink losses from
 110 to 200 dB. Five pass-use projections share each measured waveform trial.
-**Test to fail** can extend a successful edge. The log separates exact
+**Test to fail** keeps the entire grid. For each supported divider and
+spread with no measured failure, it increases loss by 5 dB until a stripe
+fails. At the model limit it continues with new deterministic noise seeds
+until failure or **Stop tests**. Further successful trials there contribute
+to totals without retaining redundant pass projections. Status counts
+successful, failed and stopped trials separately from unavailable pass-use
+rows and skipped relays. The detailed log is limited to 1 MiB. Missing
+coverage or an unsupported-only run cannot establish a successful test.
+The log separates exact
 stripe recovery, timing, CPU cost and tracked buffers from the modeled pass
 budgets. A separate erasure calculation combines surviving exchanges over
 complete sweeps of one record. It checks each initialization coordinate
@@ -945,7 +991,20 @@ short receiver checks, excluding radio and GUI service. Actual filters,
 oscillator errors, clipping, interference and relay regeneration still
 need physical validation.
 
-The default developer grid with HF Best, 600 s and unblocked edges
+The predicted-pass check in `test_tunnel_gui --all` uses 30.5052° N,
+97.8203° W and starts at the bundled ISS epoch. With the tested elements,
+the first 10° intervals were 395 s for ISS and 299 s for SONATE-2. The
+mask excluded about 110 s and 100 s respectively compared with 5°.
+With HF Best, no extra edge loss and the bulk grid, the two ISS entries
+each recovered 41/80 stripes and SONATE-2 recovered 39/80. The summary
+counted 121 received, 119 failed and zero stopped. AO-129 had no supported
+trials. The 1,323 unavailable pass-use rows across the grid were counted
+separately. The grid samples fading at a time relative to the pass length,
+so changing the site or orbital elements can change these results. These
+are stress tests with an assumed accepted uplink. They do not measure
+a probability of message delivery.
+
+The earlier developer grid with HF Best, a fixed 600 s pass and unblocked edges
 recovered 28 of 80 stripes for each ISS entry and 31 of 80 for SONATE-2.
 The ISS entries use the same channel seed. This grid includes deliberate
 failures at high loss and some failures even at low loss under two-path

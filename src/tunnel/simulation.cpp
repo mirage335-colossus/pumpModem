@@ -351,7 +351,8 @@ std::string_view outcome_name(TrialOutcome outcome) {
 }
 
 DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread spread,
-                    const SuiteOptions& options,std::size_t id,std::stop_token stop) {
+                    const SuiteOptions& options,std::size_t id,std::stop_token stop,
+                    std::size_t condition_variant=0) {
     const auto start=Clock::now();
     const auto cpu=cpu_clock();
     DownlinkTrial result;
@@ -374,6 +375,11 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     // random draws; pass-use rows additionally share the exact receive call.
     config.seed=mix(config.seed,mix(static_cast<std::uint64_t>(relay.norad),
                                   divider*2+(spread==Spread::none)));
+    // The ordinary loss grid remains paired on one deterministic channel
+    // realization. Test-to-fail extensions use reproducible, distinct channel
+    // realizations so the search does not mistake one frozen fade/noise trace
+    // for a condition-independent failure boundary.
+    if(condition_variant)config.seed=mix(config.seed,condition_variant);
     const auto width=stripe_bytes(divider,options.page);
     std::vector<std::uint8_t> expected(width);
     for(std::size_t i=0;i<expected.size();++i)
@@ -761,19 +767,24 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
         if(options.relay_id&&*options.relay_id!=target.id)continue;
         for(const auto divider:rate_dividers)for(const auto spread:options.spreads) {
             bool observed_failure=false;
-            const auto run=[&](double loss) {
+            const auto run=[&](double loss,std::size_t condition_variant=0,bool repeat=false) {
                 if(stop.stop_requested()) {result.cancelled=true;return false;}
                 if(!available(target,divider)) {
                     add_cases(result,target,divider,loss,spread,1,options,nullptr);
                     return true;
                 }
-                result.trials.push_back(trial(target,divider,loss,spread,options,
-                                               result.trials.size()+1,stop));
-                const auto& measured=result.trials.back();
-                observed_failure=observed_failure||measured.outcome==TrialOutcome::not_received;
-                const double exchange=exchange_seconds(divider,options.channel.reply_delay_seconds,options.page);
-                add_cases(result,target,divider,loss,spread,std::max(.001,exchange),options,&measured);
-                if(progress)progress(measured,result.trials.size(),planned);
+                auto measured=trial(target,divider,loss,spread,options,
+                                    result.measured_trials()+1,stop,condition_variant);
+                observed_failure|=measured.outcome==TrialOutcome::not_received;
+                if(progress)progress(measured,measured.id,planned);
+                if(repeat&&measured.outcome==TrialOutcome::received) {
+                    ++result.repeated_successes;
+                    result.repeated_cpu_seconds+=measured.cpu_seconds;
+                } else {
+                    const double exchange=exchange_seconds(divider,options.channel.reply_delay_seconds,options.page);
+                    add_cases(result,target,divider,loss,spread,std::max(.001,exchange),options,&measured);
+                    result.trials.push_back(measured);
+                }
                 if(measured.outcome==TrialOutcome::cancelled||stop.stop_requested()) {
                     result.cancelled=true;return false;
                 }
@@ -783,9 +794,13 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
                 result.wall_seconds=elapsed(start);return result;
             }
             if(options.test_to_fail&&available(target,divider)&&!observed_failure) {
-                for(double loss=*losses.rbegin()+5;loss<=options.failure_search_limit_db;loss+=5) {
+                std::size_t variant=1;
+                double loss=*losses.rbegin();
+                while(!observed_failure) {
+                    const bool repeat=loss>=options.failure_search_limit_db;
+                    if(!repeat)loss=std::min(loss+5.,options.failure_search_limit_db);
                     ++planned;
-                    if(!run(loss)||observed_failure)break;
+                    if(!run(loss,variant++,repeat))break;
                 }
                 if(result.cancelled) {result.wall_seconds=elapsed(start);return result;}
             }
@@ -797,7 +812,8 @@ SuiteReport run_suite(const SuiteOptions& options,std::stop_token stop,SuiteProg
 std::string format_trial(const DownlinkTrial& trial) {
     std::ostringstream out;
     out<<trial.relay_id<<" / "<<trial.divider<<"x ("<<native_baud/trial.divider
-       <<" Hz) / "<<trial.loss_db<<" dB / "<<spread_name(trial.spread)<<": "
+       <<" Hz) / "<<trial.loss_db<<" dB / "<<spread_name(trial.spread)<<" · seed "
+       <<trial.channel.configuration.seed<<" · "
        <<outcome_name(trial.outcome)<<"; C/N0 "<<std::fixed<<std::setprecision(1)
        <<trial.channel.budget.cn0_db_hz<<" dB-Hz; "<<std::setprecision(3)
        <<trial.wall_seconds<<" s wall, "<<trial.cpu_seconds<<" s "
@@ -853,7 +869,8 @@ std::string format_case(const SuiteCase& row) {
 }
 std::string summarize_suite(const SuiteReport& report) {
     std::size_t received=0,failed=0,unavailable=0;
-    double cpu=0;
+    received+=report.repeated_successes;
+    double cpu=report.repeated_cpu_seconds;
     for(const auto& trial:report.trials) {
         received+=trial.outcome==TrialOutcome::received;
         failed+=trial.outcome==TrialOutcome::not_received;
@@ -864,7 +881,7 @@ std::string summarize_suite(const SuiteReport& report) {
     const bool ssb=std::ranges::any_of(report.trials,[](const auto& item) {
         return item.channel.configuration.front_end==FrontEnd::usb;
     });
-    out<<(report.cancelled?"Cancelled: ":"Finished: ")<<report.trials.size()
+    out<<(report.cancelled?"Cancelled · ":"Finished · ")<<report.measured_trials()
        <<" actual native downlink trials, "<<received<<" exact opaque stripes, "
        <<failed<<" receive failures; "<<report.cases.size()<<" pass-use rows ("
        <<unavailable<<" unavailable), shared trial IDs are not independent trials. "
@@ -873,6 +890,8 @@ std::string summarize_suite(const SuiteReport& report) {
        <<(ssb?"include modeled USB-D RF captures":"use equivalent post-FM audio")
        <<" and do not qualify a physical RF threshold, "
          "full-pass delivery, authentication or physical radios.";
+    if(report.repeated_successes)
+        out<<" Includes "<<report.repeated_successes<<" further successful maximum-loss trials.";
     return out.str();
 }
 } // namespace datapump::tunnel

@@ -63,6 +63,30 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     return view;
 }
 // The same live map remains interactive at the overlay's current dimensions.
+inline OverlayDefinition tunnel_map_overlay_definition() {
+    OverlayDefinition view;
+    view.policy.keyboard=OverlayKeyboard::controls;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    auto button=[&](Command cmd,const char* label,int left) {
+        Control c{Kind::action,Field::count,cmd};
+        c.scope=ScreenScope::shared;c.label=label;
+        c.placement={.left=left,.top=8,.width=152,.height=30};
+        c.instance=static_cast<unsigned>(view.controls.size()+1);
+        view.controls.push_back(c);
+    };
+    button(Command::dismiss_overlay,"Back to Satellite",8);
+    button(Command::tunnel_pick_up,"Uplink site",168);
+    button(Command::tunnel_pick_down,"Downlink site",328);
+    button(Command::tunnel_clear_down,"Clear downlink",488);
+    Control map{Kind::bitmap,Field::tunnel_map};
+    map.bitmap=Bitmap::tunnel_map;map.scope=ScreenScope::shared;
+    map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
+    map.hide_label=true;map.instance=5;map.label="Tunnel map";
+    map.help="Choose a site and click the map. Right-click sets the uplink. Escape returns to Satellite.";
+    map.placement={.left=8,.top=46,.right=8,.bottom=8};
+    view.controls.push_back(map);
+    return view;
+}
 inline OverlayDefinition satellite_map_overlay_definition() {
     OverlayDefinition view;
     view.policy.keyboard=OverlayKeyboard::controls;

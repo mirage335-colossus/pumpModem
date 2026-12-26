@@ -123,7 +123,7 @@ enum class Field {
     recovery_tx_width, recovery_no_hf, recovery_prediction_view, recovery_width,
     satellite_pass_use, automatic_file_saving, satellite_auto_clock, satellite_clock_status,
     tunnel_channel, tunnel_key, tunnel_key_path, tunnel_message, tunnel_attachment, tunnel_source,
-    tunnel_approved_live, tunnel_callsign, tunnel_latitude, tunnel_longitude, tunnel_target,
+    tunnel_simulated_rx, tunnel_callsign, tunnel_latitude, tunnel_longitude, tunnel_rx_latitude, tunnel_rx_longitude, tunnel_target,
     tunnel_divider, tunnel_power, tunnel_downlink_loss, tunnel_gain, tunnel_margin, tunnel_indoor,
     tunnel_pass_use, tunnel_spread, tunnel_volume, tunnel_transmit, tunnel_status, tunnel_rate,
     tunnel_received, tunnel_files, tunnel_map, tunnel_waterfall, tunnel_cpu_plot, tunnel_gpu_plot,
@@ -195,7 +195,7 @@ enum class Command {
     recovery_show_tle, recovery_save, recovery_discard, recovery_export_tle,
     tunnel_suggest_channel, tunnel_open_key, tunnel_generate_key, tunnel_attach_file,
     tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
-    tunnel_clear_received, tunnel_listen, tunnel_suite_sonate2, tunnel_suite_ao129,
+    tunnel_clear_received, tunnel_listen, tunnel_full_map, tunnel_pick_up, tunnel_pick_down, tunnel_clear_down, tunnel_suite_sonate2, tunnel_suite_ao129,
     tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop
 };
 enum class Bitmap {

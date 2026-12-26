@@ -447,6 +447,48 @@ std::string satellite_scale_hover(const Mode& m,unsigned x,unsigned width,bool c
     return text;
 }
 
+BitmapSource fixed_channel_scale(std::string name,ScalePoint nominal,std::optional<ScalePoint> predicted) {
+    // The shared glyph atlas holds printable ASCII only.
+    std::erase_if(name,[](unsigned char c){return c<32||c>126;});
+    return BitmapSource([name=std::move(name),nominal,predicted](const BitmapRequest& req,const BitmapSink& sink,bool color) {
+        if(!req.width||!req.height||req.width>max_extent||req.height>max_extent)return;
+        const int w=static_cast<int>(req.width),h=static_cast<int>(req.height);
+        Drawing d(h,w,req.monochrome);
+        if(w<376||h<36)d.font=framebuffer::font::sizes[0];
+        const int spacing=d.font.advance;
+        const bool show_name=w>=spacing*(int(name.size())+40);
+        const int left=show_name?spacing*int(name.size())+14:0;
+        if(show_name) {
+            d.label(0,true,0,left,name,cyan);
+            d.label(0,false,0,left,"Doppler",muted);
+        }
+        // Hold the scale fixed at ±30 ppm so motion remains visible at
+        // culmination. The two paths have opposite Doppler signs.
+        const int strip=std::min(w,left+spacing*32+8);
+        const auto row=[&](bool up,double center,double shifted) {
+            const int top=up?0:d.mid,bottom=up?d.mid:h;
+            d.box(left,top,strip,bottom-1,up?0x20314f:0x16404c);
+            const std::string tag=up?"UL ":"DL ";
+            const auto value=tag+mhz(center)+(predicted?" > "+mhz(shifted):" nominal")+" MHz";
+            if(!d.label(left,up,left,strip,value,ink))
+                d.label(left,up,left,strip,tag+mhz(shifted),ink);
+            if(w-strip<18||center<=0||!std::isfinite(shifted))return;
+            const int mid=(strip+w)/2;
+            d.box(strip+3,(top+bottom)/2,w-3,(top+bottom)/2+1,muted);
+            d.box(mid,top+1,mid+1,bottom-1,cyan);
+            if(predicted) {
+                const double offset=std::clamp((shifted-center)/(center*30e-6),-1.,1.);
+                const int x=mid+int(std::lround(offset*((w-strip)/2-4)));
+                d.box(x-1,top+2,x+2,bottom-2,amber);
+            }
+        };
+        const auto tuned=predicted.value_or(nominal);
+        row(true,nominal.uplink_hz,tuned.uplink_hz);
+        row(false,nominal.downlink_hz,tuned.downlink_hz);
+        d.paint(req,sink,color);
+    });
+}
+
 BitmapSource satellite_scale(const Mode& m,double downlink_hz,ScaleWindows windows) {
     return BitmapSource([m,downlink_hz,windows](const BitmapRequest& req,const BitmapSink& sink,bool color) {
         if(!req.width||!req.height||req.width>max_extent||req.height>max_extent)return;
