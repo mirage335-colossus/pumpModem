@@ -209,7 +209,8 @@ Rect bounds(const Control& c,Rect page) {
             std::max(0,x(cell.x+cell.w)-x(cell.x)-8),h};
 }
 
-bool owns(Field f) {return f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter;}
+bool owns(Field f) {return (f>=Field::tunnel_channel&&f<=Field::tunnel_matches&&f!=Field::retired_tunnel_converter)||
+    f==Field::tunnel_radius;}
 bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
 const std::vector<Control>& screen() {return definitions().controls;}
 }

@@ -14,7 +14,6 @@ struct SatelliteGlobe {
     static constexpr std::size_t max_satellites=64,max_track=256;
     legacy_ui::EarthDisk orbit{},surface{};
     bool split=false,side_by_side=false;
-    unsigned exaggeration=1;
     double sl=0,cl=1;
 
     static bool altitude_valid(double km) {
@@ -24,10 +23,9 @@ struct SatelliteGlobe {
         if(!view.globe||!w||!h||w>16384||h>16384)return;
         if(!(std::abs(view.latitude_deg)<=90&&std::abs(view.longitude_deg)<=180))return;
         sl=std::sin(view.latitude_deg*rad);cl=std::cos(view.latitude_deg*rad);
-        exaggeration=view.exaggeration;
-        if(exaggeration!=10&&exaggeration!=1000&&exaggeration!=10000)exaggeration=1;
         // Stable framing between updates. Include the upcoming arc so an
-        // eccentric orbit does not clip at apogee. Never cap a drawn height.
+        // eccentric orbit does not clip at apogee. Positions stay at true
+        // scale so displayed geometry remains useful for orbit inspection.
         double top=0;
         for(const auto& s:satellites.first(std::min(satellites.size(),max_satellites))) {
             if(!altitude_valid(s.altitude_km)||!(std::abs(s.latitude_deg)<=90&&std::abs(s.longitude_deg)<=180))continue;
@@ -38,7 +36,7 @@ struct SatelliteGlobe {
             }
         }
         const double ceiling=top<=1700?1700:top<=36000?36000:std::ceil(top/1000)*1000;
-        const double factor=1+exaggeration*ceiling/earth_km;
+        const double factor=1+ceiling/earth_km;
         // When fitting the orbital heights would shrink Earth too far, add
         // a synchronized geographic view with its own surface-picking scale.
         split=top>0&&factor>2;
@@ -59,7 +57,7 @@ struct SatelliteGlobe {
     MapPoint3 project(const legacy_ui::EarthDisk& d,double lat,double lon,double altitude_km=0) const {
         const double a=lat*rad,b=(lon-d.longitude_deg)*rad;
         const double north=std::sin(a),east=std::cos(a)*std::sin(b),forward=std::cos(a)*std::cos(b);
-        const double r=d.radius*(1+exaggeration*altitude_km/earth_km);
+        const double r=d.radius*(1+altitude_km/earth_km);
         return {d.x+r*east,d.y-r*(cl*north-sl*forward),r*(sl*north+cl*forward)};
     }
     bool visible(MapPoint3 p) const {

@@ -165,8 +165,7 @@ const EarthTexture& earth_texture() {
 }
 
 void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb) {
-    // Radius and coordinates may be fractional for strongly exaggerated
-    // orbits. Bound them before the projection to keep all arithmetic finite.
+    // Bound the disk before projection to keep all arithmetic finite.
     if(!std::isfinite(disk.x)||!std::isfinite(disk.y)||!std::isfinite(disk.radius)||
        !std::isfinite(disk.latitude_deg)||!std::isfinite(disk.longitude_deg)||
        disk.radius<1e-9||disk.radius>1e6||std::abs(disk.x)>1e7||std::abs(disk.y)>1e7||

@@ -45,14 +45,15 @@ inline OverlayDefinition legacy_satellite_map_overlay_definition() {
     view.controls={map,back};
     auto choice=[&](Field field,int x,const char* label) {
         Control c{Kind::choice,field};
-        c.scope=ScreenScope::legacy;c.label=label;c.hide_label=true;
-        c.placement={.left=x,.top=24,.width=190,.height=30};
+        c.scope=ScreenScope::legacy;c.label=label;c.hide_label=false;
+        c.placement={.left=x,.top=24,.width=164,.height=30};
         c.instance=static_cast<unsigned>(view.controls.size()+1);
         view.controls.push_back(c);
     };
     choice(Field::legacy_sat_projection,169,"Map view");
-    choice(Field::legacy_sat_exaggeration,367,"Altitude scale");
-    choice(Field::legacy_sat_rotation,565,"Rotate globe");
+    choice(Field::legacy_sat_rotation,341,"Rotate globe");
+    choice(Field::legacy_sat_orbit,513,"Orbit");
+    choice(Field::legacy_sat_radius,685,"Uplink (Self) radius");
     Control timeline{Kind::scrollbar,Field::legacy_sat_history};
     timeline.scope=ScreenScope::legacy;timeline.purpose=ControlPurpose::presentation;
     timeline.horizontal_scrollbar=true;timeline.wheel_step=60;timeline.label="Map time";
@@ -106,13 +107,13 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     item(Kind::label,tunnel?F::tunnel_matches:F::satellite_matches,C::none,"",939,24,240);
     for(bool self:{true,false}) {
         const int y=self?56:86;
-        const int place_width=tunnel?270:220;
-        const int radius_x=tunnel?295:379;
-        const int latitude_label_x=tunnel?432:500;
-        const int latitude_text_x=tunnel?516:573;
-        const int longitude_label_x=tunnel?642:659;
-        const int longitude_text_x=tunnel?734:742;
-        const int apply_x=tunnel?860:828;
+        const int place_width=220;
+        const int radius_x=379;
+        const int latitude_label_x=500;
+        const int latitude_text_x=573;
+        const int longitude_label_x=tunnel?700:659;
+        const int longitude_text_x=tunnel?783:742;
+        const int apply_x=tunnel?907:828;
         const int status_x=tunnel?860:938;
         const auto pick=tunnel?(self?C::tunnel_pick_up:C::tunnel_pick_down):
                                (self?C::satellite_pick_tx:C::satellite_pick_rx);
@@ -122,12 +123,14 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
         const char* label=self?"Uplink (Self)":"Downlink (Other)";
         item(Kind::action,F::count,pick,label,8,y,136,"Click the map to place this station. Click this button again to cancel.");
         item(Kind::choice,place,C::none,label,153,y,place_width,"Select a preset from the filtered city list.");
-        if(!tunnel)item(Kind::choice,self?F::satellite_radius:F::satellite_rx_radius,C::none,
-            self?"Site radius":"Reception radius",radius_x,y,110,
-            self?"Local position uncertainty.":"Schedule for reception across this area.");
-        item(Kind::label,F::count,C::none,"Latitude °",latitude_label_x,y,tunnel?82:70);
+        if(self||!tunnel)item(Kind::choice,tunnel?F::tunnel_radius:self?F::satellite_radius:F::satellite_rx_radius,
+            C::none,self?"Uplink (Self) radius":"Reception radius",radius_x,y,110,
+            self?"Uncertainty in your location. Choose Exact site only for known coordinates.":"Schedule for reception across this area.");
+        // Hide manual entry as a unit, including its captions and Apply buttons.
+        const auto coordinates_begin=view.controls.size();
+        item(Kind::label,F::count,C::none,"Latitude °",latitude_label_x,y,70);
         item(Kind::text,lat,C::none,self?"Self latitude":"Other latitude",latitude_text_x,y,tunnel?116:82,"Degrees north. Use negative values south of the equator.");
-        item(Kind::label,F::count,C::none,"Longitude °",longitude_label_x,y,tunnel?90:80);
+        item(Kind::label,F::count,C::none,"Longitude °",longitude_label_x,y,80);
         item(Kind::text,lon,C::none,self?"Self longitude":"Other longitude",longitude_text_x,y,tunnel?116:82,"Degrees east. Use negative values west of Greenwich.");
         if(!tunnel) {
             item(Kind::action,F::count,self?C::satellite_apply_tx:C::satellite_apply_rx,self?"Apply station":"Apply RX",
@@ -136,10 +139,14 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
                 item(Kind::label,F::count,C::none,"Height m MSL",938,y,96);
                 item(Kind::text,F::satellite_altitude,C::none,"Height m MSL",1038,y,144,
                      "Antenna elevation above mean sea level in metres. Clear or type Auto to use the terrain estimate.");
-            } else item(Kind::label,F::satellite_rx_status,C::none,"",status_x,y,244);
-        } else if(!self)item(Kind::action,F::count,C::tunnel_clear_down,"Clear downlink",apply_x,y,150,
-                             "Restore local visibility planning.");
-        else item(Kind::label,F::count,C::none,"Coordinates update as you edit",apply_x,y,294);
+            }
+        } else if(self)item(Kind::label,F::count,C::none,"Coordinates update as you edit",apply_x,y,275);
+        for(auto i=coordinates_begin;i<view.controls.size();++i)view.controls[i].developer_only=true;
+        if(!self) {
+            if(tunnel)item(Kind::action,F::count,C::tunnel_clear_down,"Clear downlink",radius_x,y,110,
+                           "Restore local visibility planning.");
+            else item(Kind::label,F::satellite_rx_status,C::none,"",status_x,y,244);
+        }
     }
     if(tunnel)return view;
     item(Kind::choice,F::satellite_orbit,C::none,"Orbit",8,116,128,"Switch between LEO and attended GEO operation.");
@@ -154,12 +161,11 @@ inline OverlayDefinition satellite_map_overlay_definition(bool tunnel=false) {
     follow.scope=ScreenScope::matrix;follow.label="Follow receiver";
     follow.help="Return to the current live or processed simulation time.";
     follow.placement={.right=8,.bottom=7,.width=144,.height=22,.anchor_right=true,.anchor_bottom=true};
-    auto [projection,exaggeration,rotate]=matrix_ui::satellite_view_choices();
+    auto [projection,rotate]=matrix_ui::satellite_view_choices();
     projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};
-    exaggeration.placement={.left=113,.bottom=7,.width=133,.height=22,.anchor_bottom=true};
-    rotate.placement={.left=254,.bottom=7,.width=92,.height=22,.anchor_bottom=true};
-    history.placement={.left=354,.right=160,.bottom=7,.height=21,.anchor_bottom=true};
-    for(auto& c:{projection,exaggeration,rotate,history,follow})add(c);
+    rotate.placement={.left=113,.bottom=7,.width=92,.height=22,.anchor_bottom=true};
+    history.placement={.left=213,.right=160,.bottom=7,.height=21,.anchor_bottom=true};
+    for(auto& c:{projection,rotate,history,follow})add(c);
     return view;
 }
 

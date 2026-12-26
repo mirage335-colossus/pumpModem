@@ -51,7 +51,7 @@ private:
     std::string tunnel_channel="left",tunnel_fixed_dial="0";
     bool tunnel_locked=false,tunnel_live=true,tunnel_manual_selected=false;
     P page=P::console;
-    bool running=false,lab=false;
+    bool running=false,lab=false,simple_mode=false;
     bool legacy_satellite() const;
     bool locked() const;
     bool direct() const;
@@ -63,6 +63,7 @@ private:
 public:
     Transceiver(fast_ui::Controller&,legacy_ui::Controller&,matrix_ui::Controller&,bool lab);
     static bool owns(F field) {return field>=F::transceiver_radio&&field<=F::transceiver_gain;}
+    void set_simple_mode(bool simple) {simple_mode=simple;}
     void view(const std::string& selected,P visible,bool live);
     void tunnel_profile(std::string mode,std::string dial,std::string device,bool locked,bool live=true);
     void set_tunnel_devices(const std::vector<audio::Device>&);

@@ -163,6 +163,7 @@ struct Controller::Impl {
         initialize_place_areas(f(F::tunnel_area));
         f(F::tunnel_place).selected="custom";
         f(F::tunnel_peer).selected="nearby";
+        initialize_site_radius(f(F::tunnel_radius));
         places(F::tunnel_area);
         f(F::tunnel_clock_status).text="Live listening only";
         choices(f(F::tunnel_target),"auto",{{"auto","Auto · Tunnel LEO"}});
@@ -201,6 +202,7 @@ struct Controller::Impl {
         f(F::tunnel_longitude).text=coordinate_text(site.longitude_deg);
         altitude=site.altitude_m;
         radius_miles=miles;
+        f(F::tunnel_radius).selected=std::to_string(miles);
         site_chosen=chosen;
         auto& name=f(F::tunnel_place).selected;
         name="custom";
@@ -279,6 +281,7 @@ struct Controller::Impl {
         for(auto id:{F::tunnel_area,F::tunnel_place_filter,F::tunnel_place,F::tunnel_peer,
                      F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude})
             f(id).enabled=idle;
+        f(F::tunnel_radius).enabled=idle;
         f(F::tunnel_country).enabled=idle&&f(F::tunnel_area).selected!="quick";
         f(F::tunnel_region).enabled=idle&&f(F::tunnel_region).options.size()>1;
         auto& probes=f(F::tunnel_probes);
@@ -320,6 +323,7 @@ struct Controller::Impl {
         try {
             const auto s=settings();
             if(s.site!=mission->station())mission->station(s.site);
+            if(mission->radius_miles()!=s.radius_miles)mission->radius_miles(s.radius_miles);
             const auto now=utc()+(listening()?.001*memory.clock.receive_ms.load():0.);
             // The live worker publishes the model it actually uses. Avoid a
             // second reader/reloader while it is active.
@@ -1017,7 +1021,7 @@ void Controller::edit(F id,std::string text) {
         p.redraw={};p.live_preview_valid=p.noise_preview_valid=false;
     }
     if(id==F::tunnel_latitude||id==F::tunnel_longitude) {
-        p.site_chosen=Clock::now();p.radius_miles=5;p.altitude=0;
+        p.site_chosen=Clock::now();p.altitude=0;
         p.f(F::tunnel_place).selected="custom";
         p.places();
         try {
@@ -1053,6 +1057,24 @@ void Controller::select(F id,std::string value) {
     }
     if(id==F::tunnel_area||id==F::tunnel_country||id==F::tunnel_region) {
         state.selected=std::move(value);p.places(id);p.refresh();return;
+    }
+    if(id==F::tunnel_radius) {
+        // The enabled option above is one of the shared numeric site radii.
+        const auto miles=static_cast<unsigned>(std::stoul(found->id));
+        if(p.radius_miles!=miles) {
+            p.interrupt_rx();
+            p.retry={};
+            p.radius_miles=miles;
+            p.site_chosen=Clock::now();
+            p.operational_mission.reset();
+            p.reload={};
+            if(p.mission)p.mission->radius_miles(miles);
+            {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
+            p.live_preview_valid=p.noise_preview_valid=false;
+        }
+        state.selected=std::move(value);
+        p.refresh();p.preview();
+        return;
     }
     if(id==F::tunnel_place||id==F::tunnel_peer) {
         if(id==F::tunnel_peer&&value=="nearby"){activate(C::tunnel_clear_down);return;}

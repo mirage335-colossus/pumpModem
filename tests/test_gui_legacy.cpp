@@ -65,7 +65,7 @@ void satellite_geometry(const Application& app) {
         const auto satellites_tab=frame(command(C::legacy_sat_satellites));
         const auto passes_tab=frame(command(C::legacy_sat_passes)),setup_tab=frame(command(C::legacy_sat_setup));
         const auto status=frame(field(F::legacy_sat_status)),projection=frame(field(F::legacy_sat_projection));
-        const auto expand=frame(full),backend=frame(field(F::legacy_ft_status));
+        const auto orbit=frame(field(F::legacy_sat_orbit)),expand=frame(full),backend=frame(field(F::legacy_ft_status));
         const auto header=frame(control(F::matrix_header_status)),intensive=frame(history),acceleration=frame(gpu);
         const auto slot=frame(field(F::legacy_ft_slot));
         const auto plot=frame(waterfall),transcript=frame(field(F::legacy_transcript)),draft=frame(field(F::legacy_text));
@@ -97,10 +97,10 @@ void satellite_geometry(const Application& app) {
               "Satellite setup and list must share the space next to a live, readable map");
         check(header.x+header.w<intensive.x&&intensive.w>=160&&intensive.x+intensive.w<acceleration.x&&
               intensive.y==acceleration.y,"Legacy FT header toggles overlap the shared status or each other");
-        check(status.x+status.w<projection.x&&projection.x+projection.w<expand.x&&expand.x+expand.w<slot.x&&
+        check(status.x+status.w<orbit.x&&orbit.w>=64&&orbit.x+orbit.w<projection.x&&projection.x+projection.w<expand.x&&expand.x+expand.w<slot.x&&
               projection.w>=100&&expand.w>=100&&expand.y==projection.y&&slot.y==expand.y&&
               slot.x+slot.w<size.w&&slot.w>=105&&slot.y+slot.h<=backend.y&&
-              backend.x==projection.x&&backend.y+backend.h<frame(field(F::legacy_profile)).label_above().y&&
+              backend.x==orbit.x&&backend.y+backend.h<frame(field(F::legacy_profile)).label_above().y&&
               plot.w>=340&&plot.h>=150&&plot.x+plot.w<transcript.x&&
               transcript.y+transcript.h<draft.label_above().y&&draft.x+draft.w<size.w,
               "Satellite FT search, waterfall or real-time text controls overlap");
@@ -165,9 +165,13 @@ void shared_ft_controls() {
     check(app.field(scope.field).selected=="radio"&&app.field(F::legacy_sat_target).selected==target&&
           app.field(F::legacy_sat_operation).selected==op,"Pass filter changed the radio selection");
     app.activate(ui::Command::legacy_sat_setup);
-    check(!app.control(satellites).visible&&!app.control(passes).visible&&app.control(setup).visible&&
-          !app.control(scope).visible,
-          "Setup subtab did not show station settings");
+    check(!app.control(satellites).visible&&!app.control(passes).visible&&!app.control(setup).visible&&
+          !app.control(scope).visible&&app.control(control(F::legacy_sat_minimum)).visible,
+          "Ordinary Setup must hide coordinate editors and show elevation");
+    app.toggle(F::developer_mode,true);
+    check(app.control(setup).visible&&app.control(control(F::legacy_sat_longitude)).visible,
+          "Developer Setup did not show station coordinates");
+    app.toggle(F::developer_mode,false);
     app.activate(ui::Command::legacy_sat_passes);
     check(app.field(scope.field).selected=="radio","Switching subtabs lost the forecast filter");
     app.select(scope,"all");
@@ -183,11 +187,18 @@ void shared_ft_controls() {
     check(overlay&&app.field(F::legacy_sat_projection).selected=="globe"&&
           std::ranges::any_of(overlay->controls,[](const auto& c){return c.bitmap==ui::Bitmap::legacy_sat_map;}),
           "Legacy full map did not open with the selected globe");
-    const auto scale=std::ranges::find(overlay->controls,F::legacy_sat_exaggeration,&ui::Control::field);
+    const auto radius=std::ranges::find(overlay->controls,F::legacy_sat_radius,&ui::Control::field);
+    const auto rotation=std::ranges::find(overlay->controls,F::legacy_sat_rotation,&ui::Control::field);
+    const auto orbit=std::ranges::find(overlay->controls,F::legacy_sat_orbit,&ui::Control::field);
     const auto timeline=std::ranges::find(overlay->controls,F::legacy_sat_history,&ui::Control::field);
     check(timeline!=overlay->controls.end()&&timeline->horizontal_scrollbar&&app.control(*timeline).enabled,
           "Legacy full map has no time preview");
-    check(scale!=overlay->controls.end()&&app.control(*scale).enabled,"Legacy globe altitude control unavailable");
+    check(radius!=overlay->controls.end()&&app.control(*radius).enabled&&
+          app.field(F::legacy_sat_radius).selected=="5"&&
+          std::ranges::any_of(app.field(F::legacy_sat_radius).options,[](const auto& o){return o.id=="0";}),
+          "Legacy full map did not expose the default and exact-site certainty choices");
+    check(rotation!=overlay->controls.end()&&app.control(*rotation).enabled&&
+          orbit!=overlay->controls.end(),"Legacy full map lost its globe rotation or orbit control");
     std::vector<ui::Rect> frames;
     for(const auto& c:overlay->controls) {
         const auto r=app.control_layout(c,ui::legacy_min_width,ui::legacy_min_height,overlay->controls).frame;
@@ -197,9 +208,9 @@ void shared_ft_controls() {
             check(r.x+r.w<=f.x||f.x+f.w<=r.x||r.y+r.h<=f.y||f.y+f.h<=r.y,"Legacy full map controls overlap");
         frames.push_back(r);
     }
-    app.select(*scale,"10");
+    app.select(*radius,"25");
     check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.page()==P::legacy_satellite&&
-          app.field(F::legacy_sat_projection).selected=="globe"&&app.field(F::legacy_sat_exaggeration).selected=="10",
+          app.field(F::legacy_sat_projection).selected=="globe"&&app.field(F::legacy_sat_radius).selected=="25",
           "Escape failed to restore the Legacy satellite page and camera");
     app.select(F::fast_mode,"matrix");
     check(!app.control(legacy).visible&&!app.control(matrix).visible,

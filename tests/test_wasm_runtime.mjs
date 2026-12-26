@@ -65,7 +65,8 @@ assert.equal(snapshot.version,1);assert(snapshot.controls.length>0);
 const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Matrix Modem'));
 assert(modem,'modem selector missing');
 assert.deepEqual(modem.options.map(option=>option.label),[
-    'Screensaver','Fast Modem','Matrix Modem','Satellite Modem','Legacy Modem','Satellite Radiotellegraphy','Legacy Monitor'
+    'Screensaver','Fast Modem','Satellite Tunnel','Matrix Modem','Satellite Matrix','Legacy Modem',
+    'Satellite Radiotellegraphy','Legacy Monitor','Satellite Predictions'
 ]);
 assert.equal(modem.selected,modem.options[0].id,'Wasm did not start in Screensaver');
 assert(snapshot.controls.some(item=>item.kind==='bitmap'&&/satellite map/i.test(item.label)),'Screensaver map missing');

@@ -53,51 +53,58 @@ void globe() {
                                    {"limb",0,100,800,true,true,2,{{0,100,800000},{20,100,700000}}},
                                    {"front",25,-35,625,true,false,1,{}}};
     pins[1].coverage_rad=.52;
-    for(const auto scale:{1u,10u,1000u,10000u}) {
-        const MapView view{true,0,0,scale};
-        const SatelliteGlobe camera(w,h,view,pins);
-        const auto& d=camera.orbit;
-        check(camera.split==(scale>1),"Globe framing lost the surface");
-        const auto pin=camera.project(d,0,100,800);
-        check(std::abs((pin.x-d.x)/d.radius-std::sin(100*pi/180)*(1+scale*800./6371))<1e-8&&
-              std::abs(pin.y-d.y)<1e-8&&pin.z<0,"Incorrect 3D radial exaggeration");
-        check(satellite_hit(pins,pixel(pin.x),pixel(pin.y),w,h,false,view)==1&&
-              !satellite_hit(pins,pixel(d.x),pixel(d.y),w,h,false,view),"Earth occlusion or elevated hit testing");
-        const auto& s=camera.surface;
-        check(!satellite_site(0,0,w,h,false,view,pins)&&
-              (!camera.split||!satellite_site(pixel(d.x),pixel(d.y),w,h,false,view,pins)),
-              "Space or separate orbital view accepted as a station");
-        const auto p=camera.project(s,25,-35);
-        const auto at=satellite_site(pixel(p.x),pixel(p.y),w,h,false,view,pins);
-        check(at&&std::abs(at->latitude_deg-25)<.6&&std::abs(at->longitude_deg+35)<.6,"Surface pick mismatch");
-        if(camera.split)check(satellite_hit(pins,pixel(p.x),pixel(p.y),w,h,true,view)==2,"Subpoint hit mismatch");
-        const auto image=render(satellite_map(pins,{},5,{},false,{},view),w,h,PixelFormat::rgb24,false);
-        check(rgb(image,pixel(pin.x),pixel(pin.y))==std::array<int,3>{71,224,129},"Limb marker missing");
-        const auto no_hidden=render(satellite_map({pins[1],pins[2]}, {},5,{},true,{},view),w,h,PixelFormat::rgb24,false);
-        check(image.pixels()==no_hidden.pixels(),"Occulted satellite painted through Earth");
-    }
-    const MapView polar{true,78,175,1000};
-    const SatelliteGlobe vertical(260,475,polar,pins);
+    const MapView view{true,0,0};
+    const SatelliteGlobe camera(w,h,view,pins);
+    const auto& d=camera.orbit;
+    check(!camera.split,"LEO globe unnecessarily split the view");
+    const auto pin=camera.project(d,0,100,800);
+    check(std::abs((pin.x-d.x)/d.radius-std::sin(100*pi/180)*(1+800./6371))<1e-8&&
+          std::abs(pin.y-d.y)<1e-8&&pin.z<0,"Incorrect physical 3D radial projection");
+    check(satellite_hit(pins,pixel(pin.x),pixel(pin.y),w,h,false,view)==1&&
+          !satellite_hit(pins,pixel(d.x),pixel(d.y),w,h,false,view),"Earth occlusion or elevated hit testing");
+    const auto& s=camera.surface;
+    check(!satellite_site(0,0,w,h,false,view,pins),"Space accepted as a station");
+    const auto p=camera.project(s,25,-35);
+    const auto at=satellite_site(pixel(p.x),pixel(p.y),w,h,false,view,pins);
+    check(at&&std::abs(at->latitude_deg-25)<.6&&std::abs(at->longitude_deg+35)<.6,"Surface pick mismatch");
+    const auto image=render(satellite_map(pins,{},5,{},false,{},view),w,h,PixelFormat::rgb24,false);
+    check(rgb(image,pixel(pin.x),pixel(pin.y))==std::array<int,3>{71,224,129},"Limb marker missing");
+    const auto no_hidden=render(satellite_map({pins[1],pins[2]}, {},5,{},true,{},view),w,h,PixelFormat::rgb24,false);
+    check(image.pixels()==no_hidden.pixels(),"Occulted satellite painted through Earth");
+    const MapView polar{true,78,175};
+    auto polar_pins=pins;
+    polar_pins.push_back({"GEO",0,90,35786,true,false,0,{}});
+    const SatelliteGlobe vertical(260,475,polar,polar_pins);
     const auto pt=vertical.project(vertical.surface,62,-150);
     const auto inv=vertical.location(pt.x,pt.y);
     check(vertical.split&&!vertical.side_by_side&&inv&&std::abs(inv->latitude_deg-62)<1e-8&&
           std::abs(inv->longitude_deg+150)<1e-8,"Tilted polar date line projection");
     const std::array<Site,2> reports{{{50,140,0},{-70,-5,0}}};
-    const auto source=satellite_map(pins,Site{65,-170,0},250,reports,true,MapReception{{50,-139,0},200},polar);
+    const auto source=satellite_map(polar_pins,Site{65,-170,0},250,reports,true,MapReception{{50,-139,0},200},polar);
     for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
         check(render(source,260,475,format,false).pixels()==render(source,260,475,format,true).pixels(),
               "Partial damage changed globe rendering");
-    const MapView geo{true,0,0,10000};
+    const MapView geo{true,0,0};
     const std::vector<MapSatellite> high{{"GEO",0,90,35786,true,false,0,{}}};
     const SatelliteGlobe large(w,h,geo,high);
     const auto point=large.project(large.orbit,0,90,35786);
-    check(large.split&&large.orbit.radius<1&&point.x<w/2&&
+    check(large.split&&large.orbit.radius>0&&point.x<w/2&&
           satellite_hit(high,pixel(point.x),pixel(point.y),w,h,true,geo)==0,"Extreme GEO scale clipped satellite");
     check(!satellite_site(1,1,20000,20000,false,geo,high),"Oversized globe pick");
+    // QO-100 is an attended target and can be disabled for TX by default.
+    // Its physical coverage footprint must still be drawable on the GEO map.
+    std::vector<MapSatellite> qo{{"QO-100",0,0,35786,false,false,0,{}}};
+    const auto qo_without=render(satellite_map(qo,{},5,{},true,{},geo),w,h,PixelFormat::rgb24,false);
+    qo[0].coverage_rad=30*pi/180;
+    const auto qo_coverage=render(satellite_map(qo,{},5,{},true,{},geo),w,h,PixelFormat::rgb24,false);
+    const SatelliteGlobe qo_camera(w,h,geo,qo);
+    const auto qo_edge=qo_camera.project(qo_camera.surface,0,30);
+    check(difference_near(qo_coverage,qo_without,pixel(qo_edge.x),pixel(qo_edge.y))>0,
+          "Disabled GEO target footprint was suppressed");
     // A track crossing behind Earth must be clipped even if both endpoints
     // are visible above opposite limbs.
     std::vector<MapSatellite> crossing{{"back",0,180,800,true,false,0,{{0,105,800000},{0,-105,800000}}}};
-    const MapView flat_on{true,0,0,1};
+    const MapView flat_on{true,0,0};
     auto with_track=render(satellite_map(crossing,{},5,{},false,{},flat_on),w,h,PixelFormat::rgb24,false);
     crossing[0].track.clear();
     auto without=render(satellite_map(crossing,{},5,{},false,{},flat_on),w,h,PixelFormat::rgb24,false);
@@ -126,14 +133,14 @@ void solar_shading() {
           rgb(night,noon_x,noon_y)[1]<rgb(day,noon_x,noon_y)[1]-15&&
           rgb(day,night_x,night_y)[1]<rgb(unshaded,night_x,night_y)[1]-15,
           "Flat map did not move the day/night boundary with UTC");
-    for(const auto view:{MapView{},MapView{true,-23,0,1},MapView{true,23,-179,1},
-                         MapView{true,78,175,1000}}) {
+    for(const auto view:{MapView{},MapView{true,-23,0},MapView{true,23,-179},
+                         MapView{true,78,175}}) {
         const auto source=satellite_map({}, {},5,{},true,{},view,j2000);
         for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
             check(render(source,w,h,format,false).pixels()==render(source,w,h,format,true).pixels(),
                   "Partial sunlight repaint mismatch");
     }
-    for(const auto view:{MapView{true,-23,0,1},MapView{true,23,-179,1}}) {
+    for(const auto view:{MapView{true,-23,0},MapView{true,23,-179}}) {
         const auto shaded=render(satellite_map({}, {},5,{},true,{},view,j2000),w,h,PixelFormat::rgb24,false);
         const auto plain=render(satellite_map({}, {},5,{},true,{},view),w,h,PixelFormat::rgb24,false);
         const auto& a=rgb(shaded,w/2,h/2);

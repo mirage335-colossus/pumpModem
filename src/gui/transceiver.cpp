@@ -111,7 +111,7 @@ void Transceiver::view(const std::string& selected,P visible,bool live) {
     if(modem!=selected||page!=visible)offset_edit.reset();
     modem=selected;page=visible;running=live&&modem!="screensaver";
     if(modem=="screensaver"||modem=="tunnel")force="auto";
-    else if(modem=="matrix"&&page==P::matrix_satellite)force="matrix";
+    else if(!simple_mode&&modem=="matrix"&&page==P::matrix_satellite)force="matrix";
     else if(modem!="legacy"&&force=="matrix")force="auto";
     reconcile();
 }
@@ -211,6 +211,7 @@ const ui::FieldState& Transceiver::field(F id) const {
         const auto* m=linear_target(frame);
         state.options={{"auto","Auto",!pinned},{"matrix","FORCE: Matrix Modem",modem!="fast"&&modem!="matrix"},
                        {"legacy","FORCE: Legacy Modem",!lab&&!pinned}};
+        if(simple_mode)std::erase_if(state.options,[](const auto& option){return option.id=="matrix";});
         state.selected=force;
         state.enabled=editable&&(!pinned||m);
         state.text_history_revision=offset_revision;

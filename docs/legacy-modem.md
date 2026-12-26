@@ -40,17 +40,17 @@ Choose **Legacy Modem → Satellite** for a live contact. Check
 on the top row. With **Auto**, opening the tab starts receive
 tracking on native Linux. **Stop tracking** releases the
 radio and stays in effect until you choose **Start tracking**. The
-**Satellite Modem** shortcut in the main dropdown opens Matrix instead.
+**Satellite Matrix** shortcut in the main dropdown opens Matrix instead.
 For a device-free view of the map, globe and next 24 hours of passes, choose
-**Screensaver**. Its **Orbit** dropdown switches the map and pass list
-between **LEO** (default) and **GEO**. Its satellite selections and pass previews are for
+**Screensaver**. Its orbit dropdown filters the map and pass list to **LEO**
+(default), **GEO**, or **LEO Tunnel**. Its satellite selections and pass previews are for
 visualization only. Entering Screensaver releases active radio and audio
 control and cancels pending transmissions.
 
 * **FORCE: Matrix Modem** leaves Matrix in control while you watch the
   waterfall. **A scheduled Matrix send stays armed.** Legacy has no
   independent transmitter in this view. Use **Cancel Matrix TX** to
-  disarm it or choose **Satellite Modem** to inspect it. After cancellation,
+  disarm it or choose **Satellite Matrix** to inspect it. After cancellation,
   switch to **Auto** to operate Legacy from this page.
 * **FORCE: Legacy Modem** keeps the Legacy tracker selected across pages.
   You can follow one satellite with the Matrix Console or Fast modem on
@@ -75,9 +75,11 @@ stopped.
    discovery. A missing pair stops satellite audio. Reconnection resumes
    listening only. Press **Transmit** again for a new send. See
    [serial access and optional persistent setup](matrix-satellite.md#transmitting-under-direct-control).
-2. Check latitude and east longitude. The initial site comes from saved
-   predictions, otherwise Cedar Park, Texas. Enter negative longitude for
-   locations west of Greenwich. Use **Satellite Predictions → Files → Reload predictions**
+2. Check the station marker. The initial site comes from saved predictions,
+   otherwise Cedar Park, Texas. Right-click the map to place it. For manual
+   coordinate entry, enable **Developer mode** and open **Setup**. Enter
+   negative longitude for locations west of Greenwich. Use
+   **Satellite Predictions → Files → Reload predictions**
    to explicitly reload the shared orbit files. **Apply** applies station edits for this session and refreshes
    the shared data in its station context. Use **Satellite Predictions → Files → Save Legacy observations** to keep the applied station and changes
    to live beacon measurements and fits. Matrix and Tunnel read the same directory. Neither modem
@@ -87,13 +89,17 @@ stopped.
    **Maintain predictions · RX only** rotates among eligible passes instead.
    The list shows predicted elevation, planned RX dial in MHz for compatible
    modes, and status. A visible satellite can have an inactive transponder.
-   Left-click a satellite on the live map to select it. Right-click Earth
+   Left-click a satellite on the live map to pin it. Click it again to
+   return to **Auto**. Right-click Earth
    to place your station. Rings show geometric visibility at the selected
    minimum elevation. Tracks project forward. Green dots come from Legacy
    station reports and do not establish which satellite carried a message.
    Choose **3D globe** and drag to rotate the view. **Full map** expands
-   either projection. On the globe, use **Rotate** or select an altitude
-   scale of 1×, 10×, 1000× or 10000×. The scale changes the drawing only.
+   either projection. Set **Uplink (Self) radius** here to indicate your
+   location uncertainty. It defaults to 5 miles. Developer mode adds
+   latitude and longitude fields in **Setup**. Choose **GEO** under
+   **Orbit** to view QO-100. Changing this filter alone leaves the radio
+   on its current target.
    Drag the scrollbar below either map to preview up to 24 hours ahead.
    The caption shows the selected station time. Positions, forward tracks,
    rings and daylight follow that time. The darker side of Earth is night.
@@ -134,8 +140,8 @@ of rise. **Pass list** defaults to **All passes**. With the same station,
 predictions and elevation cutoff, this includes the same LEO passes as
 Screensaver, even when you pin a satellite or select a different radio
 operation. During **Maintain predictions · RX only**, the pass list and
-map can use a more recent local receive estimate. Legacy also includes
-QO-100 when selected and above the cutoff.
+map can use a more recent local receive estimate. The **GEO** view lists
+QO-100 when it is above the cutoff.
 
 Choose **Match radio** to show only passes compatible with the current
 operation. With a pinned target, this narrows the list to that target.

@@ -332,7 +332,9 @@ void moving_globe() {
     center(false);
     panel.poll(utc,true,false,false);
     check(off(),"a moving globe selected a different target");
-    panel.select(F::satellite_exaggeration,"1000");
+    // Only actual high orbits use the split view at physical altitude.
+    check(panel.select(F::satellite_orbit,"geo"),"could not open GEO for split globe placement");
+    panel.poll(utc,true,false,false);
     check(panel.activate(C::satellite_pick_rx),"could not arm globe RX placement");
     panel.poll(utc,true,false,false);
     panel.drag(600,200,800,400,panel.revision(),false,false);
@@ -1605,6 +1607,27 @@ void geo_availability() {
           std::ranges::find(rows,"mode-0",&ui::Record::id)==rows.end()&&
           !panel.channel()&&!panel.queue_transfer(1),"GEO was automatically selected");
     const auto initial=map_pixels(panel);
+    // The western limb of the QO-100 footprint is far from both European
+    // station marks and the orbital trace. Compare it with the same bare map.
+    const auto elements=builtin_elements().at(43700);
+    const auto p=Orbit(elements.line1,elements.line2).at(t,{});
+    check(bool(p),"Missing GEO position");
+    const auto check_footprint=[&] {
+        BitmapImage blank(440,220,PixelFormat::rgb24);
+        satellite_map({},std::nullopt,5,{},false,{},{},t).paint(full_bitmap_request(440,220,false,true),
+            [&](unsigned x,unsigned y,PixelBlock b){blank.blit(x,y,b);});
+        const auto rect=legacy_ui::map_viewport(440,220);
+        const auto west=p->longitude_deg-visibility_radius(p->altitude_km,5)*180./std::numbers::pi;
+        const int x=std::lround(rect.x+(west+180)*(rect.width-1)/360.);
+        const int y=std::lround(rect.y+(90-p->latitude_deg)*(rect.height-1)/180.);
+        int changed=0;
+        for(int j=y-4;j<=y+4;++j)for(int i=x-4;i<=x+4;++i) {
+            const auto off=(j*440+i)*3;
+            if(initial[off]!=blank.pixels()[off]||initial[off+1]!=blank.pixels()[off+1])++changed;
+        }
+        check(changed>=6,"QO-100 visibility ring missing before any converter is configured");
+    };
+    check_footprint();
     panel.select(F::satellite_target,"mode-2");
     panel.poll(t+.2,true,false,false);
     check(!ring()&&!panel.channel()&&!panel.queue_transfer(1),
@@ -2055,8 +2078,9 @@ void satellite_subtabs() {
         app.activate(cmd);
         check(app.field(F::satellite_status).visible,"direct command opened a hidden developer pane");
     }
-    for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps})
-        check(app.control(control(f)).visible,"ordinary LEO link setting hidden");
+    check(app.control(control(F::satellite_indoor_loss)).visible,"ordinary LEO indoor loss hidden");
+    for(auto f:{F::satellite_shared_cn0,F::satellite_relay_gaps,F::satellite_courtesy,F::satellite_pass_use})
+        check(!app.control(control(f)).visible,"advanced LEO setting on ordinary view");
     geometry(1);
     app.toggle(F::developer_mode,true);
     geometry(3);
@@ -2191,6 +2215,19 @@ void application() {
           !app.control(control(F::satellite_relay_status)).visible,"wrong default subtab");
     check(!app.control(control(F::satellite_rx_trim)).visible&&!app.control(reset).visible,
           "manual calibration overlapped the default pass view");
+    for(auto f:{F::satellite_courtesy,F::satellite_shared_cn0,F::satellite_relay_gaps,F::satellite_pass_use})
+        check(!app.control(control(f)).visible,"Advanced relay settings on the ordinary pass view");
+    app.activate(action(C::satellite_full_map));
+    const auto ordinary=app.overlay();
+    check(bool(ordinary),"Missing non-developer full map");
+    for(auto f:{F::satellite_latitude,F::satellite_longitude,F::satellite_altitude,
+                F::satellite_rx_latitude,F::satellite_rx_longitude,F::satellite_radius,F::satellite_place}) {
+        const auto c=std::ranges::find(ordinary->controls,f,&ui::Control::field);
+        const bool visible=f==F::satellite_radius||f==F::satellite_place;
+        check(c!=ordinary->controls.end()&&app.control(*c).visible==visible&&app.control(*c).enabled==visible,
+              "Incorrect standard Matrix full map coordinate controls");
+    }
+    check(app.overlay_key({ui::Key::escape}),"Cannot exit ordinary full map");
     app.toggle(F::developer_mode,true);
     app.activate(action(C::satellite_show_calibration));
     check(app.control(reset).visible&&app.control(reset).enabled,"calibration reset is unavailable");
@@ -2339,17 +2376,13 @@ void application() {
     const auto lat=app.field(F::satellite_latitude).text,lon=app.field(F::satellite_longitude).text;
     app.select(radius,"250");
     const auto& full_projection=expanded(F::satellite_projection);
-    const auto& full_scale=expanded(F::satellite_exaggeration);
     const auto& full_rotate=expanded(F::satellite_rotation);
     app.select(full_projection,"globe");
-    app.select(full_scale,"10000");
     app.select(full_projection,"flat");
     app.select(full_projection,"globe");
-    check(app.bitmap(*map,800).pannable&&app.field(full_scale.field).selected=="10000","full map lost altitude");
-    for(auto scale:{"1","10","1000","10000"}) {
-        app.select(full_scale,scale);
-        check(app.field(full_scale.field).selected==scale,"full map altitude control not shared");
-    }
+    check(app.bitmap(*map,800).pannable&&std::ranges::none_of(overlay->controls,[](const auto& c) {
+        return c.label=="Altitude exaggeration";
+    }),"full map retained the removed altitude exaggeration control");
     const auto prior_rotation=app.bitmap(*map,800).revision;
     app.select(full_rotate,"east");app.select(full_rotate,"east");
     check(app.bitmap(*map,800).revision>=prior_rotation+2,"repeated rotation did not turn globe");
@@ -2369,7 +2402,10 @@ void application() {
     check(app.field(orbit.field).selected=="leo","expanded map lost default orbit");
     app.select(orbit,"geo");
     check(app.field(F::satellite_list).records.size()==1&&
-          app.field(F::satellite_list).records.front().id=="mode-2","expanded GEO selection kept LEO rows");
+          app.field(F::satellite_list).records.front().id=="mode-2"&&
+          app.field(F::satellite_list).records.front().cells.size()>2&&
+          app.field(F::satellite_list).records.front().cells[2].text.starts_with("Select for attended use"),
+          "GEO map preview activated QO-100");
     app.select(orbit,"leo");
     check(app.field(F::satellite_orbit).selected=="leo"&&app.field(F::satellite_list).records.size()>1,
           "expanded map did not restore LEO");
@@ -2458,9 +2494,9 @@ void application() {
     const auto& speed_options=app.field(F::satellite_speed).options;
     check(speed_options.size()==4&&speed_options[0].id=="1"&&speed_options[1].id=="10"&&
           speed_options[2].id=="100"&&speed_options[3].id=="1000","unexpected speeds");
-    check(app.field(F::satellite_excellent).selected=="60","default pass threshold");
-    app.select(control(F::satellite_excellent),"45");
-    check(app.field(F::satellite_excellent).selected=="45","cannot adjust high pass threshold");
+    check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
+        return c.page==P::matrix_satellite&&c.label=="High pass";
+    }),"obsolete High pass dropdown remains on the Matrix satellite page");
     for(const auto& r:app.field(F::satellite_list).records) {
         if(!r.enabled)continue;
         const auto& text=r.cells.back().text;
@@ -2492,9 +2528,9 @@ void application() {
           app.field(F::satellite_history).scroll.position==0,"expanded history did not share cursor");
     app.select(expanded(F::satellite_projection),"globe");
     app.select(expanded(F::satellite_rotation),"west");
-    app.select(expanded(F::satellite_exaggeration),"10");
     check(app.field(F::satellite_history).scroll.position==0&&app.field(F::satellite_operation).selected=="listen"&&
-          app.field(F::satellite_exaggeration).selected=="10","camera movement interrupted history or listening");
+          std::ranges::none_of(overlay->controls,[](const auto& c) {return c.label=="Altitude exaggeration";}),
+          "camera movement or obsolete altitude control interrupted the map");
     app.scroll(slider,app.field(F::satellite_history).scroll.maximum,false);
     check(app.bitmap(*bitmap,800).caption.starts_with("Preview")&&
           app.field(F::satellite_operation).selected=="listen","expanded globe did not preview while listening");

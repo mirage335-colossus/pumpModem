@@ -132,7 +132,7 @@ const std::vector<PageDefinition>& pages() {
          .tab_width=112,.developer_only=true},
         {Page::screensaver,"screensaver","Screensaver",false,112},
         {Page::predictions_files,"predictions-files","Files",false,90},
-        {Page::predictions_matrix,"predictions-matrix","Matrix Modem",false,144},
+        {Page::predictions_matrix,"predictions-matrix","Satellite Matrix",false,174},
         {Page::predictions_tunnel,"predictions-tunnel","Satellite Tunnel",false,174},
         {.id=Page::recovery,.name="recovery",.title="Satellite Recovery",
          .tab_width=172,.developer_only=true}
@@ -150,6 +150,8 @@ const std::vector<Control>& console_screen() {
                 c.purpose=ControlPurpose::presentation;return c;}(),
             shared(Kind::toggle,Field::gpu,Command::none,"GPU",Slot::gpu,
                 "Fast Modem uses the CPU. Legacy FT reception and Matrix FSK have separate GPU controls."),
+            shared(Kind::toggle,Field::simple_mode,Command::none,"Simple mode",Slot::simple_mode,
+                "Hide advanced satellite modes and Developer mode. Turn off Matrix Helper Carrier and restore default Matrix clock settings."),
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,
                 "Show advanced controls, inspection tabs and Satellite Recovery. Turning this off stops recovery and disarms its probes."),
             shared(Kind::toggle,Field::automatic_file_saving,Command::none,
@@ -217,11 +219,9 @@ const std::vector<Control>& console_screen() {
             "Select a pass to preview its peak on the map.");
         passes.list_row_height=40;passes.scrollable=true;result.push_back(passes);
         result.push_back(viewer(Kind::choice,Field::satellite_orbit,Bitmap::none,"Orbit",
-            "Show low Earth orbit or geostationary satellites on the map and in the pass list."));
+            "Choose LEO, GEO or Satellite Tunnel relays for the map and pass list."));
         result.push_back(viewer(Kind::choice,Field::legacy_sat_projection,Bitmap::none,"Map view",
             "Switch between the world map and the rotatable globe."));
-        result.push_back(viewer(Kind::choice,Field::legacy_sat_exaggeration,Bitmap::none,"Altitude",
-            "Exaggerate satellite altitude on the globe."));
         result.push_back(viewer(Kind::choice,Field::legacy_sat_rotation,Bitmap::none,"Rotation",
             "Rotate the globe or drag it directly."));
         auto recovery=[&](Kind kind,Field field,const char* label,const char* help,

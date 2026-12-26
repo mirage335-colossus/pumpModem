@@ -202,7 +202,7 @@ bool owns(Command command) {
            (command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites);
 }
 
-std::array<Control,3> satellite_view_choices() {
+std::array<Control,2> satellite_view_choices() {
     auto choice=[](Field f,const char* label,const char* help) {
         Control c{Kind::choice,f};
         c.label=label;c.help=help;c.scope=ScreenScope::matrix;
@@ -211,9 +211,7 @@ std::array<Control,3> satellite_view_choices() {
     };
     return {
         choice(Field::satellite_projection,"Map view",
-            "Choose 2D map or 3D globe. Drag to rotate the globe or use Rotate. Click a satellite to toggle it."),
-        choice(Field::satellite_exaggeration,"Altitude exaggeration",
-            "Multiply height above Earth for display only. Labels show actual kilometres. At large scales use the Surface globe to place stations."),
+            "Choose 2D map or 3D globe at true scale. Drag to rotate the globe or use Rotate. Click a satellite to toggle it."),
         choice(Field::satellite_rotation,"Rotate globe",
             "Turn the view in steps or center on your station. You can also drag either globe.")
     };
@@ -291,8 +289,6 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Ground receive noise scenario for planning and synthetic audio. No change to radio hardware or gain.");
     setting(Kind::choice,F::satellite_health,{910,22,146,28},"Spacecraft",
         "Simulation only. Reference keeps basic service and eclipse limits. Variable adds power, shared loading, fades and drift. Stressed tests weaker hardware. None predicts actual availability.");
-    setting(Kind::choice,F::satellite_excellent,{1056,22,144,28},"High pass",
-        "Minimum peak elevation for the local pass countdown. No effect on listening or transmitting.");
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
@@ -324,8 +320,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
     clock_status.purpose=ControlPurpose::presentation;clock_status.font_size=12;
     add(clock_status,{130,102,415,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
-        "Future tracks and predicted Matrix FSK range",
-        "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Open Full Map and Coordinates to place either station.");
+        "Future tracks, Matrix FSK range and QO-100 footprint",
+        "LEO rings show nominal Matrix FSK range for two stations like yours. QO-100 shows the geometric footprint above 5° elevation when GEO is selected. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Open Full Map and Coordinates to place either station.");
     map.pointer_coordinates=map.wide_bitmap=map.hide_label=true;
     add(map,{0,125,545,151});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Map time",
@@ -333,14 +329,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     history.wheel_step=60;
     add(history,{0,278,545,22});
-    auto [projection,exaggeration,rotate]=satellite_view_choices();
+    auto [projection,rotate]=satellite_view_choices();
     add(projection,{0,302,105,22});
-    add(exaggeration,{105,302,141,22});
-    add(rotate,{246,302,100,22});
-    button(C::satellite_follow,{346,302,199,22},"Follow receiver",
+    add(rotate,{105,302,100,22});
+    button(C::satellite_follow,{205,302,199,22},"Follow receiver",
         "Return to the current live or processed simulation time.");
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
+        "R is the nominal FSK radius in km. The GEO map shows visibility above 5° even without an equipped station. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler sensitivity from element age, archived comparisons where supported and recent local disagreement. Fit compares raw and corrected predictions. 10b runs through the last DATA word, including any acquisition repeats. Five quiet slots follow off air. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,248});
     setting(Kind::text,F::satellite_offset,{953,76,247,28},"Uplink Δ Hz",
@@ -368,6 +363,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Live IC-7100 only. Auto keys for messages, including future passes. Noise needs manual PTT. Manual waits for you on every transmission. CI-V also keys for noise. Supervise the radio. Leaving Satellite stops controlled TX.");
     setting(Kind::choice,F::satellite_courtesy,{953,170,247,28},"Average power courtesy",
         "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
+    controls.back().developer_only=true;
     button(C::satellite_set_site,{953,297,123,28},"Apply radio",
         "Apply USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
     button(C::satellite_listen,{1076,297,124,28},"Listen only",
@@ -434,12 +430,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Same follows the radio bar. Override with net receiving antenna gain in dBi after feeder losses for QO-100 planning and simulated reception.");
     setting(Kind::choice,F::satellite_shared_cn0,{814,655,104,28},"Shared C/N₀",
         "Match C/N₀, Margin, Pass use and satellite at both stations. Auto uses public word durations for extended passes and the local link estimate for Shortest. The physical link must still support the selected profile.");
+    controls.back().developer_only=true;
     setting(Kind::choice,F::satellite_indoor_loss,{918,655,92,28},"Indoor loss",
         "Additional LEO downlink loss at the receiver, in dB. Choose a scenario for walls or other obstructions. Keep Margin for remaining uncertainty. Avoid counting the same loss in Peer RX gain. Local listening and map rings are unchanged.");
     setting(Kind::choice,F::satellite_relay_gaps,{1010,655,85,28},"Relay gaps",
         "Match this choice at both stations. Auto uses the TO-108 cycle, a 10 s RS-44 design gap and a 1 s AO-73 design gap. Off removes the planning reserve while simulation retains physical effects. A selected gap retains the TO-108 cycle.");
+    controls.back().developer_only=true;
     setting(Kind::choice,F::satellite_pass_use,{1095,655,105,28},"Pass use",
         "Auto targets half a typical LEO pass for scheduled DATA and searches the satellite’s matching word durations on RX. Match satellite, gaps, C/N₀ and Margin at both ends. Relay gaps Off makes Auto use Shortest. A number sets a minimum per 10-bit word on TX and RX.");
+    controls.back().developer_only=true;
     for(auto& c:std::span(controls).last(4))c.font_size=12;
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;

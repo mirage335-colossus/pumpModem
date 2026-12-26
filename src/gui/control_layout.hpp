@@ -86,10 +86,10 @@ inline ControlLayout control_layout(const Control& c,const FieldState& state,int
                                     std::span<const Control> controls=console_screen(),
                                     bool transmit_scope_visible=true,bool force_transmit_visible=false,
                                     Rect page_viewport={},bool matrix_workspace_visible=false,
-                                    bool satellite_scale=false,bool developer_controls=true) {
+                                    bool satellite_scale=false,bool developer_controls=true,bool simple_mode=false) {
     if(c.surface)return control_content_layout(c,state,overlay_control_rect(c.placement,width,height));
     const DesktopLayout desktop(width,height,transmit_scope_visible,force_transmit_visible,matrix_workspace_visible,
-                                satellite_scale,developer_controls);
+                                satellite_scale,developer_controls,simple_mode);
     ControlLayout out;
     out.popup_upward=c.open_upward;
     out.frame=desktop[c.slot];

@@ -6,15 +6,6 @@
 
 namespace datapump::gui::legacy_ui {
 using namespace satellite;
-double visibility_radius(double h,double minimum_deg) {
-    if(!(std::isfinite(h)&&h>0&&minimum_deg>=0&&minimum_deg<90))return 0;
-    constexpr double radius=6371.;
-    const double angle=minimum_deg*std::numbers::pi/180.;
-    // The angle at Earth's center between the subpoint and a receiver
-    // at the specified elevation, on the same sphere drawn by the map.
-    return std::max(0.,std::acos(radius*std::cos(angle)/(radius+h))-angle);
-}
-
 void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<const Location> positions,
                           const std::map<int,Orbit>& orbits,const std::map<int,Adjustment>& adjustments,
                           std::optional<std::size_t> selected,bool propagate,bool economy) {
@@ -24,16 +15,20 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
     const bool reuse=economy&&fresh_&&!unknown_&&!propagate&&utc>=track_utc_&&utc-track_utc_<20.;
     auto old_indices=std::move(indices_);
     auto old_pins=std::move(pins_);
+    auto old_norads=std::move(norads_);
     utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;unknown_=false;
-    pins_.clear();indices_.clear();
+    pins_.clear();indices_.clear();norads_.clear();
     for(const auto& item:positions) {
-        const auto& m=catalog()[item.index];
-        const auto id=m.norad;
+        const Mode* mode=item.index<catalog().size()?&catalog()[item.index]:nullptr;
+        const int id=item.norad?item.norad:mode?mode->norad:0;
+        if(id<=0)continue;
+        const auto label=item.name.empty()?(mode?std::string(mode->name):std::string("Satellite ")+std::to_string(id)):
+            std::string(item.name);
         const bool active=selected==item.index;
         // Both AO-7 modes share one physical footprint. Keep the selected
         // one clickable, and allow either mode to be pinned from the list.
-        if(selected&&catalog()[*selected].norad==id&&!active)continue;
-        if(std::ranges::any_of(indices_,[id](auto i){return catalog()[i].norad==id;}))continue;
+        if(selected&&*selected<catalog().size()&&catalog()[*selected].norad==id&&!active)continue;
+        if(std::ranges::find(norads_,id)!=norads_.end())continue;
         if(!orbits.contains(id))continue;
         auto position=std::optional<Position>{item.position};
         if(propagate) {
@@ -43,13 +38,13 @@ void SatelliteMap::update(double utc,Site site,double minimum_deg,std::span<cons
         }
         if(!position)continue;
         const auto& p=*position;
-        matrix_ui::MapSatellite pin{id==7530&&!active?"AO-7":std::string(m.name),
+        matrix_ui::MapSatellite pin{id==7530&&!active?"AO-7":label,
                                    p.latitude_deg,p.longitude_deg,p.altitude_km,
                                    item.compatible||active,active,-1,{}};
         pin.coverage_rad=visibility_radius(p.altitude_km,minimum_deg);
-        pins_.push_back(std::move(pin));indices_.push_back(item.index);
+        pins_.push_back(std::move(pin));indices_.push_back(item.index);norads_.push_back(id);
     }
-    if(reuse&&indices_==old_indices&&old_pins.size()==pins_.size()) {
+    if(reuse&&indices_==old_indices&&norads_==old_norads&&old_pins.size()==pins_.size()) {
         for(std::size_t i=0;i<pins_.size();++i) {
             pins_[i].track=std::move(old_pins[i].track);
             if(!pins_[i].track.empty())
@@ -64,7 +59,7 @@ void SatelliteMap::update_unknown(double utc,Site site,double minimum_deg,
     if(fresh_&&unknown_&&selected_==selected&&utc==utc_&&site_==site&&minimum_deg_==minimum_deg)
         return;
     utc_=utc;site_=site;minimum_deg_=minimum_deg;selected_=selected;unknown_=true;
-    pins_.clear();indices_.clear();drag_.reset();
+    pins_.clear();indices_.clear();norads_.clear();drag_.reset();
     if(std::isfinite(utc)&&utc>=0&&std::isfinite(minimum_deg)&&minimum_deg>=0&&minimum_deg<90&&
        std::isfinite(site.latitude_deg)&&std::abs(site.latitude_deg)<=90&&
        std::isfinite(site.longitude_deg)&&std::abs(site.longitude_deg)<=180&&
@@ -80,6 +75,7 @@ void SatelliteMap::update_unknown(double utc,Site site,double minimum_deg,
             pin.coverage_rad=visibility_radius(position->altitude_km,minimum_deg);
             pins_.push_back(std::move(pin));
             indices_.push_back(static_cast<std::size_t>(local_id));
+            norads_.push_back(local_id);
         }
     }
     sample_tracks(orbits,{});
@@ -88,7 +84,7 @@ void SatelliteMap::update_unknown(double utc,Site site,double minimum_deg,
 void SatelliteMap::sample_tracks(const std::map<int,Orbit>& orbits,const std::map<int,Adjustment>& adjustments) {
     track_utc_=utc_;
     for(std::size_t i=0;i<pins_.size();++i) {
-        const auto id=unknown_?static_cast<int>(indices_[i]):catalog()[indices_[i]].norad;
+        const auto id=norads_[i];
         const auto found=orbits.find(id);
         if(found==orbits.end())continue;
         const auto& orbit=found->second;
@@ -116,9 +112,6 @@ void SatelliteMap::projection(bool globe,Site home,const std::map<int,Orbit>& or
     // globe draws a complete period. Changing the camera never retunes.
     if(fresh_)sample_tracks(orbits,adjustments);
     drag_.reset();++revision_;
-}
-void SatelliteMap::exaggeration(unsigned factor) {
-    view_.exaggeration=factor;drag_.reset();++revision_;
 }
 void SatelliteMap::rotate(std::string_view direction,Site home) {
     if(direction=="home") {view_.latitude_deg=home.latitude_deg;view_.longitude_deg=home.longitude_deg;}
@@ -180,7 +173,7 @@ BitmapSource SatelliteMap::bitmap(bool expanded,unsigned radius_miles) const {
     return matrix_ui::satellite_map(pins_,site_,radius_miles,reports_,expanded,{},view_,utc_);
 }
 std::string SatelliteMap::caption() const {
-    const auto camera=view_.globe?"3D · altitude "+std::to_string(view_.exaggeration)+"× · ":std::string{};
+    const auto camera=view_.globe?"3D globe · ":std::string{};
     return camera+"Visibility ≥ "+std::to_string(int(minimum_deg_))+"° · "+std::to_string(reports_.size())+" Legacy reports";
 }
 }

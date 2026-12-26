@@ -2186,7 +2186,7 @@ void matrix_pass_use_controls() {
     SatellitePanel panel(fields);
     const auto& use=get(F::satellite_pass_use);
     const auto& control=matrix_page_control(F::satellite_pass_use,ui::Page::matrix_satellite);
-    check(control.kind==ui::Kind::choice&&!control.developer_only&&use.visible&&
+    check(control.kind==ui::Kind::choice&&control.developer_only&&use.visible&&
           use.selected=="auto"&&use.options.size()==pass_word_floors.size()+2&&
           use.options[0].label=="Auto · 50%"&&use.options[1].id=="shortest"&&
           !panel.select(F::satellite_pass_use,"17"),"Invalid LEO Pass use declaration or defaults");
@@ -3947,7 +3947,9 @@ void simulation_through_application() {
 
     app.select(F::fast_mode, "matrix");
     check(app.field(F::fast_mode).selected == "matrix" &&
-          app.field(F::fast_mode).options.size() == 8 &&
+          app.field(F::fast_mode).options.size() == 9 &&
+          app.field(F::fast_mode).options.at(4).label == "Satellite Matrix" &&
+          app.field(F::fast_mode).options.back().id == "predictions" &&
           app.field(F::fast_mode).options.at(2).id == "tunnel" &&
           app.field(F::fast_mode).options.front().id == "screensaver",
           "Matrix Modem is missing from the modem dropdown");

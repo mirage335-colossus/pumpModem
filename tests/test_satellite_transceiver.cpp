@@ -71,11 +71,17 @@ void satellite_clock_layout(const Application& app) {
     for(const int width:{880,1040,1244,1700,1849,1850,1920}) {
         const auto frame=[&](const auto& c){return app.control_layout(c,width,760).frame;};
         const auto saving=frame(row(F::automatic_file_saving)),box=frame(toggle);
+        const auto simple=frame(row(F::simple_mode)),mode=frame(row(F::fast_mode)),developer=frame(row(F::developer_mode));
+        check(simple.x>=mode.x+mode.w&&simple.w>=114&&
+              (simple.y+simple.h<=developer.y||simple.x+simple.w<=developer.x),
+              "Simple mode overlaps the selector or Developer mode");
         check(box.y==saving.y&&box.x>saving.x+saving.w&&box.w>=110&&
               box.x+box.w<=width-ui::margin&&box.y+box.h<app.page_bounds(width,760).y,
               "Auto clock overlaps automatic saving or the map");
         for(const auto& c:ui::console_screen())if(c.page==P::screensaver&&app.control(c).visible) {
             const auto other=frame(c);
+            check(simple.y+simple.h<=other.y||other.y+other.h<=simple.y||
+                  simple.x+simple.w<=other.x||other.x+other.w<=simple.x,"Simple mode overlaps the map controls");
             check(box.y+box.h<=other.y||other.y+other.h<=box.y||
                   box.x+box.w<=other.x||other.x+other.w<=box.x,
                   "Auto clock overlaps a Screensaver control");
@@ -140,6 +146,67 @@ void poll_until(Application& app,auto done,const char* message) {
     throw std::runtime_error(std::string(message)+" · "+app.field(F::matrix_status).text+
         " / "+app.field(F::legacy_status).text);
 }
+void simple_mode(const matrix_ui::SatelliteHardware& hardware) {
+    Application app({.simulation=true,.simulation_only=true},hardware);
+    const auto& simple=row(F::simple_mode);
+    const auto& developer=row(F::developer_mode);
+    const auto console=[&](F id)->const ui::Control& {
+        return declaration([=](const auto& c){return c.page==P::console&&c.field==id;});
+    };
+    const auto has=[&](F field,std::string_view id) {
+        const auto& options=app.field(field).options;
+        return std::ranges::find(options,id,&ui::Option::id)!=options.end();
+    };
+    app.start();
+    check(!app.field(F::simple_mode).checked&&!app.control(simple).visible&&app.page_visible(P::matrix_satellite),
+          "Simple mode changed the normal Matrix launch");
+    app.edit(F::matrix_clock_accuracy,"10ms");
+    app.select(F::matrix_carrier_power,"100");
+    check(app.field(F::matrix_clock_accuracy).text=="10ms"&&app.field(F::matrix_carrier_power).selected=="100",
+          "Simple mode fixture did not activate advanced settings");
+    const auto y=app.control_layout(console(F::matrix_message_text),1244,920).frame.y;
+    app.select(F::fast_mode,"screensaver");
+    app.toggle(developer,true);
+    check(app.control(simple).visible&&app.control(simple).enabled&&has(F::fast_mode,"recovery"),
+          "Screensaver cannot switch to Simple mode");
+    app.toggle(simple,true);
+    app.toggle(F::developer_mode,true);
+    check(!app.control(developer).visible&&!app.field(F::developer_mode).checked&&app.field(F::simple_mode).checked,
+          "Simple mode retained or accepted Developer mode");
+    for(auto id:{"satellite","tunnel","predictions","recovery"}) {
+        check(!has(F::fast_mode,id),"Advanced modem remained in Simple mode");
+        app.select(F::fast_mode,id);
+        check(app.page()==P::screensaver,"A stale modem choice bypassed Simple mode");
+    }
+    for(auto id:{"screensaver","fast","matrix","legacy","legacy-satellite","legacy-monitor"})
+        check(has(F::fast_mode,id),"Simple mode removed an ordinary modem");
+    app.select(F::fast_mode,"matrix");
+    app.select_page(P::matrix_satellite);
+    check(app.page()==P::console&&!app.page_visible(P::matrix_satellite)&&!has(F::transceiver_tuning,"matrix"),
+          "Matrix satellite navigation remained available");
+    app.edit(F::matrix_clock_accuracy,"10ms");
+    app.select(F::matrix_carrier_power,"100");
+    for(auto f:{F::matrix_clock_accuracy,F::matrix_clock_region,F::matrix_clock_offset,F::matrix_audio_error})
+        check(!app.control(console(f)).visible&&app.field(f).text=="Default","Hidden clock policy still active");
+    for(auto f:{F::matrix_carrier_power,F::matrix_carrier_ratio,F::matrix_carrier_callsign,
+                F::matrix_aux_only,F::matrix_carrier_status})
+        check(!app.control(console(f)).visible,"Helper row leaked into Simple mode");
+    check(app.field(F::matrix_carrier_power).selected=="0"&&app.field(F::matrix_aux_only).selected=="Off"&&
+          app.field(F::matrix_link_command).text.find("--helper-power")==std::string::npos&&
+          app.field(F::matrix_link_command).text.find("--clock-sync")==std::string::npos&&
+          app.control_layout(console(F::matrix_message_text),1244,920).frame.y<y,
+          "Hidden Helper or Clock sync survived in the link or layout");
+    app.select(F::fast_mode,"screensaver");
+    app.toggle(simple,false);
+    check(app.control(developer).visible&&!app.field(F::developer_mode).checked&&
+          !has(F::fast_mode,"recovery")&&has(F::fast_mode,"tunnel")&&has(F::fast_mode,"predictions")&&
+          has(F::fast_mode,"satellite"),"Simple mode did not restore the standard selector");
+    app.select(F::fast_mode,"matrix");
+    check(app.page_visible(P::matrix_satellite)&&app.control(console(F::matrix_clock_accuracy)).visible&&
+          app.control(console(F::matrix_carrier_power)).visible,"Simple mode exit lost standard controls");
+    app.close();
+    poll_until(app,[&]{return app.finished();},"Simple mode did not close");
+}
 void screensaver(matrix_ui::SatelliteHardware hardware) {
     int usb=0;
     hardware.discover=[&](auto,auto) {++usb;return matrix_ui::Ic7100Usb{};};
@@ -189,6 +256,7 @@ void screensaver(matrix_ui::SatelliteHardware hardware) {
     app.toggle(clock,true);
     check(!app.control(clock).visible&&!app.field(clock.field).checked&&
           app.field(F::satellite_clock_status).text.starts_with("Off"),"Legacy lost Screensaver clock opt-out");
+    app.toggle(F::developer_mode,true);
     app.activate(C::legacy_sat_setup);
     app.edit(F::legacy_sat_latitude,"51.50");
     app.edit(F::legacy_sat_longitude,"-0.12");
@@ -807,6 +875,7 @@ int main() {
         double wall=1797778800.;
         hardware.satellite_clock=[&] {return wall;};
         screensaver(hardware);
+        simple_mode(hardware);
         tunnel_manual_row(hardware);
         preset(hardware);
         oscillator_limits(hardware);

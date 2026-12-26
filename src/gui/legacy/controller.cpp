@@ -2441,7 +2441,8 @@ void Controller::select(F field,std::string value) {
         return;
     }
     if(SatellitePanel::view_control(field)||field==F::legacy_sat_trim_target||
-       field==F::legacy_sat_passes||field==F::legacy_sat_pass_scope) {
+       field==F::legacy_sat_passes||field==F::legacy_sat_pass_scope||
+       field==F::legacy_sat_orbit||field==F::legacy_sat_radius) {
         if(p.satellites.select(field,value))++p.revision;
         return;
     }

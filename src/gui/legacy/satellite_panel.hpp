@@ -93,7 +93,7 @@ public:
     bool tune_scale(const ScalePoint&);
     ui::Command tab() const {return tab_;}
     void show_tab(ui::Command);
-    BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded);}
+    BitmapSource map_bitmap(bool expanded=false) const {return map_.bitmap(expanded,predictions_.radius_miles);}
     std::uint64_t map_revision() const {return map_.revision();}
     std::string map_caption() const;
     void seek_map(int position,bool dragging);
@@ -103,8 +103,7 @@ public:
         return visible_&&map_.drag(x,y,w,h,revision,motion,expanded);
     }
     static bool view_control(ui::Field id) {
-        return id==ui::Field::legacy_sat_projection||id==ui::Field::legacy_sat_exaggeration||
-               id==ui::Field::legacy_sat_rotation;
+        return id==ui::Field::legacy_sat_projection||id==ui::Field::legacy_sat_rotation;
     }
     void toggle_tracking();
     void apply();
@@ -201,7 +200,7 @@ private:
     satellite::Site site_=default_site;
     std::chrono::steady_clock::time_point site_chosen_{};
     bool location_edited_=false;
-    std::optional<unsigned> gnss_radius_miles_;
+    std::optional<unsigned> station_radius_miles_;
     std::optional<ScanStation> ft_station_;
     ScanStation ft_configured_{};
     bool ft_estimated_=false,ft_conflict_=false;
@@ -229,7 +228,7 @@ private:
     std::vector<SatelliteMap::Location> map_positions_;
     // The radio follows the live target even when the map is highlighting
     // a different spacecraft from the forecast.
-    std::optional<std::size_t> map_selected_,pass_focus_;
+    std::optional<std::size_t> map_selected_,pass_focus_,suppressed_map_selection_;
     double map_now_=0,map_minimum_=5;
     void render_map();
     ui::Command tab_=ui::Command::legacy_sat_satellites;

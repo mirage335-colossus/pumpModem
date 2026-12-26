@@ -200,10 +200,9 @@ ui::Rect viewer_rect(const ui::Control& c,ui::Rect page,bool globe) {
         return {x,y+height+44,w,std::max(0,h-height-44)};
     }
     const int column=c.field==ui::Field::satellite_orbit?0:
-                     c.field==ui::Field::legacy_sat_projection?1:
-                     c.field==ui::Field::legacy_sat_exaggeration?2:3;
-    const int choice=std::clamp((w-352)/4-8,112,152);
-    return {x+w-(4-column)*(choice+8)+8,18,choice,28};
+                     c.field==ui::Field::legacy_sat_projection?1:2;
+    const int choice=std::clamp((w-480)/3-8,112,152);
+    return {x+w-(3-column)*(choice+8)+8,12,choice,28};
 }
 }
 struct Application::Impl {
@@ -276,10 +275,15 @@ struct Application::Impl {
     }
     bool recovering() const {return fast_mode.selected=="recovery";}
     bool map_mode() const {return screensaver()||recovering();}
+    std::vector<ui::Option> modem_options;
     void update_modem_options() {
-        if(developer_mode.checked&&fast_mode.options.back().id!="recovery")
+        fast_mode.options=modem_options;
+        if(simple_mode.checked)
+            std::erase_if(fast_mode.options,[](const auto& option) {
+                return option.id=="satellite"||option.id=="tunnel"||option.id=="predictions";
+            });
+        else if(developer_mode.checked)
             fast_mode.options.push_back({"recovery","Satellite Recovery",true,ui::TextTone::normal,false});
-        else if(!developer_mode.checked&&fast_mode.options.back().id=="recovery")fast_mode.options.pop_back();
         fast_mode.enabled=std::ranges::count_if(fast_mode.options,&ui::Option::enabled)>1;
         monitor_choice=fast_mode;
         monitor_choice.selected="legacy-monitor";
@@ -346,7 +350,7 @@ struct Application::Impl {
     bool practice_guide=false;
     std::uint64_t overlay_generation=0;
     bool service_active=false;
-    ui::FieldState developer_mode,shellcode_mode,fast_mode;
+    ui::FieldState simple_mode,developer_mode,shellcode_mode,fast_mode;
     // An action in the selector can acknowledge opening a second window
     // without transferring page, draft or audio ownership.
     ui::FieldState monitor_choice;
@@ -465,7 +469,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
         if(std::string_view(modem.id)=="fast")
             impl_->fast_mode.options.push_back({"tunnel","Satellite Tunnel",true});
         if(std::string_view(modem.id)=="matrix")
-            impl_->fast_mode.options.push_back({"satellite","Satellite Modem",supports_mode,ui::TextTone::normal,false});
+            impl_->fast_mode.options.push_back({"satellite","Satellite Matrix",supports_mode,ui::TextTone::normal,false});
         if(std::string_view(modem.id)=="legacy")
             impl_->fast_mode.options.push_back({"legacy-satellite","Satellite Radiotellegraphy",
                                                 supports_mode&&!launch.smoke,ui::TextTone::normal,false});
@@ -475,6 +479,7 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
         "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
     impl_->fast_mode.options.push_back({"predictions","Satellite Predictions",true,ui::TextTone::normal,false});
+    impl_->modem_options=std::move(impl_->fast_mode.options);
     impl_->update_modem_options();
     impl_->update_shellcode_availability();
     if(impl_->screensaver()) {
@@ -960,6 +965,20 @@ void Application::select(const ui::Control& declaration,std::string id) {
 }
 void Application::toggle(ui::Field field,bool value) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
+    if(field==ui::Field::simple_mode) {
+        // Change operating modes only from the passive viewer. Entry into
+        // Screensaver has already disarmed any scheduled work.
+        if(!impl_->screensaver()||impl_->simple_mode.checked==value)return;
+        if(value)toggle(ui::Field::developer_mode,false);
+        impl_->simple_mode.checked=value;
+        impl_->developer_mode.visible=!value;
+        impl_->matrix_controller.set_simple_mode(value);
+        impl_->station.set_simple_mode(value);
+        impl_->update_modem_options();
+        impl_->next_presentation={};
+        ++impl_->presentation_revision;
+        return;
+    }
     if(field==ui::Field::tunnel_probes||field==ui::Field::tunnel_prior_quiet) {
         if(impl_->predictions()&&page()==ui::Page::predictions_tunnel)
             impl_->tunnel_controller.toggle(field,value);
@@ -1387,14 +1406,17 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
         return ui::control_content_layout(declaration,control(declaration).state,
             tunnel_ui::bounds(declaration,page_bounds(width,height)));
     if((impl_->map_mode()||impl_->predictions())&&(declaration.field==ui::Field::developer_mode||
-       declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving||
+       declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::simple_mode||
+       declaration.field==ui::Field::automatic_file_saving||
        declaration.field==ui::Field::satellite_auto_clock)) {
         const int left=width<1131?ui::margin:169;
         const bool wrap=impl_->screensaver()&&width<1850;
         const int mode_width=impl_->predictions()?226:175;
-        const int toggles=wrap?ui::margin:left+mode_width+6;
+        const int simple=left+mode_width+6;
+        const int toggles=wrap?ui::margin:simple+(impl_->screensaver()?134:0);
         const int y=wrap?48:12;
         const auto frame=declaration.field==ui::Field::fast_mode?ui::Rect{left,12,mode_width,28}:
+            declaration.field==ui::Field::simple_mode?ui::Rect{simple,12,128,24}:
             declaration.field==ui::Field::developer_mode?ui::Rect{toggles,y,150,24}:
             declaration.field==ui::Field::satellite_auto_clock?ui::Rect{toggles+692,y,150,24}:
             ui::Rect{toggles+156,y,530,24};
@@ -1426,7 +1448,7 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
                               false,false,
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked,
-                              impl_->station.satellite(),impl_->developer_mode.checked);
+                              impl_->station.satellite(),impl_->developer_mode.checked,impl_->simple_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->predictions())return {ui::margin,86,width-2*ui::margin,height-86};
@@ -1481,6 +1503,8 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
+    if(impl_->simple_mode.checked&&(page==ui::Page::matrix_satellite||page==ui::Page::tunnel_satellite||
+       page==ui::Page::tunnel_live||prediction_page(page)||page==ui::Page::recovery))return false;
     if(impl_->predictions())return prediction_page(page);
     if(impl_->tunnel_selected())
         return (page==ui::Page::tunnel_satellite||page==ui::Page::tunnel_live)&&
@@ -1521,7 +1545,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
           impl_->recovery.field(ui::Field::recovery_source).selected.starts_with("discover_"))))||
        (impl_->map_mode()&&declaration.slot!=ui::Slot::header&&declaration.page!=page()&&
        declaration.field!=ui::Field::fast_mode&&declaration.field!=ui::Field::developer_mode&&
-       declaration.field!=ui::Field::automatic_file_saving&&declaration.field!=ui::Field::satellite_auto_clock))
+       declaration.field!=ui::Field::simple_mode&&declaration.field!=ui::Field::automatic_file_saving&&
+       declaration.field!=ui::Field::satellite_auto_clock))
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
@@ -1542,6 +1567,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     if(impl_->station.satellite()&&(declaration.field==ui::Field::matrix_fhss||
        declaration.field==ui::Field::matrix_fhss_dwell))view.enabled=false;
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=view.enabled=false;
+    if(impl_->simple_mode.checked&&matrix_ui::advanced_link_control(declaration.field))
+        view.visible=view.enabled=false;
     if(declaration.page==ui::Page::legacy_map&&!impl_->legacy_controller.map_slot_visible(declaration.slot))
         view.visible=false;
     if(declaration.command==ui::Command::satellite_reset_calibration)
@@ -1718,6 +1745,10 @@ const ui::FieldState& Application::field(ui::Field field) const {
     }
     if(legacy_ui::owns(field))return impl_->legacy_controller.field(field);
     if(fast_ui::owns(field))return impl_->fast_controller.field(field);
+    if(field==ui::Field::simple_mode) {
+        impl_->simple_mode.visible=impl_->simple_mode.enabled=impl_->screensaver();
+        return impl_->simple_mode;
+    }
     if(field==ui::Field::developer_mode)return impl_->developer_mode;
     static const ui::FieldState unbound{.enabled=false,.visible=false};
     return unbound;

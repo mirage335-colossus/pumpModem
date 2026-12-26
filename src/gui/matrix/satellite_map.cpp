@@ -271,6 +271,15 @@ void draw_segment(const Segment& s,unsigned y,unsigned left,unsigned width,Rect 
 }
 }
 
+double visibility_radius(double h,double minimum_deg) {
+    if(!(std::isfinite(h)&&h>0&&minimum_deg>=0&&minimum_deg<90))return 0;
+    constexpr double radius=6371.;
+    const double angle=minimum_deg*std::numbers::pi/180.;
+    // The angle at Earth's center between the subpoint and a receiver
+    // at the specified elevation, on the same sphere drawn by the map.
+    return std::max(0.,std::acos(radius*std::cos(angle)/(radius+h))-angle);
+}
+
 std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded,
                                               MapView view,std::span<const MapSatellite> sats) {
     if(x>=width||y>=height)return {};
@@ -421,21 +430,6 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 }
             }
             if(r.globe&&r.width>=155&&r.height>=50) {
-                const auto title="ORBIT  "+std::to_string(camera.exaggeration)+"X";
-                labels.push_back({6,5,title,cyan,true});
-                // A ruler in the orbital scene's exaggerated coordinates
-                // distinguishes auto-fitted views even for a subpixel Earth.
-                const auto& disk=camera.orbit;
-                if(disk.x>=118&&disk.y>=70) {
-                    const double km_per_pixel=earth_km/disk.radius;
-                    const double limit=std::min(85.,disk.x*.4)*km_per_pixel;
-                    const double decade=std::pow(10.,std::floor(std::log10(limit)));
-                    const double span=decade*(limit>=5*decade?5:limit>=2*decade?2:1);
-                    const double edge=8+span/km_per_pixel,y=2*disk.y-7;
-                    lines.push_back({{8,y},{edge,y},cyan,.9,.65});
-                    for(double x:{8.,edge})lines.push_back({{x,y-2},{x,y+2},cyan,.9,.65});
-                    labels.push_back({6,int(y)-14,std::to_string(std::llround(span))+" KM",cyan,true});
-                }
                 if(camera.split) {
                     const int x=camera.side_by_side?int(r.width/2)+6:6;
                     const int y=camera.side_by_side?5:int(r.height/2)+5;

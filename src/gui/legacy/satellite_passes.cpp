@@ -1,6 +1,7 @@
 #include "satellite_panel.hpp"
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/station_time.hpp"
+#include "datapump/tunnel/mission.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -104,7 +105,8 @@ std::optional<std::size_t> SatellitePanel::forecast_mode(int norad) const {
     // The map includes preview-only spacecraft. Only an explicit filter
     // should restrict the forecast to the current radio operation and pin.
     for(const auto& item:map_positions_) {
-        if(catalog()[item.index].norad!=norad)continue;
+        if(item.norad!=norad)continue;
+        if(!screensaver_&&catalog()[item.index].geostationary()!=(f(F::legacy_sat_orbit).selected=="geo"))continue;
         if(!match_radio()||(item.compatible&&(target=="auto"||target==std::to_string(item.index))))
             return item.index;
     }
@@ -211,9 +213,12 @@ void SatellitePanel::update_passes() {
         const auto index=forecast_mode(w.norad);
         if(!index)continue;
         const bool underway=pass.start_utc<=now;
-        auto name=std::string(modes[*index].name);
+        const auto location=std::ranges::find(map_positions_,*index,&SatelliteMap::Location::index);
+        const bool tunnel_only=*index>=modes.size();
+        auto name=location!=map_positions_.end()&&!location->name.empty()?std::string(location->name):
+            tunnel_only?"Tunnel relay "+std::to_string(w.norad):std::string(modes[*index].name);
         auto tone=underway?ui::TextTone::positive:ui::TextTone::normal;
-        if(w.norad==7530) {
+        if(w.norad==7530&&!tunnel_only) {
             // Both modes share one pass. Darkness at culmination does not
             // imply that the entire pass is in eclipse.
             if(grouped)name="AO-7";
@@ -232,11 +237,15 @@ void SatellitePanel::update_passes() {
             pass.continuous?"24h+":interval(std::lround(pass.end_utc-pass.start_utc)),
             underway?"Now":interval(std::ceil(pass.start_utc-now)),tone,false,wide));
         const bool beacon=f(F::legacy_sat_operation).selected=="beacon";
-        double rf=reference_rf(modes[*index],beacon);
+        double rf=tunnel_only?0.:reference_rf(modes[*index],beacon);
+        if(tunnel_only) {
+            const auto relay=std::ranges::find(tunnel::relays(),w.norad,&tunnel::Relay::norad);
+            if(relay!=tunnel::relays().end())rf=relay->downlink_hz;
+        }
         // Grouped passes collapse AO-7 A and B. Quote the larger RX
         // uncertainties instead of implicitly assuming the 10 m mode.
         if(grouped&&w.norad==7530)for(const auto& location:map_positions_)
-            if((!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
+            if(location.index<modes.size()&&(!match_radio()||location.compatible)&&modes[location.index].norad==w.norad)
                 rf=std::max(rf,reference_rf(modes[location.index],beacon));
         annotate(rows.back(),rf,w.uncertainty,pass.continuous,wide,!orbits_.at(w.norad).published());
     }

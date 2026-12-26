@@ -642,7 +642,7 @@ void satellite_navigation() {
     check(map!=overlay->controls.end()&&!app.bitmap(*map).pannable,"Legacy full map did not start flat");
     app.select(overlay_control(F::legacy_sat_projection),"globe");
     check(app.field(F::legacy_sat_projection).selected=="globe"&&app.bitmap(*map).pannable&&
-          app.field(F::legacy_sat_exaggeration).enabled&&app.field(F::legacy_sat_rotation).enabled,
+          app.field(F::legacy_sat_rotation).enabled,
           "Legacy full map did not enable globe controls");
     const auto globe_revision=app.bitmap(*map).revision;
     app.bitmap_pointer(*map,400,220,802,441,false,globe_revision,false,true);

@@ -29,9 +29,10 @@ void supported_modem_launch_and_selection() {
     gui::Application desktop({});
     check(desktop.field(F::fast_mode).selected=="screensaver"&&desktop.page()==gui::ui::Page::screensaver);
     const auto& choices=desktop.field(F::fast_mode).options;
-    check(choices.size()==7&&choices.front().id=="screensaver"&&choices[2].id=="matrix"&&choices[3].id=="satellite"&&
-          choices[3].label=="Satellite Modem"&&choices[4].id=="legacy"&&choices[5].id=="legacy-satellite");
-    for (const auto* id:{"screensaver","fast","matrix","satellite","legacy","legacy-satellite","legacy-monitor"})
+    check(choices.size()==9&&choices.front().id=="screensaver"&&choices[2].id=="tunnel"&&
+          choices[3].id=="matrix"&&choices[4].id=="satellite"&&choices[4].label=="Satellite Matrix"&&
+          choices[5].id=="legacy"&&choices[6].id=="legacy-satellite"&&choices.back().id=="predictions");
+    for (const auto* id:{"screensaver","fast","tunnel","matrix","satellite","legacy","legacy-satellite","legacy-monitor","predictions"})
         check(std::count_if(choices.begin(),choices.end(),[&](const auto& item) {
             return item.id==id && item.enabled;
         })==1);

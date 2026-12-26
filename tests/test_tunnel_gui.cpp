@@ -496,27 +496,46 @@ void map_and_row(Application& app) {
               "Missing full map editor");
         return *c;
     };
+    check(app.field(F::tunnel_radius).selected=="5"&&app.field(F::tunnel_radius).options.size()==8&&
+          app.field(F::tunnel_radius).options.front().id=="0"&&
+          app.field(F::tunnel_radius).options.back().id=="500",
+          "Tunnel site certainty does not match the shared map radius choices");
+    app.select(item(F::tunnel_radius),"25");
+    check(app.field(F::tunnel_radius).selected=="25","Could not set uplink site uncertainty");
     app.select(item(F::tunnel_peer),"Sydney");
     app.edit(item(F::tunnel_place_filter),"waterl Ontario");
     app.select(item(F::tunnel_place),"Waterloo");
     check(app.field(F::tunnel_place).selected=="Waterloo"&&app.field(F::tunnel_peer).selected=="Sydney"&&
           app.field(F::tunnel_matches).text.starts_with("1 match "),"City search lost a map endpoint");
     app.edit(item(F::tunnel_place_filter),"");
+    for(auto id:{F::tunnel_latitude,F::tunnel_longitude,F::tunnel_rx_latitude,F::tunnel_rx_longitude}) {
+        const auto c=std::ranges::find(overlay->controls,id,&ui::Control::field);
+        check(c!=overlay->controls.end()&&!app.control(*c).visible&&!app.control(*c).enabled,
+              "Raw Tunnel coordinates require Developer mode");
+    }
+    check(app.overlay_key({ui::Key::escape}),"Could not leave the standard full map");
+    app.toggle(F::developer_mode,true);
+    app.activate(C::tunnel_full_map);
+    overlay=app.overlay();
+    check(bool(overlay),"Could not reopen full map for manual editing");
     app.edit(item(F::tunnel_latitude),"30.125");
     app.edit(item(F::tunnel_longitude),"-97.25");
     app.edit(item(F::tunnel_rx_latitude),"-11.5");
     app.edit(item(F::tunnel_rx_longitude),"60.1");
     check(app.field(F::tunnel_place).selected=="custom"&&app.field(F::tunnel_peer).selected=="map"&&
           app.field(F::tunnel_latitude).text=="30.125"&&app.field(F::tunnel_longitude).text=="-97.25"&&
-          app.field(F::tunnel_rx_latitude).text=="-11.5"&&app.field(F::tunnel_rx_longitude).text=="60.1",
-          "Full map coordinates unavailable to ordinary operators");
+          app.field(F::tunnel_rx_latitude).text=="-11.5"&&app.field(F::tunnel_rx_longitude).text=="60.1"&&
+          app.field(F::tunnel_radius).selected=="25",
+          "Developer coordinates lost the selected uncertainty");
     app.tick();
     app.activate(C::tunnel_pick_up);
-    app.bitmap_pointer(*expanded,350,200,800,400,true,app.bitmap(*expanded).revision);
+    const auto& edited_map=item(F::tunnel_map);
+    app.bitmap_pointer(edited_map,350,200,800,400,true,app.bitmap(edited_map).revision);
     check(app.field(F::tunnel_latitude).text!="30.125","Expanded map ignored uplink");
     app.activate(C::tunnel_clear_down);
     check(app.field(F::tunnel_rx_latitude).text.empty()&&app.field(F::tunnel_rx_longitude).text.empty()&&
           app.overlay_key({ui::Key::escape})&&!app.overlay(),"Map clear or Escape failed");
+    app.toggle(F::developer_mode,false);
 }
 void run(bool all) {
     prediction_settings();

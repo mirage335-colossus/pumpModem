@@ -1722,6 +1722,7 @@ struct Controller::Impl {
         fields[index(Field::matrix_clock_region)].text=policy?clock_sync::duration_text(policy->region_seconds):"Default";
         fields[index(Field::matrix_clock_offset)].text=policy?clock_sync::duration_text(policy->offset_seconds):"Default";
     }
+    bool simple_mode=false;
     bool clock_default_explicit=false, audio_default_explicit=false;
     launch_command::MatrixLinkPatch link_settings() const {
         const auto number=[&](Field field,const char* label) {
@@ -3818,6 +3819,28 @@ Controller::Controller(std::function<bool()> acquire,
 }
 Controller::~Controller() { close(); }
 bool Controller::private_ready() const { return impl_->private_ready(); }
+void Controller::set_simple_mode(bool simple) {
+    auto& p=*impl_;
+    p.simple_mode=simple;
+    if(!simple)return;
+    // The passive viewer has released the station. Clear the operating
+    // settings as well as the editors, even if a draft is incomplete.
+    p.clock_fields({});
+    p.fields[index(Field::matrix_audio_error)].text="Default";
+    p.clock_default_explicit=p.audio_default_explicit=false;
+    p.accepted_link_settings.clock_sync.reset();
+    p.accepted_link_settings.audio_error.reset();
+    for(auto f:{Field::matrix_helper_tx,Field::matrix_helper_live_tx,
+                Field::matrix_helper_live_assist,Field::matrix_helper_sim_assist,
+                Field::matrix_helper_aux_mode})p.fields[index(f)].selected="off";
+    p.fields[index(Field::matrix_carrier_power)].selected="0";
+    p.fields[index(Field::matrix_carrier_ratio)].selected="90";
+    p.fields[index(Field::matrix_carrier_callsign)].text.clear();
+    p.fields[index(Field::matrix_aux_only)].selected="Off";
+    p.carrier_changed();
+    p.refresh_link_plan();
+    if(p.applied_link)p.applied_link->search.clock_sync.reset();
+}
 void Controller::set_shellcode_mode(bool value) {
     impl_->shellcode=value&&private_ready();
     impl_->messages.set_shellcode(impl_->shellcode,impl_->signals(),impl_->signal_detail());
@@ -4101,6 +4124,14 @@ void Controller::load_link_draft(const launch_command::MatrixLinkPatch& patch) {
     merge(&Patch::helper_ratio_limit_db);
     merge(&Patch::helper_callsign);
     merge(&Patch::aux_only);
+    if(impl_->simple_mode) {
+        settings.clock_sync.reset();
+        settings.audio_error.reset();
+        settings.helper_power_w.reset();
+        settings.helper_ratio_limit_db.reset();
+        settings.helper_callsign.reset();
+        settings.aux_only.reset();
+    }
     merge(&Patch::fhss);
     merge(&Patch::fhss_dwell);
     merge(&Patch::fhss_list);
@@ -4365,7 +4396,7 @@ bool Controller::satellite_owns(Field f) const {
     if(f==Field::satellite_ft_intensive||SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
         if(satellite_field(f))
-            return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
+            return f!=Field::satellite_speed&&f!=Field::satellite_status&&
                    f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_tx_plan&&
                    f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
@@ -5203,6 +5234,7 @@ void Controller::suggest_fec_channel() {
     edit(Field::matrix_fec_channel,std::move(name));
 }
 void Controller::edit(Field field,std::string value) {
+    if(impl_->simple_mode&&advanced_link_control(field))return;
     if(field==Field::satellite_import&&(!impl_->managing_predictions||impl_->closing))return;
     if(satellite_owns(field))return;
     if(satellite_field(field)) {
@@ -5348,6 +5380,7 @@ void Controller::preset_transmit_power(std::string value) {
     ++impl_->revision;
 }
 void Controller::select(Field field,std::string value) {
+    if(impl_->simple_mode&&advanced_link_control(field))return;
     if(satellite_owns(field))return;
     if(satellite_field(field)) {
         if(!impl_->selected||impl_->closing)return;

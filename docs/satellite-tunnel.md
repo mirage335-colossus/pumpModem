@@ -42,16 +42,16 @@ remain available as tuning aids.
 
 ## Station and map
 
-Select **Full Map and Coordinates** above the map. All location controls
-are here, with or without Developer mode. Choose **Uplink (Self)** or
+Select **Full Map and Coordinates** above the map. Choose **Uplink (Self)** or
 **Downlink (Other)**, then click the site. Right-click places your station directly. A downlink site
 requires simultaneous visibility there. **Clear downlink** restores local
 coverage planning. The footprint alone cannot establish relay availability.
 
-For either station, choose from quick
-picks, search the full offline catalog under **Filter locations**, browse by
-region and country, or enter latitude and longitude in degrees. South and
-west are negative. Tunnel updates coordinates as you edit. Changing the
+Set the radius beside **Uplink (Self)** to your location uncertainty.
+The default is 5 miles. For either station, choose from quick picks, search
+the full offline catalog under **Filter locations** or browse by region and
+country. Developer mode also allows latitude and longitude entry in degrees.
+South and west are negative. Tunnel updates coordinates as you edit. Changing the
 filter preserves both selections. Escape or **Back to Satellite** returns
 to the compact map.
 

@@ -213,18 +213,11 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     operation.options={{"preview","Map only"},{"track","Track Matrix"},{"listen","Listen only"},
                        {"scan","Search bands"},{"beacon","Follow beacon"},{"maintain","Maintain orbits"}};
     operation.selected="preview";
-    auto& radius=field(F::satellite_radius);
-    radius.options.push_back({"0","Exact site"});
-    for(auto mi:region_miles)radius.options.push_back({std::to_string(mi),std::to_string(mi)+" mi"});
-    radius.selected="5";
+    initialize_site_radius(field(F::satellite_radius));
     auto& speed=field(F::satellite_speed);
     for(int n:{1,10,100,1000})
         speed.options.push_back({std::to_string(n),std::to_string(n)+"×"});
     speed.selected=std::to_string(speed_);
-    auto& elevation=field(F::satellite_excellent);
-    for(int deg:{10,20,30,40,45,50,60,70,75,80,85})
-        elevation.options.push_back({std::to_string(deg),std::to_string(deg)+"°+"});
-    elevation.selected=std::to_string(excellent_);
     initialize_place_areas(field(F::satellite_area));
     field(F::satellite_place).selected="custom";
     field(F::satellite_peer).selected="nearby";
@@ -259,12 +252,6 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     auto& projection=field(F::satellite_projection);
     projection.options={{"flat","2D map"},{"globe","3D globe"}};
     projection.selected="flat";
-    auto& scale=field(F::satellite_exaggeration);
-    for(const auto factor:{1,10,1000,10000}) {
-        const auto id=std::to_string(factor);
-        scale.options.push_back({id,"Altitude "+id+"×"});
-    }
-    scale.selected="1";scale.enabled=false;
     auto& rotate=field(F::satellite_rotation);
     rotate.options={{"rotate","Rotate"},{"home","Center station"},{"east","East 30°"},{"west","West 30°"},
                     {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
@@ -1483,10 +1470,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
             state.selected=id;
             view_.globe=id=="globe";
             for(std::size_t i=0;i<pins_.size();++i)pins_[i].track=track_sources_[i].sample(view_);
-            field(F::satellite_exaggeration).enabled=field(F::satellite_rotation).enabled=view_.globe;
-        } else if(f==F::satellite_exaggeration) {
-            state.selected=id;
-            view_.exaggeration=static_cast<unsigned>(std::stoul(state.selected));
+            field(F::satellite_rotation).enabled=view_.globe;
         } else {
             // A momentary choice also works on hosts without pointer drag.
             if(id=="east")view_.longitude_deg+=30;
@@ -1570,10 +1554,6 @@ bool SatellitePanel::select(F f,std::string_view id) {
     }
     if(f==F::satellite_area||f==F::satellite_country||f==F::satellite_region) {
         place_options(f);
-        dirty_=true;return true;
-    }
-    if(f==F::satellite_excellent) {
-        excellent_=static_cast<unsigned>(std::stoul(state.selected));
         dirty_=true;return true;
     }
     if(f==F::satellite_place) {
@@ -2614,8 +2594,11 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
         MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
                          marker.enabled,marker.active,recent?marker.evidence:0,{}};
         if(!m.receive_only()) {
-            pin.coverage_rad=timeline_.selection()?
-                map_range(m,p->altitude_km,state.budget,state.auto_courtesy,marker.offset,marker.enabled):entries_[i].coverage_rad;
+            // Show the geographic service area even with no usable converter
+            // or station. Keep the list's RF estimate and TX checks separate.
+            pin.coverage_rad=m.geostationary()?visibility_radius(p->altitude_km,5.):
+                timeline_.selection()?map_range(m,p->altitude_km,state.budget,state.auto_courtesy,
+                                                marker.offset,marker.enabled):entries_[i].coverage_rad;
             if(simulating_)
                 pin.relay_off=!spacecraft_state(orbit,m,utc,state.budget.scenario).relay;
         }
@@ -2834,7 +2817,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
     field(F::satellite_tx_trim).enabled=field(F::satellite_rx_trim).enabled&&!catalog()[trim_index_].receive_only();
     for(auto f:{F::satellite_shared_cn0,F::satellite_indoor_loss,F::satellite_relay_gaps,F::satellite_pass_use})
         field(f).enabled=!geo_only()&&!transfer_&&!transmitting;
-    field(F::satellite_excellent).enabled=!geo_only();
     field(F::satellite_courtesy).enabled=!transmitting&&!transfer_;
     auto& ptt=field(F::satellite_ptt);
     const bool controlled_track=live&&visible&&operation=="track"&&field(F::satellite_rig).selected=="auto";

@@ -10,7 +10,7 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 ## Modems and current availability
 
 The Modem dropdown offers **Screensaver**, **Fast Modem**, **Satellite Tunnel**,
-**Matrix Modem**, **Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy**,
+**Matrix Modem**, **Satellite Matrix**, **Legacy Modem**, **Satellite Radiotellegraphy**,
 **Legacy Monitor** and **Satellite Predictions**, in that order. Developer mode
 appends [Satellite Recovery](satellite-recovery.md) as the last choice. Turning
 Developer mode off during Recovery stops the search, disarms probes and
@@ -28,7 +28,7 @@ an armed Matrix transmission.
   replaces unsaved changes with the local files. Resolve pending imports
   before using **Save Legacy observations** to keep the Legacy station and
   checked observations.
-* **Matrix Modem** selects which signals Matrix and Legacy survey during
+* **Satellite Matrix** selects which signals Matrix and Legacy survey during
   passive maintenance. **Reset Matrix learning** acts on the indicated live
   or simulated source. Tracking and message operation stay on the modem pages.
 * **Satellite Tunnel** sets RX scan and optional probe settings. Return
@@ -38,18 +38,28 @@ an armed Matrix transmission.
 
 Ordinary launches default to **Screensaver**, which shows the Legacy satellite
 map, rotatable globe and next 24 hours of passes without opening audio or
-radio devices. **Orbit** defaults to **LEO**.
-Choose **GEO** to filter both projections and the pass list. The map shows
+radio devices. **Orbit** defaults to **LEO**. Choose **GEO** for geostationary
+satellites or **LEO Tunnel** for the digital relay satellites shared with
+Satellite Tunnel. These filters affect the map and pass list. The map shows
 global positions even when the station has no local pass. Changing orbit
 clears the highlighted satellite and pass without changing any modem settings.
 Screensaver uses the station and minimum elevation applied in Legacy. A fresh
 launch uses the locally saved station, falling back to Cedar Park, Texas.
-Selecting a satellite on either map highlights it. Selecting a pass previews its
-peak. Use the timeline to browse the next 24 hours or return to live time.
+Selecting a satellite highlights it. Selecting the selected satellite again
+clears the selection. Selecting a pass previews its peak. Use the timeline to
+browse the next 24 hours or return to live time.
 Screensaver defers device discovery until a modem is selected.
 
-**Automatic File Saving - Satellite Predictions and Web of Trust** sits
-beside **Developer mode** on Screensaver. It starts checked on every launch.
+**Simple mode** on Screensaver starts unchecked. Checking it turns off
+Developer mode and the Matrix Helper carrier, resets Matrix clock and audio
+error settings to their defaults and hides these controls. It also hides
+Satellite Matrix, Satellite Tunnel and Satellite Predictions. The Legacy
+satellite view stays available. Uncheck Simple mode on Screensaver to restore
+the standard controls and pages. Developer mode and the Helper carrier stay
+off until you enable them again.
+
+The **Automatic File Saving - Satellite Predictions and Web of Trust**
+preference is on Screensaver. It starts checked on every launch.
 **Uncheck it before choosing a modem to keep updates in memory.** Changing
 the box on Screensaver never writes files. Selecting a modem while it is
 checked saves eligible [passive prediction updates](matrix-satellite.md#save-reload-or-undo-changes)
@@ -82,9 +92,10 @@ orbital measurements or scan for time codes. Leaving Tunnel releases the
 receiver.
 
 Tunnel and Matrix offer **Full Map and Coordinates** with independent
-**Uplink (Self)** and **Downlink (Other)** presets, map placement and signed
-coordinates. All location controls are in this view for everyone. Escape
-closes it and cancels a pending placement. Live echo monitoring and display
+**Uplink (Self)** and **Downlink (Other)** presets and map placement.
+These full maps and the Legacy full map offer a Self uncertainty radius,
+initially 5 miles. Developer mode adds editable latitude and longitude, plus
+height on Matrix. Escape closes the map and cancels a pending placement. Live echo monitoring and display
 of the latest simulated reception have separate switches, both initially
 off. A station callsign is required to send, including noise and probes.
 Select USB-D or 12 kHz IF acquisition under **Satellite Predictions →
@@ -93,7 +104,7 @@ clock evidence when Screensaver Auto clock is enabled. See the
 [probe controls](satellite-tunnel.md#optional-active-probes) for prior
 quiet-pass confirmation and authorization.
 
-Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
+Fast, Matrix and Legacy open their respective Consoles. Satellite Matrix
 opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite
 using the corresponding modem's settings and controller. An explicit
 simulation or Matrix launch still starts Matrix. Each modem retains its own
@@ -169,7 +180,7 @@ an unfinished edit. See the [tuning examples](matrix-satellite.md#satellite-tuni
 
 While Legacy observes Matrix, a scheduled transmission **remains armed**.
 Show **Cancel Matrix TX**, inhibit competing Legacy sends and lock tuning
-during the reservation. Returning via **Satellite Modem** preserves it.
+during the reservation. Returning via **Satellite Matrix** preserves it.
 Use **Cancel Matrix TX** before changing the owner from Legacy.
 Switching to Fast or to a Matrix page using Console settings releases the
 Matrix scheduler. Opening the detached **Legacy Monitor** alone never
@@ -575,8 +586,8 @@ The [Legacy observer handoff](#shared-transceiver-controls) keeps a
 simulated reservation just as it keeps a live one.
 Clicks, tracks, footprints and decoded grid dots use the displayed
 projection. The expanded flat map allows up to 50% stretch. The optional
-orthographic globe stays round. Both sizes share camera direction and altitude
-exaggeration. On a pannable bitmap, native desktop and web adapters send
+orthographic globe stays round. Both sizes share camera direction and use actual
+orbital altitudes. On a pannable bitmap, native desktop and web adapters send
 a press anchor and then either drag positions or a deferred click. Recheck
 the painted target on release because the simulation can advance during a
 click. The **Rotate** selector also works on click-only hosts. Camera changes

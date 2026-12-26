@@ -938,25 +938,45 @@ void test_screensaver() {
           "Orbit switch retained a stale pass, preview, or map");
     for(const auto& row:field(F::legacy_sat_passes).records)
         check(!row.enabled||row.cells.front().text.starts_with("QO-100"),"LEO pass shown in GEO");
-    bool geo_pin=false;
+    bool geo_pin=false;unsigned selected_x=0,selected_y=0;
     for(unsigned y=5;y<220&&!geo_pin;y+=5)
         for(unsigned x=5;x<400&&!geo_pin;x+=5)
-            geo_pin=panel.map_click(x,y,400,220,panel.map_revision(),false,true);
+            if(panel.map_click(x,y,400,220,panel.map_revision(),false,true)) {
+                geo_pin=true;selected_x=x;selected_y=y;
+            }
     check(geo_pin&&panel.map_caption().find("QO-100")!=std::string::npos,"Missing geostationary map pin");
+    check(panel.map_click(selected_x,selected_y,400,220,panel.map_revision(),false,true)&&
+          panel.map_caption().find("QO-100")==std::string::npos,
+          "Clicking the selected Screensaver satellite did not clear its highlight");
     check(panel.select(F::satellite_orbit,"leo")&&field(F::legacy_sat_list).selected.empty()&&
           panel.select(F::legacy_sat_passes,pass_id),"LEO passes did not return after switching orbits");
+    check(panel.select(F::satellite_orbit,"leo-tunnel"),"Could not select Tunnel orbits");
+    for(const auto name:{"ISS ARISS","SONATE-2","AO-129"}) {
+        const auto& rows=field(F::legacy_sat_passes).records;
+        const auto relay=std::ranges::find_if(rows,[&](const auto& row){
+            return row.enabled&&row.cells.front().text.starts_with(name);
+        });
+        check(relay!=rows.end(),std::string("Tunnel orbit missing from Screensaver forecast for ")+name);
+        check(panel.select(F::legacy_sat_passes,relay->id)&&panel.map_caption().find(name)!=std::string::npos,
+              std::string("Tunnel orbit missing from Screensaver preview for ")+name);
+    }
+    check(panel.select(F::satellite_orbit,"leo"),"Could not return to the LEO catalog view");
     panel.seek_map(0,false);
     for(const auto projection:{"flat","globe"}) {
         panel.select(F::legacy_sat_projection,projection);
         check(field(F::legacy_sat_projection).selected==projection,"Screensaver projection did not switch");
         const auto old_caption=panel.map_caption();
         bool selected=false;
-        for(unsigned y=10;y<220&&!selected;y+=15)
-            for(unsigned x=10;x<400&&!selected;x+=15)
-                selected=panel.map_click(x,y,400,220,panel.map_revision(),false,true);
+        for(unsigned y=5;y<220&&!selected;y+=5)
+            for(unsigned x=5;x<400&&!selected;x+=5)
+                if(panel.map_click(x,y,400,220,panel.map_revision(),false,true)) {
+                    selected=true;selected_x=x;selected_y=y;
+                }
         check(selected&&!field(F::legacy_sat_list).selected.empty()&&panel.map_caption().starts_with("Live ")&&
               (std::string_view(projection)=="globe"||panel.map_caption()!=old_caption),
               "Screensaver map or globe did not select a visual target");
+        check(panel.map_click(selected_x,selected_y,400,220,panel.map_revision(),false,true)&&
+              field(F::legacy_sat_list).selected.empty(),"Screensaver did not toggle off the selected pin");
     }
     check(!panel.select(F::legacy_sat_operation,"data")&&!panel.edit(F::legacy_sat_latitude,"0"),
           "Screensaver accepted operating controls");
@@ -987,6 +1007,11 @@ void test_gnss_station_application() {
           "GNSS uncertainty radius was rounded downward");
     panel.end_ft_scan();
     panel.show(true);
+    check(panel.select(F::legacy_sat_radius,"25")&&!panel.select(F::legacy_sat_radius,"12"),
+          "Legacy station radius did not validate its options");
+    panel.show(false);panel.show(true);
+    check(field(F::legacy_sat_radius).selected=="25"&&panel.prediction_station({}).radius_miles==25,
+          "Legacy lost the chosen radius on reload");
     panel.edit(F::legacy_sat_latitude,"40");
     check(!panel.can_use_gnss_site(),"GNSS application ignored a pending station edit");
     panel.show(false);
@@ -1348,9 +1373,9 @@ void test_globe_scan() {
     const auto rev=panel.map_revision();
     panel.refresh(false);
     check(panel.select(F::legacy_sat_projection,"globe")&&panel.map_revision()>rev&&
-          field(F::legacy_sat_rotation).enabled&&field(F::legacy_sat_exaggeration).enabled&&
-          !panel.select(F::legacy_sat_exaggeration,"1234"),"globe controls while live controls locked");
-    constexpr unsigned w=802,h=441;
+          field(F::legacy_sat_rotation).enabled&&
+          !panel.select(F::legacy_sat_rotation,"invalid"),"globe controls while live controls locked");
+    constexpr unsigned w=801,h=441;
     const auto snapshot=[&] {
         BitmapImage image(w,h,PixelFormat::rgb24);
         panel.map_bitmap(true).paint({w,h,{0,0,w,h},1,false,true},
@@ -1374,6 +1399,11 @@ void test_globe_scan() {
     check(field(F::legacy_sat_history).scroll.position==0&&panel.map_caption().starts_with("Live")&&
           std::ranges::equal(live.pixels(),snapshot().pixels())&&panel.scan_tuned(*rs),
           "Returning to live failed to restore the map or interrupted tracking");
+    check(panel.select(F::legacy_sat_orbit,"geo")&&panel.scan_tuned(*rs)&&
+          !std::ranges::equal(live.pixels(),snapshot().pixels())&&field(F::legacy_sat_target).selected==live_target,
+          "GEO did not immediately replace the display while keeping the LEO radio target");
+    check(panel.select(F::legacy_sat_orbit,"leo")&&std::ranges::equal(live.pixels(),snapshot().pixels())&&
+          panel.scan_tuned(*rs),"Returning to LEO changed live tracking or left stale GEO pins");
     const auto unrotated=snapshot();
     const auto press=panel.map_revision();
     check(!panel.map_drag(400,220,w,h,press,false,true)&&panel.map_drag(500,230,w,h,press,true,true)&&
@@ -1382,8 +1412,8 @@ void test_globe_scan() {
     check(!std::ranges::equal(unrotated.pixels(),rotated.pixels()),"rotation did not move the Earth");
     panel.refresh(true);
     check(!panel.map_click(500,230,w,h,panel.map_revision(),false,true),"globe drag retargeted the radio");
-    check(panel.select(F::legacy_sat_rotation,"home")&&panel.select(F::legacy_sat_exaggeration,"10000")&&
-          panel.map_caption().find("10000×")!=std::string::npos&&panel.scan_tuned(*rs),
+    check(panel.select(F::legacy_sat_rotation,"home")&&panel.map_caption().find("altitude")==std::string::npos&&
+          panel.scan_tuned(*rs),
           "display changes must leave the real pass untouched");
     panel.scan_finish();
     check(!panel.scan_tuned(*rs)&&field(F::legacy_sat_target).selected=="auto"&&
@@ -1394,16 +1424,22 @@ void test_globe_scan() {
     check(!panel.scan_ready()&&!panel.scan_prepare(*rs),"scan restarted explicitly stopped tracking");
     panel.poll(now,config,false);
     const auto pick=panel.map_revision();
-    check(!panel.map_click(1,1,w,h,pick,true,true)&&!panel.map_click(601,220,w,h,press,true,true),
+    check(!panel.map_click(1,1,w,h,pick,true,true)&&!panel.map_click(w/2,h/2,w,h,press,true,true),
           "globe accepted a pick in space or on a stale frame");
-    check(!panel.map_drag(601,220,w,h,pick,false,true)&&panel.map_click(601,220,w,h,pick,false,true)&&
+    check(!panel.map_drag(w/2,h/2,w,h,pick,false,true)&&panel.map_click(w/2,h/2,w,h,pick,false,true)&&
           field(F::legacy_sat_target).selected==index,"expanded globe subpoint did not pin RS-44");
-    panel.poll(now,config,false);
+    panel.poll(now+1,config,false);
+    check(panel.map_click(w/2,h/2,w,h,panel.map_revision(),false,true)&&
+          field(F::legacy_sat_target).selected=="auto","clicking the pinned Legacy satellite did not unpin it");
+    panel.poll(now+2,config,false);
+    check(panel.map_click(w/2,h/2,w,h,panel.map_revision(),false,true)&&
+          field(F::legacy_sat_target).selected==index,"clicking the unpinned Legacy satellite did not select it again");
+    panel.poll(now+3,config,false);
     check(panel.select(F::legacy_sat_rotation,"east")&&panel.select(F::legacy_sat_rotation,"east")&&
-          panel.map_click(601,220,w,h,panel.map_revision(),true,true)&&
+          panel.map_click(w/2,h/2,w,h,panel.map_revision(),true,true)&&
           std::abs(std::remainder(std::stod(field(F::legacy_sat_longitude).text)-overhead->longitude_deg-60.,360.))<.01,
           "repeated camera controls or inverse globe projection failed");
-    check(panel.select(F::legacy_sat_projection,"flat")&&!field(F::legacy_sat_exaggeration).enabled&&
+    check(panel.select(F::legacy_sat_projection,"flat")&&
           !field(F::legacy_sat_rotation).enabled,"2D mode left globe settings active");
     for(const auto& entry:legacy::frequencies())if(entry.satellite_norad==7530) {
         panel.preset(entry);

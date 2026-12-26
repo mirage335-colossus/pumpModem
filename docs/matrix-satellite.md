@@ -17,7 +17,7 @@ delivery reports and retries. For an attended field test, see
 
 ## Work on the Satellite tab
 
-Select **Satellite Modem** immediately below **Matrix Modem** in the modem
+Select **Satellite Matrix** immediately below **Matrix Modem** in the modem
 menu to open this tab directly. The selected modem remains Matrix. On first
 use the station is **Cedar Park TX** unless the latest valid local prediction
 snapshot already names a station. Confirm your own location before using
@@ -36,8 +36,9 @@ when a Console borrows the Legacy tracker. Set **Gain (dBi)** on this
 same row for the local antenna. Legacy and Matrix share the setting.
 
 The lower right corner opens on **Pass and radio**. Under the pass details
-you can set **Shared C/N₀** and **Peer indoor loss** for LEO or the reference
-and optional gain overrides for QO-100. Choose **Satellite Predictions** in the
+you can set **Peer indoor loss** for LEO or the reference and optional gain
+overrides for QO-100. Shared C/N₀, average courtesy power, relay gaps, and
+pass-use details appear in Developer mode. Choose **Satellite Predictions** in the
 Modem menu for shared orbit files and maintenance settings. **Developer mode** adds **Relay model** for simulation experiments
 and **Calibration** for manual LEO frequency corrections. Turning it off
 while either is open returns to **Pass and radio**. Applied settings stay
@@ -119,7 +120,7 @@ signal but cannot by itself prove which relay carried it. See the
 **Switching to Legacy keeps a scheduled Matrix transmission armed.**
 Legacy observes the Matrix capture and cannot start a competing send.
 Use **Cancel Matrix TX** in the header to disarm it, or return using
-**Satellite Modem** to see the full plan without interrupting tracking.
+**Satellite Matrix** to see the full plan without interrupting tracking.
 Keep supervising the station even while a different waterfall is visible.
 If you need the Legacy tracker itself, cancel first, then choose **Auto**
 on Legacy Satellite or **FORCE: Legacy Modem**.
@@ -143,7 +144,9 @@ live operation and simulation. Both map sizes share the setting.
   orbit targets and can reserve a future pass for a message.
 - **GEO only** shows geostationary targets. Click the QO-100 row or marker,
   or choose **QO-100 NB** under **Target**, to use it exclusively. Until
-  you do, no relay is selected. Click again or return to **Select GEO**
+  you do, no relay is selected. The map shows its geometric footprint
+  at 5° minimum elevation even outside coverage or without a converter.
+  Use the equipment and link checks in the list to assess local operation. Click again or return to **Select GEO**
   to clear it. Check local elevation and use **Transmit** for an attended
   contact inside the [QO-100 footprint](#qo-100-narrowband).
 
@@ -166,8 +169,8 @@ in Matrix Console, Fast or Legacy.
 | **HF/VHF/UHF** | Includes general coverage below 1 GHz, including gaps between published radio bands. |
 | **Incl. microwave** | Includes microwave RF pairs. For USB control, configure compatible converter frequencies. For a separately controlled station, use **Radio control → Manual**. |
 
-**Outside range** keeps the satellite in the list without a coverage
-ring or send time. The filter uses the two catalog center frequencies.
+**Outside range** keeps the satellite in the list without a Matrix FSK
+range or send time. The QO-100 geometric footprint remains visible. The filter uses the two catalog center frequencies.
 An offset within the passband, SSB audio placement, Doppler or an IF
 after conversion can take the dial or signal across a band edge. Data Pump
 keeps tracking and lets the radio confirm the requested dials. A failed
@@ -181,7 +184,10 @@ See [frequency and power assumptions](../_ref/satellite/Astra-6.3/qo100-matrix.m
 
 ## Read the map and the list
 
-Each **satellite ring** shows the predicted outer range for Matrix FSK
+The **QO-100 ring** shows geometric visibility at 5° elevation. It remains
+visible even when no local Matrix link is possible.
+
+Each **LEO ring** shows the predicted outer range for Matrix FSK
 wherever the satellite is, including before it rises at your station.
 The estimate places two stations like yours at the edge of the ring.
 Both need at least 5° elevation and a supported waveform at your requested
@@ -194,7 +200,7 @@ for your message. Setting one leaves the satellite rings and **R** values unchan
 helps when a ring is only a few pixels across, as can happen with TO-108.
 **No FSK fit** means no reference path works with the selected settings.
 **Off band** means the chosen offset lies outside the usable passband.
-In either case the marker and future track remain visible without a ring.
+In either case the LEO marker and future track remain visible without a ring.
 
 The map assumes nominal operation with the selected relay model. Brief
 simulated fades and low battery states leave the potential range visible.
@@ -203,7 +209,7 @@ and transfer checks still account for changing spacecraft conditions.
 
 Faint rings indicate disabled LEO targets in the selected range.
 A target marked **Needs converter** stays available for selection without
-a ring or a message duration. A receive-only target has no FSK ring.
+an FSK range or a message duration. A receive-only target has no FSK ring.
 **Linear SSB only** is the default in both views. **All satellites**
 adds receive-only markers and tracks within the chosen orbit, including when reviewing history.
 The filter leaves listening and selection unchanged.
@@ -231,19 +237,15 @@ this flat view can stretch the 2:1 map by up to 50% along either axis.
 Choose **3D globe** to see satellites above a round Earth. The first view
 centers on your station. Drag to turn the globe, or use **Rotate** to
 step north, south, east or west, see the opposite side or return to your
-station. Both map sizes share the orientation, altitude setting and history
-position. Rotation works while reviewing a pass.
-
-**Altitude** starts at **1×**. The **10×**, **1000×** and **10000×** settings
-multiply only the height above a spherical Earth of radius 6,371 km.
-Each point of the future track uses its own predicted altitude. Spacecraft
-labels give actual altitude in kilometres where space permits. The cyan
-ruler gives distances in the scaled orbit view. The globe hides the far
-side, though a high spacecraft can still appear beyond the limb.
+station. Both map sizes share the orientation and history
+position. Rotation works while reviewing a pass. The globe draws actual
+satellite altitude at **1×** above a spherical Earth of radius 6,371 km.
+Each point of the future track uses its predicted altitude. Spacecraft labels
+give altitude in kilometres where space permits. The globe hides the far side,
+though a high spacecraft can still appear beyond the limb.
 
 When fitting the orbits would make Earth small, **Orbit** and **Surface**
-turn together. At high magnification the cross at the center of **Orbit**
-marks an Earth smaller than a few pixels. The **Surface** globe shows
+turn together. The **Surface** globe shows
 the points directly below the satellites, FSK footprints, station, RX
 area and decoded locations. Use this globe for station and RX placement.
 Click a spacecraft or its surface marker to toggle it. Use the list for
@@ -254,7 +256,8 @@ and does not indicate daylight or satellite power.
 Open **Full Map and Coordinates** above the small map. This is where
 all operators can set **Uplink (Self)** and **Downlink (Other)**. Pick a
 preset or press the corresponding button and click the map or globe.
-Alternatively, enter signed latitude and longitude for
+Choose the radius beside Self to describe your position uncertainty. It
+defaults to 5 miles. In Developer mode, you can enter signed coordinates for
 either site, then use **Apply station** or **Apply RX** for that row.
 Closing the map discards unapplied Self edits. Pending Other edits block
 scheduling until you apply them or choose a destination. A GNSS-community
@@ -321,9 +324,8 @@ predictions clears this history. The scrollbar does not replay audio.
 
 - **El** is the current local elevation. For GEO, **In view** means at
   least 5° at this station. Check the link budget and the other end as well.
-  For LEO, **High** counts hours to culmination
-  of the next local pass reaching **High pass**, initially 60°. Change the
-  threshold without altering which satellites the radio can use. **Always**
+  For LEO, **High** counts hours to culmination of the next local pass reaching
+  the fixed high-pass forecast threshold of 60°. **Always**
   indicates continuously visible qualifying geometry. **None** means no
   qualifying peak in the cached six-to-seven-day forecast.
 - **Orb ~** shows a [raw downlink Doppler sensitivity estimate](../_ref/satellite/Astra-6.3/pass-readouts.md).
@@ -828,8 +830,9 @@ link settings. **Run simulation** never arms the live transmitter.
 
 ## Set up the station
 
-1. Open **Satellite → Full Map and Coordinates**. Right-click a location, choose a place or enter
-   latitude and east longitude. **Height m MSL** estimates the ground height
+1. Open **Satellite → Full Map and Coordinates**. Right-click a location
+   or choose a place. In Developer mode you can also enter latitude and
+   east longitude. **Height m MSL** estimates the ground height
    above mean sea level. Replace it with the antenna elevation above sea
    level, including mast height. Clear it or type **Auto** to recalculate.
    Choose **Apply station** after editing. This applies the location independently of radio settings or PEP confirmation. The [offline terrain table](../_ref/satellite/Astra-6.3/terrain/README.md)
@@ -995,9 +998,10 @@ for the measurements behind the model and the limits of this example.
 1. In **Full Map and Coordinates**, choose **Downlink (Other)**, then left-click the center
    of the intended service area. The next left click resumes normal
    satellite selection. Right-click still sets your transmitting station.
-2. Alternatively, choose a city in **Downlink (Other)**. For a precise
-   location use **Full Map and Coordinates**, enter latitude and longitude in
-   degrees, then choose **Apply RX**. South and west are negative.
+2. Alternatively, choose a city in **Downlink (Other)**. To enter a precise
+   location, enable **Developer mode** before opening **Full Map and Coordinates**.
+   Enter latitude and longitude in degrees, then choose **Apply RX**.
+   South and west are negative.
 3. Leave **RX point** for one location or choose an **RX radius** in
    miles. For example, select **Austin TX** and **RX radius 50 mi** to
    plan for receivers across that circle. Check the target in **Pass and
@@ -1006,7 +1010,7 @@ for the measurements behind the model and the limits of this example.
 The target stays selected across Live and Simulation for this session.
 Finish a map pick or apply pending coordinates before scheduling. Cancel a
 queued transmission before moving the target. The receiver circle stays
-independent of **Site radius**, which describes uncertainty about your
+independent of **Uplink (Self) radius**, which describes uncertainty about your
 own location. Very small circles can be smaller than a map pixel.
 
 **Transmit**, **Schedule TX** and **Run simulation** use one common window.
@@ -1577,7 +1581,7 @@ operator's limits. Software cannot set a satellite's duty cycle.
 On the full map, a new right-click sets a **5 mile** radius, drawn as a point. Repeat near
 the center to cycle through **10, 25, 50, 100, 250 and 500 miles**, then back
 to 5. The center stays fixed. A different location starts at 5 miles again.
-**Site radius** also offers **Exact site** outside the right-click cycle.
+**Uplink (Self) radius** also offers **Exact site** outside the right-click cycle.
 Choose this only when the coordinates and height represent the actual
 station. It removes the modeled location uncertainty. Timing, oscillator and
 orbit errors still apply. A town center alone is approximate. For nonzero
@@ -2141,8 +2145,9 @@ any pending Matrix transmission before reloading.
 
 ### Automatic observation between Matrix windows
 
-With **Track Matrix**, **Live audio** and a paired **IC-7100 USB**, leave
-**Pass use** on **Auto · 50%** and **Relay gaps** on **Auto**. The shared **Satellite Predictions → Matrix Modem**
+With **Track Matrix**, **Live audio** and a paired **IC-7100 USB**, use
+the defaults for **Pass use** and **Relay gaps**. Developer mode shows them
+as **Auto · 50%** and **Auto**. The shared **Satellite Predictions → Satellite Matrix**
 source selector offers **All signals**, **Spacecraft references** or **Relay traffic** for passive surveys.
 This choice is shared with Legacy’s **Maintain predictions** operation. Outside Matrix
 windows, the radio rotates through **all enabled, tunable LEO plans**,
@@ -2442,7 +2447,7 @@ corrections. Older files without a fingerprint cannot establish continuity.
 Neither this center nor a simulated signal can retune the uplink.
 
 After recalibration or a receiver change the app cannot detect, use
-**Satellite Predictions → Matrix Modem → Reset Matrix learning** with the live source. This clears the live
+**Satellite Predictions → Satellite Matrix → Reset Matrix learning** with the live source. This clears the live
 measurements, fits and diagnostic marks in memory. It keeps the site,
 elements and existing files. Use **Save predictions** to record the reset
 for the next start. In Simulation, **Reset Matrix learning** clears only

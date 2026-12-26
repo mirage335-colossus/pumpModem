@@ -2615,7 +2615,7 @@ void presentation_and_retention() {
     const auto& options=app.field(F::fast_mode).options;
     const std::array<std::pair<std::string_view,std::string_view>,9> expected{{
         {"screensaver","Screensaver"},{"fast","Fast Modem"},{"tunnel","Satellite Tunnel"},{"matrix","Matrix Modem"},
-        {"satellite","Satellite Modem"},{"legacy","Legacy Modem"},
+        {"satellite","Satellite Matrix"},{"legacy","Legacy Modem"},
         {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"},
         {"predictions","Satellite Predictions"}}};
     check(options.size()==expected.size(),"Modem selector option count changed");

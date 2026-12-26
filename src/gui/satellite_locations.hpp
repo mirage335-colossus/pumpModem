@@ -2,11 +2,19 @@
 
 #include "ui_contract.hpp"
 #include "datapump/satellite/places.hpp"
+#include "datapump/satellite/region.hpp"
 #include <algorithm>
 #include <set>
 #include <sstream>
 
 namespace datapump::gui {
+inline void initialize_site_radius(ui::FieldState& radius) {
+    radius.options={{"0","Exact site"}};
+    for(const auto miles:satellite::region_miles)
+        radius.options.push_back({std::to_string(miles),std::to_string(miles)+" mi"});
+    radius.selected="5";
+}
+
 // Fold the Latin spellings in the preset table without depending on the
 // host locale. Keep original UTF-8 in both the display labels and IDs.
 inline std::string place_key(std::string_view text) {

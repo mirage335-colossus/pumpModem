@@ -64,7 +64,7 @@ public:
     void import(std::string_view);
     void error(std::string message);
     static bool view_control(ui::Field f) {
-        return f==ui::Field::satellite_projection||f==ui::Field::satellite_exaggeration||f==ui::Field::satellite_rotation;
+        return f==ui::Field::satellite_projection||f==ui::Field::satellite_rotation;
     }
     bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);

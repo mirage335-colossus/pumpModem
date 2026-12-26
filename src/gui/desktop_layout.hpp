@@ -138,7 +138,7 @@ enum class Slot {
     legacy_map_reports, legacy_map_time, legacy_map_frequency, legacy_ten_mhz_reference,
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_satellites, legacy_ft_cal_scan,
     legacy_gnss_write, legacy_gnss_status, legacy_gnss_apply, legacy_gnss_park,
-    automatic_file_saving, satellite_auto_clock,
+    automatic_file_saving, satellite_auto_clock, simple_mode,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -172,11 +172,11 @@ struct DesktopLayout {
     explicit DesktopLayout(int width = default_width, int height = default_height,
                            bool = true, bool = false,
                            bool matrix_developer_mode = false,bool satellite_scale = false,
-                           bool developer_controls = true) {
+                           bool developer_controls = true,bool simple_mode = false) {
         auto& out = *this;
         // Lay out the modem pages in their own coordinate space. Translate
         // populated slots once, including the Matrix controls in the tab strip.
-        layout_pages(width,height-transceiver_row_height,matrix_developer_mode,developer_controls);
+        layout_pages(width,height-transceiver_row_height,matrix_developer_mode,developer_controls,simple_mode);
         for(auto& rect:slots)if(rect!=Rect{})rect.y+=transceiver_row_height;
         out[Slot::header] = {margin, 10, 145, 32};
         out[Slot::fast_mode] = {169, 12, 175, 28};
@@ -390,7 +390,7 @@ private:
         out[Slot::legacy_gnss_write]={action_x,action_y+action_height+gap,action_width,action_height};
         out[Slot::legacy_gnss_apply]={action_x,action_y+2*(action_height+gap),action_width,action_height};
     }
-    void layout_pages(int width,int height,bool matrix_developer_mode,bool developer_controls) {
+    void layout_pages(int width,int height,bool matrix_developer_mode,bool developer_controls,bool simple_mode) {
         auto& out=*this;
         constexpr int page_top=fast_page_top-transceiver_row_height;
         constexpr int tabs_y = 227, page_y = 259;
@@ -577,9 +577,9 @@ private:
         const int matrix_link_row_spacing=matrix_link_control_height+label_height+1;
         const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
         const int matrix_clock_y=matrix_link_second_y+matrix_link_row_spacing;
-        const int matrix_key_y=matrix_clock_y+matrix_link_row_spacing;
+        const int matrix_key_y=matrix_clock_y+(simple_mode?0:matrix_link_row_spacing);
         const int matrix_helper_y=matrix_key_y+matrix_link_row_spacing;
-        const int matrix_operation_y=matrix_helper_y+matrix_link_row_spacing;
+        const int matrix_operation_y=matrix_helper_y+(simple_mode?0:matrix_link_row_spacing);
         const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+2;
         const int matrix_message_y=matrix_draft_action_y+compact_action_height;
         const int matrix_message_height=matrix_height(24,46);

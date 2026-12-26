@@ -10,10 +10,10 @@
 
 namespace datapump::gui::matrix_ui {
 // Presentation only. Altitudes stay in physical units in the snapshot.
+double visibility_radius(double altitude_km,double minimum_deg);
 struct MapView {
     bool globe=false;
     double latitude_deg=0,longitude_deg=0;
-    unsigned exaggeration=1;
 };
 struct MapSatellite {
     std::string name;
@@ -22,7 +22,7 @@ struct MapSatellite {
     int evidence=0; // -1 geometry only, 0 unconfirmed, 1 power, 2 decoded FT4/FT8
     std::vector<satellite::Site> track;
     // Coverage radius between geodetic normals in radians. Matrix supplies
-    // its usable link radius, Legacy the visibility radius. Zero hides it.
+    // its LEO link radius. GEO and Legacy use elevation. Zero hides it.
     double coverage_rad=0;
     bool relay_off=false; // Simulated outage. The dashed ring shows potential range.
 };

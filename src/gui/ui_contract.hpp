@@ -94,16 +94,16 @@ enum class Field {
     satellite_operation, satellite_target, satellite_rig, satellite_latitude, satellite_longitude,
     satellite_altitude, satellite_offset, satellite_serial, satellite_rx_lo, satellite_tx_lo,
     satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback,
-    satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent,
+    satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, retired_satellite_excellent,
     satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
     satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_ft_uplink, satellite_orbit_scenario, satellite_map_filter, satellite_history,
     satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands,
     satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status,
-    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_ft_intensive, satellite_orbit,
+    satellite_projection, retired_satellite_exaggeration, satellite_rotation, satellite_ft_intensive, satellite_orbit,
     legacy_sat_operation, legacy_sat_target, legacy_sat_list, legacy_sat_passes, legacy_sat_pass_scope,
     legacy_sat_latitude, legacy_sat_longitude,
     legacy_sat_port, legacy_sat_offset, legacy_sat_power, legacy_sat_minimum, legacy_sat_status, legacy_sat_detail,
-    legacy_sat_projection, legacy_sat_exaggeration, legacy_sat_rotation, legacy_sat_history, legacy_scan_list, legacy_scan_status,
+    legacy_sat_projection, retired_legacy_sat_exaggeration, legacy_sat_rotation, legacy_sat_history, legacy_scan_list, legacy_scan_status,
     legacy_rig, legacy_rig_status, legacy_ft_gpu, legacy_ft_slot, legacy_ft_status,
     satellite_rx_trim, satellite_peer_gain, satellite_shared_cn0, legacy_sat_gain, satellite_indoor_loss,
     legacy_sat_trim_target, legacy_sat_rx_trim, legacy_sat_tx_trim,
@@ -130,7 +130,8 @@ enum class Field {
     tunnel_test_to_fail, tunnel_suite_results, tunnel_sim_pass, tunnel_blocked_edges,
     tunnel_acquisition, tunnel_probes, tunnel_prior_quiet, retired_tunnel_converter, tunnel_clock_status, tunnel_monitor_echo,
     tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
-    prediction_summary, prediction_sources, prediction_legacy_status, count
+    prediction_summary, prediction_sources, prediction_legacy_status,
+    simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

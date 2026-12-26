@@ -1390,7 +1390,24 @@ void screensaver_presentation() {
     auto* map=find_widget.template operator()<NativeBitmap>(*window,find_widget);
     auto* passes=find_widget.template operator()<NativeRecords>(*window,find_widget);
     require(selector&&orbit&&projection&&map&&passes&&map->pointer,"Screensaver omitted map, pass list or display choices");
-    require(orbit->value()==0&&selector->x()+selector->w()<orbit->x(),"Missing default LEO or overlapping selector");
+    auto* simple=dynamic_cast<NativeCheckbox*>(find_button(*window,"Simple mode",true));
+    auto* developer=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode",true));
+    require(simple&&developer&&simple->active_r()&&!simple->value()&&orbit->value()==0&&
+            selector->x()+selector->w()<simple->x()&&simple->x()+simple->w()<orbit->x(),
+            "Missing Screensaver defaults or overlapping controls");
+    const auto settle=[&] {
+        const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
+        while(std::chrono::steady_clock::now()<until)Fl::wait(.005);
+    };
+    simple->value(1);simple->do_callback();settle();
+    require(!developer->visible_r()&&selector->size()==7&&literal_menu_text(selector->text(2))=="Matrix Modem",
+            "Simple mode left advanced native choices visible");
+    simple->value(0);simple->do_callback();settle();
+    require(developer->visible_r()&&selector->size()==10&&literal_menu_text(selector->text(4))=="Satellite Matrix",
+            "Leaving Simple mode failed to restore the native selector");
+    require(orbit->size()==4&&literal_menu_text(orbit->text(2))=="LEO Tunnel","Tunnel orbit selector missing");
+    orbit->picked(orbit->menu()+2);app.application.tick();Fl::check();
+    require(app.application.field(F::satellite_orbit).selected=="leo-tunnel","Tunnel view failed");
     orbit->picked(orbit->menu()+1);app.application.tick();Fl::check();
     require(app.application.field(F::satellite_orbit).selected=="geo","Screensaver GEO selection failed");
     orbit->picked(orbit->menu());app.application.tick();Fl::check();
@@ -1534,7 +1551,7 @@ void fast_mode_visibility() {
             if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==10&&
                 literal_menu_text(choice->text(0))=="Screensaver"&&literal_menu_text(choice->text(1))=="Fast Modem"&&
                 literal_menu_text(choice->text(2))=="Satellite Tunnel"&&
-                literal_menu_text(choice->text(3))=="Matrix Modem"&&literal_menu_text(choice->text(4))=="Satellite Modem"&&
+                literal_menu_text(choice->text(3))=="Matrix Modem"&&literal_menu_text(choice->text(4))=="Satellite Matrix"&&
                 literal_menu_text(choice->text(5))=="Legacy Modem"&&literal_menu_text(choice->text(6))=="Satellite Radiotellegraphy"&&
                 literal_menu_text(choice->text(7))=="Legacy Monitor"&&
                 literal_menu_text(choice->text(8))=="Satellite Predictions")return choice;

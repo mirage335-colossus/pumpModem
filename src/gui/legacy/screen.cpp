@@ -177,8 +177,10 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
     // in place through pending edits, disconnection and reacquisition.
     setting(Kind::text,F::legacy_sat_latitude,{644,96,170,28},"Latitude °",
         "Station latitude in degrees north. Use negative values south of the equator.");
+    controls.back().developer_only=true;
     setting(Kind::text,F::legacy_sat_longitude,{814,96,182,28},"East longitude °",
         "Station longitude in degrees east. Use negative values west of Greenwich.");
+    controls.back().developer_only=true;
     setting(Kind::choice,F::legacy_sat_minimum,{996,96,184,28},"Min. elevation",
         "Track above this elevation. Trees and terrain can obstruct low passes.");
     setting(Kind::text,F::legacy_sat_port,{644,142,328,28},"IC-7100 USB port",
@@ -199,13 +201,15 @@ void add_operating_screen(std::vector<Control>& controls,Page page) {
         "Choose duplex only with an independent receiver monitoring your return below beacon strength. Reduce power immediately on LEILA. Operate attended.");
     readout(F::legacy_sat_detail,{644,280,536,42},"Station and operating notes",
         "Check the satellite operating schedule and listen before calling.");
-    readout(F::legacy_sat_status,{0,322,655,68},"Pass and radio",
+    readout(F::legacy_sat_status,{0,322,590,68},"Pass and radio",
         "Live pass and radio state. Wait for confirmed tuning before using the microphone.");
-    setting(Kind::choice,F::legacy_sat_projection,{655,339,167,28},"Map view",
-        "Drag the 3D globe to rotate. Full map also offers altitude scale and rotation controls.");
-    button(C::legacy_sat_full_map,{822,339,168,28},"Full map","Expand the satellite map. Press Escape to return.");
-    add(ft_slot(page),{990,339,190,28});
-    shared(Slot::legacy_ft_status,{655,369,525,22});
+    setting(Kind::choice,F::legacy_sat_orbit,{590,339,104,28},"Orbit",
+        "Show LEO or GEO satellites on this Legacy map and in its pass list.");
+    setting(Kind::choice,F::legacy_sat_projection,{694,339,157,28},"Map view",
+        "Switch between the world map and the rotatable globe.");
+    button(C::legacy_sat_full_map,{851,339,156,28},"Full map","Expand the satellite map. Press Escape to return.");
+    add(ft_slot(page),{1007,339,173,28});
+    shared(Slot::legacy_ft_status,{590,369,590,22});
     operating_controls(417);
 }
 }
@@ -216,6 +220,7 @@ bool owns(Field field) {
         (field>=Field::legacy_template_grid&&field<=Field::legacy_template_context)||
         (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status)||
         (field>=Field::legacy_sat_operation&&field<=Field::legacy_ft_status)||field==Field::legacy_sat_gain||
+        field==Field::legacy_sat_orbit||field==Field::legacy_sat_radius||
         field==Field::legacy_sat_trim_target||field==Field::legacy_sat_rx_trim||field==Field::legacy_sat_tx_trim||
         (field>=Field::legacy_sat_qo_rx_lo&&field<=Field::legacy_sat_qo_monitor);
 }

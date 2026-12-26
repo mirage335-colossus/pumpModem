@@ -7,9 +7,7 @@
 
 namespace datapump::gui::legacy_ui {
 
-// A Legacy pass is constrained by elevation. The Matrix modem's power,
-// data-rate and destination budget does not apply to voice or CW.
-double visibility_radius(double altitude_km,double minimum_deg);
+using matrix_ui::visibility_radius;
 
 class SatelliteMap {
 public:
@@ -17,6 +15,10 @@ public:
         std::size_t index;
         satellite::Position position;
         bool compatible;
+        // Screensaver-only relays can have an orbit prediction without a
+        // Legacy radio mode. Keep their display identity beside the pin.
+        int norad=0;
+        std::string_view name{};
     };
     void update(double utc,satellite::Site site,double minimum_deg,std::span<const Location>,
                 const std::map<int,satellite::Orbit>&,const std::map<int,satellite::Adjustment>&,
@@ -32,7 +34,6 @@ public:
     bool reports(std::span<const MapPoint>,std::uint64_t revision);
     void projection(bool globe,satellite::Site home,const std::map<int,satellite::Orbit>&,
                     const std::map<int,satellite::Adjustment>&);
-    void exaggeration(unsigned factor);
     void rotate(std::string_view direction,satellite::Site home);
     bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     std::optional<std::size_t> target(unsigned x,unsigned y,unsigned w,unsigned h,bool expanded=false);
@@ -42,6 +43,7 @@ public:
 private:
     std::vector<matrix_ui::MapSatellite> pins_;
     std::vector<std::size_t> indices_;
+    std::vector<int> norads_;
     std::vector<satellite::Site> reports_;
     std::optional<satellite::Site> site_;
     std::optional<std::size_t> selected_;

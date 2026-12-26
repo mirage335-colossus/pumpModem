@@ -22,6 +22,12 @@ namespace datapump::gui::matrix_ui {
 inline constexpr int observer_ratio_digits=4;
 
 struct SatelliteHardware;
+constexpr bool advanced_link_control(ui::Field field) {
+    using F=ui::Field;
+    return (field>=F::matrix_helper_tx&&field<=F::matrix_helper_stray_limit)||
+           (field>=F::matrix_carrier_power&&field<=F::matrix_carrier_status)||
+           (field>=F::matrix_clock_accuracy&&field<=F::matrix_audio_error);
+}
 class Controller {
 public:
     Controller(std::function<bool()> acquire_audio,
@@ -42,6 +48,7 @@ public:
     void satellite_history(int position,bool dragging);
     bool private_ready() const;
     void set_shellcode_mode(bool);
+    void set_simple_mode(bool);
     void key_changed(bool was_private);
     bool has_attachment() const;
     std::string attachment_label() const;

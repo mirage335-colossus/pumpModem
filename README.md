@@ -23,8 +23,10 @@ Transmission authority comes from the local operator.
 ## Modem availability
 
 Fast, Matrix and Legacy are available. Ordinary launches open **Screensaver**,
-which displays the satellite map and upcoming passes without claiming audio or
-radio devices. Choose a modem in the selector to begin operating.
+which displays LEO, GEO or LEO Tunnel satellite maps and upcoming passes
+without claiming audio or radio devices. **Simple mode** is off by default
+and can hide advanced satellite pages and settings. Choose a modem in the
+selector to begin operating.
 Robust Modem has been retired. Its historical
 [operating guide](docs/indexes/robust.md) and [architecture record](docs/robust-current.md)
 remain available for interpreting earlier measurements. See the
