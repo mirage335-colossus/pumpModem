@@ -100,7 +100,7 @@ bool CatalogView::refresh(const std::filesystem::path& dir,const satellite::Pred
     for (const auto& [id, fit] : active) phases.erase(id);
     if(!changed&&phases==sky.adjustments&&active.size()==expires.size()&&std::ranges::all_of(active,[&](const auto& row) {
         const auto& [id,fit]=row;
-        return expires.contains(id)&&expires.at(id)==fit.verified+satellite::observed_lifetime(id)&&
+        return expires.contains(id)&&expires.at(id)==satellite::observed_expiry(id,fit)&&
                sky.orbits.at(id).gp()==fit.orbit.gp();
     }))return false;
     sky={};expires.clear();
@@ -110,7 +110,7 @@ bool CatalogView::refresh(const std::filesystem::path& dir,const satellite::Pred
     for(const auto& [id,e]:data_.elements) {
         if(const auto it=active.find(id);it!=active.end()) {
             sky.orbits.emplace(id,it->second.orbit);
-            expires.emplace(id,it->second.verified+satellite::observed_lifetime(id));
+            expires.emplace(id,satellite::observed_expiry(id,it->second));
         } else try {sky.orbits.emplace(id,data_.tracking_orbit(id));}
         catch(const std::invalid_argument&) {} // A missing parent cannot disable blind search.
     }

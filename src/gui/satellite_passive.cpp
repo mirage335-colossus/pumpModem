@@ -64,13 +64,12 @@ struct Evidence {
     unsigned visits=0,misses=0,wide=0,blind_tiles=0,passband_tiles=0;
     bool initialized=false;
 };
-struct LocalOrbit {
-    Orbit orbit;
-    double verified;
+// Keep the complete shared numerical result across imports and exports.
+// The survey adds only its choice of observing channel and live checks.
+struct LocalOrbit : ObservedOrbit {
     Key key;
-    double bias;
     // Validate later passes against the frozen RF intercept.
-    OrbitCheck check;
+    OrbitCheck check{};
     bool imported=false;
 };
 struct Visit {
@@ -98,7 +97,7 @@ struct Result {
 };
 bool usable(const Mode& mode,const LocalOrbit& model,double utc) {
     // A rolling solution needs frequent independent checks.
-    return observed_current(mode.norad,model.verified,utc);
+    return observed_usable(mode.norad,model,utc);
 }
 double tile(double half,unsigned visit,double step) {
     // Center first, then alternate on both sides. Every tile gets a turn
@@ -290,7 +289,7 @@ struct PassiveSurvey::Impl {
     }
     void publish(const Predictions& data,int id,const LocalOrbit& fit) {
         if(exchange&&exportable(data,id,fit,fit.verified))
-            exchange->publish(data,id,{fit.orbit,fit.verified,fit.key.second,fit.bias});
+            exchange->publish(data,id,fit);
     }
     std::optional<Adjustment> receive_fit(int id,double utc) const {
         std::optional<Adjustment> best;
@@ -349,7 +348,9 @@ struct PassiveSurvey::Impl {
             temporary.erase(id);
             search_hints.erase(id);
             seeds.insert_or_assign(id,std::pair{result.updated->orbit,job_time});
-            local.insert_or_assign(id,LocalOrbit{result.updated->orbit,job_time,job_key,result.updated->bias_hz[0]});
+            local.insert_or_assign(id,LocalOrbit{{result.updated->orbit,job_time,job_key.second,
+                                                  result.updated->bias_hz[0],result.updated->tested_span_seconds,
+                                                  result.updated->rms_hz},job_key});
             publish(data,id,local.at(id));
         } else if(result.curve&&!refined(id,job_time)&&job_time<=last&&last<=result.curve->expires) {
             temporary.insert_or_assign(id,Temporary{*result.curve,job_key});
@@ -417,7 +418,7 @@ struct PassiveSurvey::Impl {
         const auto known=local.find(m.norad);
         const bool displaced=probe!=CenterProbe::off&&known!=local.end()&&
             known->second.key==visit.key&&orbit.same_propagator(known->second.orbit)&&
-            std::abs(rf-freq*q-known->second.bias)>150.;
+            std::abs(rf-freq*q-known->second.bias_hz)>150.;
         const bool wide=displaced||visit.blind||visit.held_rf||visit.trial.reference_utc||
                         !beacon_candidate(m.norad,freq,rf,q,false);
         if(wide&&!beacon_candidate(m.norad,freq,rf,q,true))return;
@@ -482,7 +483,7 @@ struct PassiveSurvey::Impl {
         if(auto it=local.find(m.norad);it!=local.end()&&it->second.key==visit.key&&
            time-it->second.verified>1800.&&usable(m,it->second,time)) {
             auto& model=it->second;
-            const double residual=rf-freq*q-model.bias;
+            const double residual=rf-freq*q-model.bias_hz;
             const auto outcome=model.check.observe(model.verified,orbit.period_seconds(),time,rf,residual);
             if(outcome==OrbitCheck::Result::retire) {
                 rejected[m.norad]=model.verified;
@@ -494,6 +495,8 @@ struct PassiveSurvey::Impl {
                 return;
             }
             if(outcome==OrbitCheck::Result::renew) {
+                model.tested_span_seconds+=time-model.verified;
+                model.tested_error_hz=std::max(model.tested_error_hz,model.check.qualifying_error_hz());
                 model.verified=time;
                 seeds.insert_or_assign(m.norad,std::pair{model.orbit,time});
                 model.imported=false;
@@ -862,7 +865,7 @@ std::filesystem::path PassiveSurvey::export_checked(const std::filesystem::path&
         const Predictions& data,double utc) const {
     std::map<int,ObservedOrbit> numeric;
     for(const auto& [id,fit]:impl_->local)if(impl_->exportable(data,id,fit,utc))
-        numeric.emplace(id,ObservedOrbit{fit.orbit,fit.verified,fit.key.second,fit.bias});
+        numeric.emplace(id,fit);
     if(numeric.empty())return {};
     const auto path=impl_->store.save(root,data,numeric,utc);
     for(const auto& [id,fit]:numeric) {
@@ -890,7 +893,7 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
     // A fit is never a new parent. Keep the catalog, local calibration
     // evidence and scoped numerical model independent across refreshes.
     if(bound&&(!root.empty()||d.exchange)) {
-        if(automatic_save&&!root.empty())for(const auto& [id,verified]:d.rejected)if(observed_current(id,verified,utc)&&d.saved[id]&&d.saved[id]<=verified) {
+        if(automatic_save&&!root.empty())for(const auto& [id,verified]:d.rejected)if(observed_seed_current(id,verified,utc)&&d.saved[id]&&d.saved[id]<=verified) {
             d.store.reject(root,data,id,verified,utc);
             d.saved.erase(id);
         }
@@ -935,14 +938,14 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
                 const auto& fit=old->second;
                 if(fit.verified>model.verified||
                    (fit.verified==model.verified&&fit.orbit.gp()==model.orbit.gp()&&
-                    fit.key.second==model.reference_hz&&fit.bias==model.bias_hz))continue;
+                    fit.reference_hz==model.reference_hz&&fit.bias_hz==model.bias_hz&&
+                    fit.tested_span_seconds==model.tested_span_seconds&&fit.tested_error_hz==model.tested_error_hz))continue;
             }
             for(std::size_t i=0;i<catalog().size();++i)if(catalog()[i].norad==id) {
                 if(!std::ranges::any_of(channels(catalog()[i]),[&](Channel c){
                     return !c.relay()&&c.reference==model.reference_hz;
                 }))continue;
-                LocalOrbit fit{model.orbit,model.verified,{i,model.reference_hz},model.bias_hz};
-                fit.imported=true;
+                LocalOrbit fit{model,{i,model.reference_hz},{},true};
                 d.temporary.erase(id);
                 if(auto it=d.search_hints.find(id);it!=d.search_hints.end()&&it->second.reference_utc<=model.verified)
                     d.search_hints.erase(it);
@@ -963,7 +966,7 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
         }
         if(use&&automatic_save&&!root.empty()&&it->second.verified>d.saved[id]) {
             const auto& fit=it->second;
-            to_save.emplace(id,ObservedOrbit{fit.orbit,fit.verified,fit.key.second,fit.bias});
+            to_save.emplace(id,fit);
         }
     }
     if(!to_save.empty()) {

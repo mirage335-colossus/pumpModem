@@ -69,6 +69,10 @@ struct Forecast {
     bool historical_guard = false, receive_hint = false;
     bool corrected = false, observed = false;
     double valid_until_utc = 0;
+    double probe_until_utc = 0;
+    // Local maintenance diagnostics. No eligibility for message transmission.
+    unsigned renewal_credit = 0, training_passes = 0;
+    bool packet_arc_ready = false;
 };
 struct MapPosition {
     std::string_view relay_id;
@@ -142,6 +146,11 @@ public:
     // receive dial, never a TX center or a different downlink on this orbit.
     double receive_bias(std::string_view target_id, double utc) const;
     bool prediction_valid(int norad, double from_utc, double through_utc) const;
+    // Per-edge scheduling reserve for a page, evaluated on the active trajectory.
+    double page_guard_seconds(int norad, double through_utc) const;
+    // A short maintenance status packet can tolerate more catalog drift.
+    // Never used to schedule a Tunnel message or revive a rejected fit.
+    bool probe_prediction_valid(int norad,double from_utc,double through_utc) const;
     Mission snapshot() const;
     // Poll on the serial receiver owner. Drain on shutdown, never in a capture callback.
     bool poll_learning();

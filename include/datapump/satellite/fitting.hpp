@@ -28,6 +28,9 @@ struct InitialOrbit {
     BandsHz bias_hz;
     double rms_hz;
     unsigned trained_mask;
+    // Verified forecast interval beyond the last training sample. Zero
+    // for a solution that has not been tested against two later passes.
+    double tested_span_seconds=0;
 };
 
 // Separate output for an unusually fast apparent change in mean motion.
@@ -36,6 +39,10 @@ struct ReceiveCurve {
     satellite::Orbit orbit;
     double bias_hz,verified,expires;
 };
+
+// A packet reference may reconfirm an unchanged publication on six
+// well-sampled passes. Neither check relaxes the orbital refit gates.
+enum class PublicationCheck { none, narrow, packet };
 
 // One screened reference, in chronological {UTC, absolute RF Hz} order.
 // Fit only to earlier arcs. A result has passed two later passes with a
@@ -46,7 +53,7 @@ struct ReceiveCurve {
 std::optional<InitialOrbit> refresh_orbit(const satellite::Orbit& parent,satellite::Site site,
     double reference_hz,std::span<const std::pair<double,double>> samples,
     std::stop_token stop={},const satellite::Orbit* seed=nullptr,
-    std::optional<ReceiveCurve>* receive=nullptr,bool confirm_unchanged=false);
+    std::optional<ReceiveCurve>* receive=nullptr,PublicationCheck confirmation=PublicationCheck::none);
 
 // One packet reference with screened two-burst visits interspersed among
 // complete passes. Pairs are downweighted training only. The newest two

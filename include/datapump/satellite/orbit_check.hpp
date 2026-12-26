@@ -15,7 +15,8 @@ struct OrbitCheck {
     enum class Result { pending, renew, retire };
 
     Result observe(double verified, double period_seconds, double time,
-                   double rf_hz, double residual_hz, bool sparse_packets = false) {
+                   double rf_hz, double residual_hz, bool sparse_packets = false,
+                   unsigned supplemental_pairs = 0) {
         if (!std::isfinite(verified) || !std::isfinite(period_seconds) ||
             !std::isfinite(time) || !std::isfinite(rf_hz) ||
             !std::isfinite(residual_hz) || period_seconds <= 0 || time <= verified)
@@ -25,6 +26,7 @@ struct OrbitCheck {
         if (time - last_check > gap) {
             check_start = time;
             arc_credit = 0;
+            arc_counted = false;
             checks = 0;
             sum_squared = 0;
             first_rf = rf_hz;
@@ -49,13 +51,27 @@ struct OrbitCheck {
         const unsigned credit = dense ? 2 : sparse ? 1 : 0;
         if (credit > arc_credit && std::abs(rf_hz - first_rf) > 80. &&
             check_start - verified > gap && (arc_credit || check_start - last_confirmation > gap)) {
-            if (last_confirmation <= verified) total_credit = 0;
+            if (last_confirmation <= verified) {
+                total_credit=confirmed_arcs=0;
+                worst_rms=0.;
+            }
+            worst_rms=std::max(worst_rms,std::sqrt(sum_squared/checks));
             total_credit += credit - arc_credit;
             arc_credit = credit;
             last_confirmation = time;
-            if (total_credit >= 4) return Result::renew;
+            // Two independently checked two-hit visits supply at most
+            // one sparse credit. Still require motion on two complete
+            // later passes. A pair alone can never trigger renewal.
+            if (!arc_counted) {++confirmed_arcs;arc_counted=true;}
+            const unsigned extra=sparse_packets?std::min(2u,supplemental_pairs/2):0;
+            if (confirmed_arcs>=2 && total_credit+extra>=4) return Result::renew;
         }
         return Result::pending;
+    }
+
+    double qualifying_error_hz() const {return worst_rms;}
+    unsigned credit(double verified) const {
+        return last_confirmation>verified?std::min(4u,total_credit):0;
     }
 
     void reset() { *this = OrbitCheck{}; }
@@ -63,6 +79,9 @@ struct OrbitCheck {
 private:
     double check_start = 0, last_check = 0, sum_squared = 0;
     unsigned checks = 0, arc_credit = 0, total_credit = 0;
+    double worst_rms = 0.;
+    unsigned confirmed_arcs = 0;
+    bool arc_counted = false;
     double last_confirmation = 0, first_rf = 0;
 };
 

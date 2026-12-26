@@ -37,7 +37,7 @@ inline void test_probe_fit() {
     MaintenanceProbe scheduler;
     ProbeHistory history;
     unsigned visits=0,packets=0;
-    double after=start+MaintenanceProbe::evidence_quiet_seconds;
+    double after=start;
     while(after<start+7.*86400. && visits<50) {
         const auto forecast=mission.forecast(r->id,after,5.,86400.);
         if(!forecast.next)break;
@@ -67,7 +67,7 @@ inline void test_probe_fit() {
         const auto at=[&](double utc) {
             ProbeContext c;
             c.utc_now=utc;
-            c.monitor_age_seconds=utc-start;
+            c.quiet_passes=visits-1;
             c.mono_now=ProbeMonoClock::time_point{}+
                 std::chrono::duration_cast<ProbeMonoClock::duration>(std::chrono::duration<double>(utc-start));
             c.pass_id=visits;
@@ -78,12 +78,13 @@ inline void test_probe_fit() {
             c.callsign="AB3PI";
             c.live_probe_enabled=c.operator_approval=c.pinned_supported_target=c.operator_monitoring=true;
             c.useful_passive_rf_age_seconds=history.age(utc,mission.last_observation(r->norad));
-            c.prediction_valid=mission.prediction_valid(r->norad,utc,utc+6.);
+            c.maintenance_window(mission.forecast(r->id,utc,5.,86400.));
+            c.prediction_valid=mission.probe_prediction_valid(r->norad,utc,utc+6.);
             return c;
         };
         const auto plan=scheduler.update(at(p.start_utc+25.));
         if(!plan.planned)continue;
-        for(unsigned slot=0;slot<3;++slot) {
+        for(unsigned slot=0;slot<plan.planned_utc.size();++slot) {
             const double utc=plan.planned_utc[slot];
             const auto c=at(utc);
             const auto frame=scheduler.prepare(c,slot);
@@ -97,7 +98,7 @@ inline void test_probe_fit() {
             const double time=utc+duration+.35;
             history.expect_return(utc,time+2.);
             const double rf=carrier(truth,time)+bias;
-            const auto dial=tunnel::sideband_dial(carrier(parent,time),carrier(parent,time+2.5),0.);
+            const auto dial=tunnel::sideband_dial(carrier(parent,time)+probe_rx_offset(slot),carrier(parent,time+2.5)+probe_rx_offset(slot),0.);
             if(rf-dial<200.||rf-dial>3450.)continue;
             mission.observe({r->id,time,rf,rf-dial,-12.});
             mission.poll_learning();

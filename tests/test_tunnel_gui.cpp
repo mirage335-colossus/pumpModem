@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 using namespace datapump;
@@ -46,13 +47,19 @@ void layout(Application& app) {
         for(const auto w:{ui::min_width,ui::default_width,1920}) {
             const int h=w==ui::min_width?ui::min_height:w==ui::default_width?ui::default_height:1080;
             std::vector<std::pair<ui::Rect,std::string>> cells;
-            bool scan=false,probes=false,converter=false,clock=false;
+            bool scan=false,probes=false,prior_quiet=false,prior_help=false,converter=false,clock=false;
             for(const auto& c:ui::console_screen())if(c.page==page&&!c.persistent&&app.control(c).visible) {
                 const auto box=app.control_layout(c,w,h);
                 auto item=box.frame;
                 if(c.field==F::tunnel_acquisition)scan=c.kind==ui::Kind::choice&&item.w>=140;
                 if(c.field==F::tunnel_vlf)converter=c.kind==ui::Kind::choice&&item.w>=140;
                 if(c.field==F::tunnel_probes)probes=c.kind==ui::Kind::toggle&&item.w>=140;
+                if(c.field==F::tunnel_prior_quiet) {
+                    prior_quiet=c.kind==ui::Kind::toggle&&item.w>=140&&item.h>=20;
+                    prior_help=std::string(c.help).find("three quiet passes")!=std::string::npos&&
+                        std::string(c.help).find("consumed when Listen starts")!=std::string::npos&&
+                        std::string(c.help).find("disabled while a job is running")!=std::string::npos;
+                }
                 if(c.field==F::tunnel_clock_status)
                     clock=c.read_only&&c.multiline&&c.scrollable&&item.h>=42&&item.w>=540;
                 if(box.has_label){item.h+=item.y-box.label.y;item.y=box.label.y;}
@@ -64,7 +71,8 @@ void layout(Application& app) {
                 cells.emplace_back(item,c.label);
             }
             check(cells.size()>=12,"Missing Tunnel controls");
-            check(scan&&probes&&converter&&clock,"Missing or clipped prediction maintenance controls");
+            check(scan&&probes&&prior_quiet&&prior_help&&converter&&clock,
+                  "Missing, clipped, or unclear prior-quiet confirmation controls");
         }
     }
 }
@@ -173,6 +181,20 @@ void pass_planning() {
               mission.prediction_valid(tunnel::relay(id)->norad,epoch,epoch+60)&&
               !mission.prediction_valid(tunnel::relay(id)->norad,epoch+8*86400.,epoch+8*86400.+60),
               "UI prediction preview did not expose the published-model expiry boundary");
+        const auto norad=tunnel::relay(id)->norad;
+        const double edge=initial.valid_until_utc;
+        check(initial.probe_until_utc>edge+10. &&
+              mission.prediction_valid(norad,edge-60.,edge-.01) &&
+              !mission.prediction_valid(norad,edge-60.,edge) &&
+              mission.probe_prediction_valid(norad,edge,edge+6.) &&
+              !mission.probe_prediction_valid(norad,initial.probe_until_utc-6.,initial.probe_until_utc),
+              "A brief probe and a page must respect their own complete validity windows");
+        const double guard=mission.page_guard_seconds(norad,epoch+600.);
+        const satellite::Pass p{epoch,epoch+600.,epoch+300.,70.};
+        const auto guarded=schedule(s,*tunnel::relay(id),std::span(&p,1),epoch,5,false,nullptr,false,&mission);
+        check(guard>=1. && mission.page_guard_seconds(norad,edge-1.)>guard &&
+              guarded.window.repetitions && guarded.window.open>=epoch+guard &&
+              guarded.window.close<=p.end_utc-guard,"Auto did not reserve uncertain pass edges");
         std::size_t opportunities=0,fallback=0;
         double longest=0;
         for(unsigned day=0;day<7;++day) {
@@ -222,11 +244,30 @@ void run(bool all) {
         check(panel.field(F::tunnel_rate).text.find("Listen IF 12 kHz")!=std::string::npos,
               "Live preview did not reflect the selected IF scan");
         panel.toggle(F::tunnel_approved_live,true);
+        check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_prior_quiet).enabled,
+              "Prior silence confirmation was not opt-in");
+        panel.toggle(F::tunnel_prior_quiet,true);
+        check(!panel.field(F::tunnel_prior_quiet).checked,
+              "Prior silence confirmation bypassed probe arming");
         panel.toggle(F::tunnel_probes,true);
         check(panel.field(F::tunnel_probes).checked&&panel.enabled(C::tunnel_listen)&&
               !panel.field(F::tunnel_message).enabled&&!panel.enabled(C::tunnel_transmit)&&
-              !panel.enabled(C::tunnel_transmit_noise),"Probe consent was not scoped to Listen");
+              !panel.enabled(C::tunnel_transmit_noise)&&panel.field(F::tunnel_prior_quiet).enabled,
+              "Probe consent was not scoped to Listen");
+        panel.toggle(F::tunnel_prior_quiet,true);
+        check(panel.field(F::tunnel_prior_quiet).checked,
+              "Explicit prior silence confirmation could not be armed");
+        panel.select(F::tunnel_target,"iss-vhf");
+        check(!panel.field(F::tunnel_prior_quiet).checked&&!panel.field(F::tunnel_probes).checked,
+              "Prior silence confirmation carried over to another relay");
+        panel.select(F::tunnel_target,"sonate-2");
+        panel.toggle(F::tunnel_approved_live,true);
+        panel.toggle(F::tunnel_probes,true);
+        check(!panel.field(F::tunnel_prior_quiet).checked,
+              "Re-arming probes restored a prior relay confirmation");
         panel.edit(F::tunnel_message,"changed");
+        check(!panel.field(F::tunnel_prior_quiet).checked,
+              "Message edit retained prior silence confirmation after approval was revoked");
         panel.toggle(F::tunnel_probes,false);
         check(!panel.field(F::tunnel_approved_live).checked&&panel.field(F::tunnel_message).enabled&&
               panel.field(F::tunnel_message).text=="separate approval",

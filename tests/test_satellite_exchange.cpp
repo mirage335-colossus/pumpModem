@@ -54,7 +54,7 @@ void scope_and_expiry() {
     check(read(data,now)==std::pair{true,true},"Missing verified model");
     check(read(data,now-1.)==std::pair{false,false},"Future fit");
     check(read(data,now+2*day)==std::pair{false,true},"Expired fit promoted or seed discarded");
-    check(read(data,now+15*day)==std::pair{false,false},"Stale acquisition hint");
+    check(read(data,now+seed_horizon(iss)+1.)==std::pair{false,false},"Stale acquisition hint");
     for(int i=0;i<4;++i) {
         auto changed=data;
         if(i==0)++changed.receiver_tag;
@@ -81,6 +81,35 @@ void scope_and_expiry() {
     newer.verified=now+3.;
     session.superseded(data,{{iss,newer}});
     check(read(data,now+3.)==std::pair{false,false},"New disk observation left an older session shadow");
+}
+void shared_confidence() {
+    Temp temp;
+    const auto data=station();
+    const auto parent=data.tracking_orbit(iss);
+    const auto epoch=parent.epoch_utc();
+    const ObservedOrbit fit{Orbit::from_observed_elements(iss,epoch,parent.mean_elements(),0.),
+                            epoch+8*day,437800000.,0.,8*day,2.};
+    const auto after=fit.verified+observed_lifetime(iss)+1.;
+    const auto expiry=observed_expiry(iss,fit);
+    check(expiry>after,"Stable independent checks did not extend the active orbit");
+    auto session=std::make_shared<ObservationExchange>();
+    session->publish(data,iss,fit);
+    PassiveSurvey survey;
+    survey.exchange(session);
+    const std::map<int,Orbit> parents{{iss,parent}};
+    auto active=parents;
+    survey.schedule(temp.root,data,parents,active,after,false,true);
+    check(!active.at(iss).published()&&survey.receive_orbit(iss,after)&&fs::is_empty(temp.root),
+          "Passive survey lost a still-usable shared orbit or saved without consent");
+    check(!survey.export_checked(temp.root,data,after).empty(),"Could not export shared checks");
+    ObservedStore store;
+    const auto saved=store.read(temp.root,data,after,true);
+    check(saved.contains(iss)&&saved.at(iss).tested_span_seconds==fit.tested_span_seconds&&
+          saved.at(iss).tested_error_hz==fit.tested_error_hz&&observed_expiry(iss,saved.at(iss))==expiry,
+          "Survey export changed the shared orbit confidence");
+    survey.schedule(temp.root,data,parents,active,expiry,false,true);
+    check(active.at(iss).published()&&!survey.receive_orbit(iss,expiry),
+          "Passive survey retained a shared orbit beyond its derived expiry");
 }
 void direct_phases() {
     constexpr int id=44909;
@@ -320,4 +349,4 @@ void from_tunnel_to_survey() {
           "Observation withdrawal was masked by session state");
 }
 }
-int main() {scope_and_expiry();direct_phases();tunnel_phase_retirement();from_tunnel_to_survey();from_survey_to_tunnel();}
+int main() {scope_and_expiry();shared_confidence();direct_phases();tunnel_phase_retirement();from_tunnel_to_survey();from_survey_to_tunnel();}

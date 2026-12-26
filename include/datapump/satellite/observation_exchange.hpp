@@ -106,7 +106,8 @@ public:
         }
     }
     void publish(const Predictions& data,int id,const ObservedOrbit& fit) {
-        if(!eligible(data,id,fit.verified)||fit.orbit.norad()!=id||fit.orbit.published()||
+        if(!eligible(data,id,fit.verified)||!observed_evidence_valid(fit)||
+           fit.orbit.norad()!=id||fit.orbit.published()||
            fit.orbit.receive_only()||!observed_reference(id,fit.reference_hz)||
            !beacon_bias_in_window(id,fit.reference_hz,fit.bias_hz,1000.))return;
         std::lock_guard lock(mutex_);
@@ -154,12 +155,15 @@ public:
             return entry.model&&entry.model->verified==verified&&entry.matches(data,id);
         });
     }
-    void overlay(const Predictions& data,double utc,Models& active,Models& seeds) const {
+    void overlay(const Predictions& data,double utc,Models& active,Models& seeds,
+                 std::map<int,double>* rejected=nullptr) const {
         if(!observed_scope(data)||!(utc>0&&utc<253402300800.))return;
         std::lock_guard lock(mutex_);
         for(const auto& entry:entries_) {
             const int id=entry.id;
             if(!entry.matches(data,id))continue;
+            if(rejected&&observed_seed_current(id,entry.rejected,utc))
+                (*rejected)[id]=std::max((*rejected)[id],entry.rejected);
             auto merge=[&](Models& models,auto current) {
                 auto prior=models.find(id);
                 if(prior!=models.end()&&prior->second.verified<=entry.rejected) {
@@ -167,12 +171,14 @@ public:
                     prior=models.end();
                 }
                 const auto& fit=entry.model;
-                if(fit&&current(id,fit->verified,utc)&&
+                if(fit&&current(id,*fit,utc)&&
                    (prior==models.end()||prior->second.verified<fit->verified))
                     models.insert_or_assign(id,*fit);
             };
-            merge(active,observed_current);
-            merge(seeds,observed_seed_current);
+            merge(active,observed_usable);
+            merge(seeds,[](int norad,const ObservedOrbit& fit,double time) {
+                return observed_seed_current(norad,fit.verified,time);
+            });
         }
     }
 };

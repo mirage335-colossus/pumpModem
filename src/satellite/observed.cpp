@@ -15,8 +15,7 @@
 namespace datapump::satellite {
 namespace {
 namespace fs=std::filesystem;
-constexpr double day=86400.;
-constexpr double seed_lifetime=14.*day;
+const double longest_seed=seed_horizon(7530);
 constexpr std::size_t max_bytes=32*1024,max_events=2048;
 
 [[noreturn]] void invalid() {throw std::invalid_argument("Invalid local satellite observation");}
@@ -72,7 +71,13 @@ std::string record(const Predictions& data,int id,double verified,const Observed
          <<' '<<gp.half_ndot<<' '<<gp.sixth_nddot;
     };
     append(Orbit(data.elements.at(id)).gp());
-    if(model)append(model->orbit.gp());
+    if(model) {
+        append(model->orbit.gp());
+        // Preserve the original context for a fit without later checks.
+        // Evidence is local to this exact model and never alters TLE/OMM.
+        if(model->tested_span_seconds>0.)
+            s<<' '<<model->tested_span_seconds<<' '<<model->tested_error_hz;
+    }
     return s.str();
 }
 OrbitalFiles companions(const std::map<int,ObservedOrbit>& checked) {
@@ -184,14 +189,17 @@ void restore(const fs::path& dir,const std::string& name,const Predictions& data
              >>parent.perigee_deg>>parent.mean_anomaly_deg>>parent.revs_per_day>>parent.bstar
              >>parent.half_ndot>>parent.sixth_nddot>>epoch>>m.inclination_deg>>m.node_deg
              >>m.eccentricity>>m.perigee_deg>>m.mean_anomaly_deg>>m.revs_per_day>>bstar>>ndot>>nddot)
-           ||ndot!=0||nddot!=0||!in.eof())invalid();
+           ||ndot!=0||nddot!=0)invalid();
+        double span=0.,error=0.;
+        if(!in.eof()&&(!(in>>span>>error)||!in.eof()))invalid();
         std::optional<Orbit> fixed_drag;
         if (bstar > Orbit::max_observed_bstar && data.elements.contains(id))
             fixed_drag.emplace(data.elements.at(id));
         const auto local = fixed_drag && bstar != fixed_drag->gp().bstar
             ? Orbit::from_published_drag(*fixed_drag,epoch,m,bstar)
             : Orbit::from_observed_elements(id,epoch,m,bstar,fixed_drag ? &*fixed_drag : nullptr);
-        const ObservedOrbit fit{local,verified,hz,bias};
+        const ObservedOrbit fit{local,verified,hz,bias,span,error};
+        if(!observed_evidence_valid(fit))invalid();
         checked.emplace(id,fit);
         if(!observed_seed_current(id,verified,utc)||!data.elements.contains(id)||record(data,id,verified,&fit)!=line)
             checked.at(id).verified=0; // Incompatible parent. Still validate both companions as a unit.
@@ -210,12 +218,8 @@ void restore(const fs::path& dir,const std::string& name,const Predictions& data
 }
 } // namespace
 
-bool observed_current(int id,double verified,double utc) {
-    return verified>0&&utc>=verified&&utc<253402300800.&&utc-verified<observed_lifetime(id);
-}
-
 bool observed_seed_current(int id,double verified,double utc) {
-    return id>0&&id<=339999&&verified>0&&utc>=verified&&utc<253402300800.&&utc-verified<=seed_lifetime;
+    return id>0&&id<=339999&&verified>0&&utc>=verified&&utc<253402300800.&&utc<=verified+seed_horizon(id);
 }
 
 std::map<int,ObservedOrbit> ObservedStore::read(const fs::path& dir,const Predictions& data,double utc,
@@ -232,7 +236,7 @@ std::map<int,ObservedOrbit> ObservedStore::read(const fs::path& dir,const Predic
     const auto current=[&] {
         std::map<int,ObservedOrbit> active;
         for(const auto& [id,fit]:seeds_)
-            if(observed_current(id,fit.verified,utc))active.emplace(id,fit);
+            if(observed_usable(id,fit,utc))active.emplace(id,fit);
         return active;
     };
     const auto root=dir/"observed";
@@ -259,7 +263,7 @@ std::map<int,ObservedOrbit> ObservedStore::read(const fs::path& dir,const Predic
         std::map<int,ObservedOrbit> next;
         std::set<std::string> events;
         double revisit=std::numeric_limits<double>::infinity();
-        const auto first=stamp(std::max(0.,utc-seed_lifetime)),last=stamp(utc)+"-999";
+        const auto first=stamp(std::max(0.,utc-longest_seed)),last=stamp(utc)+"-999";
         for(const auto& entry:fs::directory_iterator(root)) {
             const auto name=entry.path().filename().string();
             if(name.size()!=20||name<first||name[4]!='-'||name[7]!='-'||
@@ -327,7 +331,7 @@ fs::path ObservedStore::save(const fs::path& dir,const Predictions& data,
     if(!observed_scope(data)||checked.size()>catalog().size())invalid();
     std::string context;
     for(const auto& [id,fit]:checked) {
-        if(!observed_current(id,fit.verified,utc))invalid();
+        if(!observed_evidence_valid(fit)||!observed_usable(id,fit,utc))invalid();
         context+=record(data,id,fit.verified,&fit)+'\n';
     }
     const auto path=publish(dir,utc,context,companions(checked));

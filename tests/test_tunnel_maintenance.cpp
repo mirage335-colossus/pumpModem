@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/orbit_check.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/gp.hpp"
@@ -69,16 +70,57 @@ void shared_history(const std::filesystem::path& folder) {
     check(m.orbit(25544)->gp()==gp && m.orbit(25544)->disagreement_km_day()==disk.disagreement_km_day()
           && f.historical_guard && f.receive_search_hz>700. && f.receive_search_hz<=4000.,
           "Tunnel did not widen acquisition for published disagreement");
-    check(!f.corrected && f.valid_until_utc==gp.epoch_utc+7.*86400.,
-          "Disagreement was mistaken for a correction");
+    check(!f.corrected && f.valid_until_utc<utc && f.probe_until_utc<utc &&
+          !m.prediction_valid(25544,utc,utc+60.) && !m.probe_prediction_valid(25544,utc,utc+6.),
+          "Large publication disagreement did not shorten both horizons");
     m.poll_learning();
     m.reload(folder,utc+1.,false);
     check(!m.poll_learning(), "Unchanged disk replay invalidated the forecast");
 }
 
+void early_contradiction(const std::filesystem::path& folder) {
+    using namespace datapump;
+    auto exchange=std::make_shared<satellite::ObservationExchange>();
+    tunnel::Mission m;
+    m.station({30.5052,-97.8203,240.});
+    m.receiver(54321);
+    m.exchange(exchange);
+    const auto now=m.orbit(25544)->epoch_utc()+3600.;
+    m.reload(folder,now,true);
+    check(m.prediction_valid(25544,now,now+60.)&&m.probe_prediction_valid(25544,now,now+6.),
+          "Fresh ISS publication unavailable before contradiction");
+    satellite::Predictions scope;
+    scope.site=m.station();
+    scope.radius_miles=m.radius_miles();
+    scope.receiver_tag=m.receiver();
+    scope.elements=m.elements();
+    exchange->reject(scope,25544,now-1.);
+    m.reload(folder,now,true);
+    const auto snapshot=m.snapshot();
+    for(const auto* view:std::array<const tunnel::Mission*,2>{&m,&snapshot}) {
+        const auto f=view->forecast("iss-vhf",now);
+        check(!view->prediction_valid(25544,now,now+60.)&&
+              !view->probe_prediction_valid(25544,now,now+6.)&&
+              f.valid_until_utc<now&&f.probe_until_utc<now&&f.receive_search_hz>700.,
+              "Fresh catalog bypassed a shared contradictory orbit check");
+    }
+    m.receiver(54322);
+    m.reload(folder,now,true);
+    check(m.prediction_valid(25544,now,now+60.),"Cross-receiver rejection leaked to another context");
+}
+
 void sparse_confirmations() {
     using Check = datapump::satellite::OrbitCheck;
-    Check packets, dense_only, unstable;
+    Check packets, dense_only, unstable, supplemented, single_pair;
+    for(int arc=1;arc<=2;++arc) for(int j=0;j<3;++j) {
+        const double time=1.e6+arc*5400.+j*40.;
+        const double rf=145825000.-j*100.;
+        check(supplemented.observe(1.e6,5400.,time,rf,2.,true,4)==
+              (arc==2&&j==2?Check::Result::renew:Check::Result::pending),
+              "Corroborating pairs must also have two confirmed later passes");
+        check(single_pair.observe(1.e6,5400.,time,rf,2.,true,1)==Check::Result::pending,
+              "One isolated pair extended validity");
+    }
     for (int arc=1;arc<=4;++arc) for (int j=0;j<3;++j) {
         const double time = 1.e6 + arc*5400. + j*40.;
         const double rf = 145825000. - j*100.;
@@ -449,9 +491,9 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
           !reacquire.forecast(c.relay_a,search_time).corrected &&
           reacquire.receive_bias(c.target,search_time)==0.,
           "Expired fit failed RX-only reacquisition across restart or leaked into TX");
-    const double too_old = checked_utc + 15.*86400.;
+    const double too_old = checked_utc + satellite::seed_horizon(c.norad)+1.;
     check(reacquire.search_orbit(c.norad,too_old)->gp()==parent->gp(),
-          "Expired seed outlived its 14-day acquisition limit");
+          "Expired seed outlived the spacecraft acquisition horizon");
     restored.reset_observation_clock();
     check(!restored.last_observation(c.norad) &&
           restored.forecast(c.relay_a,checked_utc).valid_until_utc == status.valid_until_utc &&
@@ -559,6 +601,7 @@ int main() try {
     Scratch scratch;
     sparse_confirmations();
     shared_history(scratch.path / "history");
+    early_contradiction(scratch.path / "early");
     alternating_iss();
     displaced_packet_arc(scratch.path);
     run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false}, scratch.path / "iss");

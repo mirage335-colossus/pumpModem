@@ -283,7 +283,7 @@ struct PassTracks {
 
 std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz refs,unsigned bands,
         std::span<const Reading> samples,std::stop_token stop,const Orbit* seed,
-        std::optional<ReceiveCurve>* receive,bool confirm_unchanged,bool packets=false) {
+        std::optional<ReceiveCurve>* receive,PublicationCheck confirmation,bool packets=false) {
     if(receive)receive->reset();
     if(parent.receive_only()||(seed&&seed->receive_only()))return {};
     if(stop.stop_requested()||samples.size()>96*bands||samples.size()<18||
@@ -342,7 +342,7 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     Fit fit{parent.norad(),site,refs,epoch,(1u<<bands)-1,{},&prior};
     BandsHz parent_bias{};
     std::array<bool,2> parent_visible{true,true};
-    bool can_confirm=confirm_unchanged&&parent.published()&&parent.gp().bstar>=0.&&parent.gp().bstar<=.001;
+    bool can_confirm=confirmation!=PublicationCheck::none&&parent.published()&&parent.gp().bstar>=0.&&parent.gp().bstar<=.001;
     for(unsigned b=0;b<bands;++b) {
         double n=0.;
         unsigned visits=0;
@@ -381,6 +381,12 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     // appreciable Doppler motion. Do not reward a needless parameter fit.
     if(can_confirm) {
         double worst=0.;
+        // Dense returns can show that the publication is still adequate
+        // even when one arc lies above the half-bin refit veto. Require
+        // six passes, and a precise independent check. Never change the
+        // orbital elements on the basis of this extra evidence.
+        bool repeated=confirmation==PublicationCheck::packet&&bands==1&&arcs.size()==6;
+        bool precise_check=false;
         for(const auto& pass:arcs)for(const auto& arc:pass.bands)if(!arc.empty()) {
             if(arc.front().hz-arc.back().hz<80.) {worst=1.e9;break;}
             double error=0.;
@@ -391,12 +397,17 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
                 const auto dh=sample.hz-refs[b]+refs[b]*p->range_rate_km_s/light-parent_bias[b];
                 error+=dh*dh;
             }
-            worst=std::max(worst,std::sqrt(error/arc.size()));
+            const auto rms=std::sqrt(error/arc.size());
+            worst=std::max(worst,rms);
+            const double span=arc.back().utc-arc.front().utc;
+            repeated&=(arc.size()>=6&&span>=40.&&rms<10.)||
+                (pass.first==arcs.back().first&&arc.size()>=3&&span>=70.&&rms<6.);
+            if(pass.first>last&&rms<7.8125/2.)precise_check=true;
         }
-        if(worst<7.8125/2.) {
+        if(worst<7.8125/2.||(repeated&&precise_check&&worst<10.)) {
             auto checked=Orbit::from_observed_elements(parent.norad(),parent.epoch_utc(),
                 parent.mean_elements(),parent.gp().bstar,&parent);
-            return InitialOrbit{std::move(checked),parent_bias,worst,fit.mask};
+            return InitialOrbit{std::move(checked),parent_bias,worst,fit.mask,previous-last};
         }
     }
 
@@ -600,6 +611,10 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
             else transient->rms_hz=std::max(transient->rms_hz,error);
         }
     }
+    // Capture only the out-of-training span. An old parent epoch or a
+    // long gap inside the training set provides no extra validation.
+    for(auto* solution:{&best,&drag,&anchored})
+        if(*solution)(*solution)->tested_span_seconds=previous-last;
     if(anchored&&(!drag||anchored->rms_hz<drag->rms_hz))return anchored;
     if(drag)return drag;
     if(!base_ok&&transient&&receive) {
@@ -616,13 +631,13 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
 
 std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
         std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed,
-        std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
+        std::optional<ReceiveCurve>* receive,PublicationCheck confirmation) {
     if(receive)receive->reset();
     if(samples.size()>96)return {};
     std::array<Reading,96> data;
     for(std::size_t i=0;i<samples.size();++i)data[i]={samples[i].first,samples[i].second};
     return refresh_known(parent,site,{ref,0.},1,std::span(data).first(samples.size()),stop,
-                         seed,receive,confirm_unchanged);
+                         seed,receive,confirmation);
 }
 
 std::optional<InitialOrbit> refresh_packet_orbit(const Orbit& parent,Site site,double ref,
@@ -631,13 +646,14 @@ std::optional<InitialOrbit> refresh_packet_orbit(const Orbit& parent,Site site,d
     std::array<Reading,96> data;
     for(std::size_t i=0;i<samples.size();++i)data[i]={samples[i].first,samples[i].second};
     return refresh_known(parent,site,{ref,0.},1,std::span(data).first(samples.size()),{},
-                         seed,nullptr,false,true);
+                         seed,nullptr,PublicationCheck::none,true);
 }
 
 std::optional<InitialOrbit> refresh_orbit_pair(const Orbit& parent,Site site,BandsHz refs,
         std::span<const Reading> samples,std::stop_token stop,const Orbit* seed,
         std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
-    return refresh_known(parent,site,refs,2,samples,stop,seed,receive,confirm_unchanged);
+    return refresh_known(parent,site,refs,2,samples,stop,seed,receive,
+        confirm_unchanged?PublicationCheck::narrow:PublicationCheck::none);
 }
 
 std::vector<InitialOrbit> fit_initial(int norad,Site site,BandsHz refs,std::span<const Arc> arcs,std::stop_token stop) {

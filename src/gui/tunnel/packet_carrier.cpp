@@ -282,7 +282,7 @@ struct PacketCarrier::Impl {
         const bool usb_tile_prior = !if12 &&
             (predicted_offset < minimum_audio_hz || predicted_offset > maximum_audio_hz ||
              (std::abs(predicted_offset-550.)>700. &&
-              (window_utc-orbit->epoch_utc()>7.*86400.||orbit->disagreement_km_day()>0.)));
+              (!m.prediction_valid(relay.norad,window_utc,window_utc+.5)||orbit->disagreement_km_day()>0.)));
         const double expected_audio = if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
             : usb_tile_prior ? 550. : predicted_offset;
         const auto observation = measure(window, expected_audio, if12);

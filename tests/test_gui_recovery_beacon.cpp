@@ -226,6 +226,21 @@ void exercise() {
     require(refresh(873,next+60.)&&view.expires.empty()&&view.sky.adjustments.empty()&&
             view.sky.orbits.at(44909).gp()==precise&&restored.elements==original,
             "a sub-TLE parent update reused a checked fit or altered the running search");
+    Predictions packets;
+    packets.elements=builtin_elements();
+    packets.site=site;
+    packets.receiver_tag=873;
+    constexpr int iss=25544;
+    const auto parent=packets.tracking_orbit(iss);
+    const ObservedOrbit stable{Orbit::from_observed_elements(iss,parent.epoch_utc(),parent.mean_elements(),0.),
+                               parent.epoch_utc()+8.*86400.,437800000.,0.,8.*86400.,2.};
+    exchange.publish(packets,iss,stable);
+    const auto later=stable.verified+observed_lifetime(iss)+1.;
+    const auto expiry=observed_expiry(iss,stable);
+    require(view.refresh({},packets,packets,873,later,&exchange,true)&&view.expires.at(iss)==expiry&&
+            !view.sky.orbits.at(iss).published(),"Recovery dropped a stable packet orbit too early");
+    require(view.refresh({},packets,packets,873,expiry,&exchange,false)&&view.expires.empty()&&
+            view.sky.orbits.at(iss).published(),"Recovery kept the packet orbit after its derived expiry");
     require(restored.bind_receiver(943)&&restored.adjustments.empty(),"fit survived changing receiver");
 }
 }

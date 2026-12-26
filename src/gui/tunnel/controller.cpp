@@ -192,6 +192,7 @@ struct Controller::Impl {
         s.save_predictions=save_predictions;
         s.approved=f(F::tunnel_approved_live).checked;
         s.probes=f(F::tunnel_probes).checked;
+        s.prior_quiet=f(F::tunnel_prior_quiet).checked;
         s.wide_if=f(F::tunnel_acquisition).selected!="usb";
         s.if_inverted=f(F::tunnel_acquisition).selected=="inv";
         s.vlf_converter_hz=value(F::tunnel_vlf);
@@ -216,6 +217,10 @@ struct Controller::Impl {
         if(probes.checked)f(F::tunnel_message).enabled=false;
         probes.enabled=f(F::tunnel_approved_live).enabled&&!paused()&&
             f(F::tunnel_approved_live).checked&&(!divider()||divider()>=5)&&(!busy()||probes.checked);
+        auto& prior=f(F::tunnel_prior_quiet);
+        prior.enabled=live()&&probes.checked&&f(F::tunnel_approved_live).checked&&
+            !paused()&&!busy()&&!pending;
+        if(!probes.checked||!f(F::tunnel_approved_live).checked)prior.checked=false;
         f(F::tunnel_vlf).enabled=live()&&!busy()&&!pending;
         f(F::tunnel_acquisition).enabled=live()&&!busy()&&!pending;
         f(F::tunnel_monitor_echo).enabled=!busy()&&!pending;
@@ -279,7 +284,7 @@ struct Controller::Impl {
                         noise.window.open,noise.window.open+noise.train.exchange);
                 }
                 const auto size=attachment.empty()?f(F::tunnel_message).text.size():attachment.size();
-                const auto tx=schedule(s,*target,fc.passes,now+3,size,!attachment.empty(),paused()?&memory.tx:nullptr);
+                const auto tx=schedule(s,*target,fc.passes,now+3,size,!attachment.empty(),paused()?&memory.tx:nullptr,false,view);
                 const auto& plan=tx.window;
                 const auto seconds=tx.train.exchange*tx.exchanges();
                 std::ostringstream line;
@@ -539,6 +544,13 @@ struct Controller::Impl {
             };
             run(std::move(job),memory,hardware,events,stop);
         });
+        if(c==C::tunnel_listen&&s.prior_quiet) {
+            // The worker owns its immutable copy. Consume the UI attestation
+            // after starting this one monitoring run so a later run requires
+            // a fresh operator confirmation.
+            f(F::tunnel_prior_quiet).checked=false;
+            refresh();
+        }
     }
 };
 
@@ -695,6 +707,7 @@ void Controller::select(F id,std::string value) {
             p.keys.signing?"AMATEUR zeros · no privacy · SQIsign-I verification.":"AMATEUR zeros · no privacy or signer.");
     }
     if(id==F::tunnel_source||id==F::tunnel_target) {
+        p.f(F::tunnel_prior_quiet).checked=false;
         if(id==F::tunnel_source) {
             p.reload={};
             if(state.selected!="live")p.operational_mission.reset();
@@ -708,12 +721,17 @@ void Controller::select(F id,std::string value) {
 }
 void Controller::toggle(F id,bool value) {
     auto& p=*impl_;
-    if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_approved_live&&id!=F::tunnel_monitor_echo&&id!=F::tunnel_probes)return;
+    if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_approved_live&&id!=F::tunnel_monitor_echo&&
+       id!=F::tunnel_probes&&id!=F::tunnel_prior_quiet)return;
     if(!p.visible||(!p.f(id).enabled&&value))return;
     if(!value&&p.f(id).checked&&p.busy()&&!p.listening()&&id!=F::tunnel_test_to_fail)stop();
     if(!value&&p.listening()&&p.f(F::tunnel_probes).checked&&
        (id==F::tunnel_approved_live||id==F::tunnel_probes))stop();
-    if(id==F::tunnel_probes&&!value&&p.f(id).checked)p.f(F::tunnel_approved_live).checked=false;
+    if(id==F::tunnel_probes&&!value&&p.f(id).checked) {
+        p.f(F::tunnel_approved_live).checked=false;
+        p.f(F::tunnel_prior_quiet).checked=false;
+    }
+    if(id==F::tunnel_approved_live&&!value)p.f(F::tunnel_prior_quiet).checked=false;
     p.f(id).checked=value;
     p.refresh();
 }

@@ -192,7 +192,8 @@ std::size_t Schedule::exchanges() const {
 }
 
 Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const satellite::Pass> passes,
-                  double ready,std::size_t bytes,bool file,const Outgoing* resume,bool noise) {
+                  double ready,std::size_t bytes,bool file,const Outgoing* resume,bool noise,
+                  const tunnel::Mission* predictions) {
     using namespace tunnel;
     const double duration=s.simulation_seconds;
     const satellite::Pass simulated{0,duration,duration/2,90};
@@ -223,7 +224,14 @@ Schedule schedule(const Settings& s,const tunnel::Relay& relay,std::span<const s
     for(const auto& pass:passes) {
         for(std::size_t i=0;i<count;++i) {
             auto& c=candidates[i];
-            c.window=complete_window(std::span(&pass,1),ready,noise||resume?0:s.pass_percent,c.train);
+            auto usable=pass;
+            if(s.live && predictions && !fixed && c.train.page) {
+                const double guard=predictions->page_guard_seconds(relay.norad,pass.end_utc);
+                usable.start_utc+=guard;
+                usable.end_utc-=guard;
+                if(usable.end_utc<=usable.start_utc)continue;
+            }
+            c.window=complete_window(std::span(&usable,1),ready,noise||resume?0:s.pass_percent,c.train);
             if(!c.window.repetitions)continue;
             // If both profiles meet reserve, budget the minimum 100×
             // train in the clear part of the pass. Still send the extra
@@ -331,6 +339,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         if(!usb||usb.serial.empty())throw Error(usb.error.empty()?"IC-7100 USB is unavailable.":usb.error);
         const auto tag=satellite::beacon_receiver_tag(usb.serial);
         const bool restore=previous_site!=s.site||mission.receiver()!=tag||mission.radius_miles()!=s.radius_miles;
+        if(restore)for(auto& [id,watch]:state.watch)watch.change_station();
         mission.radius_miles(s.radius_miles);
         mission.receiver(tag);
         mission.reload(folder,now());
@@ -347,10 +356,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     if(sending) {
         const auto start=now();
         const auto forecast=s.live?mission.forecast(relay->id,start,5,forecast_seconds):Forecast{};
-        if(s.live&&std::abs(forecast.element_age_days)>7&&!forecast.corrected)
-            throw Error("Update this relay’s predictions before live TX. Listening remains available.");
         selected=schedule(s,*relay,forecast.passes,start+3,job.data.size(),job.file,
-                          continuing?&state.tx:nullptr,noise);
+                          continuing?&state.tx:nullptr,noise,&mission);
         divider=selected.divider;
         if(!selected.window.repetitions) {
             if(s.live)throw Error("No usable fit in 24 h. Choose a faster divider or explicit multi-pass sweeps.");
@@ -397,7 +404,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                           clock.generation.load());
     const auto& generation=timeline.generation;
     const auto& applied_ms=timeline.applied_ms;
-    double survey_hz=0;
+    double survey_hz=0.,probe_shift=0.;
     double last_external_rf=0.,probe_return_until=0.;
     SidebandTracker tracker;
     IfAudioProjector projector;
@@ -407,34 +414,44 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     auto clear_requested=[&] {
         if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
     };
+    const auto progress=[&] {
+        std::pair<std::size_t,std::size_t> counts{};
+        for(auto* rx:listeners)if(rx) {
+            counts.first+=rx->stripes_received();
+            counts.second+=rx->blocks_received();
+        }
+        return counts;
+    };
+    const auto drain=[&](auto before) {
+        if(s.live&&before!=progress()) {
+            last_activity=now();
+            state.watch[relay->norad].received(ProbeMonoClock::now(),false);
+        }
+        for(auto* rx:listeners)if(rx)for(auto& message:rx->take_messages()) {
+            if(s.live)state.watch[relay->norad].received(ProbeMonoClock::now(),true);
+            events.received(std::move(message));
+        }
+    };
     auto gap=[&] {
         projector.reset();
         tracker.reset();
         carrier.reset();
         clear_requested();
+        const auto before=progress();
         for(auto* rx:listeners)if(rx) {
             if(stop.stop_requested())rx->discontinuity();
-            else {
-                rx->finish_capture();
-                for(auto& message:rx->take_messages())events.received(std::move(message));
-            }
+            else rx->finish_capture();
         }
+        if(!stop.stop_requested())drain(before);
     };
-    auto stripes_seen=[&] {
-        std::size_t n=0;
-        for(auto* rx:listeners)if(rx)n+=rx->stripes_received();
-        return n;
-    };
+    auto stripes_seen=[&] {return progress().first;};
     auto receive=[&](std::span<const float> pcm,bool decode) {
         events.samples(pcm,divider>=5);
         if(!decode)return;
         clear_requested();
-        const auto before=stripes_seen();
+        const auto before=progress();
         tunnel::Receiver::consume_group(listeners,pcm);
-        if(s.live&&stripes_seen()>before)last_activity=now();
-        for(auto* rx:listeners)if(rx) {
-            for(auto& message:rx->take_messages())events.received(std::move(message));
-        }
+        drain(before);
     };
     auto tuning_at=[&](double utc,bool transmitting=false) {
         const bool search=!transmitting&&!sending;
@@ -453,7 +470,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             // Prepare the receive VFO for the delayed reply. Only the
             // receive VFO has an SSB dial offset. Uplink stays FM-D.
             const double reply=time+2*midpoint+.35;
-            held_dial=sideband_dial(tuning_at(reply).rx_hz,tuning_at(reply+2.5).rx_hz,0);
+            held_dial=sideband_dial(tuning_at(reply).rx_hz+probe_shift,
+                                     tuning_at(reply+2.5).rx_hz+probe_shift,0);
             result.rx_hz=held_dial;
             result.ssb_rx=true;
         }
@@ -461,7 +479,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     };
     auto radio_rx=[&](bool decode,bool probe_reply=false) {
         const bool wide=ssb&&s.wide_if&&!sending&&!probe_reply;
-        const double delta=probe_reply?0.:survey_hz;
+        const double delta=probe_reply?probe_shift:survey_hz;
         const double utc=now()+.001*applied_ms;
         const auto rf=tuning_at(utc).rx_hz;
         if(ssb)held_dial=sideband_dial(rf+delta,tuning_at(utc+2.5).rx_hz+delta,held_dial);
@@ -487,7 +505,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 last_external_rf=std::max(last_external_rf,m->utc);
         }
         if(ssb&&decode&&!block.pcm.empty()) {
-            const auto offset=[&](double at){return tuning_at(at).rx_hz+delta-block.rx_hz-ssb_carrier_hz;};
+            const auto offset=[&](double at){return tuning_at(at).rx_hz+(probe_reply?0.:delta)-block.rx_hz-ssb_carrier_hz;};
             const auto first=offset(block.start_utc);
             const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
             if(std::max(std::abs(first),std::abs(last))>500) {gap();return;}
@@ -527,7 +545,6 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         std::unique_ptr<TimeScan> times;
         double next_report=0;
         bool on_beacon=false,on_time=false;
-        const auto began=ProbeMonoClock::now();
         std::uint64_t pass_id=0;
         ProbeHistory history;
         while(!stop.stop_requested()&&(!sending||now()<plan.open)) {
@@ -611,6 +628,9 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             }
             if(on_time){times->pause();on_time=false;held_dial=0.;gap();}
             std::string probe_status;
+            const bool fresh_audio=last_rx>=host-1.&&last_rx<=host+.25&&!reset;
+            if(!sending&&f.current&&ssb)
+                state.watch[relay->norad].monitor_pass(f.current->peak_utc,mono,fresh_audio,last_external_rf);
             if(probing&&f.current) {
                 // Only the host clock may open a TX window. The receive-only
                 // correction is not a source of authorization or TX timing.
@@ -623,19 +643,25 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 c.maintenance_window(f);
                 c.relay_id=relay->id;c.callsign=s.callsign;
                 c.useful_passive_rf_age_seconds=history.age(utc,mission.last_observation(relay->norad));
-                c.monitor_age_seconds=std::chrono::duration<double>(mono-began).count();
+                auto& watch=state.watch[relay->norad];
+                c.prior_quiet=s.prior_quiet;
+                watch.apply(c);
                 c.live_probe_enabled=s.live&&s.probes;c.operator_approval=s.approved;
                 c.pinned_supported_target=s.target==relay->id;
                 c.operator_monitoring=!stop.stop_requested();
-                c.prediction_valid=mission.prediction_valid(relay->norad,host,host+6.);
+                c.prediction_valid=mission.probe_prediction_valid(relay->norad,host,host+6.);
                 c.active_user_job=sending;c.scheduled_user_job=memory.tx.pending();
-                c.other_station_activity=last_external_rf>utc-2.||last_activity>host-2.||
-                    last_rx<host-1.||reset;
+                c.other_station_activity=last_external_rf>utc-2.||last_activity>=pass.start_utc||
+                    !fresh_audio;
                 const auto status=memory.probes.update(c);
                 probe_status=(status.preventive?" · Preventive probes · ":" · Probes · ")+
                     std::string(probe_block_text(status.block));
+                if(status.block==ProbeBlock::insufficient_monitor_history||status.block==ProbeBlock::recent_traffic)
+                    probe_status+=" · "+std::to_string(c.quiet_passes)+"/"+
+                        std::to_string(MaintenanceProbe::quiet_passes_required);
                 if(status.planned&&status.next_slot<status.planned_utc.size())
-                    probe_status+=" · "+time_label(status.planned_utc[status.next_slot]);
+                    probe_status+=" · "+std::to_string(status.next_slot+1)+"/"+
+                        std::to_string(status.planned_utc.size())+" · "+time_label(status.planned_utc[status.next_slot]);
                 if(status.block==ProbeBlock::none) {
                     const auto frame=memory.probes.prepare(c,status.next_slot);
                     if(frame) {
@@ -655,14 +681,18 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                                 refresh(now(),true);
                                 const auto t=now();
                                 const auto current=mission.tracking_orbit(relay->norad,t);
-                                return current&&current->gp()==orbit->gp()&&
+                                // Finishing capture just before PTT can itself
+                                // release a valid stripe or complete message.
+                                return !watch.protected_rx(ProbeMonoClock::now())&&
+                                    current&&current->gp()==orbit->gp()&&
                                     current->published()==orbit->published()&&
                                     mission.correction(relay->norad,t)==phase&&
                                     !stop.stop_requested()&&!clock.applying&&generation==clock.generation&&
                                     std::abs(t-slot)<=5.&&t>=pass.start_utc&&t+duration+2.<pass.end_utc&&
-                                    mission.prediction_valid(relay->norad,t,t+duration+2.);
+                                    mission.probe_prediction_valid(relay->norad,t,t+duration+2.);
                             };
                             if(!allowed())continue;
+                            probe_shift=probe_rx_offset(frame->slot);
                             const auto tune=[&]{return transmit_tuning(.5*duration);};
                             radio->transmit(tune(),s.power_percent,up,s.approved,stop,tune,allowed);
                             // The pre-tuned USB-D VFO listens immediately after
@@ -670,7 +700,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                             probe_return_until=now()+duration+2.+.001*applied_ms;
                             history.expect_return(utc,probe_return_until);
                             const auto until=ProbeMonoClock::now()+std::chrono::duration<double>(duration+2.);
-                            while(!stop.stop_requested()&&ProbeMonoClock::now()<until)radio_rx(false,true);
+                            while(!stop.stop_requested()&&ProbeMonoClock::now()<until)radio_rx(true,true);
                             next_report=0;
                             continue;
                         }

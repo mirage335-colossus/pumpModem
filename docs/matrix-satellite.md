@@ -2244,8 +2244,9 @@ previous prediction by more than 1 Hz and have at most 15 Hz RMS error.
 When either check already fits a published orbit within half a spectrum
 bin (about 3.9 Hz), the survey retains the published elements. This limits
 the effect of small transmitter frequency changes on the orbit fit.
-For up to 14 days after local verification, an expired orbit can still
-suggest where to listen and provide starting values for a new fit.
+Within the spacecraft's wider [receive-only horizon](satellite-tunnel.md#prediction-confidence),
+an expired orbit can still suggest where to listen and provide starting
+values for a new fit.
 Rejection removes that hint. The hint cannot extend the validity of
 the operational predictions.
 The fitter checks both later passes against the active forecast. A change
@@ -2263,8 +2264,9 @@ move the original bounds.
 With four training passes spanning at least two days the fitter can also test
 an effective drag term, retaining it only with additional improvement on
 both checks. Two fresh passes can confirm a good trajectory again. Poor
-agreement can retire it sooner. Without validation it expires after seven
-days for RS-44, AO-7 and FO-29, or two days for the other LEOs.
+agreement can retire it sooner. The starting lifetime is seven days for
+RS-44, AO-7 and FO-29, or two days for other LEOs. A longer independently
+tested interval can extend this within the shared displacement estimate.
 
 **Short-term RX fit** helps the receiver keep listening through a rapid
 change in apparent orbital rate. When ordinary fits fail, four training

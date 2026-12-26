@@ -1,7 +1,9 @@
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/orbital_files.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -50,6 +52,62 @@ int main() {
     ObservedStore writer,reader;
     const auto root=tmp.path;
     require(reader.read(root,data,now).empty()&&!fs::exists(root/"observed"),"Read created files");
+    {
+        // A demonstrated check span travels only in the strictly numeric
+        // local context. Exchanging the standard files alone confers no
+        // extra lifetime. Old records still end at the final GP field.
+        Temp legacy,extended;
+        constexpr int sonate=59112;
+        auto model=fit(data,sonate,now,145825000.,12.5);
+        ObservedStore store;
+        const auto original=store.save(legacy.path,data,{{sonate,model}},now);
+        const auto companion=[](const fs::path& file,const char* suffix) {
+            return file.parent_path()/(file.parent_path().filename().string()+suffix);
+        };
+        const auto row=read(companion(original,"-context.txt"));
+        require(std::count(row.begin(),row.end(),' ')==28&&row.ends_with('\n'),
+                "Legacy numeric observation format changed");
+        model.tested_span_seconds=8.*day;
+        model.tested_error_hz=2.;
+        const double later=now+2.*day,expiry=observed_expiry(sonate,model);
+        require(expiry>later,"A stable series provided no forecast improvement");
+        const auto saved=store.save(extended.path,data,{{sonate,model}},later);
+        const auto sidecar=companion(saved,"-context.txt");
+        const auto prefix=row.substr(0,row.size()-1);
+        require(read(sidecar)==prefix+" 691200 2\n"&&read(original)==read(saved)&&
+                read(companion(original,"-OMM.kvn"))==read(companion(saved,"-OMM.kvn")),
+                "Local confidence changed the standard orbit exchange");
+        ObservedStore fresh;
+        const auto restored=fresh.read(extended.path,data,later).at(sonate);
+        require(restored.orbit.gp()==model.orbit.gp()&&restored.verified==now&&
+                restored.tested_span_seconds==model.tested_span_seconds&&
+                restored.tested_error_hz==model.tested_error_hz&&
+                observed_expiry(sonate,restored)==expiry&&fresh.read(extended.path,data,expiry).empty(),
+                "Confidence was lost on restart or outlived its evidence");
+        ObservationExchange session;
+        session.publish(data,sonate,model);
+        std::map<int,ObservedOrbit> active,seeds;
+        session.overlay(data,later,active,seeds);
+        require(active.contains(sonate)&&seeds.contains(sonate)&&
+                observed_expiry(sonate,active.at(sonate))==expiry,
+                "The live exchange disagreed with the saved evidence");
+        active.clear();
+        session.overlay(data,expiry,active,seeds);
+        require(active.empty(),"The live exchange extended expired evidence");
+        for(const auto* bad:{" 691200"," 691200 2 3"," 691200 -1"," 691200 31"," 0 2",
+                             " 0 0"," 9 1"," 691200 1e999"," 691200 2;"}) {
+            std::ofstream(sidecar,std::ios::binary)<<prefix<<bad<<'\n';
+            require(fresh.read(extended.path,data,later,true).empty()&&fresh.seeds().empty(),
+                    "Malformed confidence metadata survived restart");
+        }
+        for(const auto span:{-1.,0.,now+1.,std::numeric_limits<double>::quiet_NaN()}) {
+            model.tested_span_seconds=span;
+            refuses([&]{store.save(extended.path,data,{{sonate,model}},now);});
+            ObservationExchange invalid;
+            invalid.publish(data,sonate,model);
+            require(!invalid.last_receiver(),"Malformed evidence entered the live exchange");
+        }
+    }
     {
         Temp other;
         ObservedStore store;
@@ -109,8 +167,10 @@ int main() {
     require(reader.read(root,data,now+14.*day,true).empty()&&reader.seeds().size()==2&&
             reader.seeds().at(fast).orbit.gp()==b.orbit.gp()&&reader.seeds().at(fast).verified==now,
             "Restart lost a checked receive hint, rounded its orbit or prolonged its verification");
-    require(reader.read(root,data,now+14.*day+.01).empty()&&reader.seeds().empty(),
-            "Receive-only seed exceeded its original fourteen days");
+    require(reader.read(root,data,now+seed_horizon(fast)+.01).empty()&&reader.seeds().size()==1&&
+            reader.seeds().contains(slow),"Different receive-only drag scenarios shared a cutoff");
+    require(reader.read(root,data,now+seed_horizon(slow)+.01).empty()&&reader.seeds().empty(),
+            "Receive-only seed exceeded its search horizon");
     require(reader.read(root,data,now-1.,true).empty()&&reader.seeds().empty(),"Replayed a future observation");
     require(reader.read(root,data,now).size()==2,
             "Clock recovery stranded observations until the next disk update");
@@ -150,7 +210,7 @@ int main() {
         require(archive.read(root,data,now+10.*day).empty()&&archive.seeds().size()==1&&
                 archive.seeds().contains(fast)&&archive.rejected().size()==1&&archive.rejected().at(slow)==now,
                 "Restart resurrected an expired rejected seed or lost its sibling");
-        require(archive.read(root,data,now+14.*day+1.).empty()&&archive.seeds().empty()&&archive.rejected().empty(),
+        require(archive.read(root,data,now+seed_horizon(slow)+1.).empty()&&archive.seeds().empty()&&archive.rejected().empty(),
                 "Stale retirement outlived seed eligibility");
         require(archive.read(root,data,now+8.*day).empty()&&archive.rejected().contains(slow),
                 "Backward clock did not restore a valid veto");

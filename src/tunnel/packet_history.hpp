@@ -86,6 +86,24 @@ struct PacketHistory {
         if (!pairs.empty() && utc-pairs.back()[1].first<=gap) pairs.pop_back();
     }
 
+    // Supplemental renewal evidence must agree with a frozen, verified
+    // orbit and its original transmitter offset. Check both endpoints
+    // independently, never the local search hint, and exclude this pass.
+    unsigned corroborating_pairs(const satellite::Orbit& orbit, satellite::Site site, double ref,
+                                 double bias, double verified, double utc, double gap) const {
+        unsigned count=0;
+        for (const auto& pair:pairs) {
+            if (pair.front().first<=verified+gap || pair.back().first>=utc-gap) continue;
+            for (const auto& [time,hz]:pair) {
+                auto p=orbit.at(time,site);
+                if (!p||p->elevation_deg<0.||
+                    std::abs(hz-ref*(1.-p->range_rate_km_s/299792.458)-bias)>6.) return 0;
+            }
+            ++count;
+        }
+        return count;
+    }
+
     // A quiet spacecraft can take more than 42 days to fill the rolling
     // history. Exclude only whole, time-expired visits before partitioning.
     static std::size_t recent(std::vector<Point>& complete, double utc, double gap) {

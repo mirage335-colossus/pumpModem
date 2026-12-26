@@ -3,6 +3,8 @@
 #include "datapump/satellite/storage.hpp"
 
 #include <chrono>
+#include <cmath>
+#include <algorithm>
 
 namespace datapump::satellite {
 
@@ -10,18 +12,65 @@ struct ObservedOrbit {
     Orbit orbit;
     double verified;
     double reference_hz=0,bias_hz=0;
+    // Elapsed baseline actually checked against this frozen orbit and
+    // RF intercept, and the worst qualifying arc RMS on that baseline.
+    double tested_span_seconds=0,tested_error_hz=0;
 };
 
 inline constexpr double observed_lifetime(int norad) {
     return (norad==44909||norad==7530||norad==24278?7.:2.)*86400.;
 }
+// Quadratic displacement scenarios, in km/day². These are engineering
+// priors, not covariance estimates. See the publication replay and scope
+// limits in docs/satellite-tunnel.md. Never infer quiet ISS dynamics from
+// yesterday's good fit. For SONATE allow observed low drag to help only
+// after the same trajectory has passed independent later checks.
+inline constexpr double drift_curvature(int id) {
+    switch(id) {
+        case 7530: return .013;
+        case 44909: return .023;
+        case 24278: return .035;
+        case 25544: return 1.;
+        case 59112: return 1.9;
+        default: return 2.;
+    }
+}
+
+inline bool observed_evidence_valid(const ObservedOrbit& f) {
+    return (f.tested_span_seconds==0. && f.tested_error_hz==0.) ||
+        (f.tested_span_seconds>=1800. && f.tested_span_seconds<=f.verified &&
+         f.tested_error_hz>=0. && f.tested_error_hz<=30. && f.reference_hz>0.);
+}
+inline double checked_curvature(int id,const ObservedOrbit& f) {
+    const auto scale=id==59112&&f.tested_span_seconds>0.
+        ?std::clamp(std::abs(f.orbit.gp().bstar)/.00039,.1,2.):1.;
+    return drift_curvature(id)*scale;
+}
+inline double observed_expiry(int id,const ObservedOrbit& f) {
+    if(!observed_evidence_valid(f))return f.verified;
+    const double prior=observed_lifetime(id);
+    if(f.tested_span_seconds==0.)return f.verified+prior;
+    const double curve=checked_curvature(id,f);
+    // Stay within both the demonstrated baseline (discount noisier arcs)
+    // and a 50 km displacement scenario with 1 km initial uncertainty.
+    const double demonstrated=f.tested_span_seconds*std::min(1.,6./std::max(1.,f.tested_error_hz));
+    const double horizon=86400.*std::sqrt(49./curve);
+    return f.verified+std::max(prior,std::min(horizon,demonstrated));
+}
+inline bool observed_usable(int id,const ObservedOrbit& f,double utc) {
+    return f.verified>0.&&utc>=f.verified&&utc<253402300800.&&utc<observed_expiry(id,f);
+}
+// A much wider displacement is tolerable for a receive-only starting
+// hypothesis. Keep rejections at least as long as the fits they withdraw.
+inline double seed_horizon(int id) {
+    return 86400.*std::sqrt(400./(id==59112?.19:drift_curvature(id)));
+}
 // Both session exchange and persisted observations use these exact gates.
 bool observed_scope(const Predictions&);
 bool observed_reference(int norad,double hz);
-bool observed_current(int norad,double verified,double utc);
 // Expired checked fits can still initialize an independent new fit or
-// center receive acquisition for at most 14 days since verification.
-// This does not extend observed_current() or authorize transmission.
+// center receive acquisition within the wider spacecraft search horizon.
+// This does not extend observed_usable() or authorize transmission.
 bool observed_seed_current(int norad,double verified,double utc);
 
 // Complete, independently checked local fits are distinct from the catalog,

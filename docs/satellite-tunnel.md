@@ -153,9 +153,12 @@ Doppler residual within 8 Hz. Each reading gets a quarter to half the
 normal weight depending on the time separation. This is a conservative
 heuristic, not a measured variance. Training needs at least 12 equivalent
 readings. A pair that misses the fitted trajectory by more than 12 Hz
-vetoes the attempt. Pairs stay in memory and cannot confirm a pass,
-renew a model, suppress a probe or enter a saved observation history.
-Two later, complete passes must still verify the frozen prediction.
+vetoes the attempt. Two later complete passes must still verify a new
+prediction. Pairs stay in memory. They cannot suppress a probe or enter
+the saved observation history. For renewal only, two distinct pairs that
+agree with the frozen trajectory and its fixed intercept within 6 Hz can
+contribute one sparse credit. At most two such credits count and at least
+two independent, confirmed moving arcs are still required.
 
 On a steep arc, a few seconds of phase error can spoil a constant-offset
 test. Five spaced bursts with falling RF and distinct physical audio can
@@ -179,32 +182,81 @@ training improvement. Each later pass must beat both the ordinary fit and
 the fixed published drag by the solver's stricter margin, with under 10 Hz
 RMS. Sparse pairs cannot establish new drag. These limits are engineering
 choices. Apparent drag can include other modeling errors.
-Tunnel can also confirm an unchanged publication at least six days old when
-each arc spans at least 80 Hz and agrees to under 3.91 Hz RMS. Its original
-epoch stays intact. A receive offset applies only to the measured downlink.
+Once half of the estimated publication lifetime has elapsed, Tunnel
+can confirm the unchanged publication when
+each arc spans at least 80 Hz and agrees to under 3.91 Hz RMS. A packet
+service also has a six-pass check. The first five arcs must each have
+at least six readings over 40 seconds under 10 Hz RMS. The last may
+instead have three readings over 70 seconds under 6 Hz RMS. Every arc
+must show at least 80 Hz movement and at least one independent check must
+still be below 3.91 Hz. The intercept comes only from training and both
+later passes are held out. This confirms the original elements and epoch.
+It never relaxes the tests for changing orbital parameters. A receive offset applies only to the measured downlink.
 An independent direct beacon can support a timing-only correction if the full
 fit fails. The map, pass list, scheduling and live Doppler tracking use the
 same checked trajectory. An orbit change requires review of an armed plan.
 
-A local orbit for ISS, SONATE-2 or AO-129 expires two days after verification.
-Renewal requires two subsequent moving arcs with at least six samples over
-40 seconds, more than 80 Hz excursion and under 10 Hz RMS on each.
-A sparse FM pass with at least three measurements spanning 70 seconds,
-over 80 Hz excursion and under 6 Hz RMS earns half as much credit. A pass
-that later becomes dense counts once. A later
-arc exceeding 30 Hz RMS with at least four samples over 15 seconds retires
-the fit. Uncorrected elements remain limited to seven days for live TX.
-After expiry, the last verified trajectory can help aim the receiver and
-initialize a new fit for up to 14 days from its original check. A frozen
-trajectory may regain validity only after fresh checks on separate passes
-after expiry. Its original carrier bias is held fixed. A provisional model
-of rapidly changing motion can also guide short-term reception. Neither
-kind of hint authorizes transmission. An independently rejected fit
-cannot serve as a hint. The approved exchange must fit within the
-prediction's validity. A missed
-activation, a maneuver or a large prediction error can prevent acquisition.
-Keep [offline updates](matrix-satellite.md#import-and-save-local-predictions)
-available when possible. Data Pump itself makes no network requests.
+### Prediction confidence
+
+Use the model's **valid through** time when planning a send. A predicted
+pass can remain useful for listening after the confidence needed for a
+whole message has expired. The program checks the whole planned train
+and checks the prediction again before keying. Auto pages reserve time at
+both edges before choosing the divider and number of repair exchanges.
+The allowance is one second for clock skew plus the estimated displacement
+(up to 50 km) and station radius divided by 7.5 km/s. This is an along-track
+approximation for LEO. Grazing passes and local obstructions can still cost
+more. The optional obstruction setting is additional.
+
+[Prediction lifetimes](../include/datapump/satellite/observed.hpp) use a
+displacement scenario of 1 km plus the larger of quadratic growth and, for
+published elements, recent orbital disagreement extrapolated linearly.
+The quadratic coefficients in km/day² are 1 for ISS, 1.9 for SONATE-2,
+0.013 for AO-7, 0.023 for RS-44, 0.035 for FO-29 and 2 for other spacecraft
+including AO-129. These engineering assumptions express how quickly we
+expect to lose the orbit. They are neither measured probabilities nor
+maneuver predictions. Use current elements whenever available.
+
+* For a publication alone, Tunnel budgets 50 km for a message and 100 km
+  for an isolated, near-peak maintenance packet. Without disagreement
+  this gives about 7 and 9.95 days for ISS, 5.08 and 7.22 for SONATE-2.
+  Disagreeing updates can shorten either window immediately. The extra
+  time applies only to the publication. A receive-only hint cannot
+  authorize a probe. Contradictory later motion withdraws the fit and
+  widens reception even when the displaced publication is recent.
+* Checked fits start with two days of confidence from verification,
+  or seven for RS-44, AO-7 and FO-29. A longer independent test interval
+  can extend this. The interval runs from the end of training through
+  the later checks, or between verifications on renewal. Above 6 Hz RMS
+  it is discounted by 6 divided by the qualifying error in Hz. Extension
+  stops at the 50 km scenario. For a checked SONATE-2 trajectory the
+  quadratic term scales by absolute BSTAR relative to 0.00039, bounded
+  between 0.1 and 2 times the default. The ISS retains a maneuver allowance
+  even after an uneventful interval. Numeric test span and error travel
+  with the checked prediction across modems and restarts. Older files
+  without this evidence receive the starting interval only.
+* Renewal needs four credits. Six measurements spanning at least 40 seconds
+  with over 80 Hz motion and under 10 Hz RMS give two credits. Three
+  packet measurements over at least 70 seconds with the same motion
+  and under 6 Hz RMS give one. A pass that becomes dense counts once.
+  Four or more samples over at least 15 seconds exceeding 30 Hz RMS retire
+  a model. The receiver can still use an expired, uncontradicted trajectory
+  as a starting point within a wider 400 km quadratic search budget
+  (about 20 days for ISS and up to 46 for SONATE-2). Fresh checks on
+  separate passes with a frozen intercept are required to reinstate it.
+
+For context, a comparison of [archived publications](../_ref/satellite/Astra-6.3/measurements/forecast-aging.tle)
+using the [overhead VHF comparison geometry](../tests/test_satellite_gp.cpp)
+compared older SGP4 predictions to the later publication near its epoch.
+For 74 ISS pairs about one week apart the median displacement was 42.8 km
+and median Doppler RMS 144 Hz. The 90th percentiles reached 1,094 km and
+3,018 Hz. At two weeks the medians for 71 pairs were 285 km and 901 Hz.
+A single SONATE-2 pair 5.002 days apart gave 48.5 km and 204 Hz.
+AO-129 lacks comparable coverage here. The [CelesTrak accuracy discussion](https://celestrak.org/columns/v04n05/index.php)
+explains why agreement between publications cannot establish true position.
+A missed activation, an abrupt maneuver or an incorrect clock can still
+prevent acquisition. Keep [offline updates](matrix-satellite.md#import-and-save-local-predictions)
+available. Data Pump itself makes no network requests.
 
 The Screensaver automatic file saving preference controls writes. With saving
 off, compatible modems can still share checked orbits and validated direct
@@ -232,7 +284,7 @@ checked full orbits produce new element pairs.
 Use **USB-D** for a conventional receiver. Each carrier measurement searches
 up to 700 Hz either side of the local prediction within the actual passband.
 If recent publications disagree enough to push the estimated error beyond
-700 Hz, Tunnel expands its search before the normal seven-day threshold.
+700 Hz, Tunnel expands its search before the publication's nominal expiry.
 With older uncorrected elements it revisits the expected frequency between
 12-second steps reaching ±3.6 kHz in 900 Hz increments. A receive hint
 keeps this wider search available and yields to the published pass when
@@ -300,34 +352,46 @@ Select **IC-7100 USB**, pin one available 1200-baud relay, choose Auto or
 stop listening or uncheck either control. Message and noise transmission
 need a separate approval after leaving probe mode.
 
-* After 48 hours without useful passive measurements, or 48 hours monitoring
-  without history, the controller can use every other eligible pass.
-  For a checked fit with less than a day left, the quiet requirement drops
-  to 12 hours if fewer than four complete later opportunities remain or
-  the fit is in its final 12 hours. The last complete chance can be the
-  first eligible pass. Consecutive eligible passes still cannot both be
-  probe passes. The pass must have valid predictions. Pending user work
-  takes priority.
-* A qualifying pass offers at most three separate single packets, around
-  40 seconds before peak, at peak and 40 seconds after. The fixed public
-  AX.25 status pattern includes the local callsign in the frame and a local
-  sequence number. It contains no draft, received bytes or authentication
-  data. No reply is decoded to decide the next transmission.
-* The radio must first listen quietly for 60 seconds. Detected outside
-  activity suppresses probes. After a first keying it ends the train.
-  Expected return intervals are excluded from the passive silence test.
-  These are timing assumptions. Overlapping or weak traffic can be missed.
-* A rolling 900-second budget charges twice each packet's rendered airtime
-  plus 250 ms before PTT, up to nine seconds total across targets in this
-  running instance. Failed attempts still consume their slots. This bounds
-  estimated use. Actual digipeater timing and other stations are unknown.
-  The radio listens to the delayed return with the USB-D VFO ready. Only
-  numeric signal measurements enter the same checks used for passive RF.
+The [SONATE-2 operator](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/)
+describes a half-duplex service with a greeting every two minutes during
+announced activations. [ISS service](https://www.ariss.org/contact-the-iss.html)
+can change configuration. Silence alone establishes neither service
+availability nor permission to transmit.
 
-Short-lived local fits can expire before the quiet interval ends. Probes
-cannot override expiry. In that case recovery needs fresh passive evidence
-or updated elements. A few scattered returns can help but cannot by
-themselves justify extending a prediction.
+* By default, wait for **three quiet monitored passes** of that spacecraft.
+  Each needs at least 60 seconds of usable live audio. Retuning, clock steps
+  and switching between ISS bands cannot create extra visits. If you have
+  already monitored three quiet passes, **Confirm 3 quiet passes** covers
+  the initial wait for one listening run. It cannot override known traffic.
+  This history resides in memory only.
+* A complete Tunnel reception or substantial outside activity resets the
+  count. The thresholds are three separate bursts within a minute, six
+  over a pass, or ten seconds of sustained activity. A partial Tunnel
+  reception protects the pass, including a 20-minute hold across restarts
+  of listening. Queued work takes priority. The radio must also listen
+  quietly for a minute on the current pass. Outside activity after keying
+  ends that train. Expected echo windows are excluded from external traffic
+  accounting. Weak or overlapping traffic can be missed.
+* While maintenance is needed, normally use every other eligible pass.
+  If too few complete opportunities remain for independent validation,
+  two consecutive attempts are allowed before a listening pass.
+  A complete packet arc or a checked trajectory with more than 36 hours
+  remaining suspends probes. Sparse returns can help without indefinitely
+  postponing another opportunity. A failed return never grants validity.
+* Up to 12 separately timed AX.25 status packets can fit around culmination.
+  Each has the station callsign, local sequence number and a fixed public
+  pattern. Slots are at least 12 seconds apart, allowing a wider span for
+  the first three returns. Timing comes from the pass forecast. Received
+  bytes never generate a reply, substitute packet or retry. Each transmit
+  must still fit the applicable prediction window.
+* Reserve twice the rendered duration plus 250 ms before PTT. The limit
+  is 36 equivalent seconds per rolling hour across all targets in this
+  application instance, with at most 1.35 seconds of audio per packet.
+  Failed attempts consume their reservation. These limits estimate use,
+  and actual relay airtime can differ. The radio listens for the delayed
+  return with USB-D ready. Small changes of receive dial help distinguish
+  moving RF from a fixed audio spur. Only numerical measurements enter
+  orbit fitting.
 
 ### Offline maintenance checks
 
@@ -404,23 +468,56 @@ page stripes at 48 dB-Hz without spread. This checks the software projection,
 not the physical IF response or field sensitivity of a specific receiver.
 
 The [single-packet experiment](../tests/test_tunnel_probe.cpp) renders
-three independently scheduled regenerated packets with moving RF, noise
-and different arrival phases. A shorter pattern missed the half-second
-measurement window. With the longer public pattern, all three returns
-contributed observations on each path. Worst errors were 1.34 Hz on
-USB-D and 1.31 Hz on IF, rounded up. No data decode was required.
+12 separately timed regenerated packets with moving RF, noise and
+different arrival phases. A shorter pattern missed the half-second
+measurement window. With the longer public pattern, all 12 returns
+contributed observations on each path. Worst errors were 1.18 Hz on
+USB-D and 1.15 Hz on IF, rounded up. No data decode was required.
+The earlier three-packet test gave 1.34 and 1.31 Hz respectively.
 
 The separate [probe-only orbit experiment](../tests/tunnel_probe_arc.hpp)
 assumes every permitted packet returns with exact numeric RF, a fixed
 +31 Hz offset, correct UTC and a one-second orbital phase displacement.
-At 69.65° N, 18.96° E, 42 packets in 39 visits reduced next-pass Doppler
-RMS from 16.62 to 0.03 Hz. Before the fixed-drag retry, the test required
+At 69.65° N, 18.96° E, 39 packets in 17 visits reduced next-pass Doppler
+RMS from 54.68 to 0.004 Hz. The earlier three-slot policy used 42 packets
+in 39 visits and reached a different pass, reducing RMS from 16.62 to
+0.03 Hz. Before the fixed-drag retry, the test required
 48 packets in 47 visits and reached a different pass, with RMS falling
 from 54.36 to 0.30 Hz. This was favorable geometry. In earlier trials,
 Cedar Park reached only 15 packets and six retained samples with either a one- or
 two-second displacement before the seven-day cutoff. At 64.84° N,
 147.72° W even 36 packets and 18 samples failed to qualify a fit.
-No time or validity gate was extended to force a result.
+Those earlier results do not establish a success rate for other sites.
+
+The [14-day return sweep](../tests/test_tunnel_probe_sweep.cpp) at that
+northern site checks all 81 passes peaking above 12° before incorporating
+that pass's samples. SONATE-2 is assumed active throughout. The synthetic
+trajectory differs by 0.018° in mean anomaly and 0.000002 rev/day, with
+a fixed +31 Hz carrier bias. The test uses rendered packet durations,
+350 ms turnaround, a fixed random draw per slot, accurate UTC and exact
+numeric RF when captured. A passive-only control with 120-second
+greetings yielded 250 returns and 81 valid passes. Packet motion history
+now spans 365 seconds to cover separated greetings and a missed burst.
+A busy-channel control transmitted nothing.
+
+| Assumed return probability | Sent | Returns in band | Whole passes valid | With local model |
+|---|---:|---:|---:|---:|
+| 0% | 228 | 0 | 28 | 0 |
+| 25% | 277 | 84 | 81 | 59 |
+| 50% | 196 | 104 | 81 | 59 |
+| 75% | 132 | 102 | 81 | 63 |
+| 90% | 104 | 95 | 81 | 67 |
+| 100% | 98 | 98 | 81 | 65 |
+
+A −4.80 dB planning margin translated through an illustrative 4 dB
+logistic scale gave 5.93% capture. Only 23 of 228 attempts returned,
+leaving four retained samples and the original 28 valid passes. This
+curve is uncalibrated. With fixed sampling around culmination and only
+the narrow confirmation test, even 100% returns had left 28 valid
+passes. Some arcs already agreed too closely to justify changing the
+orbit while others failed the strict test for retaining it unchanged.
+The six-pass check and varying the sampled portion of each visit address
+that case. These controlled trials do not predict live delivery.
 
 The [sparse ISS test](../tests/test_tunnel_sparse.cpp) gives the learner one
 full training pass, five two-burst visits and two complete later checks.
@@ -434,11 +531,15 @@ synthetic RF from a second publication and give the fitter only the first.
 For the December 19 and 24 SONATE-2 elements, BSTAR changed from 0.00031934
 to 0.00039162726. The earlier fit could help acquisition but failed to
 qualify for scheduling. On the tenth pass the checked fit reduced Doppler
-RMS from 960.66 to 3.64 Hz with a 0.13 s peak-time error. Denser sampling
-gave 996.54 to 0.11 Hz on pass eleven. Restart preserved the exact GP and
+RMS from 960.66 to 1.21 Hz. Denser sampling gave 996.54 to 0.15 Hz on
+pass eleven. Earlier sampling gave 3.64 Hz and 0.11 Hz respectively. Restart preserved the exact GP and
 expiry. For the January 8 and 15, 2024 ISS publications, the first six
 Cedar Park UHF passes missed the acquisition range. At 50° N, 150° W a VHF
 signal stayed in range and the unseen-pass error fell from 2,378 to 18.12 Hz.
+Three consecutive weekly ISS comparisons with independent later passes
+reduced VHF Doppler RMS from 312.29 to 10.23 Hz, 863.84 to 7.01 Hz and
+32.05 to 19.30 Hz. The last case improved by 40%, well short of the
+order-of-magnitude reduction in the first two.
 Separately a synthetic −0.00055 rev/day change invalidated the old ISS fit.
 Reacquisition reduced a later UHF error from 240.98 to 0.14 Hz. These
 experiments test responses to disagreement between models. They cannot
@@ -458,19 +559,41 @@ successful message delivery.
 
 | Timing and available signals | 30 days | 90 days | 365 days | Annual RMS | Late checks |
 |---|---:|---:|---:|---:|---:|
-| Auto clock, packets + beacon | 34/38 | 138/142 | 573/579 | 6.55 Hz | 26/28 |
-| Auto clock, packets only | 3/38 | 44/142 | 203/579 | 5.29 Hz | 15/28 |
-| Daily 25 ms RMS, packets + beacon | 34/38 | 138/142 | 566/579 | 8.19 Hz | 28/28 |
-| Daily 25 ms RMS, packets only | 3/38 | 41/142 | 201/579 | 7.60 Hz | 14/28 |
-| Uncorrected +18 ppm, packets + beacon | 28/38 | 91/142 | 153/579 | 44.65 Hz | 0/28 |
-| Uncorrected +18 ppm, packets only | 0/38 | 31/142 | 38/579 | 36.64 Hz | 0/28 |
+| Auto clock, packets + beacon | 34/38 | 138/142 | 571/579 | 7.18 Hz | 24/28 |
+| Auto clock, packets only | 16/38 | 109/142 | 516/579 | 5.64 Hz | 24/28 |
+| Daily 25 ms RMS, packets + beacon | 34/38 | 135/142 | 563/579 | 9.84 Hz | 28/28 |
+| Daily 25 ms RMS, packets only | 16/38 | 107/142 | 493/579 | 6.18 Hz | 24/28 |
+| Uncorrected +18 ppm, packets + beacon | 29/38 | 123/142 | 156/579 | 39.41 Hz | 0/28 |
+| Uncorrected +18 ppm, packets only | 0/38 | 38/142 | 44/579 | 31.03 Hz | 0/28 |
 
-Packet traffic occurs every third day before reception losses. Even a
-perfect renewal at the last scheduled sample of every captured packet pass
-could cover only **255 of 579** checks within the 48-hour lifetime.
-This bound applies to this passive schedule alone. The packet-only gain
-is modest. Long silences still require another usable service or fresh
-published elements.
+Packet traffic occurs every third day before reception losses. Previously,
+even perfect renewal at the last scheduled sample of every captured packet
+pass could cover only 255 of 579 checks within 48 hours. Auto clock then
+gave 203 packet-only checks and 573 combined. Allowing demonstrated
+stability to carry through quiet periods gave 516 and 571 respectively.
+Other changes include packet collection, pass selection and validation,
+so the difference cannot be attributed to a single change.
+
+A separate check plans a five-byte Auto page two minutes before rise.
+It uses the host clock for TX, the corrected receive timeline for the RF
+samples and a 5° cutoff for forecast and independent truth. A success
+requires a schedule that still has a valid prediction at the last exchange
+and lies entirely within the corresponding actual pass. With Auto clock,
+**567/579** combined and **516/579** packet-only plans passed. An early
+run without edge reserves had 567 prediction-valid combined plans but
+only 490 fitting the actual pass. That diagnostic also used the receive
+clock for both paths. The denominators count opportunities for an ideal
+planner with the same rate and link budget. These are geometry and timing
+checks. No payload reception or digipeater service is assumed for scoring.
+
+With daily 25 ms timing and packets alone, probes raised eligible peak
+checks from 493 to 504. Of 263 attempts, 53 returned, 156 encountered an
+offline relay and 54 were lost. With a beacon the count rose from 563 to
+573, with 77 captures, 384 offline and 84 losses from 545 attempts.
+The annual trial models quiet passes and capture loss. The separate
+14-day test exercises the live monitoring counter. When clock drift went
+uncorrected, adding probes reduced the combined result from 156 to 141.
+Probes cannot replace a usable time reference.
 
 The [clock replay](../tests/tunnel_clock_replay.hpp) drives the production
 estimator, approval logic and Tunnel capture timeline with a +18 ppm host,
@@ -488,13 +611,13 @@ permitted step. The controller refuses excessive corrections.
 Earlier fixed-drag tests with 25 ms timing gave 559 combined and 200
 packet-only checks. In that packet-only run 69 probes yielded 28 captures.
 Two short returns displaced better sampled passes, reducing availability
-to 194 checks. The revised simulation uses forecast slots, delayed returns
-and echo exclusion, and charges attempts during spacecraft outages.
+to 194 checks. The subsequent three-packet simulation used forecast slots, delayed returns
+and echo exclusion, and charged attempts during spacecraft outages.
 With 25 ms timing and packets alone, 171 attempts produced 73 captures,
 18 offline attempts and 80 losses. With the beacon, 192 attempts gave
 35 captures, 96 offline and 61 lost. Counts matched passive reception in
 each case after protecting dense history. Probes remain optional and off
-by default. No general benefit was demonstrated.
+by default. That run demonstrated no general benefit.
 
 Before the fixed-drag retry, timed packet-only availability was 0/142
 and 85/579. Eleven of the first 15 attempts failed during training and

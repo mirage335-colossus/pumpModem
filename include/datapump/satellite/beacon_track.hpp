@@ -66,8 +66,12 @@ public:
 
     // physical_audio is measured against the actual receiver dial at the
     // peak time. A virtually dechirped tone cannot serve as this witness.
+    // A regenerated packet service can emit isolated greetings 120 s
+    // apart. Keep enough same-pass history for three, even with one loss.
+    static constexpr double packet_window=365.;
     Motion observe(double utc, double rf, double predicted, bool wide_scan=false,
-                   std::optional<double> physical_audio={},std::optional<double> peak_db={}) {
+                   std::optional<double> physical_audio={},std::optional<double> peak_db={},
+                   bool packet_service=false) {
         onset_.reset();
         if (!std::isfinite(utc) || utc<0 || !valid_rf(rf) || !valid_rf(predicted))
             return Motion::provisional;
@@ -76,7 +80,8 @@ public:
             history_.clear();
             scanning_=wide_scan;
         }
-        while (!history_.empty() && utc-history_.front().utc>window)
+        const double span=packet_service&&!wide_scan?packet_window:window;
+        while (!history_.empty() && utc-history_.front().utc>span)
             history_.pop_front();
 
         if (wide_scan || (physical_audio&&!std::isfinite(*physical_audio))) physical_audio.reset();

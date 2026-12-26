@@ -21,7 +21,7 @@ struct Settings {
     unsigned divider=0,power_percent=100; // zero selects by pass
     double volume=1;
     bool live=false,approved=false,echo=false,save_predictions=false;
-    bool probes=false,wide_if=false,if_inverted=false;
+    bool probes=false,prior_quiet=false,wide_if=false,if_inverted=false;
     unsigned vlf_converter_hz=0;
     tunnel::DownlinkConfig downlink;
     unsigned pass_percent=0;
@@ -98,6 +98,8 @@ struct CaptureClock {
 struct Memory {
     ClockLink clock;
     MaintenanceProbe probes;
+    // Session-only, per spacecraft, shared by its alternate frequencies.
+    std::map<int,ProbeWatch> watch;
     Outgoing tx;
     tunnel::Mission mission;
     // Only the serial DSP worker touches these receivers. The UI can retire
@@ -137,7 +139,8 @@ struct Schedule {
 // Input passes are chronological. The simulation substitutes its local
 // reference window, using exactly the same rate and page selection.
 Schedule schedule(const Settings&,const tunnel::Relay&,std::span<const satellite::Pass>,
-                  double ready,std::size_t bytes,bool file,const Outgoing* resume=nullptr,bool noise=false);
+                  double ready,std::size_t bytes,bool file,const Outgoing* resume=nullptr,bool noise=false,
+                  const tunnel::Mission* predictions=nullptr);
 bool blocked_in_simulation(const Settings&,const Schedule&,std::size_t index);
 std::string time_label(double utc);
 void run(Job,Memory&,matrix_ui::SatelliteHardware,const Events&,std::stop_token);

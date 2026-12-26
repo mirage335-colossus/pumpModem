@@ -67,8 +67,11 @@ const Screen& definitions() {
                 "Use narrow USB-D or the IC-7100 wide IF output centered at 12 kHz. Select inverted IF if the receiver reverses the spectrum."),
                 {0,y,176,28});
             place(setting(Kind::toggle,Field::tunnel_probes,page,"Active probes",
-                "Choose a specific active relay and fixed power. Confirm permission with Approved live, arm probes and start Listen. After prolonged silence, occasional single public packets can elicit a downlink for tracking. Stop listening to disarm."),
+                "Choose a specific active relay and fixed power. Confirm permission with Approved live, arm probes and start Listen. After three quiet monitored passes on this relay without a received Tunnel message, and when passive RF is insufficient, a quiet minute can allow up to 12 short APRS packets across the pass for Doppler measurements. Probes pause for outside activity and in-progress Tunnel reception. Stop listening to disarm."),
                 {184,y,170,28});
+            place(setting(Kind::toggle,Field::tunnel_prior_quiet,page,"Confirm 3 quiet passes",
+                "Check only if you have already monitored three quiet passes on this relay without a Satellite Tunnel message. This one-use confirmation skips the initial three-pass monitored wait and is consumed when Listen starts. Check again for a later run. A recent or in-progress Tunnel reception still blocks probes. The checkbox is cleared if probes or approval are turned off or the relay changes, and is disabled while a job is running."),
+                {184,y+31,170,20});
             place(setting(Kind::choice,Field::tunnel_vlf,page,"VLF converter",
                 "Leave Off for direct reception. For VLF time signals below the radio's tuning range, choose the offset of an external VLF-only upconverter. Other bands use direct reception."),
                 {362,y,166,28});

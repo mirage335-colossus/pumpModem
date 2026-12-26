@@ -7,10 +7,10 @@
 namespace datapump::gui::tunnel_ui {
 namespace {
 using Clock = ProbeMonoClock;
-constexpr double slot_offset_seconds[3] = {-40., 0., 40.};
+constexpr double spacing_seconds=12.;
 constexpr double slot_lateness_seconds = 5.;
 constexpr double keyed_guard_seconds = .25;
-constexpr double last_return_seconds = slot_offset_seconds[2]+slot_lateness_seconds+6.;
+constexpr double tail_seconds=slot_lateness_seconds+6.;
 
 bool usable_callsign(std::string_view call) {
     // Match the session's live station requirements and reject identifiers the
@@ -58,51 +58,104 @@ ProbeBlock base_block(const ProbeContext& c) {
     if(!c.prediction_valid||!std::isfinite(c.utc_now))return ProbeBlock::invalid_prediction;
     if(!supported(tunnel::relay(c.relay_id))) return ProbeBlock::unsupported_relay;
     if(!usable_callsign(c.callsign)) return ProbeBlock::invalid_station;
-    const auto quiet = c.window == ProbeContext::Window::ordinary
-        ? MaintenanceProbe::evidence_quiet_seconds : MaintenanceProbe::preventive_quiet_seconds;
-    if(c.useful_passive_rf_age_seconds) {
-        if(!std::isfinite(*c.useful_passive_rf_age_seconds) ||
-           *c.useful_passive_rf_age_seconds < quiet)
-            return ProbeBlock::recent_activity;
-    } else if(!std::isfinite(c.monitor_age_seconds) ||
-              c.monitor_age_seconds < quiet) {
-        return ProbeBlock::insufficient_monitor_history;
-    }
     if(c.active_user_job || c.scheduled_user_job) return ProbeBlock::user_job;
+    if(c.recent_traffic) return ProbeBlock::recent_traffic;
+    if(c.receiving_tunnel) return ProbeBlock::receiving_tunnel;
+    if(!c.prior_quiet&&c.quiet_passes<MaintenanceProbe::quiet_passes_required)
+        return ProbeBlock::insufficient_monitor_history;
+    if(c.enough_data)return ProbeBlock::enough_data;
+    // A passive observation can veto the current minute. A single hit on
+    // a previous pass need not rule out an entire day of maintenance.
+    if(c.useful_passive_rf_age_seconds &&
+       (!std::isfinite(*c.useful_passive_rf_age_seconds)||
+        *c.useful_passive_rf_age_seconds<MaintenanceProbe::minimum_pass_quiet_seconds))
+        return ProbeBlock::recent_activity;
     return ProbeBlock::none;
 }
 
-bool valid_probe_arc(const ProbeContext& c) {
-    const double first = c.pass_peak_utc + slot_offset_seconds[0];
-    const double last = c.pass_peak_utc + slot_offset_seconds[2];
-    return first >= c.pass_start_utc + MaintenanceProbe::minimum_pass_quiet_seconds &&
-        last <= c.pass_end_utc &&
-        last - first <= 90. && c.utc_now >= c.pass_start_utc && c.utc_now <= c.pass_end_utc;
+// Allow one minute for actual listening and leave room for the last echo.
+// Short passes can still supply a sparse check if they span at least 80 s.
+unsigned capacity(double start,double peak,double end,double expiry) {
+    if(expiry>0.)end=std::min(end,expiry);
+    const double half=std::min(peak-start-MaintenanceProbe::minimum_pass_quiet_seconds,
+                               end-peak-tail_seconds);
+    if(!(half>=40.))return 0;
+    return 1+unsigned(std::min(double(max_probe_slots-1),std::floor(2.*half/spacing_seconds)));
 }
 } // namespace
 
-void ProbeContext::maintenance_window(const tunnel::Forecast& forecast) {
-    window = Window::ordinary;
-    // A 48-hour silence test alone would never allow preventive work on
-    // a 48-hour fit. Use at most the final day, inside the 24-hour pass
-    // forecast. Neither a published orbit nor an RX-only seed qualifies.
-    const auto remaining = forecast.valid_until_utc - pass_peak_utc;
-    if(!forecast.observed || !std::isfinite(remaining) || remaining > 86400. ||
-       remaining <= last_return_seconds || pass_end_utc < pass_peak_utc + last_return_seconds)
-        return;
-    unsigned later = 0;
-    for(const auto& p : forecast.passes) {
-        if(p.start_utc > pass_end_utc &&
-           p.peak_utc + slot_offset_seconds[0] >= p.start_utc + MaintenanceProbe::minimum_pass_quiet_seconds &&
-           p.peak_utc + last_return_seconds <= p.end_utc &&
-           p.peak_utc + last_return_seconds < forecast.valid_until_utc)
-            ++later;
+void ProbeWatch::busy() {
+    interrupted=known_busy=true;
+    quiet=0;
+}
+
+void ProbeWatch::monitor_pass(double peak_utc,Time now,bool usable,double external) {
+    if(!std::isfinite(peak_utc)||peak_utc<=0.) return;
+    // A new fit or clock step can move the predicted peak. Neither that
+    // nor switching ISS channels can manufacture an additional visit.
+    if(!pass_start || (peak_utc>peak+1800. && now-*pass_start>std::chrono::minutes(30))) {
+        if(pass_start && !interrupted && listened>=MaintenanceProbe::minimum_pass_quiet_seconds) {
+            quiet=std::min(quiet+1,MaintenanceProbe::quiet_passes_required);
+            if(quiet==MaintenanceProbe::quiet_passes_required)known_busy=false;
+        }
+        peak=peak_utc;
+        pass_start=now;
+        interrupted=protected_rx(now);
+        listened=0.;
+        bursts=0;
+        starts={};
+        last_audio.reset();
     }
-    // Four future passes give the alternating plan two more chances to
-    // supplement passive checks. Wait if those are available, except in
-    // the last half day when the next quiet stretch may exhaust the fit.
-    if(!later) window = Window::final_opportunity;
-    else if(later < 4 || remaining <= 12. * 3600.) window = Window::preventive;
+    if(!usable || std::abs(peak-peak_utc)>1800.) {last_audio.reset();return;}
+    if(last_audio && now>*last_audio && now-*last_audio<=std::chrono::seconds(2))
+        listened+=std::chrono::duration<double>(now-*last_audio).count();
+    last_audio=now;
+    if(!(external>last_rf && std::isfinite(external) && std::abs(external-peak)<1800.))return;
+    // Overlapping detector windows on one burst are not separate packets.
+    if(!bursts || external-last_rf>=4.) {
+        starts[bursts%3]=burst_start=external;
+        ++bursts;
+    }
+    last_rf=external;
+    if(bursts>=6 || (bursts>=3 && external-starts[bursts%3]<=60.) ||
+        external-burst_start>=10.)busy();
+}
+
+void ProbeWatch::received(Time now,bool complete) {
+    progress=now;
+    interrupted=true;
+    if(complete)busy();
+}
+bool ProbeWatch::protected_rx(Time now) const {
+    // Even a single stripe protects the remaining LEO pass across a
+    // retune or stop/start. A partial assembly can outlive the pass.
+    return progress && now-*progress<std::chrono::minutes(20);
+}
+void ProbeWatch::apply(ProbeContext& c) const {
+    c.quiet_passes=quiet;
+    c.recent_traffic=known_busy;
+    c.receiving_tunnel=protected_rx(c.mono_now);
+}
+
+void ProbeContext::maintenance_window(const tunnel::Forecast& forecast) {
+    window=Window::ordinary;
+    valid_until_utc=forecast.probe_until_utc>0.?forecast.probe_until_utc:forecast.valid_until_utc;
+    // Reserve the full later checks required by the frozen model.
+    // Two half-credits make one dense visit. Count only complete future
+    // opportunities through expiry, leaving headroom for missed returns.
+    remaining_passes=forecast.observed ? (5-std::min(4u,forecast.renewal_credit))/2 :
+        5-std::min(4u,forecast.training_passes);
+    const auto remaining=valid_until_utc-pass_peak_utc;
+    enough_data=forecast.packet_arc_ready ||
+        (forecast.observed && remaining>36.*3600.);
+    if(!std::isfinite(remaining)||remaining<=0.||
+       !capacity(pass_start_utc,pass_peak_utc,pass_end_utc,valid_until_utc))return;
+    if(!forecast.observed && remaining>2.*86400.)return;
+    unsigned later=0;
+    for(const auto& p:forecast.passes)
+        if(p.start_utc>pass_end_utc&&capacity(p.start_utc,p.peak_utc,p.end_utc,valid_until_utc))++later;
+    if(later<remaining_passes)window=Window::final_opportunity;
+    else if(later<2*remaining_passes || remaining<=12.*3600.)window=Window::preventive;
 }
 
 void MaintenanceProbe::expire(ProbeMonoClock::time_point now) {
@@ -125,6 +178,13 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
     status.available_equivalent_seconds = std::max(0., maximum_duty_fraction * rolling_window_seconds -
                                                          status.rolling_equivalent_seconds);
     if(auto b = base_block(c); b != ProbeBlock::none) {
+        if(b==ProbeBlock::recent_traffic)
+            cadence_[tunnel::relay(c.relay_id)->norad].consecutive=0;
+        if(pass_&&pass_->id==c.pass_id&&pass_->relay==c.relay_id) {
+            pass_->quiet_started=false;
+            if(pass_->transmitted || c.receiving_tunnel || c.recent_traffic || c.enough_data)
+                pass_->next=unsigned(pass_->slots.size());
+        }
         status.block = b;
         return status;
     }
@@ -133,31 +193,52 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
            !std::isfinite(c.pass_start_utc) || !std::isfinite(c.pass_peak_utc) ||
            !std::isfinite(c.pass_end_utc) || c.pass_id == 0 ||
            !(c.pass_start_utc <= c.pass_peak_utc && c.pass_peak_utc <= c.pass_end_utc) ||
-           !valid_probe_arc(c)) {
+           c.utc_now<c.pass_start_utc||c.utc_now>c.pass_end_utc||
+           !capacity(c.pass_start_utc,c.pass_peak_utc,c.pass_end_utc,c.valid_until_utc)) {
             status.block = ProbeBlock::invalid_prediction;
             return status;
         }
-        // A repeated update for the same pass is idempotent. Alternation is
-        // global to this controller, so two selected relays cannot each spend
-        // a separate full probe cadence.
+        // Both bands of the ISS share one cadence. Airtime is shared by
+        // all spacecraft. Re-arming must not restart the current train.
+        auto& cadence=cadence_[tunnel::relay(c.relay_id)->norad];
         const auto key = std::pair{c.pass_id, std::string(c.relay_id)};
-        if(std::ranges::find(seen_passes_, key) != seen_passes_.end()) {
+        if(std::ranges::find(seen_passes_, key) != seen_passes_.end() ||
+           (cadence.peak && (c.pass_peak_utc<=cadence.peak+1800. ||
+                             c.mono_now-cadence.first_seen<=std::chrono::minutes(30)))) {
             status.block = ProbeBlock::no_probe_pass;
             return status;
         }
         PassState p;
         p.id = c.pass_id;
         p.relay = std::string(c.relay_id);
-        // Start with a listening pass unless this is the final complete
-        // chance before expiry. Never schedule consecutive eligible passes.
-        p.probe_pass = have_eligible_pass_ ? !last_probe_pass_
-            : c.window == ProbeContext::Window::final_opportunity;
-        have_eligible_pass_ = true;
-        last_probe_pass_ = p.probe_pass;
-        for(unsigned i = 0; i < 3; ++i) {
-            p.slots_utc[i] = c.pass_peak_utc + slot_offset_seconds[i];
-            p.slots[i] = c.mono_now + std::chrono::duration_cast<Clock::duration>(
-                std::chrono::duration<double>(p.slots_utc[i] - c.utc_now));
+        // Normally alternate. If waiting would exhaust the remaining
+        // validation opportunities allow a second pass, then listen.
+        const bool scarce=c.window==ProbeContext::Window::final_opportunity;
+        p.probe_pass = cadence.consecutive < (scarce?2u:1u);
+        cadence={p.probe_pass?cadence.consecutive+1:0,c.pass_peak_utc,c.mono_now};
+        if(p.probe_pass) {
+            const auto n=capacity(c.pass_start_utc,c.pass_peak_utc,c.pass_end_utc,c.valid_until_utc);
+            const double end=c.valid_until_utc>0.?std::min(c.pass_end_utc,c.valid_until_utc):c.pass_end_utc;
+            const double before=c.pass_peak_utc-c.pass_start_utc-minimum_pass_quiet_seconds;
+            const double after=end-tail_seconds-c.pass_peak_utc;
+            // Give the first three returns enough leverage for a
+            // 70-second sparse check when geometry permits. Spreading
+            // them across the peak also avoids sampling just one flank.
+            const double step=std::clamp((before+after-(n-3)*spacing_seconds)/2.,
+                                         spacing_seconds,36.);
+            const double span=2.*step+(n-3)*spacing_seconds;
+            // Vary the sampled flank across visits using only the scheduled
+            // peak. Identical early returns at every peak provide little
+            // diversity for separating orbit phase from oscillator bias.
+            const double phase=std::fmod(std::floor(c.pass_peak_utc/60.),3.);
+            const double lead=std::clamp(step*(.5+.75*phase),span-after,std::max(before,span-after));
+            for(unsigned i=0;i<n;++i) {
+                const auto utc=c.pass_peak_utc-lead+std::min(i,2u)*step+
+                    (i>2?(i-2)*spacing_seconds:0.);
+                p.slots_utc.push_back(utc);
+                p.slots.push_back(c.mono_now+std::chrono::duration_cast<Clock::duration>(
+                    std::chrono::duration<double>(utc-c.utc_now)));
+            }
         }
         pass_ = std::move(p);
         seen_passes_.push_back(key);
@@ -166,6 +247,10 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
     auto& p = *pass_;
     status.planned = p.probe_pass;
     status.planned_utc = p.slots_utc;
+    // Missing an early slot cannot shift or duplicate any later packet.
+    while(p.next<p.slots.size() &&
+          std::chrono::duration<double>(c.mono_now-p.slots[p.next]).count()>slot_lateness_seconds)
+        ++p.next;
     status.next_slot = p.next;
     if(!p.probe_pass) {
         status.block = ProbeBlock::no_probe_pass;
@@ -178,7 +263,7 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
     if(c.other_station_activity) {
         p.quiet_started = false;
         // Busy after key-up ends this train. Never retry a missed slot.
-        if(p.next)p.next=p.slots.size();
+        if(p.transmitted)p.next=p.slots.size();
         status.block = ProbeBlock::busy;
         return status;
     } else if(c.utc_now >= c.pass_start_utc) {
@@ -217,7 +302,7 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
 std::optional<ProbeFrame> MaintenanceProbe::prepare(const ProbeContext& c, unsigned slot) {
     const auto status = update(c);
     if(status.block != ProbeBlock::none || !pass_ || !pass_->probe_pass || slot != pass_->next ||
-       slot >= pass_->used.size() || pass_->used[slot]) return {};
+       slot >= pass_->slots.size()) return {};
     if(next_sequence_ == 0) return {};
     const auto* r = tunnel::relay(c.relay_id);
     if(!supported(r)) return {};
@@ -237,7 +322,7 @@ std::optional<double> MaintenanceProbe::reserve(const ProbeContext& c, unsigned 
                                                 double actual_pcm_seconds) {
     const auto frame = prepare(c, slot);
     if(!frame || frame->sequence != sequence || !std::isfinite(actual_pcm_seconds) ||
-       actual_pcm_seconds <= 0 || actual_pcm_seconds > 5.) return {};
+       actual_pcm_seconds <= 0 || actual_pcm_seconds > 1.35) return {};
     const double charge = 2. * actual_pcm_seconds + keyed_guard_seconds;
     expire(c.mono_now);
     if(spent() + charge > maximum_duty_fraction * rolling_window_seconds + 1.e-9) return {};
@@ -245,8 +330,8 @@ std::optional<double> MaintenanceProbe::reserve(const ProbeContext& c, unsigned 
     // Reserve before the caller keys the radio: any subsequent PTT/audio
     // failure still consumes this budget entry and this slot; no response-
     // triggered retry. The actual PCM duration is charged here.
-    const unsigned claimed_slot = pass_->next++;
-    pass_->used[claimed_slot] = true;
+    pass_->transmitted=true;
+    ++pass_->next;
     next_sequence_ = next_sequence_ >= 999999u ? 0u : next_sequence_ + 1u;
     charges_.push_back({c.mono_now, charge});
     return charge;
@@ -263,10 +348,13 @@ std::string_view probe_block_text(ProbeBlock b) {
         case ProbeBlock::unsupported_relay: return "Relay does not support approved 1200 baud packet";
         case ProbeBlock::invalid_station: return "Configure a valid station callsign";
         case ProbeBlock::recent_activity: return "Recent useful passive RF activity suppresses probes";
-        case ProbeBlock::insufficient_monitor_history: return "More passive monitoring needed before probes";
+        case ProbeBlock::insufficient_monitor_history: return "Waiting for three monitored quiet passes";
+        case ProbeBlock::recent_traffic: return "Traffic observed · waiting for three new quiet passes";
+        case ProbeBlock::receiving_tunnel: return "Protecting Tunnel reception";
+        case ProbeBlock::enough_data: return "Sufficient Doppler evidence for now";
         case ProbeBlock::busy: return "Other-station activity suppresses this probe slot";
         case ProbeBlock::user_job: return "A user transmission or scheduled job has priority";
-        case ProbeBlock::no_probe_pass: return "This is not the alternating probe pass";
+        case ProbeBlock::no_probe_pass: return "Listening pass between probe trains";
         case ProbeBlock::quiet_listen: return "Listen quietly for at least 60 seconds in this pass";
         case ProbeBlock::outside_slot: return "Probe slot is not open or has passed";
         case ProbeBlock::slot_already_used: return "No more slots remain in this preplanned train";
