@@ -1,0 +1,320 @@
+DERIVED CALCULATION: present Matrix Modem coded-MFSK layout, re-implemented from source.
+Geometry and planning formulas only. Not a reception result. See the docstring for sources.
+
+====================================================================================================
+0. Self-check against the repository's own table (tests/matrix_interleave_survival.hpp, lines 27-33)
+====================================================================================================
+40 copies, 62.5 Bd, 16 ms tones, 1,280 tones per word; message lengths 1 to 28 words;
+minimum intact tones per word by the width of the group that holds the word:
+  blackout   width 1       2       3       4       5       6       7
+      5 s      966    1122    1174    1200    1216    1226    1234
+     10 s      654     966    1070    1122    1154    1174    1189
+     20 s       29     654     862     966    1029    1070    1100
+     30 s        0     341     654     810     904     966    1011
+     60 s        0       0      29     341     529     654     743
+Every word of every message length reproduces the table: yes
+
+====================================================================================================
+1. Group width rule (modem.hpp lines 310-326): which term limits the width
+====================================================================================================
+width = max(1, min(lanes, by_visits, budget // word_samples)); FHSS, non-coded profiles -> 1
+waveform   looks copies   tone s   word s hop ms budget s lanes visits budget width   span s  limiting term
+mid_15_62      1      1    0.016     0.51      4   143.36     4    280    280     4     2.05  lanes
+mid_15_62      1      2    0.016     1.02      4   143.36     4    140    140     4     4.10  lanes
+mid_15_62      1      3    0.016     1.54      4   143.36     4     93     93     4     6.14  lanes
+mid_15_62      1      4    0.016     2.05      4   143.36     4     70     70     4     8.19  lanes
+mid_15_62      1      5    0.016     2.56      4   143.36     5     56     56     5    12.80  lanes
+mid_15_62      1      6    0.016     3.07      4   143.36     6     46     46     6    18.43  lanes
+mid_15_62      1      7    0.016     3.58      4   143.36     7     40     40     7    25.09  lanes
+mid_15_62      1      8    0.016     4.10      4   143.36     7     35     35     7    28.67  lanes
+mid_15_62      1     10    0.016     5.12      4   143.36     7     28     28     7    35.84  lanes
+mid_15_62      1     14    0.016     7.17      4   143.36     7     20     20     7    50.18  lanes
+mid_15_62      1     20    0.016    10.24      4   143.36     7     14     14     7    71.68  lanes
+mid_15_62      1     28    0.016    14.34      4   143.36     7     10     10     7   100.35  lanes
+mid_15_62      1     30    0.016    15.36      4   143.36     7      9      9     7   107.52  lanes
+mid_15_62      1     40    0.016    20.48      4   143.36     7      7      7     7   143.36  lanes, visits, history budget
+mid_15_62      1     44    0.016    22.53      4   143.36     7      6      6     6   135.17  visits, history budget
+mid_15_62      1     56    0.016    28.67      4   143.36     7      5      5     5   143.36  visits, history budget
+mid_15_62      1     66    0.016    33.79      4   143.36     7      4      4     4   135.17  visits, history budget
+mid_15_62      1     70    0.016    35.84      4   143.36     7      4      4     4   143.36  visits, history budget
+mid_15_62      1     96    0.016    49.15      4   143.36     7      2      2     2    98.30  visits, history budget
+mid_15_62      1    128    0.016    65.54      4   143.36     7      2      2     2   131.07  visits, history budget
+mid_15_62      1    256    0.016   131.07      4   143.36     7      1      1     1   131.07  visits, history budget
+mid_15_62      2      1    0.032     1.02      8   286.72     4    280    280     4     4.10  lanes
+mid_15_62      2      4    0.032     4.10      8   286.72     4     70     70     4    16.38  lanes
+mid_15_62      2      6    0.032     6.14      8   286.72     6     46     46     6    36.86  lanes
+mid_15_62      2     14    0.032    14.34      8   286.72     7     20     20     7   100.35  lanes
+mid_15_62      2     28    0.032    28.67      8   286.72     7     10     10     7   200.70  lanes
+mid_15_62      2     56    0.032    57.34      8   286.72     7      5      5     5   286.72  visits, history budget
+mid_15_62      2     70    0.032    71.68      8   286.72     7      4      4     4   286.72  visits, history budget
+mid_15_62      4      1    0.064     2.05      8   286.72     7    280    140     7    14.34  lanes
+mid_15_62      4      3    0.064     6.14      8   286.72     7     93     46     7    43.01  lanes
+mid_15_62      4     10    0.064    20.48      8   286.72     7     28     14     7   143.36  lanes
+mid_15_62      4     35    0.064    71.68      8   286.72     7      8      4     4   286.72  history budget
+mid_15_62      4     70    0.064   143.36      8   286.72     7      4      2     2   286.72  history budget
+mid_15_62     10      1    0.160     5.12      8  1024.00     7    200    200     7    35.84  lanes
+mid_15_62     10      2    0.160    10.24      8  1024.00     7    100    100     7    71.68  lanes
+mid_15_62     10     10    0.160    51.20      8  1024.00     7     20     20     7   358.40  lanes
+mid_15_62     10     24    0.160   122.88      8  1024.00     7      8      8     7   860.16  lanes
+mid_15_62     10     25    0.160   128.00      8  1024.00     4      8      8     4   512.00  lanes
+mid_15_62     10     28    0.160   143.36      8  1024.00     4      7      7     4   573.44  lanes
+mid_15_62     10     44    0.160   225.28      8  1024.00     4      4      4     4   901.12  lanes, visits, history budget
+mid_15_62     10     50    0.160   256.00      8  1024.00     4      4      4     4  1024.00  lanes, visits, history budget
+mid_15_62     10     64    0.160   327.68      8  1024.00     4      3      3     3   983.04  visits, history budget
+mid_15_62     10    100    0.160   512.00      8  1024.00     4      2      2     2  1024.00  visits, history budget
+mid_15_62     20      1    0.320    10.24     16  1024.00     7    200    100     7    71.68  lanes
+mid_15_62     20     10    0.320   102.40     16  1024.00     7     20     10     7   716.80  lanes
+mid_15_62     20     25    0.320   256.00     16  1024.00     7      8      4     4  1024.00  history budget
+mid_15_62     20     50    0.320   512.00     16  1024.00     7      4      2     2  1024.00  history budget
+mid_15_62     40      1    0.640    20.48     16  1024.00     7    200     50     7   143.36  lanes
+mid_15_62     40      3    0.640    61.44     16  1024.00     7     66     16     7   430.08  lanes
+mid_15_62     40     10    0.640   204.80     16  1024.00     7     20      5     5  1024.00  history budget
+mid_15_62     40     25    0.640   512.00     16  1024.00     7      8      2     2  1024.00  history budget
+mid_15_62    160      1    2.560    81.92     16  1024.00     7    200     12     7   573.44  lanes
+mid_15_62    160      3    2.560   245.76     16  1024.00     7     66      4     4   983.04  history budget
+mid_15_62    160     12    2.560   983.04     16  1024.00     7     16      1     1   983.04  history budget
+mid_15_31      1      1    0.032     1.02      8   286.72     4    280    280     4     4.10  lanes
+mid_15_31      1     20    0.032    20.48      8   286.72     7     14     14     7   143.36  lanes
+mid_15_31      1     40    0.032    40.96      8   286.72     7      7      7     7   286.72  lanes, visits, history budget
+mid_15_31     10      1    0.320    10.24     16  1024.00     7    200    100     7    71.68  lanes
+mid_15_31     10     12    0.320   122.88     16  1024.00     7     16      8     7   860.16  lanes
+mid_15_31     10     25    0.320   256.00     16  1024.00     4      8      4     4  1024.00  lanes, history budget
+mid_15_31     40      1    1.280    40.96     32  1024.00     7    200     25     7   286.72  lanes
+mid_15_31     40      3    1.280   122.88     32  1024.00     7     66      8     7   860.16  lanes
+mid_15_31     40      6    1.280   245.76     32  1024.00     7     33      4     4   983.04  history budget
+mid_15_31     40     12    1.280   491.52     32  1024.00     7     16      2     2   983.04  history budget
+mid_15_31     40     25    1.280  1024.00     32  1024.00     7      8      1     1  1024.00  history budget
+mid_15_31    160      1    5.120   163.84     32  1024.00     7    200      6     6   983.04  history budget
+mid_15_31    160      3    5.120   491.52     32  1024.00     7     66      2     2   983.04  history budget
+budget s = history budget in seconds: 35,840 rows x hop below ten looks; min(128,000 rows x hop, 1,024 s) otherwise.
+span s   = width x word: the longest time over which one word's tones are spread.
+
+1b. Thresholds that follow from the rule, per waveform and look count (found by enumerating copies 1..256):
+waveform   looks  tone s budget s             width 7 up to          width >= 2 up to  width 1 from
+mid_15_62      1   0.016   143.36     40 copies     20.48 s    140 copies     71.68 s  141 copies (72.19 s)
+mid_15_62      2   0.032   286.72     40 copies     40.96 s    140 copies    143.36 s  141 copies (144.38 s)
+mid_15_62      4   0.064   286.72     20 copies     40.96 s     70 copies    143.36 s  71 copies (145.41 s)
+mid_15_62     10   0.160  1024.00     24 copies    122.88 s    100 copies    512.00 s  101 copies (517.12 s)
+mid_15_62     20   0.320  1024.00     14 copies    143.36 s     50 copies    512.00 s  51 copies (522.24 s)
+mid_15_62     40   0.640  1024.00      7 copies    143.36 s     25 copies    512.00 s  26 copies (532.48 s)
+mid_15_62     80   1.280  1024.00      3 copies    122.88 s     12 copies    491.52 s  13 copies (532.48 s)
+mid_15_62    160   2.560  1024.00      1 copies     81.92 s      6 copies    491.52 s  7 copies (573.44 s)
+mid_15_31      1   0.032   286.72     40 copies     40.96 s    140 copies    143.36 s  141 copies (144.38 s)
+mid_15_31      2   0.064   573.44     40 copies     81.92 s    140 copies    286.72 s  141 copies (288.77 s)
+mid_15_31      4   0.128   573.44     20 copies     81.92 s     70 copies    286.72 s  71 copies (290.82 s)
+mid_15_31     10   0.320  1024.00     14 copies    143.36 s     50 copies    512.00 s  51 copies (522.24 s)
+mid_15_31     20   0.640  1024.00      7 copies    143.36 s     25 copies    512.00 s  26 copies (532.48 s)
+mid_15_31     40   1.280  1024.00      3 copies    122.88 s     12 copies    491.52 s  13 copies (532.48 s)
+mid_15_31     80   2.560  1024.00      1 copies     81.92 s      6 copies    491.52 s  7 copies (573.44 s)
+mid_15_31    160   5.120  1024.00                     never      3 copies    491.52 s  4 copies (655.36 s)
+'width 7 up to' is the largest copy count with width 7; with one or two looks the width is below 7 for fewer
+than 7 copies (lanes = clamp(copies, 4, 7)), so widths 4 to 6 apply to 1 to 6 copies there.
+
+====================================================================================================
+2. How a message of N words is cut into groups (modem.hpp lines 330-340)
+====================================================================================================
+mid_15_62 looks 1 copies 40: width 7, word 20.48 s
+   N=  1: 1                            groups=  1 longest span    20.48 s = 100.0% of the message; single-word groups: 1
+   N=  2: 2                            groups=  1 longest span    40.96 s = 100.0% of the message; single-word groups: 0
+   N=  3: 3                            groups=  1 longest span    61.44 s = 100.0% of the message; single-word groups: 0
+   N=  4: 4                            groups=  1 longest span    81.92 s = 100.0% of the message; single-word groups: 0
+   N=  5: 5                            groups=  1 longest span   102.40 s = 100.0% of the message; single-word groups: 0
+   N=  6: 6                            groups=  1 longest span   122.88 s = 100.0% of the message; single-word groups: 0
+   N=  7: 7                            groups=  1 longest span   143.36 s = 100.0% of the message; single-word groups: 0
+   N=  8: 4+4                          groups=  2 longest span    81.92 s =  50.0% of the message; single-word groups: 0
+   N=  9: 4+5                          groups=  2 longest span   102.40 s =  55.6% of the message; single-word groups: 0
+   N= 10: 5+5                          groups=  2 longest span   102.40 s =  50.0% of the message; single-word groups: 0
+   N= 13: 6+7                          groups=  2 longest span   143.36 s =  53.8% of the message; single-word groups: 0
+   N= 14: 7+7                          groups=  2 longest span   143.36 s =  50.0% of the message; single-word groups: 0
+   N= 15: 7+4+4                        groups=  3 longest span   143.36 s =  46.7% of the message; single-word groups: 0
+   N= 16: 7+4+5                        groups=  3 longest span   143.36 s =  43.8% of the message; single-word groups: 0
+   N= 21: 7+7+7                        groups=  3 longest span   143.36 s =  33.3% of the message; single-word groups: 0
+   N= 22: 7+7+4+4                      groups=  4 longest span   143.36 s =  31.8% of the message; single-word groups: 0
+   N= 28: 7+7+7+7                      groups=  4 longest span   143.36 s =  25.0% of the message; single-word groups: 0
+   N= 29: 7+7+7+4+4                    groups=  5 longest span   143.36 s =  24.1% of the message; single-word groups: 0
+   N= 84: 7+7+7+...+7+7+7              groups= 12 longest span   143.36 s =   8.3% of the message; single-word groups: 0
+mid_15_62 looks 10 copies 50: width 4, word 256.00 s
+   N=  1: 1                            groups=  1 longest span   256.00 s = 100.0% of the message; single-word groups: 1
+   N=  2: 2                            groups=  1 longest span   512.00 s = 100.0% of the message; single-word groups: 0
+   N=  3: 3                            groups=  1 longest span   768.00 s = 100.0% of the message; single-word groups: 0
+   N=  4: 4                            groups=  1 longest span  1024.00 s = 100.0% of the message; single-word groups: 0
+   N=  5: 2+3                          groups=  2 longest span   768.00 s =  60.0% of the message; single-word groups: 0
+   N=  6: 3+3                          groups=  2 longest span   768.00 s =  50.0% of the message; single-word groups: 0
+   N=  7: 3+4                          groups=  2 longest span  1024.00 s =  57.1% of the message; single-word groups: 0
+   N=  8: 4+4                          groups=  2 longest span  1024.00 s =  50.0% of the message; single-word groups: 0
+   N=  9: 4+2+3                        groups=  3 longest span  1024.00 s =  44.4% of the message; single-word groups: 0
+   N= 10: 4+3+3                        groups=  3 longest span  1024.00 s =  40.0% of the message; single-word groups: 0
+   N= 13: 4+4+2+3                      groups=  4 longest span  1024.00 s =  30.8% of the message; single-word groups: 0
+   N= 14: 4+4+3+3                      groups=  4 longest span  1024.00 s =  28.6% of the message; single-word groups: 0
+   N= 15: 4+4+3+4                      groups=  4 longest span  1024.00 s =  26.7% of the message; single-word groups: 0
+   N= 16: 4+4+4+4                      groups=  4 longest span  1024.00 s =  25.0% of the message; single-word groups: 0
+   N= 21: 4+4+4+4+2+3                  groups=  6 longest span  1024.00 s =  19.0% of the message; single-word groups: 0
+   N= 22: 4+4+4+4+3+3                  groups=  6 longest span  1024.00 s =  18.2% of the message; single-word groups: 0
+   N= 28: 4+4+4+4+4+4+4                groups=  7 longest span  1024.00 s =  14.3% of the message; single-word groups: 0
+   N= 29: 4+4+4+4+4+4+2+3              groups=  8 longest span  1024.00 s =  13.8% of the message; single-word groups: 0
+   N= 84: 4+4+4+...+4+4+4              groups= 21 longest span  1024.00 s =   4.8% of the message; single-word groups: 0
+mid_15_62 looks 1 copies 96: width 2, word 49.15 s
+   N=  1: 1                            groups=  1 longest span    49.15 s = 100.0% of the message; single-word groups: 1
+   N=  2: 2                            groups=  1 longest span    98.30 s = 100.0% of the message; single-word groups: 0
+   N=  3: 2+1                          groups=  2 longest span    98.30 s =  66.7% of the message; single-word groups: 1
+   N=  4: 2+2                          groups=  2 longest span    98.30 s =  50.0% of the message; single-word groups: 0
+   N=  5: 2+2+1                        groups=  3 longest span    98.30 s =  40.0% of the message; single-word groups: 1
+   N=  6: 2+2+2                        groups=  3 longest span    98.30 s =  33.3% of the message; single-word groups: 0
+   N=  7: 2+2+2+1                      groups=  4 longest span    98.30 s =  28.6% of the message; single-word groups: 1
+   N=  8: 2+2+2+2                      groups=  4 longest span    98.30 s =  25.0% of the message; single-word groups: 0
+   N=  9: 2+2+2+2+1                    groups=  5 longest span    98.30 s =  22.2% of the message; single-word groups: 1
+   N= 10: 2+2+2+2+2                    groups=  5 longest span    98.30 s =  20.0% of the message; single-word groups: 0
+   N= 13: 2+2+2+2+2+2+1                groups=  7 longest span    98.30 s =  15.4% of the message; single-word groups: 1
+   N= 14: 2+2+2+2+2+2+2                groups=  7 longest span    98.30 s =  14.3% of the message; single-word groups: 0
+   N= 15: 2+2+2+2+2+2+2+1              groups=  8 longest span    98.30 s =  13.3% of the message; single-word groups: 1
+   N= 16: 2+2+2+2+2+2+2+2              groups=  8 longest span    98.30 s =  12.5% of the message; single-word groups: 0
+   N= 21: 2+2+2+...+2+2+1              groups= 11 longest span    98.30 s =   9.5% of the message; single-word groups: 1
+   N= 22: 2+2+2+...+2+2+2              groups= 11 longest span    98.30 s =   9.1% of the message; single-word groups: 0
+   N= 28: 2+2+2+...+2+2+2              groups= 14 longest span    98.30 s =   7.1% of the message; single-word groups: 0
+   N= 29: 2+2+2+...+2+2+1              groups= 15 longest span    98.30 s =   6.9% of the message; single-word groups: 1
+   N= 84: 2+2+2+...+2+2+2              groups= 42 longest span    98.30 s =   2.4% of the message; single-word groups: 0
+
+====================================================================================================
+3. The 26 December 2026 RS-44 waveform: mid_15_31, 40 looks, 3 copies, 4 words (ab3pi)
+====================================================================================================
+tone 1.28 s, 96 tones, word 122.88 s, hop 32 ms
+present rule: lanes 7, by_visits 66, budget 1024 s -> budget//word 8; width 7
+four words -> groups [4] spanning 491.52 s (the whole DATA part)
+rule of commit ed12cd33 (25 Dec; 240 s history cap, min with copies): width 1  <- what was on the air
+Tones kept per word (of 96). 'present' = the four-word group the present rule gives; 'on air' = width 1.
+  first 48.736 s missed (NM)   present [86, 86, 86, 87]  worst word keeps 89.6% =  0.48 dB | on air [57, 96, 96, 96]
+  first word missed (NY)       present [72, 72, 72, 72]  worst word keeps 75.0% =  1.25 dB | on air [0, 96, 96, 96]
+  first two words missed       present [48, 48, 48, 48]  worst word keeps 50.0% =  3.01 dB | on air [0, 0, 96, 96]
+  first three words missed     present [24, 24, 24, 24]  worst word keeps 25.0% =  6.02 dB | on air [0, 0, 0, 96]
+  10 s at 200 s                present [94, 94, 93, 94]  worst word keeps 96.9% =  0.14 dB | on air [96, 87, 96, 96]
+  60 s at 200 s                present [84, 84, 84, 84]  worst word keeps 87.5% =  0.58 dB | on air [96, 60, 84, 96]
+  one word length at 61.44 s   present [72, 72, 72, 72]  worst word keeps 75.0% =  1.25 dB | on air [48, 48, 96, 96]
+  last word missed             present [72, 72, 72, 72]  worst word keeps 75.0% =  1.25 dB | on air [96, 96, 96, 0]
+Worst-alignment minimum tones kept per word (of 96) for one blackout, by group width 1..7:
+  blackout      1    2    3    4    5    6    7
+     10.00 s   87   91   92   93   93   93   93
+     20.00 s   79   87   89   91   91   92   92
+     60.00 s   48   71   79   83   85   87   88
+    122.88 s    0   47   63   71   75   79   81
+    245.76 s    0    0   31   47   56   63   67
+    368.64 s    0    0    0   23   37   47   53
+    491.52 s    0    0    0    0   18   31   40
+
+====================================================================================================
+4. The 24 December 2026 RS-44 waveform: mid_15_62, 1 look, 40 copies, 7 words (AB3PI)
+====================================================================================================
+Recorded expected-tone excess ratio R per 20.48 s interval (rs44-matrix-20261224/README.md):
+  0.79584  1.40757  0.89386  0.04842  0.14847  0.34701  0.01080
+present rule: width 7, seven words -> groups [7], span 143.36 s
+tones of each word (rows) that fall in each 20.48 s interval (columns) under the present layout:
+  word 1:  183  182  184  182  183  183  183
+  word 2:  183  183  183  182  183  183  183
+  word 3:  183  183  182  184  183  182  183
+  word 4:  182  184  182  184  183  182  183
+  word 5:  183  183  182  184  182  183  183
+  word 6:  183  183  183  182  183  184  182
+  word 7:  183  182  184  182  183  183  183
+contiguous layout (as transmitted): word k sees R_k. Striped over seven: every word sees about mean R = 0.5217
+  word 1: as transmitted R = 0.79584 ( -0.99 dB); striped 0.5217 (-2.83 dB)
+  word 2: as transmitted R = 1.40757 ( +1.48 dB); striped 0.5221 (-2.82 dB)
+  word 3: as transmitted R = 0.89386 ( -0.49 dB); striped 0.5212 (-2.83 dB)
+  word 4: as transmitted R = 0.04842 (-13.15 dB); striped 0.5217 (-2.83 dB)
+  word 5: as transmitted R = 0.14847 ( -8.28 dB); striped 0.5213 (-2.83 dB)
+  word 6: as transmitted R = 0.34701 ( -4.60 dB); striped 0.5223 (-2.82 dB)
+  word 7: as transmitted R = 0.01080 (-19.67 dB); striped 0.5217 (-2.83 dB)
+mean R relative to word 1 (decoded): -1.83 dB; relative to word 6 (decoded only on a restart): +1.77 dB
+fitted test profile with intervals 4 and 7 set to zero (tests/test_matrix_interleave.cpp line 37): mean 0.5132
+These are energy shares only. Whether a word decodes at a given R is not computed here.
+
+====================================================================================================
+5. What the receiver must search and hold for the striped layout
+====================================================================================================
+waveform   looks copies width trials @0 @20 ppm @100 ppm history s     rows MiB/6 win  quiet 2  quiet 5
+mid_15_62      1      1     4         4       4        4     18.50     4625       3.6     2.05     4.10
+mid_15_62      1      7     7         7       7       11     41.55    10387       8.1    25.09    32.26
+mid_15_62      1     40     7         7      13       25    159.87    39967      31.1   143.36   184.32
+mid_15_62      1     66     4         4       8       14    151.67    37918      29.5   135.17   270.34
+mid_15_62      1     96     2         2       2        6    114.79    28698      22.3    98.30   294.91
+mid_15_62      2     14     7         7       7       17    116.90    14614      11.4   100.35   129.02
+mid_15_62     10     24     7         7      19       45    877.53   109692      85.4   860.16  1105.92
+mid_15_62     10     25     4         4      10       20    529.23    66154      51.5   512.00  1024.00
+mid_15_62     10     44     4         4      12       24    918.50   114814      89.3   901.12  1802.24
+mid_15_62     10     50     4         4      12       32   1041.43   130180     101.3  1024.00  2048.00
+mid_15_31     40      3     7         7       9       19    898.39    28075      42.4   860.16  1105.92
+mid_15_31     40      6     4         4       6       14   1021.32    31917      48.2   983.04  1966.08
+mid_15_62     40     25     2         2       6       12   1043.35    65210      50.7  1024.00  3072.00
+trials = mfsk_search_count: clock-slope trials summed over every width 1..width (modem.hpp 396-411).
+rows   = history_samples // hop + 1 (coded_mfsk.hpp 433-436, 452). MiB = rows x six windows x sizeof(Row)
+         (136 bytes for the 32-position bank, 264 for the 64-position bank); other workspace terms are not included.
+quiet N = receive_quiet_span(N) x word (modem.hpp 380-391): the capture the repository's tests supply after the last
+         DATA slot when the last group is wider than one word, so that a following group can be ruled out
+         (tests/test_matrix_interleave.cpp line 218). With a one-word last group it is N x word.
+
+====================================================================================================
+6. Placement sanity: one tone of every lane in every stripe; lane permutations
+====================================================================================================
+width 2: bijection yes; every stripe of 2 slots holds one tone of each lane: yes; visit strides by lane [2, 7]
+width 3: bijection yes; every stripe of 3 slots holds one tone of each lane: yes; visit strides by lane [3, 8, 9]
+width 4: bijection yes; every stripe of 4 slots holds one tone of each lane: yes; visit strides by lane [4, 10, 11, 12]
+width 5: bijection yes; every stripe of 5 slots holds one tone of each lane: yes; visit strides by lane [5, 13, 14, 15, 16]
+width 6: bijection yes; every stripe of 6 slots holds one tone of each lane: yes; visit strides by lane [6, 17, 18, 19, 20, 21]
+width 7: bijection yes; every stripe of 7 slots holds one tone of each lane: yes; visit strides by lane ['31-v', 22, 23, 24, 25, 26, 27]
+Each word's tone index i stays inside its own block of 32 (i // 32); only the order inside the block and the
+slot inside each stripe change. A block of 32 stripes lasts 32 x width x tone seconds.
+
+====================================================================================================
+7. Planner formulas (src/matrix/link_plan.cpp)
+====================================================================================================
+interruption_energy_limit(M) = (1 - 10^(-M/10)) / 3   (lines 1722-1725); 'ideal' = 1 - 10^(-M/10)
+   margin dB   limit (fraction of a word's tones)   ideal energy fraction   ratio
+        1        0.0686                              0.2057              1/3
+        2        0.1230                              0.3690              1/3
+        3        0.1663                              0.4988              1/3
+        6        0.2496                              0.7488              1/3
+       10        0.3000                              0.9000              1/3
+       13        0.3166                              0.9499              1/3
+       16        0.3250                              0.9749              1/3
+       20        0.3300                              0.9900              1/3
+
+surviving_fraction(word, tone) for one gap, and with a relay cycle (lines 1703-1720):
+   relay / gap                      word s   tone s   retained f   lost    -10log10(f)
+   RS-44 10 s                       20.480    0.016     0.5102   49.0%      2.92 dB
+   RS-44 10 s                       19.990    0.016     0.0000  100.0%      no fit
+   RS-44 10 s                       40.960    0.016     0.7551   24.5%      1.22 dB
+   RS-44 10 s                      122.880    1.280     0.8958   10.4%      0.48 dB
+   RS-44 10 s                      491.520    1.280     0.9740    2.6%      0.11 dB
+   RS-44 20 s                       40.960    0.016     0.5109   48.9%      2.92 dB
+   RS-44 20 s                      122.880    1.280     0.8125   18.7%      0.90 dB
+   AO-73 1 s                         3.072    0.016     0.6615   33.9%      1.79 dB
+   AO-73 1 s                        20.480    0.016     0.9492    5.1%      0.23 dB
+   TO-108 2 s on / 5 s off          14.336    0.032     0.0000  100.0%      no fit
+   TO-108 2 s on / 5 s off          28.672    0.032     0.0000  100.0%      no fit
+   TO-108 2 s on / 5 s off          57.344    0.032     0.2338   76.6%      6.31 dB
+   TO-108 2 s on / 5 s off         286.720    0.160     0.2321   76.8%      6.34 dB
+f = 0 means the planner rejects the word (shorter than twice the gap, or than eight relay periods).
+The planner's full charge is -10 log10(f) + 5 log10((1 - K/N) / (1 - K/(N f))) (lines 2253-2262);
+K depends on the admission cutoff and is not reproduced here. Example of the second term:
+   N= 1280 K=  64 f=0.510: first term  2.92 dB, second term  0.11 dB
+   N= 1280 K= 128 f=0.510: first term  2.92 dB, second term  0.25 dB
+   N=   96 K=  10 f=0.896: first term  0.48 dB, second term  0.03 dB
+   N=   96 K=  10 f=0.500: first term  3.01 dB, second term  0.27 dB
+
+====================================================================================================
+8. Whole-message view of the present layout: largest single loss covered by a margin of M dB
+====================================================================================================
+Share of the MESSAGE that one contiguous loss may cover while every word still keeps 10^(-M/10) of its tones
+(energy rule only; the requirement of section 7's second term and acquisition are ignored).
+96 tones per word (the 26 December geometry); present group rule with width 7.
+   words   groups                M=3 dB   M=6 dB   M=10 dB  M=13 dB   (ideal: 0.499, 0.749, 0.900, 0.950)
+       1   1                       0.490    0.740    0.896    0.948
+       2   2                       0.484    0.734    0.891    0.943
+       4   4                       0.482    0.732    0.888    0.940
+       7   7                       0.481    0.731    0.887    0.939
+       8   4+4                     0.241    0.366    0.444    0.470
+      13   6+7                     0.222    0.337    0.409    0.433
+      14   7+7                     0.240    0.365    0.443    0.469
+      16   7+4+5                   0.120    0.183    0.222    0.235
+      28   7+7+7+7                 0.120    0.183    0.222    0.235
+      64   7+7+..+4+4              0.030    0.046    0.056    0.059
+      84   7+7+..+7+7              0.040    0.061    0.074    0.078
+Whole tone slots; a slot touched by the loss counts as lost.

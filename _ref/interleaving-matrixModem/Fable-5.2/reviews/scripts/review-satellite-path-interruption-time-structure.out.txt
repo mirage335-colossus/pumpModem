@@ -1,0 +1,271 @@
+
+==============================================================================
+1. Orbit period, horizon distance and longest eclipse
+==============================================================================
+Circular orbit.  Eclipse: cylindrical shadow, Sun in the orbit plane
+(the longest case); eclipse fraction = asin(Re/r)/pi.
+   h km  period min  horizon central angle deg  max eclipse min  eclipse share %
+    500       94.47                      21.99             35.7             37.8
+    600       96.54                      23.95             35.4             36.7
+    800      100.72                      27.32             35.1             34.8
+   1175      108.73                      32.40             34.8             32.0
+   1340      112.31                      34.29             34.8             31.0
+   1450      114.72                      35.45             34.8             30.3
+   1511      116.07                      36.07             34.8             30.0
+
+==============================================================================
+2. Time above an elevation threshold, by maximum elevation of the pass
+==============================================================================
+Minutes above 0, 5, 10, 20, 30 deg; then the share of the above-horizon
+time that lies below 5, 10 and 20 deg.
+
+  altitude 500 km, period 94.5 min
+   max el     >0     >5    >10    >20    >30   <5 %  <10 %  <20 %
+       90   11.5    9.2    7.4    4.9    3.5     20     36     57
+       60   11.5    9.1    7.3    4.8    3.2     21     37     58
+       45   11.4    9.0    7.1    4.5    2.7     21     38     61
+       30   11.0    8.5    6.5    3.5    0.0     23     41     68
+       20   10.5    7.8    5.5    0.0    0.0     26     47    100
+       15    9.9    7.0    4.3    0.0    0.0     29     56    100
+       10    9.0    5.6    0.0    0.0    0.0     38    100    100
+        5    7.1    0.0    0.0    0.0    0.0    100    100    100
+
+  altitude 800 km, period 100.7 min
+   max el     >0     >5    >10    >20    >30   <5 %  <10 %  <20 %
+       90   15.3   12.7   10.6    7.5    5.4     17     31     51
+       60   15.2   12.6   10.4    7.2    5.0     17     31     52
+       45   14.9   12.3   10.1    6.7    4.2     18     33     55
+       30   14.4   11.6    9.2    5.2    0.0     19     36     64
+       20   13.4   10.4    7.6    0.0    0.0     23     44    100
+       15   12.6    9.2    5.9    0.0    0.0     27     53    100
+       10   11.2    7.2    0.0    0.0    0.0     36    100    100
+        5    8.7    0.0    0.0    0.0    0.0    100    100    100
+
+  altitude 1340 km, period 112.3 min
+   max el     >0     >5    >10    >20    >30   <5 %  <10 %  <20 %
+       90   21.4   18.5   15.9   11.9    8.9     14     26     44
+       60   21.1   18.2   15.6   11.4    8.2     14     26     46
+       45   20.7   17.6   14.9   10.4    6.8     15     28     50
+       30   19.7   16.3   13.3    7.9    0.0     17     32     60
+       20   18.1   14.4   10.8    0.0    0.0     21     40    100
+       15   16.8   12.6    8.3    0.0    0.0     25     51    100
+       10   14.8    9.7    0.0    0.0    0.0     35    100    100
+        5   11.3    0.0    0.0    0.0    0.0    100    100    100
+
+==============================================================================
+3. All passes together: distribution of maximum elevation and of time
+==============================================================================
+Assumption: the closest-approach central angle of a pass is uniformly
+distributed between 0 and the horizon angle (ground tracks cross the
+station's neighbourhood evenly).  A fair approximation at latitudes well
+below the orbit inclination; near the inclination limit low passes are
+commoner still.
+
+  altitude 500 km
+  share of passes whose maximum elevation is below:  5 deg 20 %;  10 deg 36 %;  20 deg 57 %;  30 deg 70 %;  45 deg 82 %;  60 deg 89 %;
+  share of all above-horizon time spent below:        5 deg 37 %;  10 deg 59 %;  20 deg 82 %;  30 deg 91 %;  45 deg 97 %;
+  mean pass length above 0 deg: 9.1 min; above 10 deg, averaged over passes that reach 10 deg: 5.8 min
+
+  altitude 800 km
+  share of passes whose maximum elevation is below:  5 deg 17 %;  10 deg 31 %;  20 deg 51 %;  30 deg 65 %;  45 deg 78 %;  60 deg 87 %;
+  share of all above-horizon time spent below:        5 deg 31 %;  10 deg 52 %;  20 deg 76 %;  30 deg 88 %;  45 deg 95 %;
+  mean pass length above 0 deg: 12.1 min; above 10 deg, averaged over passes that reach 10 deg: 8.4 min
+
+  altitude 1340 km
+  share of passes whose maximum elevation is below:  5 deg 14 %;  10 deg 26 %;  20 deg 44 %;  30 deg 58 %;  45 deg 73 %;  60 deg 84 %;
+  share of all above-horizon time spent below:        5 deg 26 %;  10 deg 45 %;  20 deg 69 %;  30 deg 83 %;  45 deg 93 %;
+  mean pass length above 0 deg: 17.1 min; above 10 deg, averaged over passes that reach 10 deg: 12.6 min
+
+==============================================================================
+4. Time from geometric rise (0 deg) to clearing a mask angle
+==============================================================================
+Seconds between crossing 0 deg and crossing the mask on the way up;
+the same is lost again on the way down.  '-' = the pass never clears it.
+
+  altitude 500 km
+   max el   mask 2   mask 5  mask 10  mask 15  mask 20  mask 30
+       90       30       70      125      167      198      243
+       45       31       72      128      172      207      259
+       30       32       75      135      184      225        -
+       20       34       80      149      212        -        -
+       12       39       95      194        -        -        -
+
+  altitude 800 km
+   max el   mask 2   mask 5  mask 10  mask 15  mask 20  mask 30
+       90       32       77      140      192      234      296
+       45       33       79      146      201      247      321
+       30       35       84      156      219      275        -
+       20       38       92      176      259        -        -
+       12       44      111      238        -        -        -
+
+  altitude 1340 km
+   max el   mask 2   mask 5  mask 10  mask 15  mask 20  mask 30
+       90       36       88      164      229      285      374
+       45       38       92      173      244      307      415
+       30       41       99      189      272      351        -
+       20       45      112      220      332        -        -
+       12       55      139      307        -        -        -
+
+==============================================================================
+5. Free-space path-loss change through an overhead pass
+==============================================================================
+Loss relative to zenith, and its fastest rate of change (dB per minute)
+with the change over one 20.48 s word and one 122.88 s word at that point.
+     500 km: horizon  14.2 dB, 10 deg  10.6 dB above zenith loss; fastest change  3.8 dB/min at 42.8 deg elevation = 1.30 dB per 20.48 s,  7.8 dB per 122.88 s
+     800 km: horizon  12.3 dB, 10 deg   9.4 dB above zenith loss; fastest change  2.3 dB/min at 41.6 deg elevation = 0.78 dB per 20.48 s,  4.7 dB per 122.88 s
+    1340 km: horizon  10.2 dB, 10 deg   8.0 dB above zenith loss; fastest change  1.3 dB/min at 39.6 deg elevation = 0.43 dB per 20.48 s,  2.6 dB per 122.88 s
+
+==============================================================================
+6. Rotation fading: share of time below a depth for a cos^2 law
+==============================================================================
+Model: received power proportional to cos^2(phase), the law of (a) a
+linear antenna turning about the line of sight seen by a linear antenna,
+(b) a dipole tumbling end over end through the line of sight (sin^2
+pattern), and (c) Faraday rotation between linear antennas.  Two nulls
+per turn.  Share of time more than D dB below the peak =
+(2/pi)*asin(10^(-D/20)); mean power is 3.01 dB below the peak.
+  depth dB:               3       6      10      15      20      30
+  share of time %:     50.1    33.4    20.5    11.4     6.4     2.0
+
+  Seconds below each depth in ONE null, by time between nulls
+  (time between nulls = half the rotation period):
+   null spacing s   <-3 dB   <-6 dB  <-10 dB  <-15 dB  <-20 dB  <-30 dB
+              0.5     0.25     0.17     0.10     0.06     0.03     0.01
+              1.0     0.50     0.33     0.20     0.11     0.06     0.02
+              2.5     1.25     0.84     0.51     0.28     0.16     0.05
+              5.0     2.50     1.67     1.02     0.57     0.32     0.10
+              8.0     4.01     2.67     1.64     0.91     0.51     0.16
+             10.0     5.01     3.34     2.05     1.14     0.64     0.20
+             20.0    10.02     6.68     4.10     2.28     1.28     0.40
+             30.0    15.02    10.03     6.14     3.41     1.91     0.60
+             45.0    22.53    15.04     9.22     5.12     2.87     0.91
+             60.0    30.05    20.05    12.29     6.83     3.83     1.21
+            127.0    63.60    42.44    26.01    14.45     8.10     2.56
+            506.0   253.38   169.11   103.65    57.59    32.27    10.19
+            600.0   300.45   200.52   122.90    68.29    38.26    12.08
+
+  Two legs through one spacecraft (uplink and downlink each cos^2,
+  same rotation, phase offset between the two nulls): share of time the
+  PRODUCT is more than D dB below its peak.
+  offset    0 deg (peak   -0.0 dB re both aligned):  <-3 dB  63.7 %;  <-10 dB  38.0 %;  <-20 dB  20.5 %;
+  offset   30 deg (peak   -0.6 dB re both aligned):  <-3 dB  65.0 %;  <-10 dB  41.1 %;  <-20 dB  26.2 %;
+  offset   60 deg (peak   -2.5 dB re both aligned):  <-3 dB  69.0 %;  <-10 dB  42.0 %;  <-20 dB  11.1 %;
+  offset   90 deg (peak   -6.0 dB re both aligned):  <-3 dB  50.1 %;  <-10 dB  20.5 %;  <-20 dB   6.4 %;
+
+==============================================================================
+7. Ground-reflection lobing: depth and share of a lobe cycle in a fade
+==============================================================================
+Two-ray model, reflected ray of relative amplitude G (0..1), phase
+sweeping uniformly through one lobe cycle.  Levels relative to the direct
+ray alone.  Share of the cycle more than D dB below the direct ray.
+      G  peak dB   null dB  <-3 dB %  <-6 dB %  <-10 dB %  <-20 dB %
+   0.30      2.3      -3.1       6.2       0.0        0.0        0.0
+   0.50      3.5      -6.0      23.1       1.6        0.0        0.0
+   0.70      4.6     -10.5      25.0      15.4        3.8        0.0
+   0.90      5.6     -20.0      24.1      16.7       10.1        0.0
+   0.95      5.8     -26.0      23.6      16.5       10.2        2.8
+   1.00      6.0      -inf      23.0      16.1       10.1        3.2
+  Example: a lobe period of 23, 68, 137 or 421 s (the earlier pass's
+  figures at 10 deg elevation) with G = 0.9 spends this many seconds per
+  cycle more than 10 dB down:
+   23 s -> 2.3 s, 68 s -> 6.9 s, 137 s -> 13.8 s, 421 s -> 42.6 s
+
+==============================================================================
+8. Rayleigh fading inside a scintillating segment: fade length and rate
+==============================================================================
+Rice's level-crossing result for a Rayleigh envelope with a Gaussian
+Doppler spectrum of one-sigma width s (Hz): crossings per second
+N = 2*sqrt(pi)*s*rho*exp(-rho^2); mean fade duration
+(exp(rho^2)-1)/(2*sqrt(pi)*s*rho); rho = level / rms level.
+   sigma Hz       3 dB: ms / per s     10 dB: ms / per s     20 dB: ms / per s
+        0.2         1296 /   0.30          469 /   0.20          142 /   0.07 
+        0.5          519 /   0.76          188 /   0.51           57 /   0.18 
+        1.6          162 /   2.43           59 /   1.62           18 /   0.56 
+        2.6          100 /   3.95           36 /   2.64           11 /   0.91 
+        4.9           53 /   7.45           19 /   4.97            6 /   1.72 
+        7.5           35 /  11.40           13 /   7.61            4 /   2.63 
+  Inverse check against the one measured pass of the earlier review
+  (mean time more than 3 dB below the mean: 0.05 s at 150 MHz, 0.08 s at
+  400 MHz): the same formula returns sigma =
+    0.05 s -> 5.2 Hz
+    0.08 s -> 3.2 Hz
+
+==============================================================================
+9. How long a line of sight stays inside an ionospheric patch
+==============================================================================
+Pierce point on a 350 km shell, overhead pass.  Its speed along the
+shell, and the time to cross a patch of a given horizontal extent at
+that speed.  (A patch drifting at 0.1-1 km/s changes these by a few per
+cent to tens of per cent; field-aligned geometry can lengthen them.)
+This is the pierce point's speed ALONG the shell.  It is not the scan
+speed ACROSS the line of sight tabulated by the earlier review (1.5-5.3
+km/s), which sets the fading rate; the two agree only near the zenith.
+     500 km: 5 deg 7.07 km/s, 10 deg 6.66 km/s, 20 deg 6.04 km/s, 45 deg 5.48 km/s, 85 deg 5.33 km/s
+     800 km: 5 deg 6.28 km/s, 10 deg 5.55 km/s, 20 deg 4.47 km/s, 45 deg 3.51 km/s, 85 deg 3.26 km/s
+    1340 km: 5 deg 5.37 km/s, 10 deg 4.50 km/s, 20 deg 3.26 km/s, 45 deg 2.16 km/s, 85 deg 1.88 km/s
+
+  Crossing time (s) for a patch of horizontal extent X at pierce speed v:
+     X km  1.0 km/s  2.0 km/s  3.0 km/s  5.0 km/s  7.0 km/s
+        1       1.0       0.5       0.3       0.2       0.1
+       10      10.0       5.0       3.3       2.0       1.4
+       50      50.0      25.0      16.7      10.0       7.1
+      100     100.0      50.0      33.3      20.0      14.3
+      280     280.0     140.0      93.3      56.0      40.0
+      400     400.0     200.0     133.3      80.0      57.1
+     1000    1000.0     500.0     333.3     200.0     142.9
+     2000    2000.0    1000.0     666.7     400.0     285.7
+
+  Share of an overhead meridian pass (above 5 deg) during which the
+  pierce point lies poleward of a boundary D km poleward of the station
+  (D measured along the 350 km shell):
+     500 km (pass above 5 deg lasts  9.2 min):  0 km: 50 % (276 s, el<90);  300 km: 40 % (220 s, el<49);  555 km: 32 % (174 s, el<31);  800 km: 24 % (132 s, el<21);  1110 km: 15 % (82 s, el<13);  1400 km: 7 % (38 s, el<8);
+     800 km (pass above 5 deg lasts 12.7 min):  0 km: 50 % (382 s, el<90);  300 km: 38 % (292 s, el<49);  555 km: 29 % (222 s, el<31);  800 km: 21 % (162 s, el<21);  1110 km: 13 % (97 s, el<13);  1400 km: 6 % (44 s, el<8);
+    1340 km (pass above 5 deg lasts 18.5 min):  0 km: 50 % (554 s, el<90);  300 km: 36 % (400 s, el<49);  555 km: 26 % (290 s, el<31);  800 km: 18 % (205 s, el<21);  1110 km: 11 % (119 s, el<13);  1400 km: 5 % (53 s, el<8);
+
+==============================================================================
+10. A gated transponder: on-time inside one word, worst and best phase
+==============================================================================
+Rectangular gate, 2 s on / 5 s off (AMSAT's description of TO-108, read
+26 December 2026).  For a word of length T the on-time lies between
+n*a + max(0, r-b) and n*a + min(r, a), T = n*P + r (the bound of the
+repository's relay-interruptions note).
+     word s  min on s  max on s  min share %  max share %  worst loss dB
+      1.280     0.000     1.280          0.0        100.0          total
+      5.120     0.120     2.000          2.3         39.1          16.30
+      7.168     2.000     2.168         27.9         30.2           5.54
+     13.000     3.000     4.000         23.1         30.8           6.37
+     20.480     5.480     6.000         26.8         29.3           5.73
+    122.880    34.000    36.000         27.7         29.3           5.58
+   1024.000   292.000   294.000         28.5         28.7           5.45
+  long-run share on: 28.6 %; mean energy penalty 5.44 dB
+
+==============================================================================
+11. The repository's one RS-44 level record, restated in decibels
+==============================================================================
+Source: _ref/satellite/Astra-6.3/measurements/rs44-matrix-20261224/README.md.
+Seven consecutive 20.48 s words, known-tone excess ratio R per word,
+New Mexico receiver, 24 December 2026.  The repository scales signal
+amplitude as sqrt(R), i.e. treats R as proportional to signal power;
+on that reading the level relative to the strongest word is:
+  word 1: starts   0.00 s, R =  0.795838,   -2.5 dB
+  word 2: starts  20.48 s, R =  1.407568,    0.0 dB
+  word 3: starts  40.96 s, R =  0.893859,   -2.0 dB
+  word 4: starts  61.44 s, R =  0.048416,  -14.6 dB
+  word 5: starts  81.92 s, R =  0.148472,   -9.8 dB
+  word 6: starts 102.40 s, R =  0.347009,   -6.1 dB
+  word 7: starts 122.88 s, R =  0.010799,  -21.2 dB
+  mean R over the seven words: 0.5217 = -4.3 dB re the strongest word
+  words within 3 dB of the strongest: 3 of 7; more than 6 dB down: 4 of 7; more than 10 dB down: 2 of 7
+  Caution (the repository's own): R for words 4 and 7 may be noise;
+  the true level there may be lower.  One pass, uncalibrated chain.
+
+==============================================================================
+12. Measured connection share of the Swarm VHF study, restated
+==============================================================================
+Ren et al. 2024 report a mean connection-time ratio of 14.1 % (median
+11.9 %) in 1-minute windows.  As an equivalent mean energy penalty if a
+receiver could use exactly the connected minutes:
+   11.9 % connected -> 9.2 dB
+   14.1 % connected -> 8.5 dB
+   20.0 % connected -> 7.0 dB
+   40.0 % connected -> 4.0 dB

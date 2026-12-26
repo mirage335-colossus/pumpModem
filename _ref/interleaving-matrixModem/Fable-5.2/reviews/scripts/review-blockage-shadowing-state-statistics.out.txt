@@ -1,0 +1,587 @@
+review-blockage-shadowing-state-statistics: derived tables
+All values are arithmetic on cited inputs; none is a measurement.
+
+==============================================================================
+1. Two-state (Gilbert-Elliott) mean lengths, GV98 Table 11-6
+   L band, elevation 21-24 deg, DLR MARECS data (Cygan et al. 1988,
+   read second-hand in GV98).  Mean lengths in metres; a first-order
+   Markov chain implies GEOMETRIC (exponential) run lengths, so
+   P(run > x) = exp(-x/mean).
+==============================================================================
+env         good m    bad m bad share
+urban           24       88      0.79
+suburban        45       60      0.57
+highway        704      161      0.19
+
+Mean durations by speed (good / bad):
+  urban     walk 1.0 m/s     good 24.0 s    bad 88.0 s   
+  urban     walk 1.5 m/s     good 16.0 s    bad 58.7 s   
+  urban     vehicle 50 km/h  good 1.7 s     bad 6.3 s    
+  urban     vehicle 90 km/h  good 960 ms    bad 3.5 s    
+  suburban  walk 1.0 m/s     good 45.0 s    bad 60.0 s   
+  suburban  walk 1.5 m/s     good 30.0 s    bad 40.0 s   
+  suburban  vehicle 50 km/h  good 3.2 s     bad 4.3 s    
+  suburban  vehicle 90 km/h  good 1.8 s     bad 2.4 s    
+  highway   walk 1.0 m/s     good 11.7 min  bad 2.7 min  
+  highway   walk 1.5 m/s     good 7.8 min   bad 107.3 s  
+  highway   vehicle 50 km/h  good 50.7 s    bad 11.6 s   
+  highway   vehicle 90 km/h  good 28.2 s    bad 6.4 s    
+
+Exponential tail implied by the first-order chain, bad state:
+  env        P(bad>100m)  P(bad>300m)   P(bad>1km)
+  urban            0.321       0.0331     1.16e-05
+  suburban         0.189       0.0067     5.78e-08
+  highway          0.537       0.1552     2.01e-03
+
+==============================================================================
+2. P.681-11 two-state semi-Markov model, Annex 2, 2.2 GHz tables
+   (helicopter measurements, medium-sized city in France, antenna
+   gain < 5 dBi).  Durations are lognormal in METRES of terminal
+   travel, truncated below at durmin.  Mean by equation (17a).
+   Mean transition length <dur>T = f1*(muMA_G - muMA_B) + f2 (the
+   truncation range [0.1, 0.9] is symmetric, so equation (17b)
+   reduces to this).  pB by equation (19b).
+==============================================================================
+env            el |  G med G mean  G p90   G p99 |  B med B mean  B p90   B p99 | trans    pB |  MA_B
+urban          20 |   11.9   21.1     44     144 |   44.3   69.9    147     403 |   4.1  0.75 | -18.2
+urban          30 |   21.9   36.3     75     225 |   21.6   40.9     88     299 |   5.4  0.53 | -17.4
+urban          45 |   43.8  132.3    272    1423 |   24.8   49.2    107     380 |   3.2  0.28 | -15.5
+urban          60 |   36.3   92.6    193     898 |    7.7    9.5     18      35 |   3.9  0.12 | -14.1
+urban          70 |  529.7 3614.2   5182   48879 |   12.3   18.9     38     104 |   2.0  0.01 | -12.9
+suburban       20 |   11.5   23.9     53     193 |   12.9   29.8     65     263 |   4.3  0.55 | -13.9
+suburban       30 |   32.8   73.9    159     644 |   13.9   18.2     34      73 |   4.5  0.22 | -12.0
+suburban       45 |  296.5  536.6   1075    3814 |   11.0   14.7     28      62 |   6.0  0.04 | -10.4
+suburban       60 |   61.7  130.9    275    1092 |    8.1   10.4     19      40 |   4.1  0.10 | -12.1
+suburban       70 |  529.7 3614.2   5182   48879 |   12.3   18.9     38     104 |   2.0  0.01 | -12.9
+village        20 |   21.6   36.9     78     238 |   13.1   29.5     64     257 |   3.5  0.45 | -15.2
+village        30 |   18.2   35.9     76     275 |    8.4   13.7     29      83 |   2.7  0.30 | -15.2
+village        45 |   34.4   75.4    159     647 |    7.6   10.7     21      51 |   4.8  0.16 | -12.7
+village        60 |   64.2  127.1    273     978 |    8.0   13.8     29      90 |   2.2  0.11 |  -9.5
+village        70 |   95.4  176.2    371    1261 |    5.1    6.1     11      20 |   2.3  0.05 |  -8.4
+rural wooded   20 |   11.2   26.1     57     232 |    9.4   27.3     59     284 |   3.2  0.51 | -10.7
+rural wooded   30 |   16.4   32.6     71     252 |   12.4   23.7     52     175 |   4.1  0.43 | -10.4
+rural wooded   45 |   32.2   70.8    155     601 |   15.0   26.9     58     185 |   6.6  0.30 | -10.3
+rural wooded   60 |   25.6   54.5    119     451 |    9.8   17.7     39     123 |   5.2  0.28 | -10.0
+rural wooded   70 |   74.0  182.8    394    1713 |    7.9   11.2     22      54 |   4.3  0.08 |  -6.8
+residential    20 |   34.3   98.9    200    1042 |    6.8   12.3     26      84 |   3.4  0.13 | -10.8
+residential    30 |   49.1  106.0    224     894 |    8.0   12.1     25      65 |   4.1  0.13 | -11.2
+residential    60 |   32.5   68.4    150     556 |   34.5   69.4    151     541 |   8.6  0.50 |  -2.3
+residential    70 |   81.6  105.5    199     419 |   35.6   55.8    117     318 |  10.6  0.36 |  -1.6
+
+Columns: median, mean, 90th and 99th percentile of EVENT lengths (m);
+trans = mean transition length (m); pB = share of distance in BAD;
+MA_B = mean direct-signal level in BAD events (dB relative to LOS).
+
+Share of BAD-state DISTANCE (i.e. of blocked time at constant speed)
+contained in BAD events longer than 10, 30, 100, 300 m:
+env            el |   >10m   >30m  >100m  >300m
+urban          20 |   1.00   0.91   0.52  0.142
+urban          30 |   0.96   0.77   0.39  0.119
+urban          45 |   0.97   0.82   0.47  0.172
+urban          60 |   0.59   0.07   0.00  0.000
+urban          70 |   0.85   0.44   0.09  0.008
+suburban       20 |   0.92   0.72   0.38  0.135
+suburban       30 |   0.87   0.33   0.02  0.000
+suburban       45 |   0.79   0.26   0.01  0.000
+suburban       60 |   0.63   0.11   0.00  0.000
+suburban       70 |   0.85   0.44   0.09  0.008
+village        20 |   0.92   0.71   0.37  0.129
+village        30 |   0.76   0.36   0.06  0.005
+village        45 |   0.66   0.19   0.01  0.000
+village        60 |   0.76   0.38   0.09  0.010
+village        70 |   0.27   0.01   0.00  0.000
+rural wooded   20 |   0.91   0.73   0.44  0.192
+rural wooded   30 |   0.90   0.63   0.24  0.050
+rural wooded   45 |   0.92   0.65   0.24  0.048
+rural wooded   60 |   0.85   0.51   0.15  0.021
+rural wooded   70 |   0.67   0.20   0.01  0.000
+residential    20 |   0.74   0.37   0.08  0.009
+residential    30 |   0.71   0.27   0.03  0.001
+residential    60 |   0.99   0.89   0.59  0.256
+residential    70 |   1.00   0.86   0.42  0.093
+
+BAD event duration in TIME (mean / 90th / 99th percentile of events):
+  -- walk 1.0 m/s
+     urban          20 deg  mean 69.9 s    p90 2.5 min   p99 6.7 min   good mean 21.1 s   
+     urban          30 deg  mean 40.9 s    p90 87.9 s    p99 5.0 min   good mean 36.3 s   
+     urban          45 deg  mean 49.2 s    p90 106.8 s   p99 6.3 min   good mean 2.2 min  
+     suburban       20 deg  mean 29.8 s    p90 65.2 s    p99 4.4 min   good mean 23.9 s   
+     suburban       30 deg  mean 18.2 s    p90 33.8 s    p99 72.8 s    good mean 73.9 s   
+     suburban       45 deg  mean 14.7 s    p90 27.9 s    p99 62.0 s    good mean 8.9 min  
+     village        20 deg  mean 29.5 s    p90 64.3 s    p99 4.3 min   good mean 36.9 s   
+     village        30 deg  mean 13.7 s    p90 28.6 s    p99 82.7 s    good mean 35.9 s   
+     village        45 deg  mean 10.7 s    p90 21.2 s    p99 51.4 s    good mean 75.4 s   
+     rural wooded   20 deg  mean 27.3 s    p90 59.0 s    p99 4.7 min   good mean 26.1 s   
+     rural wooded   30 deg  mean 23.7 s    p90 52.1 s    p99 2.9 min   good mean 32.6 s   
+     rural wooded   45 deg  mean 26.9 s    p90 58.3 s    p99 3.1 min   good mean 70.8 s   
+     residential    20 deg  mean 12.3 s    p90 26.5 s    p99 84.4 s    good mean 98.9 s   
+     residential    30 deg  mean 12.1 s    p90 24.6 s    p99 65.1 s    good mean 106.0 s  
+  -- walk 1.5 m/s
+     urban          20 deg  mean 46.6 s    p90 98.2 s    p99 4.5 min   good mean 14.0 s   
+     urban          30 deg  mean 27.3 s    p90 58.6 s    p99 3.3 min   good mean 24.2 s   
+     urban          45 deg  mean 32.8 s    p90 71.2 s    p99 4.2 min   good mean 88.2 s   
+     suburban       20 deg  mean 19.9 s    p90 43.5 s    p99 2.9 min   good mean 15.9 s   
+     suburban       30 deg  mean 12.1 s    p90 22.5 s    p99 48.5 s    good mean 49.2 s   
+     suburban       45 deg  mean 9.8 s     p90 18.6 s    p99 41.3 s    good mean 6.0 min  
+     village        20 deg  mean 19.7 s    p90 42.9 s    p99 2.9 min   good mean 24.6 s   
+     village        30 deg  mean 9.1 s     p90 19.1 s    p99 55.1 s    good mean 23.9 s   
+     village        45 deg  mean 7.2 s     p90 14.1 s    p99 34.2 s    good mean 50.3 s   
+     rural wooded   20 deg  mean 18.2 s    p90 39.3 s    p99 3.2 min   good mean 17.4 s   
+     rural wooded   30 deg  mean 15.8 s    p90 34.7 s    p99 116.4 s   good mean 21.8 s   
+     rural wooded   45 deg  mean 18.0 s    p90 38.9 s    p99 2.1 min   good mean 47.2 s   
+     residential    20 deg  mean 8.2 s     p90 17.6 s    p99 56.3 s    good mean 65.9 s   
+     residential    30 deg  mean 8.1 s     p90 16.4 s    p99 43.4 s    good mean 70.7 s   
+  -- vehicle 50 km/h
+     urban          20 deg  mean 5.0 s     p90 10.6 s    p99 29.0 s    good mean 1.5 s    
+     urban          30 deg  mean 2.9 s     p90 6.3 s     p99 21.5 s    good mean 2.6 s    
+     urban          45 deg  mean 3.5 s     p90 7.7 s     p99 27.3 s    good mean 9.5 s    
+     suburban       20 deg  mean 2.1 s     p90 4.7 s     p99 19.0 s    good mean 1.7 s    
+     suburban       30 deg  mean 1.3 s     p90 2.4 s     p99 5.2 s     good mean 5.3 s    
+     suburban       45 deg  mean 1.1 s     p90 2.0 s     p99 4.5 s     good mean 38.6 s   
+     village        20 deg  mean 2.1 s     p90 4.6 s     p99 18.5 s    good mean 2.7 s    
+     village        30 deg  mean 984 ms    p90 2.1 s     p99 6.0 s     good mean 2.6 s    
+     village        45 deg  mean 773 ms    p90 1.5 s     p99 3.7 s     good mean 5.4 s    
+     rural wooded   20 deg  mean 2.0 s     p90 4.2 s     p99 20.4 s    good mean 1.9 s    
+     rural wooded   30 deg  mean 1.7 s     p90 3.8 s     p99 12.6 s    good mean 2.4 s    
+     rural wooded   45 deg  mean 1.9 s     p90 4.2 s     p99 13.3 s    good mean 5.1 s    
+     residential    20 deg  mean 883 ms    p90 1.9 s     p99 6.1 s     good mean 7.1 s    
+     residential    30 deg  mean 875 ms    p90 1.8 s     p99 4.7 s     good mean 7.6 s    
+  -- vehicle 90 km/h
+     urban          20 deg  mean 2.8 s     p90 5.9 s     p99 16.1 s    good mean 843 ms   
+     urban          30 deg  mean 1.6 s     p90 3.5 s     p99 12.0 s    good mean 1.5 s    
+     urban          45 deg  mean 2.0 s     p90 4.3 s     p99 15.2 s    good mean 5.3 s    
+     suburban       20 deg  mean 1.2 s     p90 2.6 s     p99 10.5 s    good mean 957 ms   
+     suburban       30 deg  mean 728 ms    p90 1.4 s     p99 2.9 s     good mean 3.0 s    
+     suburban       45 deg  mean 589 ms    p90 1.1 s     p99 2.5 s     good mean 21.5 s   
+     village        20 deg  mean 1.2 s     p90 2.6 s     p99 10.3 s    good mean 1.5 s    
+     village        30 deg  mean 547 ms    p90 1.1 s     p99 3.3 s     good mean 1.4 s    
+     village        45 deg  mean 429 ms    p90 848 ms    p99 2.1 s     good mean 3.0 s    
+     rural wooded   20 deg  mean 1.1 s     p90 2.4 s     p99 11.3 s    good mean 1.0 s    
+     rural wooded   30 deg  mean 947 ms    p90 2.1 s     p99 7.0 s     good mean 1.3 s    
+     rural wooded   45 deg  mean 1.1 s     p90 2.3 s     p99 7.4 s     good mean 2.8 s    
+     residential    20 deg  mean 490 ms    p90 1.1 s     p99 3.4 s     good mean 4.0 s    
+     residential    30 deg  mean 486 ms    p90 984 ms    p99 2.6 s     good mean 4.2 s    
+
+==============================================================================
+3. Roadside-tree fade and non-fade duration models (5 dB threshold,
+   1.5 GHz, 51 deg elevation; P.681-11 equations (6), (7); GV98
+   equations (5-1), (5-6)).  Fade duration lognormal, alpha = 0.22 m,
+   sigma = 1.215.  Non-fade duration P(NFD > d) = beta * d^-gamma
+   percent.
+==============================================================================
+Fade duration (m): median 0.220, mean 0.460, p90 1.04, p99 3.72, p99.9 9.40
+Share of faded DISTANCE in fades longer than 1 m: 0.49 ; 3 m: 0.17 ; 10 m: 0.027
+  walk 1.0 m/s     median 220 ms   p90 1.0 s    p99 3.7 s   
+  walk 1.5 m/s     median 147 ms   p90 696 ms   p99 2.5 s   
+  vehicle 50 km/h  median 16 ms    p90 75 ms    p99 267 ms  
+  vehicle 90 km/h  median 9 ms     p90 42 ms    p99 149 ms  
+
+Non-fade, moderate beta 20.54 gamma 0.5800: exceeded by 90% of events 0.078 m, 50% 0.216 m, 10% 3.46 m, 1% 183.3 m; formula reaches 100% at 0.065 m
+   gamma < 1, so the mean of an untruncated power law diverges: the mean
+   clear length is set by the longest clear stretch in the record.
+Non-fade, extreme  beta 11.71 gamma 0.8371: exceeded by 90% of events 0.087 m, 50% 0.177 m, 10% 1.21 m, 1% 18.9 m; formula reaches 100% at 0.077 m
+   gamma < 1, so the mean of an untruncated power law diverges: the mean
+   clear length is set by the longest clear stretch in the record.
+
+Share of distance on which the fade exceeds a threshold, Australian tree-
+lined roads, 1.5 GHz, 51 deg (GV98 equation (5-3): P = u*exp(-v*A) percent;
+moderate u 17.57 v 0.2184 for 2-13 dB, extreme u 95.78 v 0.1951 for 2-15 dB):
+   moderate  3 dB:   9.1%,  5 dB:   5.9%, 10 dB:   2.0%, 13 dB:   1.0%
+   extreme   3 dB:  53.3%,  5 dB:  36.1%, 10 dB:  13.6%, 13 dB:   7.6%, 15 dB:   5.1%
+
+GV98 section 5.7 quotes non-fade distances of 0.22 m (moderate) and 0.18 m
+(extreme) at the '90%' level, and its section 5.10 quotes the same two
+distances at the 50% level.  The fitted formula above gives them at 50%,
+so the '90%' in section 5.7 is taken to be a misprint.
+
+==============================================================================
+4. P.681-6 (2003, superseded) three-state durations, Table 5
+   1.5 GHz, GSO satellite, London suburbs in winter, van, omni antenna;
+   states by 5 and 10 dB thresholds on local mean power.
+   State A (clear): P(D > d) = beta * d^-gamma; states B (shadowed) and
+   C (blocked): lognormal with median alpha (m), sigma.
+==============================================================================
+State occurrence probabilities of P.681-6 section 6.1 (1.5-2.5 GHz):
+P_A = 1 - a*(90-el)^2, P_C = (1-P_A)/(1+b), P_B = b*P_C; urban a 1.43e-4,
+b 1/4; suburban a 6.0e-5, b 4.  Stated range 10 to 90 deg.
+   el  | urban  A     B     C   | suburban A     B     C
+   10  |      0.08  0.18  0.73 |        0.62  0.31  0.08
+   20  |      0.30  0.14  0.56 |        0.71  0.24  0.06
+   30  |      0.49  0.10  0.41 |        0.78  0.17  0.04
+   45  |      0.71  0.06  0.23 |        0.88  0.10  0.02
+   60  |      0.87  0.03  0.10 |        0.95  0.04  0.01
+   80  |      0.99  0.00  0.01 |        0.99  0.00  0.00
+
+Suburban (I)   el 29: clear P(D>10 m) 0.216, P(D>100 m) 0.053, P(D>1 km) 0.0130
+   shadowed B: median 1.73 mean 3.20 p99 22.9 m | blocked C: median 2.62 mean 4.23 p99 25.6 m
+   mean non-clear episode B(CB)^k: 7.2 m  -> 7.2 s at 1.0 m/s, 4.8 s at 1.5 m/s, 519 ms at 50 km/h
+Suburban (II)  el 13: clear P(D>10 m) 0.182, P(D>100 m) 0.040, P(D>1 km) 0.0087
+   shadowed B: median 1.89 mean 2.91 p99 16.4 m | blocked C: median 3.28 mean 5.63 p99 36.9 m
+   mean non-clear episode B(CB)^k: 7.5 m  -> 7.5 s at 1.0 m/s, 5.0 s at 1.5 m/s, 541 ms at 50 km/h
+Wooded         el 29: clear P(D>10 m) 0.087, P(D>100 m) 0.013, P(D>1 km) 0.0018
+   shadowed B: median 2.05 mean 3.56 p99 23.6 m | blocked C: median 1.55 mean 2.61 p99 16.6 m
+   mean non-clear episode B(CB)^k: 12.1 m  -> 12.1 s at 1.0 m/s, 8.0 s at 1.5 m/s, 869 ms at 50 km/h
+
+==============================================================================
+5. Three-state first-order Markov model, S band, 40 deg elevation
+   (ETSI TS 102 584 V1.1.1 Table A.12, attributed there to
+   Perez-Fontan et al.).  State 1 LOS, 2 shadowing, 3 deep shadow.
+   The chain steps once per minimum state length Lframe (m), so the
+   run length of state i is geometric with mean Lframe_i/(1-Pii).
+==============================================================================
+Open (correlation distance 2.5 m)
+   table state probabilities W      : 0.500 0.375 0.125
+   chain stationary (per frame)     : 0.500 0.375 0.125
+   chain occupancy by distance      : 0.573 0.363 0.064
+   mean run length (m) LOS/shad/deep: 189.4 114.9 69.9
+   mean non-LOS episode (2 or 3)    : 141.0 m ; mean LOS run 189.4 m
+   P(LOS run > 50 m) 0.763 ; > 100 m 0.5822 ; > 300 m 1.97e-01
+   P(deep run > 50 m) 0.479 ; > 100 m 0.2293 ; > 300 m 1.21e-02
+   walk 1.0 m/s     LOS run 3.2 min  non-LOS episode 2.4 min  deep run 69.9 s  
+   walk 1.5 m/s     LOS run 2.1 min  non-LOS episode 94.0 s   deep run 46.6 s  
+   vehicle 50 km/h  LOS run 13.6 s   non-LOS episode 10.2 s   deep run 5.0 s   
+   vehicle 90 km/h  LOS run 7.6 s    non-LOS episode 5.6 s    deep run 2.8 s   
+Suburban (correlation distance 1.7 m)
+   table state probabilities W      : 0.455 0.455 0.091
+   chain stationary (per frame)     : 0.455 0.454 0.091
+   chain occupancy by distance      : 0.548 0.389 0.063
+   mean run length (m) LOS/shad/deep: 28.5 18.5 10.6
+   mean non-LOS episode (2 or 3)    : 23.6 m ; mean LOS run 28.5 m
+   P(LOS run > 50 m) 0.144 ; > 100 m 0.0209 ; > 300 m 9.06e-06
+   P(deep run > 50 m) 0.004 ; > 100 m 0.0000 ; > 300 m 3.42e-15
+   walk 1.0 m/s     LOS run 28.5 s   non-LOS episode 23.6 s   deep run 10.6 s  
+   walk 1.5 m/s     LOS run 19.0 s   non-LOS episode 15.7 s   deep run 7.1 s   
+   vehicle 50 km/h  LOS run 2.1 s    non-LOS episode 1.7 s    deep run 762 ms  
+   vehicle 90 km/h  LOS run 1.1 s    non-LOS episode 943 ms   deep run 424 ms  
+Intermediate tree shadow (correlation distance 1.5 m)
+   table state probabilities W      : 0.393 0.357 0.250
+   chain stationary (per frame)     : 0.393 0.357 0.250
+   chain occupancy by distance      : 0.423 0.385 0.192
+   mean run length (m) LOS/shad/deep: 22.4 23.1 16.4
+   mean non-LOS episode (2 or 3)    : 30.6 m ; mean LOS run 22.4 m
+   P(LOS run > 50 m) 0.073 ; > 100 m 0.0054 ; > 300 m 1.54e-07
+   P(deep run > 50 m) 0.028 ; > 100 m 0.0008 ; > 300 m 5.26e-10
+   walk 1.0 m/s     LOS run 22.4 s   non-LOS episode 30.6 s   deep run 16.4 s  
+   walk 1.5 m/s     LOS run 15.0 s   non-LOS episode 20.4 s   deep run 10.9 s  
+   vehicle 50 km/h  LOS run 1.6 s    non-LOS episode 2.2 s    deep run 1.2 s   
+   vehicle 90 km/h  LOS run 898 ms   non-LOS episode 1.2 s    deep run 656 ms  
+
+==============================================================================
+6. Knife-edge shadow boundary (P.526-16 equations (26)-(31)), source at
+   infinity (satellite): nu = h*sqrt(2/(lambda*d1)) = theta*sqrt(2*d1/lambda)
+   where d1 is the distance from terminal to obstacle, h the height of
+   the edge above the ray and theta = h/d1 the angle by which the ray
+   is below the edge (small angles; P.526 states theta < about 0.2 rad).
+==============================================================================
+nu     J exact (dB)   J approx eq.(31) (dB)
+-0.78     -0.01           0.00
+-0.50      1.86           1.96
+ 0.00      6.02           6.03
+ 0.50     10.23          10.29
+ 1.00     13.86          13.93
+ 1.50     16.78          16.78
+ 2.00     19.09          19.04
+ 3.00     22.52          22.42
+ 5.00     26.94          26.81
+ 7.00     29.86          29.74
+10.00     32.95          32.86
+
+nu at which the loss reaches a level: 1 dB: -0.62, 3 dB: -0.35, 6 dB: -0.00, 10 dB: 0.47, 13 dB: 0.87, 16 dB: 1.35, 20 dB: 2.23, 25 dB: 4.00, 30 dB: 7.12
+
+First Fresnel-zone radius at the obstacle, sqrt(lambda*d1) (m), and
+angular width of the transition between loss levels (degrees):
+freq       d1 (m) |  r1 (m) |   1->20 dB   3->13 dB   6->30 dB
+145 MHz        20 |     6.4 |      37.11      15.97      92.74 (beyond small-angle validity)
+145 MHz       100 |    14.4 |      16.60       7.14      41.47 (beyond small-angle validity)
+145 MHz      1000 |    45.5 |       5.25       2.26      13.12 (beyond small-angle validity)
+145 MHz     10000 |   143.8 |       1.66       0.71       4.15
+145 MHz     30000 |   249.1 |       0.96       0.41       2.39
+435 MHz        20 |     3.7 |      21.43       9.22      53.54 (beyond small-angle validity)
+435 MHz       100 |     8.3 |       9.58       4.12      23.94 (beyond small-angle validity)
+435 MHz      1000 |    26.3 |       3.03       1.30       7.57
+435 MHz     10000 |    83.0 |       0.96       0.41       2.39
+435 MHz     30000 |   143.8 |       0.55       0.24       1.38
+1.5 GHz        20 |     2.0 |      11.54       4.97      28.83 (beyond small-angle validity)
+1.5 GHz       100 |     4.5 |       5.16       2.22      12.89 (beyond small-angle validity)
+1.5 GHz      1000 |    14.1 |       1.63       0.70       4.08
+1.5 GHz     10000 |    44.7 |       0.52       0.22       1.29
+1.5 GHz     30000 |    77.4 |       0.30       0.13       0.74
+
+Time for the loss to fall from 20 dB to 1 dB as a satellite rises
+squarely over the edge, for elevation rates 0.02, 0.05, 0.07, 0.3 deg/s:
+freq       d1 (m) |  0.02 d/s   0.05 d/s   0.07 d/s   0.30 d/s
+145 MHz        20 |  30.9 min   12.4 min    8.8 min    2.1 min
+145 MHz       100 |  13.8 min    5.5 min    4.0 min     55.3 s
+145 MHz      1000 |   4.4 min    105.0 s     75.0 s     17.5 s
+145 MHz     10000 |    83.0 s     33.2 s     23.7 s      5.5 s
+145 MHz     30000 |    47.9 s     19.2 s     13.7 s      3.2 s
+435 MHz        20 |  17.9 min    7.1 min    5.1 min     71.4 s
+435 MHz       100 |   8.0 min    3.2 min    2.3 min     31.9 s
+435 MHz      1000 |   2.5 min     60.6 s     43.3 s     10.1 s
+435 MHz     10000 |    47.9 s     19.2 s     13.7 s      3.2 s
+435 MHz     30000 |    27.7 s     11.1 s      7.9 s      1.8 s
+1.5 GHz        20 |   9.6 min    3.8 min    2.7 min     38.5 s
+1.5 GHz       100 |   4.3 min    103.2 s     73.7 s     17.2 s
+1.5 GHz      1000 |    81.6 s     32.6 s     23.3 s      5.4 s
+1.5 GHz     10000 |    25.8 s     10.3 s      7.4 s      1.7 s
+1.5 GHz     30000 |    14.9 s      6.0 s      4.3 s     993 ms
+
+Angle BELOW the geometric skyline at which the knife-edge loss equals a
+margin of 10, 13 or 20 dB (the loss is 6.0 dB exactly at the skyline), and
+the time by which a satellite rising at 0.05 deg/s is usable before it
+clears the skyline geometrically:
+freq       d1 (m) |              10 dB              13 dB              20 dB
+145 MHz      1000 |    0.87 deg  17.3 s    1.61 deg  32.1 s    4.11 deg  82.2 s
+145 MHz     10000 |    0.27 deg   5.5 s    0.51 deg  10.2 s    1.30 deg  26.0 s
+145 MHz     30000 |    0.16 deg   3.2 s    0.29 deg   5.9 s    0.75 deg  15.0 s
+435 MHz      1000 |    0.50 deg  10.0 s    0.93 deg  18.5 s    2.37 deg  47.4 s
+435 MHz     10000 |    0.16 deg   3.2 s    0.29 deg   5.9 s    0.75 deg  15.0 s
+435 MHz     30000 |    0.09 deg   1.8 s    0.17 deg   3.4 s    0.43 deg   8.7 s
+1.5 GHz      1000 |    0.27 deg   5.4 s    0.50 deg  10.0 s    1.28 deg  25.5 s
+1.5 GHz     10000 |    0.09 deg   1.7 s    0.16 deg   3.2 s    0.40 deg   8.1 s
+1.5 GHz     30000 |    0.05 deg  985 ms    0.09 deg   1.8 s    0.23 deg   4.7 s
+Angle ABOVE the geometric skyline at which the loss has fallen to 1 dB:
+145 MHz  d1  1000 m: 1.14 deg, d1 10000 m: 0.36 deg, d1 30000 m: 0.21 deg
+435 MHz  d1  1000 m: 0.66 deg, d1 10000 m: 0.21 deg, d1 30000 m: 0.12 deg
+1.5 GHz  d1  1000 m: 0.35 deg, d1 10000 m: 0.11 deg, d1 30000 m: 0.06 deg
+
+Depth of the geometric shadow 'h' metres below an edge at d1 = 20 m
+(a roof line across a street) and d1 = 1 km (a ridge):
+freq     |       20m, h=2        20m, h=5       20m, h=15       1km, h=10       1km, h=50      1km, h=200
+145 MHz  |   9.8 dB (v 0.4)   14.5 dB (v 1.1)   23.3 dB (v 3.3)    8.7 dB (v 0.3)   17.1 dB (v 1.6)   28.8 dB (v 6.2)
+435 MHz  |  12.2 dB (v 0.8)   18.7 dB (v 1.9)   28.1 dB (v 5.7)   10.5 dB (v 0.5)   21.6 dB (v 2.7)   33.6 dB (v10.8)
+1.5 GHz  |  16.3 dB (v 1.4)   23.9 dB (v 3.5)   33.5 dB (v10.6)   13.9 dB (v 1.0)   26.9 dB (v 5.0)   39.0 dB (v20.0)
+
+==============================================================================
+7. Circular low orbit over a non-rotating spherical Earth (Earth
+   rotation changes the rates by up to several percent; refraction and
+   orbit eccentricity ignored).  THEORETICAL geometry.
+   'All in-view time' assumes the sub-satellite point is uniformly
+   distributed over the visibility cap; 'in-view passes' assumes an
+   isotropic ensemble of ground tracks.  A real orbit of given
+   inclination seen from a given latitude departs from both.
+==============================================================================
+
+Altitude 420 km: period 92.8 min, orbital rate 0.0646 deg/s, horizon central angle 20.26 deg
+  Overhead pass: elevation rate (deg/s) at el 0/5/10/20/45/90: 0.065 0.084 0.113 0.202 0.570 1.045
+  Overhead pass: time above el 0/5/10/20/30 deg: 10.4 min 8.2 min 6.4 min 4.2 min 2.9 min
+  mask  | overhead pass  | all in-view time | in-view passes that
+  (deg) | share lost     | share below mask | never clear the mask
+      3 |          13.8% |            25.4% |            13.3%
+      5 |          21.8% |            38.6% |            21.2%
+     10 |          38.3% |            61.7% |            37.5%
+     15 |          50.6% |            75.4% |            49.8%
+     20 |          59.7% |            83.6% |            59.0%
+     30 |          72.0% |            92.1% |            71.5%
+  Pass of maximum elevation Emax crossing a mask at Em: time above the
+  mask, and elevation rate at the crossing (deg/s):
+    Emax 12 deg | Em  5: 5.7 min  rate 0.058 | Em 10: 2.6 min  rate 0.046
+    Emax 15 deg | Em  5: 6.4 min  rate 0.065 | Em 10: 3.9 min  rate 0.067
+    Emax 20 deg | Em  5: 7.0 min  rate 0.072 | Em 10: 4.9 min  rate 0.085
+    Emax 30 deg | Em  5: 7.6 min  rate 0.078 | Em 10: 5.8 min  rate 0.100
+    Emax 60 deg | Em  5: 8.1 min  rate 0.083 | Em 10: 6.4 min  rate 0.111
+    Emax 90 deg | Em  5: 8.2 min  rate 0.084 | Em 10: 6.4 min  rate 0.113
+
+Altitude 800 km: period 100.7 min, orbital rate 0.0596 deg/s, horizon central angle 27.32 deg
+  Overhead pass: elevation rate (deg/s) at el 0/5/10/20/45/90: 0.060 0.071 0.087 0.133 0.309 0.534
+  Overhead pass: time above el 0/5/10/20/30 deg: 15.3 min 12.7 min 10.6 min 7.5 min 5.4 min
+  mask  | overhead pass  | all in-view time | in-view passes that
+  (deg) | share lost     | share below mask | never clear the mask
+      3 |          10.4% |            19.5% |             9.7%
+      5 |          16.8% |            30.3% |            15.8%
+     10 |          30.6% |            51.4% |            29.2%
+     15 |          41.8% |            65.8% |            40.4%
+     20 |          51.0% |            75.6% |            49.5%
+     30 |          64.5% |            87.2% |            63.3%
+  Pass of maximum elevation Emax crossing a mask at Em: time above the
+  mask, and elevation rate at the crossing (deg/s):
+    Emax 12 deg | Em  5: 8.2 min  rate 0.044 | Em 10: 3.9 min  rate 0.031
+    Emax 15 deg | Em  5: 9.2 min  rate 0.050 | Em 10: 5.9 min  rate 0.047
+    Emax 20 deg | Em  5: 10.4 min rate 0.057 | Em 10: 7.6 min  rate 0.061
+    Emax 30 deg | Em  5: 11.6 min rate 0.064 | Em 10: 9.2 min  rate 0.075
+    Emax 60 deg | Em  5: 12.6 min rate 0.070 | Em 10: 10.4 min rate 0.086
+    Emax 90 deg | Em  5: 12.7 min rate 0.071 | Em 10: 10.6 min rate 0.087
+
+Altitude 1200 km: period 109.3 min, orbital rate 0.0549 deg/s, horizon central angle 32.70 deg
+  Overhead pass: elevation rate (deg/s) at el 0/5/10/20/45/90: 0.055 0.063 0.074 0.104 0.211 0.346
+  Overhead pass: time above el 0/5/10/20/30 deg: 19.9 min 17.0 min 14.6 min 10.8 min 8.0 min
+  mask  | overhead pass  | all in-view time | in-view passes that
+  (deg) | share lost     | share below mask | never clear the mask
+      3 |           8.8% |            16.4% |             7.9%
+      5 |          14.3% |            25.9% |            13.0%
+     10 |          26.5% |            45.3% |            24.6%
+     15 |          36.9% |            59.6% |            34.8%
+     20 |          45.7% |            70.0% |            43.6%
+     30 |          59.6% |            83.3% |            57.7%
+  Pass of maximum elevation Emax crossing a mask at Em: time above the
+  mask, and elevation rate at the crossing (deg/s):
+    Emax 12 deg | Em  5: 10.3 min rate 0.037 | Em 10: 5.1 min  rate 0.025
+    Emax 15 deg | Em  5: 11.8 min rate 0.042 | Em 10: 7.7 min  rate 0.037
+    Emax 20 deg | Em  5: 13.4 min rate 0.048 | Em 10: 10.0 min rate 0.049
+    Emax 30 deg | Em  5: 15.1 min rate 0.055 | Em 10: 12.3 min rate 0.061
+    Emax 60 deg | Em  5: 16.8 min rate 0.062 | Em 10: 14.3 min rate 0.073
+    Emax 90 deg | Em  5: 17.0 min rate 0.063 | Em 10: 14.6 min rate 0.074
+
+Altitude 1500 km: period 115.8 min, orbital rate 0.0518 deg/s, horizon central angle 35.96 deg
+  Overhead pass: elevation rate (deg/s) at el 0/5/10/20/45/90: 0.052 0.059 0.068 0.090 0.172 0.272
+  Overhead pass: time above el 0/5/10/20/30 deg: 23.1 min 20.1 min 17.5 min 13.2 min 10.0 min
+  mask  | overhead pass  | all in-view time | in-view passes that
+  (deg) | share lost     | share below mask | never clear the mask
+      3 |           8.0% |            15.0% |             7.1%
+      5 |          13.1% |            23.8% |            11.6%
+     10 |          24.5% |            42.2% |            22.3%
+     15 |          34.5% |            56.2% |            31.9%
+     20 |          43.0% |            66.8% |            40.4%
+     30 |          56.9% |            80.9% |            54.5%
+  Pass of maximum elevation Emax crossing a mask at Em: time above the
+  mask, and elevation rate at the crossing (deg/s):
+    Emax 12 deg | Em  5: 11.9 min rate 0.032 | Em 10: 5.9 min  rate 0.021
+    Emax 15 deg | Em  5: 13.6 min rate 0.037 | Em 10: 8.9 min  rate 0.033
+    Emax 20 deg | Em  5: 15.5 min rate 0.043 | Em 10: 11.7 min rate 0.043
+    Emax 30 deg | Em  5: 17.7 min rate 0.050 | Em 10: 14.5 min rate 0.055
+    Emax 60 deg | Em  5: 19.8 min rate 0.058 | Em 10: 17.0 min rate 0.066
+    Emax 90 deg | Em  5: 20.1 min rate 0.059 | Em 10: 17.5 min rate 0.068
+
+==============================================================================
+8. Urban Japan clear/shadowed/blocked sky fractions (GV98 Table 10-4,
+   photographs at the sidewalk edge, 1.5 GHz fade model) weighted by
+   the time a low-orbit satellite spends in each elevation band,
+   averaged over all passes (sub-satellite point uniform over the
+   visibility cap).  [review inference]: applies an L-band optical
+   classification to a different orbit; azimuth-averaged.
+==============================================================================
+  alt  420 km, elevations above  0 deg: clear 0.15 shadowed 0.05 blocked 0.79 (band weights sum 1.000 of in-view time)
+  alt  420 km, elevations above 10 deg: clear 0.34 shadowed 0.07 blocked 0.59 (band weights sum 0.383 of in-view time)
+  alt  800 km, elevations above  0 deg: clear 0.20 shadowed 0.06 blocked 0.74 (band weights sum 1.000 of in-view time)
+  alt  800 km, elevations above 10 deg: clear 0.37 shadowed 0.07 blocked 0.56 (band weights sum 0.486 of in-view time)
+  alt 1200 km, elevations above  0 deg: clear 0.23 shadowed 0.06 blocked 0.71 (band weights sum 1.000 of in-view time)
+  alt 1200 km, elevations above 10 deg: clear 0.39 shadowed 0.07 blocked 0.54 (band weights sum 0.547 of in-view time)
+  alt 1500 km, elevations above  0 deg: clear 0.25 shadowed 0.06 blocked 0.69 (band weights sum 1.000 of in-view time)
+  alt 1500 km, elevations above 10 deg: clear 0.40 shadowed 0.07 blocked 0.53 (band weights sum 0.578 of in-view time)
+
+==============================================================================
+9. P.681-11 equation (8) roadside-building blockage probability,
+   Rayleigh building heights; Recommendation example hb = 15 m,
+   hm = 1.5 m, dm = 17.5 m.  Cf = 0 (line of sight only) and Cf = 0.7
+   (0.7 first-Fresnel-zone clearance).  The Recommendation's example is
+   at 1.6 GHz; the 145 and 435 MHz columns apply the same formula
+   outside the example [review inference].
+==============================================================================
+az  el | LOS only | Cf=0.7: 1.6 GHz  435 MHz  145 MHz   (percent blocked)
+90  10 |    95.4  |           97.6     99.0    100.0
+90  20 |    87.1  |           90.9     93.8     97.3
+90  30 |    74.1  |           79.2     83.6     89.5
+90  40 |    55.9  |           61.7     67.1     75.0
+90  50 |    32.9  |           38.3     43.6     52.2
+90  60 |    10.6  |           13.5     16.7     22.6
+90  70 |     0.4  |            0.7      1.0      1.8
+45  10 |    92.6  |           95.9     98.1     99.9
+45  20 |    78.2  |           83.7     88.2     93.9
+45  30 |    57.5  |           64.0     69.9     78.6
+45  40 |    33.2  |           39.1     45.0     54.4
+45  50 |    11.8  |           15.2     18.9     25.6
+45  60 |     1.3  |            1.9      2.7      4.6
+45  70 |     0.0  |            0.0      0.0      0.0
+
+Masking angle MKA = arctan(h/(w/2)) (P.681-11 equation (9)) for the
+Munich scenery of Report P.2145-2 (mean house height, row positions):
+   urban (rows at +/-12 m, vehicle)     MKA 53 deg
+   urban (rows at +/-8 m, pedestrian)   MKA 63 deg
+   suburban (rows at +/-7 m)            MKA 55 deg
+Pedestrian 1.5 m from the near row (urban pedestrian, antenna 1.5 m,
+house 16 m): near-side mask 84 deg, far-side mask (14.5 m away) 45 deg
+
+==============================================================================
+10. Walking along a row of houses whose roofs are above the ray
+    (Report P.2145-2 section 4.3.2 Munich scenery).  ASSUMPTION: 'Gap
+    Likelihood' is the probability that a gap follows a house, so the
+    number of houses in an unbroken run is geometric with mean 1/p.
+    The Report text read for this review does not define the term.
+    Mean widths only; [review inference].
+==============================================================================
+urban     mean blocked run 122 m, mean gap 27 m, blocked share 0.82
+    walk 1.0 m/s     blocked 2.0 min   clear 27.0 s   
+    walk 1.5 m/s     blocked 81.5 s    clear 18.0 s   
+    vehicle 50 km/h  blocked 8.8 s     clear 1.9 s    
+    vehicle 90 km/h  blocked 4.9 s     clear 1.1 s    
+    P(run of houses longer than 5 / 10 / 20 houses) = 0.37 / 0.14 / 0.019
+suburban  mean blocked run 57 m, mean gap 15 m, blocked share 0.79
+    walk 1.0 m/s     blocked 57.1 s    clear 15.0 s   
+    walk 1.5 m/s     blocked 38.1 s    clear 10.0 s   
+    vehicle 50 km/h  blocked 4.1 s     clear 1.1 s    
+    vehicle 90 km/h  blocked 2.3 s     clear 600 ms   
+    P(run of houses longer than 5 / 10 / 20 houses) = 0.19 / 0.04 / 0.001
+
+==============================================================================
+11. Stationary terminal watching a moving satellite.  The line of sight
+    turns at angular rate w; the shadow edge of an obstacle at distance
+    d crosses the terminal at d*w.  A distance-based model measured with
+    a moving terminal and a fixed satellite does not apply directly;
+    this table gives the equivalent ground speed [review inference].
+==============================================================================
+d (m)   | equivalent speed (m/s) at w = 0.02, 0.05, 0.10, 0.30, 0.90 deg/s
+      5 |   0.0017    0.0044    0.0087    0.0262    0.0785
+     20 |   0.0070    0.0175    0.0349    0.1047    0.3142
+    100 |   0.0349    0.0873    0.1745    0.5236    1.5708
+   1000 |   0.3491    0.8727    1.7453    5.2360   15.7080
+  10000 |   3.4907    8.7266   17.4533   52.3599  157.0796
+
+First Fresnel-zone radius sqrt(lambda*d) (m) at an obstacle d metres from
+the terminal (source at infinity).  An object much narrower than this
+cannot cast a deep shadow:
+freq     | d=   5 m  d=  10 m  d=  20 m  d=  50 m  d= 100 m
+145 MHz  |      3.2       4.5       6.4      10.2      14.4
+435 MHz  |      1.9       2.6       3.7       5.9       8.3
+1.5 GHz  |      1.0       1.4       2.0       3.2       4.5
+
+Time a satellite spends behind an obstacle of given angular width
+(crossing it squarely; a real track crosses obliquely and takes longer):
+obstacle                       width |  0.02 d/s   0.05 d/s   0.10 d/s   0.30 d/s   0.90 d/s
+lamp post 0.2 m at 5 m          2.3d |   114.6 s     45.8 s     22.9 s      7.6 s      2.5 s
+tree trunk 0.5 m at 10 m        2.9d |   2.4 min     57.3 s     28.6 s      9.5 s      3.2 s
+tree crown 5 m at 10 m         28.1d |  23.4 min    9.4 min    4.7 min     93.6 s     31.2 s
+house 16 m wide at 15 m        56.1d |  46.8 min   18.7 min    9.4 min    3.1 min     62.4 s
+house 22 m wide at 20 m        57.6d |  48.0 min   19.2 min    9.6 min    3.2 min     64.0 s
+building 60 m wide at 30 m     90.0d |  75.0 min   30.0 min   15.0 min    5.0 min    100.0 s
+hill 2 km wide at 5 km         22.6d |  18.8 min    7.5 min    3.8 min     75.4 s     25.1 s
+
+==============================================================================
+12. P.681-11 roadside tree shadowing (equations (1)-(5)): fade exceeded
+    for p percent of DISTANCE at 1.5 GHz, valid 0.8-20 GHz, 7-60 deg,
+    55-75 percent optical shadowing.  Frequency factor
+    exp(1.5*(1/sqrt(1.5) - 1/sqrt(f))).  The 435 and 145 MHz columns
+    are OUTSIDE the stated validity and are shown only to expose what
+    the two published scaling laws would imply [review inference].
+==============================================================================
+el  p(%) | 1.5 GHz | 0.87 GHz | 0.435 GHz(extrap) | 0.145 GHz(extrap) | sqrt(f) law 0.435 / 0.145
+20    1 |   25.9  |    17.7  |          9.1      |          1.7      |      13.9 / 8.1
+20    5 |   18.5  |    12.6  |          6.5      |          1.2      |      10.0 / 5.8
+20   10 |   15.3  |    10.4  |          5.4      |          1.0      |       8.3 / 4.8
+20   20 |   12.1  |     8.3  |          4.3      |          0.8      |       6.5 / 3.8
+20   50 |    4.1  |     2.8  |          1.4      |          0.3      |       2.2 / 1.3
+30    1 |   21.5  |    14.6  |          7.5      |          1.4      |      11.6 / 6.7
+30    5 |   14.1  |     9.6  |          4.9      |          0.9      |       7.6 / 4.4
+30   10 |   11.0  |     7.5  |          3.8      |          0.7      |       5.9 / 3.4
+30   20 |    7.8  |     5.3  |          2.7      |          0.5      |       4.2 / 2.4
+30   50 |    2.6  |     1.8  |          0.9      |          0.2      |       1.4 / 0.8
+45    1 |   14.8  |    10.1  |          5.2      |          1.0      |       8.0 / 4.6
+45    5 |    8.7  |     6.0  |          3.1      |          0.6      |       4.7 / 2.7
+45   10 |    6.1  |     4.2  |          2.1      |          0.4      |       3.3 / 1.9
+45   20 |    3.5  |     2.4  |          1.2      |          0.2      |       1.9 / 1.1
+45   50 |    1.2  |     0.8  |          0.4      |          0.1      |       0.6 / 0.4
+60    1 |    8.2  |     5.6  |          2.9      |          0.5      |       4.4 / 2.5
+60    5 |    4.8  |     3.3  |          1.7      |          0.3      |       2.6 / 1.5
+60   10 |    3.4  |     2.3  |          1.2      |          0.2      |       1.8 / 1.0
+60   20 |    1.9  |     1.3  |          0.7      |          0.1      |       1.0 / 0.6
+60   50 |    0.7  |     0.4  |          0.2      |          0.0      |       0.4 / 0.2
+Scaling factors relative to 1.5 GHz: exponential law 0.87 GHz 0.682, 0.435 GHz 0.350, 0.145 GHz 0.066; square-root law 0.762, 0.539, 0.311
+
+==============================================================================
+13. Checks
+==============================================================================
+Speed implied by a 2.8538 Hz maximum Doppler shift at 1.54 GHz: 0.556 m/s = 2.00 km/h
+Lengths implied by mean state durations 21 s and 24.5 s at that speed: 11.7 m and 13.6 m; at 2 m/s: 42 m and 49 m
+GV98 Table 5-3 check, lognormal fade duration 10% value: 1.04 m (table 1.04 m)
+GV98 Table 10-2 lognormal skyline parameters are NOT evaluated here: read as
+a lognormal in theta/c they give medians that contradict GV98 Table 10-1,
+so the review uses only the directly tabulated Table 10-1 statistics.

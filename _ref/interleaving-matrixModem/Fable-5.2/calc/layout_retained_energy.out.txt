@@ -1,0 +1,152 @@
+THEORETICAL CALCULATION: retained tone energy of the worst word under an interruption
+Geometry only. A partly covered tone slot counts as lost. 'none' = a word keeps no tone, so no margin is enough.
+
+Table A. Check against docs/matrix-modem.md (cross-word interleaving): minimum intact tones of 1,280
+per word, 40 copies, 16 ms tones, worst blackout alignment, one group of 1 to 7 words.
+ blackout       1       2       3       4       5       6       7
+      5 s     966    1122    1174    1200    1216    1226    1234
+     10 s     654     966    1070    1122    1154    1174    1189
+     20 s      29     654     862     966    1029    1070    1100
+     30 s       0     341     654     810     904     966    1011
+     60 s       0       0      29     341     529     654     743
+Every entry equals the documented table: yes
+
+Table B. Margin (dB) the worst word needs after ONE contiguous loss of a fraction f of the message,
+at the worst position. 96 tones per word. 'ideal' = -10 log10(1 - f), the energy the message lost.
+layout one    (each word contiguous)
+  words  f=0.05  f=0.10  f=0.25  f=0.50  f=0.75  f=0.90
+      1    0.23    0.48    1.25    3.01    6.02    9.82
+      2    0.48    0.96    3.01    none    none    none
+      4    0.96    2.19    none    none    none    none
+      7    1.90    5.20    none    none    none    none
+      8    2.19    7.04    none    none    none    none
+     13    4.51    none    none    none    none    none
+     16    7.04    none    none    none    none    none
+     28    none    none    none    none    none    none
+     64    none    none    none    none    none    none
+    128    none    none    none    none    none    none
+layout seven  (present rule, groups of at most 7)
+  words  f=0.05  f=0.10  f=0.25  f=0.50  f=0.75  f=0.90
+      1    0.23    0.48    1.25    3.01    6.02    9.82
+      2    0.28    0.48    1.31    3.10    6.21   10.28
+      4    0.28    0.53    1.31    3.10    6.21   10.28
+      7    0.28    0.53    1.31    3.10    6.21   10.79
+      8    0.53    1.01    3.10    none    none    none
+     13    0.58    1.13    3.49    none    none    none
+     16    1.01    2.34    none    none    none    none
+     28    1.01    2.34    none    none    none    none
+     64    7.27    none    none    none    none    none
+    128    none    none    none    none    none    none
+layout whole  (hypothetical, one group = the message)
+  words  f=0.05  f=0.10  f=0.25  f=0.50  f=0.75  f=0.90
+      1    0.23    0.48    1.25    3.01    6.02    9.82
+      2    0.28    0.48    1.31    3.10    6.21   10.28
+      4    0.28    0.53    1.31    3.10    6.21   10.28
+      7    0.28    0.53    1.31    3.10    6.21   10.79
+      8    0.28    0.53    1.31    3.10    6.21   10.79
+     13    0.28    0.53    1.31    3.10    6.21   10.79
+     16    0.28    0.53    1.31    3.10    6.21   10.79
+     28    0.28    0.53    1.31    3.10    6.21   10.79
+     64    0.28    0.53    1.31    3.10    6.21   10.79
+    128    0.28    0.53    1.31    3.10    6.21   10.79
+  ideal    0.22    0.46    1.25    3.01    6.02   10.00
+
+Table C. Largest single contiguous loss, as a fraction of the message, that a margin of M dB covers
+(every word keeps at least 10^(-M/10) of its tones at every position of the loss).
+layout one    (each word contiguous)
+  words  M=   1  M=   3  M=   6  M=  10  M=  13
+      1   0.198   0.490   0.740   0.896   0.948
+      2   0.099   0.245   0.370   0.448   0.474
+      4   0.049   0.122   0.185   0.224   0.237
+      7   0.028   0.070   0.106   0.128   0.135
+      8   0.025   0.061   0.092   0.112   0.118
+     13   0.015   0.038   0.057   0.069   0.073
+     16   0.012   0.031   0.046   0.056   0.059
+     28   0.007   0.017   0.026   0.032   0.034
+     64   0.003   0.008   0.012   0.014   0.015
+    128   0.002   0.004   0.006   0.007   0.007
+layout seven  (present rule, groups of at most 7)
+  words  M=   1  M=   3  M=   6  M=  10  M=  13
+      1   0.198   0.490   0.740   0.896   0.948
+      2   0.193   0.484   0.734   0.891   0.943
+      4   0.190   0.482   0.732   0.888   0.940
+      7   0.189   0.481   0.731   0.887   0.939
+      8   0.095   0.241   0.366   0.444   0.470
+     13   0.087   0.222   0.337   0.409   0.433
+     16   0.048   0.120   0.183   0.222   0.235
+     28   0.047   0.120   0.183   0.222   0.235
+     64   0.012   0.030   0.046   0.056   0.059
+    128   0.006   0.015   0.023   0.028   0.029
+layout whole  (hypothetical, one group = the message)
+  words  M=   1  M=   3  M=   6  M=  10  M=  13
+      1   0.198   0.490   0.740   0.896   0.948
+      2   0.193   0.484   0.734   0.891   0.943
+      4   0.190   0.482   0.732   0.888   0.940
+      7   0.189   0.481   0.731   0.887   0.939
+      8   0.189   0.480   0.730   0.887   0.939
+     13   0.188   0.480   0.730   0.886   0.940
+     16   0.188   0.480   0.730   0.888   0.941
+     28   0.188   0.480   0.730   0.886   0.938
+     64   0.188   0.479   0.730   0.887   0.938
+    128   0.188   0.479   0.729   0.888   0.938
+  ideal   0.206   0.499   0.749   0.900   0.950
+
+Table D. The 26 December 2026 RS-44 message: 4 words of 122.88 s, 96 tones of 1.28 s each (384 slots).
+Tones kept per word, and the margin that loss uses, if the start of the message is missed.
+first 48.736 s missed (New Mexico replay)
+  one (as transmitted that day)                        kept 57 96 96 96   margin used    2.26   -0.00   -0.00   -0.00 dB
+  whole (four-word group; the present rule gives this) kept 86 86 86 87   margin used    0.48    0.48    0.48    0.43 dB
+first word missed, 122.88 s (New York replay)
+  one (as transmitted that day)                        kept  0 96 96 96   margin used    none   -0.00   -0.00   -0.00 dB
+  whole (four-word group; the present rule gives this) kept 72 72 72 72   margin used    1.25    1.25    1.25    1.25 dB
+first half missed, 245.76 s
+  one (as transmitted that day)                        kept  0  0 96 96   margin used    none    none   -0.00   -0.00 dB
+  whole (four-word group; the present rule gives this) kept 48 48 48 48   margin used    3.01    3.01    3.01    3.01 dB
+first three quarters missed, 368.64 s
+  one (as transmitted that day)                        kept  0  0  0 96   margin used    none    none    none   -0.00 dB
+  whole (four-word group; the present rule gives this) kept 24 24 24 24   margin used    6.02    6.02    6.02    6.02 dB
+
+Table E. Periodic gate: signal off for `off` seconds in every `period` seconds, worst phase.
+Margin (dB) the worst word needs; 'average' = -10 log10(on time / period), the energy lost on average.
+2 s on, 5 s off (TO-108 report), 16 ms tones, 1,280 per word; average 5.44 dB
+                          words:       1       4      16      64
+                             one    5.77    5.77    5.77    5.77
+                           seven    5.77    5.80    5.80    5.80
+                           whole    5.77    5.80    5.64    5.80
+   plain round robin (no mixing)    5.77    5.74    5.53    5.49
+7 s on, 3 s off, 16 ms tones, 1,280 per word; average 1.55 dB
+                          words:       1       4      16      64
+                             one    1.67    1.67    1.67    1.67
+                           seven    1.67    1.68    1.69    1.68
+                           whole    1.67    1.68    1.63    1.69
+   plain round robin (no mixing)    1.67    1.67    1.58    1.57
+3 s on, 1 s off, 16 ms tones, 1,280 per word; average 1.25 dB
+                          words:       1       4      16      64
+                             one    1.39    1.39    1.39    1.39
+                           seven    1.39    1.35    1.35    1.35
+                           whole    1.39    1.35    1.36    1.46
+   plain round robin (no mixing)    1.39    1.32    1.29    1.29
+40 s on, 20 s off, 1.28 s tones, 96 per word; average 1.76 dB
+                          words:       1       4      16      64
+                             one    2.04    2.04    2.04    2.04
+                           seven    2.04    2.26    2.34    2.34
+                           whole    2.04    2.26    2.66    3.10
+   plain round robin (no mixing)    2.04    2.04    2.04    2.04
+7 s on, 3 s off, 1.28 s tones, 96 per word; average 1.55 dB
+                          words:       1       4      16      64
+                             one    2.66    2.66    2.66    2.66
+                           seven    2.66    3.49    3.80    3.49
+                           whole    2.66    3.49    3.80    3.69
+   plain round robin (no mixing)    2.66    2.58    2.75    2.58
+gate period = one stripe of 4 words (5.12 s), half off, 1.28 s tones, 96 per word; average 3.01 dB
+                          words:       1       4      16      64
+                             one    6.02    6.02    6.02    6.02
+                           seven    6.02    7.04    7.78    7.27
+                           whole    6.02    7.04    7.04    7.04
+   plain round robin (no mixing)    6.02    none    none    none
+gate period = one stripe of 16 words (20.48 s), half off, 1.28 s tones, 96 per word; average 3.01 dB
+                          words:       1       4      16      64
+                             one    3.59    3.59    3.59    3.59
+                           seven    3.59    4.26    4.38    4.38
+                           whole    3.59    4.26    4.38    4.38
+   plain round robin (no mixing)    3.59    6.02    none    none

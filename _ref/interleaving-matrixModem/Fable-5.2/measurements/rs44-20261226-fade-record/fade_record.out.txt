@@ -1,0 +1,212 @@
+Received Matrix tone strength per 1.28 s slot, RS-44, 26 December 2026 (opening 13:35:07.264 UTC)
+Measured from the archived listening recordings; see README.md for method and limits.
+Digits: dB over the median bin in 3 dB steps from 14 dB (0 = 14-17, 1 = 17-20, ...); '.' = no tone found.
+
+== KD5OH, Alamogordo, New Mexico: slots 39 to 394 from the opening (slot = 1.28 s)
+word 1: 57 slots recorded, tracked lattice phase  19.0 to  27.0 Hz
+   tone found in 54 of 57 slots (95 %); control track (no modem tone possible) passed in 9 of 57
+   strength where found, dB over median: 10th percentile 15.4, median 18.0, 90th percentile 21.1, strongest 23.6
+   0.0.00011021111212110101110112001100001012.01011132222122
+   runs of slots without a tone (length in slots: count): 1: 3; longest 1.3 s
+word 2: 96 slots recorded, tracked lattice phase  27.0 to   4.0 Hz
+   tone found in 96 of 96 slots (100 %); control track (no modem tone possible) passed in 17 of 96
+   strength where found, dB over median: 10th percentile 18.6, median 21.3, 90th percentile 25.2, strongest 29.6
+   222131312211212111102212021122121222233232223321212241233213222221232232221113322221233233443544
+word 3: 96 slots recorded, tracked lattice phase   5.0 to  30.0 Hz
+   tone found in 89 of 96 slots (93 %); control track (no modem tone possible) passed in 6 of 96
+   strength where found, dB over median: 10th percentile 16.3, median 21.1, 90th percentile 25.3, strongest 29.4
+   2533243343444343332323331112212222011312121122312220212012212121223222321211101001.10.0000....0.
+   runs of slots without a tone (length in slots: count): 1: 3, 4: 1; longest 5.1 s
+word 4: 96 slots recorded, tracked lattice phase   0.0 to  24.0 Hz
+   tone found in 85 of 96 slots (89 %); control track (no modem tone possible) passed in 19 of 96
+   strength where found, dB over median: 10th percentile 14.3, median 17.1, 90th percentile 19.1, strongest 20.8
+   0.10010....00...00000000000.00100001211101001111110011.1000.111010010111111121001111211101001110
+   runs of slots without a tone (length in slots: count): 1: 4, 3: 1, 4: 1; longest 5.1 s
+after the data (transmitter off): 11 slots recorded, tracked lattice phase  23.0 to  22.0 Hz
+   tone found in 4 of 11 slots (36 %); control track (no modem tone possible) passed in 3 of 11
+   strength where found, dB over median: 10th percentile 15.6, median 16.3, 90th percentile 18.8, strongest 18.8
+   ...1.0..00.
+   runs of slots without a tone (length in slots: count): 1: 2, 2: 1, 3: 1; longest 3.8 s
+
+== W2NDG, Highland, New York: slots 39 to 394 from the opening (slot = 1.28 s)
+word 1: 57 slots recorded, tracked lattice phase   6.0 to  24.5 Hz
+   tone found in 1 of 57 slots (2 %); control track (no modem tone possible) passed in 0 of 57
+   strength where found, dB over median: 10th percentile 14.7, median 14.7, 90th percentile 14.7, strongest 14.7
+   .........................0...............................
+   runs of slots without a tone (length in slots: count): 25: 1, 31: 1; longest 39.7 s
+word 2: 96 slots recorded, tracked lattice phase  23.5 to  22.0 Hz
+   tone found in 57 of 96 slots (59 %); control track (no modem tone possible) passed in 0 of 96
+   strength where found, dB over median: 10th percentile 14.7, median 17.1, 90th percentile 21.0, strongest 24.8
+   ..0...0...00.000....1102021....0.000.1102010110..........0.100.2111311.1110.011.010.0..101.32.33
+   runs of slots without a tone (length in slots: count): 1: 11, 2: 2, 3: 2, 4: 2, 10: 1; longest 12.8 s
+word 3: 96 slots recorded, tracked lattice phase  23.0 to  30.0 Hz
+   tone found in 65 of 96 slots (68 %); control track (no modem tone possible) passed in 0 of 96
+   strength where found, dB over median: 10th percentile 14.9, median 18.6, 90th percentile 23.9, strongest 27.5
+   1.22232302..3.3231231.33212.3243430212121200111111..10210000......00.100......0.0.00.0....0..01.
+   runs of slots without a tone (length in slots: count): 1: 9, 2: 3, 4: 1, 6: 2; longest 7.7 s
+word 4: 96 slots recorded, tracked lattice phase  29.0 to  11.5 Hz
+   tone found in 26 of 96 slots (27 %); control track (no modem tone possible) passed in 0 of 96
+   strength where found, dB over median: 10th percentile 14.3, median 16.6, 90th percentile 20.1, strongest 20.3
+   ........................00.....0..00012..0......02112.00..............0..10101001.......0.......
+   runs of slots without a tone (length in slots: count): 1: 1, 2: 3, 5: 1, 6: 1, 7: 2, 14: 1, 24: 1; longest 30.7 s
+after the data (transmitter off): 11 slots recorded, tracked lattice phase  11.0 to  16.0 Hz
+   tone found in 0 of 11 slots (0 %); control track (no modem tone possible) passed in 0 of 11
+   ...........
+   runs of slots without a tone (length in slots: count): 11: 1; longest 14.1 s
+
+== Wellsburg, West Virginia (no Matrix signal recovered: a check of the method): slots -44 to 394 from the opening (slot = 1.28 s)
+before the data: 44 slots recorded, tracked lattice phase   4.0 to   5.0 Hz
+   tone found in 0 of 44 slots (0 %); control track (no modem tone possible) passed in 0 of 44
+   ............................................
+   runs of slots without a tone (length in slots: count): 44: 1; longest 56.3 s
+word 1: 96 slots recorded, tracked lattice phase   4.0 to   5.5 Hz
+   tone found in 0 of 96 slots (0 %); control track (no modem tone possible) passed in 0 of 96
+   ................................................................................................
+   runs of slots without a tone (length in slots: count): 96: 1; longest 122.9 s
+word 2: 96 slots recorded, tracked lattice phase   6.5 to  25.5 Hz
+   tone found in 0 of 96 slots (0 %); control track (no modem tone possible) passed in 0 of 96
+   ................................................................................................
+   runs of slots without a tone (length in slots: count): 96: 1; longest 122.9 s
+word 3: 96 slots recorded, tracked lattice phase  24.5 to   5.0 Hz
+   tone found in 0 of 96 slots (0 %); control track (no modem tone possible) passed in 0 of 96
+   ................................................................................................
+   runs of slots without a tone (length in slots: count): 96: 1; longest 122.9 s
+word 4: 96 slots recorded, tracked lattice phase   6.0 to   3.0 Hz
+   tone found in 0 of 96 slots (0 %); control track (no modem tone possible) passed in 0 of 96
+   ................................................................................................
+   runs of slots without a tone (length in slots: count): 96: 1; longest 122.9 s
+after the data (transmitter off): 11 slots recorded, tracked lattice phase   2.5 to  25.0 Hz
+   tone found in 0 of 11 slots (0 %); control track (no modem tone possible) passed in 0 of 11
+   ...........
+   runs of slots without a tone (length in slots: count): 11: 1; longest 14.1 s
+
+== Tone frequencies and the New York audio passband
+   New Mexico tone frequencies in the audio: 965 to 2993 Hz (55 distinct lattice positions among 138 confirmed slots)
+   New York minus New Mexico line frequency where confirmed: -37.6 to 46.4 Hz
+   A slot is 'inside the New York passband' when the New Mexico tone frequency plus the local difference is below 2700 Hz.
+   New York found the tone, by tone frequency at New Mexico (slots of words 1 to 4 where New Mexico found one):
+       900-1050 Hz:   2 of  10 ( 20 %)
+      1050-1200 Hz:  11 of  21 ( 52 %)
+      1200-1350 Hz:   8 of  15 ( 53 %)
+      1350-1500 Hz:  10 of  15 ( 67 %)
+      1500-1650 Hz:  12 of  26 ( 46 %)
+      1650-1800 Hz:  16 of  25 ( 64 %)
+      1800-1950 Hz:  14 of  19 ( 74 %)
+      1950-2100 Hz:  15 of  26 ( 58 %)
+      2100-2250 Hz:  12 of  22 ( 55 %)
+      2250-2400 Hz:  16 of  25 ( 64 %)
+      2400-2550 Hz:  12 of  17 ( 71 %)
+      2550-2700 Hz:  10 of  15 ( 67 %)
+      2700-2850 Hz:   5 of  16 ( 31 %)
+      2850-3000 Hz:   0 of  18 (  0 %)
+   words 2 to 4: 32 slots with the tone above the New York passband edge; New York found 5 of them
+   New Mexico median strength by tone frequency, words 2 and 3 (a check for gain ripple across the band):
+       900-1200 Hz: median 20.2 dB over 19 slots
+      1200-1500 Hz: median 19.3 dB over 25 slots
+      1500-1800 Hz: median 19.9 dB over 36 slots
+      1800-2100 Hz: median 21.2 dB over 31 slots
+      2100-2400 Hz: median 22.7 dB over 33 slots
+      2400-2700 Hz: median 22.8 dB over 20 slots
+      2700-3000 Hz: median 23.6 dB over 21 slots
+
+== New Mexico against New York, words 2 to 4, slots inside the New York passband where New Mexico found the tone
+   word 2: New York found 54 of 83 (65 %); runs of New York misses in slots (other slots skipped): 1: 6, 2: 2, 3: 2, 4: 1, 9: 1
+   word 3: New York found 59 of 81 (73 %); runs of New York misses in slots (other slots skipped): 1: 3, 2: 1, 5: 1, 6: 2
+   word 4: New York found 25 of 74 (34 %); runs of New York misses in slots (other slots skipped): 1: 1, 2: 3, 4: 2, 5: 2, 12: 2
+   same tone confirmed at both receivers in 137 slots; mean strength New Mexico 21.0 dB, New York 18.3 dB
+   correlation of the two strengths in dB over those slots: 0.46
+
+== Slow change: blocks of 16 slots (20.48 s) from the opening
+   block start s | New Mexico found/recorded, median dB | New York found/inside passband, median dB
+      40.96     |  7/ 9   16.5                     |  0/ 9      -
+      61.44     | 16/16   18.5                     |  0/15      -
+      81.92     | 16/16   17.0                     |  1/14   14.7
+     102.40     | 15/16   20.1                     |  0/12      -
+     122.88     | 16/16   20.6                     |  7/15   14.9  <- word boundary
+     143.36     | 16/16   19.9                     |  7/14   17.9
+     163.84     | 16/16   20.8                     | 13/16   16.7
+     184.32     | 16/16   21.8                     |  4/13   17.4
+     204.80     | 16/16   22.2                     | 12/13   18.3
+     225.28     | 16/16   25.3                     | 11/12   18.2
+     245.76     | 16/16   25.8                     | 11/11   22.3  <- word boundary
+     266.24     | 16/16   22.2                     | 14/14   23.1
+     286.72     | 16/16   20.5                     | 15/15   18.6
+     307.20     | 16/16   20.1                     | 10/16   17.4
+     327.68     | 16/16   20.9                     |  6/16   16.1
+     348.16     |  9/16   16.0                     |  7/16   15.0
+     368.64     |  8/16   15.6                     |  0/13      -  <- word boundary
+     389.12     | 15/16   14.5                     |  3/15   15.2
+     409.60     | 16/16   18.2                     |  6/14   16.6
+     430.08     | 14/16   17.8                     |  7/16   19.1
+     450.56     | 16/16   18.0                     |  8/15   16.9
+     471.04     | 16/16   17.8                     |  2/12   18.5
+     491.52     |  4/11   16.3                     |  0/11      -  <- word boundary
+   (New York's denominator leaves out slots whose tone lay above its audio passband; where New Mexico found no tone
+    the slot is kept, because the tone frequency is then unknown.)
+
+== Tone energy summed over each word, relative to the noise density (Es/N0 summed over slots)
+   Lower figure: slots with a found tone only. Upper figure: adds every other recorded slot at the 14 dB detection floor.
+   New Mexico, word 1:  34.4 to  34.4 dB (only 57 of 96 slots were recorded)
+   New Mexico, word 2:  40.6 to  40.6 dB
+   New Mexico, word 3:  40.2 to  40.2 dB
+   New Mexico, word 4:  35.0 to  35.3 dB
+   New York, word 1:  12.8 to  29.7 dB (only 57 of 96 slots were recorded)
+   New York, word 2:  34.4 to  35.3 dB
+   New York, word 3:  37.2 to  37.6 dB
+   New York, word 4:  29.7 to  33.2 dB
+   strongest word: 40.6 dB. Each word below it by (lower to upper bound):
+      New Mexico, word 1:  6.2 to  6.3 dB
+      New Mexico, word 2:  0.0 to  0.0 dB
+      New Mexico, word 3:  0.4 to  0.4 dB
+      New Mexico, word 4:  5.4 to  5.6 dB
+      New York, word 1: 10.9 to 27.8 dB
+      New York, word 2:  5.3 to  6.3 dB
+      New York, word 3:  3.1 to  3.5 dB
+      New York, word 4:  7.4 to 10.9 dB
+   If the same received energy had been shared evenly among the four words (what a whole-message interleaver aims at):
+      New Mexico: 38.4 to 38.5 dB per word; its weakest word as flown had 34.4 to 34.4 dB (word 1)
+      New York: 33.5 to 34.8 dB per word; its weakest word as flown had 12.8 to 29.7 dB (word 1)
+      (Arithmetic on the measured energies only. The 39 unrecorded slots of word 1 are counted as nothing received.)
+   For scale only: the idealised equal-weight energy detector of ../../calc needs 20.46 dB with one energy per tone (96 per word)
+   and 26.99 dB with 3,200 energies per word; the flown profile takes 40 looks per tone (3840 energies per word).
+   The real scorer normalises and limits its energies, so these two figures are not its thresholds.
+
+== New Mexico, words 2 and 3 (tone found in nearly every slot): tone found in 185 of 192 slots
+   strength, dB over median bin: 5th percentile 16.3, 25th 19.4, median 21.1, 75th 23.1, 95th 26.3; 5th to 95th spans 10.0 dB
+   change between consecutive slots (1.28 s apart): median 2.1 dB, 90th percentile 4.3 dB, largest 6.9 dB
+   found but at least 3 dB below the local median of 25 slots: 11 of 192 (6 %); run lengths in slots: 1: 11
+   found but at least 6 dB below the local median of 25 slots: 0 of 192 (0 %); run lengths in slots: none
+   no tone found: 7 of 192 (4 %); run lengths in slots: 1: 3, 4: 1
+   standard deviation about the local median: 2.0 dB; autocorrelation at lag 1.3 s: +0.01, 2.6 s: +0.09, 3.8 s: -0.05, 5.1 s: +0.20, 7.7 s: -0.04, 10.2 s: +0.15, 15.4 s: -0.09
+
+== New Mexico, recorded part of word 1: tone found in 54 of 57 slots
+   strength, dB over median bin: 5th percentile 14.9, 25th 16.5, median 18.0, 75th 19.4, 95th 22.0; 5th to 95th spans 7.2 dB
+   change between consecutive slots (1.28 s apart): median 1.8 dB, 90th percentile 3.7 dB, largest 6.4 dB
+   found but at least 3 dB below the local median of 25 slots: 2 of 57 (4 %); run lengths in slots: 1: 2
+   found but at least 6 dB below the local median of 25 slots: 0 of 57 (0 %); run lengths in slots: none
+   no tone found: 3 of 57 (5 %); run lengths in slots: 1: 3
+   standard deviation about the local median: 1.8 dB; autocorrelation at lag 1.3 s: +0.13, 2.6 s: +0.23, 3.8 s: +0.14, 5.1 s: +0.08, 7.7 s: -0.12, 10.2 s: -0.04, 15.4 s: -0.23
+
+== New Mexico, word 4: tone found in 85 of 96 slots
+   strength, dB over median bin: 5th percentile 14.2, 25th 16.1, median 17.1, 75th 18.4, 95th 19.8; 5th to 95th spans 5.6 dB
+   change between consecutive slots (1.28 s apart): median 1.3 dB, 90th percentile 2.6 dB, largest 4.5 dB
+   found but at least 3 dB below the local median of 25 slots: 0 of 96 (0 %); run lengths in slots: none
+   found but at least 6 dB below the local median of 25 slots: 0 of 96 (0 %); run lengths in slots: none
+   no tone found: 11 of 96 (11 %); run lengths in slots: 1: 4, 3: 1, 4: 1
+   standard deviation about the local median: 1.3 dB; autocorrelation at lag 1.3 s: +0.18, 2.6 s: +0.11, 3.8 s: +0.08, 5.1 s: -0.25, 7.7 s: -0.15, 10.2 s: -0.19, 15.4 s: +0.00
+
+== New York, words 2 to 4, slots inside its passband where New Mexico found the tone: tone found in 138 of 238 slots
+   strength, dB over median bin: 5th percentile 14.3, 25th 15.8, median 17.7, 75th 20.2, 95th 24.1; 5th to 95th spans 9.8 dB
+   change between consecutive slots (1.28 s apart): median 2.1 dB, 90th percentile 4.9 dB, largest 7.1 dB
+   found but at least 3 dB below the local median of 25 slots: 8 of 238 (3 %); run lengths in slots: 1: 8
+   found but at least 6 dB below the local median of 25 slots: 0 of 238 (0 %); run lengths in slots: none
+   no tone found: 100 of 238 (42 %); run lengths in slots: 1: 10, 2: 6, 3: 2, 4: 3, 5: 3, 6: 2, 9: 1, 12: 2
+   standard deviation about the local median: 2.1 dB; autocorrelation at lag 1.3 s: +0.00, 2.6 s: +0.28, 3.8 s: -0.06, 5.1 s: +0.11, 7.7 s: -0.14, 10.2 s: -0.10, 15.4 s: -0.27
+
+== New Mexico, the same slots: tone found in 238 of 238 slots
+   strength, dB over median bin: 5th percentile 14.5, 25th 17.5, median 19.6, 75th 21.9, 95th 25.1; 5th to 95th spans 10.5 dB
+   change between consecutive slots (1.28 s apart): median 1.6 dB, 90th percentile 4.0 dB, largest 6.9 dB
+   found but at least 3 dB below the local median of 25 slots: 7 of 238 (3 %); run lengths in slots: 1: 7
+   found but at least 6 dB below the local median of 25 slots: 0 of 238 (0 %); run lengths in slots: none
+   no tone found: 0 of 238 (0 %); run lengths in slots: none
+   standard deviation about the local median: 1.8 dB; autocorrelation at lag 1.3 s: +0.06, 2.6 s: +0.08, 3.8 s: -0.02, 5.1 s: +0.11, 7.7 s: +0.02, 10.2 s: +0.02, 15.4 s: -0.17

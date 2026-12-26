@@ -1,0 +1,247 @@
+
+==============================================================================
+A  Energy margin against lost fraction, energy-accumulating detection
+==============================================================================
+Assumption: the receiver decides from the total energy collected over the
+whole transmission (pure repetition, or correlation against a known set of
+sequences) and the noise is stationary.  The lost part delivers no signal
+energy; whether its noise is excluded (known loss) or included (unknown
+loss) changes the detector's efficiency but not this energy account.
+Losing a fraction f of the transmission removes 10*log10(1/(1-f)) dB of
+signal energy, so a margin of M dB covers f = 1 - 10^(-M/10).  This is an
+identity about energy, not a property of any fielded system; a coded
+system with rate R can never lose more than 1 - R of its symbols whatever
+the margin (section B), and noncoherent combining of many weak pieces
+loses more than the energy account says.
+
+ margin dB    lost fraction tolerated    received fraction
+      1.00                     0.2057               0.7943
+      2.00                     0.3690               0.6310
+      3.00                     0.4988               0.5012
+      4.77                     0.6666               0.3334
+      6.00                     0.7488               0.2512
+      7.78                     0.8333               0.1667
+     10.00                     0.9000               0.1000
+     13.00                     0.9499               0.0501
+     16.00                     0.9749               0.0251
+     20.00                     0.9900               0.0100
+
+ lost fraction    loss dB
+        0.1000       0.46
+        0.2000       0.97
+        0.2500       1.25
+        0.3333       1.76
+        0.5000       3.01
+        0.6667       4.77
+        0.7500       6.02
+        0.8000       6.99
+        0.9000      10.00
+        0.9500      13.01
+
+==============================================================================
+B  Erasure bound (n-k)/n of the block codes named in the review
+==============================================================================
+Bound only: a maximum-distance-separable code (Reed-Solomon) reaches it
+with known erasures and no noise on what remains; binary LDPC and
+convolutional codes do not reach it, and noise on the surviving symbols
+lowers it for every code.
+
+code                                                   rate  (n-k)/n  MDS
+JT65 Reed-Solomon (63,12), 6-bit symbols              0.190    0.810  yes
+Q65 QRA (63,13), 6-bit symbols                        0.206    0.794  no
+FT8 / FT4 LDPC (174,91)                               0.523    0.477  no
+FST4 LDPC (240,101)                                   0.421    0.579  no
+FST4W LDPC (240,74)                                   0.308    0.692  no
+WSPR convolutional K=32 r=1/2 as (162,50)             0.309    0.691  no
+JT9 / JT4 convolutional K=32 r=1/2 as (206,72)        0.350    0.650  no
+MSK144 LDPC (128,90)                                  0.703    0.297  no
+MSK144 short LDPC (32,16)                             0.500    0.500  no
+Olivia / MT63 Walsh biorthogonal (64,7)               0.109    0.891  no
+ALE extended Golay (24,12)                            0.500    0.500  no
+Link-16 Reed-Solomon (31,15), 5-bit symbols           0.484    0.516  yes
+DVB-H / DVB-SH link layer Reed-Solomon (255,191)      0.749    0.251  yes
+Cospas-Sarsat second generation BCH (250,202)         0.808    0.192  no
+POCSAG / FLEX BCH (31,21)                             0.677    0.323  no
+WWVB Hamming (31,26)                                  0.839    0.161  no
+Rate-1/2 convolutional (HF serial tone, Inmarsat-C)   0.500    0.500  no
+Rate-1/3 convolutional (LR-FHSS CR 1/3)               0.333    0.667  no
+Rate-2/3 convolutional (LR-FHSS CR 2/3)               0.667    0.333  no
+DVB-SH turbo rate 1/5                                 0.200    0.800  no
+DVB-SH turbo rate 1/3                                 0.333    0.667  no
+DVB-SH turbo rate 1/2                                 0.500    0.500  no
+
+==============================================================================
+C  JT65: documented QSB tolerance against the Reed-Solomon bound
+==============================================================================
+symbol interval 4096/11025 = 0.3715 s; 126 intervals = 46.81 s
+63 of the 126 intervals carry data, the other 63 the sync tone.
+Reed-Solomon (63,12): any 12 correctly received data symbols suffice in
+principle when the receiver knows which 51 are missing and the 12 are
+error-free (noise-free limit).
+12 data symbols occupy on average 24 intervals = 8.9 s
+   = 0.190 of the transmission.
+documented '10 s discernible' = 0.214 of the transmission; lost 0.786 = 6.7 dB of energy
+documented '15 s discernible' = 0.320 of the transmission; lost 0.680 = 4.9 dB of energy
+
+FT8 late start (Franke, Somerville and Taylor 2020, Figure 9: simulated,
+mid-latitude moderately disturbed channel, SNR -10 dB in 2500 Hz)
+79 symbols x 0.16 s = 12.64 s; nominal start 0.5 s into the 15 s interval
+  no a priori information: start 5 s after the interval begins -> first 4.5 to 5.0 s missing = 0.356 to 0.396 of the transmission = 1.9 to 2.2 dB of energy
+  a priori 'mycall': start 8 s after the interval begins -> first 7.5 to 8.0 s missing = 0.593 to 0.633 of the transmission = 3.9 to 4.4 dB of energy
+  code bound without a priori bits: (174-91)/174 = 0.477
+  code bound with 29 message bits known: (83+29)/174 = 0.644 (29 bits per call sign is the paper's count; 32 adds the type bits)
+  code bound with 32 message bits known: (83+32)/174 = 0.661 (29 bits per call sign is the paper's count; 32 adds the type bits)
+  SNR -10 dB is 8.8 dB above the -18.8 dB no-AP threshold of the same channel
+  (Table 6 of the paper): that margin bought a 36-40 % loss, not the 87 % that
+  8.8 dB of pure energy margin would cover (1 - 10^-0.88 = 0.868).
+
+==============================================================================
+D  DVB-SH: memory and channel-state durations against the interleaver
+==============================================================================
+Class 1: 6528 interleaver units x 126 bits = 0.823 Mbit of code bits; stated memory 4 Mbit -> 4.86 stored bits per code bit
+Class 2: 417792 interleaver units x 126 bits = 52.642 Mbit of code bits; stated memory 256 Mbit -> 4.86 stored bits per code bit
+Class 2 / Class 1 memory ratio = 64
+
+Three-state model of TS 102 584 Table A.11/A.12 (S-band, 40 degrees
+elevation).  Assumption for the mean dwell: the state is redrawn every
+Lframe metres with self-transition probability Pii, so the mean dwell is
+Lframe / (1 - Pii).  [derived by this review from the table]
+
+Intermediate tree shadow (LMS-ITS)
+  line of sight  share 0.393 mean level   -0.4 dB  mean dwell  22.4 m =  1.62 s at 50 km/h,  26.9 s at 3 km/h
+  shadowing      share 0.357 mean level   -8.2 dB  mean dwell  23.1 m =  1.66 s at 50 km/h,  27.7 s at 3 km/h
+  deep shadow    share 0.250 mean level  -17.0 dB  mean dwell  16.4 m =  1.18 s at 50 km/h,  19.7 s at 3 km/h
+  interleaver   0.2 s / mean deep-shadow dwell:    0.2 at 50 km/h,  0.01 at 3 km/h
+  interleaver  10.0 s / mean deep-shadow dwell:    8.5 at 50 km/h,  0.51 at 3 km/h
+  interleaver  30.0 s / mean deep-shadow dwell:   25.4 at 50 km/h,  1.52 at 3 km/h
+
+Suburban (LMS-SU)
+  line of sight  share 0.455 mean level   -1.0 dB  mean dwell  28.5 m =  2.05 s at 50 km/h,  34.2 s at 3 km/h
+  shadowing      share 0.455 mean level   -3.7 dB  mean dwell  18.5 m =  1.33 s at 50 km/h,  22.2 s at 3 km/h
+  deep shadow    share 0.091 mean level  -15.0 dB  mean dwell  10.6 m =  0.76 s at 50 km/h,  12.7 s at 3 km/h
+  interleaver   0.2 s / mean deep-shadow dwell:    0.3 at 50 km/h,  0.02 at 3 km/h
+  interleaver  10.0 s / mean deep-shadow dwell:   13.1 at 50 km/h,  0.79 at 3 km/h
+  interleaver  30.0 s / mean deep-shadow dwell:   39.3 at 50 km/h,  2.36 at 3 km/h
+
+distance covered in 10 s at 3 km/h = 8.3 m
+distance covered in 10 s at 50 km/h = 138.9 m
+
+==============================================================================
+E  MIL-STD-188-110B interleaver spans
+==============================================================================
+Serial tone, Table X: rows x columns of coded bits, divided by the coded
+bit rate into the interleaver (4800 for 2400 bps ... 150 for 75 bps fixed).
+  2400 bps             long  23040 bits = 4.80 s; short  2880 bits = 0.60 s
+  1200 bps             long  11520 bits = 4.80 s; short  1440 bits = 0.60 s
+  600 bps              long   5760 bits = 4.80 s; short   720 bits = 0.60 s
+  300 bps (x2 repeat)  long   5760 bits = 4.80 s; short   720 bits = 0.60 s
+  150 bps (x4 repeat)  long   5760 bits = 4.80 s; short   720 bits = 0.60 s
+  75 bps fixed         long    720 bits = 4.80 s; short    90 bits = 0.60 s
+Appendix C frame: 256 data + 31 probe symbols at 2400 baud = 119.6 ms
+  ultra short   1 frames = 0.12 s
+  very short    3 frames = 0.36 s
+  short         9 frames = 1.08 s
+  medium       18 frames = 2.15 s
+  long         36 frames = 4.30 s
+  very long    72 frames = 8.61 s
+Span multiplied by the fading bandwidth of the test channels:
+  span  0.60 s x CCIR good 0.1 Hz  =  0.06
+  span  0.60 s x CCIR poor 1 Hz    =  0.60
+  span  0.60 s x 5 Hz              =  3.00
+  span  4.80 s x CCIR good 0.1 Hz  =  0.48
+  span  4.80 s x CCIR poor 1 Hz    =  4.80
+  span  4.80 s x 5 Hz              = 24.00
+  span  8.64 s x CCIR good 0.1 Hz  =  0.86
+  span  8.64 s x CCIR poor 1 Hz    =  8.64
+  span  8.64 s x 5 Hz              = 43.20
+Rate-1/2 bound: at most half the coded bits of one interleaver block,
+  i.e. < 2.4 s of a 4.8 s block and < 0.3 s of a 0.6 s block (bound, not achieved).
+
+==============================================================================
+F  MIL-STD-188-141B ALE word
+==============================================================================
+49 bits at 375 bit/s: Tw = 130.67 ms; triple word 3Tw = 392 ms
+symbols per word at 3 bits per tone: 16.33; per triple word 49
+one whole copy of three lost: 130.7 ms = 0.333 of the triple word
+Golay (24,12) corrects 3 errors per 24 bits; two Golay words are bit-
+interleaved, so a burst of 6 consecutive bits puts 3 in each word:
+  6 bits = 16.0 ms = 0.122 of one word
+overall rate: 24 information bits per 147 transmitted bits = 0.163
+
+==============================================================================
+G  Repetition and short-code systems
+==============================================================================
+Cospas-Sarsat first generation: one burst every 50 s
+  bursts per 24 h = 1728; slide's 899 s of transmission -> 520 ms per burst; duty cycle 1.04 %
+Cospas-Sarsat second generation: 5 s to 30 s, then 30 s to 30 min, then 120 s
+  bursts per 24 h = 6 + 59 + 705 = 770; slide's 770 s -> 1000 ms per burst; duty cycle 0.89 %
+  in the first 30 s: 6 bursts, any 5 may be lost = 0.833
+  BCH (250,202): 48 parity bits; t = 6 if the designed distance is 13 (not verified here)
+
+Globalstar simplex: 3 identical bursts, any 2 may be lost = 0.667
+
+SITOR-B / NAVTEX: 7-bit characters at 100 baud = 70 ms; repeat starts 5 slots later
+  start-to-start 350 ms; gap between copies 280 ms
+  a contiguous loss shorter than 280 ms cannot touch both copies of a character
+
+FLEX at 1600 bit/s: block of 8 x 32 bits = 160 ms; 11 blocks = 1.76 s; frame 240/128 = 1.875 s
+  2 errors per codeword x 8 interleaved codewords = 16-bit burst = 10 ms = 0.0625 of a block
+POCSAG at 512 bit/s: 2 correctable bits = 3.91 ms of a 62.5 ms codeword (no interleaving)
+POCSAG at 1200 bit/s: 2 correctable bits = 1.67 ms of a 26.7 ms codeword (no interleaving)
+POCSAG at 2400 bit/s: 2 correctable bits = 0.83 ms of a 13.3 ms codeword (no interleaving)
+
+MSK144: 72 ms frames repeated for 15 s = 208 frames; one clean frame suffices:
+  loss tolerated = 0.9952 of the period, but only if that one frame is above
+  the single-frame threshold; coherent average of N frames gains 10 log N:
+    N = 2: 3.0 dB
+    N = 3: 4.8 dB
+    N = 4: 6.0 dB
+    N = 5: 7.0 dB
+    N = 7: 8.5 dB
+
+LR-FHSS (Boquet et al. 2020, Table I)
+  DR8 rate 1/3: headers 3 x 0.233 = 0.70 s, payload 3.06 s, total 3.76 s; header share 0.186; 61 fragments of 50 ms
+     headers that may be lost: 2 of 3 = 0.466 s
+  DR9 rate 2/3: headers 2 x 0.233 = 0.47 s, payload 3.19 s, total 3.66 s; header share 0.127; 64 fragments of 50 ms
+     headers that may be lost: 1 of 2 = 0.233 s
+  stated tolerance for rate 2/3: 1/3 of payload = 1.06 s in scattered 50 ms pieces
+
+WWVB phase-modulation time code
+  6-minute symbol / 1-minute frame energy = 6 = 7.8 dB
+  124 symbols carry log2(124) = 6.95 bits against 31-bit time code word
+  half of a 6-minute symbol lost = 3.0 dB (section A identity)
+
+Olivia 32/1000: 64 symbols x 32 ms = 2.048 s per block of 5 characters
+  (64,7) biorthogonal Walsh code: minimum distance 32 -> 15 errors or 31 erasures
+  31 of 64 symbols erased = 0.484 of a block = 0.99 s (noise-free limit)
+  15 of 64 symbols in error = 0.234 of a block = 0.48 s
+MT63 1 kHz: 64 bits over 32 symbols of 0.1 s = 3.2 s (6.4 s long interleave)
+  documented '16 of 64 bits corrupted' = 0.25 -> 8 symbol periods = 0.8 s of 3.2 s if a
+  loss removes both bits of each affected symbol period; erasure limit 31 bits -> 1.5 s
+THOR / MFSK16 default interleaver: 10 symbols
+  THOR16 / MFSK16  0.64 s
+  THOR8            1.28 s
+  THOR4            2.56 s
+  THOR 25x4 / 50x1 / 100: 50 symbols = 2.0 / 1.0 / 0.5 s (source comments)
+
+Satellite radio
+  XM patent: 10 frames x 432 ms = 4.32 s dispersal; stated continuous blockage ~4 s
+  Sirius: 4 s delay between the two satellite carriers; buffer 16 MB
+
+==============================================================================
+H  Convolutional interleaver memory and delay
+==============================================================================
+N rows, row i holds i*B symbols (CCSDS 142.0-B-1 clause 3.9; DVB-SH has
+48 rows of arbitrary signalled length).  Memory at one end = B*N*(N-1)/2
+symbols; end-to-end delay = B*N*(N-1) symbols; a block interleaver of the
+same span needs about twice the memory at each end.
+  N =   4, B =      8: memory         48 symbols, delay         96 symbols
+  N =  48, B =      1: memory       1128 symbols, delay       2256 symbols
+  N =  48, B =    100: memory     112800 symbols, delay     225600 symbols
+  (N = 4, B = 8 is the worked example of Downey et al.; N = 48 is the DVB-SH
+   row count with a uniform ramp, shown only to illustrate the formula.)
+Lunar Laser Communication Demonstration, '(up to one second)' interleaver
+at the 622 Mbit/s downlink: 622 Mbit of user bits pass in one second of span;
+the code bits are 1/R times that and soft values multiply it again.  The
+code rate was not in the source opened, so no memory figure is derived.
+DVB-SH Class 2 for comparison: 52.6 Mbit of code bits, 256 Mbit stated.

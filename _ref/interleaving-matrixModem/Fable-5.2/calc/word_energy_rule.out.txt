@@ -1,0 +1,68 @@
+THEORETICAL CALCULATION: equal-gain energy summation over one coded word
+1,024 candidate words, random codebook, known timing and frequency, quiet false admission 1e-04 per block.
+Lambda = total received signal energy of the word over N0 (sum over tones of a_i * Es/N0).
+
+Table 1. Total received word energy needed, by number of tones N (no loss, or any loss pattern: see Table 2)
+     N     fail 0.5    fail 1e-2    fail 1e-3  per tone 1e-2  per tone 1e-3 0.5 -> 1e-3 span
+    32     15.91 dB     18.22 dB     18.84 dB        3.16 dB        3.79 dB          2.93 dB
+    64     17.08 dB     19.25 dB     19.83 dB        1.18 dB        1.77 dB          2.75 dB
+    96     17.81 dB     19.90 dB     20.46 dB        0.07 dB        0.64 dB          2.65 dB
+   320     20.10 dB     22.01 dB     22.52 dB       -3.04 dB       -2.53 dB          2.43 dB
+   640     21.49 dB     23.32 dB     23.81 dB       -4.74 dB       -4.25 dB          2.32 dB
+  1280     22.91 dB     24.68 dB     25.15 dB       -6.39 dB       -5.92 dB          2.25 dB
+  3200     24.82 dB     26.54 dB     26.99 dB       -8.51 dB       -8.06 dB          2.17 dB
+(per tone = Lambda/N, the Es/N0 of each tone when nothing is lost.)
+
+Table 2. Failure probability against shortfall below the 1e-3 requirement
+     N  -0.0 dB  -0.5 dB  -1.0 dB  -1.5 dB  -2.0 dB  -3.0 dB  -4.0 dB  -6.0 dB
+    64   0.0010   0.0074   0.0343   0.1047   0.2349   0.5882   0.8512   0.9901
+    96   0.0010   0.0081   0.0379   0.1162   0.2580   0.6260   0.8739   0.9927
+   320   0.0010   0.0095   0.0480   0.1506   0.3256   0.7129   0.9213   0.9966
+  1280   0.0010   0.0111   0.0607   0.1885   0.3916   0.7795   0.9481   0.9981
+
+Table 3. Monte Carlo check that only the total received energy matters (explicit codebook, 32 positions,
+coincident positions and shared energies included). Every row has the same Lambda.
+N = 64, Lambda = 18.68 dB, semi-analytic failure 0.0502, 200000 trials per row
+  uniform: every tone at the same level        failure 0.0500 +- 0.0010
+  first half present, second half lost         failure 0.0498 +- 0.0010
+  first quarter present, three quarters lost   failure 0.0496 +- 0.0010
+  first eighth present, seven eighths lost     failure 0.0503 +- 0.0010
+  every other tone lost                        failure 0.0502 +- 0.0010
+  linear ramp from near zero to full           failure 0.0498 +- 0.0010
+  half at full level, half 10 dB down          failure 0.0501 +- 0.0010
+N = 320, Lambda = 21.51 dB, semi-analytic failure 0.0503, 40000 trials per row
+  uniform: every tone at the same level        failure 0.0493 +- 0.0022
+  first half present, second half lost         failure 0.0499 +- 0.0022
+  first quarter present, three quarters lost   failure 0.0491 +- 0.0022
+  first eighth present, seven eighths lost     failure 0.0477 +- 0.0021
+  every other tone lost                        failure 0.0498 +- 0.0022
+  linear ramp from near zero to full           failure 0.0495 +- 0.0022
+  half at full level, half 10 dB down          failure 0.0497 +- 0.0022
+(+- is two standard errors. Rows agree when they differ by less than about that much.)
+
+Table 4. Cost of losing a fraction p of a word's tones, in dB of extra transmitted energy for failure 1e-3
+unknown = the receiver sums all N tones (lost ones add noise); known = it sums only the surviving tones.
+     N      p      unknown        known   difference
+    64   0.25      1.25 dB      0.82 dB      0.43 dB
+    64   0.50      3.01 dB      2.02 dB      0.99 dB
+    64   0.75      6.02 dB      4.16 dB      1.86 dB
+    64   0.90     10.00 dB      7.19 dB      2.81 dB
+   320   0.25      1.25 dB      0.73 dB      0.52 dB
+   320   0.50      3.01 dB      1.79 dB      1.22 dB
+   320   0.75      6.02 dB      3.67 dB      2.35 dB
+   320   0.90     10.00 dB      6.31 dB      3.69 dB
+  1280   0.25      1.25 dB      0.68 dB      0.57 dB
+  1280   0.50      3.01 dB      1.67 dB      1.34 dB
+  1280   0.75      6.02 dB      3.39 dB      2.63 dB
+  1280   0.90     10.00 dB      5.77 dB      4.23 dB
+
+Table 5. A loss that covers only part of one coherently integrated interval
+q = fraction of the interval during which the signal was present.
+     q coherent over the interval energy summed over short looks
+  0.90                    0.92 dB                        0.46 dB
+  0.75                    2.50 dB                        1.25 dB
+  0.50                    6.02 dB                        3.01 dB
+  0.25                   12.04 dB                        6.02 dB
+  0.10                   20.00 dB                       10.00 dB
+(coherent: the amplitude sum falls as q, so the energy falls as q squared.)
+

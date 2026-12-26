@@ -1,0 +1,321 @@
+review-interleaver-constructions-and-receiver-computation.py
+All values are [derived]: theoretical placement arithmetic, not modem measurements.
+
+==============================================================================
+A. Golden-ratio placement x_k = frac(k*g), g=(sqrt5-1)/2: gaps on the unit circle
+   for EVERY prefix length n (the first n points).  Ideal equal spacing = 1/n.
+==============================================================================
+   n  distinct-gap-lengths  min_gap*n  max_gap*n  max/min
+    2         2              0.7639    1.2361   1.6180
+    3         2              0.7082    1.1459   1.6180
+    4         3              0.5836    1.5279   2.6180
+    5         2              0.7295    1.1803   1.6180
+    8         2              0.7214    1.1672   1.6180
+   13         2              0.7245    1.1722   1.6180
+   16         3              0.5511    1.4427   2.6180
+   21         2              0.7233    1.1703   1.6180
+   32         3              0.6812    1.7833   2.6180
+   34         2              0.7237    1.1710   1.6180
+   40         3              0.5262    1.3777   2.6180
+   55         2              0.7236    1.1707   1.6180
+   64         3              0.5204    1.3623   2.6180
+   89         2              0.7236    1.1708   1.6180
+  128         3              0.6432    1.6839   2.6180
+  144         2              0.7236    1.1708   1.6180
+  233         2              0.7236    1.1708   1.6180
+  256         3              0.4914    1.2864   2.6180
+  512         3              0.6074    1.5901   2.6180
+ 1024         3              0.4640    1.2147   2.6180
+ 1280         3              0.5800    1.5184   2.6180
+ 4096         3              0.7089    1.8559   2.6180
+over all n in 2..4096:
+  largest number of distinct gap lengths = 3 (three-distance theorem predicts <= 3)
+  smallest min_gap*n = 0.4474 at n=2585
+  largest  max_gap*n = 1.8937 at n=2583
+  largest  max/min   = 2.6180 at n=3323   (1/g^2 = 2.6180)
+  reference constants: 1/sqrt5 = 0.4472 ; phi/sqrt5 = 0.7236 ; phi^2/sqrt5 = 1.1708 ; phi^3/sqrt5 = 1.8944
+  shift invariance (n=128, starts 1, 7, 1000, 123456 give the same gap multiset to 1e-7): True
+  integer version: copies of one symbol at slot floor(N*frac(k*g)), N=4096 slots,
+  minimum circular separation in slots / (N/L) for L copies:
+   L=2: 0.764; L=3: 0.708; L=4: 0.584; L=5: 0.730; L=8: 0.721; L=16: 0.551; L=32: 0.680; L=40: 0.518
+
+==============================================================================
+B. Bit-reversal (van der Corput, base 2) placement x_k = bitrev_12(k)/4096:
+   prefixes [0,n) and arbitrary index windows [a,a+n).
+==============================================================================
+prefix [0,n):   n  min_gap*n  max_gap*n
+                2    1.0000    1.0000
+                3    0.7500    1.5000
+                5    0.6250    1.2500
+                8    1.0000    1.0000
+               12    0.7500    1.5000
+               32    1.0000    1.0000
+               33    0.5156    1.0312
+               40    0.6250    1.2500
+              100    0.7812    1.5625
+              128    1.0000    1.0000
+              129    0.5039    1.0078
+             1280    0.6250    1.2500
+  over all prefixes 2..4096: smallest min_gap*n = 0.5002 (n=2049), largest max_gap*n = 1.9995 (n=4095)
+arbitrary window [a,a+n), worst over all starts a (indices mod 4096):
+      n   worst min_gap*n   worst max_gap*n   (golden-ratio value is the same for every a)
+      5       0.0012            2.4988        golden: 0.7295 / 1.1803
+     12       0.0029            2.2500        golden: 0.6687 / 1.7508
+     32       0.0078            1.9922        golden: 0.6812 / 1.7833
+     40       0.0098            2.4902        golden: 0.5262 / 1.3777
+    100       0.0244            2.3438        golden: 0.5025 / 1.3156
+    128       0.0312            1.9688        golden: 0.6432 / 1.6839
+
+==============================================================================
+C. Interval discrepancy of n positions on the unit circle, in symbols:
+   max over all arcs of |symbols inside - n*arc length|.  This is the largest
+   excess number of one word's symbols that ANY contiguous outage can hit.
+==============================================================================
+     n   equal  golden  bit-rev(prefix)  bit-rev(worst window)  random: median / 95th pct  sqrt(n)
+     32   1.00    2.21        1.00             1.99               6.68 /   9.54          5.66
+     64   1.00    2.69        1.00             1.98               9.46 /  13.50          8.00
+    128   1.00    2.66        1.00             1.97              13.47 /  19.88         11.31
+    256   1.00    3.05        1.00             1.94              18.78 /  28.63         16.00
+    512   1.00    3.36        1.00             1.88              27.72 /  39.34         22.63
+   1024   1.00    3.30        1.00             1.75              38.40 /  57.91         32.00
+   1280   1.00    3.38        1.75             2.69              42.70 /  65.30         35.78
+  golden, largest value over every n in 2..4096: 4.29 symbols
+
+==============================================================================
+D. Convolutional (Ramsey type III / Forney) interleaver with I branches,
+   branch j delayed by j*M cells (j*M*I symbol periods).
+==============================================================================
+Closed forms: memory per end = M*I*(I-1)/2 symbols; end-to-end delay = flush = M*I*(I-1).
+Block interleaver giving the same protection to codewords of length I*M: I rows x (I*M) columns.
+
+  case                         I      M   mem/end    delay=flush  block cells/end  conv total / block total
+  DVB-S/-T outer (bytes)        12     17      1122          2244           2448    0.458
+  CCSDS HPE example N=18,B=840  18  B= 840    128520        257040         272160    0.472
+  toy                            4      3        18            36             48    0.375
+  (a block interleaver that double-buffers needs 2x the cells shown; the ratio is then halved)
+
+Brute-force check of the separation property (Ramsey's (n2,n1) definition):
+  I=12 M=17 (codeword 204 symbols): any 12 consecutive channel symbols were >= 203 apart at the input (I*M-1 = 203);
+       worst hits in one codeword for a channel burst of b symbols: b=12: 1, b=24: 2, b=48: 4, b=96: 8, b=204: 17
+  I= 4 M= 3 (codeword 12 symbols): any 4 consecutive channel symbols were >= 11 apart at the input (I*M-1 = 11);
+       worst hits in one codeword for a channel burst of b symbols: b=4: 1, b=8: 2, b=16: 4, b=32: 8, b=12: 3
+  I= 7 M= 5 (codeword 35 symbols): any 7 consecutive channel symbols were >= 34 apart at the input (I*M-1 = 34);
+       worst hits in one codeword for a channel burst of b symbols: b=7: 1, b=14: 2, b=28: 4, b=56: 8, b=35: 5
+
+Finite message through a stream interleaver whose span is S word periods (I=S branches,
+M=n/S): airtime = W+S-1 word periods; idle or fill slots = (S-1) word periods' worth.
+  If the fill slots must carry transmitter power, the fraction of energy spent on fill is
+  (S-1)/(W+S-1):
+     W:      1      2      4      7     16     32    130
+  S=  2   0.500  0.333  0.200  0.125  0.059  0.030  0.008
+  S=  4   0.750  0.600  0.429  0.300  0.158  0.086  0.023
+  S=  7   0.857  0.750  0.600  0.462  0.273  0.158  0.044
+  S= 16   0.938  0.882  0.789  0.682  0.484  0.319  0.103
+  S= 32   0.969  0.939  0.886  0.816  0.660  0.492  0.193
+  S=130   0.992  0.985  0.970  0.949  0.890  0.801  0.498
+  as a loss in dB, -10log10(1-fraction): S=W gives 2.87 dB at W=16, 2.99 dB at W=130
+
+==============================================================================
+E. Whole-message layouts: worst word against the average word.
+   Message of W words x n symbols.  'cont f' = one contiguous outage covering fraction f
+   of the airtime, every position tried.  'gate d' = periodic on/off gating with a fraction
+   d of each period off, real-valued periods from 2 slots to the whole airtime, 8 phases each.
+   Shortfall = 10log10(mean surviving fraction over words / worst-word surviving fraction)
+   for the same outage; 'inf' = some word loses every symbol.  'dead' = number of gate
+   patterns that erase a whole word.
+==============================================================================
+
+--- W=16 words, n=128 symbols per word, N=2048 symbol slots; up to 12800 gate patterns per duty ---
+layout                         airtime | contiguous outage: worst-word surviving fraction / shortfall dB | gate 0.50: worst dB (period, surv)  median  99th  dead/total | gate 0.75: worst dB (period, surv)  median  99th  dead/total
+                               (slots) |   f=0.25          f=0.50          f=0.75                       |
+sequential (no interleave)       2048  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=  256.00, 0.000)   1.28    inf   4098/12040 |   inf (P=  171.00, 0.000)   2.27    inf   5368/12030
+stripe groups of <=7 (ideal)     2048  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=    2.00, 0.000)   0.28    inf    439/12040 |   inf (P=    2.00, 0.000)   0.48    inf   1244/12030
+round-robin (row-column)         2048  | 0.750 /  0.00   0.500 /  0.00   0.250 /  0.00               |   inf (P=    2.00, 0.000)   0.08   1.25     48/12040 |   inf (P=    2.00, 0.000)   0.15   3.87    103/12030
+golden relative-prime            2048  | 0.727 /  0.14   0.492 /  0.07   0.234 /  0.28               |   inf (P=   60.00, 0.000)   0.25   2.98     40/12040 |   inf (P=   30.00, 0.000)   0.50    inf    181/12030
+pruned bit-reversal              2048  | 0.750 /  0.00   0.500 /  0.00   0.250 /  0.00               |   inf (P=    2.00, 0.000)   0.08   1.25     48/12040 |   inf (P=    2.00, 0.000)   0.15   3.87    103/12030
+golden-rotated round-robin       2048  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |   inf (P=   25.87, 0.000)   0.16   1.43      8/12040 |   inf (P=   26.00, 0.000)   0.35   5.98     35/12030
+uniform random (seed 1)          2048  | 0.648 /  0.63   0.367 /  1.34   0.164 /  1.83               |  2.16 (P=   24.13, 0.305)   0.69   1.45      0/12040 |  3.76 (P=  236.15, 0.109)   1.26   2.70      0/12030
+uniform random (seed 2)          2048  | 0.625 /  0.79   0.383 /  1.16   0.164 /  1.83               |  1.95 (P=   21.00, 0.305)   0.73   1.42      0/12040 |  3.33 (P=   44.89, 0.117)   1.29   2.63      0/12030
+keyed stratified (seed 1)        2048  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |  2.27 (P=    3.40, 0.297)   0.28   1.25      0/12040 |  4.30 (P=    3.75, 0.094)   0.57   2.27      0/12030
+keyed stratified (seed 2)        2048  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |  2.27 (P=    6.64, 0.297)   0.28   1.25      0/12040 |  3.92 (P=   13.24, 0.102)   0.56   2.26      0/12030
+stream span S=7, idle fill       2816  | 0.211 /  5.99   0.000 /   inf   0.000 /   inf               |   inf (P=    7.17, 0.000)   0.28    inf    444/12408 |   inf (P=    2.33, 0.000)   0.49    inf    961/12398
+stream span S=W=16, idle fill    3968  | 0.516 /  2.26   0.031 / 12.04   0.000 /   inf               |   inf (P=    8.07, 0.000)   0.20   4.43     16/12800 |   inf (P=    2.28, 0.000)   0.33    inf    327/12790
+tail-biting stream S=7           2048  | 0.422 /  2.50   0.000 /   inf   0.000 /   inf               |   inf (P=    7.17, 0.000)   0.35    inf    205/12040 |   inf (P=    7.00, 0.000)   0.59    inf    649/12030
+tail-biting stream S=W=16        2048  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |   inf (P=    8.07, 0.000)   0.11   1.16     16/12040 |   inf (P=    2.28, 0.000)   0.21   3.00     40/12030
+
+--- W=32 words, n=128 symbols per word, N=4096 symbol slots; up to 13616 gate patterns per duty ---
+layout                         airtime | contiguous outage: worst-word surviving fraction / shortfall dB | gate 0.50: worst dB (period, surv)  median  99th  dead/total | gate 0.75: worst dB (period, surv)  median  99th  dead/total
+                               (slots) |   f=0.25          f=0.50          f=0.75                       |
+sequential (no interleave)       4096  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=  256.00, 0.000)   1.71    inf   5063/12840 |   inf (P=  171.00, 0.000)   9.02    inf   6279/12830
+stripe groups of <=7 (ideal)     4096  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=    2.00, 0.000)   0.31    inf    862/12840 |   inf (P=    2.00, 0.000)   0.56    inf   1535/12830
+round-robin (row-column)         4096  | 0.750 /  0.00   0.500 /  0.00   0.250 /  0.00               |   inf (P=    2.00, 0.000)   0.09   1.76     80/12840 |   inf (P=    2.00, 0.000)   0.18    inf    140/12830
+golden relative-prime            4096  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |   inf (P=    2.25, 0.000)   0.21   1.44     23/12840 |   inf (P=   46.00, 0.000)   0.41   4.23     72/12830
+pruned bit-reversal              4096  | 0.750 /  0.00   0.500 /  0.00   0.250 /  0.00               |   inf (P=    2.00, 0.000)   0.09   1.76     80/12840 |   inf (P=    2.00, 0.000)   0.18    inf    140/12830
+golden-rotated round-robin       4096  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |   inf (P=   11.20, 0.000)   0.21   1.53     15/12840 |   inf (P=   52.00, 0.000)   0.43   5.51     75/12830
+uniform random (seed 1)          4096  | 0.625 /  0.79   0.375 /  1.25   0.133 /  2.75               |  1.91 (P=   58.93, 0.320)   0.84   1.49      0/12840 |  4.07 (P=  237.00, 0.102)   1.54   2.91      0/12830
+uniform random (seed 2)          4096  | 0.633 /  0.74   0.367 /  1.34   0.164 /  1.83               |  2.05 (P=   39.32, 0.312)   0.85   1.53      0/12840 |  4.93 (P= 1552.91, 0.062)   1.58   3.01      0/12830
+keyed stratified (seed 1)        4096  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |  2.38 (P=   38.51, 0.289)   0.42   1.35      0/12840 |  3.59 (P=    9.81, 0.109)   0.88   2.52      0/12830
+keyed stratified (seed 2)        4096  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |  2.14 (P=   34.92, 0.305)   0.42   1.35      0/12840 |  4.64 (P=   22.66, 0.086)   0.89   2.51      0/12830
+stream span S=7, idle fill       4864  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=    7.17, 0.000)   0.30    inf   1111/13032 |   inf (P=    2.33, 0.000)   0.58    inf   1613/13022
+stream span S=W=32, idle fill    8064  | 0.508 /  2.34   0.016 / 15.05   0.000 /   inf               |   inf (P=    2.11, 0.000)   0.19   5.33     32/13616 |   inf (P=   43.00, 0.000)   0.30    inf    418/13606
+tail-biting stream S=7           4096  | 0.000 /   inf   0.000 /   inf   0.000 /   inf               |   inf (P=    7.17, 0.000)   0.40    inf    960/12840 |   inf (P=    7.00, 0.000)   0.69    inf   1506/12830
+tail-biting stream S=W=32        4096  | 0.742 /  0.05   0.492 /  0.07   0.242 /  0.14               |   inf (P=   10.74, 0.000)   0.13   1.63     24/12840 |   inf (P=   43.00, 0.000)   0.26   5.06     99/12830
+
+Notes.  The gate search is a finite sample of periods and phases, not a proof over all
+patterns.  A period of 2 slots with half of it off removes every second tone.  For the
+idle-fill stream layouts the outage fraction is of the longer airtime.
+
+==============================================================================
+F. Uniformly random (pseudo-random, keyed) layout of the whole message:
+   number of one word's n symbols that survive when a fraction f of all slots is lost
+   (ANY fixed pattern chosen without knowledge of the key) is hypergeometric.
+   Entry = guaranteed-with-99 % surviving symbols of the WORST of W words (union bound),
+   and the shortfall in dB against the mean n(1-f).  Compare the equidistributed bound.
+==============================================================================
+
+--- W = 16 words; per-word tail probability 0.01/16 ---
+    n     f    margin  mean   random: worst  shortfall   round-robin: worst  shortfall   stratified: worst  shortfall
+              (dB)    surv   surv (99%)    (dB)        surv (contig.)      (dB)        surv (contig.)     (dB)
+     32  0.50   3.01    16.0        7         3.59             16            0.00              15            0.28
+     32  0.75   6.02     8.0        1         9.03              8            0.00               7            0.58
+     32  0.90  10.00     3.2        0          inf              3            0.28               2            2.04
+     32  0.95  13.01     1.6        0          inf              1            2.04               0             inf
+    128  0.50   3.01    64.0       46         1.43             64            0.00              63            0.07
+    128  0.75   6.02    32.0       18         2.50             32            0.00              31            0.14
+    128  0.90  10.00    12.8        4         5.05             12            0.28              11            0.66
+    128  0.95  13.01     6.4        0          inf              6            0.28               5            1.07
+    512  0.50   3.01   256.0      221         0.64            256            0.00             255            0.02
+    512  0.75   6.02   128.0       98         1.16            128            0.00             127            0.03
+    512  0.90  10.00    51.2       31         2.18             51            0.02              50            0.10
+    512  0.95  13.01    25.6       12         3.29             25            0.10              24            0.28
+   1280  0.50   3.01   640.0      584         0.40            640            0.00             639            0.01
+   1280  0.75   6.02   320.0      272         0.71            320            0.00             319            0.01
+   1280  0.90  10.00   128.0       96         1.25            128            0.00             127            0.03
+   1280  0.95  13.01    64.0       41         1.93             64            0.00              63            0.07
+
+--- W = 130 words; per-word tail probability 0.01/130 ---
+    n     f    margin  mean   random: worst  shortfall   round-robin: worst  shortfall   stratified: worst  shortfall
+              (dB)    surv   surv (99%)    (dB)        surv (contig.)      (dB)        surv (contig.)     (dB)
+     32  0.50   3.01    16.0        6         4.26             16            0.00              15            0.28
+     32  0.75   6.02     8.0        0          inf              8            0.00               7            0.58
+     32  0.90  10.00     3.2        0          inf              3            0.28               2            2.04
+     32  0.95  13.01     1.6        0          inf              1            2.04               0             inf
+    128  0.50   3.01    64.0       43         1.73             64            0.00              63            0.07
+    128  0.75   6.02    32.0       15         3.29             32            0.00              31            0.14
+    128  0.90  10.00    12.8        2         8.06             12            0.28              11            0.66
+    128  0.95  13.01     6.4        0          inf              6            0.28               5            1.07
+    512  0.50   3.01   256.0      213         0.80            256            0.00             255            0.02
+    512  0.75   6.02   128.0       92         1.43            128            0.00             127            0.03
+    512  0.90  10.00    51.2       28         2.62             51            0.02              50            0.10
+    512  0.95  13.01    25.6        9         4.54             25            0.10              24            0.28
+   1280  0.50   3.01   640.0      573         0.48            640            0.00             639            0.01
+   1280  0.75   6.02   320.0      263         0.85            320            0.00             319            0.01
+   1280  0.90  10.00   128.0       89         1.58            128            0.00             127            0.03
+   1280  0.95  13.01    64.0       37         2.38             64            0.00              63            0.07
+
+  The stratified bound holds for one contiguous outage.  Under fast gating that is
+  independent of the key, a keyed stratified layout has at most the binomial(n,f) spread,
+  which is within a few per cent of the hypergeometric column.
+
+==============================================================================
+G. Contiguous outage of half the airtime at the worst position, for EVERY message length
+   W = 2..130 (n = 128 symbols per word): largest shortfall in dB over all W, and the W where it occurs.
+==============================================================================
+  round-robin (row-column)         shortfall 0.00 dB at every length
+  golden relative-prime            worst shortfall  0.43 dB at W=4
+  pruned bit-reversal              worst shortfall  0.28 dB at W=105
+  golden-rotated round-robin       worst shortfall  0.07 dB at W=2
+  keyed stratified (seed 3)        worst shortfall  0.07 dB at W=2
+  uniform random (seed 3)          worst shortfall  2.15 dB at W=113
+  tail-biting stream S=min(W,32)   total loss of a word at 67 of 129 lengths (first W=64); otherwise worst 15.05 dB at W=63
+  stripe groups of <=7 (ideal)     total loss of a word at 123 of 129 lengths (first W=8); otherwise 0.00 dB at every other length
+
+==============================================================================
+H. Layout hypotheses a blind receiver must be able to form, and history to hold.
+   Wmax = 130 words.  Inputs marked (brief) come from the research brief.
+==============================================================================
+  length-dependent block layout, start known:            130 lengths
+  length-dependent block layout, late entry by k whole words (0<=k<W): 8515 (W,k) pairs
+  if the end is observed (scored quiet) and the start is observed: 1 layout, decoded once
+  stream (convolutional) layout with fixed span S:        1 layout for every length
+  tail-biting stream layout: interior frames 1 layout; first S-1 frames depend on W
+
+  (brief) history budget 35,840 rows = 7 words -> 5120 rows per 20.48 s word at 4 ms per row
+    whole message of   7 such words:    35840 rows =    143.4 s =  1.00 x today's budget
+    whole message of  16 such words:    81920 rows =    327.7 s =  2.29 x today's budget
+    whole message of  32 such words:   163840 rows =    655.4 s =  4.57 x today's budget
+    whole message of  64 such words:   327680 rows =   1310.7 s =  9.14 x today's budget
+    whole message of 130 such words:   665600 rows =   2662.4 s = 18.57 x today's budget
+  stream layout with span S words holds S words of history regardless of W:
+    S=  7:   35840 rows
+    S= 16:   81920 rows
+    S= 32:  163840 rows
+
+  Soft-value storage if only the keyed tone positions are kept after synchronisation
+  (the analogue of a soft PPM deinterleaver storing M values per symbol):
+    L= 1 copies:    32 tones x 256 positions x  8 bit =   0.008 MB per word,     1.06 MB for 130 words
+    L= 1 copies:    32 tones x 256 positions x 16 bit =   0.016 MB per word,     2.13 MB for 130 words
+    L= 4 copies:   128 tones x 256 positions x  8 bit =   0.033 MB per word,     4.26 MB for 130 words
+    L= 4 copies:   128 tones x 256 positions x 16 bit =   0.066 MB per word,     8.52 MB for 130 words
+    L=40 copies:  1280 tones x 256 positions x  8 bit =   0.328 MB per word,    42.60 MB for 130 words
+    L=40 copies:  1280 tones x 256 positions x 16 bit =   0.655 MB per word,    85.20 MB for 130 words
+  DVB-SH for comparison [standard]: class 2 = 417,792 interleaver units x 126 bits in 256 Mbit
+    -> 4.86 bits of memory per stored code bit; class 1 = 6,528 x 126 bits in ~4 Mbit
+    -> 4.86 bits per code bit
+
+==============================================================================
+I. Operation counts (additions) for scoring all 1,024 candidate words of one ten-bit word
+   from 32 labels x L copies, 256 positions per tone (inputs from the brief), and for an
+   outer erasure code over words.  Counting only; no claim about the modem's actual code.
+==============================================================================
+     L   direct gather-add   copy-combine then gather   per-label WHT(256)+scatter+WHT(1024)   dense GEMM row length
+     1          32768               32768                      83968                          8192
+     2          65536               40960                      92160                         16384
+     4         131072               57344                     108544                         32768
+     8         262144               90112                     141312                         65536
+    40        1310720              352256                     403456                        327680
+  rescoring a whole message under one layout hypothesis = W * 32L * 1024 additions:
+    W= 16, L= 4:       2097152 per layout; x130 lengths = 2.73e+08; x8515 (length, late entry) pairs = 1.79e+10
+    W=130, L= 4:      17039360 per layout; x130 lengths = 2.22e+09; x8515 (length, late entry) pairs = 1.45e+11
+    W=130, L=40:     170393600 per layout; x130 lengths = 2.22e+10; x8515 (length, late entry) pairs = 1.45e+12
+  dense matrix-product form: scores[1024 x H] = A[1024 x 8192L] . E[8192L x H] for H
+  timing/frequency hypotheses; A is a fixed 0/1 matrix with 32L ones per row.  Any interleaver
+  that is a fixed permutation of tone slots only permutes the columns of A (zero added arithmetic).
+
+  Outer maximum-distance-separable erasure code over GF(2^10), one symbol per ten-bit word:
+    k data words  Gaussian elimination ~k^3/3 + k^2 field ops   n*log2(n) (n=2k)   Walsh route q*log2(q)^2 (q=1024)
+         4                  37                                       24             102400
+        16                1621                                      160             102400
+        65               95766                                      912             102400
+       130              749233                                     2085             102400
+       512            45001386                                    10240             102400
+  As bit operations: a GF(2^10) multiply by a constant is a 10x10 binary matrix (Cauchy/XOR form),
+  so decoding k words is a (10k x 10k) binary matrix times a 10k-bit vector: for k=130,
+  1300 x 1300 = 1690000 bit products per decoded message.
+
+==============================================================================
+J. Generic cost of testing H layout hypotheses with one Gaussian decision statistic each
+   [modelled]: threshold t_H = Qinv(Pfa/H) keeps the overall false-alarm probability at Pfa;
+   the signal amplitude needed for detection probability Pd is t_H + Qinv(1-Pd).  Penalty =
+   20log10 of the amplitude ratio against H=1.  This is not a model of the modem's detector.
+==============================================================================
+  Pfa=0.001, Pd=0.9
+        H    threshold (sigma)   penalty (dB)
+         1       3.090             0.00
+         7       3.628             1.01
+       130       4.323             2.16
+      8515       5.169             3.38
+   1000000       5.998             4.43
+  spread limit quoted in the turbo-code literature, sqrt(2N), against a message of
+    W= 16, n= 128: N=  2048 slots, sqrt(2N)=  64.0 slots =  3.12 % of the airtime,  0.50 word periods
+    W=130, n= 128: N= 16640 slots, sqrt(2N)= 182.4 slots =  1.10 % of the airtime,  1.43 word periods
+    W=130, n=1280: N=166400 slots, sqrt(2N)= 576.9 slots =  0.35 % of the airtime,  0.45 word periods
+  margin in dB against fraction of the message that may be lost, f = 1 - 10^(-m/10):
+    1 dB -> 20.6 %; 3 dB -> 49.9 %; 6 dB -> 74.9 %; 10 dB -> 90.0 %; 13 dB -> 95.0 %; 20 dB -> 99.0 %
+  DVB-SH Table 7.8 [standard] against energy-only loss -10log10(1-erasure rate):
+    erasure   8.3 %: table 0.9 dB, energy-only 0.38 dB, excess 0.52 dB
+    erasure  16.7 %: table 1.5 dB, energy-only 0.79 dB, excess 0.71 dB
+    erasure  25.0 %: table 2.3 dB, energy-only 1.25 dB, excess 1.05 dB
+    erasure  33.3 %: table 2.7 dB, energy-only 1.76 dB, excess 0.94 dB
+    erasure  41.7 %: table 3.9 dB, energy-only 2.34 dB, excess 1.56 dB
+    erasure  50.0 %: table 5.3 dB, energy-only 3.01 dB, excess 2.29 dB

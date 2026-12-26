@@ -1,0 +1,455 @@
+# Identifier check, 2026-12-26 23:43 UTC
+# 150 distinct identifiers in /home/user/___quick/p/_cur/dataPump/pumpModem/_ref/interleaving-matrixModem/Fable-5.2
+
+arxiv        arxiv:0708.2575
+             Rateless Coding for Gaussian Channels
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:0708.2911
+             Optimal Sequential Frame Synchronization
+             cited in: 85-interleaver-constructions-and-receiver-cost.md, reviews/review-interleaver-constructions-and-receiver-computation.md
+arxiv        arxiv:0710.1182
+             Low-Density Parity-Check Codes for Nonergodic Block-Fading Channels
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:0811.2850
+             Codes against Online Adversaries
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:0901.1886
+             Efficient erasure decoding of Reed-Solomon codes
+             cited in: 85-interleaver-constructions-and-receiver-cost.md, reviews/review-interleaver-constructions-and-receiver-computation.md
+arxiv        arxiv:1007.4872
+             Asynchronous Capacity per Unit Cost
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1103.0484
+             Algebraic Hybrid Satellite-Terrestrial Space-Time Codes for Digital Broadcasting in SFN
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+arxiv        arxiv:1204.2587
+             Upper Bounds on the Capacity of Binary Channels with Causal Adversaries
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1303.3110
+             Adaptive Transmission Techniques for Mobile Satellite Links
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+arxiv        arxiv:1308.3827
+             Layered Constructions for Low-Delay Streaming Codes
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1311.2012
+             Quasi-Static Multiple-Antenna Fading Channels at Finite Blocklength
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1404.3458
+             Novel Polynomial Basis and Its Application to Reed-Solomon Erasure Codes
+             cited in: 85-interleaver-constructions-and-receiver-cost.md, reviews/review-interleaver-constructions-and-receiver-computation.md
+arxiv        arxiv:1409.3893
+             Causal Erasure Channels
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1410.4954
+             Pruned Bit-Reversal Permutations: Mathematical Characterization, Fast Algorithms and Architectures
+             cited in: 85-interleaver-constructions-and-receiver-cost.md, reviews/review-interleaver-constructions-and-receiver-computation.md
+arxiv        arxiv:1412.6376
+             A characterization of the capacity of online (causal) binary channels
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1503.05761
+             FFT Algorithm for Binary Extension Finite Fields and its Application to Reed-Solomon Codes
+             cited in: reviews/review-interleaver-constructions-and-receiver-computation.md
+arxiv        arxiv:1801.04241
+             Optimal Streaming Codes for Channels with Burst and Arbitrary Erasures
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:1810.04085
+             Optimal Post-Detection Integration Technique for the Reacquisition of Weak GNSS Signals
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+arxiv        arxiv:1909.08545
+             Parallel Concatenation of Non-Binary Linear Random Fountain Codes with Maximum Distance Separable Codes
+             cited in: 70-what-theory-supports.md, reviews/review-coding-theory-erasure-outage-and-margin.md
+arxiv        arxiv:2007.14329
+             On the use of GNSS for Automatic Detection of Attenuating Environments
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+arxiv        arxiv:2010.00491
+             LR-FHSS: Overview and Performance Analysis
+             cited in: 80-fielded-practice.md, reviews/review-fielded-systems-interleaving-and-interruption-practice.md
+arxiv        arxiv:2104.04186
+             Sequential (Quickest) Change Detection: Classical Results and New Directions
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+arxiv        arxiv:2210.17342
+             Detecting an Intermittent Change of Unknown Duration
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+arxiv        arxiv:2502.16179
+             Orthogonality Analysis in LoRa Uplink Satellite Communications Affected by Doppler Effect
+             cited in: reviews/review-satellite-path-interruption-time-structure.md
+arxiv        arxiv:2505.24140
+             B2LoRa: Boosting LoRa Transmission for Satellite-IoT Systems with Blind Coherent Combining
+             cited in: 40-satellite-paths.md, reviews/review-satellite-path-interruption-time-structure.md
+arxiv        arxiv:2603.26072
+             The Skyline Process: Quantifying Sky Visibility in 3D Urban Environments
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1002/j.1538-7305.1959.tb01575.x
+             Radio Transmission into Buildings at 35 and 150 mc | Bell System Technical Journal | 1959
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+crossref     doi:10.1002/sat.964
+             Versatile two‐state land mobile satellite channel model with first application to DVB‐SH analysis | International Journal of Satellite Communications and Networking | 2010
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1007/BF00533053
+             Elimination of correlation in random codes for arbitrarily varying channels | Zeitschrift f�r Wahrscheinlichkeitstheorie und Verwandte Gebiete | 1978
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1007/s11141-005-0084-8
+             Oblique Sounding and Modeling of the Ionospheric HF Channel | Radiophysics and Quantum Electronics | 2005
+             cited in: reviews/review-hf-lf-and-terrestrial-path-interruption-time-structure.md
+crossref     doi:10.1023/A:1019173721318
+             Satellite‐PCS channel simulation in mobile user environments using photogrammetry and Markov chains | Wireless Networks | 1997
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1029/2025GL116075
+             Continental‐Scale Lightning Observations at High Frequency | Geophysical Research Letters | 2025
+             cited in: reviews/review-repository-interleaving-and-field-evidence.md
+crossref     doi:10.1049/ip-com:19981711
+             Extended UK models for high frequency spectral occupancy | IEE Proceedings - Communications | 1998
+             cited in: 50-hf-lf-and-terrestrial-paths.md, reviews/audit-notes-20-50.md, reviews/review-hf-lf-and-terrestrial-path-interruption-time-structure.md
+crossref     doi:10.1049/ip-com:20050237
+             Fountain codes | IEE Proceedings - Communications | 2005
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+NOT FOUND    doi:10.1049/ip-com_19981711
+             doi.org HTTP 404
+             cited in: reviews/review-hf-lf-and-terrestrial-path-interruption-time-structure.md
+crossref     doi:10.1080/07474946.2012.719443
+             Sequential Detection of Transient Changes | Sequential Analysis | 2012
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1080/07474946.2023.2211126
+             Detecting an intermittent change of unknown duration | Sequential Analysis | 2023
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/18.2627
+             The capacity of the arbitrarily varying channel revisited: positivity, constraints | IEEE Transactions on Information Theory | 1988
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.2642
+             On the capacity of channels with block memory | IEEE Transactions on Information Theory | 1988
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/18.333861
+             The performance of convolutional codes on the block erasure channel using various finite interleaving techniques | IEEE Transactions on Information Theory | 1994
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.340469
+             On information rates for mismatched decoders | IEEE Transactions on Information Theory | 1994
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.720535
+             Reliable communication under channel uncertainty | IEEE Transactions on Information Theory | 1998
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.720551
+             Fading channels: information-theoretic and communications aspects | IEEE Transactions on Information Theory | 1998
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.749028
+             Coded diversity on block-fading channels | IEEE Transactions on Information Theory | 1999
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.771235
+             Evaluating the performance of convolutional codes over block fading channels | IEEE Transactions on Information Theory | 1999
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.817517
+             On coding for block fading channels | IEEE Transactions on Information Theory | 2000
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/18.995552
+             Fading channels: how perfect need "perfect side information" be? | IEEE Transactions on Information Theory | 2002
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/25.108386
+             Portable radio antenna performance in the 150, 450, 800, and 900 MHz bands 'outside' and in-vehicle | IEEE Transactions on Vehicular Technology | 1991
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+crossref     doi:10.1109/25.155973
+             Performance analysis of RS-coded M-ary FSK for frequency-hopping spread spectrum mobile radios | IEEE Transactions on Vehicular Technology | 1992
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/25.289418
+             The land mobile satellite communication channel-recording, statistics, and channel model | IEEE Transactions on Vehicular Technology | 1991
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/25.293655
+             Information theoretic considerations for cellular mobile radio | IEEE Transactions on Vehicular Technology | 1994
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/25.312774
+             Measurements and modeling of temporal variations of the indoor radio propagation channel | IEEE Transactions on Vehicular Technology | 1994
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+crossref     doi:10.1109/25.752571
+             Partial-band jammer suppression in FFH spread-spectrum system using FFT | IEEE Transactions on Vehicular Technology | 1999
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/25.966585
+             Statistical modeling of the LMS channel | IEEE Transactions on Vehicular Technology | 2001
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/26.129202
+             Error probabilities of fast frequency-hopped MFSK with noise-normalization combining in a fading channel with partial-band interference | IEEE Transactions on Communications | 1992
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/26.153368
+             Bayesian methods for erasure insertion in frequency-hop communication systems with partial-band interference | IEEE Transactions on Communications | 1992
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/26.20082
+             Clipped diversity combining for channels with partial-band interference. II. Ratio-statistic combining | IEEE Transactions on Communications | 1989
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/26.2772
+             Error-correcting codes and nonlinear diversity combining against worst case partial-band noise jamming of frequency-hopping MFSK systems | IEEE Transactions on Communications | 1988
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/26.729389
+             Turbo codes for noncoherent FH-SS with partial band interference | IEEE Transactions on Communications | 1998
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/26.99146
+             Probability of error in frequency-hop spread-spectrum multiple-access communication systems with noncoherent reception | IEEE Transactions on Communications | 1991
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/49.56382
+             Capacity and cutoff rate of coded FH/MFSK communications with imperfect side information generators | IEEE Journal on Selected Areas in Communications | 1990
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/49.56393
+             Performance of FH/BFSK with generalized fading in worst case partial-band Gaussian interference | IEEE Journal on Selected Areas in Communications | 1990
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/8.1081
+             Fade measurements at L-band and UHF in mountainous terrain for land mobile satellite systems | IEEE Transactions on Antennas and Propagation | 1988
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/8.237628
+             Propagation measurements for satellite radio reception inside buildings | IEEE Transactions on Antennas and Propagation | 1993
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+crossref     doi:10.1109/8.24169
+             Mobile satellite system fade statistics for shadowing and multipath from roadside trees at UHF and L-band | IEEE Transactions on Antennas and Propagation | 1989
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/8.596901
+             Path diversity for LEO satellite-PCS in the urban environment | IEEE Transactions on Antennas and Propagation | 1997
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/ACCESS.2020.3022433
+             Assessing LoRa for Satellite-to-Earth Communications Considering the Impact of Ionospheric Scintillation | IEEE Access | 2020
+             cited in: reviews/review-satellite-path-interruption-time-structure.md
+crossref     doi:10.1109/AERO.2002.1035261
+             Critical spacecraft-to-Earth communications for Mars Exploration Rover (MER) entry, descent and landing | Proceedings, IEEE Aerospace Conference | None
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/AERO.2013.6496816
+             Direct-to-Earth communications with Mars Science Laboratory during Entry, Descent, and Landing | 2013 IEEE Aerospace Conference | 2013
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/ISIT.2006.261560
+             Oblivious channels | 2006 IEEE International Symposium on Information Theory | 2006
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/ISIT.2010.5513323
+             Asynchronous capacity per unit cost | 2010 IEEE International Symposium on Information Theory | 2010
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/ISIT.2018.8437832
+             Optimal Streaming Codes for Channels with Burst and Arbitrary Erasures | 2018 IEEE International Symposium on Information Theory (ISIT) | 2018
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/JSAC.1985.1146252
+             Strategies for FH/MFSK Signaling with Diversity in Worst-Case Partial-Band Noise | IEEE Journal on Selected Areas in Communications | 1985
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/JSAC.1985.1146253
+             FH/MFSK Performance in Multitone Jamming | IEEE Journal on Selected Areas in Communications | 1985
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/JSAC.2005.853794
+             Iterative demodulation and decoding of turbo-coded M-ary noncoherent orthogonal modulation | IEEE Journal on Selected Areas in Communications | 2005
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/JSAC.2024.3365881
+             On Noncoherent FSK Reception With Doppler Frequency Uncertainty for Space Communications | IEEE Journal on Selected Areas in Communications | 2024
+             cited in: reviews/review-repository-interleaving-and-field-evidence.md
+crossref     doi:10.1109/JSAIT.2021.3072962
+             Sequential (Quickest) Change Detection: Classical Results and New Directions | IEEE Journal on Selected Areas in Information Theory | 2021
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/LCOMM.2006.1576565
+             Rateless coding over fading channels | IEEE Communications Letters | 2006
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/LCOMM.2010.02.092080
+             Performance versus overhead for fountain codes over F<sub>q</sub> | IEEE Communications Letters | 2010
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/MILCOM.1982.4805943
+             A Robust Ratio-Threshold Technique to Mitigate Tone and Partial Band Jamming in Coded MFSK Systems | MILCOM 1982 - IEEE Military Communications Conference - Progress in Spread Spectrum Communications | 1982
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MILCOM.1983.4794654
+             Performance of Diversity Combining Techniques for FH/MFSK in Worst Case Partial Band Noise and Multi-Tone Jamming | MILCOM 1983 - IEEE Military Communications Conference | 1983
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MILCOM.1993.408523
+             Anti-jam by fast FH NCFSK-myths and realities | Proceedings of MILCOM '93 - IEEE Military Communications Conference | None
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MILCOM.1995.483273
+             Simple empirical BER equations for diversity combining with FH NCFSK in noise jamming | Proceedings of MILCOM '95 | None
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MILCOM.1997.646560
+             An investigation of relationships between side information and information rate in slow-frequency-hop communications | MILCOM 97 MILCOM 97 Proceedings | None
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MILCOM.2002.1179595
+             Performance analysis of an FFH/BFSK receiver with product-combining in a fading channel under multitone interference | MILCOM 2002. Proceedings | None
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/MSP.2007.904814
+             Rateless Coding and Relay Networks | IEEE Signal Processing Magazine | 2007
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/PROC.1981.12082
+             A closed-form approximation to Robertson's detection characteristics | Proceedings of the IEEE | 1981
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/SFCS.2002.1181950
+             LT codes | The 43rd Annual IEEE Symposium on Foundations of Computer Science, 2002. Proceedings. | None
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/T-VT.1980.23854
+             Land-mobile satellite excess path loss measurements | IEEE Transactions on Vehicular Technology | 1980
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/TAES.1983.309356
+             On Albersheim's Detection Equation | IEEE Transactions on Aerospace and Electronic Systems | 1983
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TAES.2009.5259196
+             Coherent, Noncoherent, and Differentially Coherent Combining Techniques for Acquisition of New Composite GNSS Signals | IEEE Transactions on Aerospace and Electronic Systems | 2009
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TAES.2019.2948449
+             Optimal Post-Detection Integration Techniques for the Reacquisition of Weak GNSS Signals | IEEE Transactions on Aerospace and Electronic Systems | 2020
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TAP.2002.807441
+             Semi-markov multistate modeling of the land mobile propagation channel for geostationary satellites | IEEE Transactions on Antennas and Propagation | 2002
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1109/TCOM.1971.1090719
+             Burst-Correcting Codes for the Classic Bursty Channel | IEEE Transactions on Communication Technology | 1971
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TCOM.1976.1093213
+             Design Criteria for Noncoherent Gaussian Channels with MFSK Signaling and Coding | IEEE Transactions on Communications | 1976
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1982.1095544
+             Coded Error Probability Evaluation for Antijam Communication Systems | IEEE Transactions on Communications | 1982
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1984.1096018
+             Probability of Error Analyses of a BFSK Frequency-Hopping System with Diversity Under Partial-Band Jamming Interference--Part II: Performance of Square-Law Nonlinear Combining Soft Decision Receivers | IEEE Transactions on Communications | 1984
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1984.1096036
+             Error-Correcting Codes Against the Worst-Case Partial-Band Jammer | IEEE Transactions on Communications | 1984
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1984.1096128
+             Probability of Error Analyses of a BFSK Frequency-Hopping System with Diversity Under Partial-Band Jamming Interference--Part I: Performance of Square-Law Linear Combining Soft Decision Receiver | IEEE Transactions on Communications | 1984
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1985.1096223
+             Coding for Frequency-Hopped Spread-Spectrum Communication with Partial-Band Interference--Part I: Capacity and Cutoff Rate | IEEE Transactions on Communications | 1985
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1985.1096224
+             Coding for Frequency-Hopped Spread-Spectrum Communication with Partial-Band Interference--Part II: Coded Performance | IEEE Transactions on Communications | 1985
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1985.1096232
+             Capacity and Cutoff Rate of Noncoherent FSK with Nonselective Rician Fading | IEEE Transactions on Communications | 1985
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1985.1096386
+             Performance of Reed-Solomon Coded Frequency-Hop Spread-Spectrum Communications in Partial-Band Interference | IEEE Transactions on Communications | 1985
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1986.1096609
+             Probability of Error Analyses of a BFSK Frequency-Hopping System with Diversity Under Partial-Band Jamming Interference--Part III: Performance of a Square-Law Self-Normalizing Soft Decision Receiver | IEEE Transactions on Communications | 1986
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOM.1987.1096711
+             Clipped Diversity Combining for Channels with Partial-Band Interference--Part I: Clipped-Linear Combining | IEEE Transactions on Communications | 1987
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOMM.2008.060549
+             Robust Frequency Hopping for Interference and Fading Channels | IEEE Transactions on Communications | 2008
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TCOMM.2013.032013.120504
+             Bounds on the Error Probability of Block Codes over the q-Ary Erasure Channel | IEEE Transactions on Communications | 2013
+             cited in: reviews/review-repository-interleaving-and-field-evidence.md
+crossref     doi:10.1109/TCOMM.2013.090513.120834
+             Parallel Concatenation of Non-Binary Linear Random Fountain Codes with Maximum Distance Separable Codes | IEEE Transactions on Communications | 2013
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.1960.1057558
+             Codes for the correction of 'clustered' errors | IEEE Transactions on Information Theory | 1960
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.1960.1057560
+             A statistical theory of target detection by pulsed radar | IEEE Transactions on Information Theory | 1960
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TIT.1964.1053661
+             Maximum distanceq-nary codes | IEEE Transactions on Information Theory | 1964
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.1966.1053873
+             Generalized minimum distance decoding | IEEE Transactions on Information Theory | 1966
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.1984.1056848
+             Channels with block interference | IEEE Transactions on Information Theory | 1984
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TIT.2002.1003824
+             Spectral efficiency in the wideband regime | IEEE Transactions on Information Theory | 2002
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TIT.2004.834844
+             Burst Erasure Correction Codes With Low Decoding Delay | IEEE Transactions on Information Theory | 2004
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2005.860414
+             Coded modulation in the block-fading channel: coding theorems and code construction | IEEE Transactions on Information Theory | 2006
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2005.864450
+             On maximum contention-free interleavers and permutation polynomials over integer rings | IEEE Transactions on Information Theory | 2006
+             cited in: reviews/review-interleaver-constructions-and-receiver-computation.md
+crossref     doi:10.1109/TIT.2006.874390
+             Raptor codes | IEEE Transactions on Information Theory | 2006
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2006.883556
+             Coding in the Block-Erasure Channel | IEEE Transactions on Information Theory | 2006
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2007.911217
+             Oblivious Communication Channels and Their Capacity | IEEE Transactions on Information Theory | 2008
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2010.2043769
+             Channel Coding Rate in the Finite Blocklength Regime | IEEE Transactions on Information Theory | 2010
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2010.2053890
+             Low-Density Parity-Check Codes for Nonergodic Block-Fading Channels | IEEE Transactions on Information Theory | 2010
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2011.2159041
+             Minimum Energy to Send $k$ Bits Through the Gaussian Channel With and Without Feedback | IEEE Transactions on Information Theory | 2011
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2013.2245717
+             Codes Against Online Adversaries: Large Alphabets | IEEE Transactions on Information Theory | 2013
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2013.2245721
+             Upper Bounds on the Capacity of Binary Channels With Causal Adversaries | IEEE Transactions on Information Theory | 2013
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2014.2318726
+             Quasi-Static Multiple-Antenna Fading Channels at Finite Blocklength | IEEE Transactions on Information Theory | 2014
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TIT.2016.2618924
+             Layered Constructions for Low-Delay Streaming Codes | IEEE Transactions on Information Theory | 2017
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TVT.2005.858173
+             A Union Bound on the Error Probability of Binary Codes Over Block-Fading Channels | IEEE Transactions on Vehicular Technology | 2005
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TVT.2009.2021480
+             The Effects of Tropical Weather on Radio-Wave Propagation Over Foliage Channel | IEEE Transactions on Vehicular Technology | 2009
+             cited in: reviews/review-vegetation-wind-and-forest-paths.md
+crossref     doi:10.1109/TWC.2002.806368
+             Staggered interleaving and iterative errors-and-erasures decoding for frequency-hop packet radio | IEEE Transactions on Wireless Communications | 2003
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TWC.2005.853971
+             Noncoherent Rician fading Channel-part II: spectral efficiency in the low-power regime | IEEE Transactions on Wireless Communications | 2005
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1109/TWC.2007.06020004
+             Robust Iterative Noncoherent Reception of Coded FSK over Block Fading Channels | IEEE Transactions on Wireless Communications | 2007
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/TWC.2007.06040154
+             Capacity Approaching Codes for Non-Coherent Orthogonal Modulation | IEEE Transactions on Wireless Communications | 2007
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1109/t-vt.1977.23708
+             The attenuation of UHF radio signals by houses | IEEE Transactions on Vehicular Technology | 1977
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+crossref     doi:10.1117/12.2607413
+             Forward error correction and interleaving performance for lasercom terminals in fading channels | Free-Space Laser Communications XXXIV | 2022
+             cited in: 80-fielded-practice.md, reviews/review-fielded-systems-interleaving-and-interruption-practice.md
+crossref     doi:10.1137/1.9781611973402.133
+             Causal Erasure Channels | Proceedings of the Twenty-Fifth Annual ACM-SIAM Symposium on Discrete Algorithms | 2013
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1145/2746539.2746591
+             A Characterization of the Capacity of Online (causal) Binary Channels | Proceedings of the forty-seventh annual ACM symposium on Theory of Computing | 2015
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1145/3730567.3764496
+             Satellite IoT in Practice: A First Measurement Study on Network Availability, Performance, and Costs | Proceedings of the 2025 ACM Internet Measurement Conference | 2025
+             cited in: 40-satellite-paths.md, reviews/review-satellite-path-interruption-time-structure.md
+crossref     doi:10.1155/2018/7318043
+             Analysis of Iterative Erasure Insertion and Decoding of FH/MFSK Systems without Channel State Information | Security and Communication Networks | 2018
+             cited in: 70-what-theory-supports.md, reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.1186/1687-1499-2012-228
+             State modelling of the land mobile propagation channel for dual-satellite systems | EURASIP Journal on Wireless Communications and Networking | 2012
+             cited in: reviews/review-blockage-shadowing-state-statistics.md
+crossref     doi:10.1186/s40623-023-01877-6
+             Simultaneous equatorial plasma bubble observation using amplitude scintillations from GNSS and LEO satellites in low-latitude region | Earth, Planets and Space | 2023
+             cited in: reviews/review-satellite-path-interruption-time-structure.md
+crossref     doi:10.1214/aoms/1177705783
+             The Capacities of Certain Channel Classes Under Random Coding | The Annals of Mathematical Statistics | 1960
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1214/aoms/1177706106
+             The Capacity of a Class of Channels | The Annals of Mathematical Statistics | 1959
+             cited in: reviews/review-coding-theory-erasure-outage-and-margin.md
+crossref     doi:10.1214/aoms/1177728178
+             On the Distribution of the Number of Successes in Independent Trials | The Annals of Mathematical Statistics | 1956
+             cited in: calc/README.md
+crossref     doi:10.2307/2333009
+             Continuous Inspection Schemes | Biometrika | 1954
+             cited in: reviews/review-noncoherent-mfsk-partial-loss-and-combining.md
+crossref     doi:10.2528/PIER10042605
+             INVESTIGATIONS OF FOLIAGE EFFECT ON MODERN WIRELESS COMMUNICATION SYSTEMS: A REVIEW | Progress In Electromagnetics Research | 2010
+             cited in: reviews/review-vegetation-wind-and-forest-paths.md
+crossref     doi:10.2528/PIERB09071901
+             STUDY OF PROPAGATION LOSS PREDICTION IN FOREST ENVIRONMENT | Progress In Electromagnetics Research B | 2009
+             cited in: reviews/review-vegetation-wind-and-forest-paths.md
+crossref     doi:10.3389/fanpr.2025.1417976
+             A 3D ray-tracing based model for radiowave simulations in vegetated environments with wind-induced dynamics | Frontiers in Antennas and Propagation | 2025
+             cited in: reviews/review-vegetation-wind-and-forest-paths.md
+crossref     doi:10.3390/s19040786
+             A Fast Indoor/Outdoor Transition Detection Algorithm Based on Machine Learning | Sensors | 2019
+             cited in: reviews/review-building-entry-body-and-pedestrian-transitions.md
+handle-only  doi:10.48550/arXiv.2010.00491
+             https://arxiv.org/abs/2010.00491
+             cited in: reviews/review-fielded-systems-interleaving-and-interruption-practice.md
+
+# Summary: 1 NOT FOUND, 26 arxiv, 122 crossref, 1 handle-only

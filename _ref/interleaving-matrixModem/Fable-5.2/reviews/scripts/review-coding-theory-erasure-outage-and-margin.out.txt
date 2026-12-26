@@ -1,0 +1,248 @@
+THEORETICAL ARITHMETIC for review-coding-theory-erasure-outage-and-margin.md
+Idealised models; not the modem's receiver; nothing measured. All figures [derived].
+
+Table A. Monte Carlo check of the closed-form pairwise error and of its
+independence from the loss pattern (binary decision, N = 8 looks, total
+lam = 12, i.e. 10.79 dB; 300,000 trials per row; seed fixed).
+  closed form P2 = 0.02080
+  uniform: every look at lam/8               P2 = 0.02050 +- 0.00052
+  half lost: 4 looks at lam/4, 4 at zero     P2 = 0.02095 +- 0.00052
+  seven eighths lost: 1 look at lam          P2 = 0.02020 +- 0.00051
+  ramp 1:2:...:8                             P2 = 0.02069 +- 0.00052
+  (+- is two standard errors.)
+
+Table B. Total word energy over noise density needed for word failure 1e-3
+(union bound over 1,023 wrong words, orthogonal-word model), by tones N.
+calc = ../../calc/word_energy_rule.out.txt Table 1 (random codebook, admission
+threshold). Eb/N0 = lam/10 bits. gap = Eb/N0 above ln 2 (-1.59 dB).
+     N   lam here   lam calc  here-calc  per tone   Eb/N0   gap to -1.59 dB
+    32    17.71 dB   18.84 dB   -1.13 dB    2.66 dB   7.71 dB    9.31 dB
+    64    18.76 dB   19.83 dB   -1.07 dB    0.70 dB   8.76 dB   10.35 dB
+    96    19.41 dB   20.46 dB   -1.05 dB   -0.41 dB   9.41 dB   11.01 dB
+   320    21.53 dB   22.52 dB   -0.99 dB   -3.52 dB  11.53 dB   13.12 dB
+   640    22.84 dB   23.81 dB   -0.97 dB   -5.22 dB  12.84 dB   14.43 dB
+  1280    24.20 dB   25.15 dB   -0.95 dB   -6.87 dB  14.20 dB   15.79 dB
+  3200    26.05 dB   26.99 dB   -0.94 dB   -9.00 dB  16.05 dB   17.64 dB
+  (lam grows with N at fixed information: the noncoherent combining loss.
+   From N = 64 to N = 1280: 5.44 dB here, 5.32 dB in calc Table 1.
+   The steady difference of about 1 dB from calc is expected: calc also asks the
+   true word to pass an admission threshold set for 1e-4 false admission and uses
+   a random codebook whose words can share tone positions; this model has neither.
+   The gap column uses this model's lam; with calc's lam it is about 1 dB larger.)
+
+Table C. Largest share of a word's tones that may be lost entirely (on/off loss),
+for a margin of M dB above the no-loss requirement of Table B.
+  unknown  = receiver sums all N tones (lost ones add noise only): 1 - 10^(-M/10),
+             exact for every pattern with that retained energy (energy rule).
+  known    = receiver sums only the surviving tones (computed, closed form).
+  limit    = small-signal limit of 'known', 1 - 10^(-2M/10).
+  coh.unk. = coherent receiver that treats the lost part as its mean amplitude
+             (low-SNR mismatched bound, section H): 1 - 10^(-M/20).
+   M dB   unknown  coh.unk.    limit |  known at N = 64      96     320    1280
+    1.0     20.6%    10.9%    36.9% |            29.7%   30.2%   32.5%   34.4%
+    2.0     36.9%    20.6%    60.2% |            50.0%   51.0%   54.1%   56.6%
+    3.0     49.9%    29.2%    74.9% |            64.1%   65.6%   68.4%   71.2%
+    6.0     74.9%    49.9%    93.7% |            85.9%   86.5%   89.1%   91.0%
+   10.0     90.0%    68.4%    99.0% |            95.3%   95.8%   96.9%   97.8%
+   13.0     95.0%    77.6%    99.7% |            96.9%   97.9%   98.8%   99.1%
+   20.0     99.0%    90.0%   100.0% |            98.4%   99.0%   99.7%   99.8%
+  Caution: the model lets one surviving tone tell 1,024 words apart. A real tone
+  with P positions carries at most log2(P) bits, so at least ceil(10 / log2 P)
+  tones must survive whatever the energy (2 tones for P = 32); the 'known' entries
+  at 13 and 20 dB for small N are at or near that floor and are not attainable.
+  Cross-check with calc Table 4 (cost in dB of losing a share p, known):
+    N =   64, p = 0.50: here 1.97 dB, calc 2.02 dB, unknown 3.01 dB
+    N =   64, p = 0.90: here 7.18 dB, calc 7.19 dB, unknown 10.00 dB
+    N =  320, p = 0.50: here 1.76 dB, calc 1.79 dB, unknown 3.01 dB
+    N = 1280, p = 0.50: here 1.65 dB, calc 1.67 dB, unknown 3.01 dB
+    N = 1280, p = 0.90: here 5.70 dB, calc 5.77 dB, unknown 10.00 dB
+
+Table D. A message of W words of N tones, every tone slot assigned to a word by
+a uniformly random (keyed) permutation of all W*N slots. Any fixed set holding a
+share 1-f of the slots is lost. The surviving tones of one word are then
+hypergeometric. Entry: extra margin, in dB beyond 10 log10(1/f), needed so that
+with probability 1 - 1e-3 over the key EVERY word keeps the energy the plain
+energy rule asks for (union bound over the W words). 'inf' = some word may keep
+no tone at all with probability above 1e-3. W = 1 needs no extra (not shown).
+  half lost (3.01 dB)
+      N     W = 2     W = 7    W = 16    W = 64   W = 130   one-sigma of a word
+     32   2.04 dB   3.59 dB   4.26 dB   5.05 dB   6.02 dB     +-17.7 % of the mean
+     64   1.43 dB   2.26 dB   2.75 dB   3.01 dB   3.29 dB     +-12.5 % of the mean
+     96   1.13 dB   1.76 dB   2.04 dB   2.34 dB   2.50 dB     +-10.2 % of the mean
+    320   0.61 dB   0.90 dB   1.00 dB   1.14 dB   1.18 dB     +- 5.6 % of the mean
+   1280   0.29 dB   0.43 dB   0.47 dB   0.53 dB   0.56 dB     +- 2.8 % of the mean
+  three quarters lost (6.02 dB)
+      N     W = 2     W = 7    W = 16    W = 64   W = 130   one-sigma of a word
+     32   6.02 dB   9.03 dB       inf       inf       inf     +-30.6 % of the mean
+     64   3.01 dB   5.05 dB   6.02 dB   7.27 dB   7.27 dB     +-21.7 % of the mean
+     96   2.34 dB   3.39 dB   3.80 dB   4.77 dB   4.77 dB     +-17.7 % of the mean
+    320   1.11 dB   1.63 dB   1.87 dB   2.13 dB   2.22 dB     +- 9.7 % of the mean
+   1280   0.52 dB   0.75 dB   0.84 dB   0.95 dB   0.99 dB     +- 4.8 % of the mean
+  90 % lost (10 dB)
+      N     W = 2     W = 7    W = 16    W = 64   W = 130   one-sigma of a word
+     32       inf       inf       inf       inf       inf     +-53.0 % of the mean
+     64   8.06 dB       inf       inf       inf       inf     +-37.5 % of the mean
+     96   5.05 dB   9.82 dB   9.82 dB       inf       inf     +-30.6 % of the mean
+    320   2.04 dB   3.29 dB   3.59 dB   4.26 dB   4.26 dB     +-16.8 % of the mean
+   1280   0.94 dB   1.39 dB   1.53 dB   1.73 dB   1.83 dB     +- 8.4 % of the mean
+  95 % lost (13.01 dB)
+      N     W = 2     W = 7    W = 16    W = 64   W = 130   one-sigma of a word
+     32       inf       inf       inf       inf       inf     +-77.1 % of the mean
+     64       inf       inf       inf       inf       inf     +-54.5 % of the mean
+     96       inf       inf       inf       inf       inf     +-44.5 % of the mean
+    320   3.59 dB   6.02 dB   6.02 dB   7.27 dB   9.03 dB     +-24.4 % of the mean
+   1280   1.43 dB   2.15 dB   2.38 dB   2.75 dB   2.88 dB     +-12.2 % of the mean
+
+Table E. Outer maximum-distance-separable code of rate r over whole words, each
+word given an inner margin m_i, total energy budget m_tot = m_i / r above the bare
+requirement of the information words; no interleaving; a word is lost when it
+keeps less than 1/m_i of its energy (energy rule); the message is lost when more
+than a share 1 - r of the words are lost.
+  ideal      = 1 - 1/m_tot: loss covered if the same budget is spread evenly.
+  aligned    = 1 - r: share of WHOLE words that may be lost (best case for the code).
+  guaranteed = (1 - r)(1 - 1/m_i): share of the message energy that the least
+               favourable pattern must remove to defeat it.
+  uniform    = deepest attenuation of the whole message survived: 10 log10(m_i) dB.
+  budget   split (inner dB + outer rate)    ideal  aligned  guaranteed  uniform
+   3.0 dB  all inner, no outer code       ( 3.00 dB, r = 1.000)   49.9%    0.0%     0.0%    3.00 dB
+   3.0 dB  best split m_i = sqrt(m_tot)   ( 1.50 dB, r = 0.708)   49.9%   29.2%     8.5%    1.50 dB
+   3.0 dB  all outer, no inner margin     ( 0.00 dB, r = 0.501)   49.9%   49.9%     0.0%    0.00 dB
+   6.0 dB  all inner, no outer code       ( 6.00 dB, r = 1.000)   74.9%    0.0%     0.0%    6.00 dB
+   6.0 dB  outer rate 1/2                 ( 2.99 dB, r = 0.500)   74.9%   50.0%    24.9%    2.99 dB
+   6.0 dB  best split m_i = sqrt(m_tot)   ( 3.00 dB, r = 0.501)   74.9%   49.9%    24.9%    3.00 dB
+   6.0 dB  all outer, no inner margin     ( 0.00 dB, r = 0.251)   74.9%   74.9%     0.0%    0.00 dB
+  10.0 dB  all inner, no outer code       (10.00 dB, r = 1.000)   90.0%    0.0%     0.0%   10.00 dB
+  10.0 dB  outer rate 1/2                 ( 6.99 dB, r = 0.500)   90.0%   50.0%    40.0%    6.99 dB
+  10.0 dB  outer rate 1/4                 ( 3.98 dB, r = 0.250)   90.0%   75.0%    45.0%    3.98 dB
+  10.0 dB  best split m_i = sqrt(m_tot)   ( 5.00 dB, r = 0.316)   90.0%   68.4%    46.8%    5.00 dB
+  10.0 dB  all outer, no inner margin     ( 0.00 dB, r = 0.100)   90.0%   90.0%     0.0%    0.00 dB
+  13.0 dB  all inner, no outer code       (13.00 dB, r = 1.000)   95.0%    0.0%     0.0%   13.00 dB
+  13.0 dB  outer rate 1/2                 ( 9.99 dB, r = 0.500)   95.0%   50.0%    45.0%    9.99 dB
+  13.0 dB  outer rate 1/4                 ( 6.98 dB, r = 0.250)   95.0%   75.0%    60.0%    6.98 dB
+  13.0 dB  best split m_i = sqrt(m_tot)   ( 6.50 dB, r = 0.224)   95.0%   77.6%    60.2%    6.50 dB
+  13.0 dB  all outer, no inner margin     ( 0.00 dB, r = 0.050)   95.0%   95.0%     0.0%    0.00 dB
+  20.0 dB  all inner, no outer code       (20.00 dB, r = 1.000)   99.0%    0.0%     0.0%   20.00 dB
+  20.0 dB  outer rate 1/2                 (16.99 dB, r = 0.500)   99.0%   50.0%    49.0%   16.99 dB
+  20.0 dB  outer rate 1/4                 (13.98 dB, r = 0.250)   99.0%   75.0%    72.0%   13.98 dB
+  20.0 dB  best split m_i = sqrt(m_tot)   (10.00 dB, r = 0.100)   99.0%   90.0%    81.0%   10.00 dB
+  20.0 dB  all outer, no inner margin     ( 0.00 dB, r = 0.010)   99.0%   99.0%     0.0%    0.00 dB
+
+Table F1. Largest contiguous loss covered, as a share of a W-word message, when
+words are spread evenly inside groups of G words and nothing joins the groups:
+(G/W)(1 - 10^(-M/10)). Whole tone slots ignored. (G = W is whole-message spreading.)
+     W     G    M = 3 dB    6 dB    10 dB    13 dB
+     7     7      49.9%    74.9%    90.0%    95.0%
+     8     4      24.9%    37.4%    45.0%    47.5%
+    16     4      12.5%    18.7%    22.5%    23.7%
+    28     7      12.5%    18.7%    22.5%    23.7%
+    64     4       3.1%     4.7%     5.6%     5.9%
+   130     7       2.7%     4.0%     4.8%     5.1%
+   130     1       0.4%     0.6%     0.7%     0.7%
+   130   130      49.9%    74.9%    90.0%    95.0%
+
+Table F2. Blockwise Singleton bound d <= 1 + floor(F (1 - r)): the largest number
+of whole blocks, d - 1, that ANY code of normalised rate r spread over F blocks
+can lose, whatever the decoder (r = information bits / bits the alphabet could carry).
+     F    r = 1    3/4    1/2    1/4    1/8    1/20
+     2       0      0      1      1      1      1
+     4       0      1      2      3      3      3
+     7       0      1      3      5      6      6
+    16       0      4      8     12     14     15
+    64       0     16     32     48     56     60
+   130       0     32     65     97    113    123
+
+Table G. Random linear fountain code over GF(q), maximum-likelihood decoding,
+delta symbols received beyond k: failure bounds q^-(delta+1) <= Pf < q^-delta/(q-1)
+(Liva, Paolini and Chiani 2010, as quoted by Lazaro, Garrammone and Liva 2013).
+A Reed-Solomon code of length <= q - 1 fails with probability 0 at delta = 0.
+     q     delta   lower bound   upper bound
+      2     0      5.000e-01     1.000e+00
+      2     1      2.500e-01     5.000e-01
+      2     2      1.250e-01     2.500e-01
+      2     3      6.250e-02     1.250e-01
+     16     0      6.250e-02     6.667e-02
+     16     1      3.906e-03     4.167e-03
+     16     2      2.441e-04     2.604e-04
+     16     3      1.526e-05     1.628e-05
+    256     0      3.906e-03     3.922e-03
+    256     1      1.526e-05     1.532e-05
+    256     2      5.960e-08     5.984e-08
+    256     3      2.328e-10     2.337e-10
+   1024     0      9.766e-04     9.775e-04
+   1024     1      9.537e-07     9.546e-07
+   1024     2      9.313e-10     9.322e-10
+   1024     3      9.095e-13     9.104e-13
+  Reed-Solomon over GF(1024), length n <= 1023 words: lowest rate k/1023.
+     k words   lowest rate   largest share of words that may be lost   as dB
+         1       0.0010                  99.9%                      30.10 dB
+         4       0.0039                  99.6%                      24.08 dB
+        16       0.0156                  98.4%                      18.06 dB
+        51       0.0499                  95.0%                      13.02 dB
+        64       0.0626                  93.7%                      12.04 dB
+       100       0.0978                  90.2%                      10.10 dB
+       130       0.1271                  87.3%                       8.96 dB
+
+Table H1. Energy lost by repetition with maximal-ratio combining instead of an
+ideal code, coherent Gaussian channel, receiver knows the gains: the factor
+(2^r - 1) / (r ln 2) for a base rate of r bits per complex symbol (Tse and
+Viswanath eq. 5.76 discussion; Erez, Trott and Wornell eq. 30).
+    r bit/symbol   loss
+        2.00       3.35 dB
+        1.00       1.59 dB
+        0.50       0.77 dB
+        0.25       0.38 dB
+        0.10       0.15 dB
+        0.01       0.02 dB
+
+Table H2. Coherent receiver, on/off loss of a share 1-f of the symbols, per-symbol
+SNR s. known = f log2(1+s) (receiver knows which). unknown = log2(1 + f^2 s /
+(1 + f(1-f) s)): lower bound for a receiver that uses the mean gain f and treats
+the rest as noise (worst-case-noise argument; cf. Lapidoth and Shamai 2002).
+      s        f    known b/sym   unknown b/sym   ratio   (f at low SNR: ratio -> f)
+   -20.0 dB  0.50    0.00718       0.00359      0.501
+   -20.0 dB  0.25    0.00359       0.00090      0.251
+   -20.0 dB  0.10    0.00144       0.00014      0.100
+   -10.0 dB  0.50    0.06875       0.03477      0.506
+   -10.0 dB  0.25    0.03438       0.00882      0.257
+   -10.0 dB  0.10    0.01375       0.00143      0.104
+     0.0 dB  0.50    0.50000       0.26303      0.526
+     0.0 dB  0.25    0.25000       0.07400      0.296
+     0.0 dB  0.10    0.10000       0.01318      0.132
+    10.0 dB  0.50    1.72972       0.77761      0.450
+    10.0 dB  0.25    0.86486       0.28379      0.328
+    10.0 dB  0.10    0.34594       0.07400      0.214
+
+Table H3. Coherent receiver that knows the gains, ideal (capacity-achieving) code
+sized with margin M at per-symbol SNR s: rate log2(1 + s/m). Share of the symbols
+that may be lost entirely: 1 - log2(1 + s/m) / log2(1 + s). The energy rule
+1 - 1/m is its low-SNR limit; at high per-symbol SNR a decibel buys less.
+      s      M = 3 dB    6 dB   10 dB   13 dB   (energy rule: 49.9% 74.9% 90.0% 95.0%)
+   -20.0 dB     49.8%   74.8%   90.0%   95.0%
+   -10.0 dB     48.7%   74.0%   89.6%   94.8%
+     0.0 dB     41.4%   67.7%   86.2%   92.9%
+    10.0 dB     25.2%   47.6%   71.1%   83.1%
+    20.0 dB     14.8%   29.3%   48.0%   61.1%
+
+Table I. One tone, P positions, noncoherent detection, tone SNR g (linear).
+With probability 1-f the tone is lost and the receiver is not told (independent
+from tone to tone). The mutual information is at most the chi-square divergence
+of the received law from pure noise, f^2 (I0(2g) - 1) nats, for any decoder.
+small = small-signal estimate (1 - 1/P) (f g)^2 / 2 nats, P = 32. Both fall as
+f^2: an unflagged independent loss of weak tones cannot be worth less than the
+energy rule charges for it, up to the constant between the two columns.
+  check at g = 0.5: quadrature E0[L^2] = 1.266066, I0(2g) = 1.266066
+     g        f    bound nats    small nats   bound with f=1   ratio to f=1
+  -10.0 dB  1.00   1.00250e-02   4.84375e-03    1.00250e-02     1.000
+  -10.0 dB  0.50   2.50626e-03   1.21094e-03    1.00250e-02     0.250
+  -10.0 dB  0.10   1.00250e-04   4.84375e-05    1.00250e-02     0.010
+   -5.0 dB  1.00   1.02528e-01   4.84375e-02    1.02528e-01     1.000
+   -5.0 dB  0.50   2.56320e-02   1.21094e-02    1.02528e-01     0.250
+   -5.0 dB  0.10   1.02528e-03   4.84375e-04    1.02528e-01     0.010
+    0.0 dB  1.00   1.27959e+00   4.84375e-01    1.27959e+00     1.000
+    0.0 dB  0.50   3.19896e-01   1.21094e-01    1.27959e+00     0.250
+    0.0 dB  0.10   1.27959e-02   4.84375e-03    1.27959e+00     0.010
+    5.0 dB  1.00   8.94760e+01   4.84375e+00    8.94760e+01     1.000
+    5.0 dB  0.50   2.23690e+01   1.21094e+00    8.94760e+01     0.250
+    5.0 dB  0.10   8.94760e-01   4.84375e-02    8.94760e+01     0.010
+  (The bound exceeds log(32) = 3.47 nats at 5 dB and is then vacuous: strong tones.)
+

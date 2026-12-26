@@ -1,0 +1,379 @@
+review-building-entry-body-and-pedestrian-transitions: arithmetic output
+Theoretical and derived values only; see the review for sources and labels.
+
+==============================================================================
+1. ITU-R P.2109-2 building entry loss  [standard] [modelled]
+   Statistical model for sharing studies, stated range about 80 MHz to
+   100 GHz, probabilities 0.01 to 0.99.  Not a measurement at 145/435 MHz.
+==============================================================================
+
+f = 145.865 MHz, traditional: Lh = 10.20 dB, mu2 = 11.61 dB, sigma1 = 7.93 dB, sigma2 = 6.17 dB
+  elev     P=0.01  P=0.10  P=0.25  P=0.50  P=0.75  P=0.90  P=0.99   (dB not exceeded)
+    0 deg     0.7     5.9     9.6    14.1    18.7    23.0    30.5
+   10 deg     1.1     6.5    10.4    15.1    19.9    24.3    32.0
+   30 deg     2.3     8.6    12.9    17.8    22.9    27.5    35.5
+   60 deg     5.8    13.4    18.0    23.2    28.5    33.3    41.5
+   90 deg    11.2    19.3    24.0    29.4    34.7    39.5    47.8
+
+f = 145.865 MHz, thermally-efficient: Lh = 36.63 dB, mu2 = 30.22 dB, sigma1 = 10.32 dB, sigma2 = 11.16 dB
+  elev     P=0.01  P=0.10  P=0.25  P=0.50  P=0.75  P=0.90  P=0.99   (dB not exceeded)
+    0 deg    13.3    24.1    30.5    37.5    44.6    51.0    62.0
+   10 deg    15.2    26.0    32.3    39.3    46.4    52.7    63.6
+   30 deg    19.1    29.9    36.2    43.2    50.2    56.5    67.3
+   60 deg    25.4    36.2    42.4    49.4    56.4    62.6    73.4
+   90 deg    31.7    42.5    48.8    55.7    62.7    69.0    79.7
+
+f = 435.640 MHz, traditional: Lh = 11.42 dB, mu2 = 10.18 dB, sigma1 = 8.88 dB, sigma2 = 5.22 dB
+  elev     P=0.01  P=0.10  P=0.25  P=0.50  P=0.75  P=0.90  P=0.99   (dB not exceeded)
+    0 deg     1.0     5.7     9.4    13.9    19.0    23.8    32.5
+   10 deg     1.2     6.4    10.3    15.3    20.6    25.6    34.5
+   30 deg     2.2     8.5    13.1    18.5    24.2    29.4    38.5
+   60 deg     5.3    13.4    18.5    24.3    30.2    35.6    44.8
+   90 deg    10.3    19.3    24.6    30.5    36.5    41.9    51.2
+
+f = 435.640 MHz, thermally-efficient: Lh = 30.38 dB, mu2 = 28.85 dB, sigma1 = 12.13 dB, sigma2 = 10.16 dB
+  elev     P=0.01  P=0.10  P=0.25  P=0.50  P=0.75  P=0.90  P=0.99   (dB not exceeded)
+    0 deg     7.4    18.4    25.1    32.7    40.4    47.4    59.5
+   10 deg     8.1    19.5    26.3    34.1    41.9    49.0    61.3
+   30 deg    10.4    22.3    29.4    37.4    45.4    52.7    65.2
+   60 deg    15.4    27.8    35.1    43.3    51.4    58.7    71.4
+   90 deg    21.4    34.0    41.3    49.5    57.7    65.0    77.7
+
+Cross-check against _ref/satellite/Astra-6.3/one-way-link-margin.md (median / 90th percentile):
+  145.865 MHz 10 deg traditional          here  15.1 /  24.3   existing  15.1 /  24.3
+  145.865 MHz 10 deg thermally-efficient  here  39.3 /  52.7   existing  39.3 /  52.7
+  145.865 MHz 30 deg traditional          here  17.8 /  27.5   existing  17.8 /  27.5
+  145.865 MHz 60 deg traditional          here  23.2 /  33.3   existing  23.2 /  33.3
+  145.865 MHz 90 deg traditional          here  29.4 /  39.5   existing  29.4 /  39.5
+  145.865 MHz 90 deg thermally-efficient  here  55.7 /  69.0   existing  55.7 /  69.0
+  435.640 MHz 10 deg traditional          here  15.3 /  25.6   existing  15.3 /  25.6
+  435.640 MHz 10 deg thermally-efficient  here  34.1 /  49.0   existing  34.1 /  49.0
+  435.640 MHz 30 deg traditional          here  18.5 /  29.4   existing  18.5 /  29.4
+  435.640 MHz 30 deg thermally-efficient  here  37.4 /  52.7   existing  37.4 /  52.7
+  largest difference from the existing table: 0.05 dB
+
+Modelled probability that entry loss EXCEEDS a margin (fraction of building/location draws):
+  case                                     > 3 dB  > 6 dB  >10 dB  >13 dB  >20 dB  >30 dB
+  145.865 MHz traditional           0 deg     96%     90%     73%     56%     19%      1%
+  145.865 MHz traditional          30 deg     99%     95%     86%     74%     38%      5%
+  145.865 MHz traditional          60 deg    >99%     99%     96%     91%     66%     19%
+  145.865 MHz thermally-efficient   0 deg    >99%    >99%    >99%    >99%     95%     76%
+  145.865 MHz thermally-efficient  30 deg    >99%    >99%    >99%    >99%     99%     90%
+  145.865 MHz thermally-efficient  60 deg    >99%    >99%    >99%    >99%    >99%     97%
+  435.640 MHz traditional           0 deg     97%     89%     72%     55%     21%      2%
+  435.640 MHz traditional          30 deg     98%     95%     86%     75%     43%      9%
+  435.640 MHz traditional          60 deg    >99%     99%     95%     91%     69%     26%
+  435.640 MHz thermally-efficient   0 deg    >99%    >99%     98%     96%     87%     59%
+  435.640 MHz thermally-efficient  30 deg    >99%    >99%    >99%     98%     93%     73%
+  435.640 MHz thermally-efficient  60 deg    >99%    >99%    >99%    >99%     97%     86%
+
+Elevation term Le = 0.212 dB per degree: +6.4 dB at 30 deg, +12.7 dB at 60 deg, +19.1 dB at 90 deg in mu1
+
+==============================================================================
+2. Fraction of indoor positions beyond a margin, from published medians
+   and standard deviations, ASSUMING the loss is normal in decibels
+   [derived]; the medians and sigmas are [measured] or [standard] as noted
+==============================================================================
+  source                                               med  sig   > 3 dB  > 6 dB  >10 dB  >13 dB  >20 dB  >30 dB
+  P.2346-1 Annex 1 planning value, <=200 MHz            9.0  3.0     98%     84%     37%      9%      0%      0%  [standard]
+  P.2346-1 Annex 1 planning value, 600 MHz             11.0  6.0     91%     80%     57%     37%      7%      0%  [standard]
+  P.2346-1 UK houses, UHF                               8.1  4.7     86%     67%     34%     15%      1%      0%  [measured]
+  P.2346-1 Germany, 220 MHz (sigma of location)         9.1  3.5     96%     81%     40%     13%      0%      0%  [measured]
+  Rice 1959 via NTIA 92-155, 150 MHz main floor        22.0 11.7     95%     91%     85%     78%     57%     25%  [measured, read from plot]
+  Rice 1959 via NTIA 92-155, 35 MHz main floor         24.5 13.7     94%     91%     86%     80%     63%     34%  [measured, read from plot]
+  Stockholm 460 MHz in-building excess loss            30.0  8.0    100%    100%     99%     98%     89%     50%  [measured]
+  NIST TN 1545 apartment, 162 MHz (below LOS ref.)     25.9 10.4     99%     97%     94%     89%     71%     35%  [measured]
+  NIST TN 1545 ten-storey office, 162 MHz              42.8 12.5    100%    100%    100%     99%     97%     85%  [measured]
+  NIST TN 1545 apartment, 439 MHz                      27.2 11.0     99%     97%     94%     90%     74%     40%  [measured]
+  NIST TN 1545 ten-storey office, 448 MHz              46.7 14.1    100%    100%    100%     99%     97%     88%  [measured]
+  Vogel and Torrence 1993, 5 sites, 0.7-1.8 GHz        10.2  5.8     89%     77%     51%     31%      5%      0%  [measured]
+
+Rice 1959 standard deviation recovered from the 10/50/90 % points read from the
+reproduced plot (NTIA TM 92-155), sigma = (L90 - L10) / (2 * 1.2816):
+  150 MHz  L10 8, L50 22.0, L90 38 dB -> sigma about 11.7 dB
+  35 MHz   L10 9, L50 24.5, L90 44 dB -> sigma about 13.7 dB
+  (NTIA TM 92-155 Table 6A prints 22 dB for 150 MHz, which does not fit its own plot.)
+
+  Caution: NIST TN 1545 states that its histograms follow no single standard
+  density, so the NIST rows above are indicative only.
+
+==============================================================================
+3. NIST TN 1545 walk-through statistics (decibels below a line-of-sight
+   reference outside; includes extra path length; some walks reach the
+   instrument noise floor, so the largest values are lower bounds) [measured]
+==============================================================================
+  150 MHz band (154-162 MHz): 23 walks
+     walk medians: min 17.5, quartile 36.5, median 42.5, quartile 58.9, max 73.1 dB
+     walk standard deviations: min 5.8, median 12.1, max 33.7 dB
+     walks whose median exceeds 13 dB: 23 of 23
+     walks whose median exceeds 20 dB: 22 of 23
+     walks whose median exceeds 30 dB: 19 of 23
+  450 MHz band (439-449 MHz): 22 walks
+     walk medians: min 17.9, quartile 32.9, median 38.6, quartile 48.2, max 58.9 dB
+     walk standard deviations: min 5.6, median 12.1, max 28.2 dB
+     walks whose median exceeds 13 dB: 22 of 22
+     walks whose median exceeds 20 dB: 21 of 22
+     walks whose median exceeds 30 dB: 18 of 22
+
+  Entry ramps read from the plotted walks (sample numbers read from plot):
+  The report gives 0.5 s to 7 s per sample over the whole campaign and does not
+  state the value for these walks, so the ramp time is only bounded:
+     Gaithersburg office 162 MHz (Fig. 139)         about 50 dB over about 100 samples ->   50 s to  700 s
+     Gaithersburg office 49.6 MHz (Fig. 138)        about 60 dB over about 150 samples ->   75 s to 1050 s
+     Boulder apartment 162-439 MHz (Figs 194-196)   about 20 dB over about 100 samples ->   50 s to  700 s
+  These walks were single-frequency walks of about 2,500 to 3,800 samples.  At 7 s
+  per sample one walk would last 4.9 h to 7.4 h, at 0.5 s per sample 21 min to
+  32 min.  The short interval is therefore the likely one  [review inference],
+  which puts these ramps near the lower bound: of the order of one minute.
+
+==============================================================================
+4. NTIA TM 92-155 preliminary model (Kobayashi and Patrick 1992)  [modelled]
+   Curve fits to a literature review; positions about 1 m to 2 m inside the
+   outer wall; the residential curve rests on ONE house (Smith 1978).
+==============================================================================
+  f (MHz)   commercial (dB)   residential (dB)
+    1.000         28.6             23.7
+    3.500         20.5             18.9
+    7.000         16.0             16.2
+   14.000         11.5             13.5
+   28.000          7.0             10.8
+   50.000          3.3              8.6
+  145.865          2.4              4.4
+  435.640          3.2              4.2
+  The formulas are as printed (attenuation expressed as a negative gain); the
+  signs are reversed here so that a positive number is a loss.
+
+==============================================================================
+5. ITU-R P.2040-4 single homogeneous slab, normal incidence (eq. 43b, 44,
+   57-59 and Table 3)  [modelled]
+   Table 3 gives concrete, brick and plasterboard only for about 1 GHz and
+   above, so the 145 and 435 MHz rows EXTRAPOLATE the fit.  A real wall has
+   reinforcement, cavities, foil, pipes and openings that this ignores.
+==============================================================================
+  material      thickness   range(GHz)    145.865 MHz  435.640 MHz  1000.000 MHz
+  concrete      0.200 m     1-100            3.9 dB        5.3 dB        7.8 dB 
+  concrete      0.300 m     1-100            3.9 dB        6.2 dB       11.4 dB 
+  brick         0.220 m     1-40             4.7 dB        5.0 dB        5.0 dB 
+  brick         0.440 m     1-40             6.9 dB        8.7 dB        9.6 dB 
+  plasterboard  0.025 m     1-100            0.1 dB        0.3 dB        0.9 dB 
+  wood          0.050 m     0.001-100        0.1 dB        0.3 dB        0.8 dB 
+  glass         0.012 m     0.1-100          0.0 dB        0.4 dB        1.5 dB 
+  Homogeneous dielectric slabs give only a few decibels at these frequencies;
+  the measured tens of decibels in section 3 therefore come from metal,
+  reinforcement, several walls and floors in series, and distance.
+
+==============================================================================
+6. Spatial structure converted to time at walking speed  [derived]
+==============================================================================
+  Half-wavelength spacing of successive minima (P.1406-2 section 3.3 and
+  Turkmani and de Toledo 1991 both state about half a wavelength):
+  f (MHz)    lambda (m)  lambda/2 (m)   @1.00 m/s   @1.25 m/s   @1.50 m/s
+     3.500     85.655     42.827        42.83 s     34.26 s     28.55 s
+     7.000     42.827     21.414        21.41 s     17.13 s     14.28 s
+    14.000     21.414     10.707        10.71 s      8.57 s      7.14 s
+    28.000     10.707      5.353         5.35 s      4.28 s      3.57 s
+    50.000      5.996      2.998         3.00 s      2.40 s      2.00 s
+   145.865      2.055      1.028         1.03 s      0.82 s      0.69 s
+   435.640      0.688      0.344         0.34 s      0.28 s      0.23 s
+   900.000      0.333      0.167         0.17 s      0.13 s      0.11 s
+  1600.000      0.187      0.094         0.09 s      0.07 s      0.06 s
+
+  Measured indoor spatial scales (0.5 GHz to 3 GHz, Vogel and Torrence) as time:
+  scale                                                 dist (m)   @1.00 m/s   @1.25 m/s   @1.50 m/s
+  crest-to-trough median, low end                         0.35        0.35 s      0.28 s      0.23 s
+  crest-to-trough mean                                    0.41        0.41 s      0.33 s      0.27 s
+  crest-to-trough median, high end                        0.45        0.45 s      0.36 s      0.30 s
+  decorrelation distance, low end                         0.50        0.50 s      0.40 s      0.33 s
+  decorrelation distance, average                         0.71        0.71 s      0.57 s      0.47 s
+  decorrelation distance, high end                        1.10        1.10 s      0.88 s      0.73 s
+  wall-shadow to window/door region (read from scan)      1.50        1.50 s      1.20 s      1.00 s
+  room depth                                              4.00        4.00 s      3.20 s      2.67 s
+  front room to far-side room                            10.00       10.00 s      8.00 s      6.67 s
+
+  Loss gradient with depth behind the outer wall, from the two-distance
+  measurements reproduced in NTIA TM 92-155 (second-hand)  [derived]:
+  measurement                                     near   far   dB/m   dB/s@1.00  dB/s@1.25  dB/s@1.50
+  Mir and White 1974, 0.5 MHz, 1.8 m -> 13.7 m      55    64   0.76        0.76       0.95       1.13
+  Mir and White 1974, 10 MHz, 1.8 m -> 13.7 m       25    40   1.26        1.26       1.58       1.89
+  Mir and White 1974, 70 MHz, 1.8 m -> 13.7 m        5    16   0.92        0.92       1.16       1.39
+  Mir and White 1974, 500 MHz, 1.8 m -> 13.7 m       8    30   1.85        1.85       2.31       2.77
+  Smith 1978 office, 1.0 MHz, 1 m -> 5 m            28    43   3.75        3.75       4.69       5.62
+  Smith 1978 office, 1.5 MHz, 1 m -> 5 m            24    40   4.00        4.00       5.00       6.00
+  Smith 1978 office, 90 MHz, 1 m -> 5 m              0     2   0.50        0.50       0.62       0.75
+  Smith 1978 office, 500 MHz, 1 m -> 5 m             3    14   2.75        2.75       3.44       4.12
+  A straight line between two depths is the only shape these data support.
+
+  First Fresnel-zone radius compared with a person (0.3 m to 0.45 m wide),
+  r = sqrt(lambda d1 d2 / (d1 + d2))  [derived]:
+  f (MHz)    person 0.5 m from antenna, 10 m path   person at middle of 10 m path
+    14.000         3.19 m                         7.32 m
+   145.865         0.99 m                         2.27 m
+   435.640         0.57 m                         1.31 m
+   900.000         0.40 m                         0.91 m
+  1700.000         0.29 m                         0.66 m
+  The person-blocking measurements (6 dB to 10 dB) are at 0.7 GHz to 1.8 GHz,
+  where a body is comparable with the zone; at 145 MHz it is several times smaller.
+
+  Transition time as a fraction of one word, for a transition path of 1.5 m and
+  of 5 m at 1.25 m/s (1.2 s and 4.0 s):
+     word      5 s:  24.00 %  and  80.00 %
+     word     20 s:   6.00 %  and  20.00 %
+     word    123 s:   0.98 %  and   3.25 %
+     word   1024 s:   0.12 %  and   0.39 %
+
+==============================================================================
+7. Classical Rayleigh (Clarke/Jakes isotropic scattering) fade statistics for
+   a terminal carried at walking speed  [modelled]
+   Rayleigh small-scale statistics indoors are reported at 900 MHz and
+   1800 MHz (Hoffman and Cox 1982; Turkmani and de Toledo 1991); their use
+   at 145 MHz and at HF, where a room is only a few wavelengths or less,
+   is an assumption of this script, not a finding.
+==============================================================================
+
+  f = 14.000 MHz, v = 1.0 m/s, maximum Doppler 0.047 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %           3.01        7.852 s      12.1 s
+        -6 dB       22.21 %           2.74        4.867 s      17.0 s
+       -10 dB        9.52 %           2.01        2.841 s      27.0 s
+       -13 dB        4.89 %           1.50        1.961 s      38.2 s
+       -20 dB        1.00 %           0.70        0.859 s      85.4 s
+       -30 dB        0.10 %           0.22        0.270 s     270.1 s
+
+  f = 14.000 MHz, v = 1.5 m/s, maximum Doppler 0.070 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %           4.52        5.235 s       8.0 s
+        -6 dB       22.21 %           4.11        3.245 s      11.4 s
+       -10 dB        9.52 %           3.01        1.894 s      18.0 s
+       -13 dB        4.89 %           2.24        1.307 s      25.4 s
+       -20 dB        1.00 %           1.04        0.572 s      57.0 s
+       -30 dB        0.10 %           0.33        0.180 s     180.1 s
+
+  f = 145.865 MHz, v = 1.0 m/s, maximum Doppler 0.487 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %          31.38        0.754 s       1.2 s
+        -6 dB       22.21 %          28.53        0.467 s       1.6 s
+       -10 dB        9.52 %          20.94        0.273 s       2.6 s
+       -13 dB        4.89 %          15.58        0.188 s       3.7 s
+       -20 dB        1.00 %           7.24        0.082 s       8.2 s
+       -30 dB        0.10 %           2.31        0.026 s      25.9 s
+
+  f = 145.865 MHz, v = 1.5 m/s, maximum Doppler 0.730 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %          47.08        0.502 s       0.8 s
+        -6 dB       22.21 %          42.79        0.311 s       1.1 s
+       -10 dB        9.52 %          31.41        0.182 s       1.7 s
+       -13 dB        4.89 %          23.37        0.125 s       2.4 s
+       -20 dB        1.00 %          10.87        0.055 s       5.5 s
+       -30 dB        0.10 %           3.47        0.017 s      17.3 s
+
+  f = 435.640 MHz, v = 1.0 m/s, maximum Doppler 1.453 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %          93.73        0.252 s       0.4 s
+        -6 dB       22.21 %          85.20        0.156 s       0.5 s
+       -10 dB        9.52 %          62.53        0.091 s       0.9 s
+       -13 dB        4.89 %          46.54        0.063 s       1.2 s
+       -20 dB        1.00 %          21.64        0.028 s       2.7 s
+       -30 dB        0.10 %           6.90        0.009 s       8.7 s
+
+  f = 435.640 MHz, v = 1.5 m/s, maximum Doppler 2.180 Hz
+    depth re rms   time below   fades per minute   mean fade   mean gap
+        -3 dB       39.42 %         140.60        0.168 s       0.3 s
+        -6 dB       22.21 %         127.81        0.104 s       0.4 s
+       -10 dB        9.52 %          93.80        0.061 s       0.6 s
+       -13 dB        4.89 %          69.80        0.042 s       0.8 s
+       -20 dB        1.00 %          32.46        0.018 s       1.8 s
+       -30 dB        0.10 %          10.36        0.006 s       5.8 s
+
+  Mean fade duration at -10 dB compared with tone durations (ratio fade/tone):
+    f (MHz)   v     fade (s)   tone 0.016 s  tone 0.080 s  tone 0.320 s  tone 1.280 s
+     14.000  1.0     2.841         177.57         35.51          8.88          2.22
+     14.000  1.5     1.894         118.38         23.68          5.92          1.48
+    145.865  1.0     0.273          17.04          3.41          0.85          0.21
+    145.865  1.5     0.182          11.36          2.27          0.57          0.14
+    435.640  1.0     0.091           5.71          1.14          0.29          0.07
+    435.640  1.5     0.061           3.80          0.76          0.19          0.05
+
+==============================================================================
+8. Man-made noise: ITU-R P.372-13 median outdoor Fam = c - d log f
+   (decibels above kT0b)  [standard]; formula stated for 0.3 MHz to 250 MHz,
+   so 435 MHz is not covered by it
+==============================================================================
+  f (MHz)            city  residential        rural  quiet rural     galactic
+    3.500            61.7         57.4         52.1         38.0         39.5
+    7.000            53.4         49.1         43.8         29.4         32.6
+   14.000            45.1         40.8         35.5         20.8         25.6
+   28.000            36.7         32.4         27.1         12.2         18.7
+   50.000            29.7         25.4         20.1          5.0         12.9
+  145.865            16.9         12.6          7.3         -8.3          2.2
+
+  P.372-13 measured medians, Europe 2006-07 (Tables 3 and 5)  [measured]
+    210 MHz city: outdoor 16, indoor 14 -> indoor minus outdoor -2 dB
+    210 MHz residential: outdoor 8, indoor 5 -> -3 dB
+    425 MHz city: outdoor 6, indoor 16 -> +10 dB
+    425 MHz residential: outdoor 4, indoor 3 -> -1 dB
+
+  Loss of signal-to-noise ratio when the external noise rises indoors,
+  for a receiver of noise figure NF  [derived]
+    outdoor Fa   rise    NF 2 dB   NF 5 dB   NF 10 dB
+      40.8 dB    10 dB      10.0      10.0      10.0   14 MHz residential
+      40.8 dB    20 dB      20.0      20.0      20.0   14 MHz residential
+      40.8 dB    40 dB      40.0      40.0      40.0   14 MHz residential
+      12.6 dB    10 dB       9.9       9.6       8.5   145.865 MHz residential
+      12.6 dB    20 dB      19.9      19.5      18.3   145.865 MHz residential
+      12.6 dB    40 dB      39.9      39.5      38.2   145.865 MHz residential
+       7.3 dB    10 dB       9.6       8.7       6.4   145.865 MHz rural
+       7.3 dB    20 dB      19.6      18.5      15.8   145.865 MHz rural
+       7.3 dB    40 dB      39.5      38.5      35.7   145.865 MHz rural
+       4.0 dB    10 dB       9.2       7.7       4.7   425 MHz residential (measured 4 dB)
+       4.0 dB    20 dB      19.1      17.3      13.5   425 MHz residential (measured 4 dB)
+       4.0 dB    40 dB      39.1      37.3      33.4   425 MHz residential (measured 4 dB)
+       6.0 dB    10 dB       9.5       8.3       5.8   425 MHz city (measured 6 dB)
+       6.0 dB    20 dB      19.4      18.1      15.0   425 MHz city (measured 6 dB)
+       6.0 dB    40 dB      39.4      38.1      34.9   425 MHz city (measured 6 dB)
+  Rises of 10 dB are the measured 425 MHz city indoor value (P.372-13); 20 dB to
+  40 dB is the range Leferink et al. 2010 report for semi-enclosed environments.
+
+==============================================================================
+9. Total received energy left when a loss of L dB covers a fraction p of a
+   word, relative to no loss: 10 log10(1 - p (1 - 10^(-L/10)))  [derived]
+   Plain arithmetic on energy; it says nothing about what any code recovers.
+==============================================================================
+   L (dB)     p=0.10   p=0.25   p=0.50   p=0.75   p=0.90   p=1.00
+       3       -0.22    -0.58    -1.25    -2.04    -2.59    -3.00
+       6       -0.34    -0.90    -2.04    -3.58    -4.87    -6.00
+      10       -0.41    -1.11    -2.60    -4.88    -7.21   -10.00
+      15       -0.44    -1.20    -2.88    -5.63    -8.91   -15.00
+      20       -0.45    -1.23    -2.97    -5.89    -9.63   -20.00
+      30       -0.46    -1.25    -3.01    -6.01    -9.96   -30.00
+      60       -0.46    -1.25    -3.01    -6.02   -10.00   -60.00
+
+  Fraction of a word that may sit behind a deep loss (L -> infinity) before
+  the total energy falls by a given margin: p = 1 - 10^(-M/10)
+     margin  3.0 dB ->  49.9 % of the word
+     margin  6.0 dB ->  74.9 % of the word
+     margin 10.0 dB ->  90.0 % of the word
+     margin 13.0 dB ->  95.0 % of the word
+     margin 20.0 dB ->  99.0 % of the word
+     margin 30.0 dB ->  99.9 % of the word
+
+==============================================================================
+10. Level below an unobstructed outdoor reference antenna: entry loss plus
+    body/carry loss  [derived]; each addend is labelled in the review.  Adding
+    median values in decibels assumes the effects are independent.  The body
+    term is a standing offset that is present outdoors as well; only the
+    entry term (and any change of carry position or heading) is the CHANGE
+    that happens when the person walks through the door.
+==============================================================================
+  145 MHz moderate: house 5..10 + radio at head height 10                  ->  15.0 ..  20.0 dB
+  145 MHz severe: large building 22..38 + radio at waist 19                ->  41.0 ..  57.0 dB
+  145 MHz worst: deep interior 58..73 + waist/null 19..30                  ->  77.0 .. 103.0 dB
+  435 MHz moderate: house 5..9 + head height 4.5                           ->   9.5 ..  13.5 dB
+  435 MHz severe: large building 27..47 + waist 13                         ->  40.0 ..  60.0 dB
+  435 MHz worst: deep interior 53..59 + hip pager/reverse heading 20..22   ->  73.0 ..  81.0 dB
+  HF moderate: house 7 (7 MHz point) .. 17 (30 MHz point), no body figure  ->   7.0 ..  17.0 dB
+  HF severe: steel/concrete near wall 15..27, no body figure               ->  15.0 ..  27.0 dB
+  HF worst: deep interior 34..40, no body figure                           ->  34.0 ..  40.0 dB
+
+  For comparison, operator margins named in the brief: 13 dB (satellite default).
+  Every severe and worst row above exceeds 13 dB before any small-scale fading,
+  and does so on the entry term alone.

@@ -1,0 +1,617 @@
+review-noncoherent-mfsk-partial-loss-and-combining.py
+THEORETICAL calculations for the literature review; assumptions in the
+module docstring.  Python 3.13.5
+
+==============================================================================
+PART A  [derived]  Plain energy summation: exact pairwise error
+==============================================================================
+Cross-check of the two exact formulas (Poisson-binomial form against
+the textbook closed form), P2 for total energy gamma:
+   N   gamma      P2 (Poisson-binomial)   P2 (closed form)   rel.diff
+    1    10.0   3.368973e-03            3.368973e-03      1.2e-15
+    2    12.0   3.098440e-03            3.098440e-03      1.4e-13
+    8    20.0   1.457006e-03            1.457006e-03      4.0e-15
+   32    30.0   2.452231e-03            2.452231e-03      1.1e-12
+  128    60.0   8.139856e-04            8.139856e-04      3.9e-11
+  512   110.0   8.561737e-04            8.561737e-04      3.1e-10
+
+Pattern independence [derived, exact for this model]: the sum of N
+square-law outputs is noncentral chi-square with 2N degrees of freedom
+and noncentrality equal to the total signal energy, whatever its
+distribution over the N tones.  Numerical illustration, N = 64,
+total gamma = 40 in every row:
+   64 tones at 0.625 each       P2 = 2.198442e-03
+   32 tones at 1.25, 32 lost    P2 = 2.198442e-03
+   16 tones at 2.5, 48 lost     P2 = 2.198442e-03
+   1 tone at 40, 63 lost        P2 = 2.198442e-03
+
+------------------------------------------------------------------------------
+Target: pairwise error 1e-3
+gamma_req = total signal energy over N0 needed with N tones summed;
+s = gamma_req/N = per-tone signal-to-noise ratio when no tone is lost;
+loss = noncoherent combining loss relative to N = 1;
+alpha = local exponent, per-tone SNR needed falls as N^-alpha
+        (alpha = 1 is coherent-like, alpha = 0.5 is the small-signal
+        square-law limit).
+       N  gamma_req  gamma_req_dB  per-tone s_dB  loss_dB  alpha
+       1      12.43      10.94         10.94      0.00     nan
+       2      14.50      11.61          8.60      0.67   0.778
+       4      17.27      12.37          6.35      1.43   0.748
+       8      21.07      13.24          4.21      2.29   0.713
+      16      26.35      14.21          2.17      3.26   0.677
+      32      33.73      15.28          0.23      4.34   0.644
+      64      44.09      16.44         -1.62      5.50   0.614
+     128      58.67      17.68         -3.39      6.74   0.588
+     256      79.23      18.99         -5.09      8.04   0.567
+     512     108.26      20.34         -6.75      9.40   0.550
+    1024     149.27      21.74         -8.36     10.80   0.537
+    2048     207.23      23.16         -9.95     12.22   0.527
+    4096     289.18      24.61        -11.51     13.67   0.519
+    8192     405.05      26.08        -13.06     15.13   0.514
+   16384     568.91      27.55        -14.59     16.61   0.510
+   32768     800.62      29.03        -16.12     18.09   0.507
+   65536    1128.32      30.52        -17.64     19.58   0.505
+  131072    1591.74      32.02        -19.16     21.07   0.504
+  262144    2247.11      33.52        -20.67     22.57   0.503
+
+Cost of losing a fraction p of the N tones, in decibels of extra
+per-tone signal-to-noise ratio needed on the surviving tones
+(equivalently: decibels of margin consumed).
+  unknown = receiver sums all N positions (plain summation);
+            exact value 10*log10(1/(1-p)) at every N, because only
+            total energy matters;
+  known   = receiver sums only the (1-p)N surviving positions;
+  For comparison, the energy actually removed is 10*log10(1/(1-p)).
+       N  s_dB(no loss) |  p=0.25: unk  known |  p=0.50: unk  known |  p=0.75: unk  known |  p=0.875: unk  known
+       8       4.21     |       1.25   0.88  |       3.01   2.15  |       6.02   4.40  |       9.03   6.74 
+      16       2.17     |       1.25   0.83  |       3.01   2.04  |       6.02   4.19  |       9.03   6.44 
+      32       0.23     |       1.25   0.79  |       3.01   1.94  |       6.02   3.98  |       9.03   6.12 
+      64      -1.62     |       1.25   0.76  |       3.01   1.85  |       6.02   3.79  |       9.03   5.82 
+     128      -3.39     |       1.25   0.73  |       3.01   1.77  |       6.02   3.62  |       9.03   5.55 
+     256      -5.09     |       1.25   0.70  |       3.01   1.71  |       6.02   3.48  |       9.03   5.32 
+     512      -6.75     |       1.25   0.68  |       3.01   1.65  |       6.02   3.36  |       9.03   5.13 
+    1024      -8.36     |       1.25   0.67  |       3.01   1.62  |       6.02   3.27  |       9.03   4.98 
+    2048      -9.95     |       1.25   0.65  |       3.01   1.59  |       6.02   3.20  |       9.03   4.86 
+    4096     -11.51     |       1.25   0.65  |       3.01   1.56  |       6.02   3.15  |       9.03   4.76 
+    8192     -13.06     |       1.25   0.64  |       3.01   1.55  |       6.02   3.11  |       9.03   4.70 
+   16384     -14.59     |       1.25   0.64  |       3.01   1.53  |       6.02   3.08  |       9.03   4.64 
+   32768     -16.12     |       1.25   0.63  |       3.01   1.53  |       6.02   3.06  |       9.03   4.61 
+   65536     -17.64     |       1.25   0.63  |       3.01   1.52  |       6.02   3.05  |       9.03   4.58 
+  131072     -19.16     |       1.25   0.63  |       3.01   1.52  |       6.02   3.04  |       9.03   4.56 
+  262144     -20.67     |       1.25   0.63  |       3.01   1.51  |       6.02   3.03  |       9.03   4.55 
+  small-signal limit:    unknown 10*log10(1/(1-p)), known 5*log10(1/(1-p)):
+                           |       1.25   0.62  |       3.01   1.51  |       6.02   3.01  |       9.03   4.52 
+
+Extra copies that would restore the target if the per-tone ratio is
+fixed and a fraction p = 0.5 of ALL tones (old and new) is lost:
+factor by which the number of summed tones N must grow.
+       N   unknown loss   known loss   all tones 3.01 dB weaker
+      16      x 3.00        x 2.00          x 3.00
+      64      x 3.31        x 2.00          x 3.31
+     256      x 3.58        x 2.00          x 3.58
+    1024      x 3.76        x 2.00          x 3.76
+    4096      x 3.87        x 2.00          x 3.87
+   16384      x 3.93        x 2.00          x 3.93
+  (small-signal limit: x4 for unknown loss and for a uniform 3 dB
+   attenuation, x2 for known loss.)
+
+------------------------------------------------------------------------------
+Target: pairwise error 1e-6 (about a 1e-3 union bound over 1,023 competitors)
+gamma_req = total signal energy over N0 needed with N tones summed;
+s = gamma_req/N = per-tone signal-to-noise ratio when no tone is lost;
+loss = noncoherent combining loss relative to N = 1;
+alpha = local exponent, per-tone SNR needed falls as N^-alpha
+        (alpha = 1 is coherent-like, alpha = 0.5 is the small-signal
+        square-law limit).
+       N  gamma_req  gamma_req_dB  per-tone s_dB  loss_dB  alpha
+       1      26.24      14.19         14.19      0.00     nan
+       2      29.33      14.67         11.66      0.48   0.840
+       4      33.54      15.26          9.24      1.07   0.806
+       8      39.40      15.95          6.92      1.76   0.768
+      16      47.57      16.77          4.73      2.58   0.728
+      32      59.01      17.71          2.66      3.52   0.689
+      64      75.05      18.75          0.69      4.56   0.653
+     128      97.59      19.89         -1.18      5.70   0.621
+     256     129.32      21.12         -2.97      6.93   0.594
+     512     174.07      22.41         -4.69      8.22   0.571
+    1024     237.23      23.75         -6.35      9.56   0.553
+    2048     326.46      25.14         -7.97     10.95   0.539
+    4096     452.57      26.56         -9.57     12.37   0.529
+    8192     630.85      28.00        -11.13     13.81   0.521
+   16384     882.92      29.46        -12.68     15.27   0.515
+   32768    1239.37      30.93        -14.22     16.74   0.511
+   65536    1743.45      32.41        -15.75     18.22   0.508
+  131072    2456.30      33.90        -17.27     19.71   0.505
+  262144    3464.38      35.40        -18.79     21.21   0.504
+
+Cost of losing a fraction p of the N tones, in decibels of extra
+per-tone signal-to-noise ratio needed on the surviving tones
+(equivalently: decibels of margin consumed).
+  unknown = receiver sums all N positions (plain summation);
+            exact value 10*log10(1/(1-p)) at every N, because only
+            total energy matters;
+  known   = receiver sums only the (1-p)N surviving positions;
+  For comparison, the energy actually removed is 10*log10(1/(1-p)).
+       N  s_dB(no loss) |  p=0.25: unk  known |  p=0.50: unk  known |  p=0.75: unk  known |  p=0.875: unk  known
+       8       6.92     |       1.25   0.94  |       3.01   2.31  |       6.02   4.74  |       9.03   7.27 
+      16       4.73     |       1.25   0.90  |       3.01   2.19  |       6.02   4.50  |       9.03   6.93 
+      32       2.66     |       1.25   0.85  |       3.01   2.07  |       6.02   4.27  |       9.03   6.58 
+      64       0.69     |       1.25   0.80  |       3.01   1.97  |       6.02   4.04  |       9.03   6.23 
+     128      -1.18     |       1.25   0.77  |       3.01   1.87  |       6.02   3.84  |       9.03   5.91 
+     256      -2.97     |       1.25   0.73  |       3.01   1.79  |       6.02   3.66  |       9.03   5.62 
+     512      -4.69     |       1.25   0.71  |       3.01   1.72  |       6.02   3.51  |       9.03   5.38 
+    1024      -6.35     |       1.25   0.69  |       3.01   1.67  |       6.02   3.39  |       9.03   5.17 
+    2048      -7.97     |       1.25   0.67  |       3.01   1.62  |       6.02   3.29  |       9.03   5.01 
+    4096      -9.57     |       1.25   0.66  |       3.01   1.59  |       6.02   3.22  |       9.03   4.88 
+    8192     -11.13     |       1.25   0.65  |       3.01   1.57  |       6.02   3.16  |       9.03   4.78 
+   16384     -12.68     |       1.25   0.64  |       3.01   1.55  |       6.02   3.12  |       9.03   4.71 
+   32768     -14.22     |       1.25   0.64  |       3.01   1.54  |       6.02   3.09  |       9.03   4.66 
+   65536     -15.75     |       1.25   0.63  |       3.01   1.53  |       6.02   3.07  |       9.03   4.62 
+  131072     -17.27     |       1.25   0.63  |       3.01   1.52  |       6.02   3.05  |       9.03   4.59 
+  262144     -18.79     |       1.25   0.63  |       3.01   1.52  |       6.02   3.04  |       9.03   4.57 
+  small-signal limit:    unknown 10*log10(1/(1-p)), known 5*log10(1/(1-p)):
+                           |       1.25   0.62  |       3.01   1.51  |       6.02   3.01  |       9.03   4.52 
+
+Extra copies that would restore the target if the per-tone ratio is
+fixed and a fraction p = 0.5 of ALL tones (old and new) is lost:
+factor by which the number of summed tones N must grow.
+       N   unknown loss   known loss   all tones 3.01 dB weaker
+      16      x 2.81        x 2.00          x 2.81
+      64      x 3.11        x 2.00          x 3.11
+     256      x 3.42        x 2.00          x 3.42
+    1024      x 3.66        x 2.00          x 3.66
+    4096      x 3.81        x 2.00          x 3.81
+   16384      x 3.90        x 2.00          x 3.90
+  (small-signal limit: x4 for unknown loss and for a uniform 3 dB
+   attenuation, x2 for known loss.)
+
+==============================================================================
+PART B  [derived]  Detection formulation, Albersheim check, collapsing loss
+==============================================================================
+Nonfluctuating signal, square-law detector, Pd = 0.90, Pfa = 1e-06.
+Albersheim's closed form is for a linear detector and is stated to be
+within 0.2 dB for Pfa 1e-7..1e-3, Pd 0.1..0.9, N 1..8096; beyond that
+range the column is shown only for orientation.
+       N   exact per-sample SNR_dB   Albersheim_dB   diff   integration
+                                                            exponent alpha
+       1           13.18               13.11      0.07       nan
+       2           10.65               10.46      0.20     0.840
+       4            8.25                7.96      0.28     0.800
+       8            5.97                5.68      0.29     0.756
+      16            3.83                3.59      0.24     0.711
+      32            1.82                1.67      0.15     0.669
+      64           -0.08               -0.14      0.06     0.632
+     128           -1.89               -1.87     -0.03     0.601
+     256           -3.62               -3.52     -0.10     0.576
+     512           -5.30               -5.14     -0.16     0.556
+    1024           -6.93               -6.72     -0.21     0.541
+    4096          -10.09               -9.82     -0.27     0.526
+   16384          -13.18              -12.88     -0.30     0.513
+   65536          -16.23              -15.91     -0.32     0.507
+  262144          -19.27              -18.94     -0.33     0.503
+
+Collapsing loss [derived]: N samples are integrated but only a fraction
+(1-p) of them contain signal.  Loss relative to integrating only the
+signal-bearing samples = gamma_req(N) / gamma_req((1-p)N), in dB.
+(The radar literature calls rho = 1/(1-p) the collapsing ratio.)
+       N    rho=4/3   rho=2    rho=4    rho=8
+       8     0.32     0.74     1.34     1.82 
+      32     0.43     1.00     1.87     2.60 
+     128     0.51     1.20     2.31     3.31 
+     512     0.56     1.34     2.61     3.82 
+    4096     0.60     1.44     2.86     4.24 
+   65536     0.62     1.49     2.97     4.44 
+  262144     0.62     1.50     2.99     4.48 
+  small-signal limit 5*log10(rho):   0.62     1.51     3.01     4.52
+
+==============================================================================
+PART C  [derived, small-signal approximation]  Partial attenuation
+==============================================================================
+A fraction p of the tones is attenuated by A dB (power gain g = 10^(-A/10)),
+the rest arrive at full strength.  For per-tone ratios well below 1:
+  plain sum:        performance equals that of a uniform power gain  E[g]
+                    (exact at any ratio, by Part A);
+  known gains, ideal weights (weight proportional to g):
+                    performance equals that of a uniform gain  sqrt(E[g^2]).
+Equivalent uniform loss in dB:
+    p    A_dB |  plain sum   ideal weighting   gain from knowing
+  0.25      3 |     0.58          0.45             0.13
+  0.25      6 |     0.90          0.58             0.32
+  0.25     10 |     1.11          0.62             0.49
+  0.25     20 |     1.23          0.62             0.61
+  0.25    inf |     1.25          0.62             0.62
+  0.50      3 |     1.25          1.02             0.23
+  0.50      6 |     2.04          1.37             0.66
+  0.50     10 |     2.60          1.48             1.11
+  0.50     20 |     2.97          1.50             1.46
+  0.50    inf |     3.01          1.51             1.51
+  0.75      3 |     2.04          1.79             0.24
+  0.75      6 |     3.58          2.63             0.95
+  0.75     10 |     4.88          2.95             1.94
+  0.75     20 |     5.89          3.01             2.88
+  0.75    inf |     6.02          3.01             3.01
+  0.90      3 |     2.59          2.43             0.15
+  0.90      6 |     4.87          4.02             0.84
+  0.90     10 |     7.21          4.81             2.40
+  0.90     20 |     9.63          5.00             4.63
+  0.90    inf |    10.00          5.00             5.00
+
+Comparison with fully coherent summation [derived].  If the N complex
+tone outputs of a candidate are added in phase (amplitude a on the
+surviving fraction 1-p, noise variance 1 each), the output ratio is
+  unknown loss, all N added:   ((1-p) N a)^2 / N  = (1-p)^2 N s
+  known loss, survivors added: ((1-p) N a)^2 / ((1-p) N) = (1-p) N s
+so the cost of loss is 20*log10(1/(1-p)) dB unknown and
+10*log10(1/(1-p)) dB known, at any per-tone ratio:
+    p     coherent unknown  coherent known | square-law unknown  square-law known
+                                           |   (any ratio)       (small-signal limit)
+  0.25         2.50             1.25      |       1.25                0.62
+  0.50         6.02             3.01      |       3.01                1.51
+  0.75        12.04             6.02      |       6.02                3.01
+  0.90        20.00            10.00      |      10.00                5.00
+A uniform attenuation of 10*log10(1/(1-p)) dB costs exactly that many
+decibels in both cases.  Unknown loss is therefore twice as costly in
+decibels as the energy removed for a coherent sum, and exactly as costly
+as the energy removed for a square-law sum.
+
+==============================================================================
+PART D  [simulated: Monte Carlo, 20000 samples per point, seed 20261226]
+        Capacity of noncoherent orthogonal M-ary FSK, equiprobable tones
+==============================================================================
+Channel: one of M orthogonal tones per symbol, square-law outputs of all
+M bins observed, white Gaussian noise, receiver knows the symbol
+signal-to-noise ratio s = Es/N0 but not the phase.  Loss model: each
+symbol is independently lost (signal absent, noise unchanged) with
+probability p.
+  C0     = capacity with no loss, bits per symbol;
+  known  = receiver told which symbols were lost: (1-p)*C0;
+  unknown= receiver not told, loss independent from symbol to symbol
+           (no memory to learn from): mutual information of the mixture.
+The same noise samples are used at every Es/N0 (common random numbers),
+so the curves are smooth in Es/N0 although each point carries the
+standard error shown.
+(Monte Carlo time 41 s)
+
+------------------------------------------------------------------------------
+M = 2  (log2 M = 1 bits per symbol uncoded)
+ Es/N0_dB    C0     +/-se   rate=C0/log2M  Eb/N0_dB |  small-signal C0=(1-1/M)s^2/(2 ln2)
+   -6.0    0.0217  0.0016     0.0217       10.64   |     0.0228
+   -5.0    0.0319  0.0019     0.0319        9.97   |     0.0361
+   -4.0    0.0465  0.0023     0.0465        9.32   |     0.0572
+   -3.0    0.0673  0.0028     0.0673        8.72   |     0.0906
+   -2.0    0.0962  0.0033     0.0962        8.17   |     0.1436
+   -1.0    0.1356  0.0038     0.1356        7.68   |     0.2276
+    0.0    0.1879  0.0043     0.1879        7.26   |     0.3607
+    1.0    0.2550  0.0049     0.2550        6.93   |     0.5716
+    2.0    0.3381  0.0053     0.3381        6.71   |     0.9060
+    3.0    0.4359  0.0056     0.4359        6.61   |     1.4359
+    4.0    0.5444  0.0056     0.5444        6.64   |     2.2757
+    5.0    0.6564  0.0054     0.6564        6.83   |     3.6067
+    6.0    0.7620  0.0050     0.7620        7.18   |     5.7163
+    7.0    0.8514  0.0043     0.8514        7.70   |     9.0597
+    8.0    0.9184  0.0034     0.9184        8.37   |    14.3587
+    9.0    0.9616  0.0025     0.9616        9.17   |    22.7570
+   10.0    0.9851  0.0016     0.9851       10.07   |    36.0674
+   11.0    0.9952  0.0010     0.9952       11.02   |    57.1629
+   12.0    0.9988  0.0005     0.9988       12.01   |    90.5972
+   13.0    0.9999  0.0001     0.9999       13.00   |   143.5868
+   14.0    1.0000  0.0000     1.0000       14.00   |   227.5698
+   15.0    1.0000  0.0000     1.0000       15.00   |   360.6738
+   16.0    1.0000  0.0000     1.0000       16.00   |   571.6294
+ minimum Eb/N0 on this grid: 6.61 dB at Es/N0 = 3.0 dB, C0 = 0.436 bit/symbol (rate 0.436 of log2 M)
+ [simulated; grid step 1 dB; statistical error of the minimum about 0.1 dB]
+
+ Cost of loss at a fixed code (fixed information per transmitted
+ symbol R): extra Es/N0 in dB needed on the surviving symbols.
+   R = C0 at the reference Es/N0 shown.  'known' solves (1-p)C0(s')=R,
+   'unknown' solves C_unknown(s'')=R.  '>grid' = beyond +16 dB or
+   unreachable because (1-p)*log2M < R.
+   ref Es/N0   R/log2M |  p=0.25 known unknown |  p=0.50 known unknown |  p=0.75 known unknown
+     -4.0      0.047   |         0.78   1.34   |         1.91   3.23   |         3.97   6.48  
+      0.0      0.188   |         0.94   1.56   |         2.42   3.85   |         5.91   8.51  
+      3.0      0.436   |         1.35   2.15   |         4.31   6.23   |        >grid  >grid  
+      6.0      0.762   |        >grid  >grid   |        >grid  >grid   |        >grid  >grid  
+   small-signal limit:  known 5*log10(1/(1-p)) = 0.62, 1.51, 3.01 ; unknown 10*log10(1/(1-p)) = 1.25, 3.01, 6.02
+
+------------------------------------------------------------------------------
+M = 4  (log2 M = 2 bits per symbol uncoded)
+ Es/N0_dB    C0     +/-se   rate=C0/log2M  Eb/N0_dB |  small-signal C0=(1-1/M)s^2/(2 ln2)
+   -6.0    0.0297  0.0020     0.0149        9.27   |     0.0341
+   -5.0    0.0449  0.0025     0.0225        8.47   |     0.0541
+   -4.0    0.0673  0.0031     0.0337        7.72   |     0.0857
+   -3.0    0.0998  0.0037     0.0499        7.01   |     0.1359
+   -2.0    0.1462  0.0045     0.0731        6.35   |     0.2154
+   -1.0    0.2111  0.0053     0.1055        5.76   |     0.3414
+    0.0    0.2996  0.0062     0.1498        5.23   |     0.5410
+    1.0    0.4169  0.0071     0.2084        4.80   |     0.8574
+    2.0    0.5667  0.0079     0.2833        4.47   |     1.3590
+    3.0    0.7499  0.0085     0.3749        4.25   |     2.1538
+    4.0    0.9620  0.0087     0.4810        4.17   |     3.4135
+    5.0    1.1918  0.0086     0.5959        4.24   |     5.4101
+    6.0    1.4207  0.0080     0.7104        4.47   |     8.5744
+    7.0    1.6267  0.0069     0.8133        4.89   |    13.5896
+    8.0    1.7899  0.0055     0.8950        5.47   |    21.5380
+    9.0    1.9001  0.0040     0.9501        6.21   |    34.1355
+   10.0    1.9613  0.0026     0.9807        7.07   |    54.1011
+   11.0    1.9884  0.0014     0.9942        8.01   |    85.7444
+   12.0    1.9974  0.0007     0.9987        9.00   |   135.8957
+   13.0    1.9996  0.0002     0.9998        9.99   |   215.3802
+   14.0    2.0000  0.0000     1.0000       10.99   |   341.3546
+   15.0    2.0000  0.0000     1.0000       11.99   |   541.0106
+   16.0    2.0000  0.0000     1.0000       12.99   |   857.4441
+ minimum Eb/N0 on this grid: 4.17 dB at Es/N0 = 4.0 dB, C0 = 0.962 bit/symbol (rate 0.481 of log2 M)
+ [simulated; grid step 1 dB; statistical error of the minimum about 0.1 dB]
+
+ Cost of loss at a fixed code (fixed information per transmitted
+ symbol R): extra Es/N0 in dB needed on the surviving symbols.
+   R = C0 at the reference Es/N0 shown.  'known' solves (1-p)C0(s')=R,
+   'unknown' solves C_unknown(s'')=R.  '>grid' = beyond +16 dB or
+   unreachable because (1-p)*log2M < R.
+   ref Es/N0   R/log2M |  p=0.25 known unknown |  p=0.50 known unknown |  p=0.75 known unknown
+     -4.0      0.034   |         0.73   1.31   |         1.78   3.14   |         3.70   6.22  
+      0.0      0.150   |         0.87   1.47   |         2.20   3.58   |         5.03   7.43  
+      3.0      0.375   |         1.18   1.91   |         3.40   5.02   |        >grid  >grid  
+      6.0      0.710   |         2.95   4.39   |        >grid  >grid   |        >grid  >grid  
+   small-signal limit:  known 5*log10(1/(1-p)) = 0.62, 1.51, 3.01 ; unknown 10*log10(1/(1-p)) = 1.25, 3.01, 6.02
+
+------------------------------------------------------------------------------
+M = 16  (log2 M = 4 bits per symbol uncoded)
+ Es/N0_dB    C0     +/-se   rate=C0/log2M  Eb/N0_dB |  small-signal C0=(1-1/M)s^2/(2 ln2)
+   -6.0    0.0368  0.0024     0.0092        8.34   |     0.0427
+   -5.0    0.0564  0.0030     0.0141        7.49   |     0.0676
+   -4.0    0.0856  0.0037     0.0214        6.67   |     0.1072
+   -3.0    0.1290  0.0046     0.0322        5.89   |     0.1699
+   -2.0    0.1923  0.0056     0.0481        5.16   |     0.2692
+   -1.0    0.2835  0.0068     0.0709        4.47   |     0.4267
+    0.0    0.4121  0.0082     0.1030        3.85   |     0.6763
+    1.0    0.5894  0.0096     0.1473        3.30   |     1.0718
+    2.0    0.8267  0.0111     0.2067        2.83   |     1.6987
+    3.0    1.1332  0.0125     0.2833        2.46   |     2.6923
+    4.0    1.5116  0.0135     0.3779        2.21   |     4.2669
+    5.0    1.9532  0.0140     0.4883        2.09   |     6.7626
+    6.0    2.4331  0.0137     0.6083        2.14   |    10.7181
+    7.0    2.9090  0.0125     0.7272        2.36   |    16.9870
+    8.0    3.3287  0.0105     0.8322        2.78   |    26.9225
+    9.0    3.6480  0.0080     0.9120        3.38   |    42.6693
+   10.0    3.8495  0.0054     0.9624        4.15   |    67.6263
+   11.0    3.9503  0.0031     0.9876        5.03   |   107.1805
+   12.0    3.9882  0.0016     0.9970        5.99   |   169.8697
+   13.0    3.9980  0.0007     0.9995        6.98   |   269.2253
+   14.0    3.9998  0.0001     1.0000        7.98   |   426.6933
+   15.0    4.0000  0.0000     1.0000        8.98   |   676.2633
+   16.0    4.0000  0.0000     1.0000        9.98   |   1071.8051
+ minimum Eb/N0 on this grid: 2.09 dB at Es/N0 = 5.0 dB, C0 = 1.953 bit/symbol (rate 0.488 of log2 M)
+ [simulated; grid step 1 dB; statistical error of the minimum about 0.1 dB]
+
+ Cost of loss at a fixed code (fixed information per transmitted
+ symbol R): extra Es/N0 in dB needed on the surviving symbols.
+   R = C0 at the reference Es/N0 shown.  'known' solves (1-p)C0(s')=R,
+   'unknown' solves C_unknown(s'')=R.  '>grid' = beyond +16 dB or
+   unreachable because (1-p)*log2M < R.
+   ref Es/N0   R/log2M |  p=0.25 known unknown |  p=0.50 known unknown |  p=0.75 known unknown
+     -4.0      0.021   |         0.70   1.29   |         1.71   3.08   |         3.51   6.02  
+      0.0      0.103   |         0.80   1.38   |         1.99   3.30   |         4.34   6.51  
+      3.0      0.283   |         1.00   1.64   |         2.68   4.00   |        >grid  >grid  
+      6.0      0.608   |         1.81   2.71   |        >grid  >grid   |        >grid  >grid  
+   small-signal limit:  known 5*log10(1/(1-p)) = 0.62, 1.51, 3.01 ; unknown 10*log10(1/(1-p)) = 1.25, 3.01, 6.02
+
+------------------------------------------------------------------------------
+M = 64  (log2 M = 6 bits per symbol uncoded)
+ Es/N0_dB    C0     +/-se   rate=C0/log2M  Eb/N0_dB |  small-signal C0=(1-1/M)s^2/(2 ln2)
+   -6.0    0.0388  0.0025     0.0065        8.11   |     0.0448
+   -5.0    0.0596  0.0031     0.0099        7.25   |     0.0710
+   -4.0    0.0909  0.0038     0.0151        6.42   |     0.1125
+   -3.0    0.1375  0.0048     0.0229        5.62   |     0.1784
+   -2.0    0.2061  0.0059     0.0343        4.86   |     0.2827
+   -1.0    0.3059  0.0073     0.0510        4.14   |     0.4480
+    0.0    0.4490  0.0088     0.0748        3.48   |     0.7101
+    1.0    0.6505  0.0106     0.1084        2.87   |     1.1254
+    2.0    0.9283  0.0126     0.1547        2.32   |     1.7836
+    3.0    1.3010  0.0146     0.2168        1.86   |     2.8269
+    4.0    1.7835  0.0164     0.2972        1.49   |     4.4803
+    5.0    2.3805  0.0178     0.3968        1.23   |     7.1008
+    6.0    3.0768  0.0183     0.5128        1.12   |    11.2540
+    7.0    3.8283  0.0177     0.6380        1.17   |    17.8363
+    8.0    4.5598  0.0157     0.7600        1.41   |    28.2687
+    9.0    5.1803  0.0126     0.8634        1.86   |    44.8028
+   10.0    5.6181  0.0090     0.9363        2.50   |    71.0076
+   11.0    5.8610  0.0055     0.9768        3.32   |   112.5395
+   12.0    5.9637  0.0028     0.9940        4.24   |   178.3631
+   13.0    5.9939  0.0011     0.9990        5.22   |   282.6865
+   14.0    5.9994  0.0003     0.9999        6.22   |   448.0280
+   15.0    6.0000  0.0000     1.0000        7.22   |   710.0765
+   16.0    6.0000  0.0000     1.0000        8.22   |   1125.3954
+ minimum Eb/N0 on this grid: 1.12 dB at Es/N0 = 6.0 dB, C0 = 3.077 bit/symbol (rate 0.513 of log2 M)
+ [simulated; grid step 1 dB; statistical error of the minimum about 0.1 dB]
+
+ Cost of loss at a fixed code (fixed information per transmitted
+ symbol R): extra Es/N0 in dB needed on the surviving symbols.
+   R = C0 at the reference Es/N0 shown.  'known' solves (1-p)C0(s')=R,
+   'unknown' solves C_unknown(s'')=R.  '>grid' = beyond +16 dB or
+   unreachable because (1-p)*log2M < R.
+   ref Es/N0   R/log2M |  p=0.25 known unknown |  p=0.50 known unknown |  p=0.75 known unknown
+     -4.0      0.015   |         0.70   1.28   |         1.69   3.05   |         3.45   5.94  
+      0.0      0.075   |         0.78   1.34   |         1.91   3.16   |         4.02   6.06  
+      3.0      0.217   |         0.91   1.49   |         2.35   3.53   |         6.06   7.89  
+      6.0      0.513   |         1.40   2.05   |        >grid  >grid   |        >grid  >grid  
+   small-signal limit:  known 5*log10(1/(1-p)) = 0.62, 1.51, 3.01 ; unknown 10*log10(1/(1-p)) = 1.25, 3.01, 6.02
+
+------------------------------------------------------------------------------
+M = 256  (log2 M = 8 bits per symbol uncoded)
+ Es/N0_dB    C0     +/-se   rate=C0/log2M  Eb/N0_dB |  small-signal C0=(1-1/M)s^2/(2 ln2)
+   -6.0    0.0393  0.0025     0.0049        8.06   |     0.0453
+   -5.0    0.0604  0.0031     0.0075        7.19   |     0.0719
+   -4.0    0.0921  0.0039     0.0115        6.36   |     0.1139
+   -3.0    0.1395  0.0048     0.0174        5.55   |     0.1805
+   -2.0    0.2096  0.0060     0.0262        4.79   |     0.2861
+   -1.0    0.3118  0.0074     0.0390        4.06   |     0.4534
+    0.0    0.4591  0.0090     0.0574        3.38   |     0.7185
+    1.0    0.6683  0.0110     0.0835        2.75   |     1.1388
+    2.0    0.9605  0.0132     0.1201        2.18   |     1.8049
+    3.0    1.3604  0.0155     0.1701        1.66   |     2.8605
+    4.0    1.8940  0.0180     0.2368        1.23   |     4.5336
+    5.0    2.5820  0.0202     0.3228        0.88   |     7.1853
+    6.0    3.4290  0.0217     0.4286        0.65   |    11.3879
+    7.0    4.4078  0.0221     0.5510        0.56   |    18.0487
+    8.0    5.4455  0.0209     0.6807        0.64   |    28.6052
+    9.0    6.4206  0.0178     0.8026        0.92   |    45.3362
+   10.0    7.1944  0.0134     0.8993        1.43   |    71.8530
+   11.0    7.6815  0.0085     0.9602        2.15   |   113.8793
+   12.0    7.9107  0.0045     0.9888        3.02   |   180.4865
+   13.0    7.9838  0.0018     0.9980        3.98   |   286.0518
+   14.0    7.9986  0.0004     0.9998        4.97   |   453.3616
+   15.0    8.0000  0.0000     1.0000        5.97   |   718.5298
+   16.0    8.0000  0.0000     1.0000        6.97   |   1138.7929
+ minimum Eb/N0 on this grid: 0.56 dB at Es/N0 = 7.0 dB, C0 = 4.408 bit/symbol (rate 0.551 of log2 M)
+ [simulated; grid step 1 dB; statistical error of the minimum about 0.1 dB]
+
+ Cost of loss at a fixed code (fixed information per transmitted
+ symbol R): extra Es/N0 in dB needed on the surviving symbols.
+   R = C0 at the reference Es/N0 shown.  'known' solves (1-p)C0(s')=R,
+   'unknown' solves C_unknown(s'')=R.  '>grid' = beyond +16 dB or
+   unreachable because (1-p)*log2M < R.
+   ref Es/N0   R/log2M |  p=0.25 known unknown |  p=0.50 known unknown |  p=0.75 known unknown
+     -4.0      0.012   |         0.69   1.27   |         1.68   3.04   |         3.43   5.91  
+      0.0      0.057   |         0.77   1.33   |         1.88   3.11   |         3.91   5.87  
+      3.0      0.170   |         0.87   1.42   |         2.18   3.29   |         5.00   6.63  
+      6.0      0.429   |         1.17   1.74   |         3.58   4.71   |        >grid  >grid  
+   small-signal limit:  known 5*log10(1/(1-p)) = 0.62, 1.51, 3.01 ; unknown 10*log10(1/(1-p)) = 1.25, 3.01, 6.02
+
+------------------------------------------------------------------------------
+Small-signal energy per bit [derived]: for Es/N0 = s well below 1,
+C0 = (1-1/M) s^2 / (2 ln 2) bits per symbol, so the energy per
+information bit that capacity requires is Eb/N0 = 2 ln 2 / ((1-1/M) s),
+which grows without limit as the per-tone ratio falls.
+  per-tone s_dB |  Eb/N0_dB, M=2   M=16   M=256  | excess over the M=256
+                |                               | minimum found above
+       -6.0     |     10.43       7.70    7.44   |     6.88 dB
+      -10.0     |     14.43      11.70   11.44   |    10.88 dB
+      -15.0     |     19.43      16.70   16.44   |    15.88 dB
+      -20.0     |     24.43      21.70   21.44   |    20.88 dB
+      -25.0     |     29.43      26.70   26.44   |    25.88 dB
+(The -6 dB row slightly understates the true requirement; compare the
+ Monte Carlo tables above.)
+
+==============================================================================
+PART E  [derived]  Tones that must be pooled to tell 'present' from 'absent'
+==============================================================================
+K tone positions, all assumed known to carry signal if the transmission
+is present (for example, the positions of an already decoded word).
+Plain sum of the K energies against a threshold.  Smallest K meeting the
+stated error rates, against the number of tones N_dec that the same
+per-tone ratio needs for a pairwise word decision at error 1e-6 (Part A).
+ per-tone  |  K for Pfa=1e-2,Pd=0.9 | K for Pfa=1e-3,Pd=0.99 |  N_dec  | K/N_dec   K/N_dec
+  SNR_dB   |                        |                        |         | (loose)   (strict)
+     6.0   |               3        |               7        |      11 |   0.27      0.64
+     3.0   |               8        |              19        |      29 |   0.28      0.66
+     0.0   |              23        |              53        |      83 |   0.28      0.64
+    -3.0   |              73        |             167        |     260 |   0.28      0.64
+    -6.0   |             251        |             569        |     884 |   0.28      0.64
+   -10.0   |            1416        |            3205        |    4957 |   0.29      0.65
+   -15.0   |           13386        |           30214        |   46603 |   0.29      0.65
+   -20.0   |          131342        |          296180        |  456400 |   0.29      0.65
+Reading: at every per-tone ratio a block must hold roughly 0.3 (loose
+test) to 0.65 (strict test) of the tones of a decodable word before its
+presence or absence can be judged at these error rates, even when the
+tone positions are already known.  Per-tone side information does not
+exist at low per-tone ratios; side information exists only for blocks
+that are a substantial fraction of a word.
+
+==============================================================================
+PART F  [derived, illustrative]  A faded slot against an energy test for quiet
+==============================================================================
+One slot = N tone positions summed.  The test calls the slot 'occupied'
+when the sum exceeds a threshold set so that a truly quiet slot is called
+occupied with probability 1e-3.  The transmission is sized so that an
+unfaded slot is called occupied with probability 0.999.  Table: the
+probability that a slot which DOES carry signal, attenuated by A dB over
+the whole slot, is scored quiet; and that two such slots in a row are.
+This idealises the scorer (known positions, no search over candidates).
+ N = 320 tones, unfaded per-tone ratio -3.95 dB
+   fade_dB   P(scored quiet)   P(two in a row scored quiet)
+       0       0.0010            0.0000
+       1       0.0236            0.0006
+       2       0.1447            0.0209
+       3       0.3860            0.1490
+       4       0.6358            0.4042
+       6       0.9033            0.8160
+       8       0.9735            0.9476
+      10       0.9906            0.9813
+      13       0.9967            0.9934
+      20       0.9987            0.9974
+ N = 3200 tones, unfaded per-tone ratio -9.39 dB
+   fade_dB   P(scored quiet)   P(two in a row scored quiet)
+       0       0.0010            0.0000
+       1       0.0298            0.0009
+       2       0.1829            0.0335
+       3       0.4557            0.2076
+       4       0.7014            0.4920
+       6       0.9274            0.8600
+       8       0.9799            0.9602
+      10       0.9925            0.9851
+      13       0.9971            0.9942
+      20       0.9988            0.9975
+Reading: under this test a fade of only a few decibels beyond the
+design point turns an occupied slot into one that scores quiet most of
+the time; the test statistic of a deeply faded slot is the statistic of
+an empty slot.
+
+==============================================================================
+PART G  [simulated: 20000 trials per point, seed 7]
+        Blocks lost at unknown positions: three combining rules
+==============================================================================
+A word is cut into nb equal blocks in time.  Exactly half of the blocks
+are lost (which half is random and unknown to the receiver).  Each block
+of a candidate word is summarised by one Gaussian statistic of unit
+variance: mean mu if the candidate is the transmitted word and the block
+survived, mean 0 otherwise (the many-weak-tones limit of a block sum).
+Pairwise decision between the transmitted word and one unrelated word.
+  plain   = add the block statistics;
+  mixture = add ln(1/2 + 1/2 exp(mu z - mu^2/2)) per block: the likelihood
+            when each block is independently lost with probability 1/2;
+            needs mu and the loss probability, not the positions;
+  genie   = add only the surviving blocks (positions known).
+D0 = total deflection sqrt(nb)*mu at which the rule reaches pairwise
+error 1e-2 with half the blocks lost.  Without any loss every rule needs
+D = 3.29.  Cost = 10*log10(D0/3.29) dB of per-tone signal-to-noise ratio
+(small-signal regime: the block statistic is a sum of B tone energies,
+ its mean shift is B*s and its standard deviation sqrt(B), so the
+ deflection sqrt(B)*s is proportional to the per-tone ratio s).
+   nb   mu at genie D0 |  cost_dB plain   mixture   genie  |  theory plain 3.01, genie 1.51
+     2       3.31       |     3.04         1.88      1.53  |
+     4       2.34       |     3.03         2.27      1.53  |
+     8       1.62       |     3.09         2.47      1.45  |
+    16       1.16       |     3.00         2.60      1.49  |
+    32       0.81       |     3.01         2.75      1.45  |
+    64       0.58       |     3.00         2.86      1.48  |
+Reading: the mixture rule, which is not told the positions, sits between
+the plain sum and the genie.  It recovers the larger part of the gap
+when a surviving block carries a deflection of about 2 or more (few,
+strong blocks) and approaches the plain sum when each block is weak
+(many blocks, deflection well under 1).  Statistical error of each cost
+is roughly 0.05 dB.
+
+==============================================================================
+PART H  [derived]  Lost fraction that a margin of m dB pays for
+==============================================================================
+The per-tone ratio is m dB above what the pairwise target 1e-6 needs
+with all N tones present.  Largest fraction p of the N tones that can
+be lost (signal absent, noise unchanged) while still meeting the target,
+provided the loss falls inside the N tones of ONE decision (one word)
+and nothing else is impaired.
+  unknown positions, plain sum: p = 1 - 10^(-m/10) exactly, any N;
+  known positions: computed exactly for the N shown; the small-signal
+  limit is p = 1 - 10^(-2m/10).
+ margin_dB | unknown, any N | known N=32  N=320  N=3200  N=32000 | known,
+           |                |                                   | limit
+     1.0   |      0.2057    |  0.2812  0.3250  0.3522  0.3632  |  0.3690
+     3.0   |      0.4988    |  0.6250  0.6844  0.7234  0.7399  |  0.7488
+     6.0   |      0.7488    |  0.8438  0.8906  0.9187  0.9303  |  0.9369
+    10.0   |      0.9000    |  0.9375  0.9688  0.9819  0.9870  |  0.9900
+    13.0   |      0.9499    |  0.9688  0.9875  0.9934  0.9960  |  0.9975
+    20.0   |      0.9900    |  0.9688  0.9969  0.9991  0.9996  |  0.9999
+Reading: with plain summation a margin of m dB pays for the loss of
+exactly the fraction of tones that removes m dB of the word's energy
+(3 dB: half; 6 dB: three quarters; 10 dB: nine tenths).  Knowing which
+tones were lost pays for more, and the more so the weaker each tone is.
+
