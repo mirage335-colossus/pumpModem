@@ -59,6 +59,7 @@ std::vector<Channel> channels(const Mode& m,SurveySources selection=SurveySource
 }
 struct Evidence {
     BeaconTrack track;
+    std::optional<std::pair<Orbit,Adjustment>> reference_model;
     Recovery recovery;
     std::optional<Adjustment> trained_phase;
     double visit=0,blind_visit=0,heard=0,first_sample=0;
@@ -456,6 +457,11 @@ struct PassiveSurvey::Impl {
                     }
                 }
             }
+        }
+        if(rs44_beacon(m.norad,freq)&&(!e.reference_model||
+           !e.reference_model->first.same_propagator(orbit)||e.reference_model->second!=fit)) {
+            if(e.reference_model)e.track.reset();
+            e.reference_model.emplace(orbit,fit);
         }
         const auto motion=e.track.observe(time,rf,acquisition_rf,wide,d.audio_hz,d.snr_db);
         if(motion!=BeaconTrack::Motion::moving||e.track.disputed(time))return;
@@ -857,6 +863,19 @@ std::pair<Orbit,Adjustment> PassiveSurvey::reception(const Predictions& data,con
         return impl_->model(data,id,utc);
     const auto fit=data.adjustments.find(id);
     return {parent,fit!=data.adjustments.end()&&fit->second.current(utc)?fit->second:Adjustment{}};
+}
+const BeaconTrack* PassiveSurvey::receive_beacon(const Predictions& data,std::size_t index,
+        const Orbit& parent,double utc) const {
+    const auto modes=catalog();
+    if(index>=modes.size()||modes[index].norad!=parent.norad()||!impl_->receiver||
+       impl_->receiver!=data.receiver_tag||impl_->site!=data.site||impl_->radius!=data.radius_miles||
+       !std::isfinite(utc))return nullptr;
+    const auto entry=impl_->sources.find({index,modes[index].beacon_hz});
+    if(entry==impl_->sources.end()||!entry->second.reference_model)return nullptr;
+    const auto& measured=*entry->second.reference_model;
+    const auto [orbit,fit]=reception(data,parent,utc);
+    if(!measured.first.same_propagator(orbit)||measured.second!=fit)return nullptr;
+    return &entry->second.track;
 }
 std::string PassiveSurvey::status() const {return impl_->message;}
 std::string PassiveSurvey::export_summary(const Predictions& data,double utc) const {

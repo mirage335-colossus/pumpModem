@@ -78,6 +78,46 @@ void receive_windows() {
 void acquisition() {
     const auto modes=satellite::catalog();
     SatelliteAcquisition state;
+    const auto& rs=mode(44909);
+    satellite::BeaconTrack beacon(rs.norad,rs.beacon_hz);
+    MatrixReceiveReference reference;
+    for(int i=0;i<20;++i) {
+        const double predicted=rs.beacon_hz-40*i;
+        beacon.observe(10000.+i,predicted-2200.,predicted);
+    }
+    for(int i=20;i<515;++i)
+        check(reference.center(beacon,rs,10000.+i)==-2200.,
+              "current-pass RX reference expired during four long Matrix words");
+    check(!reference.center(beacon,rs,10525.),"a new allocation reused expired local evidence");
+    check(!reference.center(beacon,mode(43803),10020.),"reference leaked onto another spacecraft");
+    satellite::BeaconTrack other(rs.norad,rs.beacon_hz);
+    check(reference.center(beacon,rs,10020.,&other)==-2200.,
+          "empty passive survey masked a current direct reference");
+    reference.reset();
+    check(reference.center(other,rs,10020.,&beacon)==-2200.&&!reference.center(other,rs,10021.),
+          "a withdrawn passive model retained a receiver lock");
+    for(int i=0;i<20;++i) {
+        const double predicted=rs.beacon_hz-40*i;
+        other.observe(10000.+i,predicted-2600.,predicted);
+    }
+    const auto measured=reference.center(other,rs,10022.);
+    check(measured==-2600.&&!reference.center(other,rs,10023.,&beacon)&&
+          !reference.center(other,rs,10024.,&beacon),"conflict did not retire an active reference");
+    unsigned calls=0;
+    const auto local=[&](std::string_view serial,double dial) {
+        check(serial=="test-usb","LO correction used another receiver");
+        ++calls;
+        return dial>400e6?200.25:-70.25;
+    };
+    const auto from_beacon=MatrixReceiveReference::tune(435620000.1,measured,true,local,"test-usb");
+    const auto manual=MatrixReceiveReference::tune(435620000.1,{},false,local,"test-usb");
+    check(!calls&&from_beacon.continuous==435620000.1&&from_beacon.radio==435620000.&&
+          manual.continuous==from_beacon.continuous,"measured or Manual reference corrected twice");
+    const auto high=MatrixReceiveReference::tune(435620000.,{},true,local,"test-usb");
+    const auto low=MatrixReceiveReference::tune(145870000.,{},true,local,"test-usb");
+    check(calls==2&&high.continuous==435619799.75&&high.radio==435619800.&&
+          low.continuous==145870070.25&&low.radio==145870070.,
+          "physical dial and continuous receiver trajectory disagreed");
     for(std::size_t i=0;i<modes.size();++i) {
         const auto& m=modes[i];
         const double base=matrix_rx_trim_hz(m,{});

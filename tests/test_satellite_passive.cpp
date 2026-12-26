@@ -1,4 +1,5 @@
 #include "datapump/satellite/passive.hpp"
+#include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/passes.hpp"
@@ -70,6 +71,34 @@ std::size_t index_of(int norad) {
     const auto it=std::ranges::find(modes,norad,&Mode::norad);
     check(it!=modes.end(),"missing test satellite");
     return static_cast<std::size_t>(it-modes.begin());
+}
+void live_reference() {
+    Station s;
+    const auto rs=index_of(44909);
+    const auto& orbit=s.orbits.at(44909);
+    const auto t=orbit.epoch_utc()+100.;
+    const auto p=orbit.at(t,s.site).value();
+    s.data.site=s.site={p.latitude_deg,p.longitude_deg,0};
+    s.data.radius_miles=5;
+    s.scan.sources(SurveySources::direct);
+    const std::array allowed{rs};
+    const auto w=s.step(t,allowed);
+    check(w&&w->source==PassiveSource::cw,"missing direct approach dwell");
+    for(int i=1;i<=21;++i) {
+        const auto position=orbit.at(t+i,s.site).value();
+        const auto rf=w->reference_hz*(1.-position.range_rate_km_s/light)-2200.;
+        // A fixed audio spur must not stand in for an RF arc. Model the
+        // actual radio stepping only occasionally, so the beat moves.
+        const auto dial=std::round(rf/500.)*500.-1500.;
+        s.scan.observe({rs,dial,{Detection::power,t+i,rf-dial,35.}},t+i);
+        s.step(t+i,allowed);
+    }
+    auto* measured=s.scan.receive_beacon(s.data,rs,orbit,t+22);
+    check(measured&&measured->current_pass_bias(t+22)&&
+          std::abs(*measured->current_pass_bias(t+22)+2200.)<1.,"live survey did not supply receiver reference");
+    check(!s.scan.receive_beacon(s.data,index_of(43803),orbit,t+22),"reference crossed spacecraft");
+    s.data.bind_receiver(81);
+    check(!s.scan.receive_beacon(s.data,rs,orbit,t+22),"reference crossed radio change");
 }
 void source_selection() {
     Station s;
@@ -590,5 +619,5 @@ void reacquire() {
     check(!s.scan.step(s.data,s.orbits,s.site,allowed,t+1201,5,999),"unbound receiver was used");
 }
 }
-int main() try {survey();source_selection();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
+int main() try {survey();live_reference();source_selection();reacquire();overlap();silent_predictions();crowded_blind_sweep();full_band();follow_blind_arc();intermittent_reference();eligibility();preempt_blind();provisional_telemetry();provisional_telemetry(true);fm_audio_follow();challenge_checked_orbit();telemetry();clock_transition();}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

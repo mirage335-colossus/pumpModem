@@ -48,6 +48,8 @@ public:
         return {&predictions_,&prediction_baseline_,site_chosen_.value_or(std::chrono::steady_clock::time_point{})};
     }
     void set_automatic_file_saving(bool enabled);
+    using ReceiverShift=MatrixReceiveReference::ReceiverShift;
+    void set_receiver_shift(ReceiverShift fn) {receiver_shift_=std::move(fn);}
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;
     double scale_hz() const;
@@ -164,6 +166,7 @@ private:
         std::string decoded;
         double decoded_utc=0, fixed_utc=0, moving_utc=0;
         satellite::BeaconTrack beacon, auxiliary;
+        MatrixReceiveReference matrix_reference;
         satellite::Adjustment beacon_parent{};
         bool restored_center=false;
         double beacon_slot=-1;
@@ -387,6 +390,7 @@ private:
     bool protect_matrix(std::size_t,double);
     void start_monitor();
     SatelliteAcquisition acquisition_;
+    ReceiverShift receiver_shift_;
     bool dirty_=true,initialized_=false,monitoring_=false,baseline_valid_=false;
     bool automatic_file_saving_=false;
     bool height_edited_=false,location_edited_=false;

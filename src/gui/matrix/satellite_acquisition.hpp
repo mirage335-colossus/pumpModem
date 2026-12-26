@@ -1,12 +1,67 @@
 #pragma once
 
+#include "datapump/satellite/beacon_acquisition.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace datapump::gui::matrix_ui {
+
+// Freeze a qualified local center for an uninterrupted receive allocation.
+// The brief evidence lifetime applies at entry. Expiring a beacon estimate
+// halfway through a long interleaved word would break its IQ history.
+class MatrixReceiveReference {
+    std::optional<double> locked_;
+    bool from_survey_=false;
+    double first_=0, last_=0;
+public:
+    void reset() {*this={};}
+    std::optional<double> center(const satellite::BeaconTrack& track,const satellite::Mode& mode,
+                                 double utc,const satellite::BeaconTrack* survey=nullptr) {
+        if(!satellite::rs44_beacon(mode.norad,mode.beacon_hz)||!std::isfinite(utc)||
+           track.disputed(utc)||(survey&&survey->disputed(utc))) {
+            reset();return {};
+        }
+        if(utc<last_||utc-last_>5.||utc-first_>=1800.)reset();
+        const auto current=[&](const auto& source) {
+            return satellite::current_relay_receive_bias(source,mode.norad,mode.beacon_hz,utc);
+        };
+        const auto direct=current(track);
+        const auto scanned=survey?current(*survey):std::nullopt;
+        if((direct&&scanned&&std::abs(*direct-*scanned)>24.)||
+           (locked_&&((direct&&std::abs(*locked_-*direct)>24.)||
+                     (scanned&&std::abs(*locked_-*scanned)>24.)))) {
+            reset();return {};
+        }
+        if(locked_) {
+            const auto* source=from_survey_?survey:&track;
+            if(!source||!source->matches_reference(mode.norad,mode.beacon_hz)||!source->bias(utc))
+                reset();
+        }
+        if(!locked_) {
+            from_survey_=scanned.has_value();
+            locked_=scanned?scanned:direct;
+            first_=utc;
+        }
+        last_=utc;
+        return locked_;
+    }
+    // A beacon residual includes this receiver's LO error. A catalog
+    // frequency does not. Apply a high USB LO by lowering the receive dial.
+    using ReceiverShift=std::function<double(std::string_view,double)>;
+    struct Dial {double continuous,radio;};
+    static Dial tune(double predicted,std::optional<double> measured,bool controlled,
+                     const ReceiverShift& correction,std::string_view serial) {
+        const double shift=controlled&&!measured&&correction?correction(serial,predicted):0.;
+        const double center=std::isfinite(shift)&&std::abs(shift)<=2000.?predicted-shift:predicted;
+        return {center,std::round(center)};
+    }
+};
 
 // One SSB filter sees only one allocation at a time. These are offsets of the
 // *receive dial* from the predicted, calibrated downlink in Hz. They never

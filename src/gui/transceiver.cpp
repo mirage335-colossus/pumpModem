@@ -51,9 +51,12 @@ Transceiver::Transceiver(fast_ui::Controller& f,legacy_ui::Controller& l,matrix_
         const auto serial=m.radio_serial();
         const bool satellite=m.radio_mode()=="usb-d";
         const auto correction=l.receiver_correction(satellite?serial:l.radio_serial());
-        const auto dial=satellite?m.radio_dial():l.radio_dial();
-        const auto shift=correction.translation(double(whole_hz(dial)),satellite?"USB-D":l.radio_mode());
+        // Satellite Matrix already offsets its physical dial and continuous
+        // trajectory together. Keep the audio sample-rate correction here.
+        const auto shift=satellite?0.:correction.translation(double(whole_hz(l.radio_dial())),l.radio_mode());
         return matrix::ReceiveCalibration{correction.sample_ppm,shift};
+    },[&l](std::string_view serial,double dial) {
+        return l.receiver_correction(serial).translation(dial,"USB-D");
     });
     if(!lab)matrix.set_manual_receive_calibration([&l,&m](std::uint64_t dial,std::string_view base,
             std::string_view shift,matrix::ReceiveCalibration& calibration) {

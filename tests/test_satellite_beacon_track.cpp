@@ -429,8 +429,43 @@ void acquisition_hypotheses() {
     };
     arc(cycle,-2603.);
     check(beacon_tuning_bias(track,44909,f,cycle+12)==-2603.&&
-          !relay_receive_bias(track,44909,f,cycle+12),
-          "single pass did not track or prematurely transferred to relay");
+          !relay_receive_bias(track,44909,f,cycle+12)&&
+          !current_relay_receive_bias(track,44909,f,cycle+12),
+          "short pass incorrectly qualified for a current-pass relay center");
+
+    BeaconTrack sustained(44909,f);
+    for(int i=0;i<20;++i) {
+        const double predicted=f-40*i;
+        sustained.observe(cycle+i,predicted-2603.,predicted);
+    }
+    check(current_relay_receive_bias(sustained,44909,f,cycle+19)==-2603.,
+          "sustained 20-second same-pass beacon arc did not qualify");
+    check(!current_relay_receive_bias(sustained,44909,f+1,cycle+19)&&
+          !current_relay_receive_bias(track,62391,f,cycle+12)&&
+          !current_relay_receive_bias(sustained,44909,f,cycle+110),
+          "current-pass receive correction escaped identity, beacon, or freshness scope");
+    for(int i=0;i<5;++i) {
+        const double predicted=f-40*(40+i);
+        sustained.observe(cycle+40+i,predicted-2000.,predicted);
+    }
+    check(sustained.disputed(cycle+44)&&
+          !current_relay_receive_bias(sustained,44909,f,cycle+44),
+          "conflicting moving beacon evidence did not promptly retire current-pass correction");
+    BeaconTrack residual_drift(44909,f);
+    for(int i=0;i<30;++i) {
+        const double predicted=f-40*i;
+        residual_drift.observe(cycle+i,predicted-2600.+2.*i,predicted);
+    }
+    check(!current_relay_receive_bias(residual_drift,44909,f,cycle+29),
+          "inconsistent residual drift qualified as a current-pass correction");
+    BeaconTrack restored(44909,f);
+    for(int i=0;i<20;++i) {
+        const double predicted=f-40*i;
+        restored.observe(cycle+i,predicted-2603.,predicted);
+    }
+    restored.finish_restore();
+    check(!current_relay_receive_bias(restored,44909,f,cycle+19),
+          "restored historical samples qualified as live current-pass support");
     // At a later time a lost line must be searched outside the incumbent
     // window, even before the local estimate expires.
     check(beacon_tuning_bias(track,44909,f,cycle+121)==-2603.&&
@@ -454,13 +489,23 @@ void acquisition_hypotheses() {
     arc(cycle+4800,-2000.);
     check(track.disputed(cycle+4811)&&!relay_receive_bias(track,44909,f,cycle+4811),
           "conflicting arc retained relay correction");
+    check(!current_relay_receive_bias(track,44909,f,cycle+4811),
+          "disputed current-pass beacon bias remained available");
     // A stable nominal reference does not establish a displaced relay.
     track.reset();
     arc(cycle,20.);
     arc(cycle+2420,22.);
     check(track.stable_bias(cycle+2431)==21.&&
-          !relay_receive_bias(track,44909,f,cycle+2431),
+          !relay_receive_bias(track,44909,f,cycle+2431)&&
+          !current_relay_receive_bias(track,44909,f,cycle+2431),
           "nominal beacon incorrectly moved the relay");
+    BeaconTrack early(44909,f);
+    for(int i=0;i<3;++i) {
+        const double predicted=f-40*i;
+        early.observe(cycle+i,predicted-2600.,predicted);
+    }
+    check(!current_relay_receive_bias(early,44909,f,cycle+3),
+          "three isolated measurements qualified an unfinished Doppler arc");
 }
 }
 

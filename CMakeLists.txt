@@ -502,6 +502,10 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endforeach()
   target_link_libraries(test_satellite_detector PRIVATE datapump_legacy_ftx datapump_legacy)
   target_link_libraries(test_satellite_link PRIVATE datapump_gui_application datapump_matrix datapump)
+  # Offline measurement replay uses the archived raw audio and station dial logs.
+  add_executable(matrix_rs44_replay EXCLUDE_FROM_ALL tests/matrix_rs44_replay.cpp)
+  target_include_directories(matrix_rs44_replay PRIVATE src)
+  target_link_libraries(matrix_rs44_replay PRIVATE datapump_gui_application datapump_matrix datapump_satellite datapump)
   target_link_libraries(test_satellite_transfer PRIVATE datapump_gui_application datapump_matrix datapump)
   target_link_libraries(test_satellite_interruptions PRIVATE datapump_gui_application datapump_matrix datapump)
   # Includes blind acquisition across all seven interleaver depths.

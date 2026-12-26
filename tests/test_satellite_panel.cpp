@@ -1433,7 +1433,16 @@ void listening_forecast() {
     check(!get(F::satellite_ptt).enabled&&!panel.select(F::satellite_ptt,"civ")&&
           !panel.transmit_power().ready,"passive survey armed PTT");
     panel.select(F::satellite_operation,"track");
+    double sampled_dial=0;
+    panel.set_receiver_shift([&](std::string_view,double hz) {
+        sampled_dial=hz;
+        return hz*.4e-6;
+    });
     panel.poll(1797821641,true,true,false);
+    check(sampled_dial>435e6&&sampled_dial<436e6&&
+          panel.radio_dial()==std::round(sampled_dial*(1.-.4e-6))&&
+          status.find("local LO correction")!=status.npos,
+          "RS-44 controlled receiver omitted the per-dial correction "+status);
     check(panel.select(F::satellite_ptt,"manual")&&!panel.automatic_ptt()&&!panel.automatic_ptt(true),"manual PTT not selected");
     panel.select(F::satellite_operation,"listen");
     panel.poll(1797821642,true,true,false);
@@ -1464,6 +1473,10 @@ void listening_forecast() {
           "JO-97 survey confused with its prospective Matrix pair "+status);
     check(panel.tune_scale({145871000.,435104000.,ScaleMark::matrix}),"JO-97 marker rejected");
     panel.poll(1797821647,true,true,false);
+    check(sampled_dial>145e6&&sampled_dial<146e6&&
+          panel.radio_dial()==std::round(sampled_dial*(1.-.4e-6)),
+          "JO-97 inherited the previous band's receiver correction "+status);
+    panel.set_receiver_shift({});
     check(panel.scale_hz()==145871000.&&panel.channel()==435104000.&&
           panel.radio_dial()>survey_dial+10000.&&get(F::satellite_operation).selected=="track"&&
           banner.find("Matrix preview")==banner.npos&&banner.find("UL 435.104000 / DL 145.871000")!=banner.npos&&

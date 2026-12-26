@@ -462,7 +462,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force,bool replan) {
             for(std::size_t i=0;i<entries_.size();++i)if(catalog()[i].norad==id) {
                 auto& e=entries_[i];
                 if(replaced)e.relay_track={};
-                e.recovery.reset();e.assessed_fit={};e.beacon.reset();e.auxiliary.reset();
+                e.recovery.reset();e.assessed_fit={};e.beacon.reset();e.auxiliary.reset();e.matrix_reference.reset();
                 e.beacon_slot=-1;e.restored_center=false;e.beacon_parent={};
                 e.fit_result=ReferenceProgress::collecting;
                 if(direct_carrier(catalog()[i]))synchronize_beacon_history(e.recovery,predictions_,
@@ -931,6 +931,7 @@ void SatellitePanel::restore_centers(double utc) {
         const auto saved=predictions_.adjustments.find(m.norad);
         e.beacon_parent=saved!=predictions_.adjustments.end()&&saved->second.current(utc)?
             saved->second:Adjustment{};
+        e.matrix_reference.reset();
         e.beacon=restore_beacon_track(parents_.at(m.norad),*predictions_.site,m,
             predictions_.radius_miles,history->second,tag,e.beacon_parent,utc);
         e.restored_center=e.beacon.bias(utc).has_value();
@@ -941,7 +942,7 @@ void SatellitePanel::bind_beacon(std::size_t i,double utc) {
     const auto parent=correction(catalog()[i].norad,utc);
     if(e.beacon_parent!=parent) {
         // Also catches expiry without a new validation result.
-        e.beacon.reset();e.auxiliary.reset();
+        e.beacon.reset();e.auxiliary.reset();e.matrix_reference.reset();
         e.beacon_parent=parent;e.restored_center=false;e.beacon_slot=-1;
     }
 }
@@ -969,7 +970,7 @@ void SatellitePanel::reset_receiver(bool hardware_changed) {
         e.fit_result=ReferenceProgress::collecting;
         e.beacon_parent={};
         e.relay_track={};
-        e.beacon.reset();e.auxiliary.reset();e.restored_center=false;
+        e.beacon.reset();e.auxiliary.reset();e.matrix_reference.reset();e.restored_center=false;
         e.fixed_utc=e.moving_utc=0;e.beacon_slot=-1;
     }
 }
@@ -990,7 +991,7 @@ void SatellitePanel::reset_observations() {
     release();
     for(auto& e:entries_) {
         e.recovery.reset();e.assessed_fit={};e.beacon_slot=-1;
-        e.relay_track={};e.beacon.reset();e.auxiliary.reset();e.restored_center=false;e.beacon_parent={};
+        e.relay_track={};e.beacon.reset();e.auxiliary.reset();e.matrix_reference.reset();e.restored_center=false;e.beacon_parent={};
         e.fit_result=ReferenceProgress::collecting;
     }
     active_.reset();dirty_=true;
@@ -3192,12 +3193,21 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const auto configured=trims_.get(m);
             const bool controlled=live&&field(F::satellite_rig).selected=="auto";
             std::optional<double> learned;
+            bool current_reference=false;
+            auto& reference=entries_[i].matrix_reference;
             if(controlled&&(operation=="track"||listen)&&!beacon&&!configured.rx_hz&&direct_carrier(m)&&
                predictions_.radius_miles<=5&&!receiver_serial_.empty()) {
                 bind_beacon(i,utc);
                 learned=relay_receive_bias(entries_[i].beacon,m.norad,m.beacon_hz,utc);
+                if(!learned&&operation=="track"&&!listen&&!scan&&!transmitting&&
+                   (p.elevation_deg>=0||hold_rx)) {
+                    const auto* survey=local_rx?passive_.receive_beacon(predictions_,i,parents_.at(m.norad),rx_utc):nullptr;
+                    learned=reference.center(entries_[i].beacon,m,rx_utc,survey);
+                    current_reference=learned.has_value();
+                }
                 if(learned)budget.trims.set(m,{*learned/q,configured.tx_hz});
             }
+            if(!current_reference)reference.reset();
             const double rx_trim=matrix_rx_trim_hz(m,budget);
             // The measured FT search window already includes the local
             // starting estimate. Apply only the change from that reference.
@@ -3270,6 +3280,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             plan.wide_rx=listen&&!beacon&&!m.receive_only()&&(!survey_hz_||survey_ft_);
             std::optional<double> matrix_dial;
             SatelliteAcquisition::Window window{};
+            double rx_shift=0;
             if(operation=="track"&&!m.receive_only()) {
                 if(controlled&&!transmitting&&!scheduled&&!configured.rx_hz&&!m.geostationary()&&
                    accepted_channel_==up&&matrix_radius_hz&&receiving_word_seconds>0&&(p.elevation_deg>=0||hold_rx)) {
@@ -3284,8 +3295,13 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                                                applied_profile?applied_profile->mfsk_interleave_depth():1,hold_rx);
                 } else acquisition_.reset();
                 const auto rx_dials=local_rx?satellite_dials(m,x,budget,receive_position.range_rate_km_s):matrix_dials;
-                matrix_dial=rx_dials.continuous_rx_hz+window.offset_hz;
-                plan.rx_dial_hz=std::round(*matrix_dial);
+                const double predicted=rx_dials.continuous_rx_hz+window.offset_hz;
+                // Apply the paired receiver correction once, at this actual
+                // VFO frequency, even across band changes in one listener.
+                const auto tuned=MatrixReceiveReference::tune(predicted,learned,controlled,receiver_shift_,receiver_serial_);
+                matrix_dial=tuned.continuous;
+                rx_shift=*matrix_dial-predicted;
+                plan.rx_dial_hz=tuned.radio;
                 plan.wide_rx=!m.geostationary();
                 if(controlled&&live_context_&&scheduled&&live_transfer()&&scheduled->index==i) {
                     auto& context=*live_context_;
@@ -3311,7 +3327,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             if(!preview)rx_dial_=plan.rx_dial_hz;
             if(matrix_dial) {
                 s<<m.name<<" RX "
-                 <<(configured.rx_hz?"trim ":learned?"Auto · multi-pass ":"Auto · ")<<number(rx_trim)<<" Hz";
+                 <<(configured.rx_hz?"trim ":current_reference?"Auto · live beacon ":
+                    learned?"Auto · multi-pass ":"Auto · ")<<number(rx_trim)<<" Hz";
+                if(std::abs(rx_shift)>=.05)s<<" · local LO correction "<<number(rx_shift,1)<<" Hz";
                 if(window.count>1)s<<" · window "<<number(window.offset_hz)<<" Hz";
                 if(hold_rx)s<<" · waiting for DATA or five quiet slots";
                 else if(window.holding)s<<" · holding DATA";

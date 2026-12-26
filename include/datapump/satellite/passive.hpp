@@ -9,6 +9,7 @@
 
 namespace datapump::satellite {
 class ObservationExchange;
+class BeaconTrack;
 
 enum class SurveySources { all, direct, traffic };
 
@@ -50,6 +51,9 @@ public:
     bool take_changed();
     bool take_receive_change();
     std::pair<Orbit,Adjustment> reception(const Predictions&,const Orbit& parent,double utc) const;
+    // Borrow only while on the GUI thread. A direct-beacon acquisition
+    // belongs to one paired station and the geometry that measured it.
+    const BeaconTrack* receive_beacon(const Predictions&,std::size_t mode,const Orbit& parent,double utc) const;
     std::string status() const;
     std::string export_summary(const Predictions&,double utc) const;
     // Operator-requested numeric pair with a separate local scope record.

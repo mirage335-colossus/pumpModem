@@ -4263,8 +4263,10 @@ std::string_view Controller::radio_serial() const {
     if(impl_->direct_usb()&&usb&&*usb)return usb->serial;
     return {};
 }
-void Controller::set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()> fn) {
+void Controller::set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()> fn,
+        SatellitePanel::ReceiverShift satellite_shift) {
     impl_->receive_calibration=std::move(fn);
+    impl_->satellites.set_receiver_shift(std::move(satellite_shift));
 }
 bool Controller::manual_input(std::string_view device,std::string_view channel) const {
     const auto& p=*impl_;

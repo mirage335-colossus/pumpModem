@@ -71,9 +71,10 @@ public:
     std::string radio_dial() const;
     std::string radio_mode() const;
     std::string_view radio_serial() const;
-    // Sample a paired station's correction once on the GUI thread, when
-    // starting the live receiver. The capture worker owns its copy.
-    void set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()>);
+    // The capture worker owns the sample correction. Controlled satellite
+    // tuning evaluates the RF correction on the GUI thread at each new dial.
+    void set_receive_calibration(std::function<datapump::matrix::ReceiveCalibration()>,
+                                 std::function<double(std::string_view,double)> satellite_shift);
     // Recheck a manual station against the active link when the draft is
     // different. False means that its oscillator declarations no longer fit.
     using ManualCalibration=std::function<bool(std::uint64_t dial,std::string_view baseband,

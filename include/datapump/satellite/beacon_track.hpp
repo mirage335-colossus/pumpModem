@@ -30,6 +30,9 @@ public:
         if(norad!=norad_||frequency_hz!=frequency_hz_)
             *this=BeaconTrack{norad,frequency_hz};
     }
+    bool matches_reference(int norad,double frequency_hz) const {
+        return norad==norad_ && frequency_hz==frequency_hz_;
+    }
 
     // Receiver reacquisition only. This combines all local frequency errors,
     // including oscillator, station position, spacecraft and prediction error.
@@ -59,6 +62,22 @@ public:
     }
     bool disputed(double utc) const {return utc<ambiguous_until_;}
     bool recent(double utc) const {return bias(utc)&&utc-bias_utc_<window;}
+    // Same-pass receiver centering needs more support than the normal local
+    // tracking lock. This accessor is populated only by a sustained moving
+    // line, with distinct epochs, long Doppler span and tightly clustered
+    // residuals. A restored or earlier-pass bias has no such support stamp.
+    std::optional<double> current_pass_bias(double utc) const {
+        if(!current_pass_bias_||!std::isfinite(utc)||disputed(utc)||utc<current_pass_utc_||
+           utc-current_pass_utc_>=window)return {};
+        return current_pass_bias_;
+    }
+
+    // Saved samples still inform the multi-pass fit. Start the stricter
+    // live-only test with the first genuinely new observation.
+    void finish_restore() {
+        current_pass_bias_.reset();
+        if(!history_.empty())restored_through_=history_.back().utc;
+    }
 
     // First measured peak of the newly confirmed arc. Preserve
     // short-pass coverage without accepting an isolated early detection.
@@ -129,8 +148,16 @@ public:
             if(utc-last_moving_>window && (wide_scan||allowed_bias(now.residual())))
                 onset_={{moving.earliest.utc,moving.earliest.rf}};
             last_moving_=utc;
-            if (!wide_scan && moving.count>=4 && allowed_bias(now.residual()))
-                learn(utc,moving.median());
+            if (!wide_scan && moving.count>=4 && allowed_bias(now.residual())) {
+                const auto center=moving.median();
+                learn(utc,center);
+                if (rs44_beacon(norad_,frequency_hz_) && !disputed(utc) &&
+                    moving.last>restored_through_ && moving.count>=6 &&
+                    moving.seconds>=15. && moving.scatter(center)<=tolerance) {
+                    current_pass_bias_=center;
+                    current_pass_utc_=utc;
+                }
+            }
         } else if (wide_scan) {
             if (auto first=falling_arc(now)) {
                 result=Motion::moving;
@@ -214,6 +241,11 @@ private:
             std::sort(residuals.begin(),residuals.begin()+count);
             return .5*(residuals[(count-1)/2]+residuals[count/2]);
         }
+        double scatter(double center) const {
+            double result=0;
+            for(std::size_t i=0;i<count;++i)result=std::max(result,std::abs(residuals[i]-center));
+            return result;
+        }
     };
     static bool valid_rf(double hz) {
         return std::isfinite(hz) && hz>=1e6 && hz<=1e11;
@@ -279,6 +311,7 @@ private:
             // with the old center. Return to the geometric dial first.
             bias_.reset();
             passes_.clear();
+            current_pass_bias_.reset();
             ambiguous_until_=utc+window;
         } else if (utc>=ambiguous_until_) {
             bias_=center;
@@ -317,6 +350,8 @@ private:
     std::deque<Sample> history_;
     std::deque<PassCenter> passes_;
     std::optional<double> bias_,innovation_;
+    std::optional<double> current_pass_bias_;
+    double current_pass_utc_=0,restored_through_=-1;
     double checked_utc_=0,last_moving_=-window;
     std::optional<std::pair<double,double>> onset_;
     double bias_utc_=0, ambiguous_until_=0;

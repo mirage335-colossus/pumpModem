@@ -38,6 +38,7 @@ inline BeaconTrack restore_beacon_track(const Orbit& orbit,Site site,const Mode&
         last=s.utc;
     }
     track.recheck_saved_arc();
+    track.finish_restore();
     return track;
 }
 

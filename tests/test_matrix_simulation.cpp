@@ -8940,6 +8940,140 @@ void matrix_satellite_carrier_tracking() {
     }
     require(rescued > 0, "Satellite frequency history did not rescue a paired weak DATA decision");
     std::cout << "Satellite carrier tracking recovered " << rescued << " additional words in 6 paired trials.\n";
+
+    // Exercise the long RS-44-sized profile at the declared oscillator edge.
+    // The same received samples go through the ordinary and satellite paths.
+    // Neither path receives the transmitted payload as an acquisition hint.
+    LinkInputs long_link{.transmit_dbm = 36., .path_loss_db = 190., .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = 145981000. - 1650., .shift_oscillator = "ic-7100",
+        .spread = "hf-best"};
+    long_link.carrier_hz = 145981000.;
+    long_link.nominal_rf_shift_hz = long_link.shift_hz;
+    long_link.rf_reference_hz = .5 * (145981000. + 435624000.);
+    Profile long_profile{.copies = 3, .address_mode = AddressMode::utc,
+                         .waveform = Waveform::mid_15_31, .coded_mfsk = true, .mfsk_looks = 40};
+    long_link.apply_channel(long_profile);
+    long_profile.validate();
+    auto long_search = plan_search_for_profile(long_link, long_profile);
+    long_search.configured_start = true;
+    long_search.first_ordinal = 0;
+    long_search.ordinal_count = 1;
+    long_search.clock_trial_ppm = 0;
+    long_search.workers = 1;
+    long_search.quiet_slots = 5;
+    long_search.compute = Compute::cpu;
+    long_search.keep_detector = false;
+    long_search.keep_tone_scope = false;
+    // Keep the planner's complete in-model aperture and guarded capture.
+    // No extra-wide carrier hypotheses are introduced for this fixture.
+    long_search.satellite_carrier_tracking = true;
+    long_search.validate(long_profile.iq_rate());
+    require(std::abs(long_profile.mean_word_seconds() - 122.88) < .001 &&
+            long_profile.copies == 3 && long_profile.mfsk_looks == 40 &&
+            long_search.carrier_radius_hz >= 280.f && long_search.carrier_radius_hz <= 291.2f &&
+            long_search.spread_bins == 19 && long_search.mfsk_windows() > 1,
+            "RS-44 long-profile fixture changed its wire rate, duration, or receive bound");
+
+    struct Outcome {
+        std::optional<std::uint16_t> payload;
+        unsigned quiet = 0;
+        bool complete = false;
+        float score = 0;
+    };
+    const auto long_replay = [&](double residual_hz, int cn0_db_hz, double interferer_hz,
+                                 bool signal, unsigned seed, bool satellite, unsigned quiet_slots = 1) {
+        auto selected = long_search;
+        selected.satellite_carrier_tracking = satellite;
+        selected.quiet_slots = quiet_slots;
+        require(selected.carrier_radius_hz == long_search.carrier_radius_hz &&
+                selected.spread_bins == long_search.spread_bins &&
+                selected.mfsk_windows() == long_search.mfsk_windows() &&
+                selected.energy_cutoff == long_search.energy_cutoff,
+                "Satellite tracking changed a public frequency or energy hypothesis");
+        const auto block = long_profile.block_samples();
+        const auto sample_count = (1 + long_profile.receive_tail_slots(1, selected.quiet_slots)) * block;
+        std::vector<Sample> iq(sample_count);
+        if (signal) {
+            constexpr std::uint16_t payload = 341;
+            const std::array<std::uint16_t, 1> data{payload};
+            const auto key = datapump::Crypto::amateur();
+            detail::TransmissionWordContext tx(long_profile, key, selected.first_ordinal, std::nullopt, data);
+            const auto frame = tx.prepare(0);
+            modulate_into(long_profile, frame.schedule, frame.payload,
+                          std::span(iq).first(block), 1.f, frame.adjacent);
+        }
+        std::mt19937_64 random(seed);
+        std::normal_distribution<double> noise(0., std::sqrt(.5));
+        double signal_power = 0.;
+        for (std::size_t i = 0; i < block; ++i) signal_power += std::norm(iq[i]);
+        signal_power /= block;
+        require(!signal || signal_power > 0., "Long satellite transmitter produced no DATA energy");
+        const auto signal_norm = signal ? float(1. / std::sqrt(signal_power)) : 0.f;
+        const auto noise_scale = std::sqrt(long_profile.iq_rate_hz() /
+                                           std::pow(10., 38. / 10.));
+        const auto signal_scale = float(std::pow(10., (cn0_db_hz - 38.) / 20.));
+        double phase = 0.;
+        for (std::size_t i = 0; i < iq.size(); ++i) {
+            const auto tx = signal ? iq[i] * (signal_scale * signal_norm) : Sample{};
+            const auto carrier = std::polar(1.f, float(phase));
+            phase = std::remainder(phase + 2 * std::numbers::pi * residual_hz /
+                                   long_profile.iq_rate_hz(), 2 * std::numbers::pi);
+            const auto line_phase = 2 * std::numbers::pi * (residual_hz + interferer_hz) *
+                                    double(i) / long_profile.iq_rate_hz();
+            const auto line = interferer_hz == 0. ? Sample{} :
+                std::polar(float(noise_scale * 1.5), float(line_phase));
+            iq[i] = tx * carrier + line + Sample{float(noise(random) * noise_scale),
+                                                 float(noise(random) * noise_scale)};
+        }
+        Receiver receiver(long_profile, datapump::Crypto::amateur(), selected);
+        receiver.set_capture_utc(utc_opening_time(selected.first_ordinal, long_profile.utc_opening_period()));
+        Outcome outcome;
+        for (std::size_t at = 0; at < iq.size(); at += 16000) {
+            for (const auto& receipt : receiver.push(std::span<const Sample>(iq).subspan(
+                    at, std::min<std::size_t>(16000, iq.size() - at)))) {
+                if (receipt.decision == Decision::data && receipt.payload) {
+                    require(signal && receipt.payload == 341 && !outcome.payload,
+                            "Long satellite acquisition accepted unexpected DATA");
+                    outcome.payload = receipt.payload;
+                    outcome.score = receipt.score;
+                } else if (receipt.decision == Decision::quiet) ++outcome.quiet;
+                else if (receipt.decision == Decision::complete) {
+                    outcome.complete = true;
+                    ++outcome.quiet;
+                }
+            }
+        }
+        return outcome;
+    };
+
+    const auto compare_long = [&](double residual, int cn0, double interferer, unsigned seed) {
+        const auto ordinary = long_replay(residual, cn0, interferer, true, seed, false);
+        const auto tracked = long_replay(residual, cn0, interferer, true, seed, true);
+        std::cout << "Long satellite residual " << residual << " Hz C/N0 " << cn0
+                  << " dB-Hz interferer " << interferer << " Hz"
+                  << " baseline=" << ordinary.score << " satellite=" << tracked.score << '\n';
+        if (interferer == 0.)
+            require(ordinary.payload == 341 && ordinary.complete && ordinary.quiet == 1,
+                    "Long satellite control did not recover clean DATA");
+        if (cn0 <= 12 && interferer == 0.)
+            require(ordinary.score == tracked.score, "Clean long acquisition changed near threshold");
+        require(tracked.payload == 341 && tracked.complete && tracked.quiet == 1,
+                "Long satellite acquisition lost weak DATA or quiet completion");
+    };
+    compare_long(0., 24, 0., 73);
+    compare_long(280., 24, 650., 74);
+    compare_long(-280., 24, -650., 75);
+    compare_long(-280., 12, 0., 81);
+    compare_long(280., 12, 0., 82);
+    // Near the clean acquisition threshold a blanket whitening pass
+    // used to displace the ordinary score. Keep this exact paired check.
+    compare_long(276., 8, 0., 84);
+    const auto five_quiet = long_replay(0., 24, 0., true, 76, true, 5);
+    require(five_quiet.payload == 341 && five_quiet.complete && five_quiet.quiet == 5,
+            "Long satellite receiver did not retain its five quiet-slot completion rule");
+    const auto noise_only = long_replay(280., 24, 650., false, 91, true);
+    require(!noise_only.payload && !noise_only.complete && noise_only.quiet == 2,
+            "Long satellite carrier conditioning accepted an unkeyed persistent tone");
 }
 
 void matrix_fhss_tracking() {

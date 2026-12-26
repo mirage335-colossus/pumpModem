@@ -135,6 +135,91 @@ class MfskBankData {
                     weight[i] = mean[i] > 2 * floor ? std::max(.01f, 2 * floor / mean[i]) : 1.f;
         }
     } background_;
+
+    // Guarded, long, non-hopping symbols can encounter persistent lines or
+    // a steep filter skirt. Detect that condition in physical frequency
+    // order, independently of the keyed placements. Leave ordinary noise
+    // and the full-width moving-carrier trial alone.
+    struct SatelliteFloor {
+        const unsigned width, looks;
+        std::vector<float> previous;
+        std::array<double, bins> sums{};
+        std::array<float, bins> mean{}, square{}, evidence{};
+        unsigned count = 0, refill = 0;
+        bool colored = false;
+
+        SatelliteFloor(unsigned edge, unsigned n) : width(2 * edge + 1), looks(n), previous(width * n) {}
+        void reset() {
+            std::ranges::fill(previous, 0.f);
+            sums = {};
+            mean = square = evidence = {};
+            count = refill = 0;
+            colored = false;
+        }
+
+        void observe(const Transform& fft, std::size_t next) {
+            const auto edge = width / 2;
+            std::array<float, bins> power;
+            float total = 0.f;
+            for (unsigned i = 0; i < width; ++i) {
+                power[i] = std::norm(fft[(i - edge) & (bins - 1)]);
+                total += power[i];
+            }
+            if (total > 0.f) {
+                const float norm = width / total;
+                count = std::min(count + 1, 2 * looks);
+                const float rate = 1.f / count;
+                for (unsigned i = 0; i < width; ++i) {
+                    const float v = std::min(7.f, power[i] * norm);
+                    mean[i] += rate * (v - mean[i]);
+                    square[i] += rate * (v * v - square[i]);
+                    power[i] = v;
+                }
+            }
+            if (next % looks == looks - 1 && count >= looks) {
+                const auto end = mean.begin() + width;
+                colored = *std::max_element(mean.begin(), end) > 4.f ||
+                          std::count_if(mean.begin(), end, [](float v) { return v < .2f; }) > width / 8;
+            }
+            // In clean audio use the ordinary projections unmodified. After
+            // interference subsides, refill all ordinary sliding windows
+            // before selecting them again. No stale samples cross the switch.
+            if (colored) refill = looks;
+            else if (!refill) return;
+            else if (!--refill) {
+                std::ranges::fill(previous, 0.f);
+                sums = {};
+                return;
+            }
+
+            auto* old = previous.data() + next % looks * width;
+            for (unsigned i = 0; i < width; ++i) {
+                const float variance = std::max(.04f, square[i] - mean[i] * mean[i]);
+                const float z = total > 0.f ? std::clamp((power[i] - mean[i]) / std::sqrt(variance), -3.f, 3.f) : 0.f;
+                sums[i] += double(z) - old[i];
+                old[i] = z;
+                power[i] = float(sums[i]);
+            }
+            // Pick a contiguous three-bin lobe *after* integrating an
+            // entire symbol. Share every lobe across overlapping windows.
+            for (unsigned i = 1; i + 1 < width; ++i)
+                evidence[(i - edge) & (bins - 1)] = power[i - 1] + power[i] + power[i + 1];
+        }
+
+        float peak(unsigned center, unsigned side) const {
+            float best = -std::numeric_limits<float>::infinity();
+            for (unsigned i = center - side + 1; i != center + side; ++i)
+                best = std::max(best, evidence[i & (bins - 1)]);
+            // Nonnegative units for the scope. The scorer subtracts the
+            // exact measured row mean and uses the corresponding variance.
+            return (best + 9.f * looks) * look;
+        }
+    };
+    std::unique_ptr<SatelliteFloor> satellite_floor_;
+    static bool use_floor(const Profile& p, const Search& s) {
+        return s.satellite_carrier_tracking && !p.fhss.enabled() && !s.mfsk_coherent_symbol &&
+               s.mfsk_windows() > 1 && p.mfsk_looks >= 20;
+    }
     std::uint64_t origin_{}, next_{};
     std::shared_ptr<const MfskHistoryStamp> generation_ = std::make_shared<MfskHistoryStamp>();
     std::vector<Sample> device_apertures_;
@@ -243,6 +328,8 @@ class MfskBankData {
         } else {
             auto& out = multi_[next_ % rows_];
             Row row;
+            if (satellite_floor_)
+                satellite_floor_->observe(coefficients, next_);
             for (unsigned w = 0; w < window_count; ++w) {
                 accumulate(w, w == 1 && centered ? *centered : coefficients, row);
                 for (unsigned i = 0; i < positions_; ++i) out.power[i][w] = row.power[i];
@@ -267,11 +354,19 @@ class MfskBankData {
         // A different dwell or RF return need not share this background.
         const bool learn = coherent_ && !fhss_ && positions_ == capacity && looks_ <= 10 && slot + 1 == depth;
         Spectrum observed{};
+        const auto* floor = window && satellite_floor_ && satellite_floor_->refill ? satellite_floor_.get() : nullptr;
         double total = 0., squares = 0.;
         for (unsigned i = 0; i < positions_; ++i) {
             // In each base look, half-grid side projections protect
             // against the entire moving carrier envelope, even on RF return.
             const auto k = ((i - positions_ / 2) * step_ + shift) & (bins - 1);
+            if (floor && floor->colored) {
+                const float value = floor->peak(k, side);
+                row.power[i] = value;
+                total += value;
+                squares += double(value) * value;
+                continue;
+            }
             auto value = std::norm(coefficients[k]);
             for (unsigned d = 1; d <= side; ++d)
                 value += std::norm(coefficients[(k + d) & (bins - 1)]) +
@@ -285,6 +380,7 @@ class MfskBankData {
             old[i] = value;
             if (coherent_) complex_history_[slot][i] = coefficients[k];
             double power = history.power(coherent_);
+            if (floor) power = floor->peak(k, side);
             if (learn) observed[i] = static_cast<float>(power);
             if (background_.ceiling)
                 power = std::min(power * background_.weight[i], double(background_.ceiling));
@@ -351,6 +447,7 @@ public:
 
     static std::uint64_t workspace(const Profile& p, const Search& s) {
         return sizeof(MfskBankData) +
+            (use_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + (history_samples(p) / p.mfsk_projection_step() + 1) *
             (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
@@ -370,7 +467,8 @@ public:
           erased_(retain_erasures(p, search) ? rows_ : 0),
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
           predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
-          complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_) {}
+          complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_),
+          satellite_floor_(use_floor(p, search) ? std::make_unique<SatelliteFloor>(positions_ / 2 * step_ + side_bins_, looks_) : nullptr) {}
 
     void forget_frequency() {
         if (frequency_) frequency_->reset();
@@ -387,6 +485,7 @@ public:
         forget_frequency();
         level_ = {};
         background_ = {};
+        if (satellite_floor_) satellite_floor_->reset();
         origin_ = first;
         next_ = 0;
         std::ranges::fill(previous_, Spectrum{});

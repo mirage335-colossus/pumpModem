@@ -54,4 +54,18 @@ inline std::optional<double> relay_receive_bias(const BeaconTrack& track,int nor
     const auto stable=track.stable_bias(utc);
     return stable&&*stable<=-1400.&&*stable>=-3100.?stable:std::nullopt;
 }
+
+// A current RS-44 pass may provide enough independent moving-line evidence to
+// center the local Matrix receiver before a second pass has accumulated. The
+// live arc requires six distinct peaks over at least 15 s, consistent
+// with a resolved Doppler sweep. Keep this short-lived path receiver-local, restricted
+// to the known RS-44 CW beacon, and reject disputed, stale, wrong-identity, or
+// out-of-field results. A single spectral peak or power rise cannot qualify.
+inline std::optional<double> current_relay_receive_bias(const BeaconTrack& track,int norad,
+        double reference,double utc) {
+    if(!rs44_beacon(norad,reference)||!track.matches_reference(norad,reference)||
+       !std::isfinite(utc)||track.disputed(utc)||!track.recent(utc))return {};
+    const auto current=track.current_pass_bias(utc);
+    return current&&*current<=-1400.&&*current>=-3100.?current:std::nullopt;
+}
 }

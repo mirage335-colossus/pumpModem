@@ -1813,6 +1813,21 @@ continuation attempt after two sufficiently strong, consistent DATA words.
 Quiet, conflicting estimates, tuning gaps or a new channel retire the
 old prediction. A short one-word message gets no assumed tracking gain.
 
+For long, noncoherent, non-hopping satellite FSK with at least 20 looks
+and six search windows, the full moving-carrier window stays unchanged.
+The five local windows normally retain their ordinary integrated energy.
+When the measured spectrum contains a dominant line or a steep filter
+edge, they can instead emphasize changes at each physical frequency.
+The receiver normalizes and clips each look, tracks the mean and variance
+per bin over about two symbols, bounds excursions to three standard
+deviations and integrates each bin over a whole symbol before choosing a
+contiguous three-bin peak in each local window. It recomputes the null
+moments from those same rows. The gate uses the spectrum independently
+of the keyed tone sequence. This keeps all six score lanes, all addresses,
+onsets, clock trials, cutoffs and the CPU/GPU assignment mechanism.
+A power rise by itself cannot admit a word. See the
+[recording checks](#rs-44-acquisition-replay).
+
 One SSB filter cannot capture every possible frequency at once. With
 automatic live LEO reception the receiver starts on the preferred center.
 If needed it visits alternate windows and returns to the preferred one.
@@ -1839,7 +1854,29 @@ controls in **Pass and radio**.
 * **RX Hz** moves the physical receive window before Doppler. **Auto** or
   blank starts at −2600 Hz for RS-44 and zero for other relays. With a
   matching USB receiver and a five-mile site, two compatible passes can
-  refine the RS-44 receive setting. An explicit value disables the
+  refine the RS-44 receive setting. During controlled Matrix tracking,
+  **Auto · live beacon** can supply a provisional center while those
+  passes accumulate. It needs at least six distinct live moving peaks
+  spanning 15 seconds, at least 32 Hz of predicted and measured motion,
+  and offsets within 12 Hz of their median in the displaced beacon range.
+  Restored observations cannot qualify this provisional center. Direct
+  monitoring and background surveys must agree if both qualify.
+  A survey is tied to its receiver, station and orbit model. The evidence
+  must be less than 90 seconds old at entry. Hold the center through
+  contiguous tracking to avoid stepping mid-word. A conflict, a change of
+  receiver or model, or a new allocation requires rechecking the evidence.
+  The transfer is specific to RS-44, where the beacon and relay were
+  compared on air. Other beacons may have independent oscillators.
+
+  An operator-applied receiver correction follows the controlled RX
+  dial across bands. A high USB local oscillator lowers the dial and its
+  matching continuous receive trajectory. A measured local beacon center
+  already includes that receiver error, so the dial correction is skipped
+  in that case. The audio sample-rate correction remains separate. Manual
+  dials have no paired CI-V history. These adjustments leave uplink,
+  agreed waveform, shared orbit and transmit schedule alone.
+
+  An explicit trim disables the
   automatic Matrix window sweep and takes priority over a learned bias.
   Time-dependent Doppler correction remains active.
   Enter **0** for nominal Matrix tuning. Listen only shifts its measured
@@ -1938,6 +1975,90 @@ observations, so one sustained carrier can contribute many hits.
 A decode can come from another relay or a terrestrial
 station. A power rise can be interference or a receiver artifact. Neither
 establishes a unique spacecraft identity or permission to transmit.
+
+### RS-44 acquisition replay
+
+The [26 December capture](../_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261226/README.md)
+includes local Doppler predictions and a −2600 Hz reference trim.
+On the three overlapping words the original diagnostic residuals differed
+by 1184–1215 Hz between receivers, roughly 2.75 ppm at 435.624 MHz.
+The offset is consistent with different receiver references. The recordings
+cannot uniquely separate local oscillators, dial timing, orbit error and
+the two transponder legs. Do not turn either residual into a global trim
+or broaden the live oscillator declaration to fit these SDRs.
+
+Run these offline checks from the repository root.
+
+~~~sh
+cmake --build build/dev --target matrix_rs44_replay test_matrix_simulation
+archive=_ref/satellite/Astra-6.3/measurements/rs44-matrix-20261226
+build/dev/matrix_rs44_replay "$archive" NM 540 survey
+build/dev/matrix_rs44_replay "$archive" NY 540 survey
+build/dev/matrix_rs44_replay "$archive" WV 540 survey
+build/dev/matrix_rs44_replay "$archive" NY 540 1615 control
+build/dev/matrix_rs44_replay "$archive" NY 540 1615
+build/dev/matrix_rs44_replay "$archive" NY 540 0 compare
+build/dev/matrix_rs44_replay "$archive" NM 540 406.25 compare
+build/dev/matrix_rs44_replay "$archive" NY 540 1615 compare
+build/dev/test_matrix_simulation --satellite-carrier
+~~~
+
+The optional tool decodes the archived ADPCM, tracks stepped USB dials
+against each site's orbital table and low-passes the nominal center at
+1925 Hz before digital recentering. Missing leading NM samples are zeros
+in memory only. There is no synthetic tail. The 540 seconds include all
+four scheduled word boundaries in NM but only part of the quiet interval.
+The tool fixes the field profile, UTC addressing and Public Amateur FEC 0.
+It takes no expected payload. **survey** repeats the ordinary ±291.16 Hz
+receiver independently every 250 Hz from −1750 to +1750 Hz on recorded
+IQ only. Each result belongs to its own trial. Overlapping detections
+do not count as independent words. This diagnostic sweep is absent from
+the GUI and its processing budget. **control** disables satellite carrier
+tracking and the associated interference treatment.
+
+At the nominal center none of the three sites admitted DATA. The NM
+survey recovered words 2 and 3 at a residual of about +406 Hz. NY
+recovered words 2–4 at about +1625, +1609 and +1578 Hz. WV had no
+accepted words. At +1615 Hz in NY the unconditioned control missed all
+three. The archived, separately assisted NM experiment used a much
+narrower search and offline interference suppression to recover all four.
+The first word was partly missing when the SDRs joined. No single
+recording established the entire message and five quiet slots. These are
+retrospective checks on one transmission. Indoor margin and the cause of
+each receiver's error remain unmeasured.
+
+Applying the temporal normalization unconditionally lost an 8 dB-Hz
+clean-channel decision in a paired simulation. Checking for a colored
+spectrum first preserved the decisions and scores in 16 paired weak
+clean trials at 8–14 dB-Hz. A fixed interfering tone defeated the
+unconditioned control at both +280 and −280 Hz in two 24 dB-Hz trials.
+The conditioned receiver decoded both. The near-threshold regression
+uses the exact paired input from the missed case. These deterministic
+cases test acquisition and completion, without estimating a general
+detection rate.
+
+**compare** runs off/on/on/off on one converted excerpt. Both sides
+declare a 2 Hz/s slew, making the continuation predictor ineligible with
+122.88 s words. The search radius stays unchanged. An earlier version
+also normalized every look when the gate was closed. Its paired mean
+was about 6% slower on nominal NY and 11% slower on corrected NM, though
+that earlier control also disabled continuation. The current path
+skips that work, shares the three-bin sums, and refills the ordinary
+integrator before returning to it. On a Ryzen 5 PRO 5650U with 15 GiB
+visible RAM, GCC 14.2 Release, native CPU projections and two receiver
+workers, the two measurements per condition gave these elapsed ranges.
+
+| 540 s input | Ordinary | Adaptive | DATA words |
+|---|---:|---:|---|
+| NY nominal, unsuccessful search | 854–884 ms | 880–885 ms | 0 on both |
+| NM +406.25 Hz | 365–366 ms | 355–370 ms | 2 on both |
+| NY +1615 Hz | 844–860 ms | 248–259 ms | 0 ordinary, 3 adaptive |
+
+The timer covers receiver construction and IQ processing, excluding
+archive conversion and digital recentering. All runs had zero input
+gaps. Successful acquisition changes subsequent work. These timings
+do not establish a hardware ceiling, GPU performance or a speedup for
+general inputs.
 
 ## Import and save local predictions
 
