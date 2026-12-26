@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/frequency_reference.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/prediction_review.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,10 +17,16 @@ namespace datapump::satellite {
 // enter the exchange. A persisted result is owned by the file watcher again.
 class ObservationExchange {
 public:
-    struct Receiver { Site site; unsigned radius; std::uint64_t tag; };
+    struct Receiver {
+        Site site;
+        unsigned radius;
+        std::uint64_t tag;
+        bool operator==(const Receiver&) const = default;
+    };
     using Imports = std::shared_ptr<const std::map<int, Elements>>;
 private:
     Imports imports_;
+    bool simulation_=false;
     std::optional<Receiver> last_receiver_;
     using Models=std::map<int,ObservedOrbit>;
     struct Entry {
@@ -29,7 +36,7 @@ private:
         std::uint64_t receiver;
         Elements elements;
         std::optional<ObservedOrbit> model;
-        double rejected=0,persisted=0;
+        double rejected=0,persisted=0,withdrawal=0;
         std::optional<Adjustment> phase{};
         double phase_rejected=0,phase_saved=0;
         bool matches(const Predictions& data,int norad) const {
@@ -76,8 +83,10 @@ public:
     std::shared_ptr<ObservationExchange> imports_only() const {
         auto snapshot=std::make_shared<ObservationExchange>();
         snapshot->imports_=pending_imports();
+        snapshot->simulation_=true;
         return snapshot;
     }
+    bool simulation() const {return simulation_;}
     void clear_imports() {
         std::lock_guard lock(mutex_);
         imports_.reset();
@@ -100,6 +109,17 @@ public:
            (e.phase&&fit.reference_utc<=e.phase->reference_utc))return;
         e.phase=fit;
         last_receiver_=Receiver{*data.site,data.radius_miles,data.receiver_tag};
+    }
+    // An operator reset/reload discards only this editor's unstored phase.
+    // It is not a negative validation of a disk fit or another receiver.
+    void discard_phases(const Predictions& data) {
+        std::lock_guard lock(mutex_);
+        for(auto& e:entries_) {
+            const auto it=data.validations.find(e.id);
+            if(it!=data.validations.end()&&it->second.fit==e.phase&&e.matches(data,e.id)&&
+               it->second.station==e.site&&it->second.radius_miles==e.radius&&
+               it->second.receiver_tag==e.receiver)e.phase.reset();
+        }
     }
     void reject_phase(const Predictions& data,int id,double verified) {
         if(!eligible(data,id,verified))return;
@@ -158,13 +178,22 @@ public:
         std::lock_guard lock(mutex_);
         return last_receiver_;
     }
-    void reject(const Predictions& data,int id,double verified) {
+    // A receiver clock discontinuity can invalidate an unsaved estimate
+    // without providing evidence against a checked fit on disk.
+    void reject(const Predictions& data,int id,double verified,bool withdraw=true) {
         if(!eligible(data,id,verified))return;
         std::lock_guard lock(mutex_);
         auto& entry=find_or_add(data,id);
         entry.rejected=std::max(entry.rejected,verified);
+        if(withdraw)entry.withdrawal=std::max(entry.withdrawal,verified);
         if(entry.model&&entry.model->verified<=verified)entry.model.reset();
     }
+    // Review or explicitly save the checked orbits of stopped receivers.
+    // The catalog chooses the parent. Each stored event keeps its producer's
+    // exact scope, independent of which panel opened the predictions page.
+    // Flags describe pending events on review and committed events on save.
+    PredictionReview checked_predictions(const std::filesystem::path& root,
+                                          const Predictions& accepted,double utc,bool save);
     void persisted(const Predictions& data,int id,double verified) {
         if(!eligible(data,id,verified))return;
         std::lock_guard lock(mutex_);

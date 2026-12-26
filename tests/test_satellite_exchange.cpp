@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 using namespace datapump;
@@ -30,6 +32,110 @@ Predictions station() {
     data.site=Site{30.5,-97.8,275.};
     data.receiver_tag=45;
     return data;
+}
+std::size_t events(const fs::path& root) {
+    return static_cast<std::size_t>(std::distance(fs::directory_iterator(root/"observed"),fs::directory_iterator{}));
+}
+void checked_predictions() {
+    Temp temp;
+    const auto data=station();
+    auto second=data;
+    second.receiver_tag++;
+    second.radius_miles=0;
+    second.site->altitude_m+=5.;
+    const auto parent=data.tracking_orbit(iss);
+    const double now=parent.epoch_utc()+day;
+    const ObservedOrbit fit{Orbit::from_observed_elements(iss,parent.epoch_utc(),parent.mean_elements(),0.),
+                            now,437825000.,35.};
+    auto later=fit;
+    later.verified+=1.;
+    ObservationExchange session;
+    session.publish(data,iss,fit);
+    session.publish(second,iss,later);
+    Predictions catalog_only;
+    catalog_only.elements=data.elements;
+    auto changed=catalog_only;
+    auto gp=parent.gp();
+    gp.mean_anomaly_deg+=1.e-9;
+    changed.elements.at(iss).precise=gp;
+    check(session.checked_predictions(temp.root,changed,now+2.,true).empty()&&
+          session.checked_predictions(temp.root,data,now-1.,true).empty()&&
+          session.checked_predictions(temp.root,data,now+3.*day,true).empty(),
+          "Changed parent, future fit or expired seed reached the manager");
+    const auto preview=session.checked_predictions(temp.root,catalog_only,now+2.,false).at(iss);
+    check(preview.pending_orbit&&preview.validated_utc==later.verified&&
+          session.owns(data,iss,fit.verified)&&session.owns(second,iss,later.verified)&&fs::is_empty(temp.root),
+          "Review wrote observations, lost an independent scope or retired a pending fit");
+    const auto blocked=temp.root/"file";
+    std::ofstream(blocked)<<"not a directory";
+    bool failed=false;
+    try {session.checked_predictions(blocked,catalog_only,now+2.,true);}
+    catch(const std::exception&){failed=true;}
+    check(failed&&session.owns(data,iss,fit.verified)&&session.owns(second,iss,later.verified),
+          "Failed publication lost a pending revision");
+    const auto saved=session.checked_predictions(temp.root,catalog_only,now+2.,true).at(iss);
+    check(saved.pending_orbit&&saved.validated_utc==later.verified&&events(temp.root)==2&&
+          !session.owns(data,iss,fit.verified)&&!session.owns(second,iss,later.verified),
+          "Checked predictions were not committed once per receiver");
+    ObservedStore store;
+    auto wrong=second;
+    wrong.receiver_tag=data.receiver_tag;
+    check(store.read(temp.root,data,now+2.,true).at(iss).verified==now&&
+          store.read(temp.root,second,now+2.,true).at(iss).verified==later.verified&&
+          store.read(temp.root,wrong,now+2.,true).empty()&&
+          store.read(temp.root,catalog_only,now+2.,true).empty(),"Export changed receiver binding");
+    ObservationExchange fresh;
+    const auto on_disk=fresh.checked_predictions(temp.root,data,now+2.,false).at(iss);
+    check(on_disk.validated_utc==now&&!on_disk.pending_orbit&&
+          fresh.checked_predictions(temp.root,catalog_only,now+2.,false).empty(),
+          "Review failed to read the accepted scope or guessed a receiver");
+    auto simulation=session.imports_only();
+    simulation->publish(data,iss,later);
+    check(simulation->checked_predictions(temp.root,data,now+2.,true).empty()&&
+          !session.checked_predictions(temp.root,data,now+2.,true).at(iss).pending_orbit&&events(temp.root)==2,
+          "Simulation or a second save wrote another orbit");
+    session.reject(data,iss,now);
+    const auto pending=session.checked_predictions(temp.root,data,now+2.,false).at(iss);
+    check(pending.pending_withdrawal&&pending.validated_utc==later.verified&&events(temp.root)==2,
+          "Retirement preview altered disk or hid the other receiver's fit");
+    check(session.checked_predictions(temp.root,data,now+2.,true).at(iss).pending_withdrawal&&
+          !session.checked_predictions(temp.root,data,now+2.,true).at(iss).pending_withdrawal&&
+          events(temp.root)==3&&store.read(temp.root,data,now+2.,true).empty()&&
+          store.read(temp.root,second,now+2.,true).contains(iss),"Withdrawal leaked or was committed twice");
+}
+void checked_disk_precedence() {
+    Temp temp;
+    const auto data=station();
+    const auto parent=data.tracking_orbit(iss);
+    const double now=parent.epoch_utc()+day;
+    ObservedOrbit fit{Orbit::from_observed_elements(iss,parent.epoch_utc(),parent.mean_elements(),0.),
+                      now,437825000.,35.};
+    ObservationExchange session;
+    ObservedStore store;
+    session.publish(data,iss,fit);
+    fit.verified=now+1.;
+    store.save(temp.root,data,{{iss,fit}},now+1.);
+    const auto before=session.checked_predictions(temp.root,data,now+2.,false).at(iss);
+    check(!before.pending_orbit&&before.validated_utc==fit.verified&&session.owns(data,iss,now),
+          "Review modified a live entry or offered to roll back a newer disk fit");
+    const auto after=session.checked_predictions(temp.root,data,now+2.,true).at(iss);
+    check(!after.pending_orbit&&!session.owns(data,iss,now)&&events(temp.root)==1,
+          "Save duplicated a newer confirmation or left a stale local shadow");
+    fit.verified=now+3.;
+    session.publish(data,iss,fit);
+    session.reject(data,iss,fit.verified,false);
+    check(session.checked_predictions(temp.root,data,now+4.,true).empty()&&events(temp.root)==1,
+          "A local clock reset was written as an orbit withdrawal");
+    fit.verified=now+5.;
+    session.publish(data,iss,fit);
+    store.reject(temp.root,data,iss,fit.verified,now+5.);
+    check(session.checked_predictions(temp.root,data,now+6.,true).empty()&&events(temp.root)==2&&
+          !session.owns(data,iss,fit.verified),"A disk rejection was ignored or duplicated");
+    fit.verified=now+7.;
+    session.publish(data,iss,fit);
+    check(session.checked_predictions(temp.root,data,now+8.,true).at(iss).pending_orbit&&
+          store.read(temp.root,data,now+8.,true).at(iss).verified==fit.verified&&events(temp.root)==3,
+          "An obsolete rejection blocked an independently checked revision");
 }
 void scope_and_expiry() {
     const auto data=station();
@@ -132,6 +238,12 @@ void direct_phases() {
     std::map<int,Adjustment> view;
     session->overlay_phases(data,now,view);
     check(view.empty(),"Auxiliary signal promoted to direct beacon correction");
+    first.phase_result(data,id,phase);
+    auto owner=data;
+    owner.finish_validation(id,phase);
+    session->discard_phases(owner);
+    session->overlay_phases(data,now,view);
+    check(view.empty(),"Reset of an unsaved direct phase resurrected it from the exchange");
     first.phase_result(data,id,phase);
     Temp temp;
     tunnel::Mission receiver;
@@ -354,4 +466,7 @@ void from_tunnel_to_survey() {
           "Observation withdrawal was masked by session state");
 }
 }
-int main() {scope_and_expiry();shared_confidence();direct_phases();tunnel_phase_retirement();from_tunnel_to_survey();from_survey_to_tunnel();}
+int main() {
+    scope_and_expiry();checked_predictions();checked_disk_precedence();shared_confidence();
+    direct_phases();tunnel_phase_retirement();from_tunnel_to_survey();from_survey_to_tunnel();
+}

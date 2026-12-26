@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/satellite/prediction_review.hpp"
 
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
@@ -41,7 +42,8 @@ public:
     void satellite_page(bool);
     void predictions_page(bool);
     void survey_sources(satellite::SurveySources);
-    std::string prediction_summary() const;
+    satellite::PredictionDraft prediction_draft();
+    void prediction_receipt(std::string);
     void set_station_gain(const std::string&);
     void dismiss_satellite_map();
     void dismiss_satellite_tools();

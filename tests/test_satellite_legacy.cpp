@@ -1,4 +1,6 @@
 #include "../src/gui/legacy/satellite_panel.hpp"
+#include "../src/gui/prediction_manager.hpp"
+#include "../src/gui/tunnel/controller.hpp"
 #include "../src/gui/legacy/ft_region.hpp"
 #include "../src/gui/satellite_ft_activity.hpp"
 #include "../src/gui/legacy/ft_scan.hpp"
@@ -1782,30 +1784,83 @@ void test_explicit_prediction_save() {
     panel.show(true);
     panel.show_tab(ui::Command::legacy_sat_setup);
     check(panel.edit(F::legacy_sat_latitude,"30.6"),"Could not edit fixture site");
-    check(!panel.can_save_predictions(),"Pending edits must not be saved");
-    panel.save_predictions();
+    auto disk=load_latest(dir),matrix=disk;
+    auto exchange=std::make_shared<ObservationExchange>();
+    panel.exchange(exchange);
+    tunnel_ui::Controller packet;
+    packet.exchange(exchange);
+    check(!packet.prediction_draft(),"Hidden Tunnel exposed a free-running receiver");
+    packet.show(true,{}, {},false,5,{},true);
+    const auto save=[&] {
+        return manage_predictions({&matrix,&disk},panel.prediction_draft(),packet.prediction_draft(),*exchange,1700000000.,true);
+    };
+    check(!panel.prediction_draft().current,"Pending edits must not be saved");
+    save();
     check(count()==0,"Pending edits wrote predictions");
     panel.apply();
-    check(count()==0&&panel.can_save_predictions(),"Apply wrote predictions or prevented explicit save");
+    check(count()==0&&panel.prediction_draft().current,"Apply wrote predictions or prevented explicit save");
     panel.show(false);
-    check(panel.can_save_predictions()&&panel.save_for_manager().find("saved")!=std::string::npos,
-          "Leaving Legacy made the applied station unavailable in Satellite Predictions");
+    const auto report=save();
+    check(panel.prediction_draft().current&&report.receipt.find("Saved predictions")!=std::string::npos,
+          "Leaving Legacy made the applied station unavailable in Satellite Predictions · "+report.receipt);
     const auto loaded=load_latest(dir);
     check(count()==1&&loaded.site&&std::abs(loaded.site->latitude_deg-30.6)<1e-6,
           "Explicit save did not persist the applied station");
-    panel.save_predictions();
-    check(count()==1,"Unchanged predictions created another file");
+    check(save().receipt.find("No new")!=std::string::npos&&count()==1,"Unchanged predictions created another file");
     panel.show(false);
     panel.show(true,true);
-    check(!panel.can_save_predictions(),"Observer must not save predictions");
-    panel.save_predictions();
+    check(!panel.prediction_draft().current,"Observer must not save predictions");
+    save();
     check(count()==1,"Observer wrote predictions");
     panel.show(false);
     panel.show_screensaver(true);
-    check(!panel.can_save_predictions(),"Screensaver must not save predictions");
-    panel.save_predictions();
+    check(!panel.prediction_draft().current,"Screensaver must not save predictions");
+    save();
     check(count()==1,"Screensaver wrote predictions");
     panel.show_screensaver(false);
+    // One press publishes a staged parent for another satellite, a union
+    // of Legacy and Matrix evidence, and the independent Tunnel history.
+    panel.show(true);
+    panel.show(false);
+    auto* legacy=panel.prediction_draft().current;
+    auto* mission=packet.prediction_draft();
+    check(legacy&&mission,"Missing stopped receiver drafts");
+    matrix=disk=loaded;
+    const int rs=44909;
+    const auto orbit=loaded.tracking_orbit(rs);
+    const auto passes=predict_passes(orbit,*loaded.site,orbit.epoch_utc(),86400.,{},5);
+    check(!passes.empty(),"Missing RS-44 test pass");
+    const double start=passes.front().peak_utc-65.;
+    mission->station(*loaded.site);
+    mission->receiver(123);
+    mission->radius_miles(loaded.radius_miles);
+    for(int n=0;n<26;++n) {
+        const auto utc=start+5.*n;
+        const auto pos=orbit.at(utc,*loaded.site);
+        if(pos&&pos->elevation_deg>0)
+            mission->observe({"rs-44-cw",utc,435605000.*(1.-pos->range_rate_km_s/299792.458)+42.,{},{}});
+    }
+    matrix.receiver_tag=legacy->receiver_tag=123;
+    matrix.observations[rs]={{435605000,start,435605010,123}};
+    legacy->observations[rs]={{435605000,start+5,435605012,123}};
+    matrix.apply_imports({{43803,{
+        "1 43803U 18099AX  26354.41881063  .00007959  00000-0  20451-3 0  9991",
+        "2 43803  97.3908  58.4078 0004220 336.2762  23.8289 15.39557772442222"}}});
+    exchange->publish_imports(matrix,disk);
+    const auto run=[&](bool write) {
+        return manage_predictions({&matrix,&disk},panel.prediction_draft(),mission,*exchange,start+200.,write);
+    };
+    const auto preview=run(false);
+    check(count()==1&&preview.table.find("beacons, Tunnel RX")!=std::string::npos&&
+          preview.table.find("import")!=std::string::npos,"Shared dry review lost a receiver · "+preview.status);
+    const auto saved=run(true);
+    const auto combined=load_latest(dir);
+    check(combined.observations.at(rs).size()==2&&combined.elements.at(43803)==matrix.elements.at(43803)&&
+          !mission->learning_changed()&&saved.status.find("No pending")!=std::string::npos,
+          "Single action failed to save all three live drafts · "+saved.receipt);
+    const auto total=count();
+    check(total>1&&run(true).receipt.find("No new")!=std::string::npos&&count()==total,
+          "Shared action duplicated a previous event");
     std::filesystem::remove_all(dir);
     // A second panel can publish its first station while Legacy is open.
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> other{};

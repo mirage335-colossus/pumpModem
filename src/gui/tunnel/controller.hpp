@@ -7,6 +7,7 @@
 #include <optional>
 
 namespace datapump::satellite {class ObservationExchange;}
+namespace datapump::tunnel {class Mission;}
 namespace datapump::gui {class SatelliteClock;}
 namespace datapump::gui::tunnel_ui {
 class Controller {
@@ -24,6 +25,8 @@ public:
     void service_clock(SatelliteClock&,bool armed,bool visible,double host_utc);
     void stop();
     bool running() const;
+    // Borrowed only for the synchronous Files review or save.
+    tunnel::Mission* prediction_draft();
     const ui::FieldState& field(ui::Field) const;
     void select(ui::Field,std::string);
     void edit(ui::Field,std::string);

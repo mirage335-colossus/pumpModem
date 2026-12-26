@@ -594,34 +594,6 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
     }
     return false;
 }
-std::string SatellitePanel::save_for_manager() {
-    if(!can_save_predictions())return "Apply Legacy station edits and finish any pending orbit imports first.";
-    try {
-        // An import may have been saved or discarded since leaving Legacy.
-        // Never publish a prior session overlay with the station changes.
-        if(pending_imports_) {
-            reload();
-            if(!can_save_predictions())return "Could not refresh Legacy predictions before saving.";
-        }
-        const double utc=std::chrono::duration<double>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        const auto root=prediction_directory();
-        // Leaving the radio discarded transient survey state. Recover only
-        // checked fits for this receiver, site and exact orbit parents.
-        survey_.schedule(root,predictions_,parents_,orbits_,utc,false,true);
-        const auto path=save_prediction_changes(root,predictions_,baseline_,utc);
-        survey_.persisted_phases(baseline_);
-        const auto local=survey_.export_checked(root,predictions_,utc);
-        error_=path.empty()?"":"Predictions saved · "+path.filename().string()+
-            (path.extension()==".tle"?" + matching KVN":"");
-        if(!local.empty())error_+=(error_.empty()?"":" · ")+std::string("Checked orbit · ")+
-            display_prediction_directory()+"/observed/"+local.parent_path().filename().string()+"/"+local.filename().string()+" + matching KVN";
-        if(error_.empty())error_="No new predictions to save";
-    } catch(const std::exception& e) {
-        error_=std::string("Could not save predictions · ")+e.what();
-    }
-    return error_;
-}
 void SatellitePanel::invalidate() {
     if(lease_)lease_->valid.store(false);
     ready_=false;next_update_=0;map_.invalidate();

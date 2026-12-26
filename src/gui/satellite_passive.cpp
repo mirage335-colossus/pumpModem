@@ -270,7 +270,7 @@ struct PassiveSurvey::Impl {
             const auto& [id,fit]=item;
             if(fit.imported)return false;
             retired[id]=fit.verified;
-            if(exchange&&saved[id]<fit.verified)exchange->reject(data,id,fit.verified);
+            if(exchange&&saved[id]<fit.verified)exchange->reject(data,id,fit.verified,false);
             saved.erase(id);
             return true;
         });
@@ -920,7 +920,7 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
             hints=d.store.seeds();
             if(d.exchange) {
                 d.exchange->superseded(data,hints);
-                for(const auto& [id,verified]:d.store.rejected())d.exchange->reject(data,id,verified);
+                for(const auto& [id,verified]:d.store.rejected())d.exchange->reject(data,id,verified,false);
             }
             for(const auto& [id,fit]:models)d.saved[id]=fit.verified;
         }

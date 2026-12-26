@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/satellite/prediction_review.hpp"
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
 #include "../satellite_timeline.hpp"
@@ -42,7 +43,10 @@ public:
     }
     void predictions_page(bool);
     void survey_sources(satellite::SurveySources sources) {passive_.sources(sources);}
-    std::string prediction_summary() const;
+    satellite::PredictionDraft prediction_draft() {
+        if(!initialized_||!baseline_valid_)return {.blocked=true};
+        return {&predictions_,&prediction_baseline_,site_chosen_.value_or(std::chrono::steady_clock::time_point{})};
+    }
     void set_automatic_file_saving(bool enabled);
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;

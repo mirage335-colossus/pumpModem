@@ -179,6 +179,17 @@ to manage the shared directory and import, reload or save elements. Use its **Sa
 for RX scan, probe consent, prior quiet-pass confirmation, relay, power, call and divider settings. Removing a
 companion or replacing a publication can withdraw a local solution.
 
+**Save predictions** on **Files** also saves the stopped live Tunnel
+receiver’s pending numeric measurements, validated corrections, checked
+orbit pairs and withdrawals, even with automatic saving off. It shares
+the same action as Matrix and Legacy. A missing or incompatible station
+binding cannot authorize a global phase update. Independently scoped
+measurements and orbit pairs retain their own receiver binding. The review
+shows screened samples held by the live receiver. After a restart the
+receiver must restore the matching station and receiver history before
+those samples appear. Simulated data, packet contents and unconfirmed
+short tracks never become predictions through this action.
+
 Set the receiving site and leave Tunnel on **Live audio** with **IC-7100 USB**.
 **Auto** chooses among compatible packet relays. Monitoring collects numeric
 observations even without a Tunnel message. **Active probes** starts off.

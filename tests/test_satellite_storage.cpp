@@ -1,4 +1,5 @@
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 
 #include <algorithm>
 #include <array>
@@ -213,6 +214,94 @@ void prediction_history() {
     fs::remove(station);
     require(load_latest(tmp.path).observations == initial.observations,
             "Removing station change did not restore observations");
+}
+
+void shared_manual_review() {
+    TemporaryDirectory tmp;
+    constexpr double now=1800000000.;
+    auto disk=load_latest(tmp.path);
+    auto a=disk,b=disk;
+    auto matrix=disk,legacy=disk;
+    PredictionDraft editor{&matrix,&a},other{&legacy,&b};
+    ObservationExchange exchange;
+    matrix.site=legacy.site=Site{30,-97,150};
+    double clock=now;
+    const auto plan=[&] {return plan_predictions(disk,editor,other,exchange,clock);};
+    const auto save=[&] {
+        const bool wrote=commit_predictions(tmp.path,plan(),disk,editor,other,exchange,clock);
+        disk=load_latest(tmp.path);
+        return wrote;
+    };
+    require(!save()&&fs::is_empty(tmp.path),"Fallback map wrote a station");
+    other.chosen=std::chrono::steady_clock::now();
+    legacy.receiver_tag=matrix.receiver_tag=123;
+    legacy.observations[44909]={{435605000,now-5000,435605011,123},{435605000,now-10,435605012,123}};
+    matrix.observations[44909]={{435605000,now-10,435605012,123},{435605000,now,435605010,123}};
+    matrix.relay_observations[{44909,435612000}].push_back(
+        {now,-1,.1,123,Detection::ft4,Site{40,-78,0},435612010});
+    legacy.finish_validation(44909,Adjustment{.25,.001,now-1});
+    exchange.publish_phase(matrix,44909,{.3,.001,now});
+    const auto review=plan();
+    const auto& row=review.direct.at(44909);
+    require(review.station&&row.samples==3&&row.passes==2&&row.pending_samples&&row.pending_phase&&
+            row.validated_utc==now&&review.accepted.relay_observations.empty()&&fs::is_empty(tmp.path),
+            "Review changed files, counted duplicates or missed the latest validation");
+    require(save()&&disk.observations.at(44909).size()==3&&disk.adjustments.at(44909).shift_seconds==.3&&
+            disk.relay_observations.empty()&&!matrix.relay_observations.empty()&&!save(),
+            "Shared save lost live evidence, leaked traffic or duplicated changes");
+    clock+=10;
+    matrix.finish_validation(44909,Adjustment{.31,.001,clock});
+    for(auto& s:matrix.observations.at(44909))s.receiver_tag=0;
+    require(save()&&disk.adjustments.at(44909).reference_utc==clock&&disk.receiver_tag==123&&
+            std::ranges::all_of(disk.observations.at(44909),[](const auto& s){return !s.receiver_tag;})&&!save(),
+            "Validated samples retained stale centering or conflicted with their original tags");
+    matrix.observations[44909].front().received_rf_hz+=15;
+    require_error([&]{save();},"Conflicting measurements accepted at a shared UTC");
+    matrix.observations[44909]=disk.observations.at(44909);
+    matrix.observations[44909].erase(matrix.observations[44909].begin()+1);
+    legacy.observations[44909].push_back({435605000,now+1,435605011,123});
+    require(save()&&disk.observations.at(44909).size()==3&&disk.observations.at(44909)[1].utc==now&&
+            disk.observations.at(44909).back().utc==now+1&&!save(),
+            "Partial time correction loss or restoration of a discarded sample");
+    exchange.reject_phase(matrix,44909,clock);
+    require(plan().direct.at(44909).pending_withdrawal&&save()&&!disk.adjustments.contains(44909)&&!save(),
+            "A rejected phase survived shared save");
+    legacy.observations[44909].push_back({435605000,now+2,435605011,123});
+    editor.chosen=other.chosen+std::chrono::seconds{1}; // Matrix is the more recent station.
+    legacy.radius_miles=10;
+    require(plan().deferred&&!save(),"Different uncertainty radius crossed receiver scopes");
+    legacy.radius_miles=disk.radius_miles;
+    legacy.receiver_tag=888;
+    for(auto& sample:legacy.observations[44909])sample.receiver_tag=888;
+    require(plan().deferred&&!save(),"Receiver histories mixed");
+    legacy=disk;
+    matrix.observations.clear();
+    legacy.observations[44909].push_back({435605000,now+3,435605013,123});
+    require(save()&&disk.observations.at(44909).size()==1&&!save(),
+            "Reset revived old samples or dropped new ones from the other receiver");
+    matrix.observations.clear();
+    require(save()&&disk.observations.empty()&&!save(),"Explicit reset revived old samples");
+
+    matrix.apply_imports({{44909,{tle1,tle2}}});
+    exchange.publish_imports(matrix,a);
+    // A stale Legacy parent cannot be attached to an import. An unrelated
+    // publication from another process must still enter the normal watcher.
+    legacy.receiver_tag=123;
+    legacy.observations[44909]={{435605000,now-10,435605010,123}};
+    Predictions external;
+    external.elements[43803]={
+        "1 43803U 18099AX  26354.41881063  .00007959  00000-0  20451-3 0  9991",
+        "2 43803  97.3908  58.4078 0004220 336.2762  23.8289 15.39557772442222"};
+    save_predictions(tmp.path,external,now);
+    disk=load_latest(tmp.path);
+    require(plan().imports&&save()&&disk.elements.at(44909).line1==tle1&&disk.observations.empty()&&
+            !exchange.pending_imports(),"Stale history followed an import");
+    PredictionWatcher watcher;
+    watcher.refresh(tmp.path,matrix,a,true);
+    require(matrix.elements.at(43803)==disk.elements.at(43803)&&matrix.elements==a.elements,
+            "Save converted an external orbit into a pending import");
+    require_error([&]{plan_predictions(disk,editor,other,*exchange.imports_only(),now);},
+                  "Simulation crossed the live save boundary");
 }
 
 void validated_auto_learning() {
@@ -860,7 +949,7 @@ int main(int argc, char** argv) {
         if (argc == 3 && std::string_view(argv[1]) == "--check-updater") check_updater(argv[2]);
         else {
             paths(); mixed_beacons(); radii(); exercise(); prediction_history(); validated_auto_learning();
-            learning_fingerprint_format(); receiver_history();
+            learning_fingerprint_format(); receiver_history(); shared_manual_review();
             relay_persistence(); tagged_observations(); receiver_binding(); published_disagreement();
         }
     }

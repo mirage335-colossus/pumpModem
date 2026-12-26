@@ -308,6 +308,8 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     Mission mission;
     mission.station(site);
     mission.receiver(73001);
+    const bool manager_save = c.target == "sonate-2";
+    if (manager_save) mission.exchange(std::make_shared<satellite::ObservationExchange>());
     const auto parent = mission.orbit(c.norad);
     check(parent.has_value(), "Maintenance fixture has no parent orbit");
 
@@ -458,8 +460,24 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
               "ISS aliases created duplicate map objects");
     }
 
-    const auto saved = mission.save_learning(folder, checked_utc);
-    check(!saved.empty() && std::filesystem::exists(saved), "Numeric maintenance event was not saved");
+    if (manager_save) {
+        const auto catalog = satellite::load_latest(folder);
+        const auto row = mission.prediction_review(checked_utc).at(c.norad);
+        check(row.pending_samples && row.samples && row.pending_orbit &&
+              row.validated_utc > 0 && row.validated_utc <= checked_utc,
+              "Pending checked Tunnel orbit was missing from the predictions manager");
+        check(mission.save_predictions(folder, checked_utc, catalog) &&
+              !mission.save_predictions(folder, checked_utc, catalog),
+              "Manual save missed or duplicated a checked Tunnel orbit");
+        const auto after = mission.prediction_review(checked_utc).at(c.norad);
+        check(!after.pending_samples && !after.pending_orbit && after.validated_utc == row.validated_utc &&
+              std::ranges::count_if(std::filesystem::directory_iterator(folder), [](const auto& entry) {
+                  return entry.path().extension() == ".tunnelobs";
+              }) == 1, "Manual save failed to retain clean evidence and a single numeric event");
+    } else {
+        const auto saved = mission.save_learning(folder, checked_utc);
+        check(!saved.empty() && std::filesystem::exists(saved), "Numeric maintenance event was not saved");
+    }
     bool tle = false, kvn = false;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
         if (!entry.is_regular_file()) continue;

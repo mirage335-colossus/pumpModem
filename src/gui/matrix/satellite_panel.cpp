@@ -441,36 +441,6 @@ void SatellitePanel::predictions_page(bool shown) {
     if(feedback.empty())feedback=notice_.empty()?
         "Open or paste elements. Save predictions to keep changes.":notice_;
 }
-std::string SatellitePanel::prediction_summary() const {
-    using namespace std::chrono;
-    std::ostringstream out;
-    out.imbue(std::locale::classic());
-    out<<"NORAD   Satellite        Epoch (UTC)        Elements   Source";
-    static const auto published=builtin_elements();
-    const auto modes=catalog();
-    for(const auto& [id,e]:predictions_.elements) {
-        const auto orbit=parents_.find(id);
-        if(orbit==parents_.end())continue;
-        // Only locally defined labels reach this table. In particular, the
-        // file's name and any free text in a GP publication are irrelevant.
-        const auto mode=std::ranges::find(modes,id,&Mode::norad);
-        const auto name=id==59112?"SONATE-2":id==101098?"AO-129":id==7530?"AO-7 A/B":
-                        id==25544?"ISS":mode!=modes.end()?mode->name:std::string_view{};
-        const auto baseline=prediction_baseline_.elements.find(id);
-        const auto initial=published.find(id);
-        const auto source=baseline==prediction_baseline_.elements.end()||e!=baseline->second?"Unsaved":
-                          initial!=published.end()&&e==initial->second?"Built-in":"Saved";
-        const sys_seconds t{seconds{std::llround(orbit->second.epoch_utc())}};
-        const auto d=floor<days>(t);
-        const year_month_day date{d};
-        const hh_mm_ss clock{t-d};
-        out<<'\n'<<std::left<<std::setfill(' ')<<std::setw(8)<<id<<std::setw(17)<<name
-           <<std::right<<std::setfill('0')<<int(date.year())<<'-'<<std::setw(2)<<unsigned(date.month())
-           <<'-'<<std::setw(2)<<unsigned(date.day())<<' '<<std::setw(2)<<clock.hours().count()
-           <<':'<<std::setw(2)<<clock.minutes().count()<<(e.precise?"   GP + TLE   ":"   TLE        ")<<source;
-    }
-    return out.str();
-}
 bool SatellitePanel::refresh_predictions(double utc,bool force,bool replan) {
     if(simulating_||!predictions_.site)return false;
     try {
@@ -1332,6 +1302,8 @@ bool SatellitePanel::activate(C command) {
                 reset_history();clear_diagnostics();rate_start_=0;
                 error("Simulation learning reset · live history and files unchanged.");
             } else {
+                if(models_)models_->discard_phases(predictions_);
+                predictions_.validations.clear();
                 reset_receiver();
                 reset_observations();
                 error("Live learning reset · station and elements kept. Save predictions to keep this reset.");
@@ -1342,6 +1314,7 @@ bool SatellitePanel::activate(C command) {
             // Load before changing the current session so an I/O failure
             // leaves the operator's unsaved work intact.
             auto loaded=load_latest(prediction_directory());
+            if(models_)models_->discard_phases(predictions_);
             reset_observations();
             predictions_=std::move(loaded);
             predictions_.elements.merge(builtin_elements());

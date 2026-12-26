@@ -82,7 +82,7 @@ bool CatalogView::refresh(const std::filesystem::path& dir,const satellite::Pred
         // A file written by another instance owns its validation from now
         // on. Withdrawing it cannot reveal an older in-memory result.
         exchange->superseded(data_,observed_.seeds());
-        for(const auto& [id,verified]:observed_.rejected())exchange->reject(data_,id,verified);
+        for(const auto& [id,verified]:observed_.rejected())exchange->reject(data_,id,verified,false);
         std::map<int,satellite::ObservedOrbit> hints;
         exchange->overlay(data_,utc,active,hints);
     }

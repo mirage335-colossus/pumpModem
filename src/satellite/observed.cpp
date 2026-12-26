@@ -1,4 +1,5 @@
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/passive_references.hpp"
 #include "datapump/satellite/orbital_files.hpp"
 
@@ -344,6 +345,77 @@ void ObservedStore::reject(const fs::path& dir,const Predictions& data,int id,do
     if(!observed_scope(data)||!observed_seed_current(id,verified,utc))invalid();
     publish(dir,utc,record(data,id,verified,nullptr)+'\n',{});
     poll_={};files_.clear();
+}
+
+PredictionReview ObservationExchange::checked_predictions(const fs::path& root,
+        const Predictions& accepted,double utc,bool save) {
+    PredictionReview review;
+    if(simulation_||!(utc>0&&utc<253402300800.)||accepted.elements.empty())return review;
+
+    // Review a private snapshot. Explicit save serializes the check and
+    // handoff so a replacement or retirement cannot race a stale export.
+    std::unique_lock lock(mutex_);
+    std::vector<Entry> snapshot;
+    if(!save) {
+        snapshot=entries_;
+        lock.unlock();
+    }
+    auto& entries=save?entries_:snapshot;
+    std::vector<Receiver> receivers;
+    if(observed_scope(accepted))
+        receivers.push_back({*accepted.site,accepted.radius_miles,accepted.receiver_tag});
+    for(const auto& e:entries) {
+        if(!accepted.elements.contains(e.id)||(!e.model&&!e.rejected&&!e.persisted))continue;
+        const Receiver source{e.site,e.radius,e.receiver};
+        if(std::ranges::find(receivers,source)==receivers.end())receivers.push_back(source);
+    }
+    Predictions scope;
+    scope.elements=accepted.elements;
+    for(const auto& source:receivers) {
+        scope.site=source.site;
+        scope.radius_miles=source.radius;
+        scope.receiver_tag=source.tag;
+        if(!observed_scope(scope))continue;
+        ObservedStore store;
+        auto active=store.read(root,scope,utc,true);
+        for(auto& e:entries) {
+            const int id=e.id;
+            if(!e.matches(scope,id))continue;
+            // Include expired acquisition seeds in the supersession check,
+            // never in the list of usable validations. Tunnel may already
+            // have written a newer fit or withdrawal during this same Save.
+            const auto disk=store.seeds().find(id);
+            if(disk!=store.seeds().end())
+                e.persisted=std::max(e.persisted,disk->second.verified);
+            if(auto r=store.rejected().find(id);r!=store.rejected().end()) {
+                e.rejected=std::max(e.rejected,r->second);
+                if(e.withdrawal<=r->second)e.withdrawal=0;
+            }
+            if(e.model&&e.model->verified<=std::max(e.persisted,e.rejected))e.model.reset();
+            if(disk!=store.seeds().end()&&disk->second.verified<=e.rejected)active.erase(id);
+            if(disk!=store.seeds().end()&&disk->second.verified<=e.withdrawal&&
+               observed_seed_current(id,e.withdrawal,utc)) {
+                if(save) {
+                    store.reject(root,scope,id,e.withdrawal,utc);
+                    e.withdrawal=0;
+                }
+                review[id].pending_withdrawal=true;
+            }
+            if(!e.model||!observed_usable(id,*e.model,utc))continue;
+            active.insert_or_assign(id,*e.model);
+            // Independent events allow a single satellite to be removed,
+            // and leave only unwritten revisions pending after an I/O error.
+            if(save) {
+                store.save(root,scope,{{id,*e.model}},utc);
+                e.persisted=e.model->verified;
+                e.model.reset();
+            }
+            review[id].pending_orbit=true;
+        }
+        for(const auto& [id,fit]:active)
+            review[id].validated_utc=std::max(review[id].validated_utc,fit.verified);
+    }
+    return review;
 }
 
 } // namespace datapump::satellite

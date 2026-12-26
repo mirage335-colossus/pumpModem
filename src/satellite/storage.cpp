@@ -1,4 +1,5 @@
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/downlink.hpp"
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/orbital_files.hpp"
@@ -18,6 +19,7 @@
 #include <numbers>
 #include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -736,6 +738,41 @@ void replace_learning(Predictions& dest, const Predictions& source, int id) {
     dest.relay_observations.insert(rows.begin(), rows.end());
 }
 
+// Merge edits, not whole snapshots. Reset and clock corrections can remove
+// part of a history while another panel adds new observations. A validated
+// phase also clears the old samples' eligibility for RF centering (tag 0).
+void merge_beacons(Predictions& target,int id,const Predictions& live,const Predictions* base) {
+    const auto history=[id](const Predictions* source)->std::span<const BeaconSample> {
+        if(source&&source->observations.contains(id))return source->observations.at(id);
+        return {};
+    };
+    const auto before=history(base),after=history(&live);
+    auto& merged=target.observations[id];
+    const auto find=[](auto& rows,double utc) {
+        return std::ranges::lower_bound(rows,utc,{},&BeaconSample::utc);
+    };
+    const auto at=[&](auto rows,double utc) {
+        const auto pos=find(rows,utc);
+        return pos!=rows.end()&&pos->utc==utc;
+    };
+    std::erase_if(merged,[&](const auto& sample) {
+        return at(before,sample.utc)&&!at(after,sample.utc);
+    });
+    for(const auto& sample:after) {
+        const auto pos=find(merged,sample.utc);
+        if(pos==merged.end()||pos->utc!=sample.utc) {
+            if(!at(before,sample.utc))merged.insert(pos,sample);
+            continue;
+        }
+        if(pos->beacon_hz!=sample.beacon_hz||pos->received_rf_hz!=sample.received_rf_hz||
+           (pos->receiver_tag&&sample.receiver_tag&&pos->receiver_tag!=sample.receiver_tag))
+            invalid("Conflicting beacon measurements at the same UTC.");
+        if(!sample.receiver_tag)pos->receiver_tag=0;
+    }
+    if(merged.size()>max_samples)merged.erase(merged.begin(),merged.end()-max_samples);
+    if(merged.empty())target.observations.erase(id);
+}
+
 // A learning file identifies its parent orbit. It can never install that
 // orbit, even if the operator later removes the original publication.
 bool apply_event(Predictions& result, const Predictions& event, Event kind) {
@@ -1199,6 +1236,138 @@ std::filesystem::path save_prediction_changes(const std::filesystem::path& dir,
                                    learning.elements.empty() ? nullptr : &learning, utc);
     baseline = safe_current;
     return last;
+}
+
+PredictionPlan plan_predictions(const Predictions& disk, PredictionDraft editor, PredictionDraft legacy,
+                                const ObservationExchange& exchange, double utc) {
+    PredictionPlan plan;
+    auto& target=plan.accepted;
+    target=prediction_file_data(disk);
+    if(exchange.simulation())invalid("Cannot save simulated predictions");
+    if(!editor.current||!editor.baseline||editor.blocked)
+        invalid("Reload the shared predictions before saving");
+    plan.deferred=legacy.blocked;
+    // A staged publication belongs only to the editor. Other panels may
+    // still have the previous (or a discarded) set of parents in memory.
+    if(const auto imports=exchange.pending_imports()) {
+        for(const auto& [id,e]:*imports) {
+            if(!same_entry(*imports,editor.current->elements,id)||
+               (!same_entry(disk.elements,editor.baseline->elements,id)&&!same_entry(disk.elements,*imports,id)))
+                invalid("Orbit changed on disk. Reload predictions before saving.");
+        }
+        plan.imports=target.apply_imports(*imports)>0;
+    }
+
+    // An unedited fallback map position is not a station edit. Give explicit
+    // station changes the same precedence as the shared radio controls.
+    const auto chosen=legacy.current&&legacy.chosen>editor.chosen?legacy:editor;
+    if(chosen.chosen!=std::chrono::steady_clock::time_point{}&&chosen.current->site&&
+       !same_station(*chosen.current,*chosen.baseline)&&!same_station(*chosen.current,disk)) {
+        if(!same_station(*chosen.baseline,disk))invalid("Station changed on disk. Reload predictions before saving.");
+        clear_station_learning(target);
+        target.site=chosen.current->site;
+        target.radius_miles=chosen.current->radius_miles;
+    }
+    // Never merge alternate receivers, different parents, or relayed traffic.
+    // Local edits are deltas against that receiver's actual baseline, never
+    // a replacement snapshot of all satellites.
+    for(const auto draft:{editor,legacy}) {
+        if(!draft.current||!draft.baseline||draft.blocked)continue;
+        const auto live=prediction_file_data(*draft.current);
+        const auto base=prediction_file_data(*draft.baseline);
+        const auto receiver=effective_receiver_tag(live);
+        for(const auto& [id,e]:live.elements) {
+            const bool reset_parent=!same_entry(live.elements,base.elements,id)||!same_station(live,base);
+            if(reset_parent?!has_learning(live,id):same_learning(live,base,id))continue;
+            if(!same_entry(target.elements,live.elements,id)) {
+                if(has_learning(live,id))plan.deferred=true;
+                continue;
+            }
+            if(!target.site&&live.site&&has_learning(live,id)&&!base.site) {
+                target.site=live.site;
+                target.radius_miles=live.radius_miles;
+            }
+            if(!live.site||!same_station(target,live)||
+               (target.receiver_tag&&receiver!=target.receiver_tag)||
+               (has_learned_data(target)&&receiver!=target.receiver_tag)) {
+                plan.deferred=true;
+                continue;
+            }
+            if(!reset_parent&&!same_learning(disk,base,id)&&!same_learning(disk,live,id))
+                invalid("Observations changed on disk. Reload predictions before saving.");
+            if(!target.receiver_tag)target.receiver_tag=receiver;
+            if(!same_entry(live.observations,base.observations,id)||reset_parent)
+                merge_beacons(target,id,live,reset_parent?nullptr:&base);
+            if(!same_entry(live.adjustments,base.adjustments,id)||reset_parent) {
+                const auto fit=live.adjustments.find(id);
+                if(fit!=live.adjustments.end()) {
+                    const auto prev=target.adjustments.find(id);
+                    if(prev==target.adjustments.end()||fit->second.reference_utc>prev->second.reference_utc)
+                        target.adjustments.insert_or_assign(id,fit->second);
+                } else if(same_entry(target.adjustments,base.adjustments,id))target.adjustments.erase(id);
+            }
+        }
+    }
+    // Account for newer inter-panel validations and explicit rejections.
+    // The exchange itself enforces the original parent/site/radius/tag.
+    exchange.overlay_phases(target,utc,target.adjustments);
+    plan.station=!same_station(target,disk);
+    for(const auto& [id,e]:target.elements) {
+        auto& row=plan.direct[id];
+        const bool replaced=plan.station||!same_entry(target.elements,disk.elements,id);
+        if(const auto samples=target.observations.find(id);samples!=target.observations.end()) {
+            row.samples=static_cast<unsigned>(samples->second.size());
+            const auto gap=std::max(1800.,.4*target.tracking_orbit(id).period_seconds());
+            double last=0;
+            for(const auto& s:samples->second) {
+                if(!row.passes||s.utc-last>gap)++row.passes;
+                last=s.utc;
+            }
+        }
+        if(const auto fit=target.adjustments.find(id);fit!=target.adjustments.end()&&fit->second.reference_utc<=utc)
+            row.validated_utc=fit->second.reference_utc;
+        row.pending_samples=replaced?row.samples!=0:!same_entry(target.observations,disk.observations,id);
+        row.pending_phase=target.adjustments.contains(id)&&(replaced||!same_entry(target.adjustments,disk.adjustments,id));
+        row.pending_withdrawal=!replaced&&disk.adjustments.contains(id)&&!target.adjustments.contains(id);
+    }
+    return plan;
+}
+
+bool commit_predictions(const std::filesystem::path& dir, const PredictionPlan& plan, Predictions disk,
+                        PredictionDraft editor, PredictionDraft legacy, ObservationExchange& exchange, double utc) {
+    if(exchange.simulation())invalid("Cannot save simulated predictions");
+    const auto& saved=plan.accepted;
+    const bool wrote=!save_prediction_changes(dir,saved,disk,utc).empty();
+    exchange.clear_imports();
+    for(const auto& [id,fit]:saved.adjustments)exchange.persisted_phase(saved,id,fit.reference_utc);
+    // Advance compatible histories only after successful publication. Leave
+    // receiver-only tracks and unrelated station contexts in their owners.
+    for(const auto draft:{editor,legacy}) {
+        if(!draft.current||draft.blocked)continue;
+        auto& live=*draft.current;
+        auto& base=*draft.baseline;
+        // A concurrent change to an unrelated orbit is not an editor
+        // import. Leave it for the ordinary watcher to adopt on refresh.
+        for(const auto& [id,e]:saved.elements) {
+            if(!same_entry(live.elements,saved.elements,id)||same_entry(base.elements,saved.elements,id))continue;
+            clear_learning(base,id);
+            base.elements.insert_or_assign(id,e);
+        }
+        if(!same_station(live,saved)||(live.receiver_tag!=saved.receiver_tag&&has_learned_data(saved)))continue;
+        base.site=saved.site;
+        base.radius_miles=saved.radius_miles;
+        base.receiver_tag=saved.receiver_tag;
+        for(const auto& [id,e]:saved.elements) {
+            if(!same_entry(live.elements,saved.elements,id))continue;
+            replace_learning(base,saved,id);
+            if(!same_entry(live.adjustments,saved.adjustments,id))live.validations.erase(id);
+            live.adjustments.erase(id);
+            if(const auto it=saved.adjustments.find(id);it!=saved.adjustments.end())live.adjustments.insert(*it);
+            live.observations.erase(id);
+            if(const auto it=saved.observations.find(id);it!=saved.observations.end())live.observations.insert(*it);
+        }
+    }
+    return wrote;
 }
 
 std::filesystem::path save_validated_prediction_learning(const std::filesystem::path& dir,

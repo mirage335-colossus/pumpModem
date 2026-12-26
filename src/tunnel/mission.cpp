@@ -279,7 +279,7 @@ struct Mission::Impl {
     struct ClockGap {
         decltype(evidence) history;
         decltype(mixed_attempt) attempts;
-        bool dirty;
+        std::set<int> dirty;
     };
     std::optional<ClockGap> clock_gap;
     std::set<int> phase_pending;
@@ -316,7 +316,7 @@ struct Mission::Impl {
     bool changed = false;
     mutable std::map<int, CachedPasses> forecasts;
     std::vector<std::string> warnings;
-    mutable bool learning_dirty = false;
+    std::set<int> dirty_samples;
 
     satellite::Predictions context() const {
         satellite::Predictions data;
@@ -430,7 +430,7 @@ struct Mission::Impl {
         evidence.clear();
         corrections.clear();
         forecasts.clear();
-        learning_dirty = false;
+        dirty_samples.clear();
     }
     void clear_learning(int id) {
         for (auto it = evidence.begin(); it != evidence.end();) {
@@ -446,6 +446,7 @@ struct Mission::Impl {
         shared_rejections.erase(id);
         unpublished.erase(id);
         withdrawals.erase(id);
+        dirty_samples.erase(id);
     }
     int merge(const std::map<int, Elements>& incoming) {
         // Parsing constructs and validates all candidates before publication.
@@ -605,7 +606,7 @@ int Mission::reload(const std::filesystem::path& directory, double utc, bool for
             (!next.contains(id) || next.at(id).verified < fit.verified)) next.insert_or_assign(id, fit);
     }
     if (d.exchange) {
-        for (const auto& [id, verified] : d.store.rejected()) d.exchange->reject(scope, id, verified);
+        for (const auto& [id, verified] : d.store.rejected()) d.exchange->reject(scope, id, verified, false);
         d.exchange->overlay(scope, utc, next, hints, &retirements);
     }
     if (retirements != d.shared_rejections) {
@@ -1042,7 +1043,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         }
     }
     const auto saved = e.recovery.samples();
-    if (saved != e.samples) d.learning_dirty = true;
+    if (saved != e.samples) d.dirty_samples.insert(t->norad);
     e.samples = saved;
     if (d.job.valid()) return result;
     // A second service can supply *different passes* before either
@@ -1135,7 +1136,7 @@ std::optional<double> Mission::last_observation(int norad) const {
 }
 void Mission::suspend_observation_clock() {
     auto& d=*impl_;
-    Impl::ClockGap gap{std::move(d.evidence),std::move(d.mixed_attempt),d.learning_dirty};
+    Impl::ClockGap gap{std::move(d.evidence),std::move(d.mixed_attempt),std::move(d.dirty_samples)};
     reset_observation_clock();
     if (!gap.history.empty()) d.clock_gap.emplace(std::move(gap));
 }
@@ -1147,7 +1148,7 @@ bool Mission::finish_observation_gap(bool continuous) {
     if (restored) {
         d.evidence=std::move(d.clock_gap->history);
         d.mixed_attempt=std::move(d.clock_gap->attempts);
-        d.learning_dirty=d.clock_gap->dirty;
+        d.dirty_samples=std::move(d.clock_gap->dirty);
     }
     d.clock_gap.reset();
     return restored;
@@ -1161,7 +1162,125 @@ void Mission::reset_observation_clock() {
     d.evidence.clear();
     d.mixed_attempt.clear();
     d.curves.clear();
-    d.learning_dirty = false;
+    d.dirty_samples.clear();
+}
+
+satellite::PredictionReview Mission::prediction_review(double utc, const satellite::Predictions* accepted) const {
+    valid_utc(utc);
+    const auto& d = *impl_;
+    satellite::PredictionReview review;
+    if (d.exchange && d.exchange->simulation()) return review;
+    std::map<int, std::vector<double>> complete;
+    for (const auto& t : targets) {
+        const auto it = d.evidence.find(t.id);
+        if (it == d.evidence.end() || it->second.samples.empty()) continue;
+        const auto& e = it->second;
+        auto& row = review[t.norad];
+        row.samples += static_cast<unsigned>(e.samples.size());
+        row.pending_samples = d.dirty_samples.contains(t.norad);
+        for (const auto& sample : e.recovery.samples(satellite::Recovery::History::complete))
+            complete[t.norad].push_back(sample.first);
+    }
+    // Different RF references can observe the same physical pass.
+    for (auto& [id, times] : complete) {
+        std::ranges::sort(times);
+        const double gap = std::max(1800., .4 * d.orbits.at(id).period_seconds());
+        double previous = -gap;
+        for (double time : times) {
+            if (time - previous >= gap) ++review[id].passes;
+            previous = time;
+        }
+    }
+    const auto scope = d.context();
+    for (const auto& [id, fit] : d.corrections) {
+        if (fit.reference_utc > utc || fit.reference_utc <= d.retirement(id) ||
+            (d.exchange && d.exchange->phase_superseded(scope, id, fit))) continue;
+        auto& row = review[id];
+        row.validated_utc = fit.reference_utc;
+        row.pending_phase = d.phase_pending.contains(id) && fit.current(utc) &&
+            (!d.imported.contains(id) || d.imported.at(id).reference_utc <= fit.reference_utc);
+    }
+    for (const auto& [id, fit] : d.seeds) {
+        if (fit.verified > utc || fit.verified <= d.retirement(id)) continue;
+        auto& row = review[id];
+        row.validated_utc = std::max(row.validated_utc, fit.verified);
+        row.pending_orbit = d.unpublished.contains(id) && d.active(id, utc) &&
+            (!d.exchange || d.exchange->owns(scope, id, fit.verified));
+    }
+    for (int id : d.withdrawals)
+        if (satellite::observed_seed_current(id, d.rejected.at(id), utc))
+            review[id].pending_withdrawal = true;
+    for (int id : d.phase_pending)
+        if (!d.corrections.contains(id) && d.rejected_phase.contains(id) &&
+            d.baseline.adjustments.contains(id) &&
+            d.baseline.adjustments.at(id).reference_utc <= d.rejected_phase.at(id))
+            review[id].pending_withdrawal = true;
+    // A staged publication has not changed the live receiver's parents.
+    // Hide incompatible rows until it is saved or discarded.
+    if(accepted)std::erase_if(review,[&](const auto& entry) {
+        const auto id=entry.first;
+        return !accepted->elements.contains(id)||!d.elements.contains(id)||
+               accepted->elements.at(id)!=d.elements.at(id);
+    });
+    return review;
+}
+
+bool Mission::save_predictions(const std::filesystem::path& directory, double utc,
+                               const satellite::Predictions& accepted) {
+    valid_utc(utc);
+    if (!satellite::local_path(directory)) throw std::invalid_argument("Tunnel observations need a local directory");
+    auto& d = *impl_;
+    if (d.exchange && d.exchange->simulation()) return false;
+    finish_learning();
+    if (!learning_changed()) return false;
+    // A newly installed parent cancels only its own learning. A staged
+    // catalog which has not reached disk cannot authorize a dependent fit.
+    reload(directory, utc, true);
+    if (!learning_changed()) return false;
+    if (!d.receiver_tag) throw std::invalid_argument("Tunnel learning needs a receiver binding");
+    const auto& disk = d.baseline;
+    std::erase_if(d.phase_pending, [&](int id) {
+        if (const auto it = d.corrections.find(id); it != d.corrections.end()) {
+            const auto& fit = it->second;
+            const bool saved = disk.site == d.site && disk.radius_miles == d.radius &&
+                disk.receiver_tag == d.receiver_tag && disk.adjustments.contains(id) &&
+                disk.adjustments.at(id).reference_utc >= fit.reference_utc;
+            if (!saved && fit.current(utc) && fit.reference_utc > d.retirement(id)) return false;
+            d.corrections.erase(it);
+            return true;
+        }
+        return !d.rejected_phase.contains(id) || !disk.adjustments.contains(id) ||
+            disk.adjustments.at(id).reference_utc > d.rejected_phase.at(id);
+    });
+    // Only the forced replay above guarantees that these cached disk records
+    // describe this exact directory, parent, station and receiver.
+    std::erase_if(d.withdrawals, [&](int id) {
+        return d.store.rejected().contains(id) && d.store.rejected().at(id) >= d.rejected.at(id);
+    });
+    std::erase_if(d.unpublished, [&](int id) {
+        const auto* model = d.active(id, utc);
+        return !model || (d.store.seeds().contains(id) && d.store.seeds().at(id).verified >= model->verified);
+    });
+    for (const auto* pending : {&d.dirty_samples, &d.phase_pending, &d.withdrawals, &d.unpublished})
+        for (int id : *pending)
+            if (!accepted.elements.contains(id) || !disk.elements.contains(id) ||
+                accepted.elements.at(id) != d.elements.at(id) || disk.elements.at(id) != d.elements.at(id))
+                throw std::runtime_error("Tunnel observations deferred. Reload changed satellite predictions.");
+    const auto conflicts = [&](const satellite::Predictions& catalog) {
+        return (catalog.site && (*catalog.site != d.site || catalog.radius_miles != d.radius)) ||
+               (catalog.receiver_tag && catalog.receiver_tag != d.receiver_tag);
+    };
+    // Sample files and observed orbit pairs have their own receiver scope.
+    // Only a phase event could replace another station's global learning.
+    const bool defer = !d.phase_pending.empty() && (conflicts(accepted) || conflicts(disk));
+    bool wrote = publish_models(directory, utc, !defer);
+    if (!d.dirty_samples.empty()) {
+        std::filesystem::create_directories(directory);
+        save_samples(directory, utc);
+        wrote = true;
+    }
+    if (defer) throw std::runtime_error("Tunnel phase not saved. Match the station, radius and receiver first.");
+    return wrote;
 }
 
 void Mission::save_learning(const std::filesystem::path& file) const {
@@ -1206,27 +1325,24 @@ void Mission::save_learning(const std::filesystem::path& file) const {
     std::filesystem::permissions(staged, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace);
     std::filesystem::create_hard_link(staged, file);
-    impl_->learning_dirty = false;
+    impl_->dirty_samples.clear();
 }
 std::filesystem::path Mission::save_learning(const std::filesystem::path& directory, double utc) const {
     valid_utc(utc);
     if (!satellite::local_path(directory)) throw std::invalid_argument("Tunnel observations need a local directory");
-    using namespace std::chrono;
-    const auto whole = static_cast<std::int64_t>(std::floor(utc));
-    const auto day = floor<days>(sys_seconds{seconds{whole}});
-    const auto date = year_month_day{day};
-    const auto clock = hh_mm_ss{sys_seconds{seconds{whole}} - day};
-    std::ostringstream prefix;
-    prefix << std::setfill('0') << std::setw(4) << int(date.year()) << '-' << std::setw(2) << unsigned(date.month())
-        << '-' << std::setw(2) << unsigned(date.day()) << '-' << std::setw(2) << clock.hours().count()
-        << '_' << std::setw(2) << clock.minutes().count();
     std::filesystem::create_directories(directory);
+    publish_models(directory, utc, true);
+    return save_samples(directory, utc);
+}
+
+bool Mission::publish_models(const std::filesystem::path& directory, double utc, bool include_phase) const {
+    bool wrote = false;
     auto& d = *impl_;
     const auto scope = d.context();
     // Another modem can reject or save a result between a fit and
     // the next polling interval. Do not publish the old result again.
     d.retire_shared_phases(scope);
-    if (!d.phase_pending.empty()) {
+    if (include_phase && !d.phase_pending.empty()) {
         auto checked = scope;
         if (d.baseline.elements.empty()) d.baseline = satellite::load_latest(directory);
         for (int id : d.phase_pending) {
@@ -1248,7 +1364,7 @@ std::filesystem::path Mission::save_learning(const std::filesystem::path& direct
                 checked.finish_validation(id,{});
             }
         }
-        satellite::save_validated_prediction_learning(directory,checked,d.baseline,utc);
+        wrote = !satellite::save_validated_prediction_learning(directory,checked,d.baseline,utc).empty();
         if (d.baseline.site == scope.site && d.baseline.receiver_tag == scope.receiver_tag &&
             d.baseline.radius_miles == scope.radius_miles) {
             for (int id : d.phase_pending) {
@@ -1271,19 +1387,39 @@ std::filesystem::path Mission::save_learning(const std::filesystem::path& direct
     }
     // Each spacecraft gets an independent checked pair. Neither raw bursts
     // nor a phase-only fit can be mistaken for new mean elements.
-    for (const int id : d.withdrawals) {
-        if (satellite::observed_seed_current(id, d.rejected.at(id), utc))
-            d.store.reject(directory, scope, id, d.rejected.at(id), utc);
+    // A partial I/O failure must leave only uncommitted events to retry.
+    while (!d.withdrawals.empty()) {
+        const int id = *d.withdrawals.begin();
+        const double verified = d.rejected.at(id);
+        if (satellite::observed_seed_current(id, verified, utc)) {
+            d.store.reject(directory, scope, id, verified, utc);
+            wrote = true;
+        }
+        d.withdrawals.erase(id);
     }
-    d.withdrawals.clear();
-    for (const int id : d.unpublished) {
-        if (const auto* model = d.active(id, utc)) {
-            if (d.exchange && !d.exchange->owns(scope, id, model->verified)) continue;
+    while (!d.unpublished.empty()) {
+        const int id = *d.unpublished.begin();
+        if (const auto* model = d.active(id, utc); model &&
+            (!d.exchange || d.exchange->owns(scope, id, model->verified))) {
             d.store.save(directory, scope, {{id, *model}}, utc);
             if (d.exchange) d.exchange->persisted(scope, id, model->verified);
+            wrote = true;
         }
+        d.unpublished.erase(id);
     }
-    d.unpublished.clear();
+    return wrote;
+}
+
+std::filesystem::path Mission::save_samples(const std::filesystem::path& directory, double utc) const {
+    using namespace std::chrono;
+    const auto whole = static_cast<std::int64_t>(std::floor(utc));
+    const auto day = floor<days>(sys_seconds{seconds{whole}});
+    const auto date = year_month_day{day};
+    const auto clock = hh_mm_ss{sys_seconds{seconds{whole}} - day};
+    std::ostringstream prefix;
+    prefix << std::setfill('0') << std::setw(4) << int(date.year()) << '-' << std::setw(2) << unsigned(date.month())
+        << '-' << std::setw(2) << unsigned(date.day()) << '-' << std::setw(2) << clock.hours().count()
+        << '_' << std::setw(2) << clock.minutes().count();
     int highest = -1;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (const auto key = learning_key(entry.path().filename().string()); key && key->first == prefix.str())
@@ -1453,7 +1589,7 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
         }
         evidence.track.recheck_saved_arc();
     }
-    if (!incremental) impl_->learning_dirty = false;
+    if (!incremental) impl_->dirty_samples.clear();
     return count;
 }
 std::size_t Mission::load_learning_directory(const std::filesystem::path& directory, double as_of) {
@@ -1498,6 +1634,6 @@ std::size_t Mission::load_learning_directory(const std::filesystem::path& direct
     }
     return count;
 }
-bool Mission::learning_changed() const { return impl_->learning_dirty || !impl_->phase_pending.empty() || !impl_->unpublished.empty() || !impl_->withdrawals.empty(); }
+bool Mission::learning_changed() const { return !impl_->dirty_samples.empty() || !impl_->phase_pending.empty() || !impl_->unpublished.empty() || !impl_->withdrawals.empty(); }
 
 } // namespace datapump::tunnel

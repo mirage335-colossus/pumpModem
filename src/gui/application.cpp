@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "prediction_manager.hpp"
 #include "transceiver.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
@@ -268,12 +269,15 @@ struct Application::Impl {
     }
     ui::FieldState prediction_sources{.selected="all",.options={
         {"all","All signals"},{"direct","Spacecraft references"},{"traffic","Relay traffic"}}};
-    ui::FieldState prediction_summary,legacy_save_status;
-    void refresh_manager() {
-        prediction_summary.text=matrix_controller.prediction_summary();
-        legacy_save_status.text=legacy_controller.can_save_predictions()?
-            "Save the applied Legacy station and verified observations.":
-            "Available after applying a Legacy station. Save or reload pending orbit imports first.";
+    ui::FieldState prediction_summary,prediction_save_status;
+    bool review_after_stop=false;
+    void refresh_manager(bool save=false) {
+        review_after_stop=draining()||tunnel_controller.running();
+        const auto report=manage_predictions(matrix_controller.prediction_draft(),legacy_controller.prediction_draft(),
+                                             tunnel_controller.prediction_draft(),*models,host_utc(),save);
+        prediction_summary.text=report.table;
+        prediction_save_status.text=report.status;
+        if(save)matrix_controller.prediction_receipt(report.receipt);
         ++presentation_revision;
     }
     bool recovering() const {return fast_mode.selected=="recovery";}
@@ -605,6 +609,7 @@ bool Application::tick() {
     if(impl_->predictions()&&!closing()&&!impl_->draining()) {
         if(now<impl_->next_presentation)return false;
         impl_->tunnel_controller.poll(impl_->started_session&&!impl_->station.radio_audio());
+        if(impl_->review_after_stop&&!impl_->tunnel_controller.running())impl_->refresh_manager();
         impl_->next_presentation=now+std::chrono::milliseconds(200);
         return true;
     }
@@ -1117,13 +1122,10 @@ void Application::activate(ui::Command command) {
     if(closing()||impl_->screensaver())return;
     if(impl_->predictions()) {
         if(!enabled(command))return;
-        if(command==ui::Command::legacy_sat_save) {
-            impl_->legacy_save_status.text=impl_->legacy_controller.save_predictions();
-            ++impl_->presentation_revision;
-        } else {
-            impl_->matrix_controller.activate(command);
-            impl_->refresh_manager();
-        }
+        if(command!=ui::Command::satellite_save)impl_->matrix_controller.activate(command);
+        if(command==ui::Command::satellite_reload&&!impl_->models->pending_imports())
+            impl_->legacy_controller.reload_predictions();
+        impl_->refresh_manager(command==ui::Command::satellite_save);
         return;
     }
     if(impl_->recovering()||recovery_command(command)) {
@@ -1736,7 +1738,7 @@ const ui::FieldState& Application::field(ui::Field field) const {
     if(Transceiver::owns(field))return impl_->station.field(field);
     if(field==ui::Field::prediction_sources)return impl_->prediction_sources;
     if(field==ui::Field::prediction_summary)return impl_->prediction_summary;
-    if(field==ui::Field::prediction_legacy_status)return impl_->legacy_save_status;
+    if(field==ui::Field::prediction_save_status)return impl_->prediction_save_status;
     if(field==ui::Field::fast_mode) {
         auto& mode=impl_->monitor_confirmation==Clock::time_point{}?impl_->fast_mode:impl_->monitor_choice;
         if(auto i=std::ranges::find(mode.options,"predictions",&ui::Option::id);i!=mode.options.end())
@@ -1799,11 +1801,11 @@ bool Application::enabled(ui::Command command) const {
         if(page()==ui::Page::predictions_matrix)
             return command==C::satellite_reset_learning&&impl_->matrix_controller.enabled(command);
         if(page()!=ui::Page::predictions_files)return false;
-        if(command==C::legacy_sat_save)return impl_->legacy_controller.can_save_predictions();
+        if(command==C::satellite_save&&impl_->tunnel_controller.running())return false;
         return (command==C::satellite_open||command==C::satellite_load||command==C::satellite_reload||
                 command==C::satellite_save)&&impl_->matrix_controller.enabled(command);
     }
-    if(command==C::legacy_sat_save||(command>=C::satellite_open&&command<=C::satellite_save))return false;
+    if(command>=C::satellite_open&&command<=C::satellite_save)return false;
     if((command==ui::Command::recovery_save||command==ui::Command::recovery_discard)&&
        impl_->recovery_view!=ui::Command::recovery_show_predictions)
         return false;
@@ -1967,6 +1969,7 @@ void Application::select_page(ui::Page page) {
     if(impl_->predictions()) {
         if(page_visible(page)&&impl_->page!=page) {
             impl_->page=page;
+            impl_->refresh_manager();
             ++impl_->mode_generation;
             ++impl_->presentation_revision;
             impl_->next_presentation={};

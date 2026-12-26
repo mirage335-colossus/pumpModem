@@ -82,8 +82,8 @@ stopped.
    negative longitude for locations west of Greenwich. Use
    **Satellite Predictions → Files → Reload predictions**
    to explicitly reload the shared orbit files. **Apply** applies station edits for this session and refreshes
-   the shared data in its station context. Use **Satellite Predictions → Files → Save Legacy observations** to keep the applied station and changes
-   to live beacon measurements and fits. Matrix and Tunnel read the same directory. Neither modem
+   the shared data in its station context. Use **Satellite Predictions → Files → Save predictions** to keep the applied station and changes
+   to live beacon measurements and fits alongside eligible Matrix and Tunnel updates. No modem
    downloads orbital data. See [updating, reloading and undoing predictions](matrix-satellite.md#import-and-save-local-predictions).
 3. Select an operation. Click a satellite or use **Auto**. Normally Auto
    takes the highest eligible pass and stays with it above **Min. elevation**.
@@ -290,7 +290,7 @@ The [maintenance survey](matrix-satellite.md#automatic-observation-between-matri
 also checks BPSK and FM centers and both TO-108 reference frequencies.
 It tests motion over multiple passes. A single hit cannot identify the
 satellite or confirm that its transponder works. A checked whole orbit can guide both live schedulers.
-**Satellite Predictions → Files → Save Legacy observations** writes matching TLE and precise GP KVN files under
+**Satellite Predictions → Files → Save predictions** writes matching TLE and precise GP KVN files under
 `observed/` with a separate numeric scope record. The schedules refresh
 automatically as compatible updates arrive. Auxiliary phase estimates and
 FT tracking corrections stay local to reception. The [Auto clock

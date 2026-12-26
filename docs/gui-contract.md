@@ -22,12 +22,14 @@ or operating the radio. Entering it releases the passive Tunnel receiver.
 First finish or stop an active Tunnel send, probe run or test, or cancel
 an armed Matrix transmission.
 
-* **Files** shows the shared directory and orbit table. Import one or more
-  satellites from a local file or paste. **Save predictions** keeps staged
-  elements, Matrix station changes and live learning. **Reload predictions**
-  replaces unsaved changes with the local files. Resolve pending imports
-  before using **Save Legacy observations** to keep the Legacy station and
-  checked observations.
+* **Files** shows the shared directory and one row per spacecraft. Import
+  from a local file or paste. **Save predictions** keeps the staged orbits,
+  the latest applied station and eligible live observations from Matrix,
+  Legacy and Satellite Tunnel together. The button works even with automatic
+  saving off. **Reload predictions** discards staged imports and Matrix
+  station edits and refreshes the shared parents. It does not clear the
+  stopped Tunnel receiver or unapplied Legacy edits. See
+  [what the review and save include](matrix-satellite.md#save-reload-or-undo-changes).
 * **Satellite Matrix** selects which signals Matrix and Legacy survey during
   passive maintenance. **Reset Matrix learning** acts on the indicated live
   or simulated source. Tracking and message operation stay on the modem pages.

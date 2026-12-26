@@ -130,7 +130,7 @@ enum class Field {
     tunnel_test_to_fail, tunnel_suite_results, tunnel_sim_pass, tunnel_blocked_edges,
     tunnel_acquisition, tunnel_probes, tunnel_prior_quiet, retired_tunnel_converter, tunnel_clock_status, tunnel_monitor_echo,
     tunnel_place, tunnel_peer, tunnel_area, tunnel_country, tunnel_region, tunnel_place_filter, tunnel_matches, satellite_tx_status,
-    prediction_summary, prediction_sources, prediction_legacy_status,
+    prediction_summary, prediction_sources, prediction_save_status,
     simple_mode, legacy_sat_orbit, legacy_sat_radius, tunnel_radius, screensaver_terrain, count
 };
 enum class Command {
@@ -187,7 +187,7 @@ enum class Command {
     legacy_fill_practice, legacy_sending_check,
     satellite_set_site, satellite_open, satellite_load, satellite_reload, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, retired_satellite_show_gpredict, satellite_show_model,
     satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx,
-    legacy_sat_apply, legacy_sat_save, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
+    legacy_sat_apply, legacy_sat_listen, legacy_sat_satellites, legacy_sat_passes, legacy_sat_setup, legacy_sat_full_map,
     legacy_scan_add, legacy_scan_group, legacy_scan_remove, legacy_scan_clear, legacy_scan_start,
     satellite_show_calibration, satellite_reset_calibration, satellite_follow,
     legacy_use_cq, legacy_use_73,

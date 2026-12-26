@@ -49,15 +49,15 @@ void add_prediction_controls(std::vector<Control>& result) {
     };
     auto info=[&](int y,const char* text) {item(Kind::label,F::count,{0,y,1200,22},text);};
     auto summary=[&](int y) {
-        item(Kind::text,F::prediction_summary,{0,y,1200,724-y},"Orbital elements · shared by all satellite modems",
-            "One entry per spacecraft. Import updates only the matching satellites. Reopen Files to refresh the list.");
+        item(Kind::text,F::prediction_summary,{0,y,1200,724-y},"Shared predictions · Est km for published orbit · Beacons and Tunnel show samples / passes",
+            "Estimated displacement of the published orbit before local corrections. A dash means no matching validation. Measurements alone do not validate an orbit.");
     };
     item(Kind::text,F::satellite_directory,{0,24,792,28},"Shared predictions directory",
          "Local files only. The separate update script can add dated predictions here.").byte_limit=32768;
     button({802,24,196,28},C::satellite_reload,"Reload predictions",
            "Discard unsaved imports and Matrix station edits. Load the latest valid updates from the shared folder.");
     button({1008,24,192,28},C::satellite_save,"Save predictions",
-           "Save imported orbits and Matrix station updates. Numerical orbit updates include TLE and GP KVN.");
+           "Save imports, the applied station and eligible live improvements from Matrix, Legacy and Tunnel. Orbit pairs include TLE and GP KVN.");
     auto& paste=item(Kind::text,F::satellite_import,{0,84,792,100},"Paste Gpredict .sat, TLE or GP KVN",
                      "Import validates known satellites and applies them in memory. Choose Save predictions to keep them.");
     paste.multiline=paste.scrollable=paste.tab_navigation=true;
@@ -65,9 +65,7 @@ void add_prediction_controls(std::vector<Control>& result) {
     button({802,84,196,28},C::satellite_open,"Open file…","Validate and import a local .sat, TLE or GP KVN file.");
     button({1008,84,192,28},C::satellite_load,"Import paste","Apply only the matching satellites in memory.");
     item(Kind::text,F::satellite_feedback,{802,120,398,64},"File status").hide_label=true;
-    button({0,195,262,28},C::legacy_sat_save,"Save Legacy observations",
-           "Save the station and checked observations from Legacy. Save or reload any pending orbit imports first.");
-    item(Kind::text,F::prediction_legacy_status,{272,195,928,44},"Legacy observation status").hide_label=true;
+    item(Kind::text,F::prediction_save_status,{0,195,1200,44},"Shared save status").hide_label=true;
     summary(266);
 
     page=Page::predictions_matrix;

@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/satellite/prediction_review.hpp"
 #include "../ui_contract.hpp"
 #include "../scan_station.hpp"
 #include "../oscillator_access.hpp"
@@ -47,8 +48,8 @@ public:
     void radio_page(bool,bool time_page=false);
     void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void survey_sources(satellite::SurveySources);
-    bool can_save_predictions() const;
-    std::string save_predictions();
+    void reload_predictions();
+    satellite::PredictionDraft prediction_draft();
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence*);
     void set_ft_intensive(bool);

@@ -1,4 +1,5 @@
 #pragma once
+#include "datapump/satellite/prediction_review.hpp"
 #include "satellite_map.hpp"
 #include "satellite_beacon_recovery.hpp"
 #include "../satellite_scale.hpp"
@@ -109,13 +110,16 @@ public:
     }
     void toggle_tracking();
     void apply();
-    bool can_save_predictions() const {
-        return initialized_&&!observing_&&!screensaver_&&!dirty_&&!ft_station_&&!scan_&&baseline_valid_&&
-            (!models_||!models_->pending_imports())&&
-            (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&!hardware_.monitor->transmit_ready()));
+    void reload_predictions() {
+        if(initialized_&&!visible_&&!dirty_&&!screensaver_&&!ft_station_&&!scan_)reload();
     }
-    void save_predictions() {if(visible_)save_for_manager();}
-    std::string save_for_manager();
+    satellite::PredictionDraft prediction_draft() {
+        if(!initialized_||screensaver_||observing_)return {};
+        if(dirty_||ft_station_||scan_||!baseline_valid_||
+           (hardware_.monitor&&(hardware_.monitor->physical_ptt()||hardware_.monitor->transmit_ready())))
+            return {.blocked=true};
+        return {&predictions_,&baseline_,site_chosen_};
+    }
     void exchange(std::shared_ptr<satellite::ObservationExchange> models) {
         models_=models;
         survey_.exchange(std::move(models));

@@ -989,6 +989,12 @@ void Controller::stop() {
     p.refresh();
 }
 bool Controller::running() const {return impl_->busy();}
+tunnel::Mission* Controller::prediction_draft() {
+    auto& p=*impl_;
+    if(!p.visible||!p.managing||p.busy())return nullptr;
+    // Simulations and map previews have separate, non-publishing missions.
+    return &p.memory.mission;
+}
 const ui::FieldState& Controller::field(F id) const {return impl_->f(id);}
 void Controller::edit(F id,std::string text) {
     auto& p=*impl_;

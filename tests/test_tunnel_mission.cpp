@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <iomanip>
@@ -238,15 +239,66 @@ int main() try {
     const auto passes = satellite::predict_passes(rs, mission.station(), utc, 86400., {}, 5);
     check(!passes.empty(), "No direct-reference fixture pass");
     const double begin = passes.front().peak_utc - 65.;
+    Mission manual, superseded, simulated;
+    for (auto* receiver : {&manual, &superseded, &simulated}) {
+        receiver->station(mission.station());
+        receiver->receiver(mission.receiver());
+        receiver->exchange(std::make_shared<satellite::ObservationExchange>());
+    }
+    simulated.exchange(std::make_shared<satellite::ObservationExchange>()->imports_only());
     for (int n = 0; n < 26; ++n) {
         const double at = begin + n * 5.;
         const auto position = rs.at(at, mission.station());
         if (!position || position->elevation_deg < 0) continue;
-        mission.observe({"rs-44-cw", at, 435605000. * (1. - position->range_rate_km_s / 299792.458) + 42., {}, {}});
+        for (auto* receiver : {&mission, &manual, &superseded, &simulated})
+            receiver->observe({"rs-44-cw", at, 435605000. * (1. - position->range_rate_km_s / 299792.458) + 42., {}, {}});
     }
     check(mission.observation_count("rs-44-cw") >= 3 && mission.observation_count("rs-44-cw") <= 16 &&
           !mission.correction(44909, begin + 200) && mission.learning_changed(), "Single-pass learning policy wrong");
     const auto original_count = mission.observation_count("rs-44-cw");
+    {
+        Scratch manager;
+        const double now = begin + 200.;
+        auto baseline = satellite::load_latest(manager.path);
+        check(simulated.learning_changed() && simulated.prediction_review(now).empty() &&
+              !simulated.save_predictions(manager.path, now, baseline) && std::filesystem::is_empty(manager.path),
+              "Simulated observations reached the live Tunnel manager");
+        const auto row = manual.prediction_review(now).at(44909);
+        check(row.samples == original_count && row.pending_samples && !row.pending_orbit &&
+              !row.pending_phase && row.validated_utc == 0 && std::filesystem::is_empty(manager.path),
+              "Manager confused pending Tunnel samples with a verified fit or saved on review");
+        auto mismatched = baseline;
+        mismatched.elements.erase(44909);
+        check(!manual.prediction_review(now,&mismatched).contains(44909)&&
+              manual.prediction_review(now,&baseline).at(44909).samples==original_count,
+              "Import preview reused or destroyed Tunnel evidence from a different parent");
+        rejects([&] { manual.save_predictions(manager.path, now, mismatched); },
+                "Tunnel saved numeric evidence without the accepted parent");
+        check(manual.learning_changed() && std::filesystem::is_empty(manager.path),
+              "A failed Tunnel save lost pending evidence or wrote an event");
+        check(manual.save_predictions(manager.path, now, baseline) && !manual.learning_changed() &&
+              !manual.prediction_review(now).at(44909).pending_samples &&
+              !manual.save_predictions(manager.path, now, baseline),
+              "Manual Tunnel save missed numeric learning or repeated a clean save");
+        Mission replay;
+        replay.station(manual.station());
+        replay.receiver(manual.receiver());
+        check(replay.load_learning_directory(manager.path, now) == original_count &&
+              !replay.save_predictions(manager.path, now, baseline) &&
+              std::distance(std::filesystem::directory_iterator(manager.path),
+                            std::filesystem::directory_iterator{}) == 1,
+              "Saved Tunnel samples did not replay once as clean evidence");
+
+        auto replacement = rs.gp();
+        replacement.epoch_utc += 86400.;
+        auto edited = baseline;
+        check(satellite::import_elements(edited, satellite::gp_kvn(replacement)) == 1,
+              "Could not prepare a replacement Tunnel parent");
+        satellite::save_prediction_changes(manager.path, edited, baseline, now);
+        check(!superseded.save_predictions(manager.path, now, satellite::load_latest(manager.path)) &&
+              !superseded.learning_changed() && superseded.observation_count("rs-44-cw") == 0,
+              "Changed parent republished obsolete Tunnel measurements or reported an empty save");
+    }
     check(!mission.observe({"rs-44-cw", begin + 500, 400000000., {}, {}}).validated &&
           mission.observation_count("rs-44-cw") == original_count, "Out-of-band observation changed learning");
     const auto learning = mission.save_learning(scratch.path, utc);

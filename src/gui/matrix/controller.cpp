@@ -4382,8 +4382,12 @@ void Controller::predictions_page(bool shown) {
 void Controller::survey_sources(satellite::SurveySources sources) {
     impl_->satellites.survey_sources(sources);
 }
-std::string Controller::prediction_summary() const {
-    return impl_->satellites.prediction_summary();
+satellite::PredictionDraft Controller::prediction_draft() {
+    return impl_->satellites.prediction_draft();
+}
+void Controller::prediction_receipt(std::string receipt) {
+    impl_->fields[index(Field::satellite_feedback)].text=std::move(receipt);
+    ++impl_->revision;
 }
 bool Controller::has_map_spots() const {return impl_->satellites.has_map_spots();}
 void Controller::clear_map_spots() {

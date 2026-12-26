@@ -3,6 +3,7 @@
 #include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/orbital_files.hpp"
+#include "datapump/satellite/prediction_review.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -167,6 +168,11 @@ public:
     std::size_t load_learning_directory(const std::filesystem::path& directory,
         double as_of_utc = std::numeric_limits<double>::quiet_NaN());
     bool learning_changed() const;
+    // Stopped live receiver only. The manager supplies the accepted catalog
+    // after committing any imports. This path never publishes catalog edits.
+    satellite::PredictionReview prediction_review(double utc, const satellite::Predictions* accepted=nullptr) const;
+    bool save_predictions(const std::filesystem::path& directory, double utc,
+                          const satellite::Predictions& accepted);
     // Export only this catalog's numeric elements, without observations,
     // station data or a locally corrected trajectory.
     satellite::OrbitalFiles export_elements() const;
@@ -193,6 +199,8 @@ public:
     void suspend_observation_clock();
     bool finish_observation_gap(bool continuous);
 private:
+    bool publish_models(const std::filesystem::path&, double utc, bool include_phase) const;
+    std::filesystem::path save_samples(const std::filesystem::path&, double utc) const;
     bool ambiguous(const AcquisitionTarget&, double utc, double rf) const;
     std::size_t restore(const std::filesystem::path&, double as_of_utc, bool incremental);
     struct Impl;

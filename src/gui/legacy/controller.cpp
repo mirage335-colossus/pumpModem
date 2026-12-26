@@ -2547,11 +2547,12 @@ void Controller::select(F field,std::string value) {
 void Controller::survey_sources(satellite::SurveySources sources) {
     impl_->satellites.survey_sources(sources);
 }
-bool Controller::can_save_predictions() const {
-    return !transmitting()&&!reviewing_distress()&&impl_->satellites.can_save_predictions();
+void Controller::reload_predictions() {
+    if(!transmitting()&&!reviewing_distress())impl_->satellites.reload_predictions();
 }
-std::string Controller::save_predictions() {
-    return impl_->satellites.save_for_manager();
+satellite::PredictionDraft Controller::prediction_draft() {
+    if(transmitting()||reviewing_distress())return {.blocked=true};
+    return impl_->satellites.prediction_draft();
 }
 void Controller::exchange(std::shared_ptr<satellite::ObservationExchange> models) {
     impl_->satellites.exchange(std::move(models));

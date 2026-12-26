@@ -2231,6 +2231,27 @@ void prediction_controls(const std::filesystem::path& root) {
           "a file preview wrote an unsaved satellite update");
     app.activate(action(C::satellite_reload,P::predictions_files));
     check(feedback.find("Reloaded")!=std::string::npos,"shared prediction reload failed · "+feedback);
+    const auto& summary=app.field(F::prediction_summary).text;
+    const auto& review=app.field(F::prediction_save_status).text;
+    check(summary.find("ISS")!=std::string::npos&&summary.find("RS-44")!=std::string::npos&&
+          summary.find("Validated UTC")!=std::string::npos&&summary.find("Est km")!=std::string::npos&&
+          summary.find("Beacons   Tunnel")!=std::string::npos&&review.find("Tunnel")!=std::string::npos,
+          "Shared review omitted evidence or a modem · "+review);
+    app.edit(paste,elements.line1+"\n"+elements.line2);
+    app.activate(load);
+    check(summary.find("import")!=std::string::npos&&
+          review.find("Unsaved changes for 1 satellite")!=std::string::npos,
+          "Staged import missing from shared review · "+review);
+    const auto& save=action(C::satellite_save,P::predictions_files);
+    check(std::ranges::count_if(ui::console_screen(),[](const auto& c) {
+        return c.page==P::predictions_files&&c.kind==ui::Kind::action&&std::string_view(c.label).starts_with("Save");
+    })==1,"Files must have exactly one save action");
+    app.activate(save);
+    check(feedback.find("Saved predictions")!=std::string::npos&&review.find("No pending")!=std::string::npos&&
+          summary.find("import")==std::string::npos&&load_latest(prediction_directory()).elements.at(44909).line1==elements.line1,
+          "Unified action failed to commit and refresh · "+feedback+" / "+review);
+    app.activate(save);
+    check(feedback.find("No new")!=std::string::npos,"Unchanged save was not a no-op · "+feedback);
     app.close();
 }
 void application() {

@@ -2093,12 +2093,35 @@ identical update already on disk. Check the station and elements first.
 Changing the station or receiver invalidates earlier fits. Turning saving
 off pauses future automatic writes and leaves existing files intact.
 
-**Save predictions** on **Satellite Predictions → Files** appends only changes
-since the shared snapshot loaded. Legacy’s validated prediction updates are also saved from this
-page. Apply Legacy station edits before saving those changes. Published elements, station changes and live
-learning go into separate files, so one save can create several. Saving
-again with no changes to those records writes nothing. You can still
-export a checked orbit again. Simulation results stay out of the files. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
+On **Satellite Predictions → Files**, use **Save predictions** once for
+Matrix, Legacy and Satellite Tunnel. Apply Legacy station edits first.
+The latest applied station takes precedence. Saving does not require a
+return to the originating modem or enabling automatic file saving.
+
+* **Est km** estimates displacement of the published orbit at review time,
+  before local corrections. It uses the forecast aging model and any
+  larger disagreement between publications. It is a search allowance,
+  not a measured position error.
+* **Beacons** and **Tunnel** each show retained samples / passes. The
+  first column combines compatible Matrix and Legacy beacon measurements.
+  Tunnel counts complete arcs for its pass total. Counts alone cannot
+  validate a prediction.
+* **Validated UTC** gives the latest available successful phase or orbit
+  check for that parent, to the minute. A dash means none is available.
+  Check the operating modem for applicability at the current receiver.
+* **Unsaved** identifies imports, measurements, phase changes, checked
+  orbits and retirements. The summary above the table also flags station
+  changes. Reviewing the page does not write files.
+
+The shared editor installs imports before dependent observations. A change
+to one parent invalidates its old evidence only. Direct measurements merge
+only for the same parent, site, radius and receiver. Checked orbits keep
+their original receiver scope and validation rules. Simulation, message
+content and relative FT tracks stay out of the files. Each publication,
+station change or learning event is independent. A partial failure can
+leave earlier events saved. Check the remaining changes and retry after
+resolving the reported problem. Saving again without changes writes
+nothing. A new orbital publication consists of `-TLE.tle` and `-OMM.kvn`
 companions. Station changes and local corrections remain separate
 `.satpred` events, marked `DATAPUMP-STATION 1` or `DATAPUMP-LEARNING 2`.
 The reader also accepts older `DATAPUMP-SATELLITES 1` snapshots and
