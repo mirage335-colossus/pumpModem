@@ -15,7 +15,14 @@ bool valid_line(std::string_view s, char number, int norad) {
     if (s.size() != 69 || s[0] != number || s[1] != ' ' ||
         s[68] < '0' || s[68] > '9') return false;
     int id = 0;
-    for (std::size_t i = 2; i < 7; ++i) {
+    std::size_t start=2;
+    if(norad>=100000) {
+        constexpr std::string_view alpha5="ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const auto prefix=alpha5.find(s[start++]);
+        if(prefix==alpha5.npos)return false;
+        id=10+static_cast<int>(prefix);
+    }
+    for (std::size_t i = start; i < 7; ++i) {
         if (s[i] < '0' || s[i] > '9') return false;
         id = id * 10 + s[i] - '0';
     }
@@ -41,7 +48,7 @@ int main() {
         {43700,{2400250000.0,10489750000.0}}, {39444,{435140000,145960000}},
         {24278,{145950000,435850000}}, {44881,{435280000,145925000}}
     };
-    if (modes.size() != expected.size() || elements.size() != 10) return 1;
+    if (modes.size() != expected.size() || elements.size() != 12 || !elements.contains(59112) || !elements.contains(101098)) return 1;
     const std::map<std::string_view, std::pair<double,double>> widths_and_beacons{
         {"RS-44 V/u",{60000,435605000}}, {"JO-97 U/v",{20000,0}},
         {"QO-100 NB",{500000,10489500000.0}}, {"AO-7 A",{100000,29502000}},
@@ -50,7 +57,8 @@ int main() {
         {"LASARsat CW",{0,436925000}}, {"SO-50 FM",{0,0}}, {"ISS FM",{0,0}}
     };
     std::set<std::string_view> names;
-    std::set<int> used;
+    // SONATE-2 and AO-129 have only Tunnel profiles. The ISS is shared.
+    std::set<int> used{59112,101098};
     for (const auto& m : modes) {
         if (m.geostationary() != (m.norad == 43700)) return 12;
         if (!names.insert(m.name).second || !expected.contains(m.name) ||
@@ -90,8 +98,8 @@ int main() {
         }
         // This executable deliberately uses the production snapshot. Keep a
         // dated floor so a fixture or stale fallback cannot silently pass.
-        const Orbit orbit(tle.line1,tle.line2);
-        if(orbit.norad()!=id || orbit.epoch_utc()<1797724800.) {
+        const Orbit orbit(tle);
+        if(orbit.norad()!=id || orbit.epoch_utc()<1798070400.) {
             std::cerr<<"Stale production elements for "<<id<<'\n';
             return 9;
         }
@@ -100,7 +108,7 @@ int main() {
            !std::isfinite(position->range_rate_km_s)) return 10;
     }
     const auto& rs=elements.at(44909);
-    const Orbit rs44(rs.line1,rs.line2);
+    const Orbit rs44(rs);
     const Site cedar{30.5129,-97.8187,0};
     const double epoch=rs44.epoch_utc();
     const auto passes=predict_passes(rs44,cedar,epoch,86400.);

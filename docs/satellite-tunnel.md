@@ -81,11 +81,21 @@ length fields and text handling give insufficient evidence for transparent
 regeneration of these fixed analog codewords. Enabling that radio path
 requires its own waveform, tested regeneration model, verified length limits
 and payload-only acquisition. No terrestrial digipeater with verified regional
-coverage and return behavior was included. The Tunnel catalog is independent
-of Matrix and Legacy. Geometric visibility and the horizon footprint do not
+coverage and return behavior was included. Tunnel selects its own radio
+services from the shared orbital catalog. Geometric visibility and the horizon footprint do not
 establish activation or successful coverage.
 
 ## Offline prediction maintenance
+
+Tunnel uses the same [published elements and incremental updates](matrix-satellite.md#get-published-elements-or-import-a-single-satellite)
+as Matrix and Legacy. The common folder is normally
+`~/.local/share/datapump/satellites-predictions` on Linux. One update can
+replace just one spacecraft. Tunnel propagates the best available numbers
+directly, including epoch and drag. A matching OMM KVN file can supply extra
+digits beyond the TLE. See [compiled GP sources and historical comparisons](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
+The idle preview checks for changes every three seconds. Monitoring checks
+every two seconds and replays the files when arming a send. Removing a
+companion or replacing a publication can withdraw a local solution.
 
 Set the receiving site, select **IC-7100 USB** and leave **Listen** running.
 **Auto** chooses among compatible packet relays. Monitoring collects numeric
@@ -126,8 +136,18 @@ the monitored channel. A count alone does not establish a usable orbit.
 The [shared orbit fitter](../src/satellite/fitting.cpp) requires moving RF
 and at least three training passes plus two later checks. It freezes the
 frequency offset before either check. A model must improve both predictions.
+Two services on one spacecraft can contribute different passes to the
+same fit. Each has a separate frequency bias, with training and independent
+later checks for each service. Simultaneous observations count as one pass.
+A failed check on either frequency vetoes the candidate. This lets an ISS
+voice carrier and a UHF packet carrier, or SONATE-2 CW and APRS, support
+a common orbit even when neither service alone supplies five passes.
+
 A short series may use the exact positive parent BSTAR up to 0.001 when both
-checks support it. Estimation of new drag retains the tighter 0.0002 ceiling.
+checks support it. If training spans more than two days and the initial
+zero-drag fit fails, the solver retries with this fixed drag term before the
+wide phase search. Both later passes must still qualify independently.
+Estimation of new drag retains the tighter 0.0002 ceiling.
 Tunnel can also confirm an unchanged publication at least six days old when
 each arc spans at least 80 Hz and agrees to under 3.91 Hz RMS. Its original
 epoch stays intact. A receive offset applies only to the measured downlink.
@@ -137,21 +157,38 @@ same checked trajectory. An orbit change requires review of an armed plan.
 
 A local orbit for ISS, SONATE-2 or AO-129 expires two days after verification.
 Renewal requires two subsequent moving arcs with at least six samples over
-40 seconds, more than 80 Hz excursion and under 10 Hz RMS on each. A later
+40 seconds, more than 80 Hz excursion and under 10 Hz RMS on each.
+A sparse FM pass with at least three measurements spanning 70 seconds,
+over 80 Hz excursion and under 6 Hz RMS earns half as much credit. A pass
+that later becomes dense counts once. A later
 arc exceeding 30 Hz RMS with at least four samples over 15 seconds retires
 the fit. Uncorrected elements remain limited to seven days for live TX.
-The approved exchange must fit within the prediction's validity. A missed
+After expiry, the last verified trajectory can help aim the receiver and
+initialize a new fit for up to 14 days from its original check. A frozen
+trajectory may regain validity only after fresh checks on separate passes
+after expiry. Its original carrier bias is held fixed. A provisional model
+of rapidly changing motion can also guide short-term reception. Neither
+kind of hint authorizes transmission. An independently rejected fit
+cannot serve as a hint. The approved exchange must fit within the
+prediction's validity. A missed
 activation, a maneuver or a large prediction error can prevent acquisition.
 Keep [offline updates](matrix-satellite.md#import-and-save-local-predictions)
 available when possible. Data Pump itself makes no network requests.
 
 The Screensaver automatic file saving preference controls writes. With saving
-off, learning remains in memory for this radio and site during the session.
+off, compatible modems can still share checked orbits and validated direct
+beacon phase corrections in the same application session. This requires
+the same receiver, site, altitude, uncertainty radius and full parent GP.
+The station must be precise or have at most five miles of uncertainty.
+Different radios and frequencies do not inherit one another's carrier bias.
 With saving on, the shared `satellites-predictions/observed/` directory gets
 a timestamped TLE, higher-precision OMM KVN and numeric context together for
 each verified orbit. The same parent elements, receiver, site and station
 radius must match. A compatible modem can consume the same checked prediction.
-A rejection event supersedes the corresponding fit. Bounded `.tunnelobs`
+A rejection event supersedes the corresponding fit. After a compatible
+modem has saved a checked orbit or timing correction, the file controls
+its lifetime. Withdrawing it cannot uncover an older unsaved copy in Tunnel
+or the Recovery map. Bounded `.tunnelobs`
 snapshots in the predictions directory retain up to six passes of 16
 measurements per reference. They can reveal observation times and station
 coordinates. No packets, messages or audio are saved. Restored history seeds
@@ -163,8 +200,12 @@ checked full orbits produce new element pairs.
 **RX scan** on Satellite and Live / Test controls sideband listening.
 Use **USB-D** for a conventional receiver. Each carrier measurement searches
 up to 700 Hz either side of the local prediction within the actual passband.
-With uncorrected elements older than seven days, Tunnel revisits the expected
-frequency between 12-second steps reaching ±3.6 kHz in 900 Hz increments.
+If recent publications disagree enough to push the estimated error beyond
+700 Hz, Tunnel expands its search before the normal seven-day threshold.
+With older uncorrected elements it revisits the expected frequency between
+12-second steps reaching ±3.6 kHz in 900 Hz increments. A receive hint
+keeps this wider search available and yields to the published pass when
+the hint is below the horizon and the publication is visible.
 A candidate holds its actual tuning for 30 seconds. Payload activity protects
 the rest of that pass. The receiver cannot observe all of those tiles at once.
 
@@ -224,8 +265,13 @@ stop listening or uncheck either control. Message and noise transmission
 need a separate approval after leaving probe mode.
 
 * After 48 hours without useful passive measurements, or 48 hours monitoring
-  without history, the controller can use every other eligible pass. The
-  pass must still have valid predictions. Pending user work takes priority.
+  without history, the controller can use every other eligible pass.
+  For a checked fit with less than a day left, the quiet requirement drops
+  to 12 hours if fewer than four complete later opportunities remain or
+  the fit is in its final 12 hours. The last complete chance can be the
+  first eligible pass. Consecutive eligible passes still cannot both be
+  probe passes. The pass must have valid predictions. Pending user work
+  takes priority.
 * A qualifying pass offers at most three separate single packets, around
   40 seconds before peak, at peak and 40 seconds after. The fixed public
   AX.25 status pattern includes the local callsign in the frame and a local
@@ -258,11 +304,20 @@ transmitter offset. These numbers depend on the test elements and geometry.
 
 | Reference | Eligible passes used | Published RMS | Maintained RMS |
 |---|---:|---:|---:|
-| ISS VHF packets | 5 | 104.61 Hz | 5.69 Hz |
-| ISS UHF packets | 6 | 229.34 Hz | 0.004 Hz |
+| ISS VHF packets | 5 | 88.84 Hz | 16.06 Hz |
+| ISS UHF packets | 5 | 266.73 Hz | 0.008 Hz |
 | SONATE-2 CW at pass edges | 9 | 128.42 Hz | 5.57 Hz |
 | SONATE-2 packets alone | 5 | 130.87 Hz | 1.28 Hz |
-| AO-129 CW, tracking only | 5 | 232.03 Hz | 11.18 Hz |
+| AO-129 CW, tracking only | 5 | 379.85 Hz | 0.36 Hz |
+
+The [mixed-service check](../tests/test_satellite_multiband.cpp) alternates
+two frequencies across six synthetic passes, with +147 and −213 Hz carrier
+offsets. On the unseen seventh peak, absolute orbital Doppler error fell
+from 363.01 to 0.12 Hz for ISS and from 318.75 to 0.68 Hz for SONATE-2.
+This uses synthetic motion and frequency samples, with no RF acquisition
+loss. By comparison, actual ISS publications a week apart disagreed by
+up to 3,056 Hz RMS in the [historical checks](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
+Those comparisons measure publication disagreement without a truth orbit.
 
 The extremely small UHF residual is specific to a noiseless orbital model.
 Several short CW visits lacked enough motion to qualify. In particular, the
@@ -322,9 +377,11 @@ USB-D and 1.31 Hz on IF, rounded up. No data decode was required.
 The separate [probe-only orbit experiment](../tests/tunnel_probe_arc.hpp)
 assumes every permitted packet returns with exact numeric RF, a fixed
 +31 Hz offset, correct UTC and a one-second orbital phase displacement.
-At 69.65° N, 18.96° E, 48 packets in 47 visits reduced next-pass Doppler
-RMS from 54.36 to 0.30 Hz. This was favorable geometry. Cedar Park
-reached only 15 packets and six retained samples with either a one- or
+At 69.65° N, 18.96° E, 42 packets in 39 visits reduced next-pass Doppler
+RMS from 16.62 to 0.03 Hz. Before the fixed-drag retry, the test required
+48 packets in 47 visits and reached a different pass, with RMS falling
+from 54.36 to 0.30 Hz. This was favorable geometry. In earlier trials,
+Cedar Park reached only 15 packets and six retained samples with either a one- or
 two-second displacement before the seven-day cutoff. At 64.84° N,
 147.72° W even 36 packets and 18 samples failed to qualify a fit.
 No time or validity gate was extended to force a result.
@@ -342,18 +399,41 @@ RMS residual. It does not replay a year of radio audio or model maneuvers.
 
 | Simulated period | Packet + beacon with timing | Same without timing | Packet only with timing |
 |---|---:|---:|---:|
-| 30 days | 27/38 | 3/38 | 0/38 |
-| 90 days | 119/142 | 10/142 | 0/142 |
-| 365 days | 393/579 | 11/579 | 69/579 |
+| 30 days | 27/38 | 27/38 | 0/38 |
+| 90 days | 131/142 | 58/142 | 40/142 |
+| 365 days | 559/579 | 112/579 | 200/579 |
 
 Each denominator counts checks of a later visible pass beyond the original
 seven-day window. These are overlapping forecasts, not independent trials
-or delivered messages. The timed packet-plus-beacon case had 8.73 Hz RMS
-on accepted forecasts and 17 of 28 late-year checks were valid. Only three
-probe packets were authorized in the corresponding timed probe arm. They
-did not improve that score. The main benefit here was accurate observation
-time plus repeated passive opportunities. These numbers cannot establish
-indefinite unattended service or recovery after a maneuver.
+or delivered messages. With timing and a beacon, the accepted forecasts
+had 8.35 Hz RMS Doppler error and 28 of 28 late-year checks qualified.
+Without timing the error was 39.69 Hz and none qualified at year end.
+Timed passive packets alone gave 7.65 Hz RMS on accepted forecasts with
+14 of 28 late-year checks valid. Packets were available only every third
+day before capture loss. No packet-only forecast qualified by day 30.
+
+A matched run before the fixed-drag retry gave **0/142** timed packet-only
+checks at 90 days and **85/579** at one year. Of the first 15 attempted
+fits, 11 failed during training and four failed later checks. None failed
+because the parent already met the half-bin threshold. The retry improved
+timed combined availability from 535 to 559 checks but **reduced** combined
+availability with the drifting clock from 187 to 112. Precise timestamps
+remain critical. The [separate sparse-pass regression](../tests/test_satellite_multiband.cpp)
+checks a sixth pass and rejects a corrupt fifth pass.
+
+Probes did not reliably improve this result. With an accurate clock,
+42 permitted packets alongside the beacon left the count at 559.
+Without a beacon, 69 permitted probes yielded 194/579 at 8.50 Hz RMS,
+slightly worse than the passive run. Probes remain optional and off by
+default. A ground station cannot count on them for continued service.
+
+The earlier published run gave 393/579 timed combined checks and 69/579
+timed packet-only checks. The new run also updates the input elements and
+allows each asynchronous numerical job to finish before the next simulated
+sample. This removes a race between solver speed and the compressed
+timeline, so the difference cannot be attributed to any single algorithm.
+No run establishes indefinite service, real-world coverage or recovery
+after a maneuver.
 
 ## One-way format and file handling
 
@@ -700,9 +780,9 @@ The 1× mode cannot repair an entire lost stripe in one sweep.
 
 `test_tunnel_gui` evaluates the seven days starting at each built-in orbit
 epoch at 30.5052° N, 97.8203° W, 240 m. At 5° minimum elevation, zero
-additional obstruction and sufficient downlink reserve, Auto found 21
+additional obstruction and sufficient downlink reserve, Auto found 18
 ISS and three SONATE-2 100× windows. The 50× fallback added eight ISS
-and eleven SONATE-2 windows, for 43 opportunities across both orbits.
+and eleven SONATE-2 windows, for 40 opportunities across both orbits.
 The longest passes were 510 and 415 s.
 A rigid 80-exchange requirement would miss every opportunity in that
 sample. These counts assume geometric visibility and say nothing about

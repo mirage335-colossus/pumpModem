@@ -38,6 +38,12 @@ struct ProbeContext {
     bool scheduled_user_job = false;
     // The session must exclude this probe's own known return from this bit.
     bool other_station_activity = false;
+
+    // Derived from the checked trajectory and remaining complete passes,
+    // never from a packet payload. This cannot grant prediction validity.
+    enum class Window { ordinary, preventive, final_opportunity };
+    Window window = Window::ordinary;
+    void maintenance_window(const tunnel::Forecast&);
 };
 
 // Track passive silence across a continuous, pinned monitoring run. A
@@ -80,6 +86,7 @@ struct ProbeStatus {
     // for display; claimed slots are guarded by their monotonic equivalents.
     std::array<double, 3> planned_utc{};
     bool planned = false;
+    bool preventive = false;
     unsigned next_slot = 0;
     double rolling_equivalent_seconds = 0;
     double available_equivalent_seconds = 0;
@@ -97,6 +104,7 @@ struct ProbeFrame {
 class MaintenanceProbe {
 public:
     static constexpr double evidence_quiet_seconds = 48. * 3600.;
+    static constexpr double preventive_quiet_seconds = 12. * 3600.;
     static constexpr double minimum_pass_quiet_seconds = 60.;
     static constexpr double rolling_window_seconds = 15. * 60.;
     static constexpr double maximum_duty_fraction = .01;
@@ -129,7 +137,7 @@ private:
     std::deque<Charge> charges_;
     std::deque<std::pair<std::uint64_t, std::string>> seen_passes_;
     std::optional<PassState> pass_;
-    std::uint64_t eligible_passes_ = 0;
+    bool have_eligible_pass_ = false, last_probe_pass_ = false;
     std::uint32_t next_sequence_ = 1;
 };
 

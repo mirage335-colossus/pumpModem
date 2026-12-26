@@ -5,11 +5,13 @@
 #include "datapump/satellite/orbit.hpp"
 #include <memory>
 
+namespace datapump::satellite {class ObservationExchange;}
 namespace datapump::gui::recovery_ui {
 class Controller {
 public:
     Controller(matrix_ui::SatelliteHardware hardware,bool allow_radio);
     ~Controller();
+    void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void set_cq(std::string cq,std::string rx_lo_mhz={});
     void show(bool visible,std::optional<satellite::Site> site={},std::optional<unsigned> radius={});
     void poll(bool station_available);

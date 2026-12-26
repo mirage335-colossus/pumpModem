@@ -2,6 +2,8 @@
 
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/orbit_check.hpp"
+#include "datapump/satellite/storage.hpp"
 #include "datapump/satellite/gp.hpp"
 #include "gui/tunnel/session.hpp"
 #include "gui/tunnel/observation.hpp"
@@ -41,6 +43,91 @@ struct Case {
     double shift_seconds = 4.;
     int cw_phase = -1;
 };
+
+void shared_history(const std::filesystem::path& folder) {
+    using namespace datapump;
+    constexpr double epoch = 1820000000.;
+    satellite::Predictions snapshot;
+    auto gp = satellite::Orbit::from_mean_elements(25544, epoch, 51.6, 120.,
+        .00045, 30., 80., 15.52).gp();
+    auto publish = [&] {
+        snapshot.elements = satellite::parse_gp_kvn(satellite::gp_kvn(gp));
+        satellite::save_predictions(folder, snapshot, gp.epoch_utc);
+    };
+    publish();
+    gp.epoch_utc += 86400.;
+    gp.mean_anomaly_deg = std::fmod(gp.mean_anomaly_deg + gp.revs_per_day*360. + 9.123456789, 360.);
+    publish();
+    const auto disk = satellite::load_latest(folder).tracking_orbit(25544);
+    const auto utc = gp.epoch_utc + 2.*86400.;
+    auto p = disk.at(utc, {});
+    check(p && disk.disagreement_km_day() > 1., "Missing publication disagreement fixture");
+    tunnel::Mission m;
+    m.station({p->latitude_deg,p->longitude_deg,0.});
+    m.reload(folder, utc);
+    auto f = m.forecast("iss-uhf",utc);
+    check(m.orbit(25544)->gp()==gp && m.orbit(25544)->disagreement_km_day()==disk.disagreement_km_day()
+          && f.historical_guard && f.receive_search_hz>700. && f.receive_search_hz<=4000.,
+          "Tunnel did not widen acquisition for published disagreement");
+    check(!f.corrected && f.valid_until_utc==gp.epoch_utc+7.*86400.,
+          "Disagreement was mistaken for a correction");
+    m.poll_learning();
+    m.reload(folder,utc+1.,false);
+    check(!m.poll_learning(), "Unchanged disk replay invalidated the forecast");
+}
+
+void sparse_confirmations() {
+    using Check = datapump::satellite::OrbitCheck;
+    Check packets, dense_only, unstable;
+    for (int arc=1;arc<=4;++arc) for (int j=0;j<3;++j) {
+        const double time = 1.e6 + arc*5400. + j*40.;
+        const double rf = 145825000. - j*100.;
+        const auto proof = packets.observe(1.e6,5400.,time,rf,1.,true);
+        check(proof == (arc==4 && j==2 ? Check::Result::renew : Check::Result::pending),
+              "Sparse packet renewal counted too many or too few arcs");
+        check(dense_only.observe(1.e6,5400.,time,rf,1.) == Check::Result::pending &&
+              unstable.observe(1.e6,5400.,time,rf,8.,true) == Check::Result::pending,
+              "Unqualified sparse arc renewed a fit");
+    }
+}
+
+void alternating_iss() {
+    using namespace datapump;
+    constexpr satellite::Site site{30.5052,-97.8203,240.};
+    constexpr double epoch = 1820000000., day = 86400.;
+    satellite::GeneralPerturbations gp{25544,epoch,51.6324,72.1812,.0006647,
+        167.1757,192.9402,15.4999616,0.};
+    tunnel::Mission m;
+    m.station(site);
+    m.receiver(55);
+    check(m.import_elements(satellite::gp_kvn(gp))==1,"Missing alternating-band fixture");
+    gp.mean_anomaly_deg += .17;
+    const satellite::Orbit truth(gp);
+    auto passes = satellite::predict_passes(truth,site,epoch+9.*day,7.*day);
+    std::erase_if(passes,[](const auto& p){return p.peak_elevation_deg<12.;});
+    check(passes.size()>=7,"Not enough ISS passes");
+    for (int i=0;i<6;++i) {
+        const auto target = i%2 ? "iss-uhf" : "iss-sstv";
+        const auto frequency = i%2 ? 437825000. : 145800000.;
+        for (int j=-6;j<=6;++j) {
+            const double utc = passes[i].peak_utc+j*10.;
+            const auto p = truth.at(utc,site);
+            check(p && p->elevation_deg>0., "Alternating arc not visible");
+            const double rf = frequency*(1.-p->range_rate_km_s/c_km_s)+(i%2 ? -75. : 115.);
+            const double dial = std::round((rf-1500.)/1000.)*1000.;
+            m.observe({target,utc,rf,rf-dial,-11.});
+        }
+        m.finish_learning();
+        if (i<4) check(!m.forecast("iss-uhf",passes[i].end_utc).observed,
+                       "Insufficient independent mixed passes");
+    }
+    const auto utc = passes[6].peak_utc;
+    const auto result = m.forecast("iss-uhf",utc);
+    check(result.observed && result.look && std::abs(result.look->range_rate_km_s-
+              truth.at(utc,site)->range_rate_km_s)*437825000./c_km_s<12.,
+          "Alternating ISS services failed to maintain a forecast");
+    check(m.receive_bias("iss-vhf",utc)==0., "Mixed reference leaked RF bias to a third channel");
+}
 
 void displaced_packet_arc(const std::filesystem::path& folder) {
     using namespace datapump;
@@ -319,6 +406,22 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
           restored.forecast(c.relay_a,checked_utc).valid_until_utc==status.valid_until_utc &&
           restored.prediction_valid(c.norad, checked_utc, checked_utc + 300.),
           "Offline reload did not restore a current maintained prediction");
+    Mission reacquire;
+    reacquire.station(site);
+    reacquire.receiver(73001);
+    const double search_time = status.valid_until_utc + 5.;
+    reacquire.reload(folder, search_time);
+    check(reacquire.search_orbit(c.norad,search_time)->gp()==operational->gp() &&
+          reacquire.tracking_orbit(c.norad,search_time)->gp()==parent->gp() &&
+          !reacquire.prediction_valid(c.norad,search_time,search_time+1.) &&
+          reacquire.forecast(c.relay_a,search_time).receive_hint &&
+          reacquire.forecast(c.relay_a,search_time).receive_search_hz==4000. &&
+          !reacquire.forecast(c.relay_a,search_time).corrected &&
+          reacquire.receive_bias(c.target,search_time)==0.,
+          "Expired fit failed RX-only reacquisition across restart or leaked into TX");
+    const double too_old = checked_utc + 15.*86400.;
+    check(reacquire.search_orbit(c.norad,too_old)->gp()==parent->gp(),
+          "Expired seed outlived its 14-day acquisition limit");
     restored.reset_observation_clock();
     check(!restored.last_observation(c.norad) &&
           restored.forecast(c.relay_a,checked_utc).valid_until_utc == status.valid_until_utc &&
@@ -336,6 +439,31 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     check(!restored.prediction_valid(c.norad,status.valid_until_utc-1.,status.valid_until_utc),
           "Planned train could overrun checked model validity");
     if (!c.shift_seconds) {
+        // After a silence longer than operational validity, the unchanged
+        // seed is strictly RX-only until two new independent moving arcs.
+        Mission delayed;
+        delayed.station(site);
+        delayed.receiver(73001);
+        delayed.reload(folder,search_time);
+        unsigned new_passes = 0;
+        for (const auto& pass : passes) {
+            if (pass.peak_utc < search_time+3600.) continue;
+            for (int j=-5;j<=5;++j) {
+                const auto utc=pass.peak_utc+10.*j;
+                const auto p=truth.at(utc,site);
+                check(p && p->elevation_deg>0., "Recovery test below horizon");
+                const double rf=c.frequency_hz*(1.-p->range_rate_km_s/c_km_s)+35.;
+                const auto dial=std::round((rf-1500.)/1000.)*1000.;
+                delayed.observe({c.target,utc,rf,rf-dial,-12.});
+            }
+            delayed.finish_learning();
+            const double t = pass.peak_utc+55.;
+            ++new_passes;
+            check(delayed.forecast(c.relay_a,t).observed==(new_passes==2),
+                  "A frozen seed requires two fresh post-expiry checks");
+            if (new_passes==2) break;
+        }
+        check(new_passes==2,"No independent passes for post-expiry test");
         // A second station process receives only the checked publication.
         // No training history, first-pass renewal, or disk timestamp can
         // extend the deadline. Miss one opportunity after each good pair.
@@ -377,6 +505,10 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
     restored.reload(folder,checked_utc+2.);
     check(!restored.forecast(c.relay_a,checked_utc+2.).observed,
           "Shared withdrawal left the Tunnel prediction active");
+    reacquire.reload(folder,search_time);
+    check(!reacquire.forecast(c.relay_a,search_time).receive_hint &&
+          reacquire.search_orbit(c.norad,search_time)->gp()==parent->gp(),
+          "Retired orbital fit remained a search hint");
     Mission withdrawn;
     withdrawn.station(site);
     withdrawn.receiver(73001);
@@ -395,6 +527,9 @@ void run_case(const Case& c, const std::filesystem::path& folder) {
 
 int main() try {
     Scratch scratch;
+    sparse_confirmations();
+    shared_history(scratch.path / "history");
+    alternating_iss();
     displaced_packet_arc(scratch.path);
     run_case({"iss-vhf", "iss-vhf", 25544, 145825000., false}, scratch.path / "iss");
     run_case({"sonate-cw", "sonate-2", 59112, 145840000., true}, scratch.path / "sonate");

@@ -10,6 +10,7 @@ using Clock = ProbeMonoClock;
 constexpr double slot_offset_seconds[3] = {-40., 0., 40.};
 constexpr double slot_lateness_seconds = 5.;
 constexpr double keyed_guard_seconds = .25;
+constexpr double last_return_seconds = slot_offset_seconds[2]+slot_lateness_seconds+6.;
 
 bool usable_callsign(std::string_view call) {
     // Match the session's live station requirements and reject identifiers the
@@ -57,12 +58,14 @@ ProbeBlock base_block(const ProbeContext& c) {
     if(!c.prediction_valid||!std::isfinite(c.utc_now))return ProbeBlock::invalid_prediction;
     if(!supported(tunnel::relay(c.relay_id))) return ProbeBlock::unsupported_relay;
     if(!usable_callsign(c.callsign)) return ProbeBlock::invalid_station;
+    const auto quiet = c.window == ProbeContext::Window::ordinary
+        ? MaintenanceProbe::evidence_quiet_seconds : MaintenanceProbe::preventive_quiet_seconds;
     if(c.useful_passive_rf_age_seconds) {
         if(!std::isfinite(*c.useful_passive_rf_age_seconds) ||
-           *c.useful_passive_rf_age_seconds < MaintenanceProbe::evidence_quiet_seconds)
+           *c.useful_passive_rf_age_seconds < quiet)
             return ProbeBlock::recent_activity;
     } else if(!std::isfinite(c.monitor_age_seconds) ||
-              c.monitor_age_seconds < MaintenanceProbe::evidence_quiet_seconds) {
+              c.monitor_age_seconds < quiet) {
         return ProbeBlock::insufficient_monitor_history;
     }
     if(c.active_user_job || c.scheduled_user_job) return ProbeBlock::user_job;
@@ -77,6 +80,30 @@ bool valid_probe_arc(const ProbeContext& c) {
         last - first <= 90. && c.utc_now >= c.pass_start_utc && c.utc_now <= c.pass_end_utc;
 }
 } // namespace
+
+void ProbeContext::maintenance_window(const tunnel::Forecast& forecast) {
+    window = Window::ordinary;
+    // A 48-hour silence test alone would never allow preventive work on
+    // a 48-hour fit. Use at most the final day, inside the 24-hour pass
+    // forecast. Neither a published orbit nor an RX-only seed qualifies.
+    const auto remaining = forecast.valid_until_utc - pass_peak_utc;
+    if(!forecast.observed || !std::isfinite(remaining) || remaining > 86400. ||
+       remaining <= last_return_seconds || pass_end_utc < pass_peak_utc + last_return_seconds)
+        return;
+    unsigned later = 0;
+    for(const auto& p : forecast.passes) {
+        if(p.start_utc > pass_end_utc &&
+           p.peak_utc + slot_offset_seconds[0] >= p.start_utc + MaintenanceProbe::minimum_pass_quiet_seconds &&
+           p.peak_utc + last_return_seconds <= p.end_utc &&
+           p.peak_utc + last_return_seconds < forecast.valid_until_utc)
+            ++later;
+    }
+    // Four future passes give the alternating plan two more chances to
+    // supplement passive checks. Wait if those are available, except in
+    // the last half day when the next quiet stretch may exhaust the fit.
+    if(!later) window = Window::final_opportunity;
+    else if(later < 4 || remaining <= 12. * 3600.) window = Window::preventive;
+}
 
 void MaintenanceProbe::expire(ProbeMonoClock::time_point now) {
     while(!charges_.empty() &&
@@ -93,6 +120,7 @@ double MaintenanceProbe::spent() const {
 ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
     expire(c.mono_now);
     ProbeStatus status;
+    status.preventive = c.window != ProbeContext::Window::ordinary;
     status.rolling_equivalent_seconds = spent();
     status.available_equivalent_seconds = std::max(0., maximum_duty_fraction * rolling_window_seconds -
                                                          status.rolling_equivalent_seconds);
@@ -120,7 +148,12 @@ ProbeStatus MaintenanceProbe::update(const ProbeContext& c) {
         PassState p;
         p.id = c.pass_id;
         p.relay = std::string(c.relay_id);
-        p.probe_pass = (++eligible_passes_ % 2u) == 0u;
+        // Start with a listening pass unless this is the final complete
+        // chance before expiry. Never schedule consecutive eligible passes.
+        p.probe_pass = have_eligible_pass_ ? !last_probe_pass_
+            : c.window == ProbeContext::Window::final_opportunity;
+        have_eligible_pass_ = true;
+        last_probe_pass_ = p.probe_pass;
         for(unsigned i = 0; i < 3; ++i) {
             p.slots_utc[i] = c.pass_peak_utc + slot_offset_seconds[i];
             p.slots[i] = c.mono_now + std::chrono::duration_cast<Clock::duration>(
@@ -230,7 +263,7 @@ std::string_view probe_block_text(ProbeBlock b) {
         case ProbeBlock::unsupported_relay: return "Relay does not support approved 1200 baud packet";
         case ProbeBlock::invalid_station: return "Configure a valid station callsign";
         case ProbeBlock::recent_activity: return "Recent useful passive RF activity suppresses probes";
-        case ProbeBlock::insufficient_monitor_history: return "Monitor 48 hours without useful passive RF first";
+        case ProbeBlock::insufficient_monitor_history: return "More passive monitoring needed before probes";
         case ProbeBlock::busy: return "Other-station activity suppresses this probe slot";
         case ProbeBlock::user_job: return "A user transmission or scheduled job has priority";
         case ProbeBlock::no_probe_pass: return "This is not the alternating probe pass";

@@ -14,6 +14,7 @@
 
 namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::matrix { struct ReceiveCalibration; }
+namespace datapump::satellite { class ObservationExchange; }
 namespace datapump::gui { class SatelliteClockEvidence; struct ResourceHistory; struct ScalePoint; struct ScaleWindows; }
 
 namespace datapump::gui::matrix_ui {
@@ -75,6 +76,7 @@ public:
     // Passive native-rate live input. Empty PCM starts/resets a segment;
     // rate zero ends it. May be replaced while a live capture is running.
     void set_capture_observer(audio::CaptureMonitor observer);
+    void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence*);
     void reset_satellite_capture();

@@ -6,6 +6,7 @@
 #include "datapump/satellite/illumination.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/orbit_check.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -157,6 +158,23 @@ struct PassiveSurvey::Impl {
     struct Temporary {ReceiveCurve fit;Key key;double checked=0.;unsigned misses=0;};
     std::map<int,Temporary> temporary;
     ObservedStore store;
+    std::shared_ptr<ObservationExchange> exchange;
+    std::map<int,Adjustment> shared_phases;
+    bool shared_view=false;
+    const std::map<int,Adjustment>& phases(const Predictions& data) const {
+        return shared_view&&site==data.site&&receiver==data.receiver_tag&&radius==data.radius_miles?
+            shared_phases:data.adjustments;
+    }
+    void phase_result(const Predictions& data,int id,std::optional<Adjustment> result) {
+        if(!exchange)return;
+        if(result)exchange->publish_phase(data,id,*result);
+        else if(const auto it=phases(data).find(id);it!=phases(data).end())
+            exchange->reject_phase(data,id,it->second.reference_utc);
+        if(shared_view) {
+            if(result)shared_phases.insert_or_assign(id,*result);
+            else shared_phases.erase(id);
+        }
+    }
     std::map<int,double> saved,rejected,retired;
     Orbits parents;
     std::optional<Visit> current;
@@ -177,7 +195,7 @@ struct PassiveSurvey::Impl {
         site.reset();receiver=0;last=last_host=0;changed=receive_change=false;
         sources.clear();relays.clear();auxiliary.clear();local.clear();parents.clear();
         search_hints.clear();seeds.clear();temporary.clear();
-        saved.clear();rejected.clear();retired.clear();
+        saved.clear();rejected.clear();retired.clear();shared_phases.clear();shared_view=false;
         incoming.clear();current.reset();silent_seconds=0.;message.clear();
     }
     void bind_parents(const Orbits& all,Site station,unsigned miles,std::uint64_t tag) {
@@ -237,6 +255,7 @@ struct PassiveSurvey::Impl {
                     if(h->second.empty())data.observations.erase(h);
                 }
                 if(auto a=data.adjustments.find(id);a!=data.adjustments.end()&&a->second==e.trained_phase) {
+                    phase_result(data,id,{});
                     data.adjustments.erase(a);
                     data.validations.erase(id);
                 }
@@ -250,6 +269,7 @@ struct PassiveSurvey::Impl {
             const auto& [id,fit]=item;
             if(fit.imported)return false;
             retired[id]=fit.verified;
+            if(exchange&&saved[id]<fit.verified)exchange->reject(data,id,fit.verified);
             saved.erase(id);
             return true;
         });
@@ -268,6 +288,10 @@ struct PassiveSurvey::Impl {
             el!=data.elements.end()&&(el->second.precise?*el->second.precise==parent->second.gp():
                 parent->second.published()&&el->second==parent->second.tle(id));
     }
+    void publish(const Predictions& data,int id,const LocalOrbit& fit) {
+        if(exchange&&exportable(data,id,fit,fit.verified))
+            exchange->publish(data,id,{fit.orbit,fit.verified,fit.key.second,fit.bias});
+    }
     std::optional<Adjustment> receive_fit(int id,double utc) const {
         std::optional<Adjustment> best;
         for(const auto& [key,fit]:auxiliary)
@@ -283,13 +307,13 @@ struct PassiveSurvey::Impl {
         if(auto fresh=refined(id,utc))return {*fresh,{}};
         if(auto t=temporary.find(id);t!=temporary.end()&&utc>=t->second.fit.verified&&
            utc<=t->second.fit.expires)return {t->second.fit.orbit,{}};
-        auto it=data.adjustments.find(id);
-        if(it!=data.adjustments.end()&&it->second.current(utc))return {parents.at(id),it->second};
+        auto it=phases(data).find(id);
+        if(it!=phases(data).end()&&it->second.current(utc))return {parents.at(id),it->second};
         return {parents.at(id),receive_fit(id,utc).value_or(Adjustment{})};
     }
     const Orbit* prior(int id,double utc) const {
         const auto it=seeds.find(id);
-        if(it==seeds.end()||utc<it->second.second||utc-it->second.second>14*day)return nullptr;
+        if(it==seeds.end()||!observed_seed_current(id,it->second.second,utc))return nullptr;
         return &it->second.first;
     }
     double age(const Predictions& data,int id,double utc) const {
@@ -326,6 +350,7 @@ struct PassiveSurvey::Impl {
             search_hints.erase(id);
             seeds.insert_or_assign(id,std::pair{result.updated->orbit,job_time});
             local.insert_or_assign(id,LocalOrbit{result.updated->orbit,job_time,job_key,result.updated->bias_hz[0]});
+            publish(data,id,local.at(id));
         } else if(result.curve&&!refined(id,job_time)&&job_time<=last&&last<=result.curve->expires) {
             temporary.insert_or_assign(id,Temporary{*result.curve,job_key});
             search_hints.erase(id);
@@ -342,6 +367,7 @@ struct PassiveSurvey::Impl {
         std::optional<Adjustment> incumbent;
         if(it!=data.adjustments.end())incumbent=it->second;
         if(previous!=incumbent||incumbent==result.phase||(result.phase&&!result.phase->current(last)))return;
+        phase_result(data,id,result.phase);
         if(data.finish_validation(id,result.phase)) {
             sources.at(job_key).trained_phase=result.phase;
             changed=true;
@@ -460,6 +486,8 @@ struct PassiveSurvey::Impl {
             const auto outcome=model.check.observe(model.verified,orbit.period_seconds(),time,rf,residual);
             if(outcome==OrbitCheck::Result::retire) {
                 rejected[m.norad]=model.verified;
+                if(exchange)exchange->reject(data,m.norad,model.verified);
+                seeds.erase(m.norad);
                 local.erase(it);receive_change=true;
                 ++revision; // A stale job must not resurrect this trajectory.
                 e.track.reset();
@@ -469,6 +497,7 @@ struct PassiveSurvey::Impl {
                 model.verified=time;
                 seeds.insert_or_assign(m.norad,std::pair{model.orbit,time});
                 model.imported=false;
+                publish(data,m.norad,model);
                 receive_change=true;
             }
         }
@@ -740,6 +769,19 @@ struct PassiveSurvey::Impl {
 
 PassiveSurvey::PassiveSurvey():impl_(std::make_unique<Impl>()){}
 PassiveSurvey::~PassiveSurvey()=default;
+void PassiveSurvey::exchange(std::shared_ptr<ObservationExchange> models) {
+    impl_->exchange=std::move(models);
+}
+void PassiveSurvey::phase_result(const Predictions& data,int id,std::optional<Adjustment> result) {
+    impl_->phase_result(data,id,result);
+}
+void PassiveSurvey::persisted_phases(const Predictions& baseline) {
+    if(impl_->exchange)for(const auto& [id,fit]:baseline.adjustments)
+        impl_->exchange->persisted_phase(baseline,id,fit.reference_utc);
+}
+const std::map<int,Adjustment>& PassiveSurvey::phases(const Predictions& data) const {
+    return impl_->phases(data);
+}
 void PassiveSurvey::reset(){impl_->clear();}
 void PassiveSurvey::observe(const Reception& r,double now) {
     auto& d=*impl_;
@@ -823,32 +865,78 @@ std::filesystem::path PassiveSurvey::export_checked(const std::filesystem::path&
         numeric.emplace(id,ObservedOrbit{fit.orbit,fit.verified,fit.key.second,fit.bias});
     if(numeric.empty())return {};
     const auto path=impl_->store.save(root,data,numeric,utc);
-    for(const auto& [id,fit]:numeric)impl_->saved[id]=fit.verified;
+    for(const auto& [id,fit]:numeric) {
+        impl_->saved[id]=fit.verified;
+        if(impl_->exchange)impl_->exchange->persisted(data,id,fit.verified);
+    }
     return path;
 }
 
 bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions& data,
         const Orbits& parents,Orbits& operational,double utc,bool automatic_save,bool force) {
     auto& d=*impl_;
-    const bool bound=data.site&&data.receiver_tag&&data.radius_miles<=5&&std::isfinite(utc)&&utc>0;
+    const bool bound=observed_scope(data)&&std::isfinite(utc)&&utc>0;
     if(bound)d.bind_parents(parents,*data.site,data.radius_miles,data.receiver_tag);
+    else if(d.site&&(d.site!=data.site||d.receiver!=data.receiver_tag||d.radius!=data.radius_miles))
+        d.clear();
+    bool phase_change=false;
+    if(bound&&d.exchange) {
+        auto view=data.adjustments;
+        d.exchange->overlay_phases(data,utc,view);
+        phase_change=view!=d.phases(data);
+        d.shared_phases=std::move(view);
+        d.shared_view=true;
+    } else d.shared_view=false;
     // A fit is never a new parent. Keep the catalog, local calibration
     // evidence and scoped numerical model independent across refreshes.
-    if(bound&&!root.empty()) {
-        if(automatic_save)for(const auto& [id,verified]:d.rejected)if(observed_current(id,verified,utc)&&d.saved[id]&&d.saved[id]<=verified) {
+    if(bound&&(!root.empty()||d.exchange)) {
+        if(automatic_save&&!root.empty())for(const auto& [id,verified]:d.rejected)if(observed_current(id,verified,utc)&&d.saved[id]&&d.saved[id]<=verified) {
             d.store.reject(root,data,id,verified,utc);
             d.saved.erase(id);
         }
-        const auto models=d.store.read(root,data,utc,force);
+        std::map<int,ObservedOrbit> models,hints;
+        if(!root.empty()) {
+            models=d.store.read(root,data,utc,force);
+            hints=d.store.seeds();
+            if(d.exchange) {
+                d.exchange->superseded(data,hints);
+                for(const auto& [id,verified]:d.store.rejected())d.exchange->reject(data,id,verified);
+            }
+            for(const auto& [id,fit]:models)d.saved[id]=fit.verified;
+        }
+        if(d.exchange)d.exchange->overlay(data,utc,models,hints);
+        const auto refused=[&](const auto& entry) {
+            const auto& [id,fit]=entry;
+            const auto& disk=d.store.rejected();
+            return !parents.contains(id)||(d.rejected.contains(id)&&fit.verified<=d.rejected.at(id))||
+                (d.retired.contains(id)&&fit.verified<=d.retired.at(id))||
+                (!root.empty()&&disk.contains(id)&&fit.verified<=disk.at(id));
+        };
+        std::erase_if(models,refused);
+        std::erase_if(hints,refused);
+        // Retain unsaved locally trained results in standalone surveys.
+        // In an application all such results must still exist in the
+        // exchange. An expired, removed or rejected model cannot linger
+        // in an importing panel after its producer changes modes.
         std::erase_if(d.local,[&](const auto& entry) {
             const auto& [id,fit]=entry;
-            if(!fit.imported&&d.saved[id]!=fit.verified)return false;
+            if(!d.exchange&&!fit.imported&&d.saved[id]!=fit.verified&&!refused(entry))return false;
             return !models.contains(id)||models.at(id).verified<fit.verified;
         });
+        d.seeds.clear();
+        for(const auto& [id,model]:hints)
+            d.seeds.emplace(id,std::pair{model.orbit,model.verified});
+        if(!d.exchange)for(const auto& [id,fit]:d.local)
+            if(observed_seed_current(id,fit.verified,utc)&&
+               (!d.seeds.contains(id)||d.seeds.at(id).second<fit.verified))
+                d.seeds.insert_or_assign(id,std::pair{fit.orbit,fit.verified});
         for(const auto& [id,model]:models) {
-            if(!parents.contains(id)||(d.rejected.contains(id)&&model.verified<=d.rejected.at(id))||
-               (d.retired.contains(id)&&model.verified<=d.retired.at(id))||
-               (d.local.contains(id)&&d.local.at(id).verified>=model.verified))continue;
+            if(const auto old=d.local.find(id);old!=d.local.end()) {
+                const auto& fit=old->second;
+                if(fit.verified>model.verified||
+                   (fit.verified==model.verified&&fit.orbit.gp()==model.orbit.gp()&&
+                    fit.key.second==model.reference_hz&&fit.bias==model.bias_hz))continue;
+            }
             for(std::size_t i=0;i<catalog().size();++i)if(catalog()[i].norad==id) {
                 if(!std::ranges::any_of(channels(catalog()[i]),[&](Channel c){
                     return !c.relay()&&c.reference==model.reference_hz;
@@ -859,7 +947,6 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
                 if(auto it=d.search_hints.find(id);it!=d.search_hints.end()&&it->second.reference_utc<=model.verified)
                     d.search_hints.erase(it);
                 d.local.insert_or_assign(id,fit);
-                d.saved[id]=model.verified;
                 break;
             }
         }
@@ -881,9 +968,12 @@ bool PassiveSurvey::schedule(const std::filesystem::path& root,const Predictions
     }
     if(!to_save.empty()) {
         d.store.save(root,data,to_save,utc);
-        for(const auto& [id,fit]:to_save)d.saved[id]=fit.verified;
+        for(const auto& [id,fit]:to_save) {
+            d.saved[id]=fit.verified;
+            if(d.exchange)d.exchange->persisted(data,id,fit.verified);
+        }
     }
-    return changed;
+    return changed||phase_change;
 }
 
 std::optional<Adjustment> PassiveSurvey::receive_fit(int id,double utc) const {

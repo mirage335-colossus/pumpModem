@@ -70,14 +70,15 @@ bool observation_edge(const satellite::Pass& pass,double utc,bool armed,double l
        (last_activity>=pass.start_utc&&last_activity<=utc))return false;
     return utc<pass.start_utc+24.||utc>=pass.end_utc-24.;
 }
-double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz) {
+double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz,double reach_hz) {
     if(!stale||!std::isfinite(into_pass)||into_pass<0.)return 0.;
     if(protected_rx)return held_hz;
     // A physical visit lasts long enough for independent packet centers.
     // Revisit nominal between pairs of outer tiles. Do not digitally
     // remove these offsets from observations submitted to orbit fitting.
     constexpr std::array tiles{0.,900.,-900.,0.,1800.,-1800.,0.,2700.,-2700.,0.,3600.,-3600.};
-    return tiles[static_cast<unsigned>(std::fmod(into_pass/12.,double(tiles.size())))];
+    const auto pairs=std::clamp(std::ceil(reach_hz/900.),1.,4.);
+    return tiles[static_cast<unsigned>(std::fmod(into_pass/12.,3.*pairs))];
 }
 bool exchange_fits(const Window& plan,double utc,double duration) {
     return plan.repetitions>0&&utc>=plan.open&&duration>0&&utc+duration<=plan.close;
@@ -312,7 +313,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         const auto usb=hw.discover({},{});
         if(!usb||usb.serial.empty())throw Error(usb.error.empty()?"IC-7100 USB is unavailable.":usb.error);
         const auto tag=satellite::beacon_receiver_tag(usb.serial);
-        const bool restore=previous_site!=s.site||mission.receiver()!=tag;
+        const bool restore=previous_site!=s.site||mission.receiver()!=tag||mission.radius_miles()!=s.radius_miles;
+        mission.radius_miles(s.radius_miles);
         mission.receiver(tag);
         mission.reload(folder,now());
         if(restore)mission.load_learning_directory(folder,now());
@@ -417,12 +419,14 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
         }
     };
     auto tuning_at=[&](double utc,bool transmitting=false) {
-        auto orbit=mission.tracking_orbit(relay->norad,utc);
+        const bool search=!transmitting&&!sending;
+        auto orbit=search?mission.search_orbit(relay->norad,utc):mission.tracking_orbit(relay->norad,utc);
         if(!orbit)throw Error("No elements for this relay.");
         auto look=satellite::adjusted_position(*orbit,utc,s.site,mission.correction(relay->norad,utc).value_or(satellite::Adjustment{}));
         if(!look||(transmitting&&look->elevation_deg<5))throw Error("Relay left the usable pass. TX disarmed.");
         const auto t=doppler_tuning(*relay,look->range_rate_km_s);
-        return RadioTuning{t.downlink_hz+mission.receive_bias(relay->id,utc),t.uplink_hz};
+        const auto bias=search?mission.search_bias(relay->id,utc):mission.receive_bias(relay->id,utc);
+        return RadioTuning{t.downlink_hz+bias,t.uplink_hz};
     };
     auto transmit_tuning=[&](double midpoint) {
         const auto time=now();
@@ -480,16 +484,16 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             std::to_string(selected.exchanges())+" exchanges remaining · Cancel disarms");
     }
 
-    double next_reload=now()+30,next_save=now()+60;
+    double next_reload=now()+2,next_save=now()+60;
     const auto save=[&] {
         if(s.save_predictions&&mission.learning_changed())mission.save_learning(folder,now());
     };
     const auto refresh=[&](double utc,bool force=false) {
         bool changed=mission.poll_learning();
         if(force||utc>=next_reload) {
-            mission.reload(folder,utc);
-            next_reload=utc+30;
-            changed=true;
+            mission.reload(folder,utc,force);
+            next_reload=utc+2;
+            changed=mission.poll_learning()||changed;
         }
         if(changed)publish();
         recheck();
@@ -598,6 +602,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 c.mono_now=mono;c.utc_now=host;
                 c.pass_id=pass_id;c.pass_start_utc=pass.start_utc;
                 c.pass_peak_utc=pass.peak_utc;c.pass_end_utc=pass.end_utc;
+                c.maintenance_window(f);
                 c.relay_id=relay->id;c.callsign=s.callsign;
                 c.useful_passive_rf_age_seconds=history.age(utc,mission.last_observation(relay->norad));
                 c.monitor_age_seconds=std::chrono::duration<double>(mono-began).count();
@@ -609,7 +614,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                 c.other_station_activity=last_external_rf>utc-2.||last_activity>host-2.||
                     last_rx<host-1.||reset;
                 const auto status=memory.probes.update(c);
-                probe_status=" · Probes: "+std::string(probe_block_text(status.block));
+                probe_status=(status.preventive?" · Preventive probes · ":" · Probes · ")+
+                    std::string(probe_block_text(status.block));
                 if(status.planned&&status.next_slot<status.planned_utc.size())
                     probe_status+=" · "+time_label(status.planned_utc[status.next_slot]);
                 if(status.block==ProbeBlock::none) {
@@ -618,14 +624,23 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
                         const Bytes text(frame->status_text.begin(),frame->status_text.end());
                         auto up=transmit(frame->callsign,frame->via,text);
                         const double duration=double(up.size())/sample_rate;
-                        if(memory.probes.reserve(c,frame->slot,frame->sequence,duration)) {
+                        const auto orbit=mission.tracking_orbit(relay->norad,host);
+                        const auto phase=mission.correction(relay->norad,host);
+                        if(orbit&&memory.probes.reserve(c,frame->slot,frame->sequence,duration)) {
                             for(auto& sample:up)sample=float(std::clamp(sample*s.volume,-1.,1.));
                             const double slot=status.planned_utc[frame->slot];
                             events.status("Active probe · one public packet · "+std::string(relay->name));
                             gap();
                             const auto allowed=[&] {
+                                // A probe is independently armed, so the user
+                                // train's recheck does not cover this handoff.
+                                refresh(now(),true);
                                 const auto t=now();
-                                return !stop.stop_requested()&&!clock.applying&&generation==clock.generation&&
+                                const auto current=mission.tracking_orbit(relay->norad,t);
+                                return current&&current->gp()==orbit->gp()&&
+                                    current->published()==orbit->published()&&
+                                    mission.correction(relay->norad,t)==phase&&
+                                    !stop.stop_requested()&&!clock.applying&&generation==clock.generation&&
                                     std::abs(t-slot)<=5.&&t>=pass.start_utc&&t+duration+2.<pass.end_utc&&
                                     mission.prediction_valid(relay->norad,t,t+duration+2.);
                             };
@@ -647,14 +662,16 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             // Freeze the actual tile that produced an acquisition. Returning
             // to nominal here loses the next burst before a fit can mature.
             survey_hz=f.current?survey_offset(utc-f.current->start_utc,
-                !sending&&ssb&&!s.wide_if&&!f.corrected&&std::abs(f.element_age_days)>7,
-                last_external_rf>utc-30.||last_activity>=f.current->start_utc,survey_hz):0.;
+                !sending&&ssb&&!s.wide_if&&f.receive_search_hz>0,
+                last_external_rf>utc-30.||last_activity>=f.current->start_utc,survey_hz,f.receive_search_hz):0.;
             if(!sending&&utc>=next_report) {
                 events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
                     (ssb?(s.wide_if?" · 12 kHz IF + USB search":" · USB-D historical search"):" · FM-D")+
                     (s.divider?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
                     " · "+std::to_string(mission.observation_count(relay->id))+" RF samples"+
-                    (f.observed?" · checked orbit":f.corrected?" · checked phase":" · catalog")+
+                    (f.observed?" · checked orbit":f.corrected?" · checked phase":
+                     f.receive_hint?" · RX-only orbit hint":" · catalog")+
+                    (f.historical_guard?" · widened for published disagreement":"")+
                     (f.next?" · next "+time_label(f.next->start_utc):"")+probe_status);
                 next_report=utc+3;
             }
@@ -713,6 +730,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             radio->transmit(t,s.power_percent,up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
+                refresh(now(),sent==0);
                 const auto key_time=now();
                 return exchange_fits(plan,key_time,exchange-1.)&&
                     mission.prediction_valid(relay->norad,key_time,key_time+exchange-1.);

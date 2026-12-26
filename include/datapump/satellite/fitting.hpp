@@ -48,6 +48,16 @@ std::optional<InitialOrbit> refresh_orbit(const satellite::Orbit& parent,satelli
     std::stop_token stop={},const satellite::Orbit* seed=nullptr,
     std::optional<ReceiveCurve>* receive=nullptr,bool confirm_unchanged=false);
 
+// Two independent, screened RF references on the same spacecraft. Merge
+// complete histories in UTC order, retaining the absolute RF and band (0/1)
+// of each reading. A pass on both bands counts once. Each intercept must
+// be supported in training and independently checked on a later pass.
+// A returned receive-only curve carries the bias of reference 0 only.
+std::optional<InitialOrbit> refresh_orbit_pair(const satellite::Orbit& parent,satellite::Site site,
+    BandsHz reference_hz,std::span<const Reading> samples,
+    std::stop_token stop={},const satellite::Orbit* seed=nullptr,
+    std::optional<ReceiveCurve>* receive=nullptr,bool confirm_unchanged=false);
+
 std::vector<InitialOrbit> fit_initial(int norad,satellite::Site site,BandsHz reference_hz,
                                       std::span<const Arc> arcs,std::stop_token stop={});
 inline std::vector<InitialOrbit> fit_initial(int norad,satellite::Site site,double reference_hz,

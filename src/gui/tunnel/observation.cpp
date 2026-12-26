@@ -164,14 +164,14 @@ std::optional<double> Observation::dial(tunnel::Mission& mission, double utc, in
     // Reuse the native displaced-beacon acquisition policy. This is a
     // receive-only search cue and is never subtracted from observed RF.
     const satellite::BeaconTrack cold(chosen->target.norad, chosen->target.frequency_hz);
-    const double measured = mission.receive_bias(chosen->target.id, utc);
+    const double measured = mission.search_bias(chosen->target.id, utc);
     const double bias = measured != 0 ? measured : satellite::beacon_tuning_bias(
         cold, chosen->target.norad, chosen->target.frequency_hz, utc);
     const bool wide=s.wide&&eligible_packet(*chosen);
     const double center_hz = wide ? 0. : eligible_packet(*chosen) ? 550. : audio_center_hz;
     const double dial_hz = std::round(chosen->predicted_hz + bias - center_hz);
     double slope = 0.;
-    if(const auto orbit = mission.tracking_orbit(chosen->target.norad, utc)) {
+    if(const auto orbit = mission.search_orbit(chosen->target.norad, utc)) {
         const auto correction = mission.correction(chosen->target.norad, utc + 1.).value_or(satellite::Adjustment{});
         const auto here = satellite::adjusted_position(*orbit, utc, s.site, correction);
         if(const auto next = satellite::adjusted_position(*orbit, utc + 1., s.site, correction);

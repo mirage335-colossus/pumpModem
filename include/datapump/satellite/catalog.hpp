@@ -65,7 +65,8 @@ struct Elements {
 // entry is a frequency plan, not a statement that a transponder is on.
 std::span<const Mode> catalog();
 
-// Dated fallback TLEs. A locally supplied newer valid revision may replace them.
+// Shared fallback GP records and companion TLEs. A local update may replace
+// any one spacecraft. Tunnel-only spacecraft need no linear-mode entry.
 std::map<int, Elements> builtin_elements();
 
 } // namespace datapump::satellite

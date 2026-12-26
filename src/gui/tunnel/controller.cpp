@@ -81,6 +81,9 @@ struct Controller::Impl {
     const ui::FieldState& f(F id) const {return fields.at(std::size_t(id));}
     std::uint64_t revision=0,next_id=0;
     Memory memory;
+    std::shared_ptr<satellite::ObservationExchange> exchange;
+    unsigned radius_miles=5;
+    bool local_station=false;
     bool resume_listening=false,worker_failed=false;
     tunnel::Keys keys;
     std::vector<tunnel::KeyChoice> loaded;
@@ -173,7 +176,7 @@ struct Controller::Impl {
     Settings settings() const {
         Settings s;
         const auto value=[&](F id){return unsigned(std::stoul(f(id).selected));};
-        s.keys=keys;s.channel=f(F::tunnel_channel).text;
+        s.keys=keys;s.channel=f(F::tunnel_channel).text;s.radius_miles=radius_miles;
         s.site={coordinate(f(F::tunnel_latitude).text,90),coordinate(f(F::tunnel_longitude).text,180),altitude};
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
         s.divider=divider();
@@ -231,7 +234,8 @@ struct Controller::Impl {
             // The live worker publishes the model it actually uses. Avoid a
             // second reader/reloader while it is active.
             if(!busy()&&Clock::now()>=reload) {
-                reload=Clock::now()+std::chrono::minutes(1);
+                const bool force=reload==Clock::time_point{};
+                reload=Clock::now()+std::chrono::seconds(3);
                 auto* idle_model=mission.operator->();
                 // A fresh GUI can use offline checked data without first
                 // opening Monitor. Discovery reads identity only; the worker
@@ -241,16 +245,23 @@ struct Controller::Impl {
                     const auto tag=usb&&!usb.serial.empty()?satellite::beacon_receiver_tag(usb.serial):0;
                     // Re-entering Live should not require writing a checked
                     // model to disk or having to restart Monitor first.
-                    if(!operational_mission&&tag&&memory.mission.receiver()==tag&&memory.mission.station()==s.site)
+                    if(!operational_mission&&tag&&memory.mission.receiver()==tag&&
+                       memory.mission.station()==s.site&&memory.mission.radius_miles()==s.radius_miles)
                         operational_mission=memory.mission.snapshot();
-                    if(operational_mission&&operational_mission->station()==s.site)
-                        idle_model=&*operational_mission;
+                    // Never attach a live receiver or checked session fits
+                    // to the independent simulation preview.
+                    if(!operational_mission)operational_mission.emplace();
+                    idle_model=&*operational_mission;
+                    idle_model->exchange(exchange);
+                    idle_model->station(s.site);
+                    idle_model->radius_miles(s.radius_miles);
                     idle_model->receiver(tag);
                 }
-                idle_model->reload(satellite::prediction_directory(),now);
+                idle_model->reload(satellite::prediction_directory(),now,force);
             }
             const tunnel::Mission* view=mission.operator->();
-            if(s.live&&operational_mission&&operational_mission->station()==s.site)
+            if(s.live&&operational_mission&&operational_mission->station()==s.site&&
+               operational_mission->radius_miles()==s.radius_miles)
                 view=&*operational_mission;
             const auto* target=choose(*view,s,now);
             sky=map(*view,target?target->id:"",now);
@@ -287,9 +298,11 @@ struct Controller::Impl {
                     const bool valid=plan.repetitions&&view->prediction_valid(target->norad,
                         plan.open,planned_end);
                     live_preview_valid=valid;
-                    if(!fc.corrected)line<<" · published orbit only; no validated local fit";
+                    if(fc.receive_hint)line<<" · RX-only orbit hint · TX uses publication";
+                    else if(!fc.corrected)line<<" · published orbit only · no validated local fit";
                     else if(fc.observed)line<<" · checked orbital fit";
                     else line<<" · checked phase correction";
+                    if(fc.historical_guard)line<<" · widened RX search";
                     if(!plan.repetitions)line<<" · no complete approved window";
                     else if(!valid)line<<" · prediction not valid through planned window; TX unavailable";
                     else line<<" · model valid through "<<time_label(fc.valid_until_utc);
@@ -314,7 +327,7 @@ struct Controller::Impl {
             label+=keys.signing->can_sign()?" · SQIsign-I":" · verify only";
         }
         label+=modes;
-        redraw=Clock::now()+std::chrono::seconds(5);++revision;
+        redraw=Clock::now()+std::chrono::seconds(busy()?5:3);++revision;
     }
     const Item* current() const {
         for(const auto& item:inbox)if(item.id==selected)return &item;
@@ -389,7 +402,8 @@ struct Controller::Impl {
         if(!ready.status.empty())status(std::move(ready.status));
         if(ready.prediction) {
             try {
-                if(ready.prediction->station()==settings().site) {
+                if(ready.prediction->station()==settings().site&&
+                   ready.prediction->radius_miles()==radius_miles) {
                     operational_mission=std::move(ready.prediction);
                     redraw={};
                 } else {
@@ -531,7 +545,12 @@ struct Controller::Impl {
 Controller::Controller(matrix_ui::SatelliteHardware hw,bool allow)
     :impl_(std::make_unique<Impl>(std::move(hw),allow)){}
 Controller::~Controller(){stop();}
-void Controller::show(bool visible,std::optional<satellite::Site> site,std::string call,bool save) {
+void Controller::exchange(std::shared_ptr<satellite::ObservationExchange> models) {
+    impl_->exchange=models;
+    impl_->memory.mission.exchange(std::move(models));
+}
+void Controller::show(bool visible,std::optional<satellite::Site> site,std::string call,bool save,
+                      unsigned miles) {
     auto& p=*impl_;
     if(!visible) {
         stop();p.memory.tx={};p.memory.listeners.clear();p.reload={};p.visible=false;p.station=false;p.pending.reset();p.services.clear();
@@ -544,12 +563,13 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::stri
     p.visible=true;p.save_predictions=save;
     if(!p.mission) {
         p.mission.emplace();
-        if(site) {
-            p.f(F::tunnel_latitude).text=coordinate_text(site->latitude_deg);
-            p.f(F::tunnel_longitude).text=coordinate_text(site->longitude_deg);
-            p.altitude=site->altitude_m;
-        }
         if(!call.empty())p.f(F::tunnel_callsign).text=std::move(call);
+    }
+    if(site&&!p.local_station) {
+        p.f(F::tunnel_latitude).text=coordinate_text(site->latitude_deg);
+        p.f(F::tunnel_longitude).text=coordinate_text(site->longitude_deg);
+        p.altitude=site->altitude_m;
+        p.radius_miles=miles;
     }
     p.status(std::string(p.live()?"IC-7100 · TX disarmed. ":"Local simulation · no radio. ")+
         (p.keys.encryption.has_private_confidentiality()?"Private key selected. Check authorization before TX.":
@@ -636,7 +656,7 @@ void Controller::edit(F id,std::string text) {
     }
     if(id==F::tunnel_message)p.redraw={};
     if(id==F::tunnel_latitude||id==F::tunnel_longitude) {
-        p.altitude=0;p.redraw={};p.reload={};p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
+        p.local_station=true;p.radius_miles=5;p.altitude=0;p.redraw={};p.reload={};p.operational_mission.reset();p.live_preview_valid=p.noise_preview_valid=false;
         {std::lock_guard lock(p.mutex);p.updates.prediction.reset();}
     }
     p.f(F::tunnel_approved_live).checked=false;

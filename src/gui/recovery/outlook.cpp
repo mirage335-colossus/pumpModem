@@ -1,7 +1,9 @@
 #include "outlook.hpp"
 #include "discovery_fit.hpp"
 #include "simulation_store.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/passes.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -59,7 +61,64 @@ std::string simulation_outlook(const SimulationSnapshot& snapshot) {
     return text.str();
 }
 
-std::string outlook(const Sky& sky,std::span<const unsigned> targets,unsigned radius,double utc) {
+bool CatalogView::refresh(const std::filesystem::path& dir,const satellite::Predictions& session,
+        const satellite::Predictions& baseline,std::uint64_t receiver,double utc,
+        satellite::ObservationExchange* exchange,bool reset) {
+    // A receiver named by a saved file does not establish the connected device.
+    reset=reset||!data_.site||session.site!=data_.site||session.radius_miles!=data_.radius_miles||
+          receiver!=data_.receiver_tag;
+    if(reset) {
+        data_=session;
+        baseline_=baseline;
+        if(receiver)data_.bind_receiver(receiver);
+        else data_.receiver_tag=0;
+    }
+    bool changed=reset;
+    if(!dir.empty())try {
+        if(!watcher_.refresh(dir,data_,baseline_,reset).empty())changed=true;
+    } catch(const std::exception&) {} // Last usable parents still support blind recovery.
+    auto active=observed_.read(dir,data_,utc,reset);
+    if(exchange&&receiver) {
+        // A file written by another instance owns its validation from now
+        // on. Withdrawing it cannot reveal an older in-memory result.
+        exchange->superseded(data_,observed_.seeds());
+        for(const auto& [id,verified]:observed_.rejected())exchange->reject(data_,id,verified);
+        std::map<int,satellite::ObservedOrbit> hints;
+        exchange->overlay(data_,utc,active,hints);
+    }
+    auto phases = data_.adjustments;
+    if (!receiver) phases.clear();
+    else if (exchange) {
+        // Only the disk baseline confirms persistence. The working copy
+        // can include unsaved measurements from the ongoing search.
+        if (baseline_.receiver_tag==receiver && baseline_.site==data_.site &&
+            baseline_.radius_miles==data_.radius_miles)
+            for (const auto& [id,phase]:baseline_.adjustments)
+                exchange->persisted_phase(baseline_,id,phase.reference_utc);
+        exchange->overlay_phases(data_, utc, phases);
+    }
+    for (const auto& [id, fit] : active) phases.erase(id);
+    if(!changed&&phases==sky.adjustments&&active.size()==expires.size()&&std::ranges::all_of(active,[&](const auto& row) {
+        const auto& [id,fit]=row;
+        return expires.contains(id)&&expires.at(id)==fit.verified+satellite::observed_lifetime(id)&&
+               sky.orbits.at(id).gp()==fit.orbit.gp();
+    }))return false;
+    sky={};expires.clear();
+    if(!data_.site)return true;
+    sky.site=*data_.site;
+    sky.adjustments=std::move(phases);
+    for(const auto& [id,e]:data_.elements) {
+        if(const auto it=active.find(id);it!=active.end()) {
+            sky.orbits.emplace(id,it->second.orbit);
+            expires.emplace(id,it->second.verified+satellite::observed_lifetime(id));
+        } else try {sky.orbits.emplace(id,data_.tracking_orbit(id));}
+        catch(const std::invalid_argument&) {} // A missing parent cannot disable blind search.
+    }
+    return true;
+}
+
+std::string outlook(const Sky& sky,std::span<const unsigned> targets,unsigned radius,double utc,
+                    const std::map<int,double>& expires) {
     std::ostringstream text;
     text<<"Station "<<std::fixed<<std::setprecision(4)<<sky.site.latitude_deg<<", "<<sky.site.longitude_deg
         <<" · "<<radius<<" mi   |   Forecast from "<<recovery_utc(utc)<<" UTC · 5° horizon\n";
@@ -77,13 +136,17 @@ std::string outlook(const Sky& sky,std::span<const unsigned> targets,unsigned ra
         const bool adjusted=found!=sky.adjustments.end()&&found->second.current(utc);
         auto a=adjusted?found->second:satellite::Adjustment{};
         const auto age=(utc-orbit.epoch_utc())/86400.;
-        text<<std::setprecision(1)<<"TLE age "<<age<<" d";
-        if(adjusted)text<<" · beacon phase "<<a.shift_seconds<<" s at validation · expires "
+        const auto checked=expires.find(m.norad);
+        text<<std::setprecision(1)<<"Orbit age "<<age<<" d";
+        if(checked!=expires.end())text<<" · checked local orbit · expires "<<recovery_utc(checked->second)<<" UTC";
+        else if(adjusted)text<<" · beacon phase "<<a.shift_seconds<<" s at validation · expires "
                         <<recovery_utc(a.reference_utc+a.lifetime)<<" UTC";
         else text<<" · published prediction only";
         if(std::abs(age)>14&&!m.geostationary())text<<" · stale";
         text<<'\n';
-        const auto length=adjusted?std::min(86400.,a.reference_utc+a.lifetime-utc):86400.;
+        const auto length=checked!=expires.end()?std::min(86400.,checked->second-utc):
+                          adjusted?std::min(86400.,a.reference_utc+a.lifetime-utc):86400.;
+        if(length<=0.) {text<<"  Check expired. Refresh the forecast.\n";continue;}
         auto passes=satellite::predict_passes(orbit,sky.site,utc,length,a,5.);
         if(passes.empty()) {text<<"  No rise in forecast interval. Blind search stays active.\n";continue;}
         for(const auto& p:std::span(passes).first(std::min<std::size_t>(passes.size(),2))) {

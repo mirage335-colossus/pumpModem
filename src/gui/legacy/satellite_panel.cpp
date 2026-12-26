@@ -382,6 +382,7 @@ void SatellitePanel::save_validated_learning() {
         const double utc=std::chrono::duration<double>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         const auto path=save_validated_prediction_learning(prediction_directory(),predictions_,baseline_,utc);
+        survey_.persisted_phases(baseline_);
         if(!path.empty())error_="Validated satellite prediction saved · "+path.filename().string();
     } catch(const std::exception& e) {
         error_=std::string("Automatic prediction save failed · ")+e.what();
@@ -547,6 +548,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force) {
         }
         const bool write=automatic_file_saving_&&baseline_valid_&&visible_&&!observing_&&
             !screensaver_&&!dirty_&&!ft_station_&&!scan_&&tracking()&&usb_;
+        if(baseline_valid_)survey_.persisted_phases(baseline_);
         changed|=survey_.schedule(root,predictions_,parents_,orbits_,utc,write,force);
     } catch(const std::exception& e) {
         error_=std::string("Prediction refresh failed · ")+e.what();
@@ -572,6 +574,7 @@ void SatellitePanel::save_predictions() {
             std::chrono::system_clock::now().time_since_epoch()).count();
         const auto root=prediction_directory();
         const auto path=save_prediction_changes(root,predictions_,baseline_,utc);
+        survey_.persisted_phases(baseline_);
         const auto local=survey_.export_checked(root,predictions_,utc);
         error_=path.empty()?"":"Predictions saved · "+path.filename().string()+
             (path.extension()==".tle"?" + matching KVN":"");
@@ -622,7 +625,8 @@ void SatellitePanel::show(bool value,bool observe) {
     }
     setup_visibility();
 }
-void SatellitePanel::show_screensaver(bool value,std::optional<Site> station) {
+void SatellitePanel::show_screensaver(bool value,std::optional<Site> station,
+                                      std::optional<unsigned> radius,std::uint64_t receiver) {
     if(value==screensaver_)return;
     // This entry point is for a dedicated visualization panel. Never inherit
     // a live radio session or call release on an unrelated controller.
@@ -646,6 +650,15 @@ void SatellitePanel::show_screensaver(bool value,std::optional<Site> station) {
         initialized_=station.has_value();
         site_=station.value_or(default_site);
         reload();
+        if(radius&&predictions_.radius_miles!=*radius) {
+            predictions_.radius_miles=*radius;
+            predictions_.adjustments.clear();
+            predictions_.validations.clear();
+            predictions_.observations.clear();
+            predictions_.relay_observations.clear();
+            predictions_.receiver_tag=0;
+        }
+        if(receiver&&station&&*station==site_)predictions_.bind_receiver(receiver);
         if(previous.latitude_deg!=site_.latitude_deg||previous.longitude_deg!=site_.longitude_deg)
             map_.rotate("home",site_);
         setup_visibility();
@@ -1037,15 +1050,16 @@ std::string SatellitePanel::ft_station_label() const {
         " ±"+std::to_string(ft_station_->radius_miles)+" mi";
 }
 std::map<int,Adjustment> SatellitePanel::map_adjustments() const {
-    auto fits=predictions_.adjustments;
+    auto fits=survey_.phases(predictions_);
     for(const auto& [id,orbit]:orbits_)if(!orbit.published())fits.erase(id);
     return fits;
 }
 Adjustment SatellitePanel::tracking_fit(int norad,double utc) const {
     const auto parent=orbits_.find(norad);
     if(local_fit()&&parent!=orbits_.end()&&parent->second.published()) {
-        const auto it=predictions_.adjustments.find(norad);
-        if(it!=predictions_.adjustments.end()&&it->second.current(utc))return it->second;
+        const auto& phases=survey_.phases(predictions_);
+        const auto it=phases.find(norad);
+        if(it!=phases.end()&&it->second.current(utc))return it->second;
     }
     return {};
 }
@@ -1097,12 +1111,13 @@ std::optional<SatelliteMap::Location> SatellitePanel::ft_candidate(const legacy:
     const auto orbit=models.find(mode.norad);
     if(orbit==models.end()||!predictions_.elements.contains(mode.norad))return {};
     const bool full=!orbit->second.published();
-    const auto fit=local&&!full?predictions_.adjustments.find(mode.norad):predictions_.adjustments.end();
+    const auto& phases=survey_.phases(predictions_);
+    const auto fit=local&&!full?phases.find(mode.norad):phases.end();
     constexpr double ft4_seconds=7.5;
     if(full&&!survey_.receive_orbit(mode.norad,utc+ft4_seconds))return {};
-    const bool measured=full||(fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&
+    const bool measured=full||(fit!=phases.end()&&fit->second.current(utc)&&
         fit->second.current(utc+ft4_seconds));
-    if(fit!=predictions_.adjustments.end()&&fit->second.current(utc)&&!measured)return {};
+    if(fit!=phases.end()&&fit->second.current(utc)&&!measured)return {};
     const double age=utc-orbit->second.epoch_utc();
     if(!detail::ft4_prediction_age(orbit->second,age,measured)||
        !detail::ft4_prediction_age(orbit->second,age+ft4_seconds,measured))return {};
@@ -1443,7 +1458,7 @@ void SatellitePanel::update_references(double utc,bool observe,bool sending) {
     }
     if(!sending&&(!hardware_.monitor||!hardware_.monitor->physical_ptt())) {
         try {
-            if(recovery_.collect(predictions_)) {
+            if(recovery_.collect(predictions_,&survey_)) {
                 forecast_.reset();
                 map_.invalidate();
                 save_validated_learning();

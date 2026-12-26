@@ -16,6 +16,7 @@ enum class SweepPolicy { pass_budget, automatic, page, twice, three_times };
 struct Settings {
     tunnel::Keys keys;
     tunnel::Site site;
+    unsigned radius_miles=5;
     std::string channel="0",target="auto",callsign;
     unsigned divider=0,power_percent=100; // zero selects by pass
     double volume=1;
@@ -119,7 +120,7 @@ Window partial_window(const satellite::Pass&,double now,unsigned percent,
 // reference on this spacecraft. Never interrupt a scheduled exchange.
 bool observation_edge(const satellite::Pass&,double utc,bool armed,double last_activity);
 // For stale RF acquisition only, never a TX or scheduling correction.
-double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz=0.);
+double survey_offset(double into_pass,bool stale,bool protected_rx,double held_hz=0.,double reach_hz=4000.);
 bool exchange_fits(const Window&,double utc,double duration);
 const tunnel::Relay* choose(const tunnel::Mission&,const Settings&,double utc);
 tunnel::DownlinkConfig budget(const Settings&,const tunnel::Relay&);

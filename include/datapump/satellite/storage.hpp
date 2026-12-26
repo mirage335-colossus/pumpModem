@@ -108,6 +108,9 @@ Predictions load_latest(const std::filesystem::path& dir, std::map<int, Elements
 // Force a fresh replay at scheduling boundaries even on coarse filesystems.
 class PredictionWatcher {
 public:
+    // Owners that keep their own fitted state can consume a complete
+    // replay when the shared publication set changes, including deletions.
+    std::optional<Predictions> read_if_changed(const std::filesystem::path& dir, bool force = false);
     std::vector<int> refresh(const std::filesystem::path& dir, Predictions& current,
                              Predictions& baseline, bool force = false);
 private:

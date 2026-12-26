@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/beacon_history.hpp"
+#include "datapump/satellite/passive.hpp"
 #include <chrono>
 #include <future>
 #include <map>
@@ -58,7 +59,7 @@ public:
     }
 
     // Poll on the UI thread. A stale job cannot modify a newer context.
-    bool collect(satellite::Predictions& predictions) {
+    bool collect(satellite::Predictions& predictions,satellite::PassiveSurvey* survey=nullptr) {
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
         using namespace std::chrono_literals;
         if(!job_.valid()||job_.wait_for(0s)!=std::future_status::ready)return false;
@@ -66,12 +67,13 @@ public:
         if(job_revision_!=revision_)return false;
         const auto old=predictions.adjustments.find(job_norad_);
         if(result&&old!=predictions.adjustments.end()&&old->second==*result)return false;
+        if(survey)survey->phase_result(predictions,job_norad_,result);
         if(!predictions.finish_validation(job_norad_,result))return false;
         if(auto history=predictions.observations.find(job_norad_);history!=predictions.observations.end())
             for(auto& sample:history->second)sample.receiver_tag=0;
         return true;
 #else
-        (void)predictions;
+        (void)predictions;(void)survey;
         return false;
 #endif
     }

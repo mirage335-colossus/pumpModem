@@ -484,7 +484,12 @@ source and device scope.
 Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
 stream, planning, simulated radio, observation and GUI tests. The group
 includes recorded WWV replay, probe gating, narrow and wide Doppler
-measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks). See the
+measurements and [offline endurance checks](satellite-tunnel.md#offline-maintenance-checks).
+The Matrix group also covers the shared catalog, GP precision, mixed-frequency
+fitting, and exchange of checked trajectories between modems. To run just
+those checks after building their test targets, use
+`ctest --test-dir build/dev -R '^satellite_(catalog|gp|multiband|exchange|observed|storage)$' --output-on-failure`.
+See the
 [Satellite Tunnel guide](satellite-tunnel.md#simulation-and-evidence) for the
 additional developer grid and equal-airtime comparison.
 

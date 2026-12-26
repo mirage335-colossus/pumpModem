@@ -15,6 +15,8 @@
 #include <string_view>
 #include <vector>
 
+namespace datapump::satellite { class ObservationExchange; }
+
 namespace datapump::tunnel {
 
 using Site = satellite::Site;
@@ -62,6 +64,9 @@ struct Forecast {
     std::vector<Pass> passes;
     std::optional<Tuning> tuning;
     double element_age_days = 0;
+    // Acquisition sensitivity only. No extension of the TX lifetime.
+    double receive_search_hz = 0;
+    bool historical_guard = false, receive_hint = false;
     bool corrected = false, observed = false;
     double valid_until_utc = 0;
 };
@@ -110,6 +115,9 @@ public:
 
     void station(Site);
     Site station() const;
+    void radius_miles(unsigned);
+    unsigned radius_miles() const;
+    void exchange(std::shared_ptr<satellite::ObservationExchange>);
     // A receiver identity change retires every locally learned observation.
     // Zero leaves calibration ineligible. No device address is stored.
     void receiver(std::uint64_t tag);
@@ -122,10 +130,14 @@ public:
     // Read timestamped updater events from the configured local directory. Missing
     // directories are harmless. Paths must be local; no network is performed.
     int reload(const std::filesystem::path& directory,
-               double as_of_utc = std::numeric_limits<double>::quiet_NaN());
+               double as_of_utc = std::numeric_limits<double>::quiet_NaN(), bool force = true);
     // One checked trajectory per spacecraft, shared by aliases. Raw orbit()
     // remains the immutable publication used to bind independent measurements.
     std::optional<satellite::Orbit> tracking_orbit(int norad, double utc) const;
+    // Expired, once-checked seeds and short-lived local curvature are for
+    // listening only. Never use this orbit for a map, a plan or a TX dial.
+    std::optional<satellite::Orbit> search_orbit(int norad, double utc) const;
+    double search_bias(std::string_view target_id, double utc) const;
     // Frozen intercept belongs to exactly one RF source. It can move a
     // receive dial, never a TX center or a different downlink on this orbit.
     double receive_bias(std::string_view target_id, double utc) const;

@@ -5,13 +5,16 @@
 #include <memory>
 #include <optional>
 
+namespace datapump::satellite {class ObservationExchange;}
 namespace datapump::gui {class SatelliteClock;}
 namespace datapump::gui::tunnel_ui {
 class Controller {
 public:
     explicit Controller(matrix_ui::SatelliteHardware hardware={}, bool allow_radio=false);
     ~Controller();
-    void show(bool visible, std::optional<satellite::Site> site={}, std::string callsign={}, bool save_predictions=false);
+    void exchange(std::shared_ptr<satellite::ObservationExchange>);
+    void show(bool visible, std::optional<satellite::Site> site={}, std::string callsign={},
+              bool save_predictions=false,unsigned radius_miles=5);
     void poll(bool station_available);
     void service_clock(SatelliteClock&,bool armed,bool visible,double host_utc);
     void stop();

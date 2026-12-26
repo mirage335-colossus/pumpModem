@@ -1,5 +1,6 @@
 #include "../src/gui/recovery/beacon.hpp"
 #include "../src/gui/recovery/outlook.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -150,6 +151,81 @@ void exercise() {
     require(outlook(sky,targets,5,next).find("beacon phase")!=std::string::npos&&
             outlook(sky,targets,5,next+Adjustment::lifetime).find("beacon phase")==std::string::npos,
             "prediction view retained expired correction");
+    auto elements=orbit.mean_elements();
+    elements.revs_per_day+=.000123456789;
+    const ObservedOrbit checked{Orbit::from_observed_elements(44909,epoch,elements,1.230015e-5),
+                                next,reference,-2600.};
+    ObservationExchange exchange;
+    exchange.publish(restored,44909,checked);
+    CatalogView view;
+    const auto refresh=[&](std::uint64_t tag,double utc,bool force=true) {
+        return view.refresh(tmp,restored,restored,tag,utc,&exchange,force);
+    };
+    require(refresh(0,next)&&view.expires.empty()&&view.sky.adjustments.empty(),
+            "a saved receiver tag was used before hardware identification");
+    require(refresh(873,next)&&view.expires.contains(44909)&&
+            view.sky.orbits.at(44909).gp()==checked.orbit.gp()&&view.sky.adjustments.empty(),
+            "checked session geometry lost precision or applied a second correction");
+    require(outlook(view.sky,targets,5,next,view.expires).find("checked local orbit")!=std::string::npos&&
+            restored.elements==original&&restored.adjustments==learning.adjustments,
+            "display changed the raw learning parent or hid local provenance");
+    require(refresh(943,next)&&view.expires.empty()&&view.sky.adjustments.empty(),
+            "checked geometry survived a different device");
+    ObservedStore writer;
+    writer.save(tmp,restored,{{44909,checked}},next);
+    exchange.persisted(restored,44909,next);
+    require(refresh(873,next)&&view.sky.orbits.at(44909).gp()==checked.orbit.gp(),
+            "full-precision persisted orbit unavailable to Recovery");
+    auto moved=restored;
+    moved.site->altitude_m+=.01;
+    require(view.refresh(tmp,moved,restored,873,next,&exchange,true)&&view.expires.empty(),
+            "a different site inherited the checked orbit");
+    require(refresh(873,next)&&view.expires.contains(44909),"original site lost its checked orbit");
+    require(refresh(873,next+observed_lifetime(44909),false)&&view.expires.empty()&&
+            view.sky.orbits.at(44909).published(),"expired fit used for a live forecast");
+    require(refresh(873,next+2.)&&view.expires.contains(44909),"fresh observation missing after clock rollback");
+    writer.reject(tmp,restored,44909,next,next+3.);
+    require(refresh(873,next+3.)&&view.expires.empty()&&view.sky.adjustments==restored.adjustments,
+            "withdrawn geometry did not fall back to the parent correction");
+    auto revised=checked;
+    revised.verified=next+4.;
+    exchange.publish(restored,44909,revised);
+    require(refresh(873,next+4.,false)&&view.expires.contains(44909),"newer session validation ignored");
+    // Another instance saves a newer check without notifying this exchange.
+    // Only Recovery reads the event before its companion is withdrawn.
+    auto external=revised;
+    external.verified=next+5.;
+    const auto tle=writer.save(tmp,restored,{{44909,external}},external.verified);
+    require(refresh(873,next+5.)&&view.expires.at(44909)==external.verified+observed_lifetime(44909)&&
+            !exchange.owns(restored,44909,revised.verified),"external validation left an older session fit");
+    require(fs::remove(tle)&&refresh(873,next+6.)&&view.expires.empty()&&
+            view.sky.adjustments==restored.adjustments,"withdrawal uncovered an older session orbit");
+    const Adjustment local_phase{2.5,0.,next+7.};
+    exchange.publish_phase(restored,44909,local_phase);
+    auto pending=restored;
+    pending.adjustments.at(44909)=local_phase;
+    require(view.refresh(tmp,pending,restored,873,next+7.,&exchange,true)&&
+            refresh(873,next+7.)&&view.sky.adjustments.at(44909)==local_phase,
+            "unsaved working phase mistaken for a disk confirmation");
+    auto saved=restored,other_baseline=restored;
+    saved.adjustments.at(44909)={3.5,0.,next+8.};
+    const auto phase_file=save_prediction_changes(tmp,saved,other_baseline,next+8.);
+    require(refresh(873,next+8.)&&view.sky.adjustments==saved.adjustments,
+            "newer saved phase did not supersede a session phase");
+    require(fs::remove(phase_file)&&refresh(873,next+9.)&&view.sky.adjustments==restored.adjustments,
+            "withdrawal uncovered an older session phase");
+    revised.verified=next+10.;
+    exchange.publish(restored,44909,revised);
+    require(refresh(873,next+10.)&&view.expires.contains(44909),"newer fit blocked after withdrawal");
+    Predictions publication;
+    auto precise=orbit.gp();
+    precise.node_deg=std::nextafter(precise.node_deg,360.);
+    publication.elements=seed.elements;
+    publication.elements.at(44909).precise=precise;
+    save_predictions(tmp,publication,next+60.);
+    require(refresh(873,next+60.)&&view.expires.empty()&&view.sky.adjustments.empty()&&
+            view.sky.orbits.at(44909).gp()==precise&&restored.elements==original,
+            "a sub-TLE parent update reused a checked fit or altered the running search");
     require(restored.bind_receiver(943)&&restored.adjustments.empty(),"fit survived changing receiver");
 }
 }

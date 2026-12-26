@@ -925,13 +925,12 @@ Predictions load_latest(const std::filesystem::path& dir, std::map<int, Elements
     return result;
 }
 
-std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Predictions& current,
-                                            Predictions& baseline, bool force) try {
+std::optional<Predictions> PredictionWatcher::read_if_changed(
+        const std::filesystem::path& dir, bool force) try {
     namespace fs = std::filesystem;
     if (!local_path(dir)) invalid("Satellite directory must be a local path");
     const auto now = Clock::now();
-    const bool context_changed = directory_ != dir || current.site != site_ ||
-        current.radius_miles != radius_ || current.receiver_tag != receiver_;
+    const bool context_changed = directory_ != dir;
     if (!force && !context_changed && now < next_) return {};
     next_ = now + std::chrono::seconds(2);
     std::map<fs::path, Stamp> files;
@@ -944,7 +943,21 @@ std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Pr
     }
     if (!force && !context_changed && files == files_) return {};
 
-    const auto disk = load_latest(dir);
+    auto replay = load_latest(dir);
+    files_ = std::move(files);
+    directory_ = dir;
+    return replay;
+} catch (const std::filesystem::filesystem_error& e) {
+    throw std::runtime_error("Cannot refresh satellite predictions: " + e.code().message());
+}
+
+std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Predictions& current,
+                                            Predictions& baseline, bool force) {
+    const bool context_changed = current.site != site_ || current.radius_miles != radius_ ||
+                                 current.receiver_tag != receiver_;
+    const auto replay = read_if_changed(dir, force || context_changed);
+    if (!replay) return {};
+    const auto& disk = *replay;
     // Local fits and observations belong to one station and receiver. An
     // explicit retirement of the last fit can also remove the receiver tag.
     const bool compatible = current.site && same_station(current, disk) &&
@@ -1008,14 +1021,10 @@ std::vector<int> PredictionWatcher::refresh(const std::filesystem::path& dir, Pr
         if (update) changed.push_back(id);
     }
     current.warnings = disk.warnings;
-    files_ = std::move(files);
-    directory_ = dir;
     site_ = current.site;
     receiver_ = current.receiver_tag;
     radius_ = current.radius_miles;
     return changed;
-} catch (const std::filesystem::filesystem_error& e) {
-    throw std::runtime_error("Cannot refresh satellite predictions: " + e.code().message());
 }
 
 namespace {

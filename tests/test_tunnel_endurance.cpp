@@ -67,7 +67,9 @@ unsigned feed_samples(tunnel::Mission& mission, const satellite::Orbit& truth,
                         + 31. + rf_noise(noise_rng);
         const double dial = std::round((rf - 1700.) / 1000.) * 1000.;
         mission.observe({target, true_utc + timestamp_error_s, rf, rf - dial, -11.});
-        mission.poll_learning();
+        // Ten simulated seconds separate these measurements. Let the
+        // asynchronous solver finish instead of racing a compressed year.
+        mission.finish_learning();
         ++received;
     }
     mission.finish_learning();
@@ -100,6 +102,7 @@ void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe,
                      std::optional<double> last_observation_utc, std::mt19937_64& draws,
                      double timestamp_error_s, Score& score) {
     using namespace gui::tunnel_ui;
+    const auto forecast = mission.forecast("sonate-2", pass.start_utc + timestamp_error_s, 5., 86400.);
     const auto make_context = [&](double utc) {
         ProbeContext c;
         c.mono_now = ProbeMonoClock::time_point{} +
@@ -111,6 +114,7 @@ void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe,
         c.pass_peak_utc = pass.peak_utc;
         c.pass_end_utc = pass.end_utc;
         c.pass_id = pass_id;
+        c.maintenance_window(forecast);
         c.relay_id = "sonate-2";
         c.callsign = "AB3PI";
         if (last_observation_utc)
@@ -150,21 +154,22 @@ void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe,
     }
 }
 
-std::array<std::array<Score, 6>, 3> simulate() {
+std::array<std::array<Score, 7>, 3> simulate() {
     using namespace datapump::tunnel;
-    const std::array<Treatment, 6> treatments{{
+    const std::array<Treatment, 7> treatments{{
         // Clocked arms lead so their paired probe/no-probe result is easy to
         // read. The next two isolate clock correction; the final arm is the
-        // sparse packet-only baseline.
+        // packet-only comparison with and without preventive probing.
         {"packet + beacon + clock", true, false, true},
         {"packet + beacon + probes + clock", true, true, true},
         {"packet + beacon, no clock", true, false, false},
         {"packet + beacon + probes, no clock", true, true, false},
         {"passive packet + clock", false, false, true},
         {"passive packet, no clock", false, false, false},
+        {"packet + probes + clock", false, true, true},
     }};
-    std::array<Mission, 6> missions;
-    std::array<gui::tunnel_ui::MaintenanceProbe, 6> probe_policies;
+    std::array<Mission, 7> missions;
+    std::array<gui::tunnel_ui::MaintenanceProbe, 7> probe_policies;
     for (auto& mission : missions) {
         mission.station(site);
         mission.receiver(88031);
@@ -195,8 +200,8 @@ std::array<std::array<Score, 6>, 3> simulate() {
     true_elements.revs_per_day += 0.000018;
     const satellite::Orbit truth(true_elements);
     const double day0 = parent->epoch_utc() + 1. * 86400.;
-    std::array<Score, 6> running{};
-    std::array<std::array<Score, 6>, 3> snapshots{};
+    std::array<Score, 7> running{};
+    std::array<std::array<Score, 7>, 3> snapshots{};
     constexpr double catalog_lifetime_end = 7. * 86400.;
 
     for (unsigned day = 0; day < horizons.back(); ++day) {
@@ -292,10 +297,10 @@ std::array<std::array<Score, 6>, 3> simulate() {
 
 int main() try {
     const auto results = simulate();
-    constexpr std::array<std::string_view, 6> labels{
+    constexpr std::array<std::string_view, 7> labels{
         "packet + beacon + clock", "packet + beacon + probes + clock",
         "packet + beacon, no clock", "packet + beacon + probes, no clock",
-        "passive packet + clock", "passive packet, no clock"};
+        "passive packet + clock", "passive packet, no clock", "packet + probes + clock"};
     for (std::size_t h = 0; h < horizons.size(); ++h) {
         for (std::size_t i = 0; i < labels.size(); ++i) {
             const auto& score = results[h][i];

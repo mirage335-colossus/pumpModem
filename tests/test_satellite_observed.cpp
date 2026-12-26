@@ -104,10 +104,18 @@ int main() {
             "Polling recreated an unchanged orbit");
     require(reader.read(root,data,now+2.*day).size()==1&&reader.read(root,data,now+7.*day).empty(),
             "A cached observation did not expire on schedule");
-    require(reader.read(root,data,now-1.,true).empty(),"Replayed a future observation");
+    require(reader.seeds().size()==2&&reader.seeds().at(slow).orbit.same_propagator(original)&&
+            reader.rejected().empty(),"Operational expiry lost a seed or created a spurious rejection");
+    require(reader.read(root,data,now+14.*day,true).empty()&&reader.seeds().size()==2&&
+            reader.seeds().at(fast).orbit.gp()==b.orbit.gp()&&reader.seeds().at(fast).verified==now,
+            "Restart lost a checked receive hint, rounded its orbit or prolonged its verification");
+    require(reader.read(root,data,now+14.*day+.01).empty()&&reader.seeds().empty(),
+            "Receive-only seed exceeded its original fourteen days");
+    require(reader.read(root,data,now-1.,true).empty()&&reader.seeds().empty(),"Replayed a future observation");
     require(reader.read(root,data,now).size()==2,
             "Clock recovery stranded observations until the next disk update");
-    require(reader.read(root,unbound,now,true).empty(),"Reused observations on an unbound receiver");
+    require(reader.read(root,unbound,now,true).empty()&&reader.seeds().empty(),
+            "Reused observations on an unbound receiver");
     auto moved=data;
     ++moved.receiver_tag;
     require(reader.read(root,moved,now,true).empty(),"Receiver binding ignored");
@@ -121,10 +129,11 @@ int main() {
     moved.elements.at(slow).precise=gp;
     require(Orbit(moved.elements.at(slow)).gp()==gp,"Sub-TLE mutation fixture failed");
     saved=reader.read(root,moved,now);
-    require(saved.size()==1&&saved.contains(fast),"Sub-TLE parent change lost a sibling or retained old fit");
+    require(saved.size()==1&&saved.contains(fast)&&reader.seeds().size()==1&&reader.seeds().contains(fast),
+            "Sub-TLE parent change lost a sibling or retained old fit");
     const auto kvn=read(precise);
     std::ofstream(precise,std::ios::app)<<'!';
-    require(reader.read(root,data,now,true).empty(),"Corrupt KVN restored");
+    require(reader.read(root,data,now,true).empty()&&reader.seeds().empty(),"Corrupt KVN restored");
     std::ofstream(precise,std::ios::binary)<<kvn;
     std::ofstream(scope,std::ios::app)<<"1 ;\n";
     require(reader.read(root,data,now,true).empty(),"Corrupt sidecar restored");
@@ -136,6 +145,23 @@ int main() {
             "Immediate rejection left stale data or changed an unrelated propagator");
     saved=ObservedStore{}.read(root,data,now);
     require(saved.size()==1&&saved.contains(fast),"A rejected local trajectory reappeared on restart");
+    {
+        ObservedStore archive;
+        require(archive.read(root,data,now+10.*day).empty()&&archive.seeds().size()==1&&
+                archive.seeds().contains(fast)&&archive.rejected().size()==1&&archive.rejected().at(slow)==now,
+                "Restart resurrected an expired rejected seed or lost its sibling");
+        require(archive.read(root,data,now+14.*day+1.).empty()&&archive.seeds().empty()&&archive.rejected().empty(),
+                "Stale retirement outlived seed eligibility");
+        require(archive.read(root,data,now+8.*day).empty()&&archive.rejected().contains(slow),
+                "Backward clock did not restore a valid veto");
+        auto exact=data;exact.radius_miles=0;
+        require(archive.read(root,exact,now+8.*day).empty()&&archive.seeds().empty()&&archive.rejected().empty(),
+                "Radius change leaked receive hints or retirement records");
+        require(archive.read(root,data,now+8.*day).empty()&&archive.seeds().contains(fast)&&
+                archive.read(root,data,std::numeric_limits<double>::quiet_NaN()).empty()&&
+                archive.seeds().empty()&&archive.rejected().empty(),
+                "Invalid UTC retained stale receive hints or retirement records");
+    }
     const auto later=fit(data,slow,now+.1,435605000.,-2599.);
     const auto next=writer.save(root,data,{{slow,later}},now+.1);
     require(next!=tle&&fs::exists(tle)&&writer.read(root,data,now+.1).at(slow).verified==later.verified,
@@ -166,8 +192,13 @@ int main() {
     fs::last_write_time(newest,modified+4s);
     require(refresh()==later.verified,"A same-size companion edit left a corrupt fit active");
     fs::remove(next);
-    require(reader.read(root,data,now+1.,false,poll+2s).size()==1,
+    require(reader.read(root,data,now+1.,false,poll+2s).size()==1&&!reader.seeds().contains(slow),
             "A missing TLE did not invalidate its scoped event");
+    require(reader.read(root,data,now+8.*day,false,poll+4s).empty()&&reader.seeds().contains(fast),
+            "Unrelated expired seed was withdrawn");
+    fs::remove(precise);
+    require(reader.read(root,data,now+8.*day,false,poll+6s).empty()&&reader.seeds().empty(),
+            "An expired seed survived withdrawal of its KVN companion");
 #ifndef _WIN32
     Temp other;
     fs::create_directory_symlink(root/"observed",other.path/"observed");

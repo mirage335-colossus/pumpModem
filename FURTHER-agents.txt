@@ -41,11 +41,11 @@ Please add ISS, SO-50, SO-131, UNNE-1B, FM repeater satellites, as unselected by
 
 
 
-Please add to Matrix Modem satellite, the ability to transmit Matrix Modem FSK using asymmetric FM, and receive through SSB downlink, using the FM satellites, as usual for Matrix Modem satellte tab, if the satellites are individually manually selected in the list (individual selection rather than a dropdown is important because use of FM satellites is single-user and if needed should be per-satellite).
+Please add to Matrix Modem satellite, the ability to transmit Matrix Modem FSK using asymmetric FM, and receive through SSB downlink, using each of the FM satellites, with accurate simulation, adequate additional margins, etc for the known fading, interruptions, etc, as usual for Matrix Modem satellte tab, if the satellites are individually manually selected in the list (individual selection rather than a dropdown is important because use of FM satellites is single-user and if needed should be per-satellite).
 
-SO-131 is an exception, and should be used with SSB both directions, but still at maximum power, as this satellite is based on SDR, and apparently seems expected to behave essentially as a limiting amplifier transponder. Due to the single user behavior apparently described at https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf as 'FM voice and non-regenerative FSK/AFSK' and 'Regenerative FSK retransmission' operating modes... this should still be categorized as an FM repeater, given the expected similar limitations and possible other users.
+SO-131 is an exception, and should be used with SSB both directions, but still at maximum power, as this satellite apparently seems expected to behave essentially as a limiting amplifier transponder. Due to the single user behavior apparently described at https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf as 'FM voice and non-regenerative FSK/AFSK' and 'Regenerative FSK retransmission' operating modes... this should still be categorized as an FM repeater, given the expected similar limitations and possible other users.
 
-SO-131 should not be selected by default on Wednesdays: the Matrix Modem FSK multiple channel capability can be expected not to apply on any single-carrier limiting repeater, so using this by default would be inconsiderate.
+SO-131 should not be selected by default on Wednesdays: the Matrix Modem FSK multiple channel capability can be expected not to apply on any single-carrier limiting repeater, so using this by default would be inconsiderate, and paging messages may be highly likely to fail if any other users also attempt to use passes from SO-131 with Matrix Modem FSK.
 
 
 

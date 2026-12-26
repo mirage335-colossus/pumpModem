@@ -171,6 +171,15 @@ void capture(std::uint32_t requested,const std::string& device,const CaptureCall
 }
 
 namespace {
+// Even with a pinned TX target the spare receiver can and should survey
+// other enabled spacecraft. Isolate fixtures checking the RS-44 VFO.
+void isolate_rs44(datapump::gui::matrix_ui::SatellitePanel& panel,const ui::FieldState& list) {
+    const auto rows=list.records; // Each selection may refresh the list.
+    for(const auto& row:rows)
+        if(row.id.starts_with("mode-")&&row.id!="mode-0"&&row.cells.at(1).text.ends_with("ON"))
+            check(panel.select(F::satellite_list,row.id),"could not isolate the test pass");
+}
+
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 enum class ClickStart { connecting, listening, tracking, moving, failed_open };
 
@@ -280,11 +289,7 @@ void matrix_pass_shoulders() {
     check(panel.activate(C::satellite_set_site)&&panel.refresh_usb(true),"missing maintenance radio");
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
-    // Make the observed VFO unambiguous even if another satellite happens
-    // to be over this fixture station when the bundled elements change.
-    for(const auto& row:get(F::satellite_list).records)
-        if(row.id.starts_with("mode-")&&row.id!="mode-0"&&row.cells.at(1).text.ends_with("ON"))
-            check(panel.select(F::satellite_list,row.id),"could not isolate the test pass");
+    isolate_rs44(panel,get(F::satellite_list));
     const auto wait_for_dial=[&](bool split) {
         const auto deadline=std::chrono::steady_clock::now()+3s;
         while(std::chrono::steady_clock::now()<deadline) {
@@ -682,6 +687,7 @@ void scheduled_live_panel() {
     check(panel.activate(C::satellite_set_site),"scheduled station not applied");
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
+    isolate_rs44(panel,get(F::satellite_list));
     panel.select(F::satellite_gain,"0");
     panel.select(F::satellite_margin,"8");
     panel.poll(armed_at,true,true,false);
@@ -716,10 +722,13 @@ void scheduled_live_panel() {
     const auto root=prediction_directory();
     auto publish=[&](int id,double increment,double utc) {
         const Orbit source(builtin_elements().at(id));
-        auto gp=source.gp();
+        // A GP publication can already carry sub-TLE precision. Compare
+        // both sides of the test at the same rounded resolution.
+        const auto rounded=Orbit(source.tle(id)).gp();
+        auto gp=rounded;
         gp.eccentricity+=increment;
         auto updated=Orbit(gp).tle(id);
-        check(Orbit(updated).gp()==source.gp(),"refresh fixture changed a rounded TLE field");
+        check(Orbit(updated).gp()==rounded&&gp!=source.gp(),"refresh fixture lost its sub-TLE change");
         updated.precise=gp;
         Predictions event;
         event.elements.emplace(id,std::move(updated));

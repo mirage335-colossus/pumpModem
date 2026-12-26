@@ -10,6 +10,7 @@
 #include <optional>
 #include <stop_token>
 #include <memory>
+namespace datapump::satellite { class ObservationExchange; }
 namespace datapump::gui { struct ScalePoint; class SatelliteClockEvidence; }
 namespace datapump::gui::legacy_ui {
 class Controller {
@@ -44,6 +45,7 @@ public:
     bool tune_scale(const ScalePoint&);
     void console_page(bool);
     void radio_page(bool,bool time_page=false);
+    void exchange(std::shared_ptr<satellite::ObservationExchange>);
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence*);
     void set_ft_intensive(bool);
@@ -104,6 +106,7 @@ public:
     std::string practice_caption() const;
     unsigned satellite_radius() const;
     std::optional<satellite::Site> satellite_site() const;
+    ScanStation prediction_station(std::optional<ScanStation> matrix);
     BitmapSource satellite_map(bool expanded=false) const;
     std::uint64_t satellite_map_revision() const;
     std::string satellite_map_caption() const;

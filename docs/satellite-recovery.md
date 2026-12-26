@@ -14,6 +14,14 @@ sensitivity** uses [archived forecast comparisons](matrix-satellite.md#offline-f
 A blind fit cannot inherit a catalog object's longer listening window
 from its number alone. Use its independent pass checks to assess it.
 
+The live catalog map and pass outlook follow the [shared prediction files](matrix-satellite.md#save-reload-or-undo-changes).
+With an identified receiver and matching station they also show checked
+orbits and validated direct-beacon phase corrections from other modems.
+A fitted orbit already incorporates the trajectory change. The parent
+phase correction applies only when using the publication. A running search
+retains its original fitting reference. Blind discovery and simulations
+do not inherit these local fits.
+
 ## Export a recovered orbit
 
 1. Open **TLE export** after a later pass has checked a blind orbital fit.

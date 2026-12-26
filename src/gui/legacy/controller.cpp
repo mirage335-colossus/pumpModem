@@ -2543,6 +2543,9 @@ void Controller::select(F field,std::string value) {
     if(p.satellites.visible()&&field==F::legacy_profile)p.satellites.profile(config.mode);
     p.settings.config=config;p.f(field).selected=std::move(value);p.changed_settings();
 }
+void Controller::exchange(std::shared_ptr<satellite::ObservationExchange> models) {
+    impl_->satellites.exchange(std::move(models));
+}
 void Controller::set_automatic_file_saving(bool enabled) {
     impl_->satellites.set_automatic_file_saving(enabled);
     impl_->keys.set_automatic_file_saving(enabled);
@@ -3167,6 +3170,9 @@ BitmapSource Controller::practice_bitmap(unsigned height) const {
 }
 std::uint64_t Controller::practice_revision() const {return impl_->exercise.plot.revision();}
 std::string Controller::practice_caption() const {return impl_->exercise.caption();}
+ScanStation Controller::prediction_station(std::optional<ScanStation> matrix) {
+    return impl_->satellites.prediction_station(matrix);
+}
 unsigned Controller::satellite_radius() const {return impl_->satellites.applied_radius();}
 std::optional<satellite::Site> Controller::satellite_site() const {return impl_->satellites.applied_site();}
 BitmapSource Controller::satellite_map(bool expanded) const {return impl_->satellites.map_bitmap(expanded);}

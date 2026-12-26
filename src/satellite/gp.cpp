@@ -128,7 +128,11 @@ GeneralPerturbations finish(const std::map<std::string,std::string,std::less<>>&
     for(auto [key,want]:{std::pair<std::string_view,std::string_view>{"CENTER_NAME","EARTH"},
                          {"REF_FRAME","TEME"},{"TIME_SYSTEM","UTC"},
                          {"MEAN_ELEMENT_THEORY","SGP4"}}) {
-        const auto it=fields.find(key);if(it!=fields.end()&&it->second!=want)bad();
+        const auto it=fields.find(key);
+        // CelesTrak names the ordinary type-0 GP theory SGP/SGP4 in KVN.
+        // Keep the exact spelling and the ephemeris type check below.
+        if(it!=fields.end()&&it->second!=want&&
+           !(key=="MEAN_ELEMENT_THEORY"&&it->second=="SGP/SGP4"))bad();
     }
     if(integer(optional("EPHEMERIS_TYPE","0"),0,0)!=0||
        optional("CLASSIFICATION_TYPE","U")!="U")bad();

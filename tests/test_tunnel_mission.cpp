@@ -177,7 +177,8 @@ int main() try {
     auto disk = sonate;
     disk.epoch_utc += 86400.;
     write(scratch.path / "2026-12-27-00_00-OMM.kvn", satellite::gp_kvn(disk));
-    check(!satellite::load_latest(scratch.path).elements.contains(59112), "Default shared replay gained a Tunnel object");
+    check(satellite::load_latest(scratch.path).tracking_orbit(59112).gp() == disk,
+          "Shared replay did not load the Tunnel object with full precision");
     check(satellite::load_latest(scratch.path, Mission{}.elements()).elements.contains(59112),
           "Independent shared replay omitted its base object");
     auto mismatched_base = Mission{}.elements();

@@ -1969,6 +1969,14 @@ fails the update before publication.
 
 ### Precision and its limits
 
+Matrix, Legacy, Screensaver, Satellite Recovery and [Satellite Tunnel](satellite-tunnel.md#offline-prediction-maintenance)
+start with the [same twelve published orbits](../_ref/satellite/Astra-6.3/compiled-catalog.md#25-december-2026-shared-gp-refresh).
+The 25 December 2026 snapshot preserves the extra GP digits for eight
+objects. For the other four including ISS, the TLE already carries every
+available numerical digit. SONATE-2 and AO-129 have shared orbital records
+without adding a new Matrix or Legacy radio mode. A single local update
+applies to every user of that orbit.
+
 The `-OMM.kvn` file uses the [AMSAT GP key/value format](https://orbdata.amsat.org/)
 with OMM keywords, Earth, TEME, UTC and SGP4. This is a numeric subset.
 Software that requires a complete CCSDS message with descriptive metadata
@@ -2236,13 +2244,18 @@ previous prediction by more than 1 Hz and have at most 15 Hz RMS error.
 When either check already fits a published orbit within half a spectrum
 bin (about 3.9 Hz), the survey retains the published elements. This limits
 the effect of small transmitter frequency changes on the orbit fit.
-For up to 14 days after local verification, an expired or rejected orbit
-can still suggest where to listen and provide starting values for a new
-fit. It cannot extend the validity of the operational predictions.
+For up to 14 days after local verification, an expired orbit can still
+suggest where to listen and provide starting values for a new fit.
+Rejection removes that hint. The hint cannot extend the validity of
+the operational predictions.
 The fitter checks both later passes against the active forecast. A change
 of receiver, site, publication or time reference invalidates the search
 history for affected satellites.
 
+When training spans more than two days and the first zero-drag fit fails,
+the shared solver tries the parent’s fixed positive BSTAR up to 0.001
+before the wide phase search. This preserves the independent checks and
+helps when packet observations are days apart.
 With four training passes spanning at least two days the fitter can also test
 an effective drag term, retaining it only with additional improvement on
 both checks. Two fresh passes can confirm a good trajectory again. Poor
@@ -2286,6 +2299,17 @@ modification times every two seconds. Removing or damaging a companion
 invalidates that event. The next eligible older fit for that satellite
 can then be used, subject to the same expiry and rejection checks.
 A new publication for that spacecraft invalidates the previous local fit.
+
+Within one running application, checked orbital fits and validated direct
+beacon phase corrections also follow the operator between compatible modems
+when saving is off. Matching requires the same receiver, coordinates,
+altitude, station radius and numerical parent, including precision beyond
+TLE resolution. Changing the station or replacing the source cannot transfer
+the old calibration. The read-only viewer may use the last checked station
+without opening its own radio. A checked orbit supersedes the parent phase
+correction. Carrier bias stays on its measured frequency. Temporary search
+curves, pending trials and receive histories remain local to their learners.
+Separate running copies share results only through the files.
 
 Use the TLE or KVN alone for other software. Keep the local context
 private. The ordinary catalog loader ignores `observed/`, `references/`,

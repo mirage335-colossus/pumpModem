@@ -5,6 +5,7 @@
 #include "../legacy/satellite_map.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
 #include <charconv>
@@ -61,6 +62,10 @@ struct Controller::Impl {
     }
     legacy_ui::SatelliteMap map;
     Sky sky;
+    CatalogView catalog_view;
+    const Sky& display() const {return live()?catalog_view.sky:sky;}
+    std::filesystem::path root;
+    std::shared_ptr<satellite::ObservationExchange> models;
     satellite::Predictions baseline,learned;
     std::uint64_t receiver=0;
     bool saveable=false;
@@ -285,15 +290,17 @@ struct Controller::Impl {
         const double utc=wall_utc(hardware);
         if((!cold()||live())&&(force||std::abs(utc-last_prediction)>60.)) {
             last_prediction=utc;
-            next_passes=outlook(sky,targets,learned.radius_miles,utc);
+            next_passes=live()?outlook(display(),targets,learned.radius_miles,utc,catalog_view.expires):
+                               outlook(sky,targets,learned.radius_miles,utc);
         }
         auto& text=f(F::recovery_predictions).text;
         if(solar()&&!live())
             text="AO-7 degraded power simulation · observations may be separated by days. Follow simulated UTC and both mode logs. Silence does not reject an orbit.\n";
         else if(cold()&&!live())
             text="No-orbit simulation · local forecasts use receiver observations only.\n";
-        else text=live()?"Local observations · only validated direct beacon corrections change pass geometry.\n":
+        else text=live()?"Local observations · checked orbits replace parent corrections while valid.\n":
                          "Simulation · forecast from local orbital files. Use No orbit to recover a prediction to save.\n";
+        if(live()&&!receiver)text+="Start reception to identify the radio and check for matching local fits.\n";
         text+=simulation_status;
         if(live())text+=directory.empty()?"Prediction folder unavailable.\n":"Prediction folder · "+directory+"/\n";
         if(live())text+="FT relay measurements stay in memory for this session.\n";
@@ -466,7 +473,7 @@ struct Controller::Impl {
     }
     void project_map() {
         if(discovery()||(cold()&&!live()))map.projection(choice(F::recovery_projection)=="globe",sky.site,cold_orbits,{});
-        else map.projection(choice(F::recovery_projection)=="globe",sky.site,sky.orbits,sky.adjustments);
+        else map.projection(choice(F::recovery_projection)=="globe",sky.site,display().orbits,display().adjustments);
     }
     std::string problem() {
         if(!available)return "Waiting for the previous modem to release the station.";
@@ -595,6 +602,11 @@ struct Controller::Impl {
         const double t=cold_sim?simulated_utc:wall_utc(hardware);
         if(!force&&std::abs(last_map-t)<3.)return;
         last_map=t;
+        if(live()&&catalog_view.refresh(root,learned,baseline,receiver,t,models.get(),force)) {
+            force=true;
+            predictions(true);
+        }
+        const auto& shown=display();
         if(force)map.invalidate();
         std::vector<legacy_ui::SatelliteMap::Location> locations;
         auto& records=f(F::recovery_targets).records;
@@ -607,7 +619,7 @@ struct Controller::Impl {
             const auto orbit=cold_orbits.find(m.norad);
             const auto pos=cold_sim?
                 (orbit==cold_orbits.end()?std::optional<satellite::Position>{}:orbit->second.at(t,sky.site)):
-                sky.at(i,t);
+                shown.at(i,t);
             if(pos)locations.push_back({i,*pos,on});
             std::ostringstream line;
             line<<(on?"[x] ":"[ ] ")<<m.name;
@@ -617,13 +629,14 @@ struct Controller::Impl {
             if(pos) {
                 detail<<std::setprecision(0)<<pos->elevation_deg<<"° · ";
                 if(cold_sim)detail<<"fit · sim UTC";
-                else detail<<"TLE "<<std::setprecision(1)<<(t-sky.orbits.at(m.norad).epoch_utc())/86400<<" d";
+                else detail<<(live()&&catalog_view.expires.contains(m.norad)?"checked ":"GP ")
+                           <<std::setprecision(1)<<(t-shown.orbits.at(m.norad).epoch_utc())/86400<<" d";
             } else detail<<(cold_sim?"no recovered orbit":"no position");
             records.push_back({std::to_string(i),{{line.str(),5,0,-5,19,13,on?Tone::positive:Tone::normal},
                                                   {detail.str(),5,18,-5,20,12,Tone::muted}}});
         }
         if(cold_sim)map.update(t,sky.site,0.,locations,cold_orbits,{},focus,false,true);
-        else map.update(t,sky.site,0.,locations,sky.orbits,sky.adjustments,focus,false,true);
+        else map.update(t,sky.site,0.,locations,shown.orbits,shown.adjustments,focus,false,true);
         ++revision;
     }
     void change_target(unsigned id) {
@@ -647,6 +660,18 @@ struct Controller::Impl {
     void launch() {
         saved_simulation.clear();
         if(discovery()) {show_unknowns();redraw(true);}
+        if(live()) {
+            receiver=0;
+            // Start every new search from the latest *published* parents.
+            // The worker keeps its own unchanging fit reference for the run.
+            if(!root.empty())try {
+                satellite::PredictionWatcher watcher;
+                for(int id:watcher.refresh(root,learned,baseline,true))
+                    sky.orbits.insert_or_assign(id,learned.tracking_orbit(id));
+                sky.adjustments=learned.adjustments;
+            } catch(const std::exception&) {} // Missing files must not prevent blind search.
+            redraw(true);
+        }
         const auto config=settings();
         pending.reset();finished=false;failure.clear();
         preview();
@@ -706,8 +731,9 @@ struct Controller::Impl {
                     redraw(true);
                 }
                 bool refreshed=false;
-                if(live()&&sample->learned&&session_learning_changed(*sample->learned,learned)) {
-                    refreshed=sky.adjustments!=sample->learned->adjustments;
+                if(live()&&sample->learned&&
+                   (receiver!=sample->learned->receiver_tag||session_learning_changed(*sample->learned,learned))) {
+                    refreshed=receiver!=sample->learned->receiver_tag||sky.adjustments!=sample->learned->adjustments;
                     learned=*sample->learned;
                     receiver=learned.receiver_tag;
                     // Substituting a receiver or moving the station alone
@@ -733,6 +759,9 @@ struct Controller::Impl {
 
 Controller::Controller(matrix_ui::SatelliteHardware h,bool allow):impl_(std::make_unique<Impl>(std::move(h),allow)) {}
 Controller::~Controller() {stop();}
+void Controller::exchange(std::shared_ptr<satellite::ObservationExchange> models) {
+    impl_->models=std::move(models);
+}
 void Controller::set_cq(std::string cq,std::string rx_lo) {
     auto& p=*impl_;
     if(p.busy())return;
@@ -748,11 +777,13 @@ void Controller::show(bool visible,std::optional<satellite::Site> site,std::opti
     if(!visible)return;
     satellite::Predictions loaded;
     p.directory.clear();
+    p.root.clear();
     p.history.clear();
     p.saved_simulation.clear();
     try {
         p.directory=satellite::display_prediction_directory();
-        loaded=satellite::load_latest(satellite::prediction_directory());
+        p.root=satellite::prediction_directory();
+        loaded=satellite::load_latest(p.root);
     }
     catch(const std::exception&) {loaded.elements=satellite::builtin_elements();}
     if(!p.directory.empty()) {
@@ -831,6 +862,7 @@ void Controller::select(F id,std::string value) {
         ++p.revision;return;
     }
     if(id==F::recovery_source) {
+        p.receiver=0;
         p.saved_simulation.clear();p.receipt.clear();
         const bool now_discovery=p.discovery();
         if(!was_discovery&&now_discovery) {

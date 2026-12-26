@@ -266,13 +266,13 @@ struct PacketCarrier::Impl {
 
     void analyze(tunnel::Mission& m, const tunnel::Relay& relay, double dial,
                  double window_utc, std::span<const float> window) {
-        const auto orbit = m.tracking_orbit(relay.norad, window_utc + .25);
+        const auto orbit = m.search_orbit(relay.norad, window_utc + .25);
         const auto look = orbit ? satellite::adjusted_position(*orbit, window_utc + .25,
             m.station(), m.correction(relay.norad, window_utc + .25).value_or(satellite::Adjustment{}))
             : std::nullopt;
         if(!look)return;
         const double predicted_rf = relay.downlink_hz * (1. - look->range_rate_km_s / 299792.458)
-                                    + m.receive_bias(relay.id, window_utc + .25);
+                                    + m.search_bias(relay.id, window_utc + .25);
         const double predicted_offset = predicted_rf - dial;
         // With stale elements a narrow USB radio may already be tuned to a
         // displaced tile, placing the observed carrier at the established
@@ -282,7 +282,7 @@ struct PacketCarrier::Impl {
         const bool usb_tile_prior = !if12 &&
             (predicted_offset < minimum_audio_hz || predicted_offset > maximum_audio_hz ||
              (std::abs(predicted_offset-550.)>700. &&
-              window_utc-orbit->epoch_utc()>7.*86400.));
+              (window_utc-orbit->epoch_utc()>7.*86400.||orbit->disagreement_km_day()>0.)));
         const double expected_audio = if12 ? 12000. + (inverted ? -predicted_offset : predicted_offset)
             : usb_tile_prior ? 550. : predicted_offset;
         const auto observation = measure(window, expected_audio, if12);

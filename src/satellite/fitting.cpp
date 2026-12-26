@@ -14,6 +14,9 @@ constexpr double pi=std::numbers::pi,rad=pi/180.,turn=2*pi,day=86400.;
 constexpr double mu=398600.8,earth=6378.135,light=299792.458,j2=.001082616;
 constexpr double low=11.5,high=16.35;
 constexpr unsigned max_arcs=maximum_arcs,points=9;
+// Blind fits sample nine points per arc. Refinement can retain all
+// sixteen observations from each of two bands on four training passes.
+constexpr unsigned max_readings=std::max(max_arcs*points,4u*2u*16u);
 using Params=std::array<double,6>; // mean latitude, rev/day, i, node, e cos w, e sin w
 constexpr Params scales{1.,.005,2.,3.,.004,.004};
 struct Seed {double score;Params q;};
@@ -121,7 +124,7 @@ std::vector<Seed> seeds(Site site,BandsHz refs,std::span<const Arc> arcs,std::st
 }
 
 struct Residual {
-    std::array<double,max_arcs*points+8> r{};
+    std::array<double,max_readings+8> r{};
     unsigned n=0;
     BandsHz bias{};
     double cost=0,rms=0;
@@ -153,7 +156,7 @@ struct Fit {
            radius(q[1])*(1.-std::hypot(q[4],q[5]))<earth+130.)return false;
         try {
             auto o=orbit(q);
-            std::array<double,max_arcs*points> errors;
+            std::array<double,max_readings> errors;
             BandsHz sum{};
             std::array<unsigned,2> count{};
             unsigned n=0;
@@ -244,39 +247,54 @@ std::optional<InitialOrbit> refine(const Fit& fit,Params q,std::stop_token stop)
     }
     if(stop.stop_requested()||!current.visible||current.rms>65.)return {};
     if(fit.prior) {
-        if(!satellite::beacon_bias_in_window(fit.id,fit.refs[0],current.bias[0],1000.))return {};
+        for(unsigned b=0;b<fit.refs.size();++b)
+            if((fit.mask&(1u<<b))&&!satellite::beacon_bias_in_window(fit.id,fit.refs[b],current.bias[b],1000.))
+                return {};
     } else if(std::ranges::any_of(current.bias,[](double b){return std::abs(b)>600.;}))return {};
     return InitialOrbit{fit.orbit(q),current.bias,current.rms,fit.mask};
 }
-}
 
-std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
-        std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed,
+struct PassTracks {
+    double first,last;
+    std::array<Arc,2> bands;
+};
+
+std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz refs,unsigned bands,
+        std::span<const Reading> samples,std::stop_token stop,const Orbit* seed,
         std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
     if(receive)receive->reset();
     if(parent.receive_only()||(seed&&seed->receive_only()))return {};
-    if(stop.stop_requested()||samples.size()>96||samples.size()<18||
-       !(ref>=1.e7&&ref<=1.e9)||!(std::abs(site.latitude_deg)<=90)||
-       !(std::abs(site.longitude_deg)<=180)||!(site.altitude_m>=-1000&&site.altitude_m<=10000)||
-       parent.norad()>339999)return {};
-    std::vector<Arc> arcs;
+    if(stop.stop_requested()||samples.size()>96*bands||samples.size()<18||
+       !(std::abs(site.latitude_deg)<=90)||!(std::abs(site.longitude_deg)<=180)||
+       !(site.altitude_m>=-1000&&site.altitude_m<=10000)||parent.norad()>339999)return {};
+    for(unsigned b=0;b<bands;++b)if(!(refs[b]>=1.e7&&refs[b]<=1.e9))return {};
+    if(bands==2&&refs[0]==refs[1])return {};
+    std::vector<PassTracks> arcs;
+    std::array<unsigned,2> counts{};
+    std::array<double,2> last_sample{};
     double previous=0;
     const double gap=std::max(1800.,.4*parent.period_seconds());
-    for(const auto& [utc,rf]:samples) {
-        if(!(utc>previous&&utc<7.e9)||!satellite::plausible_beacon_sample(parent.norad(),ref,rf))
-            return {};
-        if(arcs.empty()||utc-previous>gap)arcs.emplace_back();
-        previous=utc;
-        arcs.back().push_back({utc,rf});
+    for(const auto& p:samples) {
+        if(p.band>=bands||++counts[p.band]>96||!(p.utc>=previous&&p.utc>last_sample[p.band]&&p.utc<7.e9)||
+           !satellite::plausible_beacon_sample(parent.norad(),refs[p.band],p.hz))return {};
+        if(arcs.empty()||p.utc-previous>gap)arcs.push_back({p.utc,p.utc,{}});
+        arcs.back().last=last_sample[p.band]=previous=p.utc;
+        arcs.back().bands[p.band].push_back(p);
     }
-    if(arcs.size()>6||arcs.size()<5||previous-samples.front().first>arc_history_seconds)return {};
-    for(const auto& arc:arcs) {
-        const double span=arc.back().utc-arc.front().utc;
-        if(arc.size()<3||arc.size()>16||span<15||span>2400||
-           arc.front().hz-arc.back().hz<8.)return {};
+    // Merge the two rolling six-pass histories by physical pass, before
+    // reserving holdouts. Never choose which passes to keep from residuals.
+    if(arcs.size()>6*bands||arcs.size()<5)return {};
+    if(arcs.size()>6)arcs.erase(arcs.begin(),arcs.end()-6);
+    if(previous-arcs.front().first>arc_history_seconds)return {};
+    for(const auto& pass:arcs) {
+        if(pass.last-pass.first>2400.)return {};
+        for(const auto& arc:pass.bands)if(!arc.empty()) {
+            if(arc.size()<3||arc.size()>16||arc.back().utc-arc.front().utc<15.||
+               arc.front().hz-arc.back().hz<8.)return {};
+        }
     }
     const auto train=arcs.size()-2;
-    const double first=arcs.front().front().utc,last=arcs[train-1].back().utc;
+    const double first=arcs.front().first,last=arcs[train-1].last;
     if(last-first<2*3600.)return {};
     const double epoch=(first+last)*.5;
     if(seed&&seed->norad()!=parent.norad())return {};
@@ -287,32 +305,48 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
             m.eccentricity*std::cos(m.perigee_deg*rad),m.eccentricity*std::sin(m.perigee_deg*rad)};
     };
     const Params prior=parameters(*mean);
-    Fit fit{parent.norad(),site,{ref,0.},epoch,1,{},&prior};
-    double parent_bias=0.;
-    bool parent_visible=true;
-    for(std::size_t i=0;i<train;++i)for(const auto& p:arcs[i]) {
-        fit.data.push_back(p);
-        auto pos=parent.at(p.utc,site);
-        if(!pos||pos->elevation_deg< -1.)parent_visible=false;
-        else parent_bias+=p.hz-ref+ref*pos->range_rate_km_s/light;
+    Fit fit{parent.norad(),site,refs,epoch,(1u<<bands)-1,{},&prior};
+    BandsHz parent_bias{};
+    std::array<bool,2> parent_visible{true,true};
+    bool can_confirm=confirm_unchanged&&parent.published()&&parent.gp().bstar>=0.&&parent.gp().bstar<=.001;
+    for(unsigned b=0;b<bands;++b) {
+        unsigned n=0,visits=0;
+        bool extended=false;
+        for(std::size_t i=0;i<train;++i) {
+            const auto& track=arcs[i].bands[b];
+            if(track.empty())continue;
+            ++visits;
+            extended|=track.back().utc-track.front().utc>=40.&&track.front().hz-track.back().hz>=80.;
+            for(const auto& p:track) {
+                ++n;
+                fit.data.push_back(p);
+                auto pos=parent.at(p.utc,site);
+                if(!pos||pos->elevation_deg< -1.)parent_visible[b]=false;
+                else parent_bias[b]+=p.hz-refs[b]+refs[b]*pos->range_rate_km_s/light;
+            }
+        }
+        // A single brief visit cannot calibrate an independent oscillator.
+        // Neither can two halves of one pass serve as two later checks.
+        if(n<6||(visits<2&&!extended)||
+           (arcs[train].bands[b].empty()&&arcs[train+1].bands[b].empty()))return {};
+        parent_bias[b]/=n;
+        can_confirm&=parent_visible[b]&&satellite::beacon_bias_in_window(parent.norad(),refs[b],parent_bias[b],500.);
     }
-    if(fit.data.size()<12)return {};
-    parent_bias/=fit.data.size();
+    if(fit.data.size()<12||fit.data.size()>max_readings)return {};
 
     // An old publication can still be excellent. A fixed intercept from
     // training must predict *every* arc, including two later passes with
     // appreciable Doppler motion. Do not reward a needless parameter fit.
-    if(confirm_unchanged && parent.published() && parent_visible &&
-       parent.gp().bstar>=0. && parent.gp().bstar<=.001 &&
-       satellite::beacon_bias_in_window(parent.norad(),ref,parent_bias,500.)) {
+    if(can_confirm) {
         double worst=0.;
-        for(const auto& arc:arcs) {
+        for(const auto& pass:arcs)for(const auto& arc:pass.bands)if(!arc.empty()) {
             if(arc.front().hz-arc.back().hz<80.) {worst=1.e9;break;}
             double error=0.;
             for(const auto& sample:arc) {
                 const auto p=parent.at(sample.utc,site);
                 if(!p||p->elevation_deg<0.) {error=1.e18;break;}
-                const auto dh=sample.hz-ref+ref*p->range_rate_km_s/light-parent_bias;
+                const auto b=sample.band;
+                const auto dh=sample.hz-refs[b]+refs[b]*p->range_rate_km_s/light-parent_bias[b];
                 error+=dh*dh;
             }
             worst=std::max(worst,std::sqrt(error/arc.size()));
@@ -320,15 +354,38 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
         if(worst<7.8125/2.) {
             auto checked=Orbit::from_observed_elements(parent.norad(),parent.epoch_utc(),
                 parent.mean_elements(),parent.gp().bstar,&parent);
-            return InitialOrbit{std::move(checked),{parent_bias,0.},worst,1};
+            return InitialOrbit{std::move(checked),parent_bias,worst,fit.mask};
         }
     }
 
     // Select the training solution without looking at either later pass.
     // When the parent has lost phase, sweep it through one revolution at
     // the propagated plane. Limit the rate span to avoid whole-turn aliases.
+    // Alternating references can require days of training even on a low
+    // orbiter. A zero-drag prerequisite would reject such a trajectory
+    // before the fixed published BSTAR could ever be tested. Freeze that
+    // existing value up front when it exceeds the fitted-drag range.
+    if(bands==2&&parent.gp().bstar>Orbit::max_observed_bstar&&parent.gp().bstar<=.001) {
+        fit.fixed_drag=&parent;
+        fit.bstar=parent.gp().bstar;
+    }
     const double change=std::min(.05,.45*day/(last-first));
     auto best=refine(fit,prior,stop);
+    // Widely spaced packet visits can span weeks before the fifth pass.
+    // A zero-drag training fit can then fail before we even compare drag
+    // models. Try the existing, fixed BSTAR before the broad phase sweep.
+    // No later pass is consulted to choose the training hypothesis.
+    if((!best||best->rms_hz>12.)&&!fit.fixed_drag&&last-first>2.*day&&
+       parent.gp().bstar>0.&&parent.gp().bstar<=.001) {
+        auto inherited=fit;
+        inherited.fixed_drag=&parent;
+        inherited.bstar=parent.gp().bstar;
+        auto trial=refine(inherited,prior,stop);
+        if(trial&&trial->rms_hz<=12.) {
+            fit=std::move(inherited);
+            best=std::move(trial);
+        }
+    }
     if(!best||best->rms_hz>12.) {
         std::vector<Seed> starts;
         for(int phase=-60;phase<60;++phase) {
@@ -407,12 +464,12 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
            result->rms_hz+.1>=.65*best->rms_hz))return {};
         return result;
     };
-    auto drag=fit_drag(false);
+    auto drag=fit.fixed_drag?std::nullopt:fit_drag(false);
     // A short arc cannot independently estimate drag. A fast-decaying
     // spacecraft can nevertheless need the published value even across
     // five consecutive passes. Freeze it before fitting the training arcs.
     // Retain this hypothesis only if both later passes also prefer it.
-    if (!drag && parent.gp().bstar>0. && parent.gp().bstar<=.001) {
+    if (!fit.fixed_drag && !drag && parent.gp().bstar>0. && parent.gp().bstar<=.001) {
         Fit inherited=fit;
         inherited.fixed_drag=&parent;
         inherited.bstar=parent.gp().bstar;
@@ -425,49 +482,72 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
     // The two checks use the frozen training intercept and compare the
     // propagated parent on exactly the same observations. Poor geometry,
     // changing frequency bias or an already good parent can veto a change.
-    bool zero_ok=true;
-    for(std::size_t i=train;i<arcs.size();++i) {
+    bool base_ok=true;
+    // Do not let a strong band average away a failed secondary holdout.
+    for(std::size_t i=train;i<arcs.size();++i)for(unsigned b=0;b<bands;++b) {
+        const auto& track=arcs[i].bands[b];
+        if(track.empty())continue;
+        const double ref=refs[b];
         const auto rms=[&](const Orbit& orbit,double bias) {
             double error=0;
-            for(const auto& p:arcs[i]) {
+            for(const auto& p:track) {
                 const auto pos=orbit.at(p.utc,site);
                 if(!pos||pos->elevation_deg< -1.)return 1.e9;
                 const double delta=p.hz-ref+ref*pos->range_rate_km_s/light-bias;
                 error+=delta*delta;
             }
-            return std::sqrt(error/arcs[i].size());
+            return std::sqrt(error/track.size());
         };
-        const double original=parent_visible?rms(parent,parent_bias):1.e9;
+        const double original=parent_visible[b]?rms(parent,parent_bias[b]):1.e9;
         // A transmitter wandering by a few hertz can mimic an orbital
         // change, particularly at HF. Retain a publication already within
         // half a power-spectrum bin on either check. A rolling observed
         // orbit still needs its independent renewal checks.
         if(parent.published()&&original<7.8125/2.)return {};
-        const double zero=rms(best->orbit,best->bias_hz[0]);
-        zero_ok&=zero<=15.&&zero+1.<original;
-        best->rms_hz=std::max(best->rms_hz,zero);
+        const double base=rms(best->orbit,best->bias_hz[b]);
+        base_ok&=base<=15.&&base+1.<original;
+        best->rms_hz=std::max(best->rms_hz,base);
         // Both later passes must also independently prefer the extra
         // parameter. Neither is used to choose a drag coefficient.
         if(drag) {
-            const double error=rms(drag->orbit,drag->bias_hz[0]);
-            if(!(error<=15.&&error+1.<original&&error+.5<.9*zero))drag.reset();
+            const double error=rms(drag->orbit,drag->bias_hz[b]);
+            if(!(error<=15.&&error+1.<original&&error+.5<.9*base))drag.reset();
             else drag->rms_hz=std::max(drag->rms_hz,error);
         }
         if(transient) {
-            const double error=rms(transient->orbit,transient->bias_hz[0]);
-            if(!(error<=15.&&error+1.<original&&error+1.<.75*zero))transient.reset();
+            const double error=rms(transient->orbit,transient->bias_hz[b]);
+            if(!(error<=15.&&error+1.<original&&error+1.<.75*base))transient.reset();
             else transient->rms_hz=std::max(transient->rms_hz,error);
         }
     }
     if(drag)return drag;
-    if(!zero_ok&&transient&&receive) {
+    if(!base_ok&&transient&&receive) {
         // Permit a long inter-pass gap only for exceptional matches and
         // never extrapolate farther than the observed training baseline.
         const double horizon=transient->rms_hz<3.?std::min(.75*day,last-first):
                                                   std::min(.25*day,.25*(last-first));
         receive->emplace(ReceiveCurve{transient->orbit,transient->bias_hz[0],previous,previous+horizon});
     }
-    return zero_ok?best:std::nullopt;
+    return base_ok?best:std::nullopt;
+}
+
+} // namespace
+
+std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double ref,
+        std::span<const std::pair<double,double>> samples,std::stop_token stop,const Orbit* seed,
+        std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
+    if(receive)receive->reset();
+    if(samples.size()>96)return {};
+    std::array<Reading,96> data;
+    for(std::size_t i=0;i<samples.size();++i)data[i]={samples[i].first,samples[i].second};
+    return refresh_known(parent,site,{ref,0.},1,std::span(data).first(samples.size()),stop,
+                         seed,receive,confirm_unchanged);
+}
+
+std::optional<InitialOrbit> refresh_orbit_pair(const Orbit& parent,Site site,BandsHz refs,
+        std::span<const Reading> samples,std::stop_token stop,const Orbit* seed,
+        std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
+    return refresh_known(parent,site,refs,2,samples,stop,seed,receive,confirm_unchanged);
 }
 
 std::vector<InitialOrbit> fit_initial(int norad,Site site,BandsHz refs,std::span<const Arc> arcs,std::stop_token stop) {

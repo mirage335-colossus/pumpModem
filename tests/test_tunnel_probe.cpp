@@ -159,6 +159,87 @@ void test_gates_and_alternation() {
           "second eligible pass did not expose first preplanned slot");
 }
 
+void test_preventive_window() {
+    constexpr double hour=3600.;
+    const auto mono=Mono::time_point{}+std::chrono::hours(100);
+    const auto at_start=[&](unsigned pass,double start) {
+        auto c=context(mono+std::chrono::seconds(static_cast<int>(start)),pass,
+                       "sonate-2",start,start,start+150.,start+300.);
+        c.useful_passive_rf_age_seconds=18.*hour;
+        return c;
+    };
+    auto c=at_start(1,1000.);
+    datapump::tunnel::Forecast f;
+    f.valid_until_utc=c.pass_peak_utc+20.*hour;
+    MaintenanceProbe policy;
+    c.maintenance_window(f);
+    check(policy.update(c).block==ProbeBlock::recent_activity,
+          "Unverified geometry shortened the ordinary passive wait");
+    f.corrected=true;
+    c.maintenance_window(f);
+    check(policy.update(c).block==ProbeBlock::recent_activity,
+          "A phase-only estimate shortened the preventive wait");
+    f.observed=true;
+    f.valid_until_utc=c.pass_peak_utc+30.*hour;
+    c.maintenance_window(f);
+    check(policy.update(c).block==ProbeBlock::recent_activity,"Preventive work began before the final day");
+    f.valid_until_utc=c.pass_peak_utc+20.*hour;
+    for(unsigned n=1;n<=4;++n) {
+        const auto start=c.pass_start_utc+n*2.*hour;
+        f.passes.push_back({start,start+300.,start+150.,45.});
+    }
+    c.maintenance_window(f);
+    check(policy.update(c).block==ProbeBlock::recent_activity,"Ample later opportunities did not defer probes");
+    f.valid_until_utc=c.pass_peak_utc+11.*hour;
+    c.maintenance_window(f);
+    check(c.window==ProbeContext::Window::preventive,"Final half day did not preserve early opportunities");
+    f.valid_until_utc=c.pass_peak_utc+20.*hour;
+    f.passes.resize(1);
+    c.maintenance_window(f);
+    check(c.window==ProbeContext::Window::preventive &&
+          policy.update(c).block==ProbeBlock::no_probe_pass,"Alternation lost with a complete later pass");
+
+    // An extra grazing pass and a pass straddling expiry are not options.
+    c=at_start(2,f.passes.front().start_utc);
+    f.passes.push_back({c.pass_end_utc+800.,c.pass_end_utc+900.,c.pass_end_utc+850.,5.});
+    f.passes.push_back({f.valid_until_utc-180.,f.valid_until_utc+180.,f.valid_until_utc-20.,50.});
+    c.maintenance_window(f);
+    check(c.window==ProbeContext::Window::final_opportunity,"Ineligible future arcs concealed last chance");
+    c.prediction_valid=false;
+    check(policy.update(c).block==ProbeBlock::invalid_prediction,"Prevention overrode stale TX");
+    c.prediction_valid=true;
+    c.useful_passive_rf_age_seconds=11.*hour;
+    check(policy.update(c).block==ProbeBlock::recent_activity,"Preventive probes ignored fresh RF");
+    c.useful_passive_rf_age_seconds.reset();
+    c.monitor_age_seconds=11.*hour;
+    check(policy.update(c).block==ProbeBlock::insufficient_monitor_history,
+          "Short listening history enabled preventive probing");
+    c.monitor_age_seconds=12.*hour;
+    MaintenanceProbe first;
+    check(first.update(c).block==ProbeBlock::quiet_listen,
+          "Cold-start alternation discarded the only remaining complete pass");
+    const auto planned=policy.update(c);
+    check(planned.preventive&&planned.planned&&planned.block==ProbeBlock::quiet_listen,
+          "Scarce, checked fit did not receive a preventive plan");
+    c.mono_now+=std::chrono::seconds(110);
+    c.utc_now+=110.;
+    c.operator_approval=false;
+    check(!policy.prepare(c,0),"Preventive packet bypassed explicit approval");
+    c.operator_approval=true;
+    const auto packet=policy.prepare(c,0);
+    check(packet&&policy.reserve(c,0,packet->sequence,waveform(*packet).size()/48000.),
+          "A checked trajectory could not be probed before expiry");
+    c.other_station_activity=true;
+    check(policy.update(c).block==ProbeBlock::busy,"Preventive train did not yield to traffic");
+    c=at_start(3,c.pass_start_utc+2.*hour);
+    c.maintenance_window(f);
+    check(policy.update(c).block==ProbeBlock::no_probe_pass,"Prevention allowed consecutive probe passes");
+    f.valid_until_utc=c.pass_peak_utc+45.;
+    c.maintenance_window(f);
+    check(c.window==ProbeContext::Window::ordinary,
+          "A train potentially extending beyond expiry received a shorter quiet window");
+}
+
 void test_slot_train_clock_step_busy_and_budget() {
     MaintenanceProbe policy;
     const auto t0 = Mono::time_point{} + std::chrono::hours(200);
@@ -229,6 +310,7 @@ int main() {
               survey_offset(14.,true,false)==900.&&survey_offset(26.,true,false)==-900.,
               "USB search must be bounded to unprotected stale RX");
         test_gates_and_alternation();
+        test_preventive_window();
         test_regenerated_probe(false);
         test_regenerated_probe(true);
         test_probe_fit();

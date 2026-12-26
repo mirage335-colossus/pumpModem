@@ -353,6 +353,9 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
     std::string last;
     double previous_end=0;
     Sky sky=s.sky;
+    // A saved tag is not a device check. Restore matching phase corrections
+    // only after the first capture identifies this receiver below.
+    if(s.live)sky.adjustments.clear();
     const bool cold=!s.live&&no_orbit(s.scenario);
     std::map<unsigned,ColdChannel> channels;
     std::map<int,Acquisition> blind;
@@ -579,11 +582,11 @@ void run(const Settings& s,const matrix_ui::SatelliteHardware& h,Budget& station
                 }
                 auto fresh=beacon->data();
                 fresh.relay_observations=relay->data().relay_observations;
-                // Publish a receiver change even on a silent first tile.
+                // Confirm the actual receiver even if the first tile is
+                // silent and its tag happens to match the stored seed.
                 // Compare with the last published state so retirement of
                 // the last new observation also reaches the map and Save.
-                const auto& previous=report.learned?*report.learned:s.seed;
-                if(session_learning_changed(fresh,previous))
+                if(!report.learned||session_learning_changed(fresh,*report.learned))
                     report.learned=std::make_shared<const satellite::Predictions>(std::move(fresh));
             }
             tracker.observe(id,hits);

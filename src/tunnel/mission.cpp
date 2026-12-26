@@ -3,6 +3,8 @@
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/fitting.hpp"
 #include "datapump/satellite/observed.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
+#include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/orbit_check.hpp"
 #include <future>
 #include <deque>
@@ -94,8 +96,16 @@ bool fm_reference(const AcquisitionTarget& t) {
     return r && r->format == RelayFormat::ax25_afsk1200_fm;
 }
 constexpr double stale_fm_reach = 4000.;
-bool stale_fm(const AcquisitionTarget& t, const satellite::Orbit& orbit, double utc, bool corrected) {
-    return fm_reference(t) && orbit.published() && !corrected && utc >= orbit.epoch_utc() + 7.*86400.;
+double survey_reach(const satellite::Orbit& orbit, Site site, double utc, double hz) {
+    if (!orbit.published()) return 0.;
+    if (std::abs(utc-orbit.epoch_utc()) >= 7.*86400.) return stale_fm_reach;
+    if (orbit.disagreement_km_day() <= 0.) return 0.;
+    const auto bound = satellite::orbit_error(orbit, site, utc, hz);
+    if (!bound) return stale_fm_reach;
+    return bound->hz > 700. ? std::min(stale_fm_reach, bound->hz) : 0.;
+}
+bool stale_fm(const AcquisitionTarget& t, const satellite::Orbit& orbit, Site site, double utc, bool corrected) {
+    return fm_reference(t) && !corrected && survey_reach(orbit, site, utc, t.frequency_hz) > 0.;
 }
 bool direct_sample(const AcquisitionTarget& t, const Position& p, double rf, bool stale) {
     const double q = 1. - p.range_rate_km_s / light_km_s;
@@ -184,20 +194,6 @@ std::optional<std::pair<std::string, unsigned>> learning_key(std::string_view na
     return std::pair{std::string(name.substr(0, 16)), static_cast<unsigned>(suffix)};
 }
 
-std::map<int, Elements> fallback_elements() {
-    auto result = satellite::builtin_elements();
-    // Dated Space-Track-derived snapshots via SatNOGS, not current telemetry.
-    // SONATE-2: https://db.satnogs.org/satellite/59112/ (retrieved 2026-12-25).
-    result.emplace(59112, Elements{
-        "1 59112U 24043Q   26358.42278226  .00075032  00000-0  39163-3 0  9990",
-        "2 59112  97.5588 163.3959 0003779 214.4474 145.6549 15.80665507157695"});
-    // AO-129: https://db.satnogs.org/satellite/98207/ (retrieved 2026-12-25;
-    // source publication 2026-12-24). Alpha-5 A1098 is NORAD 101098.
-    result.emplace(101098, Elements{
-        "1 A1098U 26227CL  26357.43402764  .00002136  00000-0  10759-3 0  9997",
-        "2 A1098  97.4384  65.5275 0004861 173.1825 186.9476 15.18256293 12546"});
-    return result;
-}
 }
 
 std::span<const Relay> relays() { return relay_catalog; }
@@ -250,13 +246,25 @@ struct Mission::Impl {
         double verified;
     };
     Site site{};
+    unsigned radius = 5;
+    std::shared_ptr<satellite::ObservationExchange> exchange;
     std::uint64_t receiver_tag = 0;
-    std::map<int, Elements> elements = fallback_elements();
+    std::map<int, Elements> elements = satellite::builtin_elements();
     std::map<int, satellite::Orbit> orbits;
     std::map<std::string, Evidence, std::less<>> evidence;
     std::map<int, satellite::Adjustment> corrections;
     std::map<int, satellite::Adjustment> imported;
-    std::map<int, Elements> disk;
+    satellite::PredictionWatcher watcher;
+    satellite::Predictions baseline;
+    std::set<int> manual;
+    // The seed, temporary curvature and last mixed-pass attempt are
+    // acquisition state. None can establish TX eligibility.
+    std::map<int, satellite::ObservedOrbit> seeds;
+    struct Curve { satellite::fitting::ReceiveCurve fit; double hz; };
+    std::map<int, Curve> curves;
+    std::map<int, double> mixed_attempt;
+    std::set<int> phase_pending;
+    std::map<int, double> rejected_phase;
     std::filesystem::path disk_directory;
     std::map<int, satellite::ObservedOrbit> observed;
     std::map<int, satellite::OrbitCheck> checks;
@@ -270,6 +278,7 @@ struct Mission::Impl {
         bool primary;
         std::optional<satellite::Adjustment> phase;
         std::optional<satellite::fitting::InitialOrbit> model;
+        std::optional<satellite::fitting::ReceiveCurve> curve;
     };
     std::map<int, std::uint64_t> generation;
     std::future<Result> job;
@@ -281,6 +290,7 @@ struct Mission::Impl {
     satellite::Predictions context() const {
         satellite::Predictions data;
         data.site = site;
+        data.radius_miles = radius;
         data.receiver_tag = receiver_tag;
         data.elements = elements;
         return data;
@@ -290,23 +300,84 @@ struct Mission::Impl {
         return it != observed.end() && satellite::observed_current(id, it->second.verified, utc)
             ? &it->second : nullptr;
     }
+    const satellite::ObservedOrbit* prior(int id, double utc) const {
+        auto it = seeds.find(id);
+        return it != seeds.end() && satellite::observed_seed_current(id, it->second.verified, utc)
+            ? &it->second : nullptr;
+    }
+    const Curve* temporary(int id, double utc) const {
+        auto it = curves.find(id);
+        return it != curves.end() && utc >= it->second.fit.verified && utc < it->second.fit.expires
+            ? &it->second : nullptr;
+    }
+    const satellite::Orbit* pointing_hint(int id, double utc) const {
+        const auto* curve = temporary(id, utc);
+        const auto* seed = prior(id, utc);
+        const auto* hint = curve ? &curve->fit.orbit : seed ? &seed->orbit : nullptr;
+        if (!hint) return nullptr;
+        const auto pos = hint->at(utc, site);
+        if (!pos) return nullptr;
+        if (pos->elevation_deg < 5.) {
+            const auto nominal = orbits.at(id).at(utc, site);
+            if (nominal && nominal->elevation_deg >= 0. &&
+                nominal->elevation_deg > pos->elevation_deg) return nullptr;
+        }
+        return hint;
+    }
+    void publish(int id) {
+        const auto& fit = observed.at(id);
+        if (exchange) exchange->publish(context(), id, fit);
+        seeds.insert_or_assign(id, fit);
+        curves.erase(id);
+        unpublished.insert(id);
+        invalidate(id);
+    }
     void invalidate(int id) {
         ++generation[id];
         forecasts.erase(id);
         checks.erase(id);
         changed = true;
     }
+    void retire_shared_phases(const satellite::Predictions& scope) {
+        if (!exchange) return;
+        std::erase_if(corrections, [&](const auto& row) {
+            const auto& [id, local] = row;
+            if (!exchange->phase_superseded(scope, id, local)) return false;
+            phase_pending.erase(id);
+            invalidate(id);
+            return true;
+        });
+    }
     void apply(Result r) {
         if (r.generation != generation[r.id]) return;
         if (r.model && r.utc > rejected[r.id]) {
             observed.insert_or_assign(r.id, satellite::ObservedOrbit{
                 r.model->orbit, r.utc, r.hz, r.model->bias_hz[0]});
-            unpublished.insert(r.id);
-            invalidate(r.id);
+            publish(r.id);
+        } else if (r.curve && !active(r.id, r.utc) && r.utc > rejected[r.id]) {
+            curves.insert_or_assign(r.id, Curve{*r.curve, r.hz});
+            changed = true;
         }
-        if (r.primary) {
-            if (r.phase) corrections.insert_or_assign(r.id, *r.phase);
-            else corrections.erase(r.id);
+        if (r.primary && !r.model) {
+            if (r.phase) {
+                if (exchange) {
+                    const auto scope = context();
+                    exchange->publish_phase(scope, r.id, *r.phase);
+                    if (exchange->phase_superseded(scope, r.id, *r.phase)) return;
+                }
+                corrections.insert_or_assign(r.id, *r.phase);
+                phase_pending.insert(r.id);
+            } else {
+                for (auto* source : {&corrections, &imported}) {
+                    const auto it = source->find(r.id);
+                    if (it == source->end() || !it->second.current(r.utc)) continue;
+                    const double checked = it->second.reference_utc;
+                    if (exchange) exchange->reject_phase(context(), r.id, checked);
+                    rejected_phase[r.id] = std::max(rejected_phase[r.id], checked);
+                    source->erase(it);
+                    phase_pending.insert(r.id);
+                }
+            }
             forecasts.erase(r.id);
             changed = true;
         }
@@ -317,6 +388,7 @@ struct Mission::Impl {
     void clear_learning() {
         for (const auto& [id, orbit] : orbits) invalidate(id);
         observed.clear();
+        seeds.clear();curves.clear();mixed_attempt.clear();phase_pending.clear();rejected_phase.clear();
         imported.clear();
         unpublished.clear();
         rejected.clear();
@@ -333,6 +405,7 @@ struct Mission::Impl {
         }
         invalidate(id);
         observed.erase(id);
+        seeds.erase(id);curves.erase(id);mixed_attempt.erase(id);phase_pending.erase(id);rejected_phase.erase(id);
         imported.erase(id);
         corrections.erase(id);
         rejected.erase(id);
@@ -361,6 +434,7 @@ struct Mission::Impl {
                 if (elements.at(id) == e) continue;
             }
             clear_learning(id);
+            manual.insert(id);
             elements.insert_or_assign(id, e);
             orbits.insert_or_assign(id, candidate);
             ++count;
@@ -378,6 +452,15 @@ void Mission::station(Site site) {
     if (site != impl_->site) { impl_->site = site; impl_->clear_learning(); }
 }
 Site Mission::station() const { return impl_->site; }
+void Mission::radius_miles(unsigned radius) {
+    if (radius && std::ranges::find(satellite::region_miles, radius)==satellite::region_miles.end())
+        throw std::invalid_argument("Unsupported Tunnel station radius");
+    if (radius != impl_->radius) { impl_->radius = radius; impl_->clear_learning(); }
+}
+unsigned Mission::radius_miles() const { return impl_->radius; }
+void Mission::exchange(std::shared_ptr<satellite::ObservationExchange> exchange) {
+    impl_->exchange = std::move(exchange);
+}
 void Mission::receiver(std::uint64_t tag) {
     if (tag != impl_->receiver_tag) { impl_->receiver_tag = tag; impl_->clear_learning(); }
 }
@@ -393,52 +476,123 @@ int Mission::import_elements(std::string_view text) {
         throw std::invalid_argument("No elements for a Tunnel or maintenance target");
     return impl_->merge(incoming);
 }
-int Mission::reload(const std::filesystem::path& directory, double utc) {
+int Mission::reload(const std::filesystem::path& directory, double utc, bool force) {
     if (std::isnan(utc)) utc = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     valid_utc(utc);
-    const auto data = satellite::load_latest(directory, fallback_elements());
     auto& d = *impl_;
-    d.warnings = data.warnings;
-    int count = d.merge(data.elements);
-    // Removing a bad incremental update should work without restarting.
-    // Do not roll back an independently imported newer parent.
-    if (d.disk_directory != directory) {
-        d.disk.clear();
+    const bool new_root = d.disk_directory != directory;
+    if (auto loaded = d.watcher.read_if_changed(directory, force || new_root || d.baseline.elements.empty())) {
+        if (new_root && !d.disk_directory.empty() && !std::filesystem::exists(directory)) return 0;
         d.disk_directory = directory;
+        d.baseline = std::move(*loaded);
     }
-    for (const auto& [id, old] : d.disk) {
-        if (!known(id) || !data.elements.contains(id) || d.elements.at(id) != old ||
-            old == data.elements.at(id)) continue;
-        d.clear_learning(id);
-        d.elements.at(id) = data.elements.at(id);
-        d.orbits.at(id) = satellite::Orbit(d.elements.at(id));
-        ++count;
-    }
-    d.disk = data.elements;
-    d.imported.clear();
-    if (d.receiver_tag && data.receiver_tag == d.receiver_tag && data.site == d.site && data.radius_miles == 5) {
-        for (const auto& [id, a] : data.adjustments) {
-            if (known(id) && data.elements.contains(id) && d.elements.at(id) == data.elements.at(id))
-                d.imported.emplace(id, a);
+    const auto& data = d.baseline;
+    if (d.warnings != data.warnings) d.changed = true;
+    d.warnings = data.warnings;
+    int count = 0;
+    for (const auto& [id, element] : data.elements) {
+        if (!known(id)) continue;
+        auto& orbit = d.orbits.at(id);
+        const auto& old = d.elements.at(id);
+        if (old != element) {
+            auto candidate = data.tracking_orbit(id);
+            // The shared event timestamp is authoritative, even for an
+            // intentional rollback. Protect an unsaved direct import.
+            if (d.manual.contains(id) && candidate.epoch_utc() <= orbit.epoch_utc() &&
+                !(element.precise && !old.precise &&
+                  satellite::Orbit(element.line1,element.line2).gp()==orbit.gp())) continue;
+            d.clear_learning(id);
+            d.elements.at(id) = element;
+            orbit = std::move(candidate);
+            ++count;
+        }
+        d.manual.erase(id);
+        const auto guard = data.historical_disagreement.find(id);
+        const double disagreement = guard != data.historical_disagreement.end() &&
+            guard->second.elements == element ? guard->second.km_per_day : 0.;
+        if (disagreement != orbit.disagreement_km_day()) {
+            orbit = orbit.with_disagreement(disagreement);
+            d.forecasts.erase(id);
+            d.changed = true;
         }
     }
-    auto next = d.store.read(directory, d.context(), utc, true);
-    std::erase_if(next, [&](const auto& pair) {
-        return !known(pair.first) || pair.second.verified <= d.rejected[pair.first];
+    auto previous = std::move(d.imported);
+    d.imported.clear();
+    if (d.receiver_tag && data.receiver_tag == d.receiver_tag && data.site == d.site &&
+        data.radius_miles == d.radius) {
+        for (const auto& [id, a] : data.adjustments)
+            if (known(id) && data.elements.contains(id) && d.elements.at(id) == data.elements.at(id))
+                d.imported.emplace(id, a);
+    }
+    const auto scope = d.context();
+    if (d.exchange) {
+        for (const auto& [id, a] : d.imported)
+            d.exchange->persisted_phase(scope, id, a.reference_utc);
+        d.retire_shared_phases(scope);
+        d.exchange->overlay_phases(scope, utc, d.imported);
+    }
+    std::erase_if(d.imported, [&](const auto& entry) {
+        const auto [id, a] = entry;
+        return !known(id) || (d.rejected_phase.contains(id) && a.reference_utc <= d.rejected_phase.at(id));
     });
-    for (const auto& [id, old] : d.observed) {
-        if (d.unpublished.contains(id) && satellite::observed_current(id, old.verified, utc) &&
-            (!next.contains(id) || next.at(id).verified < old.verified))
-            next.insert_or_assign(id, old);
-        else d.unpublished.erase(id);
-        if (!next.contains(id)) d.invalidate(id);
+    if (previous != d.imported) {
+        for (const auto& [id, orbit] : d.orbits) {
+            const auto was = previous.find(id), now = d.imported.find(id);
+            if (was == previous.end() && now == d.imported.end()) continue;
+            if (was != previous.end() && now != d.imported.end() && was->second == now->second) continue;
+            // A shared validation must supersede jobs using the old incumbent.
+            if (now == d.imported.end() || !d.corrections.contains(id) ||
+                d.corrections.at(id) != now->second) d.invalidate(id);
+            else d.changed = true;
+        }
     }
-    for (const auto& [id, fit] : next) {
-        auto prior = d.observed.find(id);
-        if (prior == d.observed.end() || prior->second.verified != fit.verified ||
-            prior->second.orbit.gp() != fit.orbit.gp() || prior->second.bias_hz != fit.bias_hz ||
-            prior->second.reference_hz != fit.reference_hz) d.invalidate(id);
+    auto next = d.store.read(directory, scope, utc, force);
+    auto hints = d.store.seeds();
+    if (d.exchange) d.exchange->superseded(scope, hints);
+    // Only locally produced, unpublished fits survive withdrawal of a
+    // disk file. Never promote an expired seed back to operational state.
+    for (const int id : d.unpublished) {
+        const auto it = d.seeds.find(id);
+        if (it == d.seeds.end()) continue;
+        const auto& fit = it->second;
+        if (d.exchange && !d.exchange->owns(scope, id, fit.verified)) continue;
+        if (satellite::observed_seed_current(id, fit.verified, utc) &&
+            (!hints.contains(id) || hints.at(id).verified < fit.verified)) hints.insert_or_assign(id, fit);
+        if (satellite::observed_current(id, fit.verified, utc) &&
+            (!next.contains(id) || next.at(id).verified < fit.verified)) next.insert_or_assign(id, fit);
     }
+    if (d.exchange) {
+        for (const auto& [id, verified] : d.store.rejected()) d.exchange->reject(scope, id, verified);
+        d.exchange->overlay(scope, utc, next, hints);
+    }
+    const auto ineligible = [&](const auto& item) {
+        const auto& [id, fit] = item;
+        return !known(id) || fit.verified <= d.rejected[id] ||
+            (d.store.rejected().contains(id) && fit.verified <= d.store.rejected().at(id));
+    };
+    std::erase_if(next, ineligible);
+    std::erase_if(hints, ineligible);
+    std::erase_if(d.unpublished, [&](int id) {
+        return !hints.contains(id) || !d.seeds.contains(id) ||
+               hints.at(id).verified != d.seeds.at(id).verified ||
+               (d.exchange && !d.exchange->owns(scope, id, hints.at(id).verified));
+    });
+    // Withdrawing a seed or exposing an older one must also discard
+    // its in-flight numerical work and any partial renewal credit.
+    const auto differs = [](int id, const auto& before, const auto& after) {
+        const auto a = before.find(id), b = after.find(id);
+        if (a == before.end() || b == after.end())
+            return (a == before.end()) != (b == after.end());
+        return a->second.verified != b->second.verified || a->second.orbit.gp() != b->second.orbit.gp() ||
+               a->second.bias_hz != b->second.bias_hz || a->second.reference_hz != b->second.reference_hz;
+    };
+    for (const auto& [id, orbit] : d.orbits) {
+        if (differs(id, d.seeds, hints) || differs(id, d.observed, next)) {
+            d.invalidate(id);
+            d.curves.erase(id);
+        }
+    }
+    d.seeds = std::move(hints);
     d.observed = std::move(next);
     return count;
 }
@@ -446,6 +600,11 @@ Mission Mission::snapshot() const {
     Mission view;
     auto& v = *view.impl_;
     v.site = impl_->site;
+    v.radius = impl_->radius;
+    v.exchange = impl_->exchange;
+    v.manual = impl_->manual;
+    v.seeds = impl_->seeds;
+    v.curves = impl_->curves;
     v.receiver_tag = impl_->receiver_tag;
     v.elements = impl_->elements;
     v.orbits = impl_->orbits;
@@ -453,7 +612,8 @@ Mission Mission::snapshot() const {
     v.imported = impl_->imported;
     v.unpublished = impl_->unpublished;
     v.rejected = impl_->rejected;
-    v.disk = impl_->disk;
+    v.rejected_phase = impl_->rejected_phase;
+    v.baseline = impl_->baseline;
     v.disk_directory = impl_->disk_directory;
     v.corrections = impl_->corrections;
     v.warnings = impl_->warnings;
@@ -470,6 +630,22 @@ void Mission::finish_learning() {
 std::optional<satellite::Orbit> Mission::tracking_orbit(int id, double utc) const {
     if (const auto* active = impl_->active(id, utc)) return active->orbit;
     return orbit(id);
+}
+std::optional<satellite::Orbit> Mission::search_orbit(int id, double utc) const {
+    if (const auto* fit = impl_->active(id, utc)) return fit->orbit;
+    if (!correction(id, utc))
+        if (const auto* hint = impl_->pointing_hint(id,utc)) return *hint;
+    return orbit(id);
+}
+double Mission::search_bias(std::string_view id, double utc) const {
+    const auto* t = target(id);
+    if (!t) return 0.;
+    if (impl_->active(t->norad, utc) || correction(t->norad, utc)) return receive_bias(id, utc);
+    if (!impl_->pointing_hint(t->norad,utc)) return 0.;
+    if (const auto* curve = impl_->temporary(t->norad, utc))
+        return curve->hz == t->frequency_hz ? curve->fit.bias_hz : 0.;
+    const auto* seed = impl_->prior(t->norad, utc);
+    return seed && seed->reference_hz == t->frequency_hz ? seed->bias_hz : 0.;
 }
 double Mission::receive_bias(std::string_view id, double utc) const {
     const auto* t = target(id);
@@ -519,6 +695,11 @@ Forecast Mission::forecast(std::string_view id, double utc, double minimum, doub
     const auto adjustment = correction(r->norad, utc);
     result.observed = model != nullptr;
     result.corrected = result.observed || adjustment.has_value();
+    if (!result.corrected) {
+        result.receive_hint = impl_->pointing_hint(r->norad,utc) != nullptr;
+        result.receive_search_hz = survey_reach(orbit, impl_->site, utc, r->downlink_hz);
+        result.historical_guard = result.receive_search_hz > 0 && orbit.disagreement_km_day() > 0.;
+    }
     result.valid_until_utc = model ? model->verified + satellite::observed_lifetime(r->norad)
         : adjustment ? adjustment->reference_utc + satellite::Adjustment::lifetime
                      : orbit.epoch_utc() + 7*86400.;
@@ -575,7 +756,7 @@ std::vector<Acquisition> Mission::acquisition(double utc, double minimum, double
         throw std::invalid_argument("Invalid Tunnel acquisition elevations");
     std::vector<Acquisition> result;
     for (const auto& t : targets) {
-        const auto o = tracking_orbit(t.norad, utc);
+        const auto o = search_orbit(t.norad, utc);
         if (!o) continue;
         const auto p = satellite::adjusted_position(*o, utc, impl_->site,
             correction(t.norad, utc).value_or(satellite::Adjustment{}));
@@ -590,16 +771,20 @@ bool Mission::ambiguous(const AcquisitionTarget& t, double time, double rf) cons
         // identity measurement. Reject a hit fitting another visible relay.
         for (const auto& r : relay_catalog) {
             if (r.norad == t.norad || r.downlink_hz != t.frequency_hz) continue;
-            const auto other = tracking_orbit(r.norad, time);
-            if (!other) continue;
             const auto phase = correction(r.norad, time);
-            const auto rival = satellite::adjusted_position(*other, time, impl_->site,
-                phase.value_or(satellite::Adjustment{}));
-            // A stale co-channel rival may be displaced by the same amount
-            // as the source being acquired, even when our own model is fresh.
-            const double radius = stale_fm(t, *other, time, phase.has_value()) ? stale_fm_reach : 1000.;
-            if (rival && rival->elevation_deg >= 0 && std::abs(rf -
-                r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= radius) return true;
+            // A secondary pointing hint cannot make the original
+            // co-channel ambiguity veto disappear.
+            const auto matches = [&](const satellite::Orbit& other) {
+                const auto rival = satellite::adjusted_position(other, time, impl_->site,
+                    phase.value_or(satellite::Adjustment{}));
+                const double radius = stale_fm(t, other, impl_->site, time, phase.has_value()) ? stale_fm_reach : 1000.;
+                return rival && rival->elevation_deg >= 0 && std::abs(rf -
+                    r.downlink_hz * (1. - rival->range_rate_km_s / light_km_s)) <= radius;
+            };
+            const auto other = tracking_orbit(r.norad, time);
+            if (other && matches(*other)) return true;
+            const auto hint = search_orbit(r.norad, time);
+            if (hint && (!other || !hint->same_propagator(*other)) && matches(*hint)) return true;
         }
     }
     return false;
@@ -613,7 +798,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         std::abs(observation.received_rf_hz - t->frequency_hz) > t->frequency_hz * 100.e-6 + 5000.)
         return result;
     const double time = observation.utc, rf = observation.received_rf_hz;
-    const auto o = tracking_orbit(t->norad, time);
+    const auto o = search_orbit(t->norad, time);
     if (!o || (!t->direct_reference && !fm_reference(*t))) return result;
     if (fm_reference(*t) && !observation.physical_audio_hz) return result;
     if ((observation.physical_audio_hz && !std::isfinite(*observation.physical_audio_hz)) ||
@@ -621,7 +806,10 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     const auto phase = correction(t->norad, time);
     const auto p = satellite::adjusted_position(*o, time, impl_->site,
         phase.value_or(satellite::Adjustment{}));
-    const bool stale = stale_fm(*t, *o, time, phase.has_value());
+    // A search hint may itself have drifted. Keep the publication's
+    // widened search and require the same independent motion checks.
+    const bool stale = !impl_->active(t->norad,time) &&
+        stale_fm(*t, impl_->orbits.at(t->norad), impl_->site, time, phase.has_value());
     if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)) return result;
     if (ambiguous(*t, time, rf)) return result;
     auto& d = *impl_;
@@ -643,15 +831,36 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         e.pending.push_back({time, rf, rf - trial->hz});
     if (result.motion != satellite::BeaconTrack::Motion::moving || e.track.disputed(time) || !d.receiver_tag)
         return result;
+    if (d.radius > 5) return result;
     const auto& parent = d.orbits.at(t->norad);
     // Include early, compatible bursts only after the moving arc is
     // confirmed. In particular, three separated packets need not become
     // just the last sample. Never replace the absolute RF by a centered RF.
     satellite::Recovery::Fit fit;
+    const auto* active = d.active(t->norad, time);
+    // A lapse in traffic can outlast the operating lifetime. To regain
+    // confidence in a frozen seed require wholly new passes *after*
+    // expiry, with its original oscillator intercept and no retuning fit.
+    const auto* frozen = active ? active : (!phase && !d.temporary(t->norad,time) ?
+        d.prior(t->norad,time) : nullptr);
+    const auto check_epoch = frozen ? frozen->verified +
+        (active ? 0. : satellite::observed_lifetime(t->norad)) : 0.;
+    const bool recheck = frozen && frozen->reference_hz == t->frequency_hz &&
+                         time - check_epoch > 1800.;
+    auto check = satellite::OrbitCheck::Result::pending;
     const auto add = [&](double utc, double hz) {
         // Onset samples are live. seed() marks a restored holdout as
         // previously used and would silently suppress a late first fit.
-        auto job = e.recovery.prepare(parent, d.site, t->frequency_hz, utc, hz, correction(t->norad, utc), 5);
+        if (recheck && check==satellite::OrbitCheck::Result::pending && utc>check_epoch) {
+            // Re-evaluate onset points against the frozen trajectory.
+            // Never use the locally recentered search residual as a vote.
+            if (const auto point=frozen->orbit.at(utc,d.site);point && point->elevation_deg>=0.) {
+                const auto error=hz-t->frequency_hz*(1.-point->range_rate_km_s/light_km_s)-frozen->bias_hz;
+                check=d.checks[t->norad].observe(check_epoch,frozen->orbit.period_seconds(),
+                                                 utc,hz,error,fm_reference(*t));
+            }
+        }
+        auto job = e.recovery.prepare(parent, d.site, t->frequency_hz, utc, hz, correction(t->norad, utc), d.radius);
         if (job) fit = std::move(job);
     };
     if (e.track.onset()) {
@@ -665,14 +874,15 @@ MaintenanceResult Mission::observe(const Observation& observation) {
         }
     }
     e.pending.clear();
-    if (auto* active = d.active(t->norad, time); active &&
-        active->reference_hz == t->frequency_hz && time - active->verified > 1800.) {
-        const auto check = d.checks[t->norad].observe(active->verified, o->period_seconds(), time, rf,
-                                                       rf - predicted - active->bias_hz);
+    add(time, rf);
+    if (recheck) {
         if (check == satellite::OrbitCheck::Result::retire) {
-            d.rejected[t->norad] = active->verified;
+            d.rejected[t->norad] = frozen->verified;
             d.withdrawals.insert(t->norad);
             d.unpublished.erase(t->norad);
+            if (d.exchange) d.exchange->reject(d.context(), t->norad, frozen->verified);
+            d.seeds.erase(t->norad);
+            d.curves.erase(t->norad);
             d.observed.erase(t->norad);
             d.corrections.erase(t->norad);
             d.invalidate(t->norad);
@@ -680,27 +890,67 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             return result;
         }
         if (check == satellite::OrbitCheck::Result::renew) {
-            d.observed.at(t->norad).verified = time;
-            d.unpublished.insert(t->norad);
-            d.invalidate(t->norad);
+            auto verified = *frozen;
+            verified.verified = time;
+            d.observed.insert_or_assign(t->norad, verified);
+            d.publish(t->norad);
             result.validated = true;
         }
     }
-    add(time, rf);
     const auto saved = e.recovery.samples();
     if (saved != e.samples) d.learning_dirty = true;
     e.samples = saved;
-    if (!fit || d.job.valid()) return result;
+    if (d.job.valid()) return result;
+    // A second service can supply *different passes* before either
+    // service has five. Try it only once per new completed pass, never
+    // reopening the same saved holdout on a new burst or a restart.
+    using satellite::Recovery;
+    using namespace satellite::fitting;
+    const double gap = std::max(1800., .4 * parent.period_seconds());
+    auto arcs = e.recovery.samples(Recovery::History::complete);
+    std::vector<Reading> mixed;
+    double other_hz = 0.;
+    if (!arcs.empty() && arcs.back().first == time && time > d.mixed_attempt[t->norad] + gap &&
+        e.recovery.ready_passes() >= 2) {
+        std::vector<std::pair<double,double>> second;
+        for (const auto& [name, evidence] : d.evidence) {
+            const auto* ref = target(name);
+            if (!ref || ref->norad != t->norad || ref->frequency_hz == t->frequency_hz ||
+                evidence.recovery.ready_passes() < 2 ||
+                evidence.recovery.ready_passes()+e.recovery.ready_passes() < 5) continue;
+            auto candidate = evidence.recovery.samples(Recovery::History::complete);
+            if (candidate.empty() || candidate.back().first > time ||
+                (!second.empty() && candidate.back().first <= second.back().first)) continue;
+            second = std::move(candidate);
+            other_hz = ref->frequency_hz;
+        }
+        if (other_hz) {
+            for (auto [utc, hz] : arcs) mixed.push_back({utc,hz,0});
+            for (auto [utc, hz] : second) mixed.push_back({utc,hz,1});
+            std::stable_sort(mixed.begin(),mixed.end(),[](const Reading& a,const Reading& b){return a.utc<b.utc;});
+            d.mixed_attempt[t->norad] = time;
+        }
+    }
+    if (!fit && mixed.empty()) return result;
     result.fit_attempted = true;
-    // One independent, bounded fit. Refine the operational orbit, but
-    // always bind both measurements and eventual publication to the
-    // original parent. Never mix different transmitter intercepts.
+    // A curve may point the dial but must never initialize or validate a
+    // saved fit. The last expired, verified orbit can initialize a search
+    // against the unmodified source publication.
+    const auto initial = *tracking_orbit(t->norad,time);
+    std::optional<satellite::Orbit> seed;
+    if (initial.published()) if (auto prior=d.prior(t->norad,time)) seed=prior->orbit;
     auto work = [r = Impl::Result{t->norad, d.generation[t->norad], time, t->frequency_hz,
-                                  t->direct_reference, {}, {}},
-                 fit = std::move(fit), initial = *o, site = d.site,
-                 arcs = e.recovery.samples(satellite::Recovery::History::complete)]() mutable {
+                                  t->direct_reference && bool(fit), {}, {}, {}},
+                 fit = std::move(fit), initial, seed, site = d.site, other_hz,
+                 arcs = std::move(arcs), mixed = std::move(mixed)]() mutable {
         const bool confirm = r.utc - initial.epoch_utc() >= 6. * 86400.;
-        r.model = satellite::fitting::refresh_orbit(initial, site, r.hz, arcs, {}, nullptr, nullptr, confirm);
+        const auto* start = seed ? &*seed : nullptr;
+        if (fit) r.model = refresh_orbit(initial, site, r.hz, arcs, {}, start, &r.curve, confirm);
+        if (!r.model && !mixed.empty()) {
+            std::optional<ReceiveCurve> curve;
+            r.model = refresh_orbit_pair(initial, site, {r.hz,other_hz}, mixed, {}, start, &curve, confirm);
+            if (curve) r.curve = std::move(curve);
+        }
         if (r.primary && !r.model) r.phase = fit();
         return r;
     };
@@ -732,6 +982,8 @@ void Mission::reset_observation_clock() {
     // samples. Invalidate its generation, without blocking the capture owner.
     for (const auto& [id, orbit] : d.orbits) d.invalidate(id);
     d.evidence.clear();
+    d.mixed_attempt.clear();
+    d.curves.clear();
     d.learning_dirty = false;
 }
 
@@ -741,7 +993,7 @@ void Mission::save_learning(const std::filesystem::path& file) const {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
-    out << "DATAPUMP-TUNNEL-OBSERVATIONS 1\n" << impl_->receiver_tag << ' ' << impl_->site.latitude_deg << ' '
+    out << "DATAPUMP-TUNNEL-OBSERVATIONS 2\n" << impl_->radius << ' ' << impl_->receiver_tag << ' ' << impl_->site.latitude_deg << ' '
         << impl_->site.longitude_deg << ' ' << impl_->site.altitude_m << '\n';
     for (const auto& t : targets) {
         if (!t.direct_reference && !fm_reference(t)) continue;
@@ -794,16 +1046,65 @@ std::filesystem::path Mission::save_learning(const std::filesystem::path& direct
     std::filesystem::create_directories(directory);
     auto& d = *impl_;
     const auto scope = d.context();
+    // Another modem can reject or save a result between a fit and
+    // the next polling interval. Do not publish the old result again.
+    d.retire_shared_phases(scope);
+    if (!d.phase_pending.empty()) {
+        auto checked = scope;
+        if (d.baseline.elements.empty()) d.baseline = satellite::load_latest(directory);
+        for (int id : d.phase_pending) {
+            // A phase-only update must not erase the other modem's usable
+            // samples or roll back a newer independently validated fit.
+            if (d.baseline.site == scope.site && d.baseline.receiver_tag == scope.receiver_tag &&
+                d.baseline.radius_miles == scope.radius_miles &&
+                d.baseline.observations.contains(id))
+                checked.observations.emplace(id, d.baseline.observations.at(id));
+            if (const auto fit=d.corrections.find(id);fit!=d.corrections.end()) {
+                if (d.imported.contains(id) && d.imported.at(id).reference_utc > fit->second.reference_utc)
+                    continue;
+                checked.finish_validation(id,fit->second);
+            } else if (d.rejected_phase.contains(id) && d.baseline.site == scope.site &&
+                       d.baseline.radius_miles == scope.radius_miles && d.baseline.receiver_tag == scope.receiver_tag &&
+                       d.baseline.adjustments.contains(id) &&
+                       d.baseline.adjustments.at(id).reference_utc <= d.rejected_phase.at(id)) {
+                checked.adjustments[id]=d.baseline.adjustments.at(id);
+                checked.finish_validation(id,{});
+            }
+        }
+        satellite::save_validated_prediction_learning(directory,checked,d.baseline,utc);
+        if (d.baseline.site == scope.site && d.baseline.receiver_tag == scope.receiver_tag &&
+            d.baseline.radius_miles == scope.radius_miles) {
+            for (int id : d.phase_pending) {
+                if (!d.baseline.elements.contains(id) || d.baseline.elements.at(id) != scope.elements.at(id))
+                    continue;
+                const auto saved = d.baseline.adjustments.find(id);
+                if (saved == d.baseline.adjustments.end()) d.imported.erase(id);
+                else {
+                    d.imported.insert_or_assign(id,saved->second);
+                    if (d.exchange) d.exchange->persisted_phase(scope,id,saved->second.reference_utc);
+                    // Once saved, follow edits and withdrawals in the same
+                    // way as a correction produced by the other modems.
+                    if (auto local=d.corrections.find(id); local!=d.corrections.end() &&
+                        local->second.reference_utc <= saved->second.reference_utc)
+                        d.corrections.erase(local);
+                }
+            }
+        }
+        d.phase_pending.clear();
+    }
     // Each spacecraft gets an independent checked pair. Neither raw bursts
     // nor a phase-only fit can be mistaken for new mean elements.
     for (const int id : d.withdrawals) {
-        if (satellite::observed_current(id, d.rejected.at(id), utc))
+        if (satellite::observed_seed_current(id, d.rejected.at(id), utc))
             d.store.reject(directory, scope, id, d.rejected.at(id), utc);
     }
     d.withdrawals.clear();
     for (const int id : d.unpublished) {
-        if (const auto* model = d.active(id, utc))
+        if (const auto* model = d.active(id, utc)) {
+            if (d.exchange && !d.exchange->owns(scope, id, model->verified)) continue;
             d.store.save(directory, scope, {{id, *model}}, utc);
+            if (d.exchange) d.exchange->persisted(scope, id, model->verified);
+        }
     }
     d.unpublished.clear();
     int highest = -1;
@@ -843,8 +1144,11 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
     std::istringstream in(bytes);
     in.imbue(std::locale::classic());
     std::string line;
-    if (!std::getline(in, line) || line != "DATAPUMP-TUNNEL-OBSERVATIONS 1")
-        throw std::invalid_argument("Invalid Tunnel observation version");
+    const bool header=bool(std::getline(in, line));
+    unsigned radius = 5;
+    if (!header || (line != "DATAPUMP-TUNNEL-OBSERVATIONS 1" &&
+        !(line == "DATAPUMP-TUNNEL-OBSERVATIONS 2" && (in >> radius))) || radius != impl_->radius)
+        throw std::invalid_argument("Invalid Tunnel observation version or radius");
     std::uint64_t receiver = 0;
     Site site;
     if (!(in >> receiver >> site.latitude_deg >> site.longitude_deg >> site.altitude_m) ||
@@ -910,7 +1214,7 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             const auto phase = correction(t->norad, utc);
             const auto p = satellite::adjusted_position(model, utc, impl_->site,
                 phase.value_or(satellite::Adjustment{}));
-            const bool stale = stale_fm(*t, model, utc, phase.has_value());
+            const bool stale = stale_fm(*t, model, impl_->site, utc, phase.has_value());
             if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale) || ambiguous(*t, utc, rf))
                 continue;
             const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
@@ -957,11 +1261,12 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             // especially after a shared fit was withdrawn. New live data
             // are needed to qualify a fresh trajectory.
             evidence.recovery.seed(o, impl_->site, t->frequency_hz, utc, rf);
+            impl_->mixed_attempt[t->norad] = std::max(impl_->mixed_attempt[t->norad],utc);
             evidence.samples = evidence.recovery.samples();
             evidence.last = utc;
             const auto trial = evidence.arc.predict(model, impl_->site, utc, t->frequency_hz, rf,
                 t->frequency_hz * (1. - p->range_rate_km_s / light_km_s),
-                stale_fm(*t, model, utc, phase.has_value()));
+                stale_fm(*t, model, impl_->site, utc, phase.has_value()));
             if (trial) {
                 if (trial->restart) evidence.track.reset();
                 evidence.track.observe(utc, rf, trial->hz);
@@ -1009,10 +1314,12 @@ std::size_t Mission::load_learning_directory(const std::filesystem::path& direct
     for (auto& [id, evidence] : staged.impl_->evidence) {
         const auto current = impl_->evidence.find(id);
         if (current != impl_->evidence.end() && current->second.last >= evidence.last) continue;
+        auto& last_attempt = impl_->mixed_attempt[target(id)->norad];
+        last_attempt = std::max(last_attempt, evidence.last);
         impl_->evidence.insert_or_assign(id, std::move(evidence));
     }
     return count;
 }
-bool Mission::learning_changed() const { return impl_->learning_dirty || !impl_->unpublished.empty() || !impl_->withdrawals.empty(); }
+bool Mission::learning_changed() const { return impl_->learning_dirty || !impl_->phase_pending.empty() || !impl_->unpublished.empty() || !impl_->withdrawals.empty(); }
 
 } // namespace datapump::tunnel

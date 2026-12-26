@@ -52,6 +52,62 @@ The centers and widths describe the spacecraft-frame passband envelope. For an u
 
 ## Offline element snapshot
 
+### 25 December 2026 shared GP refresh
+
+The [built-in records](../../../src/satellite/elements.cpp) now cover 12
+spacecraft. The ten spacecraft in the linear and listening catalog share
+the ISS orbit with Satellite Tunnel, which also uses SONATE-2 and AO-129.
+No extra radio mode is implied by an orbital record.
+
+The [AMSAT GP bulletin](https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.kvn)
+provided eleven numerical records. The [publisher](https://orbdata.amsat.org/)
+reported retrieval from Space-Track at 23:46 UTC on 25 December. Its KVN
+included the six-digit AO-129 entry, NORAD 101098 (Alpha-5 A1098). LASARsat
+was absent, so the [individual CelesTrak GP query](https://celestrak.org/NORAD/elements/gp.php?CATNR=62391&FORMAT=KVN)
+provided that record. The latter declares ordinary type-0
+`SGP/SGP4` in its [KVN format](https://celestrak.org/NORAD/documentation/gp-data-formats.php).
+The downloaded KVN SHA-256 values in that order were
+`cae4407d1163efb62e4a2e56f999aa2821b8f7f15b78683387df1ac7c33f8e08`
+and `44a2f1e9e5314e356c7d233759f87a06070776d787b9793cec391bc45723b411`.
+These are rotating feeds. The application uses compiled and local data only.
+
+The new epochs fall on 24–25 December UTC. SONATE-2 retained its previous
+epoch and the other eleven advanced. The native parser verified every GP
+value against the downloaded records and every TLE's numerical fields
+against a locally regenerated rounded companion. The compiled TLEs retain
+the international designator, element set and revolution number. For
+AO-7, ISS, TO-108 and RS-44, the companion alone already represents every
+published numerical value exactly at native precision. For the remaining
+spacecraft the additional numeric fields avoid any loss, including small
+differences due to decimal conversion. For example, SONATE-2 has eccentricity
+0.00037793 and BSTAR 0.00039162726, rounded to 0.0003779 and 0.00039163
+in the TLE. Extra digits alone cannot justify extending the forecast.
+
+#### Publication disagreement
+
+The [native GP test](../../../tests/test_satellite_gp.cpp) keeps three
+fixed comparisons independent of future snapshot refreshes. The earlier
+December TLEs came from the [AMSAT bare elements](https://www.amsat.org/tle/current/nasabare.txt)
+retrieved on 20 December (SHA-256
+`6efdb79f23caaaaa4dd5f6f68ab129ed1d9791bd0e1a5a9f76634dfad35b7d2e`).
+Their epochs are on 19 December. The January ISS pair comes from the
+[historical archive](measurements/forecast-aging.tle). Each comparison
+uses a station at zero height directly under the later orbit at its epoch.
+The rise error is the earlier forecast's 5° crossing minus the later one.
+Doppler RMS compares seven samples centered on that epoch, one minute apart,
+at 145.825 MHz.
+
+| Earlier and later publications by epoch | Age (days) | Position separation (km) | Rise error (s) | Doppler RMS (Hz) |
+|---|---:|---:|---:|---:|
+| ISS, 19–25 Dec 2026 | 6.125 | 13.398 | +1.704 | 44.578 |
+| SONATE-2, 19–24 Dec 2026 | 5.002 | 48.468 | +6.125 | 203.711 |
+| ISS, 8–15 Jan 2024 | 7.035 | 1,109.662 | −150.101 | 3,055.532 |
+
+This measures disagreement between publications. It cannot identify
+the cause of a particular change or establish the true RF error. The
+large January excursion illustrates why a narrow search derived solely
+from a recent quiet week can miss an entire pass.
+
 ### 23 December 2026 refresh
 
 #### 14:15–14:30 UTC · Cedar Park pass

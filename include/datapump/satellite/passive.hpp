@@ -8,6 +8,7 @@
 #include <span>
 
 namespace datapump::satellite {
+class ObservationExchange;
 
 struct PassiveWindow {
     std::size_t index;
@@ -28,6 +29,11 @@ public:
     ~PassiveSurvey();
     PassiveSurvey(const PassiveSurvey&)=delete;
     PassiveSurvey& operator=(const PassiveSurvey&)=delete;
+    void exchange(std::shared_ptr<ObservationExchange>);
+    // Keep shared phases separate from local validation and disk deltas.
+    void phase_result(const Predictions&,int id,std::optional<Adjustment> result);
+    void persisted_phases(const Predictions& baseline);
+    const std::map<int,Adjustment>& phases(const Predictions&) const;
     void reset();
     void observe(const Reception&,double now);
     // Radio detections and now are in host time. Apply the estimate only

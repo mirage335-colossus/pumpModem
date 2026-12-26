@@ -2,6 +2,7 @@
 #include "transceiver.hpp"
 #include "satellite_scale.hpp"
 #include "satellite_clock.hpp"
+#include "datapump/satellite/observation_exchange.hpp"
 #include "local_access.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
@@ -214,6 +215,14 @@ struct Application::Impl {
         station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke),
         viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
+        if(!launch.smoke&&!launch.simulation_only) {
+            models=std::make_shared<satellite::ObservationExchange>();
+            legacy_controller.exchange(models);
+            matrix_controller.exchange(models);
+            viewer.exchange(models);
+            recovery.exchange(models);
+            tunnel_controller.exchange(models);
+        }
         fast_controller.set_capture_observer(legacy_controller.observer());
         matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
@@ -229,6 +238,7 @@ struct Application::Impl {
     // Outlives every controller/audio worker, so its footer follows their joins.
     std::unique_ptr<audio::trace::Scope> trace;
     SatelliteClock satellite_clock;
+    std::shared_ptr<satellite::ObservationExchange> models;
     ui::FieldState auto_clock{.checked=true},clock_status{.text="Waiting for FT4/FT8 agreement"};
     bool clock_armed=false;
     Controller controller;
@@ -260,10 +270,23 @@ struct Application::Impl {
         return controller.suspending()||fast_controller.suspending()||
                legacy_controller.suspending()||matrix_controller.suspending();
     }
+    void show_tunnel(bool permit_saves) {
+        const auto location=legacy_controller.prediction_station(matrix_controller.scan_station());
+        tunnel_controller.show(true,location.site,legacy_controller.field(ui::Field::legacy_callsign).text,
+                               automatic_saving_armed&&permit_saves,location.radius_miles);
+    }
     void show_map() {
         constexpr auto minimum=ui::Field::legacy_sat_minimum;
         viewer_fields[std::size_t(minimum)].selected=legacy_controller.field(minimum).selected;
-        viewer.show_screensaver(true,legacy_controller.satellite_site());
+        const auto matrix=matrix_controller.scan_station();
+        const auto recent=models?models->last_receiver():std::nullopt;
+        if(matrix||legacy_controller.satellite_site()) {
+            const auto location=legacy_controller.prediction_station(matrix);
+            const bool matches=recent&&recent->site==location.site&&recent->radius==location.radius_miles;
+            viewer.show_screensaver(true,location.site,location.radius_miles,matches?recent->tag:0);
+        } else if(recent) {
+            viewer.show_screensaver(true,recent->site,recent->radius,recent->tag);
+        } else viewer.show_screensaver(true);
         next_map=Clock::now()+std::chrono::seconds(5);
     }
     std::vector<audio::Device> previous_devices;
@@ -459,9 +482,7 @@ void Application::start() {
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
     if(impl_->map_mode())return;
     if(impl_->tunnel_selected()) {
-        impl_->tunnel_controller.show(true,impl_->legacy_controller.satellite_site(),
-            impl_->legacy_controller.field(ui::Field::legacy_callsign).text,
-            impl_->automatic_saving_armed&&!launch.smoke);
+        impl_->show_tunnel(!launch.smoke);
         impl_->resources.start();
         return;
     }
@@ -791,9 +812,7 @@ void Application::select(ui::Field field,std::string id) {
             } else if(impl_->screensaver()) impl_->show_map();
         }
         if(impl_->tunnel_selected()) {
-            impl_->tunnel_controller.show(true,impl_->legacy_controller.satellite_site(),
-                impl_->legacy_controller.field(ui::Field::legacy_callsign).text,
-                impl_->automatic_saving_armed&&!launch.smoke);
+            impl_->show_tunnel(!launch.smoke);
             impl_->resources.start();
         }
         if(impl_->fast_selected()&&impl_->started_session&&(launch.simulation_only||(!launch.simulation&&!launch.smoke)))

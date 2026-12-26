@@ -484,6 +484,7 @@ void SatellitePanel::set_automatic_file_saving(bool enabled) {
     try {
         const auto path=save_validated_prediction_learning(
             prediction_directory(),predictions_,prediction_baseline_,now());
+        passive_.persisted_phases(prediction_baseline_);
         if(!path.empty())error("Validated satellite prediction saved · "+path.filename().string());
     } catch(const std::exception& e) {
         error(std::string("Automatic prediction save failed · ")+e.what());
@@ -551,6 +552,7 @@ bool SatellitePanel::refresh_predictions(double utc,bool force,bool replan) {
                     parents_.at(id),*predictions_.site,catalog()[i],utc,beacon_receiver_tag(receiver_serial_));
             }
         }
+        if(baseline_valid_&&!simulation_)passive_.persisted_phases(prediction_baseline_);
         const bool updated=passive_.schedule(root,predictions_,parents_,orbits_,utc,
             automatic_file_saving_&&baseline_valid_&&!simulation_,force);
         if(!changed.empty()||updated) {
@@ -1376,6 +1378,7 @@ bool SatellitePanel::activate(C command) {
             const auto root=prediction_directory();
             const double utc=now();
             const auto path=save_prediction_changes(root,predictions_,prediction_baseline_,utc);
+            passive_.persisted_phases(prediction_baseline_);
             const auto local=simulating_?std::filesystem::path{}:passive_.export_checked(root,predictions_,utc);
             std::string receipt=path.empty()?"":"Saved "+path.filename().string()+
                 (path.extension()==".tle"?" + matching KVN":"");
@@ -1699,7 +1702,7 @@ void SatellitePanel::remember(const Detection& d) {
 }
 const std::map<int,Adjustment>& SatellitePanel::adjustments() const {
     if(simulating_&&!simulated_.references.empty())return simulated_.adjustments;
-    const auto& base=predictions_.adjustments;
+    const auto& base=simulating_?predictions_.adjustments:passive_.phases(predictions_);
     if(std::ranges::none_of(base,[&](const auto& a){return !orbits_.at(a.first).published();}))return base;
     scoped_adjustments_=base;
     std::erase_if(scoped_adjustments_,[&](const auto& a){return !orbits_.at(a.first).published();});
@@ -1887,6 +1890,7 @@ void SatellitePanel::collect_fit() {
                 return;
             }
             status=result?ReferenceProgress::accepted:ReferenceProgress::rejected;
+            if(!simulation_&&!simulating_)passive_.phase_result(predictions_,fit_norad_,result);
             if(!predictions_.finish_validation(fit_norad_,result))return;
             if(auto history=predictions_.observations.find(fit_norad_);history!=predictions_.observations.end())
                 for(auto& sample:history->second)sample.receiver_tag=0;
@@ -1903,6 +1907,7 @@ void SatellitePanel::collect_fit() {
                 try {
                     const auto path=save_validated_prediction_learning(
                         prediction_directory(),predictions_,prediction_baseline_,now());
+                    passive_.persisted_phases(prediction_baseline_);
                     message+=path.empty()?" · no eligible prediction changes":" · auto-saved "+path.filename().string();
                 } catch(const std::exception& e) {
                     message+=" · automatic save failed: "+std::string(e.what());
@@ -2917,6 +2922,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 forecasts_.clear();
                 if(automatic_file_saving_&&baseline_valid_&&!simulation_)try {
                     save_validated_prediction_learning(prediction_directory(),predictions_,prediction_baseline_,now());
+                    passive_.persisted_phases(prediction_baseline_);
                 } catch(const std::exception& e) {
                     error(std::string("Automatic prediction save failed · ")+e.what());
                 }

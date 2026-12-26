@@ -58,16 +58,20 @@ public:
     satellite::Site time_site() {if(!initialized_)reload();return site_;}
     unsigned applied_radius() const {return predictions_.radius_miles;}
     std::optional<satellite::Site> applied_site() const {return predictions_.site;}
-    std::optional<ScanStation> motion_station(std::optional<ScanStation> matrix) {
+    ScanStation prediction_station(std::optional<ScanStation> matrix) {
         if(!initialized_)reload();
-        const auto station=configured_station(matrix);
+        return configured_station(matrix);
+    }
+    std::optional<ScanStation> motion_station(std::optional<ScanStation> matrix) {
+        const auto station=prediction_station(matrix);
         if(location_edited_||station.radius_miles>50||
            (station.chosen==std::chrono::steady_clock::time_point{}&&!baseline_.site))return {};
         return station;
     }
     bool can_use_gnss_site() const;
     void use_gnss_site(ScanStation station);
-    void show_screensaver(bool value,std::optional<satellite::Site> station={});
+    void show_screensaver(bool value,std::optional<satellite::Site> station={},
+                          std::optional<unsigned> radius={},std::uint64_t receiver=0);
     void poll_screensaver();
     double observation_utc() const;
     bool visible() const { return visible_; }
@@ -108,6 +112,7 @@ public:
             (!hardware_.monitor||(!hardware_.monitor->physical_ptt()&&!hardware_.monitor->transmit_ready()));
     }
     void save_predictions();
+    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {survey_.exchange(std::move(models));}
     void set_automatic_file_saving(bool enabled);
     void set_satellite_clock(SatelliteClockEvidence* evidence) {clock_=evidence;}
     bool clock_enabled() const {return clock_!=nullptr;}

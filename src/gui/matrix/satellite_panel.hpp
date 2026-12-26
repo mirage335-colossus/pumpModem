@@ -36,6 +36,7 @@ std::string satellite_tx_plan_text(const SatelliteTransfer&,satellite::Site,doub
 class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware={});
+    void exchange(std::shared_ptr<satellite::ObservationExchange> models) {passive_.exchange(std::move(models));}
     void set_automatic_file_saving(bool enabled);
     bool select(ui::Field,std::string_view);
     std::optional<std::size_t> scale_index() const;

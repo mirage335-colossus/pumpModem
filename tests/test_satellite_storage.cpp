@@ -577,8 +577,13 @@ void exercise() {
 void relay_persistence() {
     TemporaryDirectory tmp;
     const auto& mode = catalog()[1];
-    const auto elements = builtin_elements().at(mode.norad);
-    const Orbit orbit(elements.line1, elements.line2);
+    // Keep the JO-97 orbit that produced the five fixed training peaks
+    // below. A newer catalog changes their geometry and caller validation.
+    const Elements elements{
+        "1 43803U 18099AX  26356.43366534  .00007441  00000-0  19115-3 0  9997",
+        "2 43803  97.3905  60.4412 0004076 327.3587  32.7406 15.39587930442532"};
+    const Orbit orbit(elements);
+    require(orbit.norad()==mode.norad,"Wrong relay fixture");
     const Site site{30.5129, -97.8187, 0};
     constexpr double c = 299792.458;
     constexpr double peaks[]{1800031720., 1800074765., 1800115950.,
