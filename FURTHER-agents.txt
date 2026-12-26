@@ -18,6 +18,45 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Matrix Modem FSK Interleaving Tolerance
+==================================================
+
+Please generate thorough documentation regarding both what the academic literature supports and possible implementations. Please do not overstate the implementations - better implementations may still be found and that possibility should be acknowledged.
+
+All new such research documentation, etc, should be contained under the directory _ref/interleaving-matrixModem/Fable-5.2 .
+
+For now, please especially work on research - this is a complex problem which must begin with a very serious, very extensive, comprehensive understanding of the very chaotic, complex, natural phenomenon and corresponding situations from moderate through worst case.
+
+Please do not edit any repository files, etc, outside the directories _ref , _appraisal .
+
+
+Recent Matrix Modem FSK experiments, partiuclarly satellite experiments, have demonstrated inadequate interleaving, and implementation changes do not seem to have applied so much as minimally needed interleaving broadly to so much as most situations.
+
+
+A sustained interruption could happen across most of a message due to a user walking outdoors from indoors, a satellite climbing over obstructing terrain. An interruption could repeatedly obstruct much of many 10bit intervals due to repeated fading, such as due to satellite tumbling, or atmospheric turbulence interacting with vegetation, or walking through a forested area.
+
+The explanations are unpredictable, but the important point is that a quiet frequency not used for transmissions other than Matrix Modem FSK does not by itself assure against particularly severe interruptions.
+
+Preferably, the operator should be able to choose a margin in decibles, and interleaving should do the remainder to ensure that no matter how some decibels are attenuated or otherwise lost, the message gets through as long as the overall signal is not lost more than the margin set in decibels allowed for. If there was 3dB margins beyond the SNR otherwise achieve, preferably, losing any half of the message should still be enough for reception.
+
+At the very least, very nearly the margin expressed in decibels should be achieved in interruption tolerance.
+
+
+In particular, I am very concerned that the interleaving structure chosen is not adequate to maximize tolerance for interruption and maximize computational ceiling.
+
+There is no situation in which less than complete interruption tolerance across a transmitted message is acceptable rather than at best a terrible necessary extremely unfortunate compromise.
+
+Please research thoroughly.
+
+
+
+
+
+
+
+
+
+
 Matrix Modem FSK through Satellite FM
 ==================================================
 
@@ -73,6 +112,11 @@ Thus for FM satellites, path loss is a function of loss on the downlink side onl
 
 
 Please comprehensively implement.
+
+
+
+
+
 
 
 
