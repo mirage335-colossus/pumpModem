@@ -24,13 +24,13 @@ namespace {
 constexpr double light_km_s = 299792.458;
 constexpr std::array relay_catalog{
     Relay{"iss-vhf", "ISS ARISS 145.825", 25544, 145825000, 145825000, "ARISS", 1200,
-          RelayFormat::ax25_afsk1200, true, true,
+          RelayFormat::ax25_afsk1200_fm, true, true,
           "Check current ARISS packet configuration; ISS also switches to voice, SSTV and other activities."},
     Relay{"iss-uhf", "ISS ARISS 437.825", 25544, 437825000, 437825000, "ARISS", 1200,
-          RelayFormat::ax25_afsk1200, true, true,
+          RelayFormat::ax25_afsk1200_fm, true, true,
           "Alternative ARISS packet frequency; select only when the announced configuration uses 437.825 MHz."},
     Relay{"sonate-2", "SONATE-2 DP0SNX", 59112, 145825000, 145825000, "DP0SNX", 1200,
-          RelayFormat::ax25_afsk1200, true, true,
+          RelayFormat::ax25_afsk1200_fm, true, true,
           "APRS digipeater activates only during operator-announced windows. Telemetry and CW are separate services."},
     Relay{"ao-129", "AO-129 ERMINAZ-2U", 101098, 435900000, 435900000, "", 9600,
           RelayFormat::gmsk9600_ccsds, false, true,
@@ -134,8 +134,10 @@ const Relay* relay(std::string_view id) {
 }
 std::string_view unavailable_reason(const Relay& r, unsigned divider) {
     if (!valid_divider(divider)) return "Choose a supported rate divider";
-    if (r.format != RelayFormat::ax25_afsk1200)
+    if (r.format != RelayFormat::ax25_afsk1200_fm)
         return "Track only: 9600 GMSK / CCSDS Tunnel waveform is unsupported";
+    if (r.symbol_rate_hz != native_baud)
+        return "Unsupported native AFSK rate. The Tunnel uplink requires 1200 baud over FM.";
     if (divider != 1 && !r.rate_division_supported)
         return "This relay does not support divided payload symbols";
     return {};

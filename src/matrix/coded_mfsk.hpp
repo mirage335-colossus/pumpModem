@@ -5,6 +5,7 @@
 #include "mfsk_frequency.hpp"
 #include "scoring.hpp"
 #include "search_fft.hpp"
+#include "../fsk_history.hpp"
 
 #include <algorithm>
 #include <array>
@@ -276,18 +277,14 @@ class MfskBankData {
                 value += std::norm(coefficients[(k + d) & (bins - 1)]) +
                          std::norm(coefficients[(k - d) & (bins - 1)]);
             if (!std::isfinite(value)) throw Error("Nonfinite Matrix MFSK projection.");
-            sums[i] += double(value) - old[i];
+            // The physical bins complete whole cycles in a Matrix look,
+            // so successive complex coefficients already share a phase origin.
+            const modem::detail::FskLookSum history{sums[i], phasors[i]};
+            history.accumulate(value, coefficients[k], coherent_, old[i],
+                               coherent_ ? complex_history_[slot][i] : Sample{});
             old[i] = value;
-            double power = std::max(0., sums[i]);
-            if (coherent_) {
-                // Each supported frequency completes an integer number of
-                // cycles in a base look. Add complex amplitudes in that
-                // common reference, including the selected tone's phase.
-                auto& previous = complex_history_[slot][i];
-                phasors[i] += std::complex<double>(coefficients[k]) - std::complex<double>(previous);
-                previous = coefficients[k];
-                power = std::norm(phasors[i]);
-            }
+            if (coherent_) complex_history_[slot][i] = coefficients[k];
+            double power = history.power(coherent_);
             if (learn) observed[i] = static_cast<float>(power);
             if (background_.ceiling)
                 power = std::min(power * background_.weight[i], double(background_.ceiling));

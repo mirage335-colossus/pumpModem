@@ -17,6 +17,7 @@ const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
 std::atomic<unsigned> capture_opens=0;
 unsigned playback_opens=0,keyed_frames=0;
 unsigned expected_percent=10;
+bool expected_ssb_rx=false;
 std::atomic<bool> gap=false,capture_error=false,overflow=false;
 std::atomic<unsigned> serial_delay_ms=0;
 thread_local bool filling_audio=false;
@@ -111,8 +112,11 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     format({rate,48000,3900,4096});
     {
         std::lock_guard lock(rig->mutex);
-        check(rig->keyed&&rig->split==1&&rig->mode[0]==Fake::Bytes{5,1,1}&&
-              rig->mode[1]==Fake::Bytes{5,1,1},"Tunnel did not key a verified FM-D split");
+        check(rig->keyed&&rig->split==1&&
+              rig->mode[0]==(expected_ssb_rx?Fake::Bytes{1,1,1}:Fake::Bytes{5,1,1})&&
+              rig->mode[1]==Fake::Bytes{5,1,1}&&
+              rig->filter_width==(expected_ssb_rx?0x40:0x34),
+              "Tunnel did not retain USB-D receive and FM-D transmit split");
         const auto raw=(expected_percent*255+50)/100;
         const Fake::Bytes expected{std::uint8_t(raw/100),std::uint8_t((raw/10%10)*16+raw%10)};
         check(rig->power[hz(rig->frequency[1])>=400000000?1:0]==expected,
@@ -158,6 +162,8 @@ int main() try {
     rejects([&]{radio.transmit(dials,101,pcm,true);},"percent");
     rejects([&]{radio.receive(145825000,0);},"samples");
     rejects([&]{radio.receive(145825000,48001);},"samples");
+    rejects([&]{radio.receive_ssb(145825000,0);},"samples");
+    rejects([&]{radio.receive_ssb(145825000,48001);},"samples");
     rejects([&]{radio.receive(std::numeric_limits<double>::quiet_NaN(),480);},"dial");
     pcm[0]=std::numeric_limits<float>::infinity();
     rejects(send,"PCM");pcm[0]=.25f;
@@ -192,13 +198,46 @@ int main() try {
     }
     const auto fm=radio.receive(dials.rx_hz,480);
     check(fm.discontinuity&&key_count()==0&&capture_opens==1,"Returning to FM keyed or reopened capture");
+    {
+        std::lock_guard lock(rig->mutex);
+        rig->receive_dsp[0x22]=rig->receive_dsp[0x48]=1;
+    }
+    expected_ssb_rx=true;
+    const tunnel_ui::RadioTuning slow_dials{dials.rx_hz,dials.tx_hz,true};
+    const auto ssb=radio.receive_ssb(slow_dials.rx_hz,480);
+    {
+        std::lock_guard lock(rig->mutex);
+        check(ssb.discontinuity&&!rig->keyed&&rig->mode[0]==Fake::Bytes{1,1,1}&&
+              rig->split==0&&rig->filter_width==0x40&&
+              !rig->receive_dsp[0x22]&&!rig->receive_dsp[0x48],
+              "Slow page receive did not configure wide USB-D");
+    }
+    radio.transmit(slow_dials,10,pcm,true);
+    unkeyed();
+    {
+        std::lock_guard lock(rig->mutex);
+        check(rig->mode[0]==Fake::Bytes{1,1,1}&&rig->mode[1]==Fake::Bytes{5,1,1}&&rig->split==1,
+              "PTT release lost USB-D receive or FM-D uplink");
+    }
+    const auto retuned=radio.receive_ssb(slow_dials.rx_hz+100,480);
+    check(retuned.discontinuity&&key_count()==1,
+          "SSB tuning change was not marked as a coherent receive discontinuity");
+    expected_ssb_rx=false;
+    check(radio.receive(dials.rx_hz,480).discontinuity,"Returning to FM did not report a discontinuity");
+    {
+        std::lock_guard lock(rig->mutex);
+        check(rig->receive_dsp[0x22]&&rig->receive_dsp[0x48],
+              "Tunnel did not restore the USB-D noise blanker and notch settings");
+    }
+    const auto before_muted=key_count();
     muted=true;rejects(send,"muted");muted=false;unkeyed();
-    check(key_count()==0,"Muted playback requested PTT");
+    check(key_count()==before_muted,"Muted playback requested PTT");
+    const auto before_open_failure=key_count();
     fail_open=true;rejects(send,"open failure");fail_open=false;unkeyed();
-    check(key_count()==0,"Output-open failure requested PTT");
+    check(key_count()==before_open_failure,"Output-open failure requested PTT");
     send();unkeyed();
     const auto echo=radio.receive(dials.rx_hz,480);
-    check(echo.discontinuity&&echo.pcm.front()==.125f&&capture_opens==1&&keyed_frames==1,
+    check(echo.discontinuity&&echo.pcm.front()==.125f&&capture_opens==1&&keyed_frames==2,
           "Delayed simplex echo reopened capture or retained keyed samples");
     const auto before_doppler=key_count();
     bool prepared=false,checked=false;

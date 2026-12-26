@@ -135,6 +135,9 @@ std::vector<float> transmit(std::string_view callsign,
     if (options.opening_flags == 0 || options.opening_flags > 64 ||
         options.closing_flags == 0 || options.closing_flags > 16)
         throw std::invalid_argument("Tunnel APRS flag counts must be 1..64 opening and 1..16 closing");
+    if (!std::isfinite(options.initial_phase) || options.initial_phase < 0 ||
+        options.initial_phase >= tau)
+        throw std::invalid_argument("Tunnel simulated Bell 202 initial phase must be in [0, 2*pi)");
     for (const auto byte : payload)
         if (byte < 0x20 || byte > 0x7e)
             throw std::invalid_argument("Tunnel APRS payload must contain printable ASCII bytes");
@@ -149,7 +152,7 @@ std::vector<float> transmit(std::string_view callsign,
 
     std::vector<float> pcm;
     pcm.reserve(bits.size() * samples_per_bit);
-    double phase = 0.0;
+    double phase = options.path_repeated ? options.initial_phase : 0.0;
     double frequency = 1200.0; // NRZI idle state is mark.
     for (const bool bit : bits) {
         if (!bit)

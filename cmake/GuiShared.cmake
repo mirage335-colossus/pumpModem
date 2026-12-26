@@ -30,7 +30,7 @@ if(NOT TARGET datapump_gui_application)
   # fixed symbol templates and native search FFT, with no packet decoder.
   add_library(datapump_tunnel STATIC EXCLUDE_FROM_ALL
     src/tunnel/security.cpp src/tunnel/transmit.cpp src/tunnel/symbols.cpp
-    src/tunnel/receiver.cpp src/tunnel/stream.cpp src/tunnel/mission.cpp src/tunnel/simulation.cpp)
+    src/tunnel/receiver.cpp src/tunnel/sideband.cpp src/tunnel/tracking.cpp src/tunnel/stream.cpp src/tunnel/mission.cpp src/tunnel/simulation.cpp)
   target_include_directories(datapump_tunnel PUBLIC include)
   target_link_libraries(datapump_tunnel PRIVATE datapump_fast datapump_satellite datapump_fft datapump OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL

@@ -49,6 +49,9 @@ public:
     // Run on the caller's DSP owner, outside the capture callback. Arbitrary
     // block sizes are accepted; continuous history is capped at four seconds.
     void consume(std::span<const float> pcm48k);
+    // Feed simultaneous hypotheses from one capture. Spectra are reused
+    // only while the complete PCM histories match, on this DSP owner.
+    static void consume_group(std::span<Receiver* const>,std::span<const float> pcm48k);
     // Drain regularly: at most four completed messages are queued. Further
     // completions increment dropped_messages() until the queue is drained.
     std::vector<Message> take_messages();
@@ -64,6 +67,9 @@ public:
     // A PTT/audio discontinuity discards only unprocessed PCM. Accepted stripe
     // observations and the message assembler survive a simplex receive gap.
     void discontinuity() noexcept;
+    // At a physical end of capture, score a final partial scan hop without
+    // inventing tail samples. Never join evidence across a dial change.
+    void finish_capture();
     void reset();
     std::size_t buffered_samples() const noexcept;
     // Observed fixed-size stripes, including received repeats.

@@ -527,7 +527,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
   add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
-  foreach(component transmit security stream simulation radio receiver mission observation plots gui sensitivity pass)
+  foreach(component transmit security stream simulation radio receiver tracking sideband mission observation plots gui sensitivity pass)
     add_executable(test_tunnel_${component} tests/test_tunnel_${component}.cpp)
     target_include_directories(test_tunnel_${component} PRIVATE src)
     target_link_libraries(test_tunnel_${component} PRIVATE datapump_gui_application datapump_tunnel

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../fsk_history.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,28 +12,7 @@
 
 namespace datapump::matrix::detail {
 
-// Cap the highest eighth at the kth order statistic. For white noise
-// the sum is Gamma(k), since each spacing enters with multiplicity equal
-// to its exponential rate. The input span is scratch and must be nonempty.
-struct CoherentRowScale {
-    static constexpr double cap = 8.;
-    double total;
-    std::size_t k;
-
-    explicit CoherentRowScale(std::span<double> powers) {
-        k = std::max<std::size_t>(1, 7 * powers.size() / 8);
-        const auto limit = powers.begin() + (k - 1);
-        std::nth_element(powers.begin(), limit, powers.end());
-        total = std::accumulate(powers.begin(), limit, (powers.size() - k + 1) * *limit);
-    }
-
-    double bounded_power(double power) const {
-        if (power == 0.) return 0.;
-        if (total == 0.) return cap;
-        const auto q = k * std::log1p(power / total);
-        return -std::log1p(-std::expm1(-cap) * std::expm1(-q));
-    }
-};
+using modem::detail::CoherentRowScale;
 
 // Applied only to a shortlisted coherent opening. See the white-IQ model
 // and the separate trial-count correction in docs/matrix-modem.md.

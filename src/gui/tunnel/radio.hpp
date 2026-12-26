@@ -16,6 +16,7 @@ inline constexpr std::size_t radio_max_transmit_samples=5*radio_sample_rate/2;
 
 struct RadioTuning {
     double rx_hz=0,tx_hz=0;
+    bool ssb_rx=false;
 };
 struct RadioBlock {
     double start_utc=0,rx_hz=0;
@@ -42,8 +43,12 @@ public:
     // Opening/tuning uses the rig's bounded transactions; capture startup
     // has a seven-second deadline. Subsequent polls reuse the open stream.
     RadioBlock receive(double rx_hz,std::size_t max_samples,std::stop_token={});
+    // Slow page reception uses the USB-D receive VFO while the radio keeps
+    // the conventional FM-D split available for the next operator-approved
+    // uplink packet.
+    RadioBlock receive_ssb(double rx_hz,std::size_t max_samples,std::stop_token={});
     // Passive wide USB-D observation of narrow/CW satellite beacons. The
-    // next receive()/transmit() explicitly returns the station to FM-D.
+    // next packet operation explicitly restores its selected RX/TX pair.
     RadioBlock receive_usb(double dial_hz,std::size_t max_samples,std::stop_token={});
     // Explicit idle discard between passes/observations. Keeps the paired
     // codec open, clears queued PCM and never changes PTT. The next receive

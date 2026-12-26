@@ -48,7 +48,7 @@ Control readout(Field field,Page page,const char* label) {
 const Screen& definitions() {
     static const Screen data=[] {
         Screen out;
-        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Choose a faster rate manually for bulk transfers.";
+        constexpr auto rate_help="Auto listens for both 100× and 50×. On the first usable pass it prefers 100× when the message fits, then 50×. Auto and 5× or slower use wide USB-D historical search. Manual 1–3× uses FM-D. All uplinks use FM-D.";
         auto add=[&](Control c,Rect cell) {
             c.row=static_cast<unsigned>(cell.y);
             c.unslotted_height=cell.h;
@@ -96,7 +96,7 @@ const Screen& definitions() {
                  "Tunnel satellites and verified ground digipeaters. The station marker uses the entered latitude and longitude."),
             {0,198,502,206});
         add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
-                 "At 5x or slower, show the high-sensitivity search waterfall; faster rates use the synchronous receiver view."),
+                 "Auto and 5× or slower show the tracked carrier and upper FM sideband in USB-D. Historical search combines the phase and energy of repeated tones. At 1–3× the view shows demodulated FM audio."),
             {0,440,502,228});
         auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
         message.multiline=true;message.scrollable=true;message.tab_navigation=true;
@@ -170,7 +170,7 @@ const Screen& definitions() {
         results.byte_limit=fast_suite_log_byte_limit;
         dev(results,{0,420,680,248});
         dev(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,live_page,"Test waterfall",
-                 "Waterfall for the selected live or simulation test."),{694,152,498,322});
+                 "Auto and 5× or slower show USB-D audio after Doppler tracking. At 1–3× the view shows demodulated FM audio."),{694,152,498,322});
         dev(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,live_page,"CPU utilization",
                  "Test receiver CPU assignment and utilization."),{694,488,242,180});
         dev(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,live_page,"GPU utilization",

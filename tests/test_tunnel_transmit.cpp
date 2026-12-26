@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -100,6 +101,38 @@ int main() {
             "simulated regenerated frame did not honor repeated-path/flag options");
     require(regenerated.size() < transmit("DP0SNX", "ARISS", payload).size(),
             "simulated short flag padding did not change frame duration");
+    regenerated_options.opening_flags = 45;
+    regenerated_options.closing_flags = 3;
+    // Keep the repeated-path bit identical. It changes the FCS, which
+    // can change the number of stuffed bits independently of audio phase.
+    const auto unshifted=transmit("DP0SNX","ARISS",payload,regenerated_options);
+    constexpr double initial_phase=.37;
+    regenerated_options.initial_phase=initial_phase;
+    const auto phased=transmit("DP0SNX","ARISS",payload,regenerated_options);
+    require(phased.size()==unshifted.size(),
+            "simulated initial phase changed frame duration");
+    // The first opening flag starts with a zero bit, taking NRZI from mark
+    // to space. The phase shift applies to the whole generated waveform.
+    for(std::size_t i=0;i<40;++i) {
+        const float expected_phase=.7f*static_cast<float>(std::sin(initial_phase+
+            2*std::numbers::pi*2200*i/48000.));
+        require(std::abs(phased[i]-expected_phase)<1e-6f,
+                "simulated regenerated frame ignored initial phase");
+    }
+    auto phase_ignored=regenerated_options;
+    phase_ignored.path_repeated=false;
+    require(transmit("N0CALL-7","ARISS",payload,phase_ignored)==pcm,
+            "simulated phase changed a local uplink");
+    auto bad_phase=regenerated_options;
+    bad_phase.initial_phase=std::numeric_limits<double>::infinity();
+    rejects([&] { (void)transmit("DP0SNX","ARISS",payload,bad_phase); },
+            "non-finite simulated initial phase accepted");
+    bad_phase.initial_phase=-.01;
+    rejects([&] { (void)transmit("DP0SNX","ARISS",payload,bad_phase); },
+            "negative simulated initial phase accepted");
+    bad_phase.initial_phase=2*std::numbers::pi;
+    rejects([&] { (void)transmit("DP0SNX","ARISS",payload,bad_phase); },
+            "out-of-range simulated initial phase accepted");
 
     rejects([&] { (void)transmit("n0call", "ARISS", payload); }, "lowercase source callsign accepted");
     rejects([&] { (void)transmit("N0CALL-16", "ARISS", payload); }, "out-of-range SSID accepted");

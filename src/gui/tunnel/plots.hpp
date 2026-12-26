@@ -5,6 +5,7 @@
 #include "datapump/tunnel/mission.hpp"
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -13,6 +14,9 @@ namespace datapump::gui::tunnel_ui {
 // Snapshot of the tunnel relay geometry at a UTC instant. The shared
 // satellite map supplies the ordinary world map, track, footprint and labels.
 BitmapSource map(const tunnel::Mission&, std::string_view relay_id, double utc);
+
+// Auto (0) listens to both slow profiles through the same USB-D front end.
+std::string waterfall_caption(unsigned divider);
 
 // PCM is 48 kHz mono. `intensive` selects the longer, higher-resolution
 // narrowband view used by the sensitive receiver.

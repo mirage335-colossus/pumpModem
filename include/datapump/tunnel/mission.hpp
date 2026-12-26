@@ -22,7 +22,9 @@ using Position = satellite::Position;
 using Pass = satellite::Pass;
 using Elements = satellite::Elements;
 
-enum class RelayFormat { ax25_afsk1200, gmsk9600_ccsds };
+// Describes the signal on air. A USB-D downlink detector does not
+// imply that the relay accepts direct RF FSK or an SSB uplink.
+enum class RelayFormat { ax25_afsk1200_fm, gmsk9600_ccsds };
 
 // An RF plan is not a statement that a spacecraft is currently activated.
 // This independent catalog never adds entries to Matrix or Legacy.

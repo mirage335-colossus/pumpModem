@@ -31,7 +31,7 @@ foreach(source IN LISTS production)
   if(body MATCHES "tunnel/transmit[.]hpp|tunnel::transmit[ \t\n]*[(]")
     message(FATAL_ERROR "Tunnel framing must stay in the TX and simulated regeneration paths: ${source}")
   endif()
-  if(source MATCHES "/tunnel/(receiver|symbols|stream|security)[.](hpp|cpp)$"
+  if(source MATCHES "/tunnel/(receiver|sideband|tracking|symbols|stream|security)[.](hpp|cpp)$"
       AND body MATCHES "(#include[^\n]*(ax25|aprs|hdlc|kiss)|framed_bits[(]|parse_frame[(]|decode_frame[(]|[.]fcs[(])")
     message(FATAL_ERROR "Tunnel reception must use only fixed analog payload symbols: ${source}")
   endif()

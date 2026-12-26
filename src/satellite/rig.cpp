@@ -549,7 +549,8 @@ struct Rig::Impl {
         const bool data = requested == RigProfile::data || console_data(requested) || tunnel;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
-        const bool ssb = (data && !tunnel) || requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
+        const bool ssb = (data && (!tunnel || plan.wide_rx)) ||
+            requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
         if (requested != RigProfile::quiet) next.insert(next.end(), {
@@ -563,12 +564,12 @@ struct Rig::Impl {
             // of narrow or intermittent signals before USB capture.
             // NB and manual notch are unavailable in FM (advanced manual
             // 5-8 / 5-10). Do not query/write inactive SSB-only controls.
-            if (!tunnel) next.push_back({{0x16,0x22}, {}, {0}});
+            if (!tunnel || plan.wide_rx) next.push_back({{0x16,0x22}, {}, {0}});
             next.insert(next.end(), {
             {{0x16,0x40}, {}, {0}},                // noise reduction
             {{0x16,0x41}, {}, {0}}                 // automatic notch
             });
-            if (!tunnel) next.push_back({{0x16,0x48}, {}, {0}});
+            if (!tunnel || plan.wide_rx) next.push_back({{0x16,0x48}, {}, {0}});
         }
         // A slow AGC preserves the modulation envelope of time codes.
         // Borrow the speed selection only, leaving its time constants intact.
@@ -855,7 +856,8 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool rx_data = plan.profile == RigProfile::time_usb;
     const bool data = tunnel || plan.profile == RigProfile::data || simplex_data;
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
-    if (plan.wide_rx && plan.profile != RigProfile::data) return "Wide RX requires satellite USB-D";
+    if (plan.wide_rx && plan.profile != RigProfile::data && plan.profile != RigProfile::tunnel_fm_data)
+        return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
         (simplex_data ? plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
                         (plan.receive_only ? plan.tx_dial_hz != 0 :
@@ -922,7 +924,7 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const auto rx = frequency_bytes(std::llround(plan.rx_dial_hz));
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
     const std::uint8_t split = plan.receive_only || console ? 0 : 1;
-    const Bytes rx_mode{std::uint8_t(fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
+    const Bytes rx_mode{std::uint8_t(plan.wide_rx ? 1 : fm ? 5 : am ? 2 : plan.profile == RigProfile::console_lsb ? 0 : 1),
                         std::uint8_t(data || rx_data), 1};
     const Bytes tx_mode{std::uint8_t(fm ? 5 : plan.tx_lsb ? 0 : 1), std::uint8_t(data), 1};
     // A change of power group can recall a different radio mode.

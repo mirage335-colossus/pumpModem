@@ -23,7 +23,7 @@ double dial(double hz) {
     return std::round(hz);
 }
 RadioTuning tuning(RadioTuning value) {
-    return {dial(value.rx_hz),dial(value.tx_hz)};
+    return {dial(value.rx_hz),dial(value.tx_hz),value.ssb_rx};
 }
 double utc_now() {
     return duration<double>(system_clock::now().time_since_epoch()).count();
@@ -79,7 +79,8 @@ struct Radio::Impl {
         // Small same-mode Doppler steps preserve the AFSK audio stream.
         // Resetting the decoder at every correction would make a long
         // divided-rate block impossible to collect across a pass.
-        const bool changed=!configured||next.profile!=plan.profile||
+        const bool changed=!configured||next.profile!=plan.profile||next.wide_rx!=plan.wide_rx||
+            (next.wide_rx&&next.rx_dial_hz!=plan.rx_dial_hz)||
             std::abs(next.rx_dial_hz-plan.rx_dial_hz)>=1000.;
         if(changed)discard(true);
         try {
@@ -151,7 +152,7 @@ struct Radio::Impl {
         if(capture_finished)throw std::runtime_error("Satellite Tunnel capture stopped unexpectedly");
         if(!capture_ready)throw std::runtime_error("Satellite Tunnel USB capture startup timed out");
     }
-    RadioBlock receive(double hz,std::size_t max_samples,std::stop_token token,bool usb_data) {
+    RadioBlock receive(double hz,std::size_t max_samples,std::stop_token token,bool usb_data,bool ssb=false) {
         check_stop(token);
         if(!max_samples||max_samples>radio_max_receive_samples)
             throw std::runtime_error("Satellite Tunnel receive block must contain 1..48000 samples");
@@ -161,8 +162,8 @@ struct Radio::Impl {
             next={};
             next.profile=usb_data?satellite::RigProfile::data:satellite::RigProfile::tunnel_fm_data;
             next.receive_only=true;
-            next.wide_rx=usb_data;
         }
+        next.wide_rx=usb_data||ssb;
         next.rx_dial_hz=frequency;
         tune(next,token);
         ensure_capture(token);
@@ -208,6 +209,7 @@ Radio::~Radio() {try {stop();}catch(...) {}}
 void Radio::stop() {impl_->stop();}
 void Radio::pause_receive() {impl_->discard(true);}
 RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,false);}
+RadioBlock Radio::receive_ssb(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,false,true);}
 RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,true);}
 
 void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const float> pcm,
@@ -223,6 +225,7 @@ void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const floa
     auto& s=*impl_;
     satellite::RigPlan plan;
     plan.profile=satellite::RigProfile::tunnel_fm_data;
+    plan.wide_rx=requested.ssb_rx;
     plan.rx_dial_hz=requested.rx_hz;plan.tx_dial_hz=requested.tx_hz;
     plan.tx_power_watts=satellite::ic7100_power_scale_watts(requested.tx_hz)*percent/100.;
     // Construct the full split/power once. It remains in RX after this send,

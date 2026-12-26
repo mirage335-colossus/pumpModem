@@ -38,6 +38,7 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
 
     DownlinkConfig channel;
     channel.spread=Spread::none;channel.add_noise=noisy;
+    channel.front_end=FrontEnd::usb;
     channel.loss_db=noisy?155:110;
     channel.reply_delay_seconds=.35;channel.seed=0x108000+divider;
     channel.scenario_time_seconds=0;
@@ -61,10 +62,9 @@ void page_pass(unsigned divider,std::size_t burst_start,bool leading=false,
             TransmitOptions{.path_repeated=true,.opening_flags=4});
         channel.scenario_time_seconds=n*exchange;
         auto down=simulate_downlink(regenerated,channel);
+        Receiver::consume_group(listeners,down.samples);
         for(auto* rx:listeners)if(rx) {
-            rx->discontinuity();
-            rx->consume(down.samples);
-            rx->consume(std::array<float,12000>{});
+            rx->finish_capture();
             for(const auto& message:rx->take_messages()) {
                 check(message.bytes==source&&!message.authenticated&&!message.file&&
                       !message.save_allowed(),"unsigned page integrity or read-only contract failed");

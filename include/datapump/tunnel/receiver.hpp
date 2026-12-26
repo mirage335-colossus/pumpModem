@@ -30,11 +30,14 @@ struct Search {
     float minimum_sync=.0028f;
     float minimum_ordinal=.0018f;
     bool page=false;
+    // Real USB-D samples of the upper sideband of the regenerated FM signal.
+    // The dial is held and the predicted Doppler trajectory removed first.
+    bool ssb=false;
+    double ssb_radius_hz=450;
 };
 
-// One owner, off the capture callback. At most one maximum-size local payload
-// (15.36 seconds) of continuous finite 48 kHz mono PCM, leaving a bounded
-// competing-frame prefix after one maximum payload. Output is one fixed-size
+// One owner, off the capture callback. Up to four seconds of continuous
+// finite 48 kHz mono PCM, including competing-frame history. Output is one fixed-size
 // ciphertext stripe. This function never recognizes or decodes an AX.25
 // header, FCS or frame length.
 std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,

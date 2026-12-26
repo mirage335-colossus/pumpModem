@@ -2,6 +2,7 @@
 
 #include "../matrix/satellite_map.hpp"
 #include "../plot_render.hpp"
+#include "datapump/tunnel/symbols.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,6 @@ namespace datapump::gui::tunnel_ui {
 namespace {
 constexpr double earth_radius_km = 6371.0088;
 constexpr double sample_rate = 48000.;
-constexpr double waterfall_band_hz = 3200.;
 
 std::vector<double> spectrum(std::span<const float> samples) {
     const auto n = samples.size();
@@ -85,10 +85,20 @@ BitmapSource map(const tunnel::Mission& mission, std::string_view relay_id, doub
     return matrix_ui::satellite_map(std::move(items), station, 5, {}, false, {}, {}, utc);
 }
 
+std::string waterfall_caption(unsigned divider) {
+    if(divider&&!tunnel::sideband_reception(divider))return "FM-D · Bell 202 · 1200 / 2200 Hz · CPU";
+    const auto carrier=static_cast<unsigned>(tunnel::ssb_carrier_hz);
+    return "USB-D · "+std::to_string(carrier)+" Hz carrier · "+
+        std::to_string(carrier+1200)+" / "+std::to_string(carrier+2200)+" Hz · CPU";
+}
+
 Waterfall::Waterfall() = default;
 
 void Waterfall::append(std::span<const float> pcm, bool intensive) {
     const std::size_t frame = intensive ? 1024 : 512;
+    // Show the entire wide USB passband, including the high side of the
+    // 2,200 Hz modulation feature during residual carrier acquisition.
+    const double waterfall_band_hz = intensive ? 3600. : 3200.;
     const std::size_t hop = frame / 2;
     if (frame_samples_ != frame) {
         pending_.clear();

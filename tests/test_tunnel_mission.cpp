@@ -44,12 +44,15 @@ int main() try {
     using namespace datapump;
     using namespace datapump::tunnel;
     Scratch scratch;
+    auto unsupported=*relay("iss-vhf");
+    unsupported.symbol_rate_hz=9600;
+    check(!available(unsupported,1)&&!available(unsupported,100),"Wrong native uplink accepted");
     const auto before = satellite::catalog().size();
     check(relays().size() == 4, "Independent Tunnel catalog has wrong RF profile count");
     for (const auto& r : relays()) {
         check(r.activation_required && !r.advisory.empty(), "Relay activation warning missing");
         for (unsigned divider : {1U, 2U, 3U, 5U, 10U, 25U, 50U, 100U}) {
-            check(available(r, divider) == (r.format == RelayFormat::ax25_afsk1200), "Waveform availability inconsistent");
+            check(available(r, divider) == (r.format == RelayFormat::ax25_afsk1200_fm), "Waveform availability inconsistent");
             if (available(r, divider)) check(effective_symbol_rate(r, divider) == 1200. / divider, "Effective rate wrong");
         }
         check(!available(r, 0) && !available(r, 4) && !available(r, 20), "Unsupported rate divider accepted");

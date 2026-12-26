@@ -5,6 +5,7 @@
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/tunnel/transmit.hpp"
+#include "datapump/tunnel/tracking.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -234,7 +235,8 @@ Bytes Outgoing::payload() const {
 }
 tunnel::Receiver& Memory::listen_to(const Settings& s,const tunnel::Relay& relay,unsigned d,bool page) {
     auto& rx=listeners[std::string(relay.id)+"/"+std::to_string(d)+(page?"/page":"/bulk")];
-    if(!rx)rx=std::make_unique<tunnel::Receiver>(s.keys,s.channel,d,tunnel::Search{.page=page});
+    if(!rx)rx=std::make_unique<tunnel::Receiver>(s.keys,s.channel,d,
+        tunnel::Search{.intensive=true,.page=page,.ssb=sideband_reception(d)});
     rx->discontinuity();
     return *rx;
 }
@@ -300,11 +302,28 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     const auto& plan=selected.window;
     const auto exchange=train.exchange;
     auto channel=budget(s,*relay);
+    const bool ssb=sideband_reception(divider);
+    if(ssb)channel.front_end=FrontEnd::usb;
     // Even when waiting for our own transmission, an Auto listener
     // cannot predict which part of the orbit the other station sees.
     auto listeners=s.live?state.listen_live(s,*relay):
         Memory::Listeners{&state.listen_to(s,*relay,divider,train.page)};
-    auto gap=[&]{for(auto* rx:listeners)if(rx)rx->discontinuity();};
+    SidebandTracker tracker;
+    double held_dial=0;
+    auto clear_requested=[&] {
+        if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
+    };
+    auto gap=[&] {
+        tracker.reset();
+        clear_requested();
+        for(auto* rx:listeners)if(rx) {
+            if(stop.stop_requested())rx->discontinuity();
+            else {
+                rx->finish_capture();
+                for(auto& message:rx->take_messages())events.received(std::move(message));
+            }
+        }
+    };
     auto stripes_seen=[&] {
         std::size_t n=0;
         for(auto* rx:listeners)if(rx)n+=rx->stripes_received();
@@ -313,27 +332,49 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     auto receive=[&](std::span<const float> pcm,bool decode) {
         events.samples(pcm,divider>=5);
         if(!decode)return;
-        if(memory.clear_rx.exchange(false))for(auto& [id,rx]:state.listeners)rx->reset();
+        clear_requested();
+        tunnel::Receiver::consume_group(listeners,pcm);
         for(auto* rx:listeners)if(rx) {
-            rx->consume(pcm);
             for(auto& message:rx->take_messages())events.received(std::move(message));
         }
     };
-    auto tune=[&](double ahead=0.) {
-        const double utc=now()+ahead;
+    auto tuning_at=[&](double utc,bool transmitting=false) {
         auto orbit=mission.orbit(relay->norad);
         if(!orbit)throw Error("No elements for this relay.");
         auto look=satellite::adjusted_position(*orbit,utc,s.site,mission.correction(relay->norad,utc).value_or(satellite::Adjustment{}));
-        if(!look||(ahead>0&&look->elevation_deg<5))throw Error("Relay left the usable pass. TX disarmed.");
+        if(!look||(transmitting&&look->elevation_deg<5))throw Error("Relay left the usable pass. TX disarmed.");
         const auto t=doppler_tuning(*relay,look->range_rate_km_s);
         return RadioTuning{t.downlink_hz,t.uplink_hz};
     };
+    auto transmit_tuning=[&](double midpoint) {
+        const auto time=now();
+        auto result=tuning_at(time+midpoint,true);
+        if(ssb) {
+            // Prepare the receive VFO for the delayed reply. Only the
+            // receive VFO has an SSB dial offset. Uplink stays FM-D.
+            const double reply=time+2*midpoint+.35;
+            held_dial=sideband_dial(tuning_at(reply).rx_hz,tuning_at(reply+2.5).rx_hz,0);
+            result.rx_hz=held_dial;
+            result.ssb_rx=true;
+        }
+        return result;
+    };
     auto radio_rx=[&](bool decode) {
-        // The FM discriminator follows the audio tones. Avoid a CI-V
-        // transaction for every tiny change during a capture callback.
-        const auto rx=std::round(tune().rx_hz/100.)*100.;
-        auto block=radio->receive(rx,12000,stop);
+        const auto utc=now();
+        const auto rf=tuning_at(utc).rx_hz;
+        if(ssb)held_dial=sideband_dial(rf,tuning_at(utc+2.5).rx_hz,held_dial);
+        auto block=ssb?radio->receive_ssb(held_dial,12000,stop):
+                       radio->receive(std::round(rf/100.)*100.,12000,stop);
         if(block.discontinuity)gap();
+        if(ssb&&decode&&!block.pcm.empty()) {
+            // Use sample timestamps, not the time the DSP owner emptied
+            // the queue. Never span a dial change or a keyed interval.
+            const auto offset=[&](double at){return tuning_at(at).rx_hz-block.rx_hz-ssb_carrier_hz;};
+            const auto first=offset(block.start_utc);
+            const auto last=offset(block.start_utc+double(block.pcm.size())/sample_rate);
+            if(std::max(std::abs(first),std::abs(last))>500) {gap();return;}
+            tracker.correct(block.pcm,first,last);
+        }
         if(!block.pcm.empty())receive(block.pcm,decode);
     };
     if(!s.live&&!sending)throw Error("Choose IC-7100 for listening or Transmit to run a local simulation.");
@@ -384,6 +425,7 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(on_beacon) {observe.reset();on_beacon=false;gap();}
             if(!sending&&utc>=next_report) {
                 events.status(std::string(relay->name)+(f.current?" · listening":" · awaiting pass")+
+                    (ssb?" · USB-D historical search":" · FM-D")+
                     (s.divider?"":" · RX 100× + 50×")+" · "+std::to_string(stripes_seen())+" stripes"+
                     (f.next?" · next "+time_label(f.next->start_utc):""));
                 next_report=utc+3;
@@ -436,8 +478,8 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             if(now()<plan.open)throw Error("Clock moved outside the armed pass. TX disarmed.");
             if(!exchange_fits(plan,now(),exchange-1.))break;
             const double midpoint=up.size()/96000.;
-            const auto t=tune(midpoint);
-            radio->transmit(t,s.power_percent,up,s.approved,stop,[&]{return tune(midpoint);},[&] {
+            const auto t=transmit_tuning(midpoint);
+            radio->transmit(t,s.power_percent,up,s.approved,stop,[&]{return transmit_tuning(midpoint);},[&] {
                 // Radio preparation can span seconds. Recheck with the
                 // actual clock after VFO and power verification, at PTT.
                 const auto key_time=now();
@@ -464,13 +506,12 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
             auto output=simulate_downlink(down,channel,stop);
             if(stop.stop_requested())break;
             receive(output.samples,true);
-            const std::array<float,12000> tail{};
-            receive(tail,true);
+            gap();
             if(!noise)++tx.next;
         }
         ++sent;
     }
-    if(radio)radio->stop();
+    if(radio) {radio->stop();gap();}
     if(stop.stop_requested())return;
     if(s.live&&sent<total) {
         if(noise)throw Error("Pass window closed before the noise transmission.");

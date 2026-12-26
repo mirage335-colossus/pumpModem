@@ -2,6 +2,8 @@
 #include "datapump/execution.hpp"
 #include "datapump/execution_resources.hpp"
 #include "../search_fft.hpp"
+#include "../fsk_history.hpp"
+#include "sideband.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,17 +53,60 @@ struct Projection {
     std::vector<Powers> rows;
     std::vector<double> row_energy;
     double energy=0.;
+    std::vector<std::array<Complex,2>> holds;
 };
-Projection project(std::span<const float> pcm,std::size_t first,std::size_t count,bool mark) {
+
+// In '<' and '{' the two possible five-bit holds start one native bit
+// apart. Their polarity reverses with the incoming NRZI line state.
+// Integrate the entire hold before squaring. The other bins are spaced
+// by one reciprocal aperture (240 Hz), relative to the actual tone.
+// Matrix's robust row scale bounds the influence of a single loud line.
+// The filtered sideband need not be white, so this is relative evidence,
+// never a false-alarm probability.
+Complex held_tone(std::span<const float> x,bool mark) {
+    constexpr unsigned length=5*samples_per_bit;
+    static const auto bins=[] {
+        std::array<std::array<std::array<Complex,length>,9>,2> bank{};
+        for(unsigned tone=0;tone<2;++tone) {
+            const double hz=tone?1200.:2200.;
+            const int first=tone?-2:-6;
+            unsigned at=1;
+            for(int k=first;k<=first+8;++k) {
+                auto& bin=bank[tone][k?at++:0];
+                for(unsigned i=0;i<length;++i)
+                    bin[i]=std::polar(1.f,float(-tau*i*(hz/sample_rate+double(k)/length)));
+            }
+        }
+        return bank;
+    }();
+    Complex center{};
+    std::array<double,9> powers{};
+    for(unsigned k=0;k<powers.size();++k) {
+        Complex sum{};
+        for(unsigned n=0;n<length;++n)sum+=x[n]*bins[mark][k][n];
+        if(!k)center=sum;
+        powers[k]=std::norm(sum);
+    }
+    if(!powers[0])return {};
+    const modem::detail::CoherentRowScale scale(std::span<double>{powers}.subspan(1));
+    return center*float(std::sqrt(scale.bounded_power(powers[0])/powers[0]));
+}
+
+Projection project(std::span<const float> pcm,std::size_t first,std::size_t count,bool mark,bool binary=false,bool ssb=false) {
     const auto& bank=templates(mark);
     Projection result;
     result.rows.resize(count);result.row_energy.resize(count);
+    if(ssb)result.holds.resize(count);
     for(std::size_t row=0;row<count;++row) {
         const auto input=pcm.subspan(first+row*samples_per_character,samples_per_character);
         for(float x:input)result.row_energy[row]+=double(x)*x;
         result.energy+=result.row_energy[row];
         auto& out=result.rows[row];
-        for(unsigned letter=0;letter<projection_words;++letter) {
+        if(ssb) {
+            result.holds[row]={held_tone(input.subspan(samples_per_bit),mark),
+                                    held_tone(input.subspan(2*samples_per_bit),!mark)};
+        }
+        for(unsigned letter=binary?32:0;letter<(binary?projection_words:32);++letter) {
             float real=0,imag=0;
             const auto& waveform=bank.words[letter];
             for(unsigned i=0;i<samples_per_character;++i) {
@@ -211,7 +256,8 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
     // at each audio frequency. Subtract the pilot-only likelihood so a loud
     // pilot alone cannot make a guessed identity look reliable.
     std::array<Complex,sync_length(100)> training{};
-    if(divider==100) {
+    const auto trained=pilot.size()/samples_per_character;
+    if(trained) {
         const auto symbols=payload_sync(divider,page);
         Complex phase{1,0};
         // The fixed "{{D" introducer is outside the indexed alphabet.
@@ -229,8 +275,8 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
     for(int step=-steps;step<=steps;++step) {
         const double f=steps?radius*step/steps:0.;
         Complex reference{};
-        if(divider==100)for(unsigned i=0;i<training.size();++i)
-            reference+=training[i]*std::polar(1.f,float(tau*f*(training.size()-i)*samples_per_character/sample_rate));
+        for(unsigned i=0;i<trained;++i)
+            reference+=training[i]*std::polar(1.f,float(tau*f*(trained-i)*samples_per_character/sample_rate));
         std::array<Complex,identity_length(100)> shifted{};
         for(unsigned j=0;j<shifted.size();++j)
             shifted[j]=std::polar(1.f,static_cast<float>(-tau*f*j*samples_per_character/sample_rate));
@@ -241,7 +287,7 @@ Ordinal identity(const Projection& p,unsigned divider,bool page,bool mark,double
             for(unsigned j=0;j<identity_length(divider,page);++j)
                 sum+=p.rows[j][code.letters[j]]*code.phase[j]*shifted[j];
             const auto score=static_cast<float>(2.*(std::norm(sum+reference)-std::norm(reference))/
-                ((identity_length(divider,page)+(divider==100?2*(training.size()-3):0))*samples_per_character*p.energy));
+                ((identity_length(divider,page)+(trained?2*(trained-3):0))*samples_per_character*p.energy));
             if(score>result.score) {
                 // Adjacent frequency hypotheses for the same identity
                 // are refinements, never independent competing codewords.
@@ -281,27 +327,58 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
     const double step=deep?std::min(.25,1./(3.*duration)):1.;
     const double width=deep?std::min(1.5,radius):0.;
     const int steps=static_cast<int>(std::ceil(width/step));
+    // Once a pilot and independent identity agree, revisit the same
+    // projections with a small quadratic residual carrier phase. Anchor
+    // frequency at the identity midpoint. The acquisition search itself
+    // stays linear, and a conventional discriminator needs no RF slew.
+    const double anchor=.5*identity_length(divider,page)*samples_per_character/sample_rate;
+    const int curves=deep&&!p.holds.empty()&&repeats>1?6:0;
+    for(int path=0;path<=curves;++path)
     for(int bin=-steps;bin<=steps;++bin)for(unsigned trial=0;trial<phases;++trial) {
         if(stop.stop_requested())return {};
         const unsigned phase=binary?static_cast<unsigned>((letters*(mark?4:0)+3*trial)%6):trial;
-        const double frequency=center+(steps?width*bin/steps:0.);
-        if(std::abs(frequency)>radius+1e-9)continue;
+        const double slew=double((path+1)/2)*(path%2?-1.:1.);
+        const double at_identity=center+(steps?width*bin/steps:0.);
+        if(std::abs(at_identity)>radius+1e-9)continue;
+        const double frequency=at_identity+slew*anchor;
+        const auto start_phase=initial_phase*std::polar(1.f,float(tau*
+            ((at_identity-center)*anchor+.5*slew*anchor*anchor)));
         std::vector<unsigned> decisions(letters);
         std::vector<float> quality(letters);
         std::vector<std::array<Complex,2>> binary_scores;
         std::vector<double> binary_energy;
+        std::vector<float> contrast(letters);
         if(binary){binary_scores.resize(letters);binary_energy.resize(letters);}
         double sum=0,confidence=0;
         for(std::size_t letter=0;letter<letters;++letter) {
             Powers combined{};
             double local_energy=0.;
+            std::array<double,2> energy{};
+            std::array<std::complex<double>,2> phasors{};
             for(unsigned repeat=0;repeat<repeats;++repeat) {
                 const auto row=repeat*letters+letter;
                 local_energy+=p.row_energy[row];
-                const auto rotate=std::polar(1.f,static_cast<float>(-tau*(phase*repeat/6.+
-                    frequency*row*samples_per_character/sample_rate)));
+                const double t=double(row*samples_per_character)/sample_rate;
+                const auto rotate=std::polar(1.f,float(-tau*(phase*repeat/6.+t*(frequency+.5*slew*t))));
                 for(unsigned symbol=0;symbol<alphabet;++symbol)
                     combined[symbol]+=p.rows[row][binary?32+symbol:symbol]*rotate;
+                if(!p.holds.empty())for(unsigned bit=0;bit<2;++bit) {
+                    const auto value=p.holds[row][bit];
+                    const modem::detail::FskLookSum history{energy[bit],phasors[bit]};
+                    history.accumulate(std::norm(value),value*rotate,true);
+                }
+            }
+            if(!p.holds.empty()) {
+                // Same historical projections as Matrix MFSK, with a
+                // divider-specific spacing and a phase trial per repeat.
+                // Keep the noncoherent channel for partial phase loss.
+                std::array<double,2> evidence{};
+                for(unsigned bit=0;bit<2;++bit) {
+                    const modem::detail::FskLookSum history{energy[bit],phasors[bit]};
+                    evidence[bit]=history.power(false)+history.power(true)/repeats;
+                }
+                contrast[letter]=float((evidence[0]-evidence[1])/
+                    std::max(evidence[0]+evidence[1],double(repeats)));
             }
             if(binary) {
                 binary_scores[letter]={combined[0],combined[1]};binary_energy[letter]=local_energy;
@@ -326,20 +403,24 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
             std::array<double,2> metrics{0.,-1e100};
             std::vector<std::array<std::uint8_t,2>> previous(letters);
             std::vector<std::array<float,2>> contrasts(letters);
-            auto carrier=initial_phase*std::polar(1.f,static_cast<float>(tau*(frequency-center)*
-                .5*identity_length(divider,page)*samples_per_character/sample_rate));
+            auto carrier=start_phase;
             for(std::size_t letter=0;letter<letters;++letter) {
                 std::array<double,2> next{-1e100,-1e100};
+                // Bound the extra vote because both projections use the
+                // same PCM. Never choose the row parity from energy alone.
+                const auto& row=binary_scores[letter];
+                const float vote=contrast[letter]==0?0.f:
+                    .20f*contrast[letter]*(std::abs(row[0])+std::abs(row[1]));
                 for(unsigned state=0;state<2;++state)for(unsigned bit=0;bit<2;++bit) {
                     const auto value=binary_scores[letter][bit]*std::conj(carrier)*(state?-1.f:1.f);
                     const auto to=state^bit;
-                    const double candidate=metrics[state]+value.real();
+                    const double candidate=metrics[state]+value.real()+(bit?-vote:vote);
                     if(candidate>next[to]) {next[to]=candidate;previous[letter][to]=static_cast<std::uint8_t>(state);}
                 }
                 for(unsigned state=0;state<2;++state) {
                     const auto a=binary_scores[letter][0]*std::conj(carrier)*(state?-1.f:1.f);
                     const auto b=binary_scores[letter][1]*std::conj(carrier)*(state?-1.f:1.f);
-                    contrasts[letter][state]=static_cast<float>(-std::expm1(-std::abs(a.real()-b.real())/
+                    contrasts[letter][state]=static_cast<float>(-std::expm1(-std::abs(a.real()-b.real()+2*vote)/
                         std::max(1e-20,std::sqrt(binary_energy[letter]))));
                 }
                 metrics=next;carrier*=bank.advances[32];
@@ -359,8 +440,7 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
             // alone can give a large absolute bit contrast. Keep a small
             // positive weight for fades so a complete valid observation
             // remains available to the bounded outer record alternatives.
-            auto reference=initial_phase*std::polar(1.f,static_cast<float>(tau*(frequency-center)*
-                .5*identity_length(divider,page)*samples_per_character/sample_rate));
+            auto reference=start_phase;
             unsigned parity=0;
             for(std::size_t byte=0;byte<bytes;++byte) {
                 double support=0.;
@@ -380,7 +460,7 @@ Data data(const Projection& p,unsigned divider,bool page,std::size_t bytes,doubl
         }
         const auto score=static_cast<float>(2.*sum/(repeats*samples_per_character*p.energy));
         if(score<=best.score)continue;
-        best.score=score;best.confidence=static_cast<float>(confidence/letters);best.frequency=frequency;
+        best.score=score;best.confidence=static_cast<float>(confidence/letters);best.frequency=at_identity;
         best.bytes.assign(bytes,0);best.quality.assign(bytes,1.f);
         for(std::size_t bit=0;bit<bytes*8;++bit) {
             const auto letter=binary?bit:bit/5;
@@ -395,16 +475,20 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
                              std::stop_token stop) {
     const auto head=project(pcm,c.start+sync_length(divider,search.page)*samples_per_character,
                             identity_length(divider,search.page),c.mark);
-    const auto pilot=pcm.subspan(c.start,divider==100?sync_length(divider,search.page)*samples_per_character:0);
+    const auto pilot=pcm.subspan(c.start,(divider==100||search.ssb)?sync_length(divider,search.page)*samples_per_character:0);
     const auto code=identity(head,divider,search.page,c.mark,search.frequency_radius_hz,pilot,stop);
-    if(code.score<search.minimum_ordinal*ordinal_characters/identity_length(divider,search.page)||code.score<code.second*1.08f)return {};
+    if(code.score<search.minimum_ordinal*ordinal_characters/identity_length(divider,search.page)||
+       code.score<code.second*(search.ssb?1.45f:1.08f))return {};
+    // Some slower profiles have nested pilots. A strong short prefix
+    // needs an independently credible identity at the expected boundary.
+    if(search.ssb&&code.score<.4f*c.score)return {};
     const auto bytes=stripe_bytes(divider,search.page),letters=data_characters(divider,search.page);
     const auto body=project(pcm,c.start+payload_header_characters(divider,search.page)*samples_per_character,
-                            letters*data_repetitions(divider,search.page),c.mark);
+                            letters*data_repetitions(divider,search.page),c.mark,divider>=5,search.ssb);
     const bool deep=search.intensive&&divider>=5;
     const auto result=data(body,divider,search.page,bytes,code.frequency,search.frequency_radius_hz,deep,
                            c.mark,code.body_phase,code.amplitude,stop);
-    if(result.bytes.size()!=bytes||result.confidence<.035f)return {};
+    if(result.bytes.size()!=bytes||result.confidence<.035f||(search.ssb&&result.score<.009f))return {};
     Stripe stripe{code.ordinal,code.slot,result.bytes,c.start,c.start+payload_bytes(divider,search.page)*samples_per_character,
                   result.confidence,c.score,code.score,result.frequency,deep,search.frequency_radius_hz,result.quality};
     const auto count=(search.page?page_record_bytes:fixed_record_bytes)/bytes;
@@ -416,9 +500,58 @@ std::optional<Stripe> decode(std::span<const float> pcm,unsigned divider,Candida
     }
     return stripe;
 }
+
+std::optional<Stripe> usb_detect(std::span<const float> pcm,unsigned divider,const Search& search,
+                                 detail::SidebandHistory& history,std::stop_token stop) {
+    namespace fft=modem::detail::search_fft;
+    const std::array pilots{sync_wave(false,divider,search.page),sync_wave(true,divider,search.page)};
+    auto hits=detail::acquire_sideband(pcm,divider,search,pilots,history,stop);
+    if(hits.empty()||stop.stop_requested())return {};
+    const auto n=history.spectrum.size();
+    const auto full=n*detail::decimation;
+    const fft::FloatPlan plan(full,stop);
+    std::vector<Complex> baseband(full);
+    // The input can end a few samples past a power-of-two FFT boundary.
+    // Only complete decimator steps participate in candidate selection.
+    std::vector<float> real(history.signal.size()*detail::decimation);
+    double tuned=-1;
+    std::optional<Stripe> best;
+    for(auto h:hits) {
+        if(stop.stop_requested())return {};
+        if(h.carrier!=tuned) {
+            // Translate only the modulated upper sideband. Keep its
+            // complex phase, without a limiter or frequency discriminator.
+            const auto bin=int(std::lround((h.carrier-1800)*full/sample_rate));
+            std::fill(baseband.begin(),baseband.end(),Complex{});
+            for(std::size_t j=500*full/sample_rate;j<=2800*full/sample_rate;++j)
+                baseband[j]=history.spectrum[(j+bin)&(n-1)]*float(detail::decimation);
+            fft::fft(baseband,true,plan,stop);
+            if(stop.stop_requested())return {};
+            for(std::size_t j=0;j<real.size();++j)real[j]=baseband[j].real();
+            tuned=h.carrier;
+        }
+        Search refined=search;
+        // Bulk tests up to 2,400 identities across four record slots,
+        // against at most 80 for a page. Require stronger independent
+        // evidence before crediting a weak match to the larger bank.
+        refined.minimum_ordinal=std::max(search.minimum_ordinal,search.page?.025f:.040f);
+        auto stripe=decode(real,divider,{h.first*detail::decimation,h.mark,h.score},refined,stop);
+        if(!stripe)continue;
+        stripe->frequency_offset_hz+=h.carrier-ssb_carrier_hz;
+        if(!best||stripe->sync_score*stripe->ordinal_score>best->sync_score*best->ordinal_score)
+            best=std::move(stripe);
+        if(best->sync_score>.06&&best->ordinal_score>.12)break;
+    }
+    return best;
+}
 }
 
 std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,const Search& search,std::stop_token stop) {
+    detail::SidebandHistory history;
+    return detail::detect_history(pcm,divider,search,history,stop);
+}
+std::optional<Stripe> detail::detect_history(std::span<const float> pcm,unsigned divider,const Search& search,
+                                              SidebandHistory& history,std::stop_token stop) {
     const auto length=payload_bytes(divider,search.page)*samples_per_character;
     if(pcm.size()<length||stop.stop_requested())return {};
     if(pcm.size()>4*sample_rate||!std::isfinite(search.frequency_radius_hz)||
@@ -427,6 +560,12 @@ std::optional<Stripe> detect(std::span<const float> pcm,unsigned divider,const S
        !(search.minimum_ordinal>0&&search.minimum_ordinal<=1))
         throw std::invalid_argument("Tunnel receiver search outside fixed bounds");
     if(std::ranges::any_of(pcm,[](float x){return !std::isfinite(x)||std::abs(x)>1e6f;}))return {};
+    if(search.ssb) {
+        if(!sideband_reception(divider)||!std::isfinite(search.ssb_radius_hz)||
+           search.ssb_radius_hz<0||search.ssb_radius_hz>500)
+            throw std::invalid_argument("Unsupported Tunnel USB-D search");
+        return usb_detect(pcm,divider,search,history,stop);
+    }
     const auto candidates=locate(pcm,length,divider,search,stop);
     if(candidates.empty()||stop.stop_requested())return {};
     std::vector<std::optional<Stripe>> decoded(candidates.size());

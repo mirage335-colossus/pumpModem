@@ -71,6 +71,11 @@ void validate(const DownlinkConfig& config) {
     finite_range(config.fm_cliff_width_db,.1,30,"synthetic FM cliff width");
     if(config.spread!=Spread::none&&config.spread!=Spread::hf_best)
         throw std::invalid_argument("Tunnel spread must be None or HF Best");
+    if(config.front_end!=FrontEnd::audio&&config.front_end!=FrontEnd::usb&&config.front_end!=FrontEnd::fm)
+        throw std::invalid_argument("Tunnel front end must be audio, USB-D or FM");
+    finite_range(config.deviation_hz,100,10000,"FM deviation");
+    finite_range(config.rf_offset_hz,-1500,1500,"RF carrier offset");
+    finite_range(config.rf_drift_hz_s,-200,200,"RF drift");
 }
 double scenario_power(const DownlinkConfig& config,double seconds,bool include_cliff=true) {
     double power=1;
@@ -82,7 +87,7 @@ double scenario_power(const DownlinkConfig& config,double seconds,bool include_c
     if(config.outage_period_seconds>0&&config.outage_fraction>0&&
        std::fmod(seconds,config.outage_period_seconds)<
            config.outage_period_seconds*config.outage_fraction)return 0;
-    if(include_cliff&&config.synthetic_fm_cliff) {
+    if(include_cliff&&config.front_end==FrontEnd::audio&&config.synthetic_fm_cliff) {
         const double cn0=config.relay_power_dbm-config.loss_db+config.antenna_gain_db-
             config.indoor_loss_db-config.noise_density_dbm_hz+10*std::log10(std::max(power,1e-30));
         const double exponent=std::clamp((config.fm_cliff_cn0_db_hz-cn0)/
@@ -98,6 +103,210 @@ DownlinkConfig relay_config(const Relay& target,const SuiteOptions& options) {
         result.relay_power_dbm=target.id=="sonate-2"?10*std::log10(500.):30.;
     else result.relay_power_dbm=options.channel.relay_power_dbm;
     return result;
+}
+std::uint64_t mix(std::uint64_t seed,std::uint64_t domain);
+using Complex=std::complex<float>;
+double sinc(double x) {
+    return std::abs(x)<1e-12?1:std::sin(std::numbers::pi*x)/(std::numbers::pi*x);
+}
+std::vector<Complex> lowpass_taps(std::size_t count,double cutoff_hz) {
+    std::vector<Complex> result(count);
+    const auto half=static_cast<double>(count-1)/2;
+    double total=0;
+    for(std::size_t i=0;i<count;++i) {
+        const auto lag=static_cast<double>(i)-half;
+        const auto window=.42-.5*std::cos(2*std::numbers::pi*i/(count-1))+
+                          .08*std::cos(4*std::numbers::pi*i/(count-1));
+        const auto value=2*cutoff_hz/sample_rate*sinc(2*cutoff_hz*lag/sample_rate)*window;
+        result[i]=static_cast<float>(value);total+=value;
+    }
+    for(auto& tap:result)tap/=static_cast<float>(total);
+    return result;
+}
+std::vector<Complex> bandpass_taps(std::size_t count,double low_hz,double high_hz) {
+    std::vector<Complex> result(count);
+    const auto half=static_cast<double>(count-1)/2;
+    const auto center=(low_hz+high_hz)*.5,width=high_hz-low_hz;
+    double passband_gain=0;
+    for(std::size_t i=0;i<count;++i) {
+        const auto lag=static_cast<double>(i)-half;
+        const auto window=.42-.5*std::cos(2*std::numbers::pi*i/(count-1))+
+                          .08*std::cos(4*std::numbers::pi*i/(count-1));
+        const auto magnitude=width/sample_rate*sinc(width*lag/sample_rate)*window;
+        // The ideal band-pass impulse response changes sign. std::polar
+        // requires a non-negative radius, so form the signed complex tap
+        // directly rather than violating its precondition.
+        const auto angle=2*std::numbers::pi*center*lag/sample_rate;
+        result[i]=Complex(static_cast<float>(magnitude*std::cos(angle)),
+                          static_cast<float>(magnitude*std::sin(angle)));
+        passband_gain+=magnitude;
+    }
+    // The modulated low-pass prototype's gain at its passband center is the
+    // sum of its real taps. Normalize explicitly: finite Blackman FIR
+    // truncation otherwise biases both carrier transfer and RF-noise power.
+    if(!std::isfinite(passband_gain)||passband_gain<=0)
+        throw std::runtime_error("Tunnel RF passband has no finite positive gain");
+    for(auto& tap:result)tap/=static_cast<float>(passband_gain);
+    return result;
+}
+std::vector<Complex> convolve(std::span<const Complex> input,std::span<const Complex> taps,
+                              std::stop_token stop) {
+    std::vector<Complex> result(input.size()+taps.size()-1);
+    for(std::size_t i=0;i<input.size();++i) {
+        if((i%4096)==0&&stop.stop_requested())return {};
+        for(std::size_t k=0;k<taps.size();++k)result[i+k]+=input[i]*taps[k];
+    }
+    return result;
+}
+ChannelOutput simulate_rf_front_end(std::span<const float> input,const DownlinkConfig& config,
+                                    std::stop_token stop) {
+    const auto start=Clock::now();
+    ChannelOutput result;
+    auto& report=result.telemetry;
+    report.configuration=config;
+    report.source_samples=input.size();report.seed=config.seed;
+    report.scenario_time_seconds=config.scenario_time_seconds;
+    report.budget=link_budget(config);
+    report.reply_delay_samples=static_cast<std::size_t>(std::llround(config.reply_delay_seconds*sample_rate));
+    const auto finish=[&] {
+        report.output_samples=result.samples.size();report.wall_seconds=elapsed(start);
+    };
+    double energy=0;
+    for(std::size_t i=0;i<input.size();++i) {
+        if((i%4096)==0&&stop.stop_requested()) {
+            report.cancelled=true;finish();return result;
+        }
+        if(!std::isfinite(input[i]))throw std::invalid_argument("Tunnel RF simulation received nonfinite PCM");
+        energy+=double(input[i])*input[i];
+    }
+    report.source_mean_square=input.empty()?0:energy/input.size();
+    if(input.empty()) {finish();return result;}
+
+    // Generate the actual RF phase modulation before channel and receiver
+    // processing. 0.7 peak audio gives the declared deviation_hz.
+    std::vector<Complex> transmitted(input.size());
+    // Anchor the free-running carrier to the pass clock so separate simulated
+    // captures do not spuriously restart at zero phase. Long double and cycle
+    // reduction keep the calculation useful even for long-running sessions.
+    const long double capture_start=static_cast<long double>(config.scenario_time_seconds)+
+                                    config.reply_delay_seconds;
+    const long double start_cycles=static_cast<long double>(config.rf_offset_hz)*capture_start;
+    double phase=static_cast<double>(2*std::numbers::pi_v<long double>*
+                                     std::remainder(start_cycles,1.L));
+    for(std::size_t n=0;n<input.size();++n) {
+        if((n%4096)==0&&stop.stop_requested()) {
+            report.cancelled=true;finish();return result;
+        }
+        const double t=double(n)/sample_rate;
+        const double inst=config.deviation_hz*input[n]/.7+
+                          config.rf_offset_hz+config.rf_drift_hz_s*t;
+        transmitted[n]=std::polar(1.f,static_cast<float>(phase));
+        phase=std::remainder(phase+2*std::numbers::pi*inst/sample_rate,2*std::numbers::pi);
+    }
+
+    const auto channel_tail=config.spread==Spread::hf_best?hf_delay_samples:0;
+    report.propagation_tail_samples=channel_tail;
+    if(config.spread==Spread::hf_best) {
+        report.delay_spread_ms=.5;report.doppler_width_hz=.1;
+    }
+    std::vector<Complex> received(transmitted.size()+channel_tail);
+    channel_model::detail::FixedGaussianRay direct(.1,mix(config.seed,1));
+    channel_model::detail::FixedGaussianRay echo(.1,mix(config.seed,2));
+    constexpr double ray_scale=.7071067811865475244;
+    for(std::size_t n=0;n<received.size();++n) {
+        if((n%4096)==0&&stop.stop_requested()) {
+            report.cancelled=true;finish();return result;
+        }
+        const long double at=config.scenario_time_seconds+config.reply_delay_seconds+
+                             static_cast<long double>(n)/sample_rate;
+        if(n<transmitted.size()) {
+            const auto gain=config.spread==Spread::hf_best?direct.value(at)*ray_scale:std::complex<double>{1,0};
+            received[n]+=transmitted[n]*Complex(static_cast<float>(gain.real()),static_cast<float>(gain.imag()));
+        }
+        if(config.spread==Spread::hf_best&&n>=hf_delay_samples&&n-hf_delay_samples<transmitted.size()) {
+            const auto gain=echo.value(at)*ray_scale;
+            received[n]+=transmitted[n-hf_delay_samples]*
+                Complex(static_cast<float>(gain.real()),static_cast<float>(gain.imag()));
+        }
+    }
+
+    const double cn0=report.budget.cn0_db_hz;
+    report.rf_noise_variance=config.add_noise?
+        sample_rate*std::pow(10.,-cn0/10.):0;
+    report.noise_variance=report.rf_noise_variance;
+    if(!std::isfinite(report.rf_noise_variance)||report.rf_noise_variance>1e30)
+        throw std::invalid_argument("Tunnel RF noise variance exceeds the numeric workspace bound");
+    report.minimum_scenario_power=1;report.maximum_scenario_power=0;
+    for(std::size_t n=0;n<received.size();++n) {
+        if((n%4096)==0&&stop.stop_requested()) {
+            report.cancelled=true;finish();return result;
+        }
+        const double at=config.scenario_time_seconds+config.reply_delay_seconds+double(n)/sample_rate;
+        const double power=scenario_power(config,at,false);
+        report.minimum_scenario_power=std::min(report.minimum_scenario_power,power);
+        report.maximum_scenario_power=std::max(report.maximum_scenario_power,power);
+        report.outage_samples+=power==0;
+        received[n]*=static_cast<float>(std::sqrt(power));
+    }
+
+    if(config.add_noise) {
+        std::mt19937_64 random(mix(config.seed,3^std::bit_cast<std::uint64_t>(config.scenario_time_seconds)));
+        std::normal_distribution<double> normal(0,std::sqrt(report.rf_noise_variance*.5));
+        for(std::size_t n=0;n<received.size();++n) {
+            if((n%4096)==0&&stop.stop_requested()) {
+                report.cancelled=true;finish();return result;
+            }
+            received[n]+=Complex(static_cast<float>(normal(random)),static_cast<float>(normal(random)));
+        }
+    }
+    std::vector<float> audio;
+    if(config.front_end==FrontEnd::usb) {
+        // IC-7100 USB-D spectral slice. The BFO is below the nominal FM carrier.
+        // The carrier is intentionally 550 Hz above dial, inside this passband.
+        const auto taps=bandpass_taps(511,200,3450);
+        const auto filtered_samples=received.size()+taps.size()-1;
+        report.rf_peak_workspace_bytes=(transmitted.size()+received.size()+filtered_samples)*sizeof(Complex)+
+            taps.size()*sizeof(Complex)+2*filtered_samples*sizeof(float);
+        auto filtered=convolve(received,taps,stop);
+        if(stop.stop_requested()) {report.cancelled=true;finish();return result;}
+        audio.resize(filtered.size());
+        for(std::size_t n=0;n<filtered.size();++n)audio[n]=2*filtered[n].real();
+    } else {
+        // Matched conventional FM control: 12 kHz RF channel, phase
+        // discriminator, then the same 200–3450 Hz recovered-audio band.
+        const auto rf_taps=lowpass_taps(255,6000);
+        const auto filtered_samples=received.size()+rf_taps.size()-1;
+        const auto discriminator_samples=filtered_samples-1;
+        const auto output_samples=discriminator_samples+255-1;
+        report.rf_peak_workspace_bytes=(transmitted.size()+received.size()+filtered_samples+
+            discriminator_samples+output_samples+rf_taps.size()+255)*sizeof(Complex)+
+            2*output_samples*sizeof(float);
+        auto filtered=convolve(received,rf_taps,stop);
+        if(stop.stop_requested()||filtered.size()<2) {report.cancelled=stop.stop_requested();finish();return result;}
+        std::vector<Complex> discriminator(filtered.size()-1);
+        for(std::size_t n=1;n<filtered.size();++n) {
+            if((n%4096)==0&&stop.stop_requested()) {
+                report.cancelled=true;finish();return result;
+            }
+            const auto delta=std::arg(std::conj(filtered[n-1])*filtered[n]);
+            discriminator[n-1]=Complex(static_cast<float>(delta*sample_rate/
+                (2*std::numbers::pi*config.deviation_hz)),0);
+        }
+        const auto audio_taps=bandpass_taps(255,200,3450);
+        auto output=convolve(discriminator,audio_taps,stop);
+        if(stop.stop_requested()) {report.cancelled=true;finish();return result;}
+        audio.resize(output.size());
+        for(std::size_t n=0;n<output.size();++n)audio[n]=2*output[n].real();
+    }
+    result.samples.assign(report.reply_delay_samples+audio.size(),0);
+    std::copy(audio.begin(),audio.end(),result.samples.begin()+report.reply_delay_samples);
+    report.rf_start_offset_hz=config.rf_offset_hz;
+    report.rf_end_offset_hz=config.rf_offset_hz+
+        config.rf_drift_hz_s*double(input.size()?input.size()-1:0)/sample_rate;
+    energy=0;
+    for(const auto sample:result.samples)energy+=double(sample)*sample;
+    report.realized_mean_square=result.samples.empty()?0:energy/result.samples.size();
+    finish();return result;
 }
 std::array<double,hilbert_size> hilbert_taps() {
     std::array<double,hilbert_size> result{};
@@ -140,6 +349,7 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     }
     auto config=relay_config(relay,options);
     config.loss_db=loss;config.spread=spread;
+    if(options.ssb_slow&&sideband_reception(divider))config.front_end=FrontEnd::usb;
     config.scenario_time_seconds+=options.pass_seconds*.5;
     // Paired loss levels use the same fading realization and standardized
     // random draws; pass-use rows additionally share the exact receive call.
@@ -164,6 +374,7 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     result.channel=capture.telemetry;
     result.peak_owned_bytes=(uplink.capacity()+downlink.capacity()+capture.samples.capacity())*
         sizeof(float)+payload.capacity()+expected.capacity();
+    result.peak_owned_bytes+=capture.telemetry.rf_peak_workspace_bytes;
     // Charge the channel's temporary analytic buffer as an upper bound while
     // it is alive; receiver-private workspace is not reported as measured RAM.
     if(spread==Spread::hf_best)
@@ -174,6 +385,7 @@ DownlinkTrial trial(const Relay& relay,unsigned divider,double loss,Spread sprea
     Search search;
     search.intensive=divider>=5;
     search.page=options.page;
+    search.ssb=config.front_end==FrontEnd::usb;
     const auto decoded=detect(capture.samples,divider,search,stop);
     if(decoded) {
         result.decoded_bytes=decoded->data.size();result.confidence=decoded->confidence;
@@ -195,6 +407,7 @@ void add_cases(SuiteReport& report,const Relay& relay,unsigned divider,double lo
                const DownlinkTrial* measured) {
     auto config=relay_config(relay,options);
     config.loss_db=loss;config.spread=spread;
+    if(options.ssb_slow&&sideband_reception(divider))config.front_end=FrontEnd::usb;
     const auto record_bytes=options.page?page_record_bytes:fixed_record_bytes;
     auto stripes=stripes_per_record(divider,options.page);
     if(options.page&&divider==100)
@@ -313,6 +526,8 @@ ChannelOutput simulate_downlink(std::span<const float> input,const DownlinkConfi
     validate(config);
     if(input.size()>maximum_source_samples)
         throw std::invalid_argument("Tunnel simulated reply exceeds 120 seconds");
+    if(config.front_end!=FrontEnd::audio)
+        return simulate_rf_front_end(input,config,stop);
     ChannelOutput result;
     auto& report=result.telemetry;
     report.configuration=config;
@@ -570,7 +785,10 @@ std::string format_trial(const DownlinkTrial& trial) {
        <<(trial.thread_cpu_clock?"thread":"process")<<" CPU; "
        <<trial.channel.output_samples<<" samples; "<<trial.peak_owned_bytes
        <<" B tracked buffers (excludes RX/TX scratch); confidence "<<trial.confidence
-       <<"; "<<trial.decoded_bytes<<" decoded opaque bytes; equivalent post-FM audio; conditional digital uplink";
+       <<"; "<<trial.decoded_bytes<<" decoded opaque bytes; "
+       <<(trial.channel.configuration.front_end==FrontEnd::audio?"equivalent post-FM audio":
+          trial.channel.configuration.front_end==FrontEnd::usb?"modeled USB-D RF capture":
+          "modeled conventional FM RF capture")<<"; conditional digital uplink";
     const auto& config=trial.channel.configuration;
     out<<"; relay "<<config.relay_power_dbm<<" dBm, floor "<<config.noise_density_dbm_hz
        <<" dBm/Hz; seed "<<config.seed<<", pass clock "<<config.scenario_time_seconds<<" s";
@@ -580,7 +798,7 @@ std::string format_trial(const DownlinkTrial& trial) {
            <<config.outage_period_seconds<<" s; scenario power "
            <<trial.channel.minimum_scenario_power<<".."<<trial.channel.maximum_scenario_power
            <<", "<<trial.channel.outage_samples<<" blocked samples";
-        if(config.synthetic_fm_cliff)out<<"; synthetic FM cliff "<<config.fm_cliff_cn0_db_hz
+        if(config.front_end==FrontEnd::audio&&config.synthetic_fm_cliff)out<<"; synthetic FM cliff "<<config.fm_cliff_cn0_db_hz
            <<" dB-Hz / "<<config.fm_cliff_width_db<<" dB transition";
     }
     if(!trial.detail.empty())out<<"; "<<trial.detail;
@@ -623,13 +841,17 @@ std::string summarize_suite(const SuiteReport& report) {
     }
     for(const auto& row:report.cases)unavailable+=row.outcome==TrialOutcome::unavailable;
     std::ostringstream out;
+    const bool ssb=std::ranges::any_of(report.trials,[](const auto& item) {
+        return item.channel.configuration.front_end==FrontEnd::usb;
+    });
     out<<(report.cancelled?"Cancelled: ":"Finished: ")<<report.trials.size()
        <<" actual native downlink trials, "<<received<<" exact opaque stripes, "
        <<failed<<" receive failures; "<<report.cases.size()<<" pass-use rows ("
        <<unavailable<<" unavailable), shared trial IDs are not independent trials. "
        <<std::fixed<<std::setprecision(3)<<report.wall_seconds<<" s wall, "<<cpu
        <<" s sampled CPU. Digital uplink is assumed accepted; single-stripe results "
-         "use equivalent post-FM audio and do not qualify an RF FM threshold, "
+       <<(ssb?"include modeled USB-D RF captures":"use equivalent post-FM audio")
+       <<" and do not qualify a physical RF threshold, "
          "full-pass delivery, authentication or physical radios.";
     return out.str();
 }

@@ -13,10 +13,11 @@
 namespace datapump::tunnel {
 
 enum class Spread { none, hf_best };
+enum class FrontEnd { audio, usb, fm };
 std::string_view spread_name(Spread);
 
-// Equivalent post-FM audio link budget, not an RF discriminator/threshold
-// model, DAC voltage or a measured site. It cannot qualify an FM RF threshold.
+// Audio mode models equivalent post-FM SNR. The USB and FM controls add
+// complex RF noise before filtering. Neither qualifies an actual receiver.
 // Margin is a planning reserve; it does not attenuate simulated samples.
 struct DownlinkConfig {
     double loss_db=140, antenna_gain_db=0, indoor_loss_db=0, margin_db=13;
@@ -34,6 +35,11 @@ struct DownlinkConfig {
     // Optional illustrative post-FM cliff, never an RF qualification model.
     bool synthetic_fm_cliff=false;
     double fm_cliff_cn0_db_hz=40, fm_cliff_width_db=2;
+    // RF capture model. At input PCM amplitude 0.7 the FM deviation is
+    // deviation_hz. rf_offset_hz is the carrier offset from the receiver dial
+    // at capture sample zero. Positive offset places the carrier above USB dial.
+    FrontEnd front_end=FrontEnd::audio;
+    double deviation_hz=2000,rf_offset_hz=550,rf_drift_hz_s=0;
 };
 // Applies distinct illustrative attitude/shadow stress and output-power
 // assumptions. These are declared synthetic scenarios, not measured satellite
@@ -52,6 +58,10 @@ struct ChannelTelemetry {
     std::size_t source_samples=0, output_samples=0;
     std::size_t reply_delay_samples=0, propagation_tail_samples=0;
     double source_mean_square=0, noise_variance=0, realized_mean_square=0;
+    // RF-model telemetry. rf_noise_variance is E[|n|^2] per complex
+    // sample before receiver filtering, with unit-power carrier normalization.
+    double rf_noise_variance=0,rf_start_offset_hz=0,rf_end_offset_hz=0;
+    std::size_t rf_peak_workspace_bytes=0;
     double delay_spread_ms=0, doppler_width_hz=0;
     double scenario_time_seconds=0, minimum_scenario_power=1, maximum_scenario_power=1;
     std::size_t outage_samples=0;
@@ -64,9 +74,9 @@ struct ChannelOutput {
     std::vector<float> samples;
     ChannelTelemetry telemetry;
 };
-// 48 kHz mono. None + no noise + no delay is an exact bypass. HF Best uses
-// the shared fixed-grid Gaussian ray primitive at 0/0.5 ms with 0.1 Hz full
-// 2-sigma Doppler width and a 63-tap analytic-audio approximation. Filter and
+// 48 kHz mono. Only audio mode bypasses processing with None, no noise
+// and no delay. HF Best uses the shared 0/0.5 ms rays at 0.1 Hz full
+// 2-sigma width on analytic audio (63 taps) or complex RF. Filter and
 // delayed-ray tails are emitted. One call owns the complete delayed reply;
 // never reset the model at audio read boundaries. Input is bounded to 120 s.
 ChannelOutput simulate_downlink(std::span<const float>,const DownlinkConfig& = {},
@@ -163,6 +173,7 @@ struct SuiteOptions {
     // stopping at the first actual failure or this explicit finite bound.
     double failure_search_limit_db=240;
     bool page=false;
+    bool ssb_slow=false; // use the RF USB-D front end for 5x and slower trials
 };
 struct SuiteReport {
     std::vector<DownlinkTrial> trials;

@@ -131,12 +131,16 @@ struct Controller::Impl {
         choices(f(F::tunnel_spread),"hf",{{"hf","HF Best"},{"none","None"}});
         choices(f(F::tunnel_volume),"100",audio_controls::volume_options());
         f(F::tunnel_latitude).text="30.5052";f(F::tunnel_longitude).text="-97.8203";
-        f(F::tunnel_suite_results).text="Simulations assume an accepted uplink. Each test measures raw audio on the delayed downlink.";
+        f(F::tunnel_suite_results).text="Simulations assume an accepted FM uplink. At 5× and slower, the receiver searches a modeled USB-D capture of the regenerated FM downlink.";
     }
     bool busy() const {return operation!=C::none;}
     bool listening() const {return operation==C::tunnel_listen;}
     bool paused() const {return (!busy()||listening())&&memory.tx.pending();}
     bool live() const {return f(F::tunnel_source).selected=="live";}
+    unsigned divider() const {
+        const auto& selected=f(F::tunnel_divider).selected;
+        return selected=="auto"?0:unsigned(std::stoul(selected));
+    }
     double utc() const {return hardware.satellite_clock?hardware.satellite_clock():utc_now();}
     Settings settings() const {
         Settings s;
@@ -144,7 +148,7 @@ struct Controller::Impl {
         s.keys=keys;s.channel=f(F::tunnel_channel).text;
         s.site={coordinate(f(F::tunnel_latitude).text,90),coordinate(f(F::tunnel_longitude).text,180),altitude};
         s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
-        s.divider=f(F::tunnel_divider).selected=="auto"?0:value(F::tunnel_divider);
+        s.divider=divider();
         s.live=live();s.power_percent=value(F::tunnel_power);
         const auto& policy=f(F::tunnel_pass_use).selected;
         if(policy=="auto")s.sweep_policy=SweepPolicy::automatic;
@@ -179,6 +183,7 @@ struct Controller::Impl {
     }
     void preview() {
         if(!mission)return;
+        std::string_view modes;
         try {
             const auto s=settings();
             if(s.site!=mission->station())mission->station(s.site);
@@ -217,6 +222,7 @@ struct Controller::Impl {
                     if(tunnel::planning_margin_db(budget(s,*target),tx.divider)<0)line<<" · below reserve";
                 }
                 label=line.str();
+                modes=tunnel::sideband_reception(tx.divider)?" · RX USB-D · TX FM-D":" · RX/TX FM-D";
             }
         } catch(const std::exception& e) {f(F::tunnel_rate).text=e.what();}
         auto& label=f(F::tunnel_rate).text;
@@ -228,6 +234,7 @@ struct Controller::Impl {
             label+=private_key?"Private":"Public · no privacy";
             label+=keys.signing->can_sign()?" · SQIsign-I":" · verify only";
         }
+        label+=modes;
         redraw=Clock::now()+std::chrono::seconds(5);++revision;
     }
     const Item* current() const {
@@ -351,7 +358,8 @@ struct Controller::Impl {
         auto s=settings();
         if(suite(c)) {
             auto& log=f(F::tunnel_suite_results).text;
-            log="Conditional downlink · regenerated audio · CPU · one measured stripe per trial ID\n";
+            log="Accepted uplink assumed · CPU · one measured stripe per trial ID\n"
+                "5× and slower · modeled USB-D RF capture · 1–3× · post-FM audio\n";
             log+="Simulated pass "+std::to_string(s.simulation_seconds)+" s · "+
                  std::to_string(s.blocked_percent)+"% blocked at each end\n";
             const bool extend=f(F::tunnel_test_to_fail).checked;
@@ -365,6 +373,7 @@ struct Controller::Impl {
                     opt.relay_id=r.id;opt.channel=s.downlink;opt.test_to_fail=extend;
                     opt.spreads={s.downlink.spread};opt.pass_seconds=s.simulation_seconds;
                     opt.blocked_percent=s.blocked_percent;
+                    opt.ssb_slow=true;
                     opt.page=s.sweep_policy==SweepPolicy::page;
                     const auto results=tunnel::run_suite(opt,stop,[this](const auto& trial,auto n,auto total) {
                         report(tunnel::format_trial(trial)+"\n");
@@ -494,6 +503,7 @@ void Controller::select(F id,std::string value) {
         else edit(id,std::move(value));
         return;
     }
+    if(id==F::tunnel_divider&&state.selected!=value)p.waterfall.clear();
     state.selected=std::move(value);
     if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||
        id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor)
@@ -622,6 +632,6 @@ BitmapSource Controller::bitmap(ui::Bitmap id) const {
 }
 std::string Controller::caption(ui::Bitmap id) const {
     if(id==ui::Bitmap::tunnel_map)return "Tunnel LEO · geometric horizon · relay availability unconfirmed";
-    return "Bell 202 · 1200 / 2200 Hz · CPU · 48 kHz audio";
+    return waterfall_caption(impl_->divider());
 }
 }

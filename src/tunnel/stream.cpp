@@ -1,4 +1,5 @@
 #include "datapump/tunnel/stream.hpp"
+#include "sideband.hpp"
 #include <openssl/rand.h>
 #include <algorithm>
 #include <array>
@@ -293,9 +294,9 @@ struct Receiver::Impl {
         return {};
     }
 
-    void scan() {
+    void scan(detail::SidebandHistory& work) {
         while(history.size()>=extent) {
-            auto stripe=detect(history,divider,search);
+            auto stripe=detail::detect_history(history,divider,search,work);
             if(!stripe)return;
             if(stripe->end_sample>history.size()||stripe->start_sample>=stripe->end_sample||
                stripe->end_sample<=samples_per_character)return;
@@ -310,7 +311,7 @@ struct Receiver::Impl {
         }
     }
 
-    void continuous(std::span<const float> input) {
+    void continuous(std::span<const float> input,detail::SidebandHistory& work) {
         while(!input.empty()) {
             const auto count=std::min(scan_hop-pending,input.size());
             if(history.size()+count>history_limit) {
@@ -319,7 +320,7 @@ struct Receiver::Impl {
             }
             history.insert(history.end(),input.begin(),input.begin()+static_cast<std::ptrdiff_t>(count));
             input=input.subspan(count);pending+=count;
-            if(pending==scan_hop){pending=0;scan();}
+            if(pending==scan_hop){pending=0;scan(work);}
         }
     }
 };
@@ -331,12 +332,22 @@ Receiver::Receiver(Receiver&&) noexcept=default;
 Receiver& Receiver::operator=(Receiver&&) noexcept=default;
 
 void Receiver::consume(std::span<const float> input) {
+    Receiver* self=this;
+    consume_group({&self,1},input);
+}
+void Receiver::consume_group(std::span<Receiver* const> receivers,std::span<const float> input) {
+    detail::SidebandHistory work;
     while(!input.empty()) {
-        const auto invalid=std::find_if(input.begin(),input.end(),[](float sample){return !std::isfinite(sample);});
-        const auto count=static_cast<std::size_t>(invalid-input.begin());
-        impl_->continuous(input.first(count));
-        input=input.subspan(count);
-        if(!input.empty()){discontinuity();input=input.subspan(1);}
+        const auto block=input.first(std::min(scan_hop,input.size()));
+        const auto invalid=std::find_if(block.begin(),block.end(),[](float sample){return !std::isfinite(sample);});
+        const auto n=static_cast<std::size_t>(invalid-block.begin());
+        if(n) {
+            for(auto* rx:receivers)if(rx)rx->impl_->continuous(input.first(n),work);
+            input=input.subspan(n);
+        } else {
+            for(auto* rx:receivers)if(rx)rx->discontinuity();
+            input=input.subspan(1);
+        }
     }
 }
 std::vector<Message> Receiver::take_messages() {
@@ -344,6 +355,11 @@ std::vector<Message> Receiver::take_messages() {
 }
 std::optional<Message> Receiver::push_stripe(const Stripe& stripe) {return impl_->accept(stripe);}
 void Receiver::discontinuity() noexcept {impl_->history.clear();impl_->pending=0;}
+void Receiver::finish_capture() {
+    detail::SidebandHistory work;
+    if(impl_->pending)impl_->scan(work);
+    discontinuity();
+}
 void Receiver::reset() {
     discontinuity();impl_->assembler.reset();
     for(auto& candidate:impl_->candidates)candidate.clear();

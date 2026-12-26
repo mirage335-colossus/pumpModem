@@ -10,6 +10,9 @@
 namespace datapump::tunnel {
 
 inline constexpr unsigned sample_rate=48000;
+// Leave the regenerated FM carrier inside the USB passband for acquisition.
+inline constexpr double ssb_carrier_hz=550;
+constexpr bool sideband_reception(unsigned divider) {return divider>=5;}
 inline constexpr unsigned native_baud=1200;
 inline constexpr unsigned samples_per_bit=sample_rate/native_baud;
 inline constexpr unsigned samples_per_character=8*samples_per_bit;

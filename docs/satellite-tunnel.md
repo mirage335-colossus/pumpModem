@@ -32,7 +32,10 @@ Choose **Developer mode** to add **Live / Test**.
    0% and 10%. With sufficient reserve the preview changes from 100× to
    50×. Each uses 62 exchanges. The default simulated pass is 600 s.
 4. For live work select **IC-7100 USB**. **Listen/stop** uses paired 48 kHz
-   USB audio and Doppler-corrected FM data mode. Automatic target selection
+   audio. Auto and 5× through 100× listen in wide USB-D. The 1× through
+   3× profiles listen in FM-D. All supported uplinks use FM-D. Doppler
+   tracking sets the transmit and receive dials independently, including
+   for a relay using the same nominal frequency both ways. Automatic target selection
    is for listening. Choose a specific active service for transmission.
    Verify your callsign, station, frequencies, authorization, RF power,
    deviation, and relay availability. **Max** requests 100% RF POWER.
@@ -62,6 +65,15 @@ can lose the entire transmission.
 | [ISS ARISS](https://www.ariss.org/contact-the-iss.html) | 145.825 or 437.825 MHz | ARISS path. Verify which service is actually active. Both entries share one orbit. |
 | [SONATE-2](https://www.informatik.uni-wuerzburg.de/en/space-technology/projects/active/sonate-2/information-for-radio-amateurs/) | 145.825 MHz | DP0SNX path. The operators announce individual half-duplex activation windows. |
 | [AO-129 ERMINAZ-2U](https://www.amsat.org/ans-340-amsat-news-service-weekly-bulletins/) | 435.900 MHz | Track only. This service uses a different 9600 bit/s CCSDS format. The suite explains the unavailable cases. |
+
+[AMSAT lists the ISS and SONATE-2 packet services as 1k2 AFSK](https://www.amsat.org/live-digipeater-satellites/).
+[The SONATE-2 operator specifies F2D on both legs](https://www.informatik.uni-wuerzburg.de/index.php?id=260207).
+The 1,200 and 2,200 Hz tones modulate an FM carrier. Sending them directly
+as two alternate RF frequencies via SSB changes what the spacecraft sees.
+Tunnel requires the catalog's 1,200-baud AX.25 AFSK/FM profile for TX.
+An uplink using direct RF FSK would need its own verified modem profile.
+The receiving station can choose a different demodulator because the
+spacecraft has already decoded the uplink and generated a new waveform.
 
 The [Erminaz ground terminal](https://community.libre.space/t/erminaz-2-digipeaters/15503)
 converts addresses and payloads to a custom transfer format. Its one-byte
@@ -114,6 +126,43 @@ are tested. Public identities select only local fixed stripe slots.
 The receiver uses a four-second rolling history, bounded candidate searches
 and physical discontinuities between captures. Known content and channel
 timing never authorize a transmission.
+
+### How the USB-D search works
+
+The IC-7100 setup selects wide USB-D FIL1 for slow reception, disables
+the noise blanker and manual notch, and restores the borrowed settings
+when leaving that mode. The [tracking code](../src/tunnel/tracking.cpp) places the predicted
+carrier near 550 Hz, with first upper sidebands near 1,750 and 2,750 Hz.
+It holds the dial through small changes and removes predicted phase drift
+from the timestamped samples. A retune, PTT or capture gap ends the
+coherent interval. The receiver checks the final partial search hop using
+only the samples actually received. Previously decoded stripes survive.
+The radio must pass enough of the upper spectrum. No software search
+recovers energy already filtered out by the receiver.
+
+The [sideband search](../src/tunnel/sideband.cpp) revisits up to four
+seconds every 250 ms. Auto shares the channelized samples and spectra
+across profiles with identical histories. It tests competing carrier
+lines within ±450 Hz and the nominal bin, and can use a delayed product
+to locate the training pattern when the carrier is weak. For each candidate
+it isolates the modulation 500–2,800 Hz above the carrier. Training,
+identity and data need separate support. The bulk identity bank has
+more alternatives and a stronger acceptance threshold. A stronger pilot
+whose data has yet to arrive can defer a premature sidelobe detection.
+
+Tunnel uses the [same Fourier engine](../src/search_fft.hpp) and
+[energy, coherent accumulation and robust power scaling](../src/fsk_history.hpp)
+as Matrix. The frequency positions, matched waveforms and timing follow
+Bell 202. The receiver integrates each five-bit hold at its physical
+tone, estimates background from eight nearby bins at 240 Hz spacing
+and keeps both energy and aligned complex sums over repeated rows.
+This bounded evidence supplements the full eight-bit continuous-phase
+sequence detector. It tests residual frequency and, for repeated rows,
+slopes through ±3 Hz/s. The row rotations have to agree with the decoded
+parity. Independent regenerated packets have no assumed phase relationship.
+The nominal 12 Hz rate at 100× does not imply an 83 ms continuous tone.
+Matrix's keyed tone positions, message calendar and end detection do not
+describe the regenerated AX.25 waveform.
 
 Each 600-byte record carries four copies of a fresh random 16-byte
 initialization. Each byte needs a unique leading vote after erasure removal.
@@ -290,9 +339,11 @@ ordinary simulation sends the entire train through the local receiver
 apart from those missing replies. Select **Page ·
 one pass** before running the developer grid to test page stripes.
 Other pass policies use bulk in this grid.
-The suite uses equivalent post-FM audio, an illustrative transition
-near 40 dB-Hz, 0.1 Hz / 0.5 ms HF Best or None, and deterministic example
-fades and outages. SONATE-2 uses 0.5 W, a 36 s fade and a 6% outage every
+The GUI generates an FM waveform for 5× and slower. It adds complex RF
+noise before the USB filter. The 1×–3× profiles use equivalent post-FM
+audio with an illustrative transition near 40 dB-Hz. HF Best applies
+0.1 Hz / 0.5 ms spread, while None removes those rays. Both models allow
+deterministic example fades and outages. SONATE-2 uses 0.5 W, a 36 s fade and a 6% outage every
 157 s. ISS uses an assumed 1 W, a 90 s fade and a 4% outage every 180 s.
 These are simulation inputs. Spacecraft attitude, discriminator behavior,
 local interference, RF output, relay timing and actual service are unmeasured.
@@ -320,6 +371,57 @@ coverage. The default fixture is fresh. Supply the same `--fixture PATH --divide
 to compare identical protected records across runs.
 Keep any temporary comparison record only for paired development runs and
 remove it when those comparisons finish.
+
+### RF simulation and historical search checks
+
+`build/dev/test_tunnel_sideband --compare` regenerates a page stripe
+at each of 50× and 100× at four peak deviations from 1.5 to 3 kHz.
+The two front ends share the nominal RF power, noise density and seed.
+One uses a 200–3,450 Hz USB slice. The other uses a 12 kHz FM channel,
+a phase-difference discriminator and audio filtering. These checks use
+white noise, no spread and no synthetic FM threshold. A success requires
+the correct ordinal and every data byte.
+
+| RF C/N₀ (dB-Hz) | USB-D exact | FM exact |
+|---:|---:|---:|
+| 48, 40 and 36, each | 8/8 | 8/8 |
+| 33 | 8/8 | 3/8 |
+| 30 | 7/8 | 0/8 |
+| 27 | 4/8 | 0/8 |
+
+These counts compare two complete front ends, including different noise
+bandwidths and the nonlinear discriminator. They establish neither a fixed
+coherent gain nor a hardware sensitivity threshold. In a separate
+`--stress` check varying payload, flag count, offset, deviation and noise,
+both dividers recovered 24/24 at 30 dB-Hz. At 27 dB-Hz, 50× recovered
+14/24 and 100× recovered 23/24. The different samples matter.
+
+At 33 dB-Hz the short-page check (`--short`) removed 10% of exchanges
+at each edge plus every seventeenth exchange starting at index nine.
+Both pages completed once, with 30/40 and 45/60 replies available at
+50× and 100× respectively. The latter used 19 of 20 inner erasures.
+Separate cases exercised 112 Hz/s predicted drift in both directions,
+an additional 43.25 Hz offset, unmodeled slopes up to ±3 Hz/s, three
+initial modulation phases and modest audio roll-off. Two further stripes
+decoded with carriers at 120 and 980 Hz, 430 Hz either side of the target.
+These cases do
+not combine all impairments. They assume the digipeater accepted every
+simulated uplink and regenerated continuous-phase tones.
+
+On a Ryzen 5 PRO 5650U CPU, `--monitor` took 2.72 s for 12 s of noise
+and 4.73 s for 13.74 s of alternating simulated 100× and 50× replies
+through the four Auto profiles. No noise stripes were credited, and
+each of the six page replies went to its expected profile only. These are
+short receiver checks, excluding radio and GUI service. Actual filters,
+oscillator errors, clipping, interference and relay regeneration still
+need physical validation.
+
+The default developer grid with HF Best, 600 s and unblocked edges
+recovered 28 of 80 stripes for each ISS entry and 31 of 80 for SONATE-2.
+The ISS entries use the same channel seed. This grid includes deliberate
+failures at high loss and some failures even at low loss under two-path
+spread. It mixes manual post-FM and slow RF profiles. The following older
+`test_tunnel_sensitivity` comparisons operate on post-FM audio throughout.
 
 ### Single-pass checks
 

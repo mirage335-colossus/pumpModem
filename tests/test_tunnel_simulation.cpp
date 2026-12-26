@@ -76,6 +76,73 @@ void link_budget_and_noise() {
     check(planning_margin_db(config,100)<0,"weak link incorrectly met the Auto reserve");
     rejected([&]{planning_margin_db(config,0);},"unknown rate used in link budget");
 }
+void rf_front_ends() {
+    std::vector<float> input(sample_rate/2);
+    for(std::size_t n=0;n<input.size();++n)
+        input[n]=static_cast<float>(.7*std::sin(2*std::numbers::pi*1200*n/sample_rate));
+    DownlinkConfig config;
+    config.front_end=FrontEnd::usb;config.spread=Spread::none;
+    config.add_noise=false;config.reply_delay_seconds=0;
+    const auto usb=simulate_downlink(input,config);
+    check(usb.samples.size()==input.size()+510&&usb.samples==simulate_downlink(input,config).samples,
+          "USB RF path lost filter tail or deterministic phase");
+    double power=0;for(auto x:usb.samples)power+=double(x)*x;
+    check(power/usb.samples.size()>.05&&usb.telemetry.rf_start_offset_hz==550&&
+          usb.telemetry.rf_end_offset_hz==550&&usb.telemetry.noise_variance==0,
+          "USB passband did not preserve the modeled carrier and sideband");
+    config.add_noise=true;
+    const auto noisy=simulate_downlink(input,config);
+    const auto expected=sample_rate*std::pow(10.,-link_budget(config).cn0_db_hz/10.);
+    check(std::abs(noisy.telemetry.rf_noise_variance/expected-1)<1e-12&&
+          noisy.telemetry.noise_variance==noisy.telemetry.rf_noise_variance,
+          "complex RF noise did not use unit-carrier C/N0");
+    // A constant RF carrier in the USB slice must have unity
+    // complex passband gain before the real SSB projection (factor of two).
+    std::vector<float> silence(sample_rate/2,0);
+    config.add_noise=false;config.rf_offset_hz=550;config.rf_drift_hz_s=0;
+    const auto carrier=simulate_downlink(silence,config);
+    double carrier_power=0;
+    for(std::size_t n=128;n+128<carrier.samples.size();++n)
+        carrier_power+=double(carrier.samples[n])*carrier.samples[n];
+    carrier_power/=carrier.samples.size()-256;
+    check(carrier_power>1.85&&carrier_power<2.15,
+          "USB RF passband did not preserve unity carrier gain");
+
+    // Fading/outage removes only the wanted RF signal. Receiver thermal noise
+    // is added after the fading path and must remain at the USB output.
+    config.add_noise=true;config.outage_period_seconds=1;config.outage_fraction=1;
+    const auto noise_only=simulate_downlink(silence,config);
+    double noise_power=0;
+    for(const auto sample:noise_only.samples)noise_power+=double(sample)*sample;
+    noise_power/=noise_only.samples.size();
+    const double expected_usb_noise=noise_only.telemetry.rf_noise_variance*
+        2*(3450-200)/sample_rate;
+    check(noise_only.telemetry.outage_samples==silence.size()&&
+          noise_power>expected_usb_noise*.65&&noise_power<expected_usb_noise*1.35,
+          "RF thermal noise disappeared during a complete satellite outage");
+    config.outage_period_seconds=0;config.outage_fraction=0;
+    config.add_noise=false;config.rf_offset_hz=900;config.rf_drift_hz_s=-100;
+    const auto drift=simulate_downlink(input,config);
+    check(drift.telemetry.rf_start_offset_hz==900&&
+          std::abs(drift.telemetry.rf_end_offset_hz-(900-100*(input.size()-1.)/sample_rate))<1e-9,
+          "RF frequency offset or drift telemetry");
+    config.front_end=FrontEnd::fm;config.rf_offset_hz=0;config.rf_drift_hz_s=0;
+    const auto fm=simulate_downlink(input,config);
+    power=0;for(auto x:fm.samples)power+=double(x)*x;
+    check(fm.samples.size()==input.size()+507&&power/fm.samples.size()>.05,
+          "Matched FM control did not pass the discriminator audio");
+    config.front_end=FrontEnd::usb;config.spread=Spread::hf_best;
+    const auto multipath=simulate_downlink(input,config);
+    check(multipath.samples.size()==input.size()+24+510&&
+          multipath.telemetry.propagation_tail_samples==24,
+          "USB RF multipath dropped propagation or filter tails");
+    config.rf_offset_hz=1501;
+    rejected([&]{simulate_downlink(input,config);},"RF model accepted an out-of-range carrier offset");
+    config.rf_offset_hz=550;config.rf_drift_hz_s=201;
+    rejected([&]{simulate_downlink(input,config);},"RF model accepted an out-of-range drift");
+    config.rf_drift_hz_s=0;config.front_end=static_cast<FrontEnd>(99);
+    rejected([&]{simulate_downlink(input,config);},"RF model accepted an unknown receiver front end");
+}
 void gaussian_channel_and_limits() {
     const auto input=tone();
     DownlinkConfig config;
@@ -368,6 +435,7 @@ int main() {
     try {
         exact_and_delayed();
         link_budget_and_noise();
+        rf_front_ends();
         gaussian_channel_and_limits();
         continuous_scenarios();
         budgets_and_unavailable_grid();
