@@ -1,0 +1,33 @@
+#pragma once
+#include "../bitmap.hpp"
+#include "../matrix/ic7100_hardware.hpp"
+#include "../ui_contract.hpp"
+#include <memory>
+#include <optional>
+
+namespace datapump::gui::tunnel_ui {
+class Controller {
+public:
+    explicit Controller(matrix_ui::SatelliteHardware hardware={}, bool allow_radio=false);
+    ~Controller();
+    void show(bool visible, std::optional<satellite::Site> site={}, std::string callsign={}, bool save_predictions=false);
+    void poll(bool station_available);
+    void stop();
+    bool running() const;
+    const ui::FieldState& field(ui::Field) const;
+    void select(ui::Field,std::string);
+    void edit(ui::Field,std::string);
+    void toggle(ui::Field,bool);
+    void activate(ui::Command);
+    bool enabled(ui::Command) const;
+    std::vector<ui::ServiceRequest> take_services();
+    std::vector<ui::ServiceCompletion> take_service_completions();
+    void complete_service(ui::ServiceResult);
+    std::uint64_t revision() const;
+    BitmapSource bitmap(ui::Bitmap) const;
+    std::string caption(ui::Bitmap) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

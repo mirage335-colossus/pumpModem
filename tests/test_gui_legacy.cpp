@@ -2,6 +2,7 @@
 #include "../src/gui/legacy/controller.hpp"
 #include "../src/gui/legacy/presentation.hpp"
 #include "../src/gui/legacy/plots.hpp"
+#include "../src/gui/tunnel/screen.hpp"
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/practice.hpp"
 #include <algorithm>
@@ -227,10 +228,11 @@ void presentation_and_isolation() {
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==8&&app.field(F::fast_mode).options[4].label=="Legacy Modem"&&
-          app.field(F::fast_mode).options[5].id=="legacy-satellite"&&
-          app.field(F::fast_mode).options[6].label=="Legacy Monitor"&&
-          app.field(F::fast_mode).options[7].label=="Satellite Recovery","Legacy dropdown choice missing");
+    check(app.field(F::fast_mode).options.size()==9&&app.field(F::fast_mode).options[2].label=="Satellite Tunnel"&&
+          app.field(F::fast_mode).options[5].label=="Legacy Modem"&&
+          app.field(F::fast_mode).options[6].id=="legacy-satellite"&&
+          app.field(F::fast_mode).options[7].label=="Legacy Monitor"&&
+          app.field(F::fast_mode).options[8].label=="Satellite Recovery","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
@@ -377,6 +379,87 @@ void presentation_and_isolation() {
     app.toggle(F::legacy_sos_search,false);
     check(!app.field(F::legacy_sos_search).checked,"Morse SOS search could not be disabled");
     app.close();
+}
+void tunnel_navigation_isolation() {
+    using F=ui::Field;using P=ui::Page;using C=ui::Command;
+    Application app({.page=P::fast_modem});
+    const auto& selector=app.field(F::fast_mode);
+    check(selector.options.size()>2&&selector.options[1].label=="Fast Modem"&&
+          selector.options[2].id=="tunnel"&&selector.options[2].label=="Satellite Tunnel",
+          "Satellite Tunnel must follow Fast Modem for every launch");
+    const auto& clear=*std::ranges::find_if(ui::console_screen(),[](const auto& c){return c.command==C::tunnel_clear_received;});
+    const auto& echo=*std::ranges::find_if(tunnel_ui::screen(),[](const auto& c){return c.field==F::tunnel_monitor_echo;});
+    const auto& fail=*std::ranges::find_if(tunnel_ui::screen(),[](const auto& c){return c.field==F::tunnel_test_to_fail;});
+    const auto& suite=*std::ranges::find_if(tunnel_ui::screen(),[](const auto& c){return c.command==C::tunnel_suite_all;});
+    app.toggle(F::developer_mode,true);
+    app.select(F::fast_mode,"tunnel");
+    check(app.page()==P::tunnel_satellite&&app.page_visible(P::tunnel_satellite)&&
+          !app.page_visible(P::console)&&app.page_visible(P::tunnel_live)&&!app.audio_allowed()&&
+          app.control(clear).visible&&app.control(clear).enabled,
+          "Tunnel must open its Satellite page without a Console or inherited radio session");
+    app.select_page(P::tunnel_live);
+    check(app.page()==P::tunnel_live,"Tunnel Live / Test tab did not open");
+    auto revision=app.revision();
+    app.toggle(F::tunnel_test_to_fail,true);
+    check(app.field(F::tunnel_test_to_fail).checked&&app.revision()>revision,
+          "Tunnel control changes did not advance the application revision");
+    app.toggle(F::developer_mode,false);
+    check(app.page()==P::tunnel_satellite&&!app.page_visible(P::tunnel_live)&&
+          !app.control(echo).visible&&!app.control(echo).enabled&&
+          !app.control(fail).visible&&!app.control(fail).enabled&&
+          !app.field(F::tunnel_test_to_fail).checked&&!app.enabled(C::tunnel_suite_all),
+          "Disabling Developer mode did not disarm and hide Tunnel Live / Test");
+    revision=app.revision();
+    app.toggle(F::tunnel_monitor_echo,true);
+    app.toggle(F::tunnel_test_to_fail,true);
+    app.activate(C::tunnel_suite_all);
+    check(!app.field(F::tunnel_monitor_echo).checked&&!app.field(F::tunnel_test_to_fail).checked&&
+          !app.enabled(C::tunnel_suite_all)&&app.revision()==revision,
+          "Hidden Tunnel developer controls accepted direct commands");
+    app.start();
+    app.toggle(F::developer_mode,true);
+    app.select_page(P::tunnel_live);
+    check(app.enabled(C::tunnel_suite_all),"Visible Developer suite command was unexpectedly gated");
+    app.select_page(P::tunnel_satellite);
+    revision=app.revision();
+    app.activate(C::tunnel_suite_all);
+    check(!app.enabled(C::tunnel_suite_all)&&app.revision()==revision,
+          "Tunnel suite command remained directly callable outside Live / Test");
+    app.select(F::fast_mode,"fast");
+    check(app.page_visible(P::console)&&!app.page_visible(P::tunnel_satellite),
+          "Leaving Tunnel did not restore the selected modem's pages");
+    app.close();
+}
+void matrix_to_tunnel_drains_active_owner() {
+    using F=ui::Field;using P=ui::Page;using C=ui::Command;
+    Application app({.simulation=true});
+    app.start();
+    app.select_page(P::console);
+    app.activate(C::load_amateur);
+    app.select(F::matrix_source,"simulation");
+    app.toggle(F::matrix_gpu,false);
+    app.select(F::matrix_link_preset,"acoustic");
+    app.edit(F::matrix_message_text,"e");
+    check(app.enabled(C::matrix_start),"Mock Matrix receiver was not ready to start");
+    app.activate(C::matrix_start);
+    if(!app.enabled(C::matrix_cancel))
+        throw std::runtime_error("Matrix simulation did not retain an active worker: "+app.field(F::matrix_status).text);
+    app.select(F::fast_mode,"tunnel");
+    app.select(F::tunnel_source,"live");
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(!app.enabled(C::tunnel_listen)&&std::chrono::steady_clock::now()<deadline) {
+        app.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(app.page()==P::tunnel_satellite&&app.enabled(C::tunnel_listen),
+          "Tunnel did not acquire its independent station after the active Matrix owner drained");
+    app.close();
+    const auto shutdown=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(!app.finished()&&std::chrono::steady_clock::now()<shutdown) {
+        app.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(app.finished(),"Matrix-to-Tunnel handoff did not close cleanly");
 }
 void shared_distress_header() {
     using F=ui::Field;using P=ui::Page;
@@ -1334,6 +1417,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();satellite_offset();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();legacy_templates();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();tunnel_navigation_isolation();matrix_to_tunnel_drains_active_owner();satellite_offset();shared_ft_controls();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();legacy_templates();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

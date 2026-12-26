@@ -1,0 +1,267 @@
+#include "../src/gui/tunnel/radio.hpp"
+#include "fixture_satellite_radio.hpp"
+#include "datapump/audio.hpp"
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+using namespace datapump;
+using Fake=satellite::fixture::FakeRadio;
+const auto rig=std::make_shared<Fake>();
+const std::string codec="hw:CARD=TUNNEL_FIXTURE,DEV=0";
+std::atomic<unsigned> capture_opens=0;
+unsigned playback_opens=0,keyed_frames=0;
+unsigned expected_percent=10;
+std::atomic<bool> gap=false,capture_error=false,overflow=false;
+std::atomic<unsigned> serial_delay_ms=0;
+thread_local bool filling_audio=false;
+bool muted=false,fail_playback=false,fail_open=false,lose_key_ack=false;
+bool playback_returned=false;
+std::stop_source* cancel=nullptr;
+std::string generation="1";
+void check(bool condition,const char* message) {
+    if(!condition)throw std::runtime_error(message);
+}
+void rejects(const auto& call,std::string_view expected) {
+    try {call();}
+    catch(const std::exception& error) {
+        if(std::string_view(error.what()).find(expected)!=std::string_view::npos)return;
+        throw;
+    }
+    throw std::runtime_error("Invalid or interrupted tunnel operation succeeded");
+}
+unsigned hz(const Fake::Bytes& bytes) {
+    unsigned value=0;
+    for(auto i=bytes.rbegin();i!=bytes.rend();++i)value=value*100+(*i>>4)*10+(*i&15);
+    return value;
+}
+unsigned key_count() {
+    std::lock_guard lock(rig->mutex);
+    return unsigned(std::count(rig->commands.begin(),rig->commands.end(),Fake::Bytes{0x1c,0,1}));
+}
+void unkeyed() {
+    std::lock_guard lock(rig->mutex);
+    check(!rig->keyed,"Tunnel left the physical radio keyed");
+}
+class Transport final:public satellite::CivTransport {
+    satellite::fixture::LocalRadio local{rig};
+    bool dropped=false;
+public:
+    bool open(std::string& error) override {return local.open(error);}
+    void close() noexcept override {local.close();}
+    bool write(std::span<const std::uint8_t> frame,Deadline deadline) override {
+        check(!filling_audio,"Audio source callback performed blocking CI-V work");
+        if(playback_returned)
+            check(frame[4]==0x1c&&frame[5]==0,"Radio retuned or delayed RX cleanup after PCM drained");
+        if(const auto delay=serial_delay_ms.load())std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        dropped=false;
+        const bool sent=local.write(frame,deadline);
+        if(playback_returned&&frame[4]==0x1c&&frame[5]==0&&frame.size()==7) {
+            std::lock_guard lock(rig->mutex);
+            if(!rig->keyed)playback_returned=false;
+        }
+        if(lose_key_ack&&frame.size()==8&&frame[4]==0x1c&&frame[5]==0&&frame[6]==1) {
+            lose_key_ack=false;dropped=true;
+            std::uint8_t byte;
+            while(local.read(byte,deadline)){}
+        }
+        return sent;
+    }
+    bool read(std::uint8_t& value,Deadline deadline) override {
+        return !dropped&&local.read(value,deadline);
+    }
+};
+}
+
+namespace datapump::audio {
+// Replace only audio device I/O and the CI-V byte transport. Production
+// profile setup, power mapping, interlocks, queue and PTT cleanup are used.
+void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,
+             std::stop_token stop,StreamFormatCallback format,Options options) {
+    check(rate==48000&&device==codec&&options.exclusive&&options.minimum_hardware_rate==48000&&
+          options.capture_channels==ChannelMode::left_mono&&options.request_capture_timing,"Wrong tunnel RX route");
+    ++capture_opens;
+    format({rate,48000,3900,4096});
+    std::array<float,480> pcm;
+    pcm.fill(.125f);
+    while(!stop.stop_requested()) {
+        if(capture_error.exchange(false))throw std::runtime_error("Injected capture failure");
+        if(gap.exchange(false))options.capture_discontinuity();
+        if(overflow.exchange(false)) {
+            std::vector<float> excessive(4*48000+1,.125f);
+            if(!consume(excessive))break;
+        }
+        if(!consume(pcm))break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next,
+              std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
+    check(rate==48000&&device==codec&&channels==ChannelMode::stereo&&options.exclusive&&
+          options.minimum_hardware_rate==48000&&options.interactive_playback&&options.transmit_gain==1.,
+          "Wrong tunnel TX route, rate or PCM gain");
+    ++playback_opens;
+    playback_returned=false;
+    if(fail_open)throw std::runtime_error("Injected output open failure");
+    format({rate,48000,3900,4096});
+    {
+        std::lock_guard lock(rig->mutex);
+        check(rig->keyed&&rig->split==1&&rig->mode[0]==Fake::Bytes{5,1,1}&&
+              rig->mode[1]==Fake::Bytes{5,1,1},"Tunnel did not key a verified FM-D split");
+        const auto raw=(expected_percent*255+50)/100;
+        const Fake::Bytes expected{std::uint8_t(raw/100),std::uint8_t((raw/10%10)*16+raw%10)};
+        check(rig->power[hz(rig->frequency[1])>=400000000?1:0]==expected,
+              "Tunnel did not set the fixed RF POWER percentage on its TX band");
+    }
+    if(cancel) {cancel->request_stop();playback_returned=true;return;}
+    std::array<float,480> pcm;
+    std::size_t samples=0;
+    while(!stop.stop_requested()) {
+        std::size_t count=0;
+        {
+            struct Filling {
+                Filling(){filling_audio=true;}
+                ~Filling(){filling_audio=false;}
+            } filling;
+            count=next(pcm);
+        }
+        if(!count)break;
+        check(count<=pcm.size(),"Unbounded tunnel playback copy");
+        for(std::size_t i=0;i<count;++i)check(pcm[i]==.25f,"Tunnel altered the supplied transmit PCM");
+        samples+=count;
+        if(fail_playback)throw std::runtime_error("Injected output underrun");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(samples==1440,"Tunnel did not emit exactly one supplied PCM block");
+    ++keyed_frames;
+    playback_returned=true;
+}
+}
+
+int main() try {
+    using namespace datapump::gui;
+    matrix_ui::SatelliteHardware hardware;
+    hardware.discover=[](auto,auto) {return matrix_ui::Ic7100Usb{"/dev/ttyUSB4",codec,"TEST",generation,{}};};
+    hardware.playback=[](const auto&) {return matrix_ui::Ic7100Playback{"Fixture playback",muted};};
+    const auto original_frequency=rig->frequency,original_modes=rig->mode,original_power=rig->power;
+    tunnel_ui::Radio radio(hardware,[]{return std::make_unique<Transport>();});
+    const tunnel_ui::RadioTuning dials{145825000,145825000};
+    std::array<float,1440> pcm;pcm.fill(.25f);
+    const auto send=[&] {radio.transmit(dials,10,pcm,true);};
+    rejects([&]{radio.transmit(dials,10,pcm,false);},"approval");
+    rejects([&]{radio.transmit(dials,0,pcm,true);},"percent");
+    rejects([&]{radio.transmit(dials,101,pcm,true);},"percent");
+    rejects([&]{radio.receive(145825000,0);},"samples");
+    rejects([&]{radio.receive(145825000,48001);},"samples");
+    rejects([&]{radio.receive(std::numeric_limits<double>::quiet_NaN(),480);},"dial");
+    pcm[0]=std::numeric_limits<float>::infinity();
+    rejects(send,"PCM");pcm[0]=.25f;
+    const std::vector<float> too_long(tunnel_ui::radio_max_transmit_samples+1,.25f);
+    rejects([&]{radio.transmit(dials,10,too_long,true);},"PCM");
+    std::stop_source already_cancelled;already_cancelled.request_stop();
+    rejects([&]{radio.transmit(dials,10,pcm,true,already_cancelled.get_token());},"cancel");
+    check(rig->commands.empty()&&!capture_opens&&!playback_opens,"Invalid tunnel operation touched hardware");
+
+    const auto first=radio.receive(dials.rx_hz,240);
+    const auto suffix=radio.receive(dials.rx_hz,480);
+    check(first.pcm.size()==240&&suffix.pcm.size()==240&&first.discontinuity&&!suffix.discontinuity&&
+          first.start_utc>0&&std::abs(suffix.start_utc-first.start_utc-.005)<1e-6&&
+          first.pcm.front()==.125f&&first.rx_hz==dials.rx_hz,"Tunnel bounded RX prefix or timestamp lost");
+    const auto doppler_rx=radio.receive(dials.rx_hz+100,480);
+    check(!doppler_rx.discontinuity&&key_count()==0&&capture_opens==1,"RX Doppler reset capture or requested PTT");
+    {
+        std::lock_guard lock(rig->mutex);
+        for(const auto& command:rig->commands)
+            check(command!=Fake::Bytes{0x16,0x22}&&command!=Fake::Bytes{0x16,0x48}&&command!=Fake::Bytes{0x1a,3},
+                  "FM-D queried an unavailable SSB-only noise blanker, manual notch or IF-width setting");
+    }
+    radio.pause_receive();overflow=true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    check(radio.receive(dials.rx_hz+100,480).discontinuity&&capture_opens==1,
+          "Explicit idle discard retained audio backlog or reopened capture");
+    const auto beacon=radio.receive_usb(145824000,480);
+    {
+        std::lock_guard lock(rig->mutex);
+        check(beacon.discontinuity&&!rig->keyed&&rig->mode[0]==Fake::Bytes{1,1,1}&&rig->split==0,
+              "Passive beacon observation did not use receive-only USB-D");
+    }
+    const auto fm=radio.receive(dials.rx_hz,480);
+    check(fm.discontinuity&&key_count()==0&&capture_opens==1,"Returning to FM keyed or reopened capture");
+    muted=true;rejects(send,"muted");muted=false;unkeyed();
+    check(key_count()==0,"Muted playback requested PTT");
+    fail_open=true;rejects(send,"open failure");fail_open=false;unkeyed();
+    check(key_count()==0,"Output-open failure requested PTT");
+    send();unkeyed();
+    const auto echo=radio.receive(dials.rx_hz,480);
+    check(echo.discontinuity&&echo.pcm.front()==.125f&&capture_opens==1&&keyed_frames==1,
+          "Delayed simplex echo reopened capture or retained keyed samples");
+    const auto before_doppler=key_count();
+    bool prepared=false,checked=false;
+    rejects([&]{radio.transmit(dials,10,pcm,true,{},[&]{prepared=true;return dials;},
+            [&]{checked=prepared;return false;});},"cancelled before PTT");
+    check(checked&&key_count()==before_doppler,"An expired window allowed PTT after slow preparation");
+    unkeyed();
+    serial_delay_ms=2;
+    radio.transmit(dials,10,pcm,true,{},[]{return tunnel_ui::RadioTuning{145825150,145824850};});
+    serial_delay_ms=0;
+    unkeyed();
+    {
+        std::lock_guard lock(rig->mutex);
+        check(hz(rig->frequency[0])==145825150&&hz(rig->frequency[1])==145824850,
+              "Pre-key Doppler update did not reach both VFOs");
+    }
+    check(key_count()==before_doppler+1,"Doppler update retried PTT");
+    radio.transmit({435825000,145825000},10,pcm,true);unkeyed();
+    expected_percent=1;radio.transmit({145825000,435825000},1,pcm,true);unkeyed();
+    expected_percent=100;radio.transmit({145825000,435825000},100,pcm,true);unkeyed();
+    expected_percent=10;
+    const auto before_error=key_count();
+    fail_playback=true;rejects(send,"underrun");fail_playback=false;unkeyed();
+    check(key_count()==before_error+1,"Failed TX retried PTT");
+    std::stop_source interrupted;cancel=&interrupted;
+    rejects([&]{radio.transmit(dials,10,pcm,true,interrupted.get_token());},"cancel");
+    cancel=nullptr;unkeyed();
+    rejects([&]{radio.transmit(dials,10,pcm,true,{},[]{return tunnel_ui::RadioTuning{435825000,145825000};});},"band");
+    unkeyed();
+    const auto before_ack=key_count();lose_key_ack=true;
+    rejects(send,"reply");unkeyed();
+    check(key_count()==before_ack+1,"Lost TX acknowledgement repeated the key request");
+    radio.stop();
+    {
+        std::lock_guard lock(rig->mutex);
+        check(!rig->keyed&&rig->frequency==original_frequency&&rig->mode==original_modes&&rig->power==original_power,
+              "Tunnel did not restore borrowed radio controls");
+    }
+    radio.receive(dials.rx_hz,480);
+    generation="2";rejects([&]{radio.receive(dials.rx_hz,480);},"changed");generation="1";
+    radio.stop();
+    radio.receive(dials.rx_hz,480);gap=true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    check(radio.receive(dials.rx_hz,480).discontinuity,"Capture gap became continuous received silence");
+    capture_error=true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    rejects([&]{radio.receive(dials.rx_hz,480);},"capture failure");radio.stop();
+    radio.receive(dials.rx_hz,480);overflow=true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    rejects([&]{radio.receive(dials.rx_hz,480);},"backlog");radio.stop();
+    unkeyed();
+    // Physical/external PTT can defeat an RX command. Preserve the failure
+    // explicitly; never report a successful handoff or retry the send.
+    radio.receive(dials.rx_hz,480);
+    {
+        std::lock_guard lock(rig->mutex);rig->held_ptt=true;
+    }
+    const auto before_held=key_count();
+    rejects(send,"PTT release unconfirmed");
+    check(key_count()==before_held+1,"Unconfirmed PTT release repeated TX");
+    {
+        std::lock_guard lock(rig->mutex);rig->held_ptt=false;rig->keyed=0;playback_returned=false;
+    }
+    rejects([&]{radio.stop();},"restoration unconfirmed");
+    std::cout<<"Tunnel FM-D radio fixture passed\n";
+} catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

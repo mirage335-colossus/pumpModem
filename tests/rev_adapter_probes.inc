@@ -68,8 +68,8 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        const std::array<std::pair<std::string_view,std::string_view>,7> modes{{
-            {"screensaver","Screensaver"},{"fast","Fast Modem"},{"matrix","Matrix Modem"},
+        const std::array<std::pair<std::string_view,std::string_view>,8> modes{{
+            {"screensaver","Screensaver"},{"fast","Fast Modem"},{"tunnel","Satellite Tunnel"},{"matrix","Matrix Modem"},
             {"satellite","Satellite Modem"},{"legacy","Legacy Modem"},
             {"legacy-satellite","Satellite Radiotellegraphy"},{"legacy-monitor","Legacy Monitor"}}};
         require(selector->params.options.size()==modes.size(),"Rev modem selector option count changed");

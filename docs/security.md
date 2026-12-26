@@ -54,6 +54,13 @@ below and in the [retirement record](robust-retirement.md).
 
 ## One-way transfers
 
+[Satellite Tunnel](satellite-tunnel.md#one-way-format-and-file-handling) is the
+sole digipeater frame generator. Its receiver uses fixed internal analog
+symbol geometry and never decodes the outer packet. A local operator chooses
+the payload, authorizes each live send and explicitly saves each verified
+item. Only SQIsign-I v3.0 (2026) verification can authorize Tunnel exports.
+Received content cannot initiate or extend a transmission.
+
 **Data Pump must never turn a transfer into an automatic two-way data
 exchange.** A computer sending a file may itself be compromised. Even a
 short automatic acknowledgment gives that computer a way to elicit a

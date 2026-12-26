@@ -65,7 +65,8 @@ void check_layout(const Application& app,int w,int h) {
     std::vector<ui::Rect> occupied;
     for(const auto& c:ui::console_screen()) {
         if(!app.control(c).visible)continue;
-        check(c.page==P::recovery||c.slot==ui::Slot::header||c.field==F::fast_mode||c.field==F::developer_mode,
+        check(c.page==P::recovery||c.slot==ui::Slot::header||c.field==F::fast_mode||
+              c.field==F::developer_mode||c.command==C::tunnel_clear_received,
               "Ordinary modem control leaked onto the recovery page");
         const auto geometry=app.control_layout(c,w,h);
         auto frame=geometry.frame;

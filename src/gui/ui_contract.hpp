@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, legacy_satellite, screensaver, legacy_templates, recovery, tunnel_satellite, tunnel_live, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -121,7 +121,13 @@ enum class Field {
     recovery_tle_target, recovery_tle_number, recovery_tle_text, recovery_tle_status,
     recovery_projection, recovery_maintain, recovery_center, recovery_tx_center,
     recovery_tx_width, recovery_no_hf, recovery_prediction_view, recovery_width,
-    satellite_pass_use, automatic_file_saving, satellite_auto_clock, satellite_clock_status, count
+    satellite_pass_use, automatic_file_saving, satellite_auto_clock, satellite_clock_status,
+    tunnel_channel, tunnel_key, tunnel_key_path, tunnel_message, tunnel_attachment, tunnel_source,
+    tunnel_approved_live, tunnel_callsign, tunnel_latitude, tunnel_longitude, tunnel_target,
+    tunnel_divider, tunnel_power, tunnel_downlink_loss, tunnel_gain, tunnel_margin, tunnel_indoor,
+    tunnel_pass_use, tunnel_spread, tunnel_volume, tunnel_transmit, tunnel_status, tunnel_rate,
+    tunnel_received, tunnel_files, tunnel_map, tunnel_waterfall, tunnel_cpu_plot, tunnel_gpu_plot,
+    tunnel_test_to_fail, tunnel_suite_results, tunnel_monitor_echo, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -185,7 +191,11 @@ enum class Command {
     legacy_map_ft_time, legacy_map_ft_frequency, legacy_map_gnss, legacy_ft_cal_scan,
     legacy_gnss_apply, legacy_gnss_park, recovery_start, recovery_clear,
     recovery_overview, recovery_show_survey, recovery_show_evidence, recovery_show_predictions,
-    recovery_show_tle, recovery_save, recovery_discard, recovery_export_tle
+    recovery_show_tle, recovery_save, recovery_discard, recovery_export_tle,
+    tunnel_suggest_channel, tunnel_open_key, tunnel_generate_key, tunnel_attach_file,
+    tunnel_use_text, tunnel_transmit, tunnel_transmit_noise, tunnel_cancel, tunnel_save,
+    tunnel_clear_received, tunnel_listen, tunnel_suite_sonate2, tunnel_suite_ao129,
+    tunnel_suite_iss, tunnel_suite_all, tunnel_suite_stop
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -193,7 +203,8 @@ enum class Bitmap {
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
     matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map,
-    legacy_sat_map, satellite_tuning_bar, recovery_scan
+    legacy_sat_map, satellite_tuning_bar, recovery_scan,
+    tunnel_map, tunnel_waterfall, tunnel_cpu, tunnel_gpu
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

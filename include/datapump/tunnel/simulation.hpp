@@ -1,0 +1,177 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace datapump::tunnel {
+
+enum class Spread { none, hf_best };
+std::string_view spread_name(Spread);
+
+// Equivalent post-FM audio link budget, not an RF discriminator/threshold
+// model, DAC voltage or a measured site. It cannot qualify an FM RF threshold.
+// Margin is a planning reserve; it does not attenuate simulated samples.
+struct DownlinkConfig {
+    double loss_db=140, antenna_gain_db=0, indoor_loss_db=0, margin_db=13;
+    double relay_power_dbm=30, noise_density_dbm_hz=-164;
+    Spread spread=Spread::hf_best;
+    std::uint64_t seed=1;
+    double reply_delay_seconds=.35;
+    bool add_noise=true;
+    // Absolute simulated pass time. Keep seed fixed and advance this through
+    // uplink/turnaround/reply/guard to preserve correlated fades across frames.
+    // White-noise draws use a separate seed domain incorporating this time.
+    double scenario_time_seconds=0;
+    double fade_period_seconds=0, fade_min_power=1;
+    double outage_period_seconds=0, outage_fraction=0;
+    // Optional illustrative post-FM cliff, never an RF qualification model.
+    bool synthetic_fm_cliff=false;
+    double fm_cliff_cn0_db_hz=40, fm_cliff_width_db=2;
+};
+// Applies distinct illustrative attitude/shadow stress and output-power
+// assumptions. These are declared synthetic scenarios, not measured satellite
+// attitude histories, current activation states or calibrated RF thresholds.
+void configure_relay_channel(DownlinkConfig&,std::string_view relay_id);
+struct LinkBudget {
+    double received_power_dbm=0, cn0_db_hz=0, planning_cn0_db_hz=0;
+};
+LinkBudget link_budget(const DownlinkConfig&);
+// Conservative uncoded noncoherent-FSK planning heuristic, not a qualified
+// sensitivity result. Select the fastest eligible divider meeting its reserve;
+// no value means that even 100x misses this planning allowance.
+std::optional<unsigned> automatic_divider(const DownlinkConfig&,bool division_supported=true);
+
+struct ChannelTelemetry {
+    DownlinkConfig configuration;
+    std::size_t source_samples=0, output_samples=0;
+    std::size_t reply_delay_samples=0, propagation_tail_samples=0;
+    double source_mean_square=0, noise_variance=0, realized_mean_square=0;
+    double delay_spread_ms=0, doppler_width_hz=0;
+    double scenario_time_seconds=0, minimum_scenario_power=1, maximum_scenario_power=1;
+    std::size_t outage_samples=0;
+    LinkBudget budget;
+    double wall_seconds=0;
+    std::uint64_t seed=0;
+    bool cancelled=false;
+};
+struct ChannelOutput {
+    std::vector<float> samples;
+    ChannelTelemetry telemetry;
+};
+// 48 kHz mono. None + no noise + no delay is an exact bypass. HF Best uses
+// the shared fixed-grid Gaussian ray primitive at 0/0.5 ms with 0.1 Hz full
+// 2-sigma Doppler width and a 63-tap analytic-audio approximation. Filter and
+// delayed-ray tails are emitted. One call owns the complete delayed reply;
+// never reset the model at audio read boundaries. Input is bounded to 120 s.
+ChannelOutput simulate_downlink(std::span<const float>,const DownlinkConfig& = {},
+                                std::stop_token={});
+
+enum class PassUse { shortest, percent10, percent25, percent50, percent75 };
+inline constexpr std::size_t maximum_projected_exchanges=4096;
+struct RecordErasureProjection {
+    std::size_t complete_repeats=0, exchanges_considered=0, ignored_partial_exchanges=0;
+    std::size_t available_exchanges=0, observed_record_bytes=0;
+    std::size_t missing_initialization_coordinates=16, erased_inner_symbols=268;
+    bool feasible=false;
+};
+// One repeated 600-byte record, with whole-exchange known erasures. Only
+// complete sweeps count; the incomplete final sweep is reported and ignored.
+// Surviving bytes are assumed correct. This checks initialization coverage and
+// the native RS erasure bound, not reception, integrity or message delivery.
+RecordErasureProjection project_record_erasures(unsigned divider,
+    std::span<const std::uint8_t> exchange_available);
+// Charge an entire local exchange, including a delayed regenerated reply,
+// 1 s setup allowance, and 0.85 s receiver/drain guard beyond relay delay.
+double exchange_seconds(unsigned divider,double reply_delay_seconds=.35);
+PassUse pass_use(unsigned percent); // 0 means Shortest; otherwise 10/25/50/75.
+std::string_view pass_use_name(PassUse);
+struct PassBudget {
+    double usable_seconds=0, exchange_seconds=0;
+    std::size_t complete_exchanges=0;
+    std::size_t feasible_exchanges=0, blocked_exchanges=0, faded_exchanges=0;
+    // Whole-sweep counts remain separate: feasible_trains requires every
+    // exchange in that sweep. Accumulated coverage may recover despite zero.
+    std::size_t stripes_per_train=1, complete_trains=0, feasible_trains=0;
+    std::optional<RecordErasureProjection> accumulated_record;
+};
+// Percentages are preferred budgets with a minimum of one complete train,
+// always clipped to the actual pass. A train longer than the pass admits none.
+PassBudget pass_budget(PassUse,double pass_seconds,double exchange_seconds,
+                       std::size_t stripes_per_train=1);
+
+enum class TrialOutcome { received, not_received, unavailable, cancelled };
+struct DownlinkTrial {
+    std::size_t id=0;
+    std::string relay_id;
+    unsigned divider=1;
+    double loss_db=0;
+    Spread spread=Spread::hf_best;
+    TrialOutcome outcome=TrialOutcome::not_received;
+    // The digital uplink is assumed accepted, never measured or decoded here.
+    bool conditional_digital_uplink=true;
+    std::size_t uplink_samples=0, downlink_samples=0, payload_bytes=0;
+    std::size_t decoded_bytes=0;
+    double wall_seconds=0, cpu_seconds=0;
+    // CPU time is thread-scoped where the platform provides a thread clock,
+    // otherwise process-scoped (and may include concurrent application work).
+    bool thread_cpu_clock=false;
+    // Tracked retained PCM/payload buffers plus the channel's analytic buffer;
+    // excludes receiver workspace, transmitter scratch and allocator overhead.
+    std::size_t peak_owned_bytes=0;
+    float confidence=0;
+    ChannelTelemetry channel;
+    std::string detail;
+};
+struct SuiteCase {
+    std::string relay_id;
+    unsigned divider=1;
+    double loss_db=0;
+    Spread spread=Spread::hf_best;
+    PassUse pass_use=PassUse::shortest;
+    PassBudget pass;
+    // Several pass-use budgets can refer to the SAME actual waveform trial.
+    // They are neither independent trials nor whole-pass delivery measurements.
+    std::optional<std::size_t> trial_id;
+    TrialOutcome outcome=TrialOutcome::unavailable;
+    std::string detail;
+};
+struct SuiteOptions {
+    std::optional<std::string> relay_id;
+    DownlinkConfig channel;
+    // Default relay output assumptions: SONATE-2 0.5 W, ISS 1 W. Set false
+    // only to use an explicitly configured channel.relay_power_dbm instead.
+    bool use_relay_power_model=true;
+    bool synthetic_relay_scenarios=true;
+    std::vector<double> losses_db{110,120,130,140,150,160,170,180,190,200};
+    std::vector<Spread> spreads{Spread::hf_best,Spread::none};
+    double pass_seconds=600;
+    bool test_to_fail=false;
+    // Test to Fail extends an entirely successful loss grid in 5 dB steps,
+    // stopping at the first actual failure or this explicit finite bound.
+    double failure_search_limit_db=240;
+};
+struct SuiteReport {
+    std::vector<DownlinkTrial> trials;
+    std::vector<SuiteCase> cases;
+    bool cancelled=false;
+    double wall_seconds=0;
+};
+// Required grid: every divider, >=10 distinct losses, all five pass-use
+// budgets and the selected None/HF Best spreads. Unsupported targets remain
+// explicit unavailable rows. Measures opaque STRIPE reception only, not a
+// complete record, authentication, digital uplink, physical radio or pass.
+using SuiteProgress=std::function<void(const DownlinkTrial&,std::size_t completed_trials,
+                                      std::size_t planned_trials)>;
+SuiteReport run_suite(const SuiteOptions& = {},std::stop_token = {},SuiteProgress = {});
+std::string format_trial(const DownlinkTrial&);
+std::string format_case(const SuiteCase&);
+std::string summarize_suite(const SuiteReport&);
+
+} // namespace datapump::tunnel

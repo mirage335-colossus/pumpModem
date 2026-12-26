@@ -527,6 +527,15 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_rig PRIVATE datapump_gui_application datapump_satellite datapump_legacy datapump)
   add_test(NAME gui_legacy_rig COMMAND test_gui_legacy_rig)
   set_tests_properties(gui_legacy_rig PROPERTIES LABELS "gui" TIMEOUT 45)
+  foreach(component transmit security stream simulation radio receiver mission observation plots gui sensitivity)
+    add_executable(test_tunnel_${component} tests/test_tunnel_${component}.cpp)
+    target_include_directories(test_tunnel_${component} PRIVATE src)
+    target_link_libraries(test_tunnel_${component} PRIVATE datapump_gui_application datapump_tunnel
+      datapump_satellite datapump_matrix datapump_fast datapump_legacy datapump)
+    add_test(NAME tunnel_${component} COMMAND test_tunnel_${component})
+    set_tests_properties(tunnel_${component} PROPERTIES LABELS "gui;tunnel" TIMEOUT 150
+      ENVIRONMENT "XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;HOME=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data;LOCALAPPDATA=${CMAKE_CURRENT_BINARY_DIR}/satellite-test-data")
+  endforeach()
   foreach(component recovery recovery_radio recovery_tracker recovery_simulation recovery_search recovery_link recovery_replay
           recovery_beacon recovery_relay recovery_recurrence recovery_initial recovery_refresh recovery_association recovery_maintenance recovery_discovery recovery_map recovery_store recovery_multisite recovery_cold recovery_cold_channel)
     add_executable(test_gui_${component} tests/test_gui_${component}.cpp)
@@ -1209,7 +1218,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   endif()
 endif()
 if(NOT DATAPUMP_BUILD_WASM)
-  set(_datapump_mock_audio_tests test_legacy_session test_fast_session test_fast_telemetry
+  set(_datapump_mock_audio_tests test_tunnel_radio test_legacy_session test_fast_session test_fast_telemetry
     test_gui_recovery test_gui_recovery_radio test_gui_legacy_live test_gui_fast_live test_gui_matrix_duplex test_satellite_live test_satellite_transceiver test_fast_native_session_rate_contract)
   set(_datapump_direct_audio_tests test_alsa_audio test_windows_audio
     test_fast_native_capture_alsa_contract test_fast_native_capture_windows_contract)

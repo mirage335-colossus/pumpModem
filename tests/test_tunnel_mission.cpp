@@ -1,0 +1,242 @@
+#include "datapump/tunnel/mission.hpp"
+
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/gp.hpp"
+#include "datapump/satellite/storage.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <iomanip>
+#include <stdexcept>
+#include <string>
+
+namespace {
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+template<class Function> void rejects(Function action, const char* message) {
+    try { action(); } catch (const std::exception&) { return; }
+    throw std::runtime_error(message);
+}
+struct Scratch {
+    std::filesystem::path path;
+    Scratch() : path(std::filesystem::temp_directory_path() /
+        ("datapump-tunnel-mission-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+        if (!std::filesystem::create_directory(path)) throw std::runtime_error("Cannot create mission test scratch");
+    }
+    ~Scratch() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
+void write(const std::filesystem::path& path, const std::string& bytes) {
+    std::ofstream out(path, std::ios::binary);
+    out << bytes;
+    if (!out) throw std::runtime_error("Cannot write mission test input");
+}
+}
+
+int main() try {
+    using namespace datapump;
+    using namespace datapump::tunnel;
+    Scratch scratch;
+    const auto before = satellite::catalog().size();
+    check(relays().size() == 4, "Independent Tunnel catalog has wrong RF profile count");
+    for (const auto& r : relays()) {
+        check(r.activation_required && !r.advisory.empty(), "Relay activation warning missing");
+        for (unsigned divider : {1U, 2U, 3U, 5U, 10U, 100U}) {
+            check(available(r, divider) == (r.format == RelayFormat::ax25_afsk1200), "Waveform availability inconsistent");
+            if (available(r, divider)) check(effective_symbol_rate(r, divider) == 1200. / divider, "Effective rate wrong");
+        }
+        check(!available(r, 0) && !available(r, 4), "Unsupported rate divider accepted");
+    }
+    check(relay("iss-vhf")->uplink_hz == 145825000 && relay("iss-uhf")->downlink_hz == 437825000,
+          "ARISS frequencies wrong");
+    check(relay("sonate-2")->norad == 59112 && relay("sonate-2")->digipeater_path == "DP0SNX", "SONATE profile wrong");
+    check(relay("ao-129")->norad == 101098 && !available(*relay("ao-129"), 1) && !relay("missing"),
+          "Unsupported AO-129 was made operational");
+    check(satellite::catalog().size() == before && std::ranges::none_of(satellite::catalog(), [](const auto& m) {
+        return m.norad == 59112 || m.norad == 101098;
+    }), "Tunnel targets leaked into shared catalog");
+
+    const auto zero = doppler_tuning(*relay("iss-vhf"), 0);
+    const auto receding = doppler_tuning(*relay("iss-vhf"), 7);
+    const auto approaching = doppler_tuning(*relay("iss-vhf"), -7);
+    check(zero.uplink_offset_hz == 0 && zero.downlink_offset_hz == 0 && receding.uplink_offset_hz > 0 &&
+          receding.downlink_offset_hz < 0 && approaching.uplink_offset_hz < 0 && approaching.downlink_offset_hz > 0,
+          "Doppler direction wrong");
+    rejects([&] { doppler_tuning(*relay("iss-vhf"), std::numeric_limits<double>::quiet_NaN()); }, "Invalid Doppler accepted");
+
+    Mission mission;
+    mission.station({30.5052, -97.8203, 240});
+    mission.receiver(873);
+    check(mission.orbit(101098)->norad() == 101098 && mission.orbit(59112)->norad() == 59112,
+          "Fallback Tunnel elements missing or Alpha-5 identity lost");
+    const double utc = mission.orbit(25544)->epoch_utc();
+    const auto map = mission.map_positions(utc);
+    check(map.size() == 3 && std::ranges::count(map, 25544, &MapPosition::norad) == 1,
+          "Map duplicated ISS frequencies or invented a ground station");
+    const auto forecast = mission.forecast("iss-vhf", utc);
+    check(forecast.look && forecast.tuning && (forecast.current || forecast.next), "ISS pass forecast unavailable");
+    const auto pass = forecast.next ? *forecast.next : *forecast.current;
+    const double inside = pass.start_utc + std::min(30., (pass.end_utc - pass.start_utc) / 4.);
+    const auto current = mission.forecast("iss-vhf", inside);
+    const auto later = mission.forecast("iss-vhf", inside + 31.);
+    check(current.current && later.current && std::abs(current.current->start_utc - pass.start_utc) < .1 &&
+          std::abs(later.current->start_utc - current.current->start_utc) < .1, "Current pass start drifted with cache refresh");
+    rejects([&] { mission.forecast("missing", utc); }, "Unknown target forecast accepted");
+    rejects([&] { mission.station({91, 0, 0}); }, "Invalid station accepted");
+    check(mission.station().latitude_deg == 30.5052, "Invalid station changed mission");
+
+    // Import, full-precision promotion and six-digit identities all use the
+    // same production numeric GP parser. Complete invalid input is atomic.
+    auto sonate = mission.orbit(59112)->gp();
+    sonate.epoch_utc += 86400.;
+    sonate.mean_anomaly_deg = std::fmod(sonate.mean_anomaly_deg + .2, 360.);
+    const auto fresh = satellite::gp_kvn(sonate);
+    check(mission.import_elements(fresh) == 1 && mission.orbit(59112)->gp() == sonate, "Fresh GP import failed");
+    check(mission.import_elements(fresh) == 0, "Identical GP reimport changed state");
+    auto conflict = sonate;
+    conflict.mean_anomaly_deg += 1;
+    check(mission.import_elements(satellite::gp_kvn(conflict)) == 0 && mission.orbit(59112)->gp() == sonate,
+          "Conflicting equal epoch replaced publication");
+    conflict.epoch_utc -= 100;
+    check(mission.import_elements(satellite::gp_kvn(conflict)) == 0, "Older publication replaced newer orbit");
+    const auto saved_parent = mission.orbit(59112)->gp();
+    rejects([&] { mission.import_elements(fresh + "CCSDS_OMM_VERS = 2.0\nNORAD_CAT_ID = malformed\n"); },
+            "Incomplete GP accepted");
+    check(mission.orbit(59112)->gp() == saved_parent, "Invalid import changed orbit");
+    auto ao = mission.orbit(101098)->gp();
+    ao.epoch_utc += 86400.;
+    ao.mean_anomaly_deg += .0000123;
+    const auto precise_ao = satellite::parse_gp_kvn(satellite::gp_kvn(ao)).at(101098);
+    const auto tle = precise_ao.line1 + '\n' + precise_ao.line2 + '\n';
+    check(mission.import_elements(tle) == 1 && !mission.elements().at(101098).precise, "Alpha-5 TLE import failed");
+    const auto ao_promoted = mission.import_elements(satellite::gp_kvn(ao));
+    check(ao_promoted == 1 && mission.elements().at(101098).precise &&
+          mission.orbit(101098)->gp() == satellite::Orbit(precise_ao).gp(), "Matching TLE companion did not gain GP precision");
+    const auto exported = mission.export_elements();
+    check(satellite::parse_gp_kvn(exported.kvn).size() == 3 && exported.tle.find("A1098") != std::string::npos,
+          "Tunnel export omitted Alpha-5 or exported maintenance targets");
+
+    // Reuse the script's timestamped local event shape; application code
+    // consumes only sanitized numeric files and never performs a download.
+    auto disk = sonate;
+    disk.epoch_utc += 86400.;
+    write(scratch.path / "2026-12-27-00_00-OMM.kvn", satellite::gp_kvn(disk));
+    check(!satellite::load_latest(scratch.path).elements.contains(59112), "Default shared replay gained a Tunnel object");
+    check(satellite::load_latest(scratch.path, Mission{}.elements()).elements.contains(59112),
+          "Independent shared replay omitted its base object");
+    auto mismatched_base = Mission{}.elements();
+    mismatched_base[59112] = mismatched_base.at(25544);
+    rejects([&] { satellite::load_latest(scratch.path, mismatched_base); }, "Mismatched independent base accepted");
+    check(mission.reload(scratch.path) == 1 && mission.orbit(59112)->gp() == disk, "Offline updater event did not reload");
+    check(mission.reload(scratch.path / "absent") == 0, "Missing prediction directory changed state");
+    rejects([&] { mission.reload("invalid-scheme://example.test/orbit"); }, "Network prediction path accepted");
+
+    // One complete physical arc is enough to retain numeric samples but
+    // cannot qualify a multi-pass orbit correction. A stationary RF spur
+    // and a wrong-reference carrier must contribute no orbital samples.
+    const auto rs = *mission.orbit(44909);
+    const auto passes = satellite::predict_passes(rs, mission.station(), utc, 86400., {}, 5);
+    check(!passes.empty(), "No direct-reference fixture pass");
+    const double begin = passes.front().peak_utc - 65.;
+    for (int n = 0; n < 26; ++n) {
+        const double at = begin + n * 5.;
+        const auto position = rs.at(at, mission.station());
+        if (!position || position->elevation_deg < 0) continue;
+        mission.observe({"rs-44-cw", at, 435605000. * (1. - position->range_rate_km_s / 299792.458) + 42., {}, {}});
+    }
+    check(mission.observation_count("rs-44-cw") >= 3 && mission.observation_count("rs-44-cw") <= 16 &&
+          !mission.correction(44909, begin + 200) && mission.learning_changed(), "Single-pass learning policy wrong");
+    const auto original_count = mission.observation_count("rs-44-cw");
+    check(!mission.observe({"rs-44-cw", begin + 500, 400000000., {}, {}}).validated &&
+          mission.observation_count("rs-44-cw") == original_count, "Out-of-band observation changed learning");
+    const auto learning = mission.save_learning(scratch.path, utc);
+    check(!mission.learning_changed() && learning.extension() == ".tunnelobs", "Learning save did not clear change flag");
+    rejects([&] { mission.save_learning(learning); }, "Learning file was overwritten");
+    const auto event_dir = scratch.path / "events";
+    Mission empty_events;
+    empty_events.station(mission.station());
+    empty_events.receiver(873);
+    const auto event1 = empty_events.save_learning(event_dir, utc);
+    const auto event2 = mission.save_learning(event_dir, utc);
+    Mission latest_event;
+    latest_event.station(mission.station());
+    latest_event.receiver(873);
+    check(latest_event.load_learning_directory(event_dir) == original_count,
+          "Unsuffixed event sorted ahead of newer numeric suffix");
+    std::filesystem::remove(event1);
+    const auto event3 = mission.save_learning(event_dir, utc);
+    check(event2.filename().string().ends_with("-001.tunnelobs") &&
+          event3.filename().string().ends_with("-002.tunnelobs"), "Deleted learning event suffix was reused");
+    Mission restored;
+    restored.station(mission.station());
+    restored.receiver(873);
+    check(restored.load_learning(learning) == original_count && restored.observation_count("rs-44-cw") == original_count &&
+          !restored.correction(44909, begin + 200) && !restored.learning_changed(), "Bound numeric learning did not restore");
+    check(restored.load_learning_directory(scratch.path) == original_count, "Newest matching learning event not found");
+    restored.receiver(874);
+    check(restored.observation_count("rs-44-cw") == 0, "Receiver change retained learning");
+    rejects([&] { restored.load_learning(learning); }, "Different receiver accepted learning");
+    restored.receiver(873);
+    restored.station({31, -97, 0});
+    rejects([&] { restored.load_learning(learning); }, "Different station accepted learning");
+    restored.station(mission.station());
+    auto new_rs = rs.gp();
+    new_rs.epoch_utc += 86400.;
+    restored.import_elements(satellite::gp_kvn(new_rs));
+    rejects([&] { restored.load_learning(learning); }, "Different parent orbit accepted learning");
+    std::ifstream input(learning);
+    std::string bytes((std::istreambuf_iterator<char>(input)), {});
+    write(scratch.path / "broken.tunnelobs", bytes + "EXTRA\n");
+    rejects([&] { mission.load_learning(scratch.path / "broken.tunnelobs"); }, "Trailing learning fields accepted");
+    check(mission.observation_count("rs-44-cw") == original_count, "Invalid learning partially changed mission");
+    // Restoring a future-dated capture must not pin evidence.last in the
+    // future and block today's receiver. Saved correction claims are absent.
+    Mission future;
+    future.station(mission.station());
+    future.receiver(873);
+    check(future.load_learning(learning, begin - 1.) == 0 && future.observation_count("rs-44-cw") == 0,
+          "Future observations were restored");
+    for (int n = 0; n < 26; ++n) {
+        const double at = begin + n * 5.;
+        const auto p = rs.at(at, future.station());
+        if (p && p->elevation_deg >= 0)
+            future.observe({"rs-44-cw", at, 435605000. * (1. - p->range_rate_km_s / 299792.458) + 42., {}, {}});
+    }
+    check(future.observation_count("rs-44-cw") >= 3, "Discarded future sample blocked current observations");
+    // Numeric files must independently demonstrate motion, even when their
+    // parent, station, receiver and frequencies are all well formed.
+    const auto parent_text = satellite::gp_kvn(rs.gp());
+    std::ostringstream forged;
+    forged << std::setprecision(17) << "DATAPUMP-TUNNEL-OBSERVATIONS 1\n873 "
+           << mission.station().latitude_deg << ' ' << mission.station().longitude_deg << ' '
+           << mission.station().altitude_m << "\nREFERENCE rs-44-cw " << parent_text.size() << " 5\n" << parent_text;
+    const double stationary_rf = 435605000. * (1. - rs.at(passes.front().peak_utc, mission.station())->range_rate_km_s / 299792.458);
+    for (int n = 0; n < 5; ++n) forged << passes.front().peak_utc - 8. + n * 4. << ' ' << stationary_rf << '\n';
+    forged << "END\n";
+    write(scratch.path / "stationary.tunnelobs", forged.str());
+    Mission forged_mission;
+    forged_mission.station(mission.station());
+    forged_mission.receiver(873);
+    check(forged_mission.load_learning(scratch.path / "stationary.tunnelobs") == 0 &&
+          forged_mission.observation_count("rs-44-cw") == 0, "Serialized stationary RF trained an orbit");
+    Mission stationary;
+    stationary.station(mission.station());
+    stationary.receiver(873);
+    for (int n = 0; n < 26; ++n) stationary.observe({"rs-44-cw", begin + n * 5., 435605000., {}, {}});
+    check(stationary.observation_count("rs-44-cw") == 0, "Stationary RF carrier became an orbit reference");
+    const auto acquisitions = mission.acquisition(passes.front().peak_utc - 40.);
+    check(std::ranges::any_of(acquisitions, [](const auto& a) { return a.target.id == "rs-44-cw"; }),
+          "Additional direct beacon acquisition missing");
+    std::cout << "Tunnel mission checks passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "Tunnel mission: " << e.what() << '\n';
+    return 1;
+}

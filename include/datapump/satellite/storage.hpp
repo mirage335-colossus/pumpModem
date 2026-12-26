@@ -100,6 +100,9 @@ std::string display_path(const std::filesystem::path& path, const std::filesyste
 std::string display_prediction_directory();
 // Replay timestamped files in order per satellite, with built-ins as the base.
 Predictions load_latest(const std::filesystem::path& dir);
+// Independent callers may supply their own numeric object set. Only objects
+// in that base participate; the ordinary catalog and default remain unchanged.
+Predictions load_latest(const std::filesystem::path& dir, std::map<int, Elements> base);
 // Follow the same incremental events as load_latest without resetting a
 // running radio, changing its station, or overwriting unsaved orbit edits.
 // Force a fresh replay at scheduling boundaries even on coarse filesystems.

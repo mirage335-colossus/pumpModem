@@ -26,7 +26,16 @@ if(NOT TARGET datapump_gui_application)
   add_dependencies(datapump_orbital_files datapump_satellite_offline)
   target_include_directories(datapump_satellite PUBLIC include PRIVATE third_party/sgp4)
   target_link_libraries(datapump_satellite PRIVATE datapump_orbital_files datapump_legacy datapump_local_access OpenSSL::Crypto)
+  # Only this modem owns a packet generator. The audio receiver links the
+  # fixed symbol templates and native search FFT, with no packet decoder.
+  add_library(datapump_tunnel STATIC EXCLUDE_FROM_ALL
+    src/tunnel/security.cpp src/tunnel/transmit.cpp src/tunnel/symbols.cpp
+    src/tunnel/receiver.cpp src/tunnel/stream.cpp src/tunnel/mission.cpp src/tunnel/simulation.cpp)
+  target_include_directories(datapump_tunnel PUBLIC include)
+  target_link_libraries(datapump_tunnel PRIVATE datapump_fast datapump_satellite datapump_fft datapump OpenSSL::Crypto)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
+    src/gui/tunnel/screen.cpp src/gui/tunnel/plots.cpp src/gui/tunnel/controller.cpp
+    src/gui/tunnel/session.cpp src/gui/tunnel/radio.cpp src/gui/tunnel/observation.cpp
     src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
     src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp
@@ -49,7 +58,7 @@ if(NOT TARGET datapump_gui_application)
   target_include_directories(datapump_gui_application PUBLIC src/gui)
   # Static-library link dependencies still reach the executable, but modem
   # headers and other domain compile requirements stop at this implementation.
-  target_link_libraries(datapump_gui_application PRIVATE datapump_satellite datapump datapump_native_offline datapump_fast datapump_fft datapump_legacy datapump_matrix ${CMAKE_DL_LIBS})
+  target_link_libraries(datapump_gui_application PRIVATE datapump_tunnel datapump_satellite datapump datapump_native_offline datapump_fast datapump_fft datapump_legacy datapump_matrix ${CMAKE_DL_LIBS})
   if(DATAPUMP_SANITIZERS AND NOT MSVC)
     # Keep native adapters instrumented without exporting domain include paths.
     target_compile_options(datapump_gui_application INTERFACE

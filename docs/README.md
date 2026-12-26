@@ -19,6 +19,10 @@ The [Matrix and Fast Modem link planning guide](../Modem-Link-Planning.md)
 is a standalone operator and AI reference. It covers Console and command-line
 settings, Auto selection, airtime, channel limits and worked radio examples.
 
+[Satellite Tunnel](satellite-tunnel.md) covers one-way group messaging through
+digital relays, the raw audio receiver, local simulation and operator-approved
+simplex tests.
+
 [Satellite Recovery](satellite-recovery.md) is a Developer-only FT4/FT8
 search, beacon fitting and prediction review page. It includes offline
 simulation, paired USB receive and explicitly armed single-frame FT4 probes

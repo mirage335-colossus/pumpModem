@@ -848,9 +848,16 @@ Orbit Predictions::tracking_orbit(int norad) const {
 }
 
 Predictions load_latest(const std::filesystem::path& dir) {
+    return load_latest(dir, builtin_elements());
+}
+
+Predictions load_latest(const std::filesystem::path& dir, std::map<int, Elements> base) {
+    // Validate the complete independent base before examining publications.
+    for (const auto& [id, elements] : base)
+        if (Orbit(elements).norad() != id) invalid("Satellite base identity differs");
     if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
     Predictions result;
-    result.elements = builtin_elements();
+    result.elements = std::move(base);
     std::map<int, Orbit> anchors;
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec)) {

@@ -15,6 +15,8 @@
 #include "matrix/controller.hpp"
 #include "matrix/activity_window.hpp"
 #include "matrix/screen.hpp"
+#include "tunnel/controller.hpp"
+#include "tunnel/screen.hpp"
 #include "recovery/controller.hpp"
 #include "plot_render.hpp"
 #include "gui_smoke.hpp"
@@ -50,7 +52,8 @@ bool is_matrix_page(ui::Page page) {
            page==ui::Page::matrix_fhss||page==ui::Page::matrix_test_suite;
 }
 bool starts_in_matrix(const Launch& launch) {
-    if(launch.page==ui::Page::fast_modem||launch.page==ui::Page::fast_simulation)return false;
+    if(launch.page==ui::Page::fast_modem||launch.page==ui::Page::fast_simulation||
+       launch.page==ui::Page::tunnel_satellite||launch.page==ui::Page::tunnel_live)return false;
     return launch.matrix_link||is_matrix_page(launch.page)||launch.simulation||launch.simulation_only||launch.smoke;
 }
 constexpr WindowSizing matrix_window_sizing{
@@ -59,7 +62,11 @@ constexpr WindowSizing matrix_window_sizing{
 constexpr WindowSizing map_window_sizing{ui::default_width,ui::fast_default_height,
     ui::legacy_min_width,ui::legacy_min_height,true};
 bool starts_in_screensaver(const Launch& launch) {
-    return !starts_in_matrix(launch)&&launch.page!=ui::Page::fast_modem&&launch.page!=ui::Page::fast_simulation;
+    return !starts_in_matrix(launch)&&launch.page!=ui::Page::fast_modem&&launch.page!=ui::Page::fast_simulation&&
+           launch.page!=ui::Page::tunnel_satellite&&launch.page!=ui::Page::tunnel_live;
+}
+bool starts_in_tunnel(const Launch& launch) {
+    return launch.page==ui::Page::tunnel_satellite||launch.page==ui::Page::tunnel_live;
 }
 bool viewer_field(ui::Field id) {
     return legacy_ui::SatellitePanel::view_control(id)||id==ui::Field::legacy_sat_passes||
@@ -75,6 +82,12 @@ bool recovery_command(ui::Command command) {
     return command==ui::Command::recovery_start||command==ui::Command::recovery_clear||
            command==ui::Command::recovery_save||command==ui::Command::recovery_discard||
            command==ui::Command::recovery_export_tle||recovery_tab(command);
+}
+bool tunnel_suite_command(ui::Command command) {
+    return command>=ui::Command::tunnel_suite_sonate2&&command<=ui::Command::tunnel_suite_stop;
+}
+bool tunnel_live_field(ui::Field field) {
+    return field==ui::Field::tunnel_test_to_fail||field==ui::Field::tunnel_monitor_echo;
 }
 bool recovery_visible(const ui::Control& c,ui::Command tab,bool discovery) {
     using F=ui::Field;
@@ -197,6 +210,7 @@ struct Application::Impl {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();},
            hardware.satellite_clock,std::make_shared<const matrix_ui::SatelliteHardware>(hardware)),
+        tunnel_controller(hardware,!launch.smoke&&!launch.simulation_only),
         station(fast_controller,legacy_controller,matrix_controller,launch.simulation_only||launch.smoke),
         viewer(viewer_fields,{.satellite_clock=hardware.satellite_clock}),
         recovery(std::move(hardware),!launch.smoke&&!launch.simulation_only) {
@@ -222,6 +236,7 @@ struct Application::Impl {
     legacy_ui::Controller legacy_controller;
     ResourceMonitor resources;
     matrix_ui::Controller matrix_controller;
+    tunnel_ui::Controller tunnel_controller;
     Transceiver station;
     // Keep display positions, previews and clicks independent of both live
     // controllers. Copy only the applied station and elevation criterion.
@@ -292,6 +307,7 @@ struct Application::Impl {
             if(route.source==ui::ScreenScope::fast)fast_controller.complete_service(std::move(cancelled));
             else if(route.source==ui::ScreenScope::matrix)matrix_controller.complete_service(std::move(cancelled));
             else if(route.source==ui::ScreenScope::legacy)legacy_controller.complete_service(std::move(cancelled));
+            else if(route.source==ui::ScreenScope::shared)tunnel_controller.complete_service(std::move(cancelled));
             else controller.complete_service(std::move(cancelled));
             it=service_routes.erase(it);
         }
@@ -307,6 +323,7 @@ struct Application::Impl {
         ++presentation_revision;
     }
     bool fast_selected() const {return fast_mode.selected=="fast";}
+    bool tunnel_selected() const {return fast_mode.selected=="tunnel";}
     bool legacy_selected() const {return fast_mode.selected=="legacy";}
     bool matrix_selected() const {return fast_mode.selected=="matrix";}
     void update_shellcode_availability() {
@@ -360,7 +377,9 @@ struct Application::Impl {
     // The checkbox is a preference. The controllers start read-only, even
     // for a launch that goes directly to a modem and bypasses Screensaver.
     ui::FieldState automatic_file_saving;
+    bool automatic_saving_armed=false;
     void allow_automatic_saving(bool enabled) {
+        automatic_saving_armed=enabled;
         legacy_controller.set_automatic_file_saving(enabled);
         matrix_controller.set_automatic_file_saving(enabled);
     }
@@ -387,13 +406,16 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
         const bool supports_mode=!launch.simulation_only||modem.simulation_startup;
         if(!supports_mode)label+=" · live audio only";
         impl_->fast_mode.options.push_back({modem.id,std::move(label),supports_mode});
+        if(std::string_view(modem.id)=="fast")
+            impl_->fast_mode.options.push_back({"tunnel","Satellite Tunnel",true});
         if(std::string_view(modem.id)=="matrix")
             impl_->fast_mode.options.push_back({"satellite","Satellite Modem",supports_mode,ui::TextTone::normal,false});
         if(std::string_view(modem.id)=="legacy")
             impl_->fast_mode.options.push_back({"legacy-satellite","Satellite Radiotellegraphy",
                                                 supports_mode&&!launch.smoke,ui::TextTone::normal,false});
     }
-    impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":starts_in_screensaver(launch)?"screensaver":"fast";
+    impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":starts_in_tunnel(launch)?"tunnel":
+        starts_in_screensaver(launch)?"screensaver":"fast";
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
         "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
     impl_->update_modem_options();
@@ -401,8 +423,8 @@ Application::Application(Launch options,matrix_ui::SatelliteHardware hardware)
     if(impl_->screensaver()) {
         impl_->page=ui::Page::screensaver;
         impl_->show_map();
-    }
-    impl_->station.view(impl_->fast_mode.selected,impl_->page,false);
+    } else if(impl_->tunnel_selected()) impl_->page=launch.page;
+    impl_->station.view(impl_->tunnel_selected()?"screensaver":impl_->fast_mode.selected,impl_->page,false);
     if(!impl_->screensaver())select_page(launch.page);
 }
 Application::~Application()=default;
@@ -436,6 +458,13 @@ void Application::start() {
     impl_->started_session=true;
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
     if(impl_->map_mode())return;
+    if(impl_->tunnel_selected()) {
+        impl_->tunnel_controller.show(true,impl_->legacy_controller.satellite_site(),
+            impl_->legacy_controller.field(ui::Field::legacy_callsign).text,
+            impl_->automatic_saving_armed&&!launch.smoke);
+        impl_->resources.start();
+        return;
+    }
     impl_->controller.start();
     if(impl_->matrix_selected())impl_->resources.start();
     impl_->station.view(impl_->fast_mode.selected,page(),!launch.smoke);
@@ -445,7 +474,7 @@ bool Application::idle_view() const {
     return impl_->screensaver()&&!closing()&&!impl_->draining();
 }
 bool Application::audio_allowed() const {
-    return !impl_->map_mode()&&!closing()&&!launch.smoke&&!launch.simulation_only;
+    return !impl_->map_mode()&&!impl_->tunnel_selected()&&!closing()&&!launch.smoke&&!launch.simulation_only;
 }
 bool Application::tick() {
     const auto now=Clock::now();
@@ -474,6 +503,26 @@ bool Application::tick() {
         if(!impl_->draining()) {
             if(now<impl_->next_presentation)return false;
             impl_->next_presentation=impl_->next_map;
+            return true;
+        }
+    }
+    if(impl_->tunnel_selected()&&!closing()) {
+        if(now>=impl_->next) {
+            const auto before=impl_->tunnel_controller.revision();
+            impl_->tunnel_controller.poll(impl_->started_session&&!impl_->draining()&&
+                                          !impl_->station.radio_audio());
+            if(before!=impl_->tunnel_controller.revision())++impl_->presentation_revision;
+            if(!impl_->draining())impl_->next=now+std::chrono::milliseconds(40);
+        }
+        if(!impl_->tunnel_controller.running()&&
+           (!impl_->developer_mode.checked||page()!=ui::Page::tunnel_live)&&
+           impl_->tunnel_controller.field(ui::Field::tunnel_monitor_echo).checked)
+            impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
+        // Let the former modem owners finish their cancellation through the
+        // ordinary poll path before Tunnel takes its independent receiver.
+        if(!impl_->draining()) {
+            if(now<impl_->next_presentation)return false;
+            impl_->next_presentation=now+std::chrono::milliseconds(40);
             return true;
         }
     }
@@ -557,7 +606,7 @@ bool Application::tick() {
     impl_->next_presentation=now+std::chrono::milliseconds(100);
     return true;
 }
-bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close(); }
+bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close()&&!impl_->tunnel_controller.running(); }
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
 void Application::close() {
     impl_->satellite_clock.cancel();
@@ -565,6 +614,7 @@ void Application::close() {
     dismiss_overlay();
     impl_->revoke_clipboard();
     impl_->resources.stop();
+    impl_->tunnel_controller.stop();
     impl_->controller.close();impl_->fast_controller.close();impl_->legacy_controller.close();impl_->matrix_controller.close();
     impl_->service_routes.clear();impl_->service_completion_routes.clear();
 }
@@ -586,6 +636,7 @@ void Application::edit(ui::Field field,std::string text) {
     }
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.edit(field,std::move(text));}
     else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.edit(field,std::move(text));}
+    else if(tunnel_ui::owns(field)) {if(impl_->tunnel_selected())impl_->tunnel_controller.edit(field,std::move(text));}
 }
 void Application::edit(const ui::Control& declaration,std::string text) {
     if(declaration.field==ui::Field::count||declaration.read_only||!accepts_input(declaration))return;
@@ -597,7 +648,7 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     const auto& options=control(declaration).state.options;
     const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;});
     if(found==options.end())return;
-    if(declaration.field==ui::Field::transceiver_tuning) {
+    if(declaration.field==ui::Field::transceiver_tuning||declaration.field==ui::Field::tunnel_channel) {
         select(declaration.field,id);
         return;
     }
@@ -656,6 +707,7 @@ void Application::select(ui::Field field,std::string id) {
         if(!mode.enabled||option==mode.options.end()||!option->enabled)return;
         auto destination=ui::Page::console;
         if(id=="satellite") {id="matrix";destination=ui::Page::matrix_satellite;}
+        else if(id=="tunnel")destination=ui::Page::tunnel_satellite;
         else if(id=="legacy-satellite") {id="legacy";destination=ui::Page::legacy_satellite;}
         else if(id=="screensaver")destination=ui::Page::screensaver;
         else if(id=="recovery") {
@@ -676,7 +728,7 @@ void Application::select(ui::Field field,std::string id) {
             impl_->monitor_confirmation={};++impl_->presentation_revision;
         }
         if(mode.selected==id) {
-            if(id=="matrix"||id=="legacy")select_page(destination);
+            if(id=="matrix"||id=="legacy"||id=="tunnel")select_page(destination);
             return;
         }
         dismiss_overlay();++impl_->mode_generation;
@@ -687,8 +739,13 @@ void Application::select(ui::Field field,std::string id) {
             impl_->clock_armed=false;
         }
         // A received-content exception must be explicitly enabled in Matrix.
-        const bool leave_station=id=="screensaver"||id=="recovery";
+        const bool leave_station=id=="screensaver"||id=="recovery"||id=="tunnel";
         if(leave_station)impl_->satellite_clock.cancel();
+        if(impl_->tunnel_selected()) {
+            impl_->tunnel_controller.stop();
+            impl_->tunnel_controller.show(false);
+            impl_->resources.stop();
+        }
         if(impl_->matrix_selected()||id=="matrix"||leave_station)impl_->set_shellcode(false);
         if(impl_->legacy_selected())impl_->legacy_controller.selected(false);
         if(impl_->fast_selected())impl_->fast_controller.set_selected(false);
@@ -697,7 +754,7 @@ void Application::select(ui::Field field,std::string id) {
             impl_->recovery.show(false);
         }
         if(impl_->screensaver())impl_->viewer.show_screensaver(false);
-        if(impl_->map_mode()&&!leave_station) {
+        if((impl_->map_mode()||impl_->tunnel_selected())&&!leave_station) {
             impl_->controller.resume();
             impl_->fast_controller.resume();
             impl_->legacy_controller.resume();
@@ -728,7 +785,13 @@ void Application::select(ui::Field field,std::string id) {
                 impl_->recovery.set_cq(impl_->legacy_controller.field(ui::Field::legacy_template_cq).text,
                                        impl_->legacy_controller.field(ui::Field::legacy_sat_qo_rx_lo).text);
                 impl_->recovery.show(true,impl_->legacy_controller.satellite_site(),impl_->legacy_controller.satellite_radius());
-            } else impl_->show_map();
+            } else if(impl_->screensaver()) impl_->show_map();
+        }
+        if(impl_->tunnel_selected()) {
+            impl_->tunnel_controller.show(true,impl_->legacy_controller.satellite_site(),
+                impl_->legacy_controller.field(ui::Field::legacy_callsign).text,
+                impl_->automatic_saving_armed&&!launch.smoke);
+            impl_->resources.start();
         }
         if(impl_->fast_selected()&&impl_->started_session&&(launch.simulation_only||(!launch.simulation&&!launch.smoke)))
             impl_->fast_controller.set_selected(true);
@@ -757,6 +820,10 @@ void Application::select(ui::Field field,std::string id) {
         impl_->matrix_controller.select(field,std::move(id));
         if(field==ui::Field::matrix_link_preset)impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
+    } else if(tunnel_ui::owns(field)) {
+        if(impl_->tunnel_selected()&&(!tunnel_live_field(field)||
+           (impl_->developer_mode.checked&&page()==ui::Page::tunnel_live)))
+            impl_->tunnel_controller.select(field,std::move(id));
     }
 
 }
@@ -804,8 +871,20 @@ void Application::toggle(ui::Field field,bool value) {
         if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.toggle(field,value);
     } else if(matrix_ui::owns(field)) {
         if(impl_->matrix_selected())impl_->matrix_controller.toggle(field,value);
+    } else if(tunnel_ui::owns(field)) {
+        if(impl_->tunnel_selected()&&(!tunnel_live_field(field)||
+           (impl_->developer_mode.checked&&page()==ui::Page::tunnel_live)))
+            impl_->tunnel_controller.toggle(field,value);
     } else if(field==ui::Field::developer_mode) {
         if(impl_->developer_mode.checked==value)return;
+        if(!value&&impl_->tunnel_selected()) {
+            impl_->tunnel_controller.toggle(ui::Field::tunnel_test_to_fail,false);
+            impl_->tunnel_controller.toggle(ui::Field::tunnel_approved_live,false);
+            impl_->tunnel_controller.activate(ui::Command::tunnel_cancel);
+            impl_->tunnel_controller.activate(ui::Command::tunnel_suite_stop);
+            if(!impl_->tunnel_controller.running())
+                impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
+        }
         if(!value&&impl_->recovering())select(ui::Field::fast_mode,"screensaver");
         impl_->developer_mode.checked=value;
         impl_->update_modem_options();
@@ -815,7 +894,7 @@ void Application::toggle(ui::Field field,bool value) {
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
         impl_->update_shellcode_availability();
-        if(!page_visible(page()))select_page(ui::Page::console);
+        if(!page_visible(page()))select_page(impl_->tunnel_selected()?ui::Page::tunnel_satellite:ui::Page::console);
         // The idle map can sleep for five seconds between redraws. Expose
         // the changed modem choices on the very next presentation tick.
         impl_->next_presentation={};
@@ -941,6 +1020,10 @@ void Application::activate(ui::Command command) {
         impl_->matrix_controller.activate(command);
         if(command==ui::Command::matrix_load_link_command)impl_->station.matrix_preset();
         if(!page_visible(page()))select_page(ui::Page::console);
+        return;
+    }
+    if(tunnel_ui::owns(command)) {
+        if(impl_->tunnel_selected()&&enabled(command))impl_->tunnel_controller.activate(command);
         return;
     }
 }
@@ -1135,6 +1218,9 @@ void Application::dispatch(ui::Command command,std::uint64_t surface) {
 void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(page);}
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
+    if(declaration.page==ui::Page::tunnel_satellite||declaration.page==ui::Page::tunnel_live)
+        return ui::control_content_layout(declaration,control(declaration).state,
+            tunnel_ui::bounds(declaration,page_bounds(width,height)));
     if(impl_->map_mode()&&(declaration.field==ui::Field::developer_mode||
        declaration.field==ui::Field::fast_mode||declaration.field==ui::Field::automatic_file_saving||
        declaration.field==ui::Field::satellite_auto_clock)) {
@@ -1184,11 +1270,12 @@ ui::Rect Application::page_bounds(int width,int height) const {
     if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
     if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
+    if(impl_->tunnel_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     return ui::page_rect(width,height);
 }
 ui::Rect Application::tabs_bounds(int width,int height) const {
     if(impl_->map_mode())return {};
-    if(impl_->fast_selected()||impl_->matrix_selected()||impl_->legacy_selected())
+    if(impl_->fast_selected()||impl_->matrix_selected()||impl_->legacy_selected()||impl_->tunnel_selected())
         return {ui::margin,ui::fast_page_top-28,width-2*ui::margin,28};
     return ui::tabs_rect(width,height);
 }
@@ -1201,7 +1288,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
         if(suite!=result.end())std::rotate(suite,suite+1,result.end());
     }
     const auto bounds=tabs_bounds(width,height);
-    if(impl_->fast_selected()||matrix||impl_->legacy_selected()) {
+    if(impl_->fast_selected()||matrix||impl_->legacy_selected()||impl_->tunnel_selected()) {
         int total_width=0;
         for(const auto& tab:result)if(tab.visible)total_width+=tab.frame.w;
         int available=total_width;
@@ -1226,6 +1313,9 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
     return result;
 }
 bool Application::page_visible(ui::Page page) const {
+    if(impl_->tunnel_selected())
+        return (page==ui::Page::tunnel_satellite||page==ui::Page::tunnel_live)&&
+            (page!=ui::Page::tunnel_live||impl_->developer_mode.checked);
     if(impl_->recovering())return page==ui::Page::recovery&&impl_->developer_mode.checked;
     if(impl_->screensaver())return page==ui::Page::screensaver;
     const bool fast_page=page==ui::Page::fast_modem||page==ui::Page::fast_simulation;
@@ -1263,6 +1353,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         return {empty,{},false,false};
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
+    if(impl_->tunnel_selected()&&Transceiver::owns(declaration.field))view.visible=view.enabled=false;
     if(declaration.field==ui::Field::satellite_clock_status)view.label=state.text;
     if(declaration.field==ui::Field::automatic_file_saving||declaration.field==ui::Field::satellite_auto_clock)
         view.visible=view.enabled=impl_->screensaver();
@@ -1271,9 +1362,12 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     const bool station_cancel=declaration.scope==ui::ScreenScope::shared&&declaration.command==ui::Command::matrix_cancel;
     if(declaration.slot==ui::Slot::clear&&station_cancel!=impl_->station.observing_tx())
         view.visible=view.enabled=false;
+    if(declaration.command==ui::Command::matrix_cancel&&impl_->tunnel_selected())view.visible=view.enabled=false;
+    if(declaration.command==ui::Command::tunnel_clear_received)
+        view.visible=view.enabled=impl_->tunnel_selected();
     if(impl_->station.satellite()&&(declaration.field==ui::Field::matrix_fhss||
        declaration.field==ui::Field::matrix_fhss_dwell))view.enabled=false;
-    if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
+    if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=view.enabled=false;
     if(declaration.page==ui::Page::legacy_map&&!impl_->legacy_controller.map_slot_visible(declaration.slot))
         view.visible=false;
     if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
@@ -1438,6 +1532,7 @@ const ui::FieldState& Application::field(ui::Field field) const {
         return state;
     }
     if(matrix_ui::owns(field))return impl_->matrix_controller.field(field);
+    if(tunnel_ui::owns(field))return impl_->tunnel_controller.field(field);
     if(field==ui::Field::gpu) {
         static const ui::FieldState unavailable{.enabled=false};
         return unavailable;
@@ -1492,6 +1587,10 @@ bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::legacy_gnss_apply&&
        (closing()||impl_->overlay||page()!=ui::Page::legacy_map||!impl_->matrix_controller.can_use_gnss_site()))
         return false;
+    if(tunnel_suite_command(command))
+        return impl_->tunnel_selected()&&impl_->developer_mode.checked&&page()==ui::Page::tunnel_live&&
+            impl_->started_session&&!closing()&&!impl_->draining()&&impl_->tunnel_controller.enabled(command);
+    if(tunnel_ui::owns(command))return impl_->tunnel_selected()&&impl_->tunnel_controller.enabled(command);
     if(legacy_ui::owns(command))return impl_->legacy_selected()&&impl_->legacy_controller.enabled(command);
     if(fast_ui::owns(command))return impl_->fast_selected()&&!impl_->legacy_controller.active()&&impl_->fast_controller.enabled(command);
     if(matrix_ui::owns(command))return impl_->matrix_selected()&&impl_->matrix_controller.enabled(command);
@@ -1510,7 +1609,8 @@ void Application::complete_service(ui::ServiceResult result) {
     const auto global=result.id;
     const auto route=found->second;impl_->service_routes.erase(found);result.id=route.original;
     const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():
-        route.source==ui::ScreenScope::legacy?impl_->legacy_selected():impl_->matrix_selected();
+        route.source==ui::ScreenScope::legacy?impl_->legacy_selected():
+        route.source==ui::ScreenScope::shared?impl_->tunnel_selected():impl_->matrix_selected();
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
     // Include the shared key and attachment pickers. Preserve the page of
     // the request even if the operator switches tabs before the reply.
@@ -1530,6 +1630,7 @@ void Application::complete_service(ui::ServiceResult result) {
     if(result.track_completion)impl_->service_completion_routes[{route.source,route.original}]=global;
     if(route.source==ui::ScreenScope::fast)impl_->fast_controller.complete_service(std::move(result));
     else if(route.source==ui::ScreenScope::legacy)impl_->legacy_controller.complete_service(std::move(result));
+    else if(route.source==ui::ScreenScope::shared)impl_->tunnel_controller.complete_service(std::move(result));
     else if(route.source==ui::ScreenScope::matrix)impl_->matrix_controller.complete_service(std::move(result));
     else {impl_->controller.complete_service(std::move(result));impl_->sync_matrix_key();}
 }
@@ -1551,6 +1652,7 @@ std::vector<ui::ServiceCompletion> Application::take_service_completions() {
     collect(impl_->fast_controller.take_service_completions(),ui::ScreenScope::fast);
     collect(impl_->matrix_controller.take_service_completions(),ui::ScreenScope::matrix);
     collect(impl_->legacy_controller.take_service_completions(),ui::ScreenScope::legacy);
+    collect(impl_->tunnel_controller.take_service_completions(),ui::ScreenScope::shared);
     return result;
 }
 std::vector<ui::ServiceRequest> Application::take_services() {
@@ -1559,11 +1661,12 @@ std::vector<ui::ServiceRequest> Application::take_services() {
     const auto collect=[&](std::vector<ui::ServiceRequest> incoming,ui::ScreenScope source) {
         for(auto& request:incoming) {
             const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
-            const bool legacy=source==ui::ScreenScope::legacy;
-            if(!(fast?impl_->fast_selected():legacy?impl_->legacy_selected():impl_->matrix_selected())) {
+            const bool legacy=source==ui::ScreenScope::legacy,tunnel=source==ui::ScreenScope::shared;
+            if(!(fast?impl_->fast_selected():legacy?impl_->legacy_selected():tunnel?impl_->tunnel_selected():impl_->matrix_selected())) {
                 ui::ServiceResult cancelled{request.id,true,{},{}};
                 if(fast)impl_->fast_controller.complete_service(std::move(cancelled));
                 else if(legacy)impl_->legacy_controller.complete_service(std::move(cancelled));
+                else if(tunnel)impl_->tunnel_controller.complete_service(std::move(cancelled));
                 else if(matrix_owned)impl_->matrix_controller.complete_service(std::move(cancelled));
                 else impl_->controller.complete_service(std::move(cancelled));
                 continue;
@@ -1571,7 +1674,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
             const auto id=++impl_->next_service;
             auto valid=request.kind==ui::ServiceKind::clipboard?std::make_shared<bool>(true):nullptr;
             request.valid=valid;
-            const bool satellite_file=impl_->page==ui::Page::matrix_satellite&&
+            const bool satellite_file=(impl_->page==ui::Page::matrix_satellite||impl_->tunnel_selected())&&
                 (request.kind==ui::ServiceKind::open_file||request.kind==ui::ServiceKind::save_file);
             impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,
                 std::move(valid),request.kind,satellite_file});
@@ -1581,6 +1684,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
     collect(impl_->controller.take_services(),ui::ScreenScope::regular);collect(impl_->fast_controller.take_services(),ui::ScreenScope::fast);
     collect(impl_->matrix_controller.take_services(),ui::ScreenScope::matrix);
     collect(impl_->legacy_controller.take_services(),ui::ScreenScope::legacy);
+    collect(impl_->tunnel_controller.take_services(),ui::ScreenScope::shared);
     return result;
 }
 void Application::report_error(std::string message) {
@@ -1588,7 +1692,7 @@ void Application::report_error(std::string message) {
     else if(impl_->fast_selected())impl_->fast_controller.report_error(std::move(message));
     else if(impl_->matrix_selected())impl_->matrix_controller.report_error(std::move(message));
 }
-std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->recovery.revision()+impl_->presentation_revision; }
+std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->tunnel_controller.revision()+impl_->recovery.revision()+impl_->presentation_revision; }
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(impl_->map_mode())return;
@@ -1598,6 +1702,10 @@ void Application::select_page(ui::Page page) {
         };
         if(impl_->legacy_selected()&&legacy_live(impl_->page)&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
+        const bool leaving_tunnel_live=impl_->tunnel_selected()&&impl_->page==ui::Page::tunnel_live&&
+            page!=ui::Page::tunnel_live;
+        const bool entering_tunnel_live=impl_->tunnel_selected()&&impl_->page!=ui::Page::tunnel_live&&
+            page==ui::Page::tunnel_live;
         if(impl_->page!=page) {
             if(impl_->legacy_selected()) {
                 if(impl_->page==ui::Page::legacy_map)impl_->revoke_clipboard();
@@ -1615,7 +1723,12 @@ void Application::select_page(ui::Page page) {
         }
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
-        impl_->station.view(impl_->fast_mode.selected,page,impl_->started_session&&!launch.smoke);
+        if(impl_->tunnel_selected()&&!impl_->tunnel_controller.running()) {
+            if(entering_tunnel_live)impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,true);
+            else if(leaving_tunnel_live)impl_->tunnel_controller.toggle(ui::Field::tunnel_monitor_echo,false);
+        }
+        impl_->station.view(impl_->tunnel_selected()?"screensaver":impl_->fast_mode.selected,page,
+                            impl_->started_session&&!launch.smoke);
     }
 }
 ui::Page Application::page() const { return impl_->page; }
@@ -1734,6 +1847,24 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         view.caption=plot.caption(width);
 #endif
         if(history)view.revision=history->revision;
+        return view;
+    }
+    if(control.bitmap==ui::Bitmap::tunnel_cpu||control.bitmap==ui::Bitmap::tunnel_gpu) {
+        const auto history=impl_->resources.history();
+        const bool cpu=control.bitmap==ui::Bitmap::tunnel_cpu;
+        const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
+            history,std::nullopt,0,false,false);
+        BitmapPresentation view;view.source=plot;view.title=control.label;
+        view.revision=history?history->revision:0;
+        return view;
+    }
+    if(control.bitmap==ui::Bitmap::tunnel_map||control.bitmap==ui::Bitmap::tunnel_waterfall) {
+        BitmapPresentation view;
+        view.source=impl_->tunnel_controller.bitmap(control.bitmap);
+        view.revision=impl_->tunnel_controller.revision();
+        view.title=control.label;
+        view.caption=impl_->tunnel_controller.caption(control.bitmap);
+        view.pannable=false;
         return view;
     }
     if(control.scope==ui::ScreenScope::matrix) {

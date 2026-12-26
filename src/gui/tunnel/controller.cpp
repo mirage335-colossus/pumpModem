@@ -1,0 +1,582 @@
+#include "controller.hpp"
+#include "plots.hpp"
+#include "session.hpp"
+#include "screen.hpp"
+#include "../audio_controls.hpp"
+#include "../text_policy.hpp"
+#include "datapump/audio_entropy.hpp"
+#include "datapump/execution.hpp"
+#include "datapump/received_text.hpp"
+#include "datapump/runtime.hpp"
+#include "datapump/satellite/storage.hpp"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <fstream>
+#include <iomanip>
+#include <mutex>
+#include <sstream>
+#include <utility>
+
+namespace datapump::gui::tunnel_ui {
+using F=ui::Field;
+using C=ui::Command;
+namespace {
+using Clock=execution::Clock;
+double utc_now() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+std::filesystem::path path(const std::string& utf8) {
+    return std::filesystem::path(std::u8string(utf8.begin(),utf8.end()));
+}
+double coordinate(const std::string& text,double limit) {
+    double value=0;
+    const auto end=text.data()+text.size();
+    const auto result=std::from_chars(text.data(),end,value);
+    if(result.ec!=std::errc{}||result.ptr!=end||!std::isfinite(value)||std::abs(value)>limit)
+        throw Error("Check the station latitude and longitude.");
+    return value;
+}
+Bytes read_attachment(const std::string& text) {
+    const auto file=path(text);
+    std::error_code ec;
+    if(!std::filesystem::is_regular_file(file,ec))throw Error("Select a regular file.");
+    const auto size=std::filesystem::file_size(file,ec);
+    if(ec||size==0||size>tunnel::max_message_bytes)throw Error("Choose a file of 1–65,536 bytes.");
+    std::ifstream input(file,std::ios::binary);
+    Bytes data(size);
+    if(!input.read(reinterpret_cast<char*>(data.data()),size)||input.peek()!=std::char_traits<char>::eof())
+        throw Error("Cannot read the selected attachment or it changed size.");
+    return data;
+}
+bool suite(C c) {return c>=C::tunnel_suite_sonate2&&c<=C::tunnel_suite_all;}
+void choices(ui::FieldState& f,std::string initial,std::vector<ui::Option> options) {
+    f.selected=std::move(initial);f.options=std::move(options);
+}
+std::vector<ui::Option> numbers(std::initializer_list<unsigned> values,std::string suffix) {
+    std::vector<ui::Option> choices;
+    for(auto v:values)choices.push_back({std::to_string(v),std::to_string(v)+suffix});
+    return choices;
+}
+}
+struct Controller::Impl {
+    using Message=tunnel::Message;
+    matrix_ui::SatelliteHardware hardware;
+    bool allow_radio=false,visible=false,station=false,save_predictions=false;
+    std::vector<ui::FieldState> fields=std::vector<ui::FieldState>(std::size_t(F::count));
+    ui::FieldState& f(F id){return fields.at(std::size_t(id));}
+    const ui::FieldState& f(F id) const {return fields.at(std::size_t(id));}
+    std::uint64_t revision=0,next_id=0;
+    Memory memory;
+    bool resume_listening=false,worker_failed=false;
+    tunnel::Keys keys;
+    std::vector<tunnel::KeyChoice> loaded;
+    std::optional<tunnel::Mission> mission;
+    double altitude=0;
+    Clock::time_point redraw{},reload{};
+    BitmapSource sky;
+    Waterfall waterfall;
+    struct Item {std::string id;Message message;};
+    std::deque<Item> inbox;
+    std::string selected;
+    Bytes attachment;
+    std::vector<ui::ServiceRequest> services;
+    std::vector<ui::ServiceCompletion> completions;
+    struct Pending {C command;std::uint64_t id;std::string item;};
+    std::optional<Pending> pending;
+    // One worker owns the session and all the DSP state. Only snapshots
+    // cross this bounded mailbox, never rig or signal-processing objects.
+    struct KeyResult {std::vector<tunnel::KeyChoice> groups;std::string path,error,warning;std::uint64_t completion=0;bool generated=false;};
+    struct Updates {
+        std::string status,report;
+        std::optional<KeyResult> key;
+        std::deque<Message> messages;
+        std::vector<float> samples;
+        bool intensive=false;
+    } updates;
+    std::mutex mutex;
+    C operation=C::none;
+    std::atomic_bool done=false;
+    execution::Task worker;
+    explicit Impl(matrix_ui::SatelliteHardware hw,bool allow):hardware(std::move(hw)),allow_radio(allow) {
+        auto& channel=f(F::tunnel_channel);
+        choices(channel,"0",numbers({0,1,2,3,4,5,6,7,8,9,10},""));
+        channel.text="0";channel.options[0].label="0 (default)";
+        channel.options.push_back({"suggest","Suggest"});
+        choices(f(F::tunnel_key),"public",{{"public","AMATEUR zeros"},{"key","Keyfile",false}});
+        choices(f(F::tunnel_source),"simulation",{{"simulation","Simulation"},{"live","IC-7100 USB",allow}});
+        choices(f(F::tunnel_target),"auto",{{"auto","Auto · Tunnel LEO"}});
+        for(const auto& r:tunnel::relays())f(F::tunnel_target).options.push_back(
+            {std::string(r.id),std::string(r.name)+(tunnel::available(r,5)?"":" · track only"),tunnel::available(r,5)});
+        choices(f(F::tunnel_divider),"5",numbers({1,2,3,5,10,100},"×"));
+        f(F::tunnel_divider).options.insert(f(F::tunnel_divider).options.begin(),{"auto","Auto"});
+        choices(f(F::tunnel_power),"100",numbers({100,75,50,25,10,5,2,1},"%"));
+        f(F::tunnel_power).options.front().label="Max";
+        choices(f(F::tunnel_downlink_loss),"135",numbers({100,110,115,120,125,130,135,140,145,150,155,160,170,180,190,200}," dB"));
+        choices(f(F::tunnel_gain),"0",numbers({0,3,6,9,12,15,18,21,24,30}," dBi"));
+        choices(f(F::tunnel_margin),"13",numbers({0,3,6,10,13,15,20,23,30}," dB"));
+        choices(f(F::tunnel_indoor),"0",numbers({0,10,13,20,23}," dB"));
+        choices(f(F::tunnel_pass_use),"auto",numbers({0,10,25,50,75},"%"));
+        f(F::tunnel_pass_use).options.front().label="Shortest";
+        auto& use=f(F::tunnel_pass_use).options;
+        use.insert(use.begin()+1,{{"double","2 sweeps"},{"triple","3 sweeps"}});
+        use.insert(use.begin(),{"auto","Auto"});
+        choices(f(F::tunnel_spread),"hf",{{"hf","HF Best"},{"none","None"}});
+        choices(f(F::tunnel_volume),"100",audio_controls::volume_options());
+        f(F::tunnel_latitude).text="30.5052";f(F::tunnel_longitude).text="-97.8203";
+        f(F::tunnel_suite_results).text="Simulations assume an accepted uplink. Each test measures raw audio on the delayed downlink.";
+    }
+    bool busy() const {return operation!=C::none;}
+    bool listening() const {return operation==C::tunnel_listen;}
+    bool paused() const {return (!busy()||listening())&&memory.tx.pending();}
+    bool live() const {return f(F::tunnel_source).selected=="live";}
+    double utc() const {return hardware.satellite_clock?hardware.satellite_clock():utc_now();}
+    Settings settings() const {
+        Settings s;
+        const auto value=[&](F id){return unsigned(std::stoul(f(id).selected));};
+        s.keys=keys;s.channel=f(F::tunnel_channel).text;
+        s.site={coordinate(f(F::tunnel_latitude).text,90),coordinate(f(F::tunnel_longitude).text,180),altitude};
+        s.target=f(F::tunnel_target).selected;s.callsign=f(F::tunnel_callsign).text;
+        s.divider=f(F::tunnel_divider).selected=="auto"?0:value(F::tunnel_divider);
+        s.live=live();s.power_percent=value(F::tunnel_power);
+        const auto& policy=f(F::tunnel_pass_use).selected;
+        if(policy=="auto")s.sweep_policy=SweepPolicy::automatic;
+        else if(policy=="double")s.sweep_policy=SweepPolicy::twice;
+        else if(policy=="triple")s.sweep_policy=SweepPolicy::three_times;
+        else s.pass_percent=value(F::tunnel_pass_use);
+        s.save_predictions=save_predictions;
+        s.approved=f(F::tunnel_approved_live).checked;
+        s.echo=f(F::tunnel_monitor_echo).checked;
+        s.volume=audio_controls::volume_gain(f(F::tunnel_volume).selected);
+        auto& d=s.downlink;
+        d.loss_db=value(F::tunnel_downlink_loss);d.antenna_gain_db=value(F::tunnel_gain);
+        d.margin_db=value(F::tunnel_margin);d.indoor_loss_db=value(F::tunnel_indoor);
+        d.spread=f(F::tunnel_spread).selected=="hf"?tunnel::Spread::hf_best:tunnel::Spread::none;
+        return s;
+    }
+    void status(std::string value) {f(F::tunnel_status).text=std::move(value);++revision;}
+    void refresh() {
+        for(const auto& c:screen())if(c.field!=F::count&&!c.read_only&&c.kind!=ui::Kind::list)
+            f(c.field).enabled=!busy()&&!pending&&!paused();
+        f(F::tunnel_approved_live).enabled=allow_radio&&live()&&(!busy()||listening())&&!pending&&
+            f(F::tunnel_target).selected!="auto"&&station;
+        f(F::tunnel_message).enabled=(!busy()||listening())&&!paused()&&!pending&&attachment.empty();
+        if(paused()&&!busy())f(F::tunnel_power).enabled=true;
+        f(F::tunnel_monitor_echo).enabled=!busy()&&!pending;
+        ++revision;
+    }
+    void preview() {
+        if(!mission)return;
+        try {
+            const auto s=settings();
+            if(s.site!=mission->station())mission->station(s.site);
+            const auto now=utc();
+            if(Clock::now()>=reload) {
+                reload=Clock::now()+std::chrono::minutes(1);
+                mission->reload(satellite::prediction_directory());
+            }
+            const auto* target=choose(*mission,s,now);
+            sky=map(*mission,target?target->id:"",now);
+            auto& label=f(F::tunnel_rate).text;
+            if(!target)label="No automatic link meets this reserve";
+            else {
+                const auto divider=rate(s,*target);
+                const auto fc=mission->forecast(target->id,now,5,86400);
+                std::ostringstream line;
+                line<<target->name<<" · ";
+                if(divider)line<<1200/divider<<" Hz · "<<(divider>=5?"history":"sync")<<" · ";
+                else line<<"Auto below reserve · ";
+                if(divider&&s.fixed_sweeps(divider))line<<s.fixed_sweeps(divider)<<" sweeps · ";
+                if(fc.current)line<<"in pass to "<<time_label(fc.current->end_utc);
+                else if(fc.next)line<<"next "<<time_label(fc.next->start_utc);
+                else line<<"no pass in 24 h";
+                label=line.str();
+            }
+        } catch(const std::exception& e) {f(F::tunnel_rate).text=e.what();}
+        redraw=Clock::now()+std::chrono::seconds(5);++revision;
+    }
+    const Item* current() const {
+        for(const auto& item:inbox)if(item.id==selected)return &item;
+        return nullptr;
+    }
+    void add(Message message) {
+        if(inbox.size()==64) {
+            auto& list=f(inbox.front().message.file?F::tunnel_files:F::tunnel_received);
+            if(!list.records.empty())list.records.erase(list.records.begin());
+            if(list.selected==inbox.front().id)list.selected.clear();
+            inbox.pop_front();
+        }
+        auto& list=f(message.file?F::tunnel_files:F::tunnel_received);
+        const auto id=std::to_string(++next_id);
+        const auto head=(message.authenticated?"SQIsign-I · ":"Unauthenticated · ")+
+            std::to_string(message.bytes.size())+" B · "+time_label(double(message.utc));
+        const auto body=message.file?"Attachment":received_row_text(std::span(message.bytes).first(std::min<std::size_t>(message.bytes.size(),160)));
+        list.records.push_back({id,{{head,4,0,-8,16,12,message.authenticated?ui::TextTone::positive:ui::TextTone::caution},
+                                    {body,4,16,-8,18,13,ui::TextTone::data}}});
+        inbox.push_back({id,std::move(message)});++revision;
+    }
+    bool enabled(C c) const {
+        if(!visible||!owns(c))return false;
+        if(c==C::tunnel_cancel)return busy()||paused();
+        if(c==C::tunnel_suite_stop)return suite(operation);
+        if(c==C::tunnel_clear_received)return !inbox.empty()||!f(F::tunnel_status).text.empty();
+        if(c==C::tunnel_listen&&operation==c)return true;
+        const bool tx=c==C::tunnel_transmit||c==C::tunnel_transmit_noise;
+        if(pending||(busy()&&!(listening()&&tx)))return false;
+        if(paused()&&c!=C::tunnel_listen&&c!=C::tunnel_transmit&&c!=C::tunnel_save)return false;
+        if(c==C::tunnel_save)return current()&&current()->message.save_allowed();
+        if(c==C::tunnel_use_text)return !attachment.empty();
+        if(c==C::tunnel_listen)return live()&&station&&allow_radio&&tunnel::valid_channel(f(F::tunnel_channel).text);
+        if(c==C::tunnel_transmit||c==C::tunnel_transmit_noise) {
+            if(live()&&(!allow_radio||!station||!f(F::tunnel_approved_live).checked||
+               f(F::tunnel_target).selected=="auto"||f(F::tunnel_callsign).text.empty()))return false;
+            if(!tunnel::valid_channel(f(F::tunnel_channel).text))return false;
+            if(c==C::tunnel_transmit_noise)return true;
+            if(keys.signing&&!keys.signing->can_sign())return false;
+            if(!attachment.empty())return keys.signing.has_value();
+            return !f(F::tunnel_message).text.empty();
+        }
+        return true;
+    }
+    void notify(std::string text) {std::lock_guard lock(mutex);updates.status=std::move(text);}
+    void report(std::string text) {
+        std::lock_guard lock(mutex);
+        if(updates.report.size()+text.size()<ui::fast_suite_log_byte_limit)updates.report+=text;
+    }
+    void launch(C command,std::function<void(std::stop_token)> fn) {
+        if(busy())return;
+        done=false;worker_failed=false;operation=command;
+        refresh();
+        try {
+            worker=execution::Task([this,fn=std::move(fn)](std::stop_token token) {
+                try {fn(token);}
+                catch(const std::exception& e){worker_failed=true;notify(e.what());}
+                done.store(true,std::memory_order_release);
+            });
+        }catch(...){operation=C::none;refresh();throw;}
+    }
+    void drain() {
+        const bool finished=done.load(std::memory_order_acquire);
+        if(finished&&worker.joinable())worker.join();
+        Updates ready;
+        {std::lock_guard lock(mutex);std::swap(ready,updates);}
+        if(!ready.status.empty())status(std::move(ready.status));
+        for(auto& item:ready.messages)add(std::move(item));
+        if(!ready.samples.empty()){waterfall.append(ready.samples,ready.intensive);++revision;}
+        if(!ready.report.empty()) {
+            auto& log=f(F::tunnel_suite_results).text;
+            if(log.size()+ready.report.size()<=ui::fast_suite_log_byte_limit)log+=ready.report;
+            ++revision;
+        }
+        if(ready.key) {
+            auto& r=*ready.key;
+            if(!r.groups.empty()) {
+                memory.listeners.clear();
+                loaded=std::move(r.groups);
+                keys=loaded.front().keys;
+                auto& entry=f(F::tunnel_key);
+                entry.options.resize(1);
+                if(keys.encryption.has_private_confidentiality()&&keys.signing)
+                    loaded.push_back({"",{Crypto::amateur(),keys.signing}});
+                for(const auto& group:loaded) {
+                    const auto label=group.keys.encryption.has_private_confidentiality()?
+                        "Private · "+group.name:group.keys.signing&&group.keys.signing->can_sign()?
+                        "AMATEUR signing":"Verify only";
+                    entry.options.push_back({"key"+std::to_string(entry.options.size()),label});
+                }
+                entry.selected=entry.options[1].id;
+                f(F::tunnel_key_path).text=r.path;
+                status(r.warning.empty()?"Keyfile loaded. Check the selected key before sending.":r.warning);
+            } else status(r.error);
+            if(r.completion)completions.push_back({r.completion,r.error,r.generated?
+                ui::ServiceOutput::fast_key_pair:ui::ServiceOutput::standard});
+        }
+        if(finished) {
+            done=false;operation=C::none;f(F::tunnel_approved_live).checked=false;refresh();
+            if(memory.tx.pending()&&f(F::tunnel_status).text.find("resume")==std::string::npos)
+                status(f(F::tunnel_status).text+" · Reapprove to resume or Cancel to discard.");
+            if(worker_failed)resume_listening=false;
+            if(resume_listening) {
+                resume_listening=false;
+                const auto outcome=f(F::tunnel_status).text;
+                start(C::tunnel_listen);
+                status(outcome+" · Returning to RX.");
+            }
+        }
+    }
+    void start(C c) {
+        auto s=settings();
+        if(suite(c)) {
+            auto& log=f(F::tunnel_suite_results).text;
+            log="Conditional downlink · regenerated audio · CPU · one measured stripe per trial ID\n";
+            const bool extend=f(F::tunnel_test_to_fail).checked;
+            launch(c,[this,c,s,extend](std::stop_token stop) {
+                for(const auto& r:tunnel::relays()) {
+                    if(stop.stop_requested())return;
+                    if(c==C::tunnel_suite_iss&&r.norad!=25544)continue;
+                    if(c==C::tunnel_suite_sonate2&&r.norad!=59112)continue;
+                    if(c==C::tunnel_suite_ao129&&r.norad!=101098)continue;
+                    tunnel::SuiteOptions opt;
+                    opt.relay_id=r.id;opt.channel=s.downlink;opt.test_to_fail=extend;
+                    opt.spreads={s.downlink.spread};
+                    const auto results=tunnel::run_suite(opt,stop,[this](const auto& trial,auto n,auto total) {
+                        report(tunnel::format_trial(trial)+"\n");
+                        notify(trial.relay_id+" · "+std::to_string(n)+"/"+std::to_string(total)+" trials");
+                    });
+                    report(tunnel::summarize_suite(results)+"\n");
+                    for(const auto& row:results.cases)report(tunnel::format_case(row)+"\n");
+                }
+                notify("Tests complete. See Live / Test for per-trial and pass results.");
+            });
+            return;
+        }
+        Job job{s,c==C::tunnel_listen?Action::monitor:c==C::tunnel_transmit?Action::send:Action::noise,{},false};
+        if(job.action==Action::send) {
+            if(!attachment.empty()){job.data=attachment;job.file=true;}
+            else {
+                const auto& text=f(F::tunnel_message).text;
+                job.data.assign(text.begin(),text.end());
+            }
+        }
+        status(s.live?"Checking station and predictions…":"Preparing regenerated downlink…");
+        launch(c,[this,job=std::move(job)](std::stop_token stop) mutable {
+            Events events;
+            events.status=[this](std::string line){notify(std::move(line));};
+            events.samples=[this](std::span<const float> pcm,bool intensive) {
+                std::lock_guard lock(mutex);
+                constexpr std::size_t limit=4*tunnel::sample_rate;
+                if(pcm.size()>limit)pcm=pcm.last(limit);
+                if(updates.samples.size()+pcm.size()>limit)
+                    updates.samples.erase(updates.samples.begin(),updates.samples.begin()+
+                        static_cast<std::ptrdiff_t>(updates.samples.size()+pcm.size()-limit));
+                updates.samples.insert(updates.samples.end(),pcm.begin(),pcm.end());updates.intensive=intensive;
+            };
+            events.received=[this](Message message) {
+                std::lock_guard lock(mutex);
+                if(memory.clear_rx.load())return;
+                if(updates.messages.size()==16)updates.messages.pop_front();
+                updates.messages.push_back(std::move(message));
+            };
+            run(std::move(job),memory,hardware,events,stop);
+        });
+    }
+};
+
+Controller::Controller(matrix_ui::SatelliteHardware hw,bool allow)
+    :impl_(std::make_unique<Impl>(std::move(hw),allow)){}
+Controller::~Controller(){stop();}
+void Controller::show(bool visible,std::optional<satellite::Site> site,std::string call,bool save) {
+    auto& p=*impl_;
+    if(!visible) {
+        stop();p.memory.tx={};p.memory.listeners.clear();p.visible=false;p.station=false;p.pending.reset();p.services.clear();
+        p.f(F::tunnel_approved_live).checked=p.f(F::tunnel_monitor_echo).checked=false;
+        p.save_predictions=false;return;
+    }
+    p.visible=true;p.save_predictions=save;
+    if(!p.mission) {
+        p.mission.emplace();
+        if(site) {
+            p.f(F::tunnel_latitude).text=std::to_string(site->latitude_deg);
+            p.f(F::tunnel_longitude).text=std::to_string(site->longitude_deg);
+            p.altitude=site->altitude_m;
+        }
+        if(!call.empty())p.f(F::tunnel_callsign).text=std::move(call);
+    }
+    p.status(std::string(p.live()?"IC-7100 · TX disarmed. ":"Local simulation · no radio. ")+
+        (p.keys.encryption.has_private_confidentiality()?"Private key selected. Check authorization before TX.":
+            "AMATEUR zeros provide no privacy."));
+    p.refresh();p.preview();
+}
+void Controller::poll(bool available) {
+    auto& p=*impl_;
+    if(!p.visible)return;
+    if(p.station!=available){p.station=available;p.refresh();}
+    if(p.busy())p.drain();
+    if(Clock::now()>=p.redraw)p.preview();
+}
+void Controller::stop() {
+    auto& p=*impl_;
+    p.resume_listening=false;
+    if(p.worker.joinable()) {
+        p.worker.request_stop();p.worker.join();
+        p.drain();
+        if(p.f(F::tunnel_status).text.find("unconfirmed")==std::string::npos)
+            p.status("Stopped · transmission disarmed.");
+    }
+    p.f(F::tunnel_approved_live).checked=false;
+    p.refresh();
+}
+bool Controller::running() const {return impl_->busy();}
+const ui::FieldState& Controller::field(F id) const {return impl_->f(id);}
+void Controller::edit(F id,std::string text) {
+    auto& p=*impl_;
+    if(!p.visible||!owns(id)||!p.f(id).enabled)return;
+    if(id!=F::tunnel_message&&id!=F::tunnel_channel&&id!=F::tunnel_callsign&&
+       id!=F::tunnel_latitude&&id!=F::tunnel_longitude)return;
+    if(!ui::edit_error(text,id==F::tunnel_message,id==F::tunnel_message?tunnel::max_message_bytes:32).empty())return;
+    auto& state=p.f(id);
+    state.text=std::move(text);
+    if(id==F::tunnel_channel) {
+        p.memory.listeners.clear();
+        state.selected=state.text;
+        p.status(tunnel::valid_channel(state.text)?"Group channel selected.":"Use 1–5 lowercase letters or 1–5 digits.");
+    }
+    if(id==F::tunnel_latitude||id==F::tunnel_longitude){p.altitude=0;p.redraw={};}
+    p.f(F::tunnel_approved_live).checked=false;
+    ++p.revision;
+}
+void Controller::select(F id,std::string value) {
+    auto& p=*impl_;
+    if(!p.visible||!owns(id)||!p.f(id).enabled)return;
+    auto& state=p.f(id);
+    if(id==F::tunnel_received||id==F::tunnel_files) {
+        if(std::ranges::find(state.records,value,&ui::Record::id)==state.records.end())return;
+        state.selected=p.selected=value;
+        p.f(id==F::tunnel_received?F::tunnel_files:F::tunnel_received).selected.clear();
+        if(const auto* item=p.current();item&&!p.busy())
+            p.status(item->message.file?(item->message.save_allowed()?"SQIsign-I verified · choose Save selected.":"Unauthenticated attachment · save blocked."):
+                received_text(item->message.bytes));
+        ++p.revision;return;
+    }
+    const auto found=std::ranges::find(state.options,value,&ui::Option::id);
+    if(found==state.options.end()||!found->enabled)return;
+    if(id==F::tunnel_channel) {
+        if(value=="suggest")activate(C::tunnel_suggest_channel);
+        else edit(id,std::move(value));
+        return;
+    }
+    state.selected=std::move(value);
+    if(id==F::tunnel_key||id==F::tunnel_divider||id==F::tunnel_source||
+       id==F::tunnel_gain||id==F::tunnel_margin||id==F::tunnel_downlink_loss||id==F::tunnel_indoor)
+        p.memory.listeners.clear();
+    if(id==F::tunnel_key) {
+        auto index=static_cast<std::size_t>(found-state.options.begin());
+        p.keys=index?p.loaded.at(index-1).keys:tunnel::Keys{};
+        p.status(p.keys.encryption.has_private_confidentiality()?"Private key · check authorization for encrypted traffic.":
+            p.keys.signing?"AMATEUR zeros · no privacy · SQIsign-I verification.":"AMATEUR zeros · no privacy or signer.");
+    }
+    if(id==F::tunnel_source||id==F::tunnel_target) {
+        const auto* r=tunnel::relay(p.f(F::tunnel_target).selected);
+        p.status(p.live()?(r?std::string(r->advisory)+" Confirm activation and authorization before TX.":
+            "Auto is receive only. For TX, select a confirmed active service."):"Local simulation · no radio.");
+    }
+    p.f(F::tunnel_approved_live).checked=false;
+    p.refresh();p.preview();
+}
+void Controller::toggle(F id,bool value) {
+    auto& p=*impl_;
+    if(id!=F::tunnel_test_to_fail&&id!=F::tunnel_approved_live&&id!=F::tunnel_monitor_echo)return;
+    if(!p.visible||(!p.f(id).enabled&&value))return;
+    if(!value&&p.f(id).checked&&p.busy()&&!p.listening()&&id!=F::tunnel_test_to_fail)stop();
+    p.f(id).checked=value;++p.revision;
+}
+bool Controller::enabled(C c) const {return impl_->enabled(c);}
+void Controller::activate(C command) {
+    auto& p=*impl_;
+    if(!enabled(command))return;
+    try {
+        if(command==C::tunnel_cancel||command==C::tunnel_suite_stop||
+           (command==C::tunnel_listen&&p.busy())) {
+            stop();
+            if(command==C::tunnel_cancel&&p.memory.tx.pending()) {
+                p.memory.tx={};p.status("Cancelled · pending ciphertext discarded.");p.refresh();
+            }
+            return;
+        }
+        if(command==C::tunnel_clear_received) {
+            if(p.pending&&p.pending->command==C::tunnel_save) {
+                p.pending.reset();p.services.clear();
+            }
+            for(auto f:{F::tunnel_files,F::tunnel_received}){p.f(f).records.clear();p.f(f).selected.clear();}
+            if(!p.busy()||!p.live()||suite(p.operation))p.memory.listeners.clear();
+            p.memory.clear_rx=true;
+            p.inbox.clear();p.selected.clear();p.waterfall.clear();
+            {std::lock_guard lock(p.mutex);p.updates.messages.clear();p.updates.samples.clear();}
+            p.status("Received history cleared.");p.refresh();return;
+        }
+        if(command==C::tunnel_suggest_channel){edit(F::tunnel_channel,tunnel::suggest_channel());return;}
+        if(command==C::tunnel_use_text) {
+            p.attachment.clear();p.f(F::tunnel_attachment).text.clear();p.refresh();return;
+        }
+        const bool generate=command==C::tunnel_generate_key;
+        const bool save=command==C::tunnel_save;
+        if(command==C::tunnel_open_key||command==C::tunnel_attach_file||generate||save) {
+            const auto id=++p.next_id;
+            p.pending=Impl::Pending{command,id,p.selected};
+            p.services.push_back({id,save||generate?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
+                save?"Save verified Tunnel content":generate?"Generate Fast-compatible keyfile":
+                    command==C::tunnel_open_key?"Open keyfile":"Choose attachment",
+                save?"received.bin":generate?"tunnel.key":""});
+            p.f(F::tunnel_approved_live).checked=false;p.refresh();return;
+        }
+        if(p.listening()&&(command==C::tunnel_transmit||command==C::tunnel_transmit_noise)) {
+            const bool approved=p.f(F::tunnel_approved_live).checked;
+            stop();
+            if(p.f(F::tunnel_status).text.find("unconfirmed")!=std::string::npos)
+                throw Error("Check radio release before re-arming TX.");
+            p.f(F::tunnel_approved_live).checked=approved;
+            p.resume_listening=true;
+        }
+        p.start(command);
+    }catch(const std::exception& e){p.status(e.what());}
+}
+std::vector<ui::ServiceRequest> Controller::take_services(){return std::exchange(impl_->services,{});}
+std::vector<ui::ServiceCompletion> Controller::take_service_completions(){return std::exchange(impl_->completions,{});}
+void Controller::complete_service(ui::ServiceResult result) {
+    auto& p=*impl_;
+    if(!p.pending||result.id!=p.pending->id||!p.visible) {
+        if(result.track_completion)p.completions.push_back({result.id,"Tunnel request expired."});
+        return;
+    }
+    const auto request=*p.pending;p.pending.reset();p.refresh();
+    if(result.cancelled)return;
+    std::string error;
+    try {
+        if(!result.error.empty())throw Error(result.error);
+        if(result.value.empty()||!ui::edit_error(result.value,false,32768).empty())throw Error("Invalid local path.");
+        if(request.command==C::tunnel_attach_file) {
+            p.attachment=read_attachment(result.value);
+            p.f(F::tunnel_attachment).text=std::move(result.value);
+            p.status(p.keys.signing?"Attachment ready.":"Select a signing keyfile before sending a file.");
+        } else if(request.command==C::tunnel_save) {
+            const auto* item=p.current();
+            if(!item||item->id!=request.item||!item->message.save_allowed())throw Error("Selected content changed or unverified.");
+            write_new_file(result.value,item->message.bytes);
+            p.status("Verified content saved.");
+        } else {
+            const bool generate=request.command==C::tunnel_generate_key;
+            p.status(generate?"Generating a Fast-compatible signing keyring…":"Checking keyfile…");
+            p.launch(request.command,[&p,result=std::move(result),generate](std::stop_token stop) {
+                Impl::KeyResult r;
+                r.path=result.value;r.generated=generate;r.completion=result.track_completion?result.id:0;
+                try {
+                    if(generate) {
+                        KeyfileGenerationOptions options;
+                        if(p.allow_radio)options.audio=audio::keyfile_audio_source("default",false);
+                        options.allow_audio_fallback=true;options.stop=stop;
+                        r.warning=tunnel::create_keys(path(r.path),{"Tunnel"},{},options).warning;
+                    }
+                    if(stop.stop_requested())throw Error("Key selection cancelled.");
+                    r.groups=tunnel::load_groups(path(r.path));
+                }catch(const std::exception& e){r.error=e.what();}
+                std::lock_guard lock(p.mutex);p.updates.key=std::move(r);
+            });
+            return;
+        }
+    } catch(const std::exception& e) {error=e.what();p.status(error);}
+    if(result.track_completion)p.completions.push_back({result.id,error});
+    p.refresh();
+}
+std::uint64_t Controller::revision() const {return impl_->revision;}
+BitmapSource Controller::bitmap(ui::Bitmap id) const {
+    return id==ui::Bitmap::tunnel_map?impl_->sky:impl_->waterfall.bitmap();
+}
+std::string Controller::caption(ui::Bitmap id) const {
+    if(id==ui::Bitmap::tunnel_map)return "Tunnel LEO · geometric horizon · relay availability unconfirmed";
+    return "Bell 202 · 1200 / 2200 Hz · CPU · 48 kHz audio";
+}
+}

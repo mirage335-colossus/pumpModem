@@ -1,0 +1,196 @@
+#include "screen.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+namespace datapump::gui::tunnel_ui {
+using namespace ui;
+
+namespace {
+constexpr int design_width=1200,design_height=724;
+constexpr auto regular_page=Page::tunnel_satellite;
+constexpr auto live_page=Page::tunnel_live;
+
+struct Screen {
+    std::vector<Control> controls;
+    std::vector<Rect> cells;
+};
+
+Control make(Kind kind,Field field,Command command,Bitmap bitmap,Page page,
+             const char* label,const char* help="") {
+    Control c{kind,field,command,bitmap,page,0,label};
+    c.scope=ScreenScope::shared;
+    c.slot=Slot::none;
+    c.help=help;
+    c.purpose=kind==Kind::action?ControlPurpose::operation:
+        kind==Kind::bitmap||kind==Kind::list?ControlPurpose::presentation:
+        kind==Kind::text?ControlPurpose::content:ControlPurpose::operating_parameter;
+    return c;
+}
+Control setting(Kind kind,Field field,Page page,const char* label,const char* help="") {
+    return make(kind,field,Command::none,Bitmap::none,page,label,help);
+}
+Control action(Command command,Page page,const char* label,const char* help="") {
+    return make(Kind::action,Field::count,command,Bitmap::none,page,label,help);
+}
+Control plot(Bitmap bitmap,Field field,Page page,const char* label,const char* help) {
+    auto c=make(Kind::bitmap,field,Command::none,bitmap,page,label,help);
+    c.hide_label=true;
+    return c;
+}
+Control readout(Field field,Page page,const char* label) {
+    auto c=setting(Kind::text,field,page,label);
+    c.read_only=true;c.multiline=true;c.scrollable=true;c.byte_limit=8192;
+    return c;
+}
+
+const Screen& definitions() {
+    static const Screen data=[] {
+        Screen out;
+        auto add=[&](Control c,Rect cell) {
+            c.row=static_cast<unsigned>(cell.y);
+            c.unslotted_height=cell.h;
+            out.controls.push_back(c);
+            out.cells.push_back(cell);
+        };
+        auto field=[&](Kind k,Field f,Page p,Rect r,const char* label,const char* help="") {
+            add(setting(k,f,p,label,help),r);
+        };
+        auto button=[&](Command cmd,Page p,Rect r,const char* label,const char* help="") {
+            add(action(cmd,p,label,help),r);
+        };
+
+        // Satellite: generous row gaps leave room for labels above each control.
+        field(Kind::text,Field::tunnel_channel,regular_page,{0,24,282,28},"Channel",
+              "Editable group channel: 0 (default), 1–10, Suggest, or one to five lowercase letters or digits. It separates key derivation; it is not a private address.");
+        button(Command::tunnel_suggest_channel,regular_page,{290,24,132,28},"Suggest");
+        field(Kind::choice,Field::tunnel_key,regular_page,{430,24,184,28},"Key entry");
+        field(Kind::text,Field::tunnel_key_path,regular_page,{622,24,204,28},"Keyfile path");
+        out.controls.back().read_only=true;
+        button(Command::tunnel_open_key,regular_page,{834,24,132,28},"Open keyfile…");
+        button(Command::tunnel_generate_key,regular_page,{974,24,134,28},"Generate key…");
+
+        field(Kind::choice,Field::tunnel_target,regular_page,{0,88,272,28},"Target / tracking",
+              "Auto follows supported visible Tunnel targets. Targets include ISS 145, ISS 437, SONATE-2 and AO-129. No ground digipeater has been verified for this list. Unsupported rate dividers are disabled for each satellite.");
+        field(Kind::choice,Field::tunnel_divider,regular_page,{280,88,150,28},"Rate divider");
+        field(Kind::choice,Field::tunnel_power,regular_page,{438,88,128,28},"TX power");
+        field(Kind::choice,Field::tunnel_downlink_loss,regular_page,{574,88,146,28},"Downlink loss");
+        field(Kind::choice,Field::tunnel_gain,regular_page,{728,88,136,28},"Downlink gain");
+        field(Kind::choice,Field::tunnel_margin,regular_page,{872,88,144,28},"Margin");
+        field(Kind::choice,Field::tunnel_indoor,regular_page,{1024,88,168,28},"Indoor loss");
+
+        field(Kind::text,Field::tunnel_callsign,regular_page,{0,152,180,28},"Station callsign");
+        field(Kind::text,Field::tunnel_latitude,regular_page,{188,152,144,28},"Latitude");
+        field(Kind::text,Field::tunnel_longitude,regular_page,{340,152,144,28},"Longitude");
+        field(Kind::choice,Field::tunnel_pass_use,regular_page,{492,152,196,28},"Pass use");
+        field(Kind::choice,Field::tunnel_source,regular_page,{696,152,170,28},"Source",
+              "Simulation uses the virtual receiver and channel. Live uses the approved local receiver and transmitter.");
+        field(Kind::choice,Field::tunnel_spread,regular_page,{874,152,168,28},"Simulation spread");
+        field(Kind::toggle,Field::tunnel_approved_live,regular_page,{1050,152,142,28},"Approved live",
+              "Confirm relay activation and permission for this traffic and power. Check restrictions on encrypted content. Each send disarms this approval. Long transfers pause for new approval at each pass.");
+
+        add(plot(Bitmap::tunnel_map,Field::tunnel_map,regular_page,"Tunnel map",
+                 "Tunnel satellites and verified ground digipeaters. The station marker uses the entered latitude and longitude."),
+            {0,198,502,206});
+        add(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,regular_page,"Receiver waterfall",
+                 "At 5x or slower, show the high-sensitivity search waterfall; faster rates use the synchronous receiver view."),
+            {0,440,502,228});
+        auto message=setting(Kind::text,Field::tunnel_message,regular_page,"Message");
+        message.multiline=true;message.scrollable=true;message.tab_navigation=true;
+        message.submit=Command::tunnel_transmit;message.byte_limit=65536;
+        add(message,{520,216,672,108});
+        auto attachment=setting(Kind::text,Field::tunnel_attachment,regular_page,"Attachment");
+        attachment.read_only=true;add(attachment,{520,358,474,28});
+        button(Command::tunnel_attach_file,regular_page,{1002,358,190,28},"Attach file…");
+        button(Command::tunnel_use_text,regular_page,{520,404,110,28},"Use text");
+        button(Command::tunnel_listen,regular_page,{638,404,112,28},"Listen/stop");
+        button(Command::tunnel_transmit,regular_page,{758,404,120,28},"Transmit");
+        button(Command::tunnel_transmit_noise,regular_page,{886,404,156,28},"Transmit noise");
+        button(Command::tunnel_cancel,regular_page,{1050,404,142,28},"Cancel");
+        auto status=readout(Field::tunnel_status,regular_page,"Status");
+        status.hide_label=true;add(status,{520,466,672,42});
+        auto rate=setting(Kind::text,Field::tunnel_rate,regular_page,"Effective rate");
+        rate.read_only=true;rate.hide_label=true;add(rate,{520,526,672,28});
+        auto received=setting(Kind::list,Field::tunnel_received,regular_page,"Received messages");
+        received.list_row_height=36;received.follow_tail=true;received.reveal_selection=true;
+        received.empty_text="No received messages";
+        add(received,{520,580,352,36});
+        auto files=setting(Kind::list,Field::tunnel_files,regular_page,"Received files");
+        files.list_row_height=30;files.empty_text="No received files";files.reveal_selection=true;
+        add(files,{520,642,352,33});
+        button(Command::tunnel_save,regular_page,{520,680,148,28},"Save selected…");
+        field(Kind::choice,Field::tunnel_volume,regular_page,{1046,690,146,28},"TX Volume");
+        add(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,regular_page,"CPU utilization",
+                 "Receiver CPU assignment and utilization."),{888,560,146,108});
+        add(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,regular_page,"GPU utilization",
+                 "Receiver GPU assignment and utilization."),{1046,560,146,108});
+
+        // Developer Live / Test retains monitoring while a selected draft is sent.
+        auto dev=[&](Control c,Rect r) {c.developer_only=true;add(c,r);};
+        auto live_field=[&](Kind k,Field f,Rect r,const char* label,const char* help="") {
+            dev(setting(k,f,live_page,label,help),r);
+        };
+        auto live_action=[&](Command c,Rect r,const char* label,const char* help="") {
+            dev(action(c,live_page,label,help),r);
+        };
+        live_field(Kind::choice,Field::tunnel_target,{0,24,260,28},"Target");
+        live_field(Kind::choice,Field::tunnel_divider,{268,24,154,28},"Rate divider");
+        live_field(Kind::toggle,Field::tunnel_test_to_fail,{430,24,156,28},"Test to fail");
+        live_field(Kind::toggle,Field::tunnel_monitor_echo,{594,24,198,28},"Decode live echoes",
+                   "Developer testing keeps receive enabled through the final delayed simplex echo. Ordinary TX blanks its local echo window. Reception never triggers a transmission.");
+        live_field(Kind::toggle,Field::tunnel_approved_live,{800,24,194,28},"Approved live");
+        live_action(Command::tunnel_listen,{1002,24,190,28},"Listen/stop");
+        live_action(Command::tunnel_suite_sonate2,{0,88,162,30},"Test SONATE-2",
+                    "Run each supported rate divider and at least ten downlink-loss points across shortest, 10%, 25%, 50% and 75% pass use.");
+        live_action(Command::tunnel_suite_ao129,{170,88,162,30},"Test AO-129");
+        live_action(Command::tunnel_suite_iss,{340,88,162,30},"Test ISS");
+        live_action(Command::tunnel_suite_all,{510,88,162,30},"Test all targets");
+        live_action(Command::tunnel_suite_stop,{680,88,126,30},"Stop tests");
+        live_field(Kind::choice,Field::tunnel_spread,{814,88,176,30},"Spread");
+        live_field(Kind::choice,Field::tunnel_source,{998,88,194,30},"Source");
+        auto live_message=setting(Kind::text,Field::tunnel_message,live_page,"Message draft");
+        live_message.multiline=true;live_message.scrollable=true;live_message.tab_navigation=true;
+        live_message.submit=Command::tunnel_transmit;live_message.byte_limit=65536;
+        dev(live_message,{0,152,548,102});
+        live_action(Command::tunnel_transmit,{0,272,130,28},"Transmit");
+        live_action(Command::tunnel_transmit_noise,{138,272,160,28},"Transmit noise");
+        live_action(Command::tunnel_cancel,{306,272,112,28},"Cancel");
+        auto live_status=readout(Field::tunnel_status,live_page,"Live status");
+        live_status.hide_label=true;dev(live_status,{0,334,548,52});
+        auto results=readout(Field::tunnel_suite_results,live_page,"Test suite results");
+        results.byte_limit=fast_suite_log_byte_limit;
+        dev(results,{0,420,680,248});
+        dev(plot(Bitmap::tunnel_waterfall,Field::tunnel_waterfall,live_page,"Test waterfall",
+                 "Waterfall for the selected live or simulation test."),{694,152,498,322});
+        dev(plot(Bitmap::tunnel_cpu,Field::tunnel_cpu_plot,live_page,"CPU utilization",
+                 "Test receiver CPU assignment and utilization."),{694,488,242,180});
+        dev(plot(Bitmap::tunnel_gpu,Field::tunnel_gpu_plot,live_page,"GPU utilization",
+                 "Test receiver GPU assignment and utilization."),{950,488,242,180});
+        return out;
+    }();
+    return data;
+}
+}
+
+Rect bounds(const Control& c,Rect page) {
+    const auto& data=definitions();
+    auto it=std::find_if(data.controls.begin(),data.controls.end(),[&](const auto& item){return &item==&c;});
+    if(it==data.controls.end())it=std::find_if(data.controls.begin(),data.controls.end(),[&](const auto& item) {
+        return item.page==c.page&&item.kind==c.kind&&item.field==c.field&&
+               item.command==c.command&&item.bitmap==c.bitmap&&item.label==c.label;
+    });
+    if(it==data.controls.end())return {};
+    const auto cell=data.cells[static_cast<std::size_t>(it-data.controls.begin())];
+    const int gw=std::max(0,page.w-16),gh=std::max(design_height,page.h);
+    const auto x=[&](int v){return static_cast<int>(std::int64_t(v)*gw/design_width);};
+    const auto y=[&](int v){return static_cast<int>(std::int64_t(v)*gh/design_height);};
+    const int h=cell.h<=30?cell.h:y(cell.y+cell.h)-y(cell.y);
+    return {page.x+8+x(cell.x),page.y+y(cell.y),
+            std::max(0,x(cell.x+cell.w)-x(cell.x)-8),h};
+}
+
+bool owns(Field f) {return f>=Field::tunnel_channel&&f<=Field::tunnel_monitor_echo;}
+bool owns(Command c) {return c>=Command::tunnel_suggest_channel&&c<=Command::tunnel_suite_stop;}
+const std::vector<Control>& screen() {return definitions().controls;}
+}

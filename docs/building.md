@@ -479,6 +479,13 @@ component checks described below. The [retirement record](robust-retirement.md)
 maps surviving test coverage. Historical Robust results retain their original
 source and device scope.
 
+### Satellite Tunnel
+
+Use `./build.sh test tunnel` for native payload, receiver, security, interrupted
+stream, planning, simulated radio, observation and GUI tests. See the
+[Satellite Tunnel guide](satellite-tunnel.md#simulation-and-evidence) for the
+additional developer grid and equal-airtime comparison.
+
 ### Fast modem
 
 Normal Fast tests assure functionality across supported configurations, using

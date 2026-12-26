@@ -1,0 +1,292 @@
+#include "radio.hpp"
+#include "datapump/audio.hpp"
+#include "datapump/satellite/uplink.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+namespace datapump::gui::tunnel_ui {
+namespace {
+using namespace std::chrono;
+void check_stop(std::stop_token token) {
+    if(token.stop_requested())throw std::runtime_error("Satellite Tunnel radio cancelled");
+}
+double dial(double hz) {
+    if(!satellite::civ_dial_hz(hz))throw std::runtime_error("Invalid Satellite Tunnel radio dial");
+    return std::round(hz);
+}
+RadioTuning tuning(RadioTuning value) {
+    return {dial(value.rx_hz),dial(value.tx_hz)};
+}
+double utc_now() {
+    return duration<double>(system_clock::now().time_since_epoch()).count();
+}
+}
+
+struct Radio::Impl {
+    matrix_ui::SatelliteHardware hardware;
+    TransportFactory transport;
+    matrix_ui::Ic7100Usb usb;
+    std::unique_ptr<satellite::Rig> rig;
+    satellite::RigPlan plan;
+    bool configured=false;
+    std::jthread capture;
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    std::deque<RadioBlock> queue;
+    std::size_t queued=0;
+    std::exception_ptr capture_error;
+    bool capture_ready=false,capture_finished=false,suppress=false,pending_gap=true;
+    double capture_dial=0;
+    static constexpr std::size_t queue_limit=4*radio_sample_rate;
+
+    Impl(matrix_ui::SatelliteHardware hw,TransportFactory tf):hardware(std::move(hw)),transport(std::move(tf)) {
+        hardware.use_local_defaults();
+    }
+    void paired() {
+        const auto current=hardware.discover(usb.port,usb.serial);
+        if(!current||current.serial.empty())
+            throw std::runtime_error(current.error.empty()?"Paired IC-7100 USB audio unavailable":current.error);
+        if(usb&&current!=usb)throw std::runtime_error("IC-7100 USB station changed during Satellite Tunnel");
+        // The capture provider borrows usb.pcm for its open lifetime. Never
+        // rewrite even an equal endpoint string while that owner is running.
+        if(!usb)usb=current;
+        if(!rig)rig=transport?std::make_unique<satellite::Rig>(transport()):std::make_unique<satellite::Rig>(usb.port);
+    }
+    void clear_locked() {
+        queue.clear();queued=0;pending_gap=true;
+    }
+    void discard(bool value) {
+        std::lock_guard lock(mutex);
+        suppress=value;
+        clear_locked();
+    }
+    void capture_ok() {
+        std::lock_guard lock(mutex);
+        if(capture_error)std::rethrow_exception(capture_error);
+        if(capture_finished)throw std::runtime_error("Satellite Tunnel capture stopped unexpectedly");
+    }
+    void tune(satellite::RigPlan next,std::stop_token token) {
+        check_stop(token);
+        paired();
+        // Small same-mode Doppler steps preserve the AFSK audio stream.
+        // Resetting the decoder at every correction would make a long
+        // divided-rate block impossible to collect across a pass.
+        const bool changed=!configured||next.profile!=plan.profile||
+            std::abs(next.rx_dial_hz-plan.rx_dial_hz)>=1000.;
+        if(changed)discard(true);
+        try {
+            const auto error=rig->tune(next);
+            if(!error.empty())throw std::runtime_error(error);
+            plan=next;configured=true;
+            std::lock_guard lock(mutex);
+            capture_dial=next.rx_dial_hz;
+            suppress=false;
+        } catch(...) {
+            discard(true);
+            throw;
+        }
+        check_stop(token);
+    }
+    void ensure_capture(std::stop_token token) {
+        check_stop(token);
+        if(!capture.joinable()) {
+            capture=std::jthread([this](std::stop_token stop) {
+                try {
+                    audio::Options options;
+                    options.exclusive=true;
+                    options.minimum_hardware_rate=radio_sample_rate;
+                    options.capture_channels=audio::ChannelMode::left_mono;
+                    options.request_capture_timing=true;
+                    std::optional<audio::TimePrediction> timestamp;
+                    options.capture_timing=[&](const auto& stamp){timestamp=stamp;};
+                    options.capture_discontinuity=[this] {
+                        std::lock_guard lock(mutex);
+                        clear_locked();
+                    };
+                    audio::capture(radio_sample_rate,usb.pcm,[&](std::span<const float> pcm) {
+                        double first=utc_now()-double(pcm.size())/radio_sample_rate;
+                        if(timestamp&&timestamp->quality!=audio::TimingQuality::unavailable&&
+                           std::isfinite(double(timestamp->utc_seconds))&&
+                           timestamp->utc_seconds>=first-2&&timestamp->utc_seconds<=first+.1)
+                            first=double(timestamp->utc_seconds);
+                        timestamp.reset();
+                        std::lock_guard lock(mutex);
+                        if(stop.stop_requested())return false;
+                        if(suppress||pcm.empty())return true;
+                        if(pcm.size()>queue_limit-queued)
+                            throw std::runtime_error("Satellite Tunnel RX backlog exceeded four-second audio queue");
+                        RadioBlock block{first,capture_dial,pending_gap,{pcm.begin(),pcm.end()}};
+                        pending_gap=false;
+                        queued+=pcm.size();queue.push_back(std::move(block));
+                        ready.notify_all();
+                        return true;
+                    },stop,[this](const audio::StreamFormat& format) {
+                        if(format.logical_rate!=radio_sample_rate||format.hardware_rate<radio_sample_rate||
+                           !(format.usable_passband_hz>=2700))
+                            throw std::runtime_error("Satellite Tunnel requires paired 48 kHz USB audio");
+                        std::lock_guard lock(mutex);
+                        capture_ready=true;ready.notify_all();
+                    },options);
+                } catch(...) {
+                    std::lock_guard lock(mutex);
+                    capture_error=std::current_exception();
+                }
+                std::lock_guard lock(mutex);
+                capture_finished=true;ready.notify_all();
+            });
+        }
+        const auto deadline=steady_clock::now()+seconds(7);
+        std::unique_lock lock(mutex);
+        ready.wait_until(lock,token,deadline,[this]{return capture_ready||capture_error||capture_finished;});
+        check_stop(token);
+        if(capture_error)std::rethrow_exception(capture_error);
+        if(capture_finished)throw std::runtime_error("Satellite Tunnel capture stopped unexpectedly");
+        if(!capture_ready)throw std::runtime_error("Satellite Tunnel USB capture startup timed out");
+    }
+    RadioBlock receive(double hz,std::size_t max_samples,std::stop_token token,bool usb_data) {
+        check_stop(token);
+        if(!max_samples||max_samples>radio_max_receive_samples)
+            throw std::runtime_error("Satellite Tunnel receive block must contain 1..48000 samples");
+        const auto frequency=dial(hz);
+        auto next=plan;
+        if(!configured||usb_data||plan.profile!=satellite::RigProfile::tunnel_fm_data) {
+            next={};
+            next.profile=usb_data?satellite::RigProfile::data:satellite::RigProfile::tunnel_fm_data;
+            next.receive_only=true;
+            next.wide_rx=usb_data;
+        }
+        next.rx_dial_hz=frequency;
+        tune(next,token);
+        ensure_capture(token);
+        std::unique_lock lock(mutex);
+        ready.wait(lock,token,[this]{return !queue.empty()||capture_error||capture_finished;});
+        check_stop(token);
+        if(capture_error)std::rethrow_exception(capture_error);
+        if(queue.empty())throw std::runtime_error("Satellite Tunnel capture stopped unexpectedly");
+        auto& front=queue.front();
+        const auto count=std::min(max_samples,front.pcm.size());
+        RadioBlock result{front.start_utc,front.rx_hz,front.discontinuity,{front.pcm.begin(),front.pcm.begin()+count}};
+        queued-=count;
+        if(count==front.pcm.size())queue.pop_front();
+        else {
+            front.pcm.erase(front.pcm.begin(),front.pcm.begin()+count);
+            front.start_utc+=double(count)/radio_sample_rate;
+            front.discontinuity=false;
+        }
+        return result;
+    }
+    void stop() {
+        if(capture.joinable()) {
+            capture.request_stop();ready.notify_all();capture.join();
+        }
+        std::string error;
+        if(rig) {
+            try {error=rig->release();}
+            catch(const std::exception& e) {error=e.what();}
+            rig.reset();
+        }
+        configured=false;
+        {
+            std::lock_guard lock(mutex);
+            clear_locked();capture_error={};capture_ready=false;capture_finished=false;suppress=false;
+        }
+        if(!error.empty())throw std::runtime_error("Check IC-7100. Satellite Tunnel radio restoration unconfirmed: "+error);
+    }
+};
+
+Radio::Radio(matrix_ui::SatelliteHardware hardware,TransportFactory transport):
+    impl_(std::make_unique<Impl>(std::move(hardware),std::move(transport))) {}
+Radio::~Radio() {try {stop();}catch(...) {}}
+void Radio::stop() {impl_->stop();}
+void Radio::pause_receive() {impl_->discard(true);}
+RadioBlock Radio::receive(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,false);}
+RadioBlock Radio::receive_usb(double hz,std::size_t count,std::stop_token stop) {return impl_->receive(hz,count,stop,true);}
+
+void Radio::transmit(RadioTuning requested,unsigned percent,std::span<const float> pcm,
+                     bool approved,std::stop_token token,std::function<RadioTuning()> doppler,
+                     std::function<bool()> still_authorized) {
+    check_stop(token);
+    if(!approved)throw std::runtime_error("Satellite Tunnel transmission requires explicit operator approval");
+    requested=tuning(requested);
+    if(!percent||percent>100)throw std::runtime_error("Satellite Tunnel RF power must be 1..100 percent");
+    if(pcm.empty()||pcm.size()>radio_max_transmit_samples||
+       std::ranges::any_of(pcm,[](float value){return !std::isfinite(value)||std::abs(value)>1;}))
+        throw std::runtime_error("Invalid Satellite Tunnel 48 kHz transmit PCM block");
+    auto& s=*impl_;
+    satellite::RigPlan plan;
+    plan.profile=satellite::RigProfile::tunnel_fm_data;
+    plan.rx_dial_hz=requested.rx_hz;plan.tx_dial_hz=requested.tx_hz;
+    plan.tx_power_watts=satellite::ic7100_power_scale_watts(requested.tx_hz)*percent/100.;
+    // Construct the full split/power once. It remains in RX after this send,
+    // so the delayed echo does not pay another mode/power setup or audio open.
+    s.tune(plan,token);
+    s.ensure_capture(token);
+    s.discard(true);
+    std::exception_ptr failure;
+    std::string release_error;
+    std::size_t position=0;
+    bool keyed=false;
+    try {
+        const auto playback=s.hardware.playback(s.usb);
+        if(playback.muted)throw std::runtime_error("IC-7100 USB playback is muted");
+        audio::Options options;
+        options.exclusive=true;
+        options.minimum_hardware_rate=radio_sample_rate;
+        options.interactive_playback=true;
+        options.playback_discontinuity=[](const std::string& reason) {
+            throw std::runtime_error("Satellite Tunnel playback discontinuity: "+reason);
+        };
+        audio::playback(radio_sample_rate,s.usb.pcm,[&](std::span<float> output) {
+            check_stop(token);
+            s.capture_ok();
+            if(!keyed)throw std::runtime_error("Satellite Tunnel playback started before verified PTT");
+            if(position==pcm.size())return std::size_t{0};
+            const auto count=std::min(output.size(),pcm.size()-position);
+            std::copy_n(pcm.begin()+position,count,output.begin());
+            position+=count;
+            return count;
+        },token,[&](const audio::StreamFormat& format) {
+            check_stop(token);
+            if(format.logical_rate!=radio_sample_rate||format.hardware_rate<radio_sample_rate||
+               !(format.usable_passband_hz>=2700)||keyed)
+                throw std::runtime_error("Satellite Tunnel requires one paired 48 kHz USB playback stream");
+            s.paired();
+            if(doppler) {
+                const auto corrected=tuning(doppler());
+                if(satellite::ic7100_power_group(corrected.rx_hz)!=satellite::ic7100_power_group(requested.rx_hz)||
+                   satellite::ic7100_power_group(corrected.tx_hz)!=satellite::ic7100_power_group(requested.tx_hz))
+                    throw std::runtime_error("Satellite Tunnel Doppler correction changed radio band");
+                plan.rx_dial_hz=corrected.rx_hz;plan.tx_dial_hz=corrected.tx_hz;
+                s.tune(plan,token);
+                s.discard(true);
+            }
+            const auto error=s.rig->key_transmit([&] {
+                return !token.stop_requested()&&(!still_authorized||still_authorized());
+            });
+            if(!error.empty())throw std::runtime_error(error);
+            keyed=true;
+        },audio::ChannelMode::stereo,options);
+        check_stop(token);
+        if(!keyed||position!=pcm.size())throw std::runtime_error("Satellite Tunnel playback incomplete");
+    } catch(...) {failure=std::current_exception();}
+    // The rig owns uncertain key attempts too. Always finish, including when
+    // the output open, on_format, key acknowledgement or source callback fails.
+    try {release_error=s.rig->finish_transmit();}
+    catch(const std::exception& error) {release_error=error.what();}
+    if(release_error.empty())s.discard(false);
+    if(!release_error.empty()) {
+        std::string cause;
+        if(failure)try {std::rethrow_exception(failure);}catch(const std::exception& error){cause=std::string(error.what())+" · ";}
+        throw std::runtime_error(cause+"Check IC-7100. Satellite Tunnel PTT release unconfirmed: "+release_error);
+    }
+    if(failure)std::rethrow_exception(failure);
+}
+}

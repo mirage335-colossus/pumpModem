@@ -9,7 +9,7 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Screensaver**, **Fast Modem**, **Matrix Modem**,
+The Modem dropdown offers **Screensaver**, **Fast Modem**, **Satellite Tunnel**, **Matrix Modem**,
 **Satellite Modem**, **Legacy Modem**, **Satellite Radiotellegraphy** and
 **Legacy Monitor**, in that order. Developer mode appends
 [Satellite Recovery](satellite-recovery.md) as the last explicit choice.
@@ -45,6 +45,11 @@ separate controls. It excludes received messages, attachments,
 signatures, trust decisions and sender metadata. The optional
 [GNSS-community file](legacy-world-map.md#optional-gnss-community-file)
 has its own independent permission.
+
+[Satellite Tunnel](satellite-tunnel.md) opens directly on Satellite. It starts in
+Simulation and has a separate Developer-only Live / Test page. Its independent
+radio session requires the previous modem to release its devices. Leaving
+Tunnel disarms pending transmissions and releases the radio.
 
 Fast, Matrix and Legacy open their respective Consoles. Satellite Modem
 opens Matrix Satellite and Satellite Radiotellegraphy opens Legacy Satellite

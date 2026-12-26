@@ -545,10 +545,11 @@ struct Rig::Impl {
         // IC-7100 advanced manual 20-5 / 20-7. USB-D and speech use
         // distinct modulation inputs. Preserve the calibrated USB drive.
         const auto requested = plan.profile;
-        const bool data = requested == RigProfile::data || console_data(requested);
+        const bool tunnel = requested == RigProfile::tunnel_fm_data;
+        const bool data = requested == RigProfile::data || console_data(requested) || tunnel;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
-        const bool ssb = data || requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
+        const bool ssb = (data && !tunnel) || requested == RigProfile::ssb_voice || requested == RigProfile::time_usb;
         Settings next;
         if (ssb) next.push_back({{0x1a,0x03}, {}, {}}); // selected SSB FIL1 IF width
         if (requested != RigProfile::quiet) next.insert(next.end(), {
@@ -557,14 +558,18 @@ struct Rig::Impl {
             {{0x1a,0x05,0,0x85}, {}, {}},          // ACC/USB AF output level
             {{0x21,0x01}, {}, {0}},                // disable RIT, preserve its stored offset
         });
-        if (data || time) next.insert(next.end(), {
+        if (data || time) {
             // USB-D can inherit speech processing. Prevent suppression
             // of narrow or intermittent signals before USB capture.
-            {{0x16,0x22}, {}, {0}},                // noise blanker
+            // NB and manual notch are unavailable in FM (advanced manual
+            // 5-8 / 5-10). Do not query/write inactive SSB-only controls.
+            if (!tunnel) next.push_back({{0x16,0x22}, {}, {0}});
+            next.insert(next.end(), {
             {{0x16,0x40}, {}, {0}},                // noise reduction
-            {{0x16,0x41}, {}, {0}},                // automatic notch
-            {{0x16,0x48}, {}, {0}}                 // manual notch
-        });
+            {{0x16,0x41}, {}, {0}}                 // automatic notch
+            });
+            if (!tunnel) next.push_back({{0x16,0x48}, {}, {0}});
+        }
         // A slow AGC preserves the modulation envelope of time codes.
         // Borrow the speed selection only, leaving its time constants intact.
         if (time) next.push_back({{0x16,0x12}, {}, {3}});
@@ -757,7 +762,8 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
     if(r.receive_only)return "Receive-only radio session cannot transmit";
-    const bool split=r.profile==RigProfile::data&&r.applied.split==Bytes{1}&&r.power;
+    const bool split=(r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data)&&
+        r.applied.split==Bytes{1}&&r.power;
     const bool simplex=console_data(r.profile)&&!r.power&&
         (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10});
     if((!split&&!simplex)||!r.opened||!r.configured||r.uncertain||r.cat_keyed||r.key_failed)
@@ -841,12 +847,13 @@ std::string Rig::release(bool restore) {
 
 std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool quiet = plan.profile == RigProfile::quiet;
+    const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
-    const bool fm = quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
+    const bool fm = tunnel || quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
     const bool am = plan.profile == RigProfile::console_am || plan.profile == RigProfile::time_am;
     const bool rx_data = plan.profile == RigProfile::time_usb;
-    const bool data = plan.profile == RigProfile::data || simplex_data;
+    const bool data = tunnel || plan.profile == RigProfile::data || simplex_data;
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (plan.wide_rx && plan.profile != RigProfile::data) return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
@@ -946,12 +953,12 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!r.configured) {
         // Take the VFO snapshot after leaving a channel. Command 07 has
         // no memory-write payload and retains the selected A/B VFO.
-        if (!data || console) {
+        if (!data || console || tunnel) {
             if (!r.receiving(end, error)) return fail();
             r.uncertain = true;
             if (!r.set({0x07}, end, error)) return fail();
         }
-        if (!r.read_state(r.original, end, error, data && !console && reopening && !transmitting)) return fail();
+        if (!r.read_state(r.original, end, error, data && !console && !tunnel && reopening && !transmitting)) return fail();
         r.uncertain = false;
         r.applied = r.original;
     } else if (change_rx || change_tx || power_transition || change_power ||

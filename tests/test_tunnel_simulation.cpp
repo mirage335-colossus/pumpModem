@@ -1,0 +1,305 @@
+#include "datapump/tunnel/simulation.hpp"
+#include "datapump/tunnel/symbols.hpp"
+#include "datapump/tunnel/stream.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+using namespace datapump::tunnel;
+namespace {
+void check(bool condition,const char* message) {
+    if(!condition)throw std::runtime_error(message);
+}
+template<class F> void rejected(F&& action,const char* message) {
+    try {action();}catch(const std::invalid_argument&) {return;}
+    throw std::runtime_error(message);
+}
+std::vector<float> tone() {
+    std::vector<float> result(4800);
+    for(std::size_t i=0;i<result.size();++i)
+        result[i]=static_cast<float>(.7*std::cos(2*std::numbers::pi*1200*i/sample_rate));
+    return result;
+}
+void exact_and_delayed() {
+    const auto input=tone();
+    DownlinkConfig config;
+    config.spread=Spread::none;config.add_noise=false;config.reply_delay_seconds=0;
+    const auto clean=simulate_downlink(input,config);
+    check(clean.samples==input,"None channel changed an exact bypass");
+    check(clean.telemetry.propagation_tail_samples==0&&clean.telemetry.noise_variance==0,
+          "None channel reported nonexistent effects");
+    config.reply_delay_seconds=.125;
+    const auto delayed=simulate_downlink(input,config);
+    check(delayed.samples.size()==input.size()+6000&&
+          delayed.telemetry.reply_delay_samples==6000,"simplex reply delay lost samples");
+    check(std::ranges::all_of(std::span(delayed.samples).first(6000),
+                            [](float x){return x==0;})&&
+          std::equal(input.begin(),input.end(),delayed.samples.begin()+6000),
+          "delayed simplex reply changed its waveform");
+    check(delayed.telemetry.source_samples==input.size()&&
+          delayed.telemetry.output_samples==delayed.samples.size(),"channel sample telemetry");
+}
+void link_budget_and_noise() {
+    const auto input=tone();
+    DownlinkConfig config;
+    config.spread=Spread::none;config.reply_delay_seconds=0;
+    const auto a=simulate_downlink(input,config);
+    const auto again=simulate_downlink(input,config);
+    check(a.samples==again.samples,"seeded simulation was not repeatable");
+    const auto budget=link_budget(config);
+    check(budget.received_power_dbm==-110&&budget.cn0_db_hz==54&&
+          budget.planning_cn0_db_hz==41,"downlink budget or planning reserve was wrong");
+    const double expected=.245*24000*std::pow(10.,-5.4);
+    check(std::abs(a.telemetry.noise_variance/expected-1)<1e-6,
+          "real PCM noise variance used the wrong reference bandwidth");
+    config.loss_db+=10;
+    const auto weaker=simulate_downlink(input,config);
+    check(std::abs(weaker.telemetry.noise_variance/a.telemetry.noise_variance-10)<1e-12,
+          "10 dB loss did not multiply receiver-noise ratio by ten");
+    config.loss_db-=10;config.margin_db=50;
+    check(simulate_downlink(input,config).samples==a.samples,
+          "planning margin incorrectly attenuated physical samples");
+    config.margin_db=13;config.loss_db=110;
+    check(automatic_divider(config)==1,"Auto did not choose the fastest supported route");
+    config.spread=Spread::hf_best;
+    check(automatic_divider(config)==5&&automatic_divider(config,false)==1,
+          "Two-path Auto did not prefer coherent reception where supported");
+    config.spread=Spread::none;
+    config.loss_db=150;
+    check(automatic_divider(config)==100&&!automatic_divider(config,false),
+          "Auto missed a slower supported route or enabled unsupported division");
+    config.loss_db=200;
+    check(!automatic_divider(config),"Auto invented a qualified route below its planning allowance");
+}
+void gaussian_channel_and_limits() {
+    const auto input=tone();
+    DownlinkConfig config;
+    config.add_noise=false;config.reply_delay_seconds=0;
+    const auto faded=simulate_downlink(input,config);
+    check(faded.samples.size()==input.size()+86&&
+          faded.telemetry.propagation_tail_samples==86,
+          "HF Best lost analytic-filter or delayed-ray tails");
+    check(faded.telemetry.delay_spread_ms==.5&&faded.telemetry.doppler_width_hz==.1,
+          "HF Best did not report its actual configured law");
+    check(faded.samples!=input&&faded.samples==simulate_downlink(input,config).samples,
+          "HF Best was bypassed or reset its seed");
+    config.seed=2;
+    check(faded.samples!=simulate_downlink(input,config).samples,
+          "HF Best ignored its independent realization seed");
+    const std::vector<float> impulse{1};
+    const auto tail=simulate_downlink(impulse,config);
+    check(tail.samples.size()==87&&tail.samples.back()!=0,
+          "HF Best discarded its final nonzero delayed filter response");
+    config.loss_db=std::numeric_limits<double>::quiet_NaN();
+    rejected([&]{simulate_downlink(input,config);},"channel accepted nonfinite loss");
+    config=DownlinkConfig{};
+    auto nonfinite=input;nonfinite[13]=std::numeric_limits<float>::infinity();
+    rejected([&]{simulate_downlink(nonfinite,config);},"channel accepted nonfinite audio");
+    config.spread=static_cast<Spread>(99);
+    rejected([&]{simulate_downlink(input,config);},"channel accepted an unknown spread");
+    std::stop_source stop;
+    stop.request_stop();
+    config=DownlinkConfig{};
+    const auto cancelled=simulate_downlink(input,config,stop.get_token());
+    check(cancelled.telemetry.cancelled&&cancelled.samples.empty(),
+          "channel ignored cancellation");
+}
+void continuous_scenarios() {
+    const auto input=tone();
+    auto whole=input;whole.insert(whole.end(),input.begin(),input.end());
+    DownlinkConfig config;
+    config.add_noise=false;config.reply_delay_seconds=0;
+    config.fade_period_seconds=7;config.fade_min_power=.1;
+    const auto uninterrupted=simulate_downlink(whole,config);
+    config.scenario_time_seconds=input.size()/double(sample_rate);
+    const auto continuation=simulate_downlink(input,config);
+    // Skip the independent analytic-filter boundary. The physical fading
+    // trajectory must agree on the identical interior waveform and clock.
+    for(std::size_t i=87;i<input.size();++i)
+        check(std::abs(continuation.samples[i]-uninterrupted.samples[input.size()+i])<1e-6,
+              "Gaussian/attitude fading restarted between sequential replies");
+    config=DownlinkConfig{};
+    config.spread=Spread::none;config.add_noise=false;config.reply_delay_seconds=0;
+    config.outage_period_seconds=1;config.outage_fraction=.25;
+    const auto blocked=simulate_downlink(input,config);
+    check(blocked.telemetry.outage_samples==input.size()&&
+          std::ranges::all_of(blocked.samples,[](float value){return value==0;}),
+          "declared synthetic outage left a wanted signal present");
+    config.scenario_time_seconds=.5;
+    check(simulate_downlink(input,config).samples==input,
+          "synthetic outage failed to reopen at the continuing pass clock");
+    config.outage_period_seconds=0;config.add_noise=true;config.scenario_time_seconds=0;
+    const auto first=simulate_downlink(input,config);
+    config.scenario_time_seconds=.1;
+    check(first.samples!=simulate_downlink(input,config).samples,
+          "successive replies reused the same receiver-noise draws");
+    configure_relay_channel(config,"sonate-2");
+    check(std::abs(config.relay_power_dbm-26.98970004336)<1e-9&&
+          config.fade_period_seconds==36&&config.outage_fraction>0,
+          "SONATE scenario lost its declared power or distinct synthetic fade");
+    configure_relay_channel(config,"iss-vhf");
+    check(config.relay_power_dbm==30&&config.fade_period_seconds==90,
+          "ISS scenario silently used the SONATE stress");
+}
+void budgets_and_unavailable_grid() {
+    check(pass_budget(PassUse::shortest,600,5).complete_exchanges==1&&
+          pass_budget(PassUse::percent10,600,5).complete_exchanges==12&&
+          pass_budget(PassUse::percent25,600,5).complete_exchanges==30&&
+          pass_budget(PassUse::percent50,600,5).complete_exchanges==60&&
+          pass_budget(PassUse::percent75,600,5).complete_exchanges==90,
+          "pass-use settings did not preserve their distinct exchange budgets");
+    check(pass_budget(PassUse::shortest,2,5).complete_exchanges==0,
+          "short pass admitted an incomplete delayed exchange");
+    const auto minimum_train=pass_budget(pass_use(10),100,4,10);
+    check(minimum_train.usable_seconds==40&&minimum_train.complete_exchanges==10&&
+          minimum_train.complete_trains==1,
+          "preferred percentage failed to reserve one complete train");
+    const auto too_short=pass_budget(pass_use(75),20,4,10);
+    check(too_short.usable_seconds==20&&too_short.complete_trains==0,
+          "pass budget spent time beyond the actual window to finish a train");
+    rejected([]{pass_use(11);},"pass-use helper accepted an unsupported percentage");
+    SuiteOptions options;
+    options.relay_id="ao-129";
+    const auto unavailable=run_suite(options);
+    check(unavailable.trials.empty()&&unavailable.cases.size()==6*10*2*5,
+          "unsupported target lost mandatory grid rows or fabricated trials");
+    check(std::ranges::all_of(unavailable.cases,[](const auto& row) {
+        return row.outcome==TrialOutcome::unavailable&&!row.trial_id&&!row.detail.empty();
+    }),"unsupported CCSDS target claimed AFSK reception");
+    check(summarize_suite(unavailable).find("0 actual native downlink trials")!=std::string::npos,
+          "suite summary counted unavailable rows as receive trials");
+    options.losses_db.pop_back();
+    rejected([&]{run_suite(options);},"suite accepted fewer than ten loss levels");
+    options=SuiteOptions{};options.relay_id="unknown";
+    rejected([&]{run_suite(options);},"suite accepted a foreign catalog target");
+}
+void accumulated_erasure_projections() {
+    std::vector<std::uint8_t> exchanges(50,1);
+    for(std::size_t i=0;i<exchanges.size();++i) {
+        const auto ordinal=transmission_stripe(5,i).ordinal;
+        if((i<25&&ordinal<7)||(i>=25&&ordinal>=7&&ordinal<14))exchanges[i]=0;
+    }
+    const auto first=project_record_erasures(5,std::span(exchanges).first(25));
+    check(!first.feasible&&first.erased_inner_symbols>record_parity_symbols,"single incomplete sweep invented RS capacity");
+    const auto both=project_record_erasures(5,exchanges);
+    check(both.feasible&&both.complete_repeats==2&&both.observed_record_bytes==600&&
+          both.missing_initialization_coordinates==0&&both.erased_inner_symbols==0,
+          "complementary interrupted repeats did not retain their record bytes");
+    const auto partial=project_record_erasures(5,std::span(exchanges).first(49));
+    check(!partial.feasible&&partial.complete_repeats==1&&partial.exchanges_considered==25&&
+          partial.ignored_partial_exchanges==24&&partial.observed_record_bytes==first.observed_record_bytes,
+          "incomplete final repeat received planning credit");
+
+    std::vector<std::uint8_t> slow(600,1);std::array<std::size_t,600> position{};
+    for(std::size_t i=0;i<slow.size();++i)position[transmission_stripe(100,i).ordinal]=i;
+    for(unsigned copy=0;copy<4;++copy)slow[position[16*copy]]=0;
+    const auto missing_opening=project_record_erasures(100,slow);
+    check(!missing_opening.feasible&&missing_opening.observed_record_bytes==596&&
+          missing_opening.missing_initialization_coordinates==1&&missing_opening.erased_inner_symbols==0,
+          "projection replaced a missing initialization coordinate with inner parity");
+    std::fill(slow.begin(),slow.end(),1);
+    for(unsigned symbol=0;symbol<=record_parity_symbols;++symbol)for(unsigned byte=0;byte<2;++byte)
+        slow[position[64+2*symbol+byte]]=0;
+    check(!project_record_erasures(100,slow).feasible&&
+          project_record_erasures(100,slow).erased_inner_symbols==record_parity_symbols+1,
+          "projection exceeded the 64-symbol RS erasure budget");
+    slow[position[64+2*record_parity_symbols]]=slow[position[65+2*record_parity_symbols]]=1;
+    const auto boundary=project_record_erasures(100,slow);
+    check(boundary.feasible&&boundary.erased_inner_symbols==record_parity_symbols,"projection rejected exact RS erasure boundary");
+    std::vector<std::uint8_t> empty(25,0);
+    const auto absent=project_record_erasures(5,empty);
+    check(!absent.feasible&&absent.observed_record_bytes==0&&
+          absent.missing_initialization_coordinates==16&&absent.erased_inner_symbols==268,
+          "empty pass acquired record evidence");
+    empty[0]=2;
+    rejected([&]{project_record_erasures(5,empty);},"projection accepted nonbinary exchange availability");
+    std::vector<std::uint8_t> excessive(maximum_projected_exchanges+1,1);
+    rejected([&]{project_record_erasures(5,excessive);},"projection accepted unbounded exchange work");
+}
+void interrupted_repeat_pass_case() {
+    SuiteOptions options;options.relay_id="iss-vhf";options.spreads={Spread::none};
+    options.synthetic_relay_scenarios=false;options.channel.add_noise=false;
+    const double exchange=exchange_seconds(1,options.channel.reply_delay_seconds);
+    options.pass_seconds=10*exchange/.75;
+    options.channel.scenario_time_seconds=11.8;
+    options.channel.outage_period_seconds=5*exchange;options.channel.outage_fraction=.17;
+    std::stop_source stop;
+    const auto report=run_suite(options,stop.get_token(),[&](const auto&,auto,auto){stop.request_stop();});
+    check(report.trials.size()==1&&report.cases.size()==5,"interrupted projection fabricated receive trials");
+    const auto& row=report.cases.back();
+    check(row.pass.complete_trains==2&&row.pass.feasible_trains==0&&
+          row.pass.accumulated_record&&row.pass.accumulated_record->feasible&&
+          row.pass.accumulated_record->observed_record_bytes==600,
+          "pass planner required an uninterrupted train instead of accumulated repeat coverage");
+    check(row.outcome==TrialOutcome::received&&row.trial_id==report.trials.front().id,
+          "feasible erasure projection lost the separate shared-stripe observation");
+    check(format_case(row).find("combined erasure-only record feasible")!=std::string::npos&&
+          row.detail.find("not full-record decoding")!=std::string::npos,
+          "pass projection overstated physical full-record reception");
+}
+void actual_native_trial_and_interrupt() {
+    SuiteOptions options;
+    options.relay_id="iss-vhf";options.spreads={Spread::none};
+    std::stop_source stop;
+    std::size_t calls=0;
+    const auto report=run_suite(options,stop.get_token(),
+        [&](const DownlinkTrial& trial,std::size_t completed,std::size_t planned) {
+            ++calls;
+            check(completed==1&&planned==60&&trial.id==1,
+                  "suite progress did not describe actual trial coverage");
+            stop.request_stop();
+        });
+    check(calls==1&&report.cancelled&&report.trials.size()==1&&report.cases.size()==5,
+          "suite cancellation continued executing or fabricated unmeasured cases");
+    const auto& measured=report.trials.front();
+    check(measured.outcome==TrialOutcome::received&&measured.decoded_bytes==stripe_bytes(1),
+          "regenerated-frame native receiver did not recover the strong-link stripe");
+    check(measured.conditional_digital_uplink&&measured.uplink_samples>0&&
+          measured.downlink_samples>0&&measured.channel.output_samples>0&&
+          measured.wall_seconds>0&&measured.peak_owned_bytes>0,
+          "native trial omitted actual waveform or computational telemetry");
+    for(const auto& row:report.cases)
+        check(row.trial_id==measured.id&&row.outcome==TrialOutcome::received,
+              "pass-use row did not retain its shared measured waveform provenance");
+    check(report.cases.front().pass.complete_trains==1&&
+          report.cases.front().pass.stripes_per_train==5&&
+          report.cases.front().pass.complete_exchanges==5&&
+          report.cases.back().pass.complete_exchanges>1,
+          "shared waveform erased the pass-use budget distinction");
+    check(format_case(report.cases.back()).find("Pass use 75%")!=std::string::npos&&
+          format_case(report.cases.back()).find("shared measured trial #1")!=std::string::npos,
+          "pass-use formatting lost the budget or measured-trial provenance");
+    check(format_trial(measured).find("conditional digital uplink")!=std::string::npos&&
+          summarize_suite(report).find("single-stripe")!=std::string::npos,
+          "results overstated uplink or complete-pass qualification");
+    std::stop_source already_stopped;
+    already_stopped.request_stop();
+    const auto none=run_suite(options,already_stopped.get_token());
+    check(none.cancelled&&none.trials.empty()&&none.cases.empty(),
+          "pre-cancelled suite executed receiver work");
+}
+} // namespace
+int main() {
+    try {
+        exact_and_delayed();
+        link_budget_and_noise();
+        gaussian_channel_and_limits();
+        continuous_scenarios();
+        budgets_and_unavailable_grid();
+        accumulated_erasure_projections();
+        interrupted_repeat_pass_case();
+        actual_native_trial_and_interrupt();
+        std::cout<<"Tunnel simulation checks passed\n";
+    }catch(const std::exception& error) {
+        std::cerr<<"Tunnel simulation: "<<error.what()<<'\n';return 1;
+    }
+    return 0;
+}

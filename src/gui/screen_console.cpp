@@ -2,6 +2,7 @@
 #include "fast/screen.hpp"
 #include "legacy/screen.hpp"
 #include "matrix/screen.hpp"
+#include "tunnel/screen.hpp"
 namespace datapump::gui::ui {
 namespace {
 Control shared(Kind kind,Field field,Command command,const char* label,Slot slot,const char* help="") {
@@ -38,6 +39,10 @@ const std::vector<PageDefinition>& pages() {
         {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178,true},
         {Page::matrix_fhss,"matrix-fhss","Matrix FHSS",false,118},
         {Page::matrix_test_suite,"matrix-test-suite","Test Suites",false,112,true,true},
+        {.id=Page::tunnel_satellite,.name="tunnel-satellite",.title="Satellite",
+         .tab_width=96,.scrollable=true},
+        {.id=Page::tunnel_live,.name="tunnel-live",.title="Live / Test",
+         .tab_width=112,.developer_only=true,.scrollable=true},
         {.id=Page::legacy_satellite,.name="legacy-satellite",.title="Satellite",
          .tab_width=96,.scrollable=true},
         {.id=Page::legacy_templates,.name="legacy-templates",.title="Templates",
@@ -80,6 +85,9 @@ const std::vector<Control>& console_screen() {
             [] {auto c=shared(Kind::action,Field::count,Command::matrix_cancel,"Cancel Matrix TX",Slot::clear,
                 "Cancel the scheduled or active Matrix transmission while monitoring it from another modem.");
                 c.instance=1;c.purpose=ControlPurpose::operation;return c;}(),
+            [] {auto c=shared(Kind::action,Field::tunnel_received,Command::tunnel_clear_received,"Clear received",Slot::clear,
+                "Clear received Satellite Tunnel blocks and files.");
+                c.instance=2;c.purpose=ControlPurpose::operation;return c;}(),
             transceiver(Kind::choice,Field::transceiver_radio,Slot::transceiver_radio,"Radio control",
                 "Choose how Data Pump controls the transceiver. This setting is shared across modems."),
             transceiver(Kind::choice,Field::transceiver_mode,Slot::transceiver_mode,"Radio mode",
@@ -110,6 +118,7 @@ const std::vector<Control>& console_screen() {
         const auto& fast=fast_ui::screen();result.insert(result.end(),fast.begin(),fast.end());
         const auto& legacy=legacy_ui::screen();result.insert(result.end(),legacy.begin(),legacy.end());
         const auto& matrix=matrix_ui::screen();result.insert(result.end(),matrix.begin(),matrix.end());
+        const auto& tunnel=tunnel_ui::screen();result.insert(result.end(),tunnel.begin(),tunnel.end());
         // Read-only orbit visualization shares the satellite map widgets with
         // Legacy, but has no radio, audio, or transmit controls.
         auto viewer=[](Kind kind,Field field,Bitmap bitmap,const char* label,const char* help) {

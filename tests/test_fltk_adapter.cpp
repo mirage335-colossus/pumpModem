@@ -1530,11 +1530,12 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==8&&
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==9&&
                 literal_menu_text(choice->text(0))=="Screensaver"&&literal_menu_text(choice->text(1))=="Fast Modem"&&
-                literal_menu_text(choice->text(2))=="Matrix Modem"&&literal_menu_text(choice->text(3))=="Satellite Modem"&&
-                literal_menu_text(choice->text(4))=="Legacy Modem"&&literal_menu_text(choice->text(5))=="Satellite Radiotellegraphy"&&
-                literal_menu_text(choice->text(6))=="Legacy Monitor")return choice;
+                literal_menu_text(choice->text(2))=="Satellite Tunnel"&&
+                literal_menu_text(choice->text(3))=="Matrix Modem"&&literal_menu_text(choice->text(4))=="Satellite Modem"&&
+                literal_menu_text(choice->text(5))=="Legacy Modem"&&literal_menu_text(choice->text(6))=="Satellite Radiotellegraphy"&&
+                literal_menu_text(choice->text(7))=="Legacy Monitor")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -1583,7 +1584,7 @@ void fast_mode_visibility() {
     auto* fast_shift=field_widget.template operator()<NativeInput>("RF shift (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
-    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
+    require(selector->value()==3&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Matrix Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
     app.application.select(ui::Field::fast_mode,"invalid-mode");
@@ -1727,7 +1728,7 @@ void fast_mode_visibility() {
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
         tape_time->value("");tape_time->do_callback();refresh();
-        selector->picked(selector->menu()+2);refresh();
+        selector->picked(selector->menu()+3);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::matrix_min_height&&window->h()>=ui::matrix_min_height,
             "FLTK Matrix transition did not restore its minimum hint and enlarge the compact window");
@@ -2210,14 +2211,14 @@ void fast_mode_visibility() {
                 !modem_tab->visible_r()&&!simulation_tab->visible_r(),
             "FLTK did not restore Console and hide both developer tabs after each viewport pass");
         app.application.toggle(ui::Field::fast_exclusive,false);refresh();
-        selector->picked(selector->menu()+2);refresh();
+        selector->picked(selector->menu()+3);refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="matrix"&&selector->visible_r()&&selector->active_r()&&
             !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::matrix_message_bits).text=="001",
             "Returning from Fast did not restore the native regular interface and source");
         for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Matrix Modem");
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
-    selector->picked(selector->menu()+4);refresh();
+    selector->picked(selector->menu()+5);refresh();
     theme::apply_palette(true);
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
@@ -2291,17 +2292,17 @@ void fast_mode_visibility() {
     app.application.edit(ui::Field::legacy_device,"");
     app.application.edit(ui::Field::legacy_text,"CQ retained");
     app.application.select_page(ui::Page::legacy_map);refresh();
-    selector->picked(selector->menu()+6);
+    selector->picked(selector->menu()+7);
     require(app.application.detached_monitor().has_value()&&
         app.application.page()==ui::Page::legacy_map&&
         app.application.field(ui::Field::legacy_text).text=="CQ retained",
         "Legacy Monitor changed the modem page or draft");
     const auto confirmation_end=Clock::now()+std::chrono::milliseconds(1600);
     while(Clock::now()<confirmation_end)Fl::wait(.005);
-    require(selector->value()==4&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
+    require(selector->value()==5&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
         app.application.detached_monitor().has_value()&&app.application.page()==ui::Page::legacy_map,
         "Legacy Monitor did not restore the selector and retain the page");
-    selector->picked(selector->menu()+6);refresh();
+    selector->picked(selector->menu()+7);refresh();
     require(app.application.detached_monitor().has_value(),"Repeated monitor selection closed the monitor");
     app.application.close_detached_monitor();
     transcript->apply("Received text\nSent text");

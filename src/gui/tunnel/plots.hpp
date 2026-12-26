@@ -1,0 +1,31 @@
+#pragma once
+
+#include "../bitmap.hpp"
+#include "../plot_data.hpp"
+#include "datapump/tunnel/mission.hpp"
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace datapump::gui::tunnel_ui {
+
+// Snapshot of the tunnel relay geometry at a UTC instant. The shared
+// satellite map supplies the ordinary world map, track, footprint and labels.
+BitmapSource map(const tunnel::Mission&, std::string_view relay_id, double utc);
+
+// PCM is 48 kHz mono. `intensive` selects the longer, higher-resolution
+// narrowband view used by the sensitive receiver.
+class Waterfall {
+public:
+    Waterfall();
+    void append(std::span<const float> pcm, bool intensive);
+    void clear();
+    BitmapSource bitmap() const;
+private:
+    plots::SpectrumHistory history_;
+    std::vector<float> pending_;
+    std::size_t frame_samples_ = 0;
+};
+
+} // namespace datapump::gui::tunnel_ui

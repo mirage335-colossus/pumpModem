@@ -1,0 +1,78 @@
+#pragma once
+
+#include "../matrix/ic7100_hardware.hpp"
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <span>
+#include <stop_token>
+#include <vector>
+
+namespace datapump::gui::tunnel_ui {
+
+inline constexpr unsigned radio_sample_rate=48000;
+inline constexpr std::size_t radio_max_receive_samples=radio_sample_rate;
+inline constexpr std::size_t radio_max_transmit_samples=5*radio_sample_rate/2;
+
+struct RadioTuning {
+    double rx_hz=0,tx_hz=0;
+};
+struct RadioBlock {
+    double start_utc=0,rx_hz=0;
+    // A local tune/profile change or PTT interval breaks continuity. This
+    // is never observed silence and cannot establish message completion.
+    bool discontinuity=false;
+    std::vector<float> pcm;
+};
+
+// A control worker serializes all public calls. A separate capture owner
+// keeps the paired codec open and copies into a bounded four-second queue.
+// Neither listening, tuning, reconnecting nor receive content can request TX.
+// No automatic retry or reconnect is performed after an equipment failure.
+class Radio {
+public:
+    using TransportFactory=std::function<std::unique_ptr<satellite::CivTransport>()>;
+    explicit Radio(matrix_ui::SatelliteHardware hardware={},TransportFactory transport={});
+    ~Radio();
+    Radio(const Radio&)=delete;
+    Radio& operator=(const Radio&)=delete;
+
+    // Return the first available mono 48 kHz prefix, up to max_samples
+    // (1..48000). Blocks until input, cancellation or equipment failure.
+    // Opening/tuning uses the rig's bounded transactions; capture startup
+    // has a seven-second deadline. Subsequent polls reuse the open stream.
+    RadioBlock receive(double rx_hz,std::size_t max_samples,std::stop_token={});
+    // Passive wide USB-D observation of narrow/CW satellite beacons. The
+    // next receive()/transmit() explicitly returns the station to FM-D.
+    RadioBlock receive_usb(double dial_hz,std::size_t max_samples,std::stop_token={});
+    // Explicit idle discard between passes/observations. Keeps the paired
+    // codec open, clears queued PCM and never changes PTT. The next receive
+    // or transmit call resumes input; this is not successful reception.
+    void pause_receive();
+
+    // One finite, explicitly operator-approved FM-D transmission. Percent
+    // is the fixed integer RF POWER control, 1..100, independent of unity
+    // PCM gain. The PCM block is mono 48 kHz, finite, within [-1,1], and
+    // at most 2.5 seconds (120000 samples), matching short relay packets.
+    // Optional Doppler correction is resolved once, immediately before PTT,
+    // and may only change dials within their original bands. Dials then stay
+    // fixed throughout this PCM block. The scheduler uses short packets and
+    // updates at each packet boundary.
+    // No serial work blocks PCM or delays unkeying with a background retune.
+    // Capture remains open, discarding keyed input and resuming directly
+    // after confirmed PTT release so a delayed simplex echo can be heard.
+    // Cancellation/error always attempts PTT release; an unconfirmed
+    // physical return to RX is reported as an error and requires inspection.
+    void transmit(RadioTuning,unsigned power_percent,std::span<const float> pcm,
+                  bool operator_approved,std::stop_token={},
+                  std::function<RadioTuning()> doppler={},
+                  std::function<bool()> still_authorized={});
+    // Close capture and release borrowed radio settings. Reports uncertain
+    // restoration. Destruction makes the same cleanup attempt without throwing.
+    void stop();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

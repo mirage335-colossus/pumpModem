@@ -16,7 +16,11 @@ namespace datapump::satellite {
 // sidebands support explicit software PTT and neither controls RF power.
 enum class RigProfile { data, ssb_voice, fm_voice, quiet,
                         console_usb, console_lsb, console_am, console_fm,
-                        time_usb, time_am };
+                        time_usb, time_am,
+                        // Satellite Tunnel's half-duplex FM-D USB audio.
+                        // Split dials permit independent uplink/downlink
+                        // Doppler updates; only explicit key_transmit keys it.
+                        tunnel_fm_data };
 constexpr bool console_data(RigProfile profile) {
     return profile==RigProfile::console_usb||profile==RigProfile::console_lsb;
 }
