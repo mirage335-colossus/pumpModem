@@ -2254,8 +2254,12 @@ history for affected satellites.
 
 When training spans more than two days and the first zero-drag fit fails,
 the shared solver tries the parent’s fixed positive BSTAR up to 0.001
-before the wide phase search. This preserves the independent checks and
-helps when packet observations are days apart.
+before the wide phase search. For high-drag publications above 0.0002
+that retry starts after one day. Four well-sampled training visits can
+support a separate [publication-constrained drag estimate](satellite-tunnel.md#offline-maintenance-checks)
+within 40% of the original value, capped at 0.001. Both later passes
+must improve independently to under 10 Hz RMS. A local fit cannot
+move the original bounds.
 With four training passes spanning at least two days the fitter can also test
 an effective drag term, retaining it only with additional improvement on
 both checks. Two fresh passes can confirm a good trajectory again. Poor

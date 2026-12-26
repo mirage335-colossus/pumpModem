@@ -2,8 +2,11 @@
 #include "datapump/tunnel/transmit.hpp"
 
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/observed.hpp"
 #include "datapump/satellite/gp.hpp"
 #include "gui/tunnel/probe.hpp"
+#include "gui/tunnel/session.hpp"
+#include "tunnel_clock_replay.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,7 +33,6 @@ constexpr double light_km_s = 299792.458;
 constexpr satellite::Site site{30.5052, -97.8203, 240};
 constexpr std::array<double, 13> survey_offsets{
     -60., -50., -40., -30., -20., -10., 0., 10., 20., 30., 40., 50., 60.};
-constexpr std::array<double, 3> probe_offsets{-40., 0., 40.};
 constexpr std::array<unsigned, 3> horizons{30, 90, 365};
 
 void check(bool ok, const char* message) {
@@ -42,10 +44,25 @@ struct Treatment {
     bool beacon = false;
     bool probes = false;
     bool clock_correction = false;
+    bool replay = false;
 };
+constexpr std::array<Treatment, 9> treatments{{
+    {"packet + beacon + clock", true, false, true},
+    {"packet + beacon + probes + clock", true, true, true},
+    {"packet + beacon, no clock", true, false, false},
+    {"packet + beacon + probes, no clock", true, true, false},
+    {"passive packet + clock", false, false, true},
+    {"passive packet, no clock", false, false, false},
+    {"packet + probes + clock", false, true, true},
+    {"packet + beacon + broadcast replay", true, false, false, true},
+    {"passive packet + broadcast replay", false, false, false, true},
+}};
 struct Score {
     unsigned held_out = 0, valid = 0, stale_rejections = 0, misses = 0, probes_sent = 0;
     unsigned late_held_out = 0, late_valid = 0;
+    unsigned offline_probes = 0, returns = 0, lost = 0;
+    unsigned within_packet_lifetime = 0;
+    double latest_packet = 0.;
     double squared_error_hz = 0;
 };
 
@@ -95,21 +112,29 @@ std::vector<satellite::Pass> sampled_passes(const satellite::Orbit& orbit,
     return passes;
 }
 
-void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe,
+void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe, gui::tunnel_ui::ProbeHistory& history,
                      tunnel::Mission& mission, const satellite::Orbit& truth,
-                     const satellite::Pass& pass, std::uint64_t pass_id,
-                     unsigned day, double day0,
-                     std::optional<double> last_observation_utc, std::mt19937_64& draws,
+                     const satellite::Pass& opportunity, std::uint64_t pass_id,
+                     double day0, bool spacecraft_available, std::mt19937_64& draws,
                      double timestamp_error_s, Score& score) {
     using namespace gui::tunnel_ui;
-    const auto forecast = mission.forecast("sonate-2", pass.start_utc + timestamp_error_s, 5., 86400.);
-    const auto make_context = [&](double utc) {
+    // Use the common opportunity only to identify this pass. The local
+    // prediction supplies the actual window and the policy supplies its slots.
+    // Sample at host-clock acquisition, not once just before it when the host
+    // happens to lag UTC by a few milliseconds.
+    const auto forecast = mission.forecast("sonate-2", opportunity.start_utc - 600., 5., 86400.);
+    const auto found = std::ranges::find_if(forecast.passes, [&](const auto& candidate) {
+        return std::abs(candidate.peak_utc - opportunity.peak_utc) < 900.;
+    });
+    if (found == forecast.passes.end()) return;
+    const auto& pass = *found;
+    const auto make_context = [&](double host) {
         ProbeContext c;
+        const double physical = host - timestamp_error_s;
         c.mono_now = ProbeMonoClock::time_point{} +
             std::chrono::duration_cast<ProbeMonoClock::duration>(
-                std::chrono::duration<double>(utc - day0));
-        // UTC is the host's clock reading; monotonic time remains independent.
-        c.utc_now = utc + timestamp_error_s;
+                std::chrono::duration<double>(physical - day0));
+        c.utc_now = host;
         c.pass_start_utc = pass.start_utc;
         c.pass_peak_utc = pass.peak_utc;
         c.pass_end_utc = pass.end_utc;
@@ -117,59 +142,62 @@ void consider_probes(gui::tunnel_ui::MaintenanceProbe& probe,
         c.maintenance_window(forecast);
         c.relay_id = "sonate-2";
         c.callsign = "AB3PI";
-        if (last_observation_utc)
-            c.useful_passive_rf_age_seconds = std::max(0., c.utc_now - *last_observation_utc);
-        c.monitor_age_seconds = std::max(0., c.utc_now - day0);
+        c.useful_passive_rf_age_seconds = history.age(host, mission.last_observation(59112));
+        c.monitor_age_seconds = std::max(0., physical - day0);
         c.live_probe_enabled = c.operator_approval = c.pinned_supported_target = true;
         c.operator_monitoring = true;
-        // Active probes require the production prediction validity gate across
-        // the real pass, not merely a geometric glimpse of the synthetic truth.
-        c.prediction_valid = mission.prediction_valid(59112,
-            pass.start_utc + timestamp_error_s, pass.end_utc + timestamp_error_s);
+        c.prediction_valid = mission.prediction_valid(59112, host, host + 6.);
         return c;
     };
-    const auto first = make_context(pass.start_utc);
-    const auto status = probe.update(first);
+    const auto status = probe.update(make_context(pass.start_utc));
     if (!status.planned) return;
 
     std::bernoulli_distribution return_capture(.46);
-    for (unsigned slot = 0; slot < 3; ++slot) {
-        const double utc = pass.peak_utc + probe_offsets[slot];
-        auto context = make_context(utc);
+    for (unsigned slot = 0; slot < status.planned_utc.size(); ++slot) {
+        const double host = status.planned_utc[slot];
+        const auto context = make_context(host);
         const auto frame = probe.prepare(context, slot);
         if (!frame) continue;
-        // Reserve with the small, explicit synthetic PCM duration. The policy
-        // enforces its monotonic slot, alternating-pass and 1% rolling-duty
-        // limits before this model permits a return observation.
         const std::vector<std::uint8_t> payload(frame->status_text.begin(), frame->status_text.end());
         const auto pcm = tunnel::transmit(frame->callsign, frame->via, payload);
         constexpr double sample_rate_hz = 48000.;
-        const double actual_pcm_seconds = static_cast<double>(pcm.size()) / sample_rate_hz;
-        if (!probe.reserve(context, slot, frame->sequence, actual_pcm_seconds)) continue;
+        const double duration = static_cast<double>(pcm.size()) / sample_rate_hz;
+        if (host + duration + 2. >= pass.end_utc) continue;
+        if (!probe.reserve(context, slot, frame->sequence, duration)) continue;
         ++score.probes_sent;
-        if (!return_capture(draws)) continue;
-        (void)feed_samples(mission, truth, "sonate-2", 145825000., pass.peak_utc,
-                           timestamp_error_s, std::span<const double>(&probe_offsets[slot], 1),
-                           0x51f15eULL + day * 5ULL + slot);
+        history.expect_return(host, host + duration + 2.);
+        // Only the RF model knows about an outage. Even a failed attempt
+        // costs its full slot. Evaluate the delayed echo at physical UTC.
+        if (!spacecraft_available) {
+            ++score.offline_probes;
+            continue;
+        }
+        const std::array delay{duration + 1.};
+        if (return_capture(draws) && feed_samples(mission, truth, "sonate-2", 145825000.,
+                host - timestamp_error_s, timestamp_error_s, delay, 0x51f15eULL + pass_id * 5ULL + slot))
+            ++score.returns;
+        else ++score.lost;
     }
 }
 
-std::array<std::array<Score, 7>, 3> simulate() {
+auto simulate() {
     using namespace datapump::tunnel;
-    const std::array<Treatment, 7> treatments{{
-        // Clocked arms lead so their paired probe/no-probe result is easy to
-        // read. The next two isolate clock correction; the final arm is the
-        // packet-only comparison with and without preventive probing.
-        {"packet + beacon + clock", true, false, true},
-        {"packet + beacon + probes + clock", true, true, true},
-        {"packet + beacon, no clock", true, false, false},
-        {"packet + beacon + probes, no clock", true, true, false},
-        {"passive packet + clock", false, false, true},
-        {"passive packet, no clock", false, false, false},
-        {"packet + probes + clock", false, true, true},
-    }};
-    std::array<Mission, 7> missions;
-    std::array<gui::tunnel_ui::MaintenanceProbe, 7> probe_policies;
+    // One continuous controller run with an extra day for the last
+    // holdout. No RX correction participates in probe authorization.
+    const test::BroadcastClockReplay timing(18, horizons.back()+1);
+    using Capture=gui::tunnel_ui::CaptureClock;
+    std::array<std::optional<Capture>,treatments.size()> timelines;
+    int next_tick=0;
+    std::cout << "366-day broadcast replay: " << timing.steps() << " simulated steps, first at "
+              << timing.first_step_s() << " s, " << timing.host_rms_ms() << " ms host RMS, "
+              << timing.receive_rms_ms() << " ms RX RMS, " << timing.worst_receive_ms()
+              << " ms worst RX, " << timing.jumps() << " RX jumps over 250 ms\n";
+    check(timing.steps() >= 330 && timing.first_step_s() >= 10800 &&
+          timing.receive_rms_ms() < 70. && timing.jumps() < 100 &&
+          timing.receive_rms_ms() < timing.host_rms_ms(), "Broadcast replay lost UTC continuity");
+    std::array<Mission, treatments.size()> missions;
+    std::array<gui::tunnel_ui::MaintenanceProbe, treatments.size()> probe_policies;
+    std::array<gui::tunnel_ui::ProbeHistory, treatments.size()> probe_histories;
     for (auto& mission : missions) {
         mission.station(site);
         mission.receiver(88031);
@@ -200,8 +228,8 @@ std::array<std::array<Score, 7>, 3> simulate() {
     true_elements.revs_per_day += 0.000018;
     const satellite::Orbit truth(true_elements);
     const double day0 = parent->epoch_utc() + 1. * 86400.;
-    std::array<Score, 7> running{};
-    std::array<std::array<Score, 7>, 3> snapshots{};
+    std::array<Score, treatments.size()> running{};
+    std::array<std::array<Score, treatments.size()>, 3> snapshots{};
     constexpr double catalog_lifetime_end = 7. * 86400.;
 
     for (unsigned day = 0; day < horizons.back(); ++day) {
@@ -236,10 +264,21 @@ std::array<std::array<Score, 7>, 3> simulate() {
             for (std::size_t i = 0; i < treatments.size(); ++i) {
                 auto& score = running[i];
                 const auto& t = treatments[i];
-                // Capture age from production state before this pass can add
-                // any useful RF or this active-probe train can add its reply.
-                const auto last_observation_before = missions[i].last_observation(59112);
-                const double timestamp_error = t.clock_correction ? independent_clock_residual
+                if (t.replay) {
+                    // Exercise the production continuity boundary even in
+                    // long gaps with no spacecraft observations. RX-only
+                    // jumps never step the mock host or advance a receipt.
+                    auto& line=timelines[i];
+                    if (!line) line.emplace(Capture::Time{},day0,0,0);
+                    for (int tick=next_tick;tick<=pass.peak_utc-day0;tick+=5) {
+                        const auto err=timing.host_error(tick);
+                        const int ms=int(std::lround(1000.*(timing.receive_error(tick)-err)));
+                        line->advance(missions[i],Capture::Time{}+std::chrono::seconds(tick),
+                                      day0+tick+err,ms,0,false,false);
+                    }
+                }
+                const double timestamp_error = t.replay ? timing.receive_error(pass.peak_utc - day0)
+                    : t.clock_correction ? independent_clock_residual
                     : day * 86400. * 18.e-6; // low-quality free-running host clock
                 bool passive = false;
                 const auto sample_seed = 0x51f15eULL + pass_id * 0x9e3779b97f4a7c15ULL;
@@ -247,16 +286,17 @@ std::array<std::array<Score, 7>, 3> simulate() {
                     passive = feed_samples(missions[i], truth, "sonate-2", 145825000., pass.peak_utc,
                                            timestamp_error, survey_offsets,
                                            sample_seed) > 0;
+                    if (passive) score.latest_packet=pass.peak_utc+survey_offsets.back()+timestamp_error;
                 }
                 if (spacecraft_available && t.beacon && day % 5 != 2 && beacon) {
                     passive |= feed_samples(missions[i], truth, "sonate-cw", 145840000., pass.peak_utc,
                                             timestamp_error, survey_offsets,
                                             sample_seed) > 0;
                 }
-                if (spacecraft_available && t.probes && !passive && day >= 2) {
+                if (t.probes && !passive && day >= 2) {
                     std::mt19937_64 probe_seed(0x706f7274ULL + pass_id * 0x9e3779b97f4a7c15ULL);
-                    consider_probes(probe_policies[i], missions[i], truth, pass, pass_id, day,
-                                    day0, last_observation_before, probe_seed,
+                    consider_probes(probe_policies[i], probe_histories[i], missions[i], truth,
+                                    pass, pass_id, day0, spacecraft_available, probe_seed,
                                     timestamp_error, score);
                 }
 
@@ -265,9 +305,15 @@ std::array<std::array<Score, 7>, 3> simulate() {
                     if (held->peak_utc >= parent->epoch_utc() + 350. * 86400.)
                         ++score.late_held_out;
                     const double held_day = (held->peak_utc - day0) / 86400.;
-                    const double held_clock_error = t.clock_correction ? independent_clock_residual
+                    const double held_clock_error = t.replay ? timing.receive_error(held->peak_utc - day0)
+                        : t.clock_correction ? independent_clock_residual
                         : held_day * 86400. * 18.e-6;
                     const double radio_utc = held->peak_utc + held_clock_error;
+                    // Optimistic ceiling for passive packet-only tracking:
+                    // even granting every captured pass a perfect orbit at its
+                    // last scheduled sample cannot bridge a longer silence.
+                    if (radio_utc+1. < score.latest_packet+satellite::observed_lifetime(59112))
+                        ++score.within_packet_lifetime;
                     const auto forecast = missions[i].forecast("sonate-2", radio_utc, 5., 600.);
                     if (missions[i].prediction_valid(59112, radio_utc, radio_utc + 1.) &&
                         forecast.current && forecast.look) {
@@ -285,6 +331,7 @@ std::array<std::array<Score, 7>, 3> simulate() {
                     }
                 }
             }
+            next_tick=5*(static_cast<int>((pass.peak_utc-day0)/5.)+1);
         }
         for (std::size_t h = 0; h < horizons.size(); ++h) {
             if (day + 1 == horizons[h]) snapshots[h] = running;
@@ -297,20 +344,23 @@ std::array<std::array<Score, 7>, 3> simulate() {
 
 int main() try {
     const auto results = simulate();
-    constexpr std::array<std::string_view, 7> labels{
-        "packet + beacon + clock", "packet + beacon + probes + clock",
-        "packet + beacon, no clock", "packet + beacon + probes, no clock",
-        "passive packet + clock", "passive packet, no clock", "packet + probes + clock"};
     for (std::size_t h = 0; h < horizons.size(); ++h) {
-        for (std::size_t i = 0; i < labels.size(); ++i) {
+        for (std::size_t i = 0; i < treatments.size(); ++i) {
             const auto& score = results[h][i];
-            std::cout << horizons[h] << "d " << labels[i] << ": " << score.valid << "/"
+            std::cout << horizons[h] << "d " << treatments[i].name << ": " << score.valid << "/"
                       << score.held_out << " post-catalog held-outs, " << score.misses
                       << " unavailable days, " << score.stale_rejections << " refused stale, "
-                      << score.probes_sent << " gated probes, " << score.late_valid << "/"
+                      << score.probes_sent << " gated probes (" << score.returns << " captured, "
+                      << score.offline_probes << " offline, " << score.lost << " lost), " << score.late_valid << "/"
                       << score.late_held_out << " late-year valid, ";
+            if (!treatments[i].beacon && !treatments[i].probes) {
+                std::cout << score.within_packet_lifetime << " within packet reach, ";
+                check(score.valid<=score.within_packet_lifetime,"Packet forecast outlived its evidence");
+            }
             if (score.valid) std::cout << std::sqrt(score.squared_error_hz / score.valid) << " Hz RMS\n";
             else std::cout << "n/a RMS\n";
+            check(score.probes_sent == score.returns + score.offline_probes + score.lost,
+                  "Probe accounting lost an attempted transmission");
             check(score.held_out > 0, "No visible post-catalog held-out passes were evaluated");
             check(score.valid + score.stale_rejections == score.held_out,
                   "Held-out accounting lost a pass");
@@ -324,6 +374,19 @@ int main() try {
           "Independent clock correction plus passive beacon observation never maintained a late-year forecast");
     check(results.back()[1].probes_sent > 0,
           "A clock-controlled probe arm never reached a production-allowed probe slot");
+    check(results.back()[6].returns && results.back()[6].offline_probes && results.back()[6].lost,
+          "Packet-only probe arm did not exercise successful, offline and lost returns");
+    const auto& combined=results.back()[7];
+    const auto& packets=results.back()[8];
+    // Leave headroom for updates to the seed elements. For passive packets
+    // the relevant denominator excludes checks beyond the last possible renewal.
+    check(combined.valid*10 >= combined.held_out*9 && combined.late_valid &&
+          packets.within_packet_lifetime && packets.within_packet_lifetime<packets.held_out &&
+          packets.valid*3 >= packets.within_packet_lifetime*2 && packets.late_valid,
+          "Broadcast replay lost too many eligible forecasts");
+    for (const auto* score : {&combined,&packets})
+        check(score->squared_error_hz < score->valid*15.*15.,
+              "Broadcast replay accepted excessive Doppler error");
     // Sparse probe RF is intentionally not required to beat the no-probe arm:
     // the deterministic capture model can leave only a few three-point returns.
     std::cout << "Synthetic horizons describe recurring observation plus expiry, not indefinite validity.\n";

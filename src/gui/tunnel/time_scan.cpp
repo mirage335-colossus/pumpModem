@@ -65,7 +65,7 @@ struct TimeScan::Impl {
     std::vector<Candidate> candidates;
     std::size_t cursor=0;
     std::optional<std::size_t> current;
-    bool paused=false,activity=false;
+    bool paused=false,activity=false,dated_fix=false;
     double visit_audio=0;
     unsigned visit_hz=0,converter_hz=0;
     double radio_dial=0,segment_host=0;
@@ -150,7 +150,7 @@ struct TimeScan::Impl {
 
     void tune(std::size_t i) {
         cursor=i;
-        current=i;visit_audio=0;activity=false;
+        current=i;visit_audio=0;activity=false;dated_fix=false;
         visit_hz=static_cast<unsigned>(std::min<std::uint64_t>(candidates[i].row->dial_hz,
                                                                std::numeric_limits<unsigned>::max()));
         if(candidates[i].row->radio_mode=="USB")visit_hz+=static_cast<unsigned>(candidates[i].row->audio_hz);
@@ -220,6 +220,10 @@ struct TimeScan::Impl {
                 if(std::isfinite(raw_ms)&&std::abs(raw_ms)<=4320.) {
                     TimeFix result{utc,static_cast<int>(std::llround(raw_ms)),service_id(fix.source),visit_hz};
                     if(result.source) {
+                        // One calendar is one independent observation. Give
+                        // the rest of the gap to the next service instead
+                        // of replaying a cached minute on each audio block.
+                        dated_fix=true;
                         std::ostringstream out;
                         out<<"Decoded full UTC · source "<<result.source<<" · "<<visit_hz<<" Hz";
                         message=out.str();
@@ -248,7 +252,7 @@ std::optional<double> TimeScan::dial(double host_utc,double idle_seconds,satelli
         // callbacks must never make a quiet or disconnected receiver complete.
         const double used=p.visit_audio;
         const double full_remaining=std::max(0.0,c.seconds-used);
-        if(used>=c.seconds||(used>=(c.row->time_preset==TimePreset::vlf?12.:quiet_screen_s)&&!p.activity)) {
+        if(p.dated_fix||used>=c.seconds||(used>=(c.row->time_preset==TimePreset::vlf?12.:quiet_screen_s)&&!p.activity)) {
             p.advance();
         } else if(idle_seconds+0.01<full_remaining) {
             p.message="Yield · protected satellite window before full UTC dwell";return {};
@@ -275,7 +279,7 @@ std::optional<double> TimeScan::dial(double host_utc,double idle_seconds,satelli
 std::optional<TimeFix> TimeScan::consume(double first_host_utc,std::span<const float> pcm,
                                          bool discontinuity) {
     auto& p=*impl_;
-    if(p.paused||!p.current||!std::isfinite(first_host_utc)||pcm.empty()||pcm.size()>input_rate)return {};
+    if(p.paused||!p.current||p.dated_fix||!std::isfinite(first_host_utc)||pcm.empty()||pcm.size()>input_rate)return {};
     if(first_host_utc<=0.||first_host_utc>=253402300800.)return {};
     if(discontinuity||(p.segment_host_known&&
            std::abs(first_host_utc-(p.segment_host+p.visit_audio))>.1)) {

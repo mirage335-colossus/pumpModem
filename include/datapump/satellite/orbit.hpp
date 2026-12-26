@@ -63,6 +63,10 @@ public:
     static constexpr double max_observed_bstar=2.e-4;
     static Orbit from_observed_elements(int norad, double epoch_utc,
                                         MeanElements elements, double bstar, const Orbit* fixed_drag = nullptr);
+    // A separately checked local adjustment near a high-drag publication.
+    // Only the original catalog orbit may anchor the interval.
+    static Orbit from_published_drag(const Orbit& publication, double epoch_utc,
+                                     MeanElements elements, double bstar);
     // Short-lived local curvature hypothesis, ineligible for TLE export.
     static constexpr double max_receive_bstar=.01;
     static Orbit receive_curve(int norad,double epoch_utc,MeanElements elements,double bstar);

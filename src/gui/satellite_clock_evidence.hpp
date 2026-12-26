@@ -74,13 +74,23 @@ private:
     double slope_=0; // milliseconds per second of host time
     bool repeated_rate_=false;
     struct BroadcastSample {double host=0;int ms=0;};
+    // Fitted on receipt, not on every GUI tick. A projected observation
+    // never advances the timestamp of the last supporting measurement.
+    struct BroadcastFit {
+        double host=0,ms=0,rate=0;
+        double span=0;
+    };
     struct BroadcastSeries {
         unsigned frequency_hz=0;
         std::array<BroadcastSample,4> recent{};
         // One point per ten-minute interval preserves a bounded multi-hour
         // rate estimate even while the scanner emits many short visits.
         std::array<BroadcastSample,24> anchors{};
+        BroadcastFit fit{};
+        double disputed=0;
+        bool quarantined=false;
     };
+    static void fit_broadcast(BroadcastSeries&,BroadcastSample);
     struct BroadcastStation {
         unsigned source=0;
         std::array<BroadcastSeries,8> frequencies{};

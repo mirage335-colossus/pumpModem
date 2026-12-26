@@ -1,4 +1,5 @@
 #include "datapump/tunnel/mission.hpp"
+#include "packet_history.hpp"
 
 #include "datapump/satellite/gp.hpp"
 #include "datapump/satellite/fitting.hpp"
@@ -235,8 +236,8 @@ struct Mission::Impl {
         // at least four seconds. Their original UTC and absolute RF survive save.
         std::vector<std::pair<double, double>> samples;
         double last = -1;
-        struct Hit { double utc, rf, residual; };
-        std::deque<Hit> pending;
+        std::deque<PacketHistory::Hit> pending;
+        PacketHistory packets;
         Evidence(int norad, double frequency) : track(norad, frequency) {}
     };
     struct CachedPasses {
@@ -263,6 +264,12 @@ struct Mission::Impl {
     struct Curve { satellite::fitting::ReceiveCurve fit; double hz; };
     std::map<int, Curve> curves;
     std::map<int, double> mixed_attempt;
+    struct ClockGap {
+        decltype(evidence) history;
+        decltype(mixed_attempt) attempts;
+        bool dirty;
+    };
+    std::optional<ClockGap> clock_gap;
     std::set<int> phase_pending;
     std::map<int, double> rejected_phase;
     std::filesystem::path disk_directory;
@@ -333,6 +340,7 @@ struct Mission::Impl {
         invalidate(id);
     }
     void invalidate(int id) {
+        clock_gap.reset();
         ++generation[id];
         forecasts.erase(id);
         checks.erase(id);
@@ -813,6 +821,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     if (!p || p->elevation_deg < 0 || !direct_sample(*t, *p, rf, stale)) return result;
     if (ambiguous(*t, time, rf)) return result;
     auto& d = *impl_;
+    d.clock_gap.reset();
     auto& e = d.evidence.try_emplace(std::string(t->id), t->norad, t->frequency_hz).first->second;
     if (time <= e.last) return result;
     const double predicted = t->frequency_hz * (1. - p->range_rate_km_s / light_km_s);
@@ -827,12 +836,31 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     if (!e.arc.shift) result.receive_bias_hz = e.track.bias(time);
     while (!e.pending.empty() && (time - e.pending.front().utc > 90. || e.pending.size() >= 192))
         e.pending.pop_front();
-    if (result.motion == satellite::BeaconTrack::Motion::provisional)
-        e.pending.push_back({time, rf, rf - trial->hz});
-    if (result.motion != satellite::BeaconTrack::Motion::moving || e.track.disputed(time) || !d.receiver_tag)
-        return result;
-    if (d.radius > 5) return result;
     const auto& parent = d.orbits.at(t->norad);
+    const double gap = std::max(1800., .4 * parent.period_seconds());
+    const bool packet = fm_reference(*t) && relay(t->id);
+    // Packet measurements use overlapping half-second windows. Keep
+    // at most one onset per four seconds so a long burst cannot consume
+    // both positions in a pair, or invalidate its own second detection.
+    if (result.motion == satellite::BeaconTrack::Motion::provisional &&
+        (!packet || e.pending.empty() || time-e.pending.back().utc>=4.))
+        e.pending.push_back({time, rf, rf - trial->hz, observation.physical_audio_hz});
+    if (packet && d.radius<=5 && d.receiver_tag) {
+        if (result.motion==satellite::BeaconTrack::Motion::provisional &&
+            !e.track.disputed(time) && !e.arc.shift && e.pending.size()==2)
+            e.packets.provisional(e.pending,gap);
+        else e.packets.disqualify(time,gap);
+    }
+    if (e.track.disputed(time) || !d.receiver_tag || d.radius>5) return result;
+    // After a contradictory pass, a small phase shift can disguise a
+    // maneuver. Require normal acquisition until the rejected seed ages out.
+    const auto rejected = d.rejected.find(t->norad);
+    const bool curved = packet && result.motion==satellite::BeaconTrack::Motion::provisional &&
+        !e.arc.shift && !phase && o->published() && !e.track.recent(time) &&
+        (rejected==d.rejected.end() || !satellite::observed_seed_current(t->norad,rejected->second,time)) &&
+        PacketHistory::moving_arc(e.pending,*o,d.site,t->frequency_hz);
+    if (curved) result.motion=satellite::BeaconTrack::Motion::moving;
+    if (result.motion != satellite::BeaconTrack::Motion::moving) return result;
     // Include early, compatible bursts only after the moving arc is
     // confirmed. In particular, three separated packets need not become
     // just the last sample. Never replace the absolute RF by a centered RF.
@@ -860,16 +888,23 @@ MaintenanceResult Mission::observe(const Observation& observation) {
                                                  utc,hz,error,fm_reference(*t));
             }
         }
-        auto job = e.recovery.prepare(parent, d.site, t->frequency_hz, utc, hz, correction(t->norad, utc), d.radius);
-        if (job) fit = std::move(job);
+        if (packet && e.packets.defer(e.samples,utc,hz,gap)) return;
+        const auto submit = [&](double stamp, double frequency) {
+            auto job = e.recovery.prepare(parent, d.site, t->frequency_hz, stamp, frequency,
+                                          correction(t->norad,stamp), d.radius);
+            if (job) fit = std::move(job);
+        };
+        for (const auto& [stamp,frequency] : e.packets.staged) submit(stamp,frequency);
+        e.packets.staged.clear();
+        submit(utc,hz);
     };
-    if (e.track.onset()) {
+    if (curved || e.track.onset()) {
         for (const auto& hit : e.pending) {
             // The tracker's onset marks only the last ten seconds. A
             // keyed reference can have several silent intervals in the
             // same confirmed 90-second arc. Retain its agreeing hits.
             if (time - hit.utc >= 4. &&
-                std::abs(hit.residual - (rf - trial->hz)) <= 12.)
+                (curved || std::abs(hit.residual - (rf - trial->hz)) <= 12.))
                 add(hit.utc, hit.rf);
         }
     }
@@ -886,6 +921,8 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             d.observed.erase(t->norad);
             d.corrections.erase(t->norad);
             d.invalidate(t->norad);
+            for (auto& [name, evidence] : d.evidence)
+                if (target(name)->norad==t->norad) evidence.packets={};
             e.track.reset();
             return result;
         }
@@ -906,8 +943,12 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     // reopening the same saved holdout on a new burst or a restart.
     using satellite::Recovery;
     using namespace satellite::fitting;
-    const double gap = std::max(1800., .4 * parent.period_seconds());
     auto arcs = e.recovery.samples(Recovery::History::complete);
+    std::vector<PacketHistory::Point> supplemented;
+    if (packet) {
+        const auto recent=PacketHistory::recent(arcs,time,gap);
+        supplemented=e.packets.training(arcs,recent,time,gap);
+    }
     std::vector<Reading> mixed;
     double other_hz = 0.;
     if (!arcs.empty() && arcs.back().first == time && time > d.mixed_attempt[t->norad] + gap &&
@@ -931,7 +972,7 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             d.mixed_attempt[t->norad] = time;
         }
     }
-    if (!fit && mixed.empty()) return result;
+    if (!fit && mixed.empty() && supplemented.empty()) return result;
     result.fit_attempted = true;
     // A curve may point the dial but must never initialize or validate a
     // saved fit. The last expired, verified orbit can initialize a search
@@ -942,7 +983,8 @@ MaintenanceResult Mission::observe(const Observation& observation) {
     auto work = [r = Impl::Result{t->norad, d.generation[t->norad], time, t->frequency_hz,
                                   t->direct_reference && bool(fit), {}, {}, {}},
                  fit = std::move(fit), initial, seed, site = d.site, other_hz,
-                 arcs = std::move(arcs), mixed = std::move(mixed)]() mutable {
+                 arcs = std::move(arcs), mixed = std::move(mixed),
+                 supplemented = std::move(supplemented)]() mutable {
         const bool confirm = r.utc - initial.epoch_utc() >= 6. * 86400.;
         const auto* start = seed ? &*seed : nullptr;
         if (fit) r.model = refresh_orbit(initial, site, r.hz, arcs, {}, start, &r.curve, confirm);
@@ -951,6 +993,8 @@ MaintenanceResult Mission::observe(const Observation& observation) {
             r.model = refresh_orbit_pair(initial, site, {r.hz,other_hz}, mixed, {}, start, &curve, confirm);
             if (curve) r.curve = std::move(curve);
         }
+        if (!r.model && !supplemented.empty())
+            r.model = refresh_packet_orbit(initial, site, r.hz, supplemented, start);
         if (r.primary && !r.model) r.phase = fit();
         return r;
     };
@@ -969,13 +1013,35 @@ std::optional<double> Mission::last_observation(int norad) const {
     std::optional<double> latest;
     for (const auto& t : targets) {
         if (t.norad != norad) continue;
-        const auto it = impl_->evidence.find(t.id);
-        if (it == impl_->evidence.end() || it->second.samples.empty()) continue;
-        const double utc = it->second.samples.back().first;
+        // Loss of a time vote cannot manufacture silence for probing.
+        const auto& history = impl_->clock_gap ? impl_->clock_gap->history : impl_->evidence;
+        const auto it = history.find(t.id);
+        if (it == history.end() || it->second.samples.empty()) continue;
+        const double utc = std::max(it->second.samples.back().first,it->second.packets.last_motion);
         if (!latest || utc > *latest) latest = utc;
     }
     return latest;
 }
+void Mission::suspend_observation_clock() {
+    auto& d=*impl_;
+    Impl::ClockGap gap{std::move(d.evidence),std::move(d.mixed_attempt),d.learning_dirty};
+    reset_observation_clock();
+    if (!gap.history.empty()) d.clock_gap.emplace(std::move(gap));
+}
+
+bool Mission::finish_observation_gap(bool continuous) {
+    auto& d=*impl_;
+    if (!d.clock_gap) return false;
+    const bool restored=continuous && d.evidence.empty();
+    if (restored) {
+        d.evidence=std::move(d.clock_gap->history);
+        d.mixed_attempt=std::move(d.clock_gap->attempts);
+        d.learning_dirty=d.clock_gap->dirty;
+    }
+    d.clock_gap.reset();
+    return restored;
+}
+
 void Mission::reset_observation_clock() {
     auto& d = *impl_;
     // An outstanding numerical fit owns a frozen copy of the previous
@@ -1264,6 +1330,7 @@ std::size_t Mission::restore(const std::filesystem::path& file, double as_of, bo
             impl_->mixed_attempt[t->norad] = std::max(impl_->mixed_attempt[t->norad],utc);
             evidence.samples = evidence.recovery.samples();
             evidence.last = utc;
+            evidence.packets.last_attempt = evidence.packets.last_motion = utc;
             const auto trial = evidence.arc.predict(model, impl_->site, utc, t->frequency_hz, rf,
                 t->frequency_hz * (1. - p->range_rate_km_s / light_km_s),
                 stale_fm(*t, model, impl_->site, utc, phase.has_value()));

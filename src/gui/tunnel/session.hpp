@@ -92,6 +92,8 @@ struct CaptureClock {
     int previous_ms,applied_ms;
     unsigned generation;
     bool interrupted=false;
+    struct Gap { Time start; int previous_ms; };
+    std::optional<Gap> gap;
 };
 struct Memory {
     ClockLink clock;

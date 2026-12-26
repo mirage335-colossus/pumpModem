@@ -104,11 +104,101 @@ void SatelliteClockEvidence::observe_broadcast(unsigned source,unsigned frequenc
     const auto latest_recent=std::max_element(series->recent.begin(),series->recent.end(),
                                                [](auto a,auto b){return a.host<b.host;})->host;
     if(latest_recent&&observed_host<=latest_recent)return;
+    // One corrupt calendar edge would contaminate many slope pairs for
+    // hours. Suspend the band's OS vote immediately, but let a second
+    // service corroborate its *previous* RX estimate without refreshing
+    // that estimate. A distinct, second contradiction revokes it entirely.
+    if(series->disputed&&observed_host-series->disputed<.5)return;
+    const auto& prior=series->fit;
+    const bool against_fit=prior.span&&observed_host-prior.host<=broadcast_fresh&&
+        std::abs(ms-prior.ms-prior.rate*(observed_host-prior.host))>broadcast_spread_ms;
+    const bool against_coast=!prior.span&&coast_.utc&&observed_host-coast_.newest<=coast_limit&&
+        std::abs(ms-coast_.ms-coast_rate_*(observed_host-coast_.utc))>broadcast_spread_ms;
+    if(against_fit||against_coast) {
+        // The first calendar after an OS step can itself be corrupt. It
+        // cannot confirm a step or restart a vote. Two contradicting
+        // calendars, even on different services, end receive holdover.
+        for(const auto& s:broadcast_)for(const auto& b:s.frequencies)
+            if(b.disputed&&observed_host-b.disputed<=broadcast_fresh)coast_={};
+        if(!series->disputed) {
+            series->disputed=observed_host;
+            return;
+        }
+        if(against_fit) {
+            // Freeze the last good history, wholly ineligible for RX and
+            // OS use. An outlier must not become the sole new rate anchor
+            // and cycle RX on and off at the ten-minute single-fix limit.
+            series->quarantined=true;
+            series->disputed=observed_host;
+            return;
+        }
+        *series={};series->frequency_hz=frequency_hz;
+    }
+    if(series->quarantined&&observed_host-prior.host>broadcast_fresh) {
+        *series={};series->frequency_hz=frequency_hz;
+    }
+    series->quarantined=false;
+    series->disputed=0;
+    if(coast_.utc&&std::abs(ms-coast_.ms-coast_rate_*(observed_host-coast_.utc))>100.)
+        coast_={};
     *std::ranges::min_element(series->recent,{},&BroadcastSample::host)={observed_host,ms};
     const auto latest_anchor=std::max_element(series->anchors.begin(),series->anchors.end(),
                                                [](auto a,auto b){return a.host<b.host;})->host;
     if(!latest_anchor||observed_host-latest_anchor>=600.)
         *std::ranges::min_element(series->anchors,{},&BroadcastSample::host)={observed_host,ms};
+    fit_broadcast(*series,{observed_host,ms});
+}
+
+void SatelliteClockEvidence::fit_broadcast(BroadcastSeries& band,BroadcastSample latest) {
+    band.fit={latest.host,double(latest.ms)};
+    std::array<BroadcastSample,28> samples{};
+    unsigned count=0;
+    const auto collect=[&](const auto& group) {
+        for(const auto& p:group)if(p.host>0&&latest.host-p.host<=broadcast_lifetime)
+            samples[count++]=p;
+    };
+    collect(band.recent);
+    collect(band.anchors);
+    std::sort(samples.begin(),samples.begin()+count,[](auto a,auto b){return a.host<b.host;});
+    // The two histories may contain the exact same admitted sample.
+    const auto end=std::unique(samples.begin(),samples.begin()+count,[](auto a,auto b){
+        return a.host==b.host;
+    });
+    count=unsigned(end-samples.begin());
+    if(count<3)return;
+
+    // Arrival jitter of 20 ms over 600 s looks like 33 ppm. Prefer the
+    // longer baselines once they exist, retaining short visits for phase.
+    const double baseline=std::max(600.,(latest.host-samples[0].host)/3.);
+    std::array<double,378> rates{};
+    unsigned nr=0;
+    for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;++j) {
+        const double dt=samples[j].host-samples[i].host;
+        if(dt>=baseline)rates[nr++]=(samples[j].ms-samples[i].ms)/dt;
+    }
+    if(!nr)return;
+    const auto median=[](auto& a,unsigned n) {
+        std::sort(a.begin(),a.begin()+n);
+        return (a[(n-1)/2]+a[n/2])*.5;
+    };
+    const double measured=median(rates,nr);
+    // As for returning FT callers, allow 5 ppm of measurement scatter at
+    // the model boundary. Never project faster than the 50 ppm ceiling.
+    if(std::abs(measured)>drift+.005)return;
+    const double rate=std::clamp(measured,-drift,drift);
+    const auto stable=std::count_if(rates.begin(),rates.begin()+nr,[&](double x){
+        return std::abs(x-rate)<=.020;
+    });
+    if(stable*3<2*nr)return;
+    std::array<double,28> projected{};
+    for(unsigned i=0;i<count;++i)
+        projected[i]=samples[i].ms+rate*(latest.host-samples[i].host);
+    const double phase=median(projected,count);
+    const auto support=std::count_if(projected.begin(),projected.begin()+count,[&](double x){
+        return std::abs(x-phase)<=broadcast_spread_ms/2;
+    });
+    if(support<3||support*3<2*count||std::abs(latest.ms-phase)>broadcast_spread_ms/2)return;
+    band.fit={latest.host,phase,rate,latest.host-samples[0].host};
 }
 
 void SatelliteClockEvidence::observe_vlf_tick(unsigned converter_id,unsigned frequency_hz,
@@ -218,8 +308,33 @@ void SatelliteClockEvidence::adjusted(double utc,int step_ms) {
     // A delayed burst can still carry the original system timestamp.
     // On a backward step the old clock was ahead of the new one.
     const double before=utc-.001*step_ms;
-    const auto coast=coast_;
-    const auto rate=coast_rate_;
+    auto coast=coast_;
+    auto rate=coast_rate_;
+    // The OS step retires *all* UTC votes. A corroborated oscillator rate
+    // can still date RX while the next two calendars are being acquired.
+    // Require two services with independent hour-long fits, close to the
+    // accepted step, with at most 6 ppm disagreement across all of them.
+    if(step_ms&&sane(utc)&&has_broadcast()) {
+        double low=drift,high=-drift,oldest=before,sum=0;
+        unsigned sources=0;
+        for(const auto& station:broadcast_) {
+            BroadcastFit best{};
+            for(const auto& band:station.frequencies) {
+                const auto& fit=band.fit;
+                if(!band.disputed&&fit.span>=3600.&&fit.host>best.host&&fit.host<=before&&
+                   before-fit.host<=broadcast_fresh&&
+                   std::abs(fit.ms+fit.rate*(before-fit.host)-step_ms)<=100.)best=fit;
+            }
+            if(!best.host)continue;
+            low=std::min(low,best.rate);high=std::max(high,best.rate);
+            oldest=std::min(oldest,best.host);
+            sum+=best.rate;++sources;
+        }
+        if(sources>=2&&high-low<=rate_band) {
+            coast={before,step_ms,oldest,100};
+            rate=sum/sources;
+        }
+    }
     reset(utc+.001*std::max(0.,-double(step_ms)));
     if(sane(utc))anchor_={utc,0};
     // No old votes may support another change. A completed adjustment
@@ -388,7 +503,7 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::consensus(
 std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_consensus(
         double utc,double age,bool deadband) const {
     if(!sane(utc)||!(age>0))return {};
-    struct Vote {int ms=0;double newest=0;unsigned source=0;};
+    struct Vote {int ms=0;double newest=0;bool supported=false;};
     std::array<Vote,10> source_votes{};
     unsigned sources=0;
     for(const auto& station:broadcast_) {
@@ -396,46 +511,11 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_c
         std::array<Vote,8> band_votes{};
         unsigned bands=0;
         for(const auto& band:station.frequencies) {
-            if(!band.frequency_hz)continue;
-            std::array<BroadcastSample,28> samples{};
-            unsigned count=0;
-            for(const auto& p:band.recent)if(p.host>0&&p.host<=utc&&utc-p.host<=broadcast_lifetime)
-                samples[count++]=p;
-            for(const auto& p:band.anchors)if(p.host>0&&p.host<=utc&&utc-p.host<=broadcast_lifetime)
-                samples[count++]=p;
-            if(!count)continue;
-            std::sort(samples.begin(),samples.begin()+count,[](auto a,auto b){return a.host<b.host;});
-            unsigned unique=0;
-            for(unsigned i=0;i<count;++i)if(!unique||std::abs(samples[i].host-samples[unique-1].host)>=.5)
-                samples[unique++]=samples[i];
-            count=unique;
-            const auto latest=samples[count-1];
-            if(utc-latest.host>age)continue;
-            double rate=0;
-            bool rate_measured=false;
-            std::array<double,378> rates{};
-            unsigned nr=0;
-            for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;++j) {
-                const double dt=samples[j].host-samples[i].host;
-                if(dt>=600.)rates[nr++]=(samples[j].ms-samples[i].ms)/dt;
-            }
-            if(count>=3&&nr) {
-                std::sort(rates.begin(),rates.begin()+nr);
-                const double candidate=(rates[(nr-1)/2]+rates[nr/2])*.5;
-                // A time source cannot establish a plausible rate outside
-                // the existing 50 ppm free-running clock allowance. The
-                // pairwise spread also has to be tight enough to distinguish
-                // oscillator drift from a propagation change or one bad fix.
-                unsigned stable=0;
-                for(unsigned i=0;i<nr;++i)stable+=std::abs(rates[i]-candidate)<=.020;
-                if(std::abs(candidate)<=drift&&stable*3>=nr*2){rate=candidate;rate_measured=true;}
-            }
-            // Without two separated readings, the newest direct fix remains
-            // useful only during a short scan/notice interval. Avoid a
-            // fictional 3-hour extrapolation from a single carrier fix.
-            if(count<3&&utc-latest.host>600.)continue;
-            if(count>=3&&!rate_measured&&utc-latest.host>600.)continue;
-            band_votes[bands++]={int(std::lround(latest.ms+rate*(utc-latest.host))),latest.host,station.source};
+            const auto& fit=band.fit;
+            if(band.quarantined||!fit.host||utc<fit.host||utc-fit.host>age||
+               (deadband&&band.disputed)||(!fit.span&&utc-fit.host>600.))continue;
+            const double projected=fit.ms+fit.rate*(utc-fit.host);
+            band_votes[bands++]={int(std::lround(projected)),fit.host,!band.disputed};
         }
         if(!bands)continue;
         // Eight band slots is an intentionally tiny fixed bound. Keep this
@@ -447,10 +527,18 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_c
             while(j&&value.ms<band_votes[j-1].ms){band_votes[j]=band_votes[j-1];--j;}
             band_votes[j]=value;
         }
-        const auto median=band_votes[(bands-1)/2].ms;
-        const auto latest=std::max_element(band_votes.begin(),band_votes.begin()+bands,
-                                           [](auto a,auto b){return a.newest<b.newest;})->newest;
-        source_votes[sources++]={median,latest,station.source};
+        // Two disagreeing WWV outlets must not break a tie by whichever
+        // signed correction happens to sort first, or refresh an old fit.
+        const int median=int(std::lround(.5*(band_votes[(bands-1)/2].ms+band_votes[bands/2].ms)));
+        unsigned support=0;
+        bool confirmed=false;
+        double latest=0;
+        for(unsigned i=0;i<bands;++i)if(std::abs(band_votes[i].ms-median)<=broadcast_spread_ms/2) {
+            latest=std::max(latest,band_votes[i].newest);
+            confirmed|=band_votes[i].supported;
+            ++support;
+        }
+        if(support*2>bands)source_votes[sources++]={median,latest,confirmed};
     }
     if(sources<2)return {};
     std::sort(source_votes.begin(),source_votes.begin()+sources,[](auto a,auto b){return a.ms<b.ms;});
@@ -461,7 +549,8 @@ std::optional<SatelliteClockEvidence::Point> SatelliteClockEvidence::broadcast_c
         if(j-i>best){best=j-i;low=i;high=j;}
         else if(j-i==best){low=std::max(low,i);high=std::min(high,j);}
     }
-    if(high<low+2||(high-low)*2<=sources)return {};
+    if(high<low+2||(high-low)*2<=sources||
+       std::none_of(source_votes.begin()+low,source_votes.begin()+high,[](auto v){return v.supported;}))return {};
     int sum=0;
     double newest=0;
     for(unsigned i=low;i<high;++i){sum+=source_votes[i].ms;newest=std::max(newest,source_votes[i].newest);}

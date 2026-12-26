@@ -214,6 +214,36 @@ void displaced_packet_arc(const std::filesystem::path& folder) {
                   restored.observation_count("iss-uhf") == count,
                   "Cancelled clock adjustment lost evidence or kept a partial capture");
         }
+        Timeline missing(mono,host,1500,7);
+        missing.advance(restored,mono+1s,host+1.,0,7,false,false);
+        check(!restored.observation_count("iss-uhf")&&!restored.learning_changed()&&
+              restored.last_observation(25544),"Clock gap exposed training or manufactured radio silence");
+        missing.advance(restored,mono+600s,host+600.,1510,7,false,false);
+        check(restored.observation_count("iss-uhf")==count,"Short quiet gap erased compatible training");
+        missing.advance(restored,mono+601s,host+601.,0,7,false,false);
+        missing.advance(restored,mono+610s,host+610.,0,8,false,false);
+        missing.advance(restored,mono+630s,host+630.,1510,8,false,false);
+        check(!restored.observation_count("iss-uhf")&&!restored.last_observation(25544),
+              "Clear during a clock gap resurrected rejected history");
+        check(restored.load_learning(file,host)>=5,"Cannot restore veto fixture");
+        for (int scenario=0;scenario<3;++scenario) {
+            Timeline gap(mono,host,1500,7);
+            gap.advance(restored,mono+1s,host+1.,0,7,false,false);
+            if (scenario==2) {
+                // A valid burst in the host-time interval precludes
+                // restoring the original arc, even if the offset returns.
+                const double t=host+5.;
+                auto pos=restored.search_orbit(25544,t)->at(t,restored.station());
+                check(bool(pos),"Missing in-gap geometry");
+                const double rf=437825000.*(1.-pos->range_rate_km_s/c_km_s);
+                restored.observe({"iss-uhf",t,rf,600.,-8.});
+            }
+            const auto delay=scenario==0 ? 3660s : 120s;
+            gap.advance(restored,mono+delay,host+delay.count(),scenario==1 ? -1500 : 1500,7,false,false);
+            check(!restored.observation_count("iss-uhf")&&!restored.last_observation(25544),
+                  "Expired, incompatible or occupied clock gap restored old history");
+            check(restored.load_learning(file,host)>=5,"Cannot restore clock gap fixture");
+        }
         Timeline clear(mono, host, 1500, 7);
         check(clear.advance(restored, mono + 100ms, host + .1, 0, 8, false, false).reset &&
               clear.applied_ms == 0 && !restored.last_observation(25544),

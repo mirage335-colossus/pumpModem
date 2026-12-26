@@ -329,6 +329,17 @@ Orbit Orbit::from_observed_elements(int norad, double when, MeanElements m, doub
     return Orbit(std::move(impl));
 }
 
+Orbit Orbit::from_published_drag(const Orbit& publication,double when,MeanElements m,double bstar) {
+    const double reference=publication.gp().bstar;
+    // Never ratchet the interval by using a previous fit as a new center.
+    if(!publication.published()||!(reference>max_observed_bstar&&reference<=.001)||
+       !(bstar>max_observed_bstar&&bstar<=.001&&std::abs(bstar-reference)<=.4*reference)||
+       !(when>=-2208988800.&&when<=7258118400.))invalid();
+    const auto id=publication.norad();
+    return Orbit(std::make_shared<Impl>(id,catalog_field(id),when,m.inclination_deg,
+        m.node_deg,m.eccentricity,m.perigee_deg,m.mean_anomaly_deg,m.revs_per_day,bstar,0.,0.));
+}
+
 Orbit Orbit::receive_curve(int norad,double when,MeanElements m,double bstar) {
     if(norad<=0||norad>339999||!(when>=-2208988800.&&when<=7258118400.)||
        !(std::abs(bstar)<=max_receive_bstar))invalid();

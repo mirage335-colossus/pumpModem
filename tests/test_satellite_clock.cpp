@@ -1,5 +1,6 @@
 #include "satellite_clock.hpp"
 #include "satellite_clock_receipt.hpp"
+#include "tunnel_clock_replay.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -216,6 +217,30 @@ void reject_during_preparation() {
           f.clock.status()=="Waiting for FT4/FT8 agreement","cancelled preparation wrote or retried");
 }
 
+void broadcast_replay() {
+    using datapump::test::BroadcastClockReplay;
+    for(int ppm:{18,-18,35,-35}) {
+        const BroadcastClockReplay trace(ppm,7);
+        std::cout<<"Broadcast "<<ppm<<" ppm, "<<trace.steps()<<" steps, "
+                 <<trace.host_rms_ms()<<" ms host RMS, "<<trace.receive_rms_ms()
+                 <<" ms RX RMS, worst "<<trace.worst_receive_ms()<<" ms, "
+                 <<trace.jumps()<<" RX jumps over 250 ms\n";
+        check(trace.steps()>=6&&trace.first_step_s()>=10800&&
+              trace.receive_rms_ms()<50&&trace.worst_receive_ms()<250&&trace.jumps()==0,
+              "noisy terrestrial timekeeping lost orbital observation alignment");
+    }
+    // A late entrance with a large initial error must wait for both services.
+    const BroadcastClockReplay waiting(0,1,false,1500);
+    check(waiting.first_signal_s()>=720&&waiting.first_receive_fix_s()>waiting.first_signal_s()&&
+          waiting.first_step_s()>=waiting.first_receive_fix_s()+10800&&
+          waiting.receive_error(600)==waiting.host_error(600),
+          "startup used a timing oracle or skipped the visible review");
+    const BroadcastClockReplay rejected(18,1,true);
+    check(rejected.first_step_s()>=20*3600&&
+          rejected.receive_error(17*3600)==rejected.host_error(17*3600),
+          "clear did not revoke provisional RX or require a fresh three-hour review");
+}
+
 void drifting(int ppm,bool sparse=false,bool alternating=false) {
     Fixture f;
     f.clock.cancel();
@@ -269,6 +294,7 @@ void drifting(int ppm,bool sparse=false,bool alternating=false) {
 int main() try {
     update();terrestrial_update();below_threshold();invalidation();denied();reject_notice();reject_keeps_daily_limit();
     reject_during_preparation();
+    broadcast_replay();
     drifting(50);drifting(-50);drifting(35,true);drifting(-35,true);
     drifting(35,true,true);drifting(-35,true,true);
     drifting(50,true,true);drifting(-50,true,true);

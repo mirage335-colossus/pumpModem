@@ -300,6 +300,49 @@ void terrestrial_broadcasts() {
                                              epoch+12.,epoch+11.1);
     check(!one_station_many_bands.proposal(epoch+13.),
           "multiple bands from one transmitter were counted as independent sources");
+    one_station_many_bands.observe_broadcast(SatelliteClockEvidence::wwv_wwvh,2500000,-1500,
+                                             epoch+18.5,epoch+20.1);
+    add(one_station_many_bands,2,-1500,21.);
+    check(!one_station_many_bands.proposal(epoch+22.),
+          "the lower of two disagreeing WWV bands broke an independent source tie");
+
+    // A 25 ppm drift observed over two hours, then one erroneous calendar
+    // edge. Only an unchallenged second service may corroborate RX. A
+    // single disputed service cannot authorize a system adjustment.
+    SatelliteClockEvidence rolling;
+    for(int i=0;i<=6;++i)for(unsigned source:{2u,4u})
+        add(rolling,source,1200+i*30,i*1200.);
+    auto disputed=rolling;
+    add(disputed,2,2060,8400.);
+    add(disputed,2,2060,8400.); // duplicate, not a second contradiction
+    check(!disputed.proposal(epoch+8400.)&&disputed.receive_ms(epoch+8400.)==1410,
+          "one bad calendar was trusted for the OS or dropped corroborated RX timing");
+    auto split=disputed;
+    add(split,4,2060,8400.);
+    check(!split.receive_ms(epoch+8400.)&&!split.proposal(epoch+8400.),
+          "two disputed services corroborated each other's old estimate");
+    auto repeated=disputed;
+    add(repeated,2,2090,9600.);
+    check(!repeated.receive_ms(epoch+9600.)&&!repeated.proposal(epoch+9600.),
+          "persistent disagreement was mistaken for a single bad edge");
+    add(repeated,2,1470,10800.);
+    check(repeated.receive_ms(epoch+12000.)==1500,
+          "a rejected calendar replaced the fit and made RX flap at the single-fix timeout");
+    add(disputed,2,1440,9600.);
+    check(disputed.proposal(epoch+12000.)==1500,
+          "one bad edge permanently contaminated the measured oscillator rate");
+
+    const auto after=epoch+7200.+1.380;
+    rolling.adjusted(after,1380);
+    check(!rolling.has_broadcast()&&!rolling.proposal(after+7200.)&&
+          rolling.receive_ms(after+7200.)==180,
+          "a completed calendar step reused OS votes or lost the qualified RX rate");
+    check(!rolling.receive_ms(after+8*3600.),"calendar rate survived its holdover limit");
+    add(rolling,2,830,14401.38);
+    check(rolling.receive_ms(after+7200.)==180&&!rolling.proposal(after+7200.),
+          "a corrupt first calendar after adjustment displaced calibrated RX");
+    add(rolling,4,825,14402.38);
+    check(!rolling.receive_ms(after+7201.),"two contrary calendars did not revoke RX holdover");
 
     SatelliteClockEvidence vlf_only;
     vlf_only.observe_vlf_tick(1,23000,120,epoch+10.);

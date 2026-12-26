@@ -179,6 +179,10 @@ public:
     // On a UTC discontinuity discard training and partial renewal checks.
     // Already validated models retain their original expiry.
     void reset_observation_clock();
+    // A brief loss of the RX time reference isolates training in memory.
+    // A new observation or a scope change permanently drops that history.
+    void suspend_observation_clock();
+    bool finish_observation_gap(bool continuous);
 private:
     bool ambiguous(const AcquisitionTarget&, double utc, double rf) const;
     std::size_t restore(const std::filesystem::path&, double as_of_utc, bool incremental);

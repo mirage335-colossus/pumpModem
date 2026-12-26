@@ -22,6 +22,19 @@ constexpr Params scales{1.,.005,2.,3.,.004,.004};
 struct Seed {double score;Params q;};
 double wrap(double x) {return x-360.*std::floor(x/360.);}
 double radius(double motion) {return std::cbrt(mu/std::pow(motion*turn/day,2));}
+// A finite-difference trial may cross the anchor when close to it.
+// Keep a full step for conditioning, but turn inward at either hard limit.
+// The step is at most 5% of the reference, well inside the 40% envelope
+// whenever it crosses the anchor. The fitted update itself is never clipped.
+constexpr double published_drag_step(double current,double reference) {
+    const double step=std::min(1.e-5,.05*reference);
+    return current+step>.001||(current>=reference&&current-step>Orbit::max_observed_bstar)
+        ? -step : step;
+}
+static_assert(published_drag_step(.000995,.001)<0.);
+static_assert(published_drag_step(.000205,.000201)>0.);
+static_assert(published_drag_step(.00031,.0004)>0.&&published_drag_step(.00049,.0004)<0.);
+
 struct Anchor {double utc,longitude,speed;};
 struct Projected {
     double angle,range,rate;
@@ -143,10 +156,16 @@ struct Fit {
     double bstar=0.;
     bool transient=false;
     const Orbit* fixed_drag=nullptr;
+    const Orbit* drag_anchor=nullptr;
+    // Fixed before solving, derived from the duration of incomplete packet
+    // visits. Empty for normal beacon, mixed-band and blind recovery fits.
+    std::array<double,max_readings> weights{};
+    double weight(unsigned i) const {return weights[i]>0.?weights[i]:1.;}
     Orbit orbit(const Params& q) const {
         const double w=std::atan2(q[5],q[4])/rad;
         const satellite::MeanElements elements{q[2],wrap(q[3]),std::hypot(q[4],q[5]),
             wrap(w),wrap(q[0]-w),q[1]};
+        if(drag_anchor)return Orbit::from_published_drag(*drag_anchor,epoch,elements,bstar);
         return transient?Orbit::receive_curve(id,epoch,elements,bstar):
                          Orbit::from_observed_elements(id,epoch,elements,bstar,fixed_drag);
     }
@@ -158,7 +177,7 @@ struct Fit {
             auto o=orbit(q);
             std::array<double,max_readings> errors;
             BandsHz sum{};
-            std::array<unsigned,2> count{};
+            BandsHz count{};
             unsigned n=0;
             for(const auto& p:data) {
                 const auto pos=o.at(p.utc,site);
@@ -166,14 +185,17 @@ struct Fit {
                 out.visible&=pos->elevation_deg>=-1.;
                 const double reference=refs[p.band];
                 const double error=p.hz-reference+pos->range_rate_km_s*reference/light;
-                sum[p.band]+=error;++count[p.band];errors[n++]=error;
+                sum[p.band]+=weight(n)*error;
+                count[p.band]+=weight(n);
+                errors[n++]=error;
             }
             // Project out one offset per transponder. An unchecked
             // free offset on every short arc would hide cycle aliases.
             for(unsigned b=0;b<count.size();++b)
                 if(count[b])out.bias[b]=sum[b]/count[b];
-            for(unsigned i=0;i<n;++i)out.push(errors[i]-out.bias[data[i].band]);
-            out.rms=std::sqrt(out.cost/n);
+            for(unsigned i=0;i<n;++i)
+                out.push(std::sqrt(weight(i))*(errors[i]-out.bias[data[i].band]));
+            out.rms=std::sqrt(out.cost/(count[0]+count[1]));
             if(prior) {
                 // In a short update preserve poorly observed elements near
                 // their propagated values. No penalty on the phase or on a
@@ -261,7 +283,7 @@ struct PassTracks {
 
 std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz refs,unsigned bands,
         std::span<const Reading> samples,std::stop_token stop,const Orbit* seed,
-        std::optional<ReceiveCurve>* receive,bool confirm_unchanged) {
+        std::optional<ReceiveCurve>* receive,bool confirm_unchanged,bool packets=false) {
     if(receive)receive->reset();
     if(parent.receive_only()||(seed&&seed->receive_only()))return {};
     if(stop.stop_requested()||samples.size()>96*bands||samples.size()<18||
@@ -283,17 +305,29 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     }
     // Merge the two rolling six-pass histories by physical pass, before
     // reserving holdouts. Never choose which passes to keep from residuals.
-    if(arcs.size()>6*bands||arcs.size()<5)return {};
-    if(arcs.size()>6)arcs.erase(arcs.begin(),arcs.end()-6);
+    if(arcs.size()>(packets?maximum_arcs:6*bands)||arcs.size()<5)return {};
+    if(!packets&&arcs.size()>6)arcs.erase(arcs.begin(),arcs.end()-6);
     if(previous-arcs.front().first>arc_history_seconds)return {};
-    for(const auto& pass:arcs) {
+    const auto train=arcs.size()-2;
+    unsigned pairs=0;
+    for(std::size_t i=0;i<arcs.size();++i) {
+        const auto& pass=arcs[i];
         if(pass.last-pass.first>2400.)return {};
         for(const auto& arc:pass.bands)if(!arc.empty()) {
+            if(packets&&i<train&&arc.size()==2) {
+                if(pass.last-pass.first<20.||pass.last-pass.first>90.||
+                   arc.front().hz-arc.back().hz<80.)return {};
+                ++pairs;
+                continue;
+            }
+            if(packets&&arc.front().hz-arc.back().hz<80.)return {};
             if(arc.size()<3||arc.size()>16||arc.back().utc-arc.front().utc<15.||
                arc.front().hz-arc.back().hz<8.)return {};
         }
     }
-    const auto train=arcs.size()-2;
+    // At least one complete training pass and two separate pairs for
+    // each missing pass. Never use two-point evidence as a validation.
+    if(packets&&(!pairs||pairs>=train||train-pairs+pairs/2<3))return {};
     const double first=arcs.front().first,last=arcs[train-1].last;
     if(last-first<2*3600.)return {};
     const double epoch=(first+last)*.5;
@@ -310,24 +344,32 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     std::array<bool,2> parent_visible{true,true};
     bool can_confirm=confirm_unchanged&&parent.published()&&parent.gp().bstar>=0.&&parent.gp().bstar<=.001;
     for(unsigned b=0;b<bands;++b) {
-        unsigned n=0,visits=0;
+        double n=0.;
+        unsigned visits=0;
         bool extended=false;
         for(std::size_t i=0;i<train;++i) {
             const auto& track=arcs[i].bands[b];
             if(track.empty())continue;
             ++visits;
             extended|=track.back().utc-track.front().utc>=40.&&track.front().hz-track.back().hz>=80.;
+            // Paired bursts have less leverage than a confirmed arc.
+            // Wide spacing improves slope resolution but cannot cross
+            // half weight per observation, even at the longest baseline.
+            const double weight=track.size()==2?
+                std::clamp((track.back().utc-track.front().utc)/120.,.25,.5):1.;
             for(const auto& p:track) {
-                ++n;
+                n+=weight;
+                if(fit.data.size()>=max_readings)return {};
+                fit.weights[fit.data.size()]=weight;
                 fit.data.push_back(p);
                 auto pos=parent.at(p.utc,site);
                 if(!pos||pos->elevation_deg< -1.)parent_visible[b]=false;
-                else parent_bias[b]+=p.hz-refs[b]+refs[b]*pos->range_rate_km_s/light;
+                else parent_bias[b]+=weight*(p.hz-refs[b]+refs[b]*pos->range_rate_km_s/light);
             }
         }
         // A single brief visit cannot calibrate an independent oscillator.
         // Neither can two halves of one pass serve as two later checks.
-        if(n<6||(visits<2&&!extended)||
+        if(n<(packets?12:6)||(visits<2&&!extended)||
            (arcs[train].bands[b].empty()&&arcs[train+1].bands[b].empty()))return {};
         parent_bias[b]/=n;
         can_confirm&=parent_visible[b]&&satellite::beacon_bias_in_window(parent.norad(),refs[b],parent_bias[b],500.);
@@ -375,7 +417,8 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     // A zero-drag training fit can then fail before we even compare drag
     // models. Try the existing, fixed BSTAR before the broad phase sweep.
     // No later pass is consulted to choose the training hypothesis.
-    if((!best||best->rms_hz>12.)&&!fit.fixed_drag&&last-first>2.*day&&
+    if((!best||best->rms_hz>12.)&&!fit.fixed_drag&&
+       last-first>(parent.gp().bstar>Orbit::max_observed_bstar?1.:2.)*day&&
        parent.gp().bstar>0.&&parent.gp().bstar<=.001) {
         auto inherited=fit;
         inherited.fixed_drag=&parent;
@@ -420,6 +463,16 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
             std::abs(found.eccentricity-mean->eccentricity)<=.01;
     };
     if(!plausible(*best))return {};
+    if(packets) {
+        // A low weight must not hide an unrelated pair. Reject the entire
+        // attempt before opening either holdout, without cherry picking.
+        for(std::size_t i=0;i<fit.data.size();++i)if(fit.weight(i)<1.) {
+            const auto& p=fit.data[i];
+            const auto pos=best->orbit.at(p.utc,site);
+            if(!pos||pos->elevation_deg<0.||
+               std::abs(p.hz-refs[0]+refs[0]*pos->range_rate_km_s/light-best->bias_hz[0])>12.)return {};
+        }
+    }
     // Drag needs curvature, not just a change in phase or mean motion.
     // Require four training passes over days, including an interior arc.
     // Estimate one bounded BSTAR by differentiating the training residuals
@@ -427,20 +480,39 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
     // A signed effective term can also represent a short-lived change
     // in motion. Never interpret it as a physical negative drag or persist
     // it. Estimate it from training only, before opening either holdout.
-    const auto fit_drag=[&](bool transient) -> std::optional<InitialOrbit> {
-        if(train<4||last-first<(transient?.25:2.)*day||
+    std::optional<InitialOrbit> fixed_comparison;
+    enum class Drag { ordinary, published, receive };
+    const auto fit_drag=[&](Drag mode) -> std::optional<InitialOrbit> {
+        const bool transient=mode==Drag::receive, anchored=mode==Drag::published;
+        if(packets||train<4||last-first<(transient?.25:anchored?1.:2.)*day||
            !std::ranges::any_of(fit.data,[&](const auto& p) {
                return std::abs(p.utc-epoch)<(transient?.45:.3)*(last-first);
            }))return {};
         Fit curve=fit;
         curve.transient=transient;
         auto q=parameters(best->orbit.mean_elements());
-        constexpr double step=5.e-5;
+        if(anchored) {
+            // Four well sampled arcs constrain curvature separately from
+            // the clock and mean motion. Short packet pairs cannot vote.
+            if(!parent.published()||bands!=1||curve.data.size()<18||!(parent.gp().bstar>Orbit::max_observed_bstar&&
+               parent.gp().bstar<=.001))return {};
+            for(std::size_t i=0;i<train;++i) {
+                const auto& arc=arcs[i].bands[0];
+                if(arc.size()<4||arc.back().utc-arc.front().utc<25.||
+                   arc.front().hz-arc.back().hz<80.)return {};
+            }
+            curve.drag_anchor=&parent;
+            curve.bstar=parent.gp().bstar;
+            fixed_comparison=refine(curve,q,stop);
+            if(!fixed_comparison)return {};
+            q=parameters(fixed_comparison->orbit.mean_elements());
+        }
         std::optional<InitialOrbit> result;
-        for(unsigned iteration=0;iteration<(transient?3u:1u);++iteration) {
+        for(unsigned iteration=0;iteration<(transient||anchored?3u:1u);++iteration) {
             Residual base,offset;
             if(!curve.evaluate(q,base))return {};
             const double previous=curve.bstar;
+            const double step=anchored?published_drag_step(previous,parent.gp().bstar):5.e-5;
             curve.bstar+=step;
             auto trial=refine(curve,q,stop);
             if(!trial||!curve.evaluate(parameters(trial->orbit.mean_elements()),offset))return {};
@@ -452,24 +524,25 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
             }
             if(!(norm>1.e-6))return {};
             curve.bstar=previous-step*slope/norm;
-            if(transient?!(std::abs(curve.bstar)<=Orbit::max_receive_bstar):
-                         !(curve.bstar>0.&&curve.bstar<=Orbit::max_observed_bstar))return {};
+            if(!anchored&&(transient?!(std::abs(curve.bstar)<=Orbit::max_receive_bstar):
+                         !(curve.bstar>0.&&curve.bstar<=Orbit::max_observed_bstar)))return {};
             result=refine(curve,q,stop);
             if(!result||!plausible(*result))return {};
             if(std::abs(curve.bstar-previous)<1.e-6)break;
             q=parameters(result->orbit.mean_elements());
         }
         if(!result||result->rms_hz+.025>=.9*best->rms_hz)return {};
+        if(anchored&&result->rms_hz+.025>=.9*fixed_comparison->rms_hz)return {};
         if(transient&&(std::abs(curve.bstar)<=Orbit::max_observed_bstar||
            result->rms_hz+.1>=.65*best->rms_hz))return {};
         return result;
     };
-    auto drag=fit.fixed_drag?std::nullopt:fit_drag(false);
+    auto drag=fit.fixed_drag?std::nullopt:fit_drag(Drag::ordinary);
     // A short arc cannot independently estimate drag. A fast-decaying
     // spacecraft can nevertheless need the published value even across
     // five consecutive passes. Freeze it before fitting the training arcs.
     // Retain this hypothesis only if both later passes also prefer it.
-    if (!fit.fixed_drag && !drag && parent.gp().bstar>0. && parent.gp().bstar<=.001) {
+    if (!packets && !fit.fixed_drag && !drag && parent.gp().bstar>0. && parent.gp().bstar<=.001) {
         Fit inherited=fit;
         inherited.fixed_drag=&parent;
         inherited.bstar=parent.gp().bstar;
@@ -477,7 +550,8 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
         if (candidate&&plausible(*candidate)&&candidate->rms_hz+.025<.9*best->rms_hz)
             drag=std::move(candidate);
     }
-    auto transient=receive&&!drag&&best->rms_hz>.5?fit_drag(true):std::nullopt;
+    auto anchored=fit_drag(Drag::published);
+    auto transient=receive&&!drag&&best->rms_hz>.5?fit_drag(Drag::receive):std::nullopt;
     if(stop.stop_requested())return {};
     // The two checks use the frozen training intercept and compare the
     // propagated parent on exactly the same observations. Poor geometry,
@@ -509,6 +583,12 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
         best->rms_hz=std::max(best->rms_hz,base);
         // Both later passes must also independently prefer the extra
         // parameter. Neither is used to choose a drag coefficient.
+        if(anchored) {
+            const double error=rms(anchored->orbit,anchored->bias_hz[b]);
+            const double fixed=std::min(base,rms(fixed_comparison->orbit,fixed_comparison->bias_hz[b]));
+            if(!(error<10.&&error+1.<original&&error+1.<.75*fixed))anchored.reset();
+            else anchored->rms_hz=std::max(anchored->rms_hz,error);
+        }
         if(drag) {
             const double error=rms(drag->orbit,drag->bias_hz[b]);
             if(!(error<=15.&&error+1.<original&&error+.5<.9*base))drag.reset();
@@ -520,6 +600,7 @@ std::optional<InitialOrbit> refresh_known(const Orbit& parent,Site site,BandsHz 
             else transient->rms_hz=std::max(transient->rms_hz,error);
         }
     }
+    if(anchored&&(!drag||anchored->rms_hz<drag->rms_hz))return anchored;
     if(drag)return drag;
     if(!base_ok&&transient&&receive) {
         // Permit a long inter-pass gap only for exceptional matches and
@@ -542,6 +623,15 @@ std::optional<InitialOrbit> refresh_orbit(const Orbit& parent,Site site,double r
     for(std::size_t i=0;i<samples.size();++i)data[i]={samples[i].first,samples[i].second};
     return refresh_known(parent,site,{ref,0.},1,std::span(data).first(samples.size()),stop,
                          seed,receive,confirm_unchanged);
+}
+
+std::optional<InitialOrbit> refresh_packet_orbit(const Orbit& parent,Site site,double ref,
+        std::span<const std::pair<double,double>> samples,const Orbit* seed) {
+    if(samples.size()>96)return {};
+    std::array<Reading,96> data;
+    for(std::size_t i=0;i<samples.size();++i)data[i]={samples[i].first,samples[i].second};
+    return refresh_known(parent,site,{ref,0.},1,std::span(data).first(samples.size()),{},
+                         seed,nullptr,false,true);
 }
 
 std::optional<InitialOrbit> refresh_orbit_pair(const Orbit& parent,Site site,BandsHz refs,

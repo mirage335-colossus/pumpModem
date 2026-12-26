@@ -83,7 +83,15 @@ the system clock as it currently stands.
   frequencies of one service count once. At least two services and a strict
   majority must agree within 200 ms. Isolated readings age out after ten
   minutes. Repeated observations can support a bounded drift estimate with
-  a recent fix within four hours. Two compatible VLF tick estimates on the
+  a recent fix within four hours. The receiver fits phase and drift from
+  the median of separated sample pairs and favors longer baselines.
+  A conflicting calendar suspends the service's vote on that frequency
+  for system time. The previous estimate can briefly support RX with
+  independent corroboration. Repeated conflicts quarantine the fit until
+  agreement returns or it expires. After a system adjustment, all old
+  votes expire. Two agreeing service fits spanning an hour or more can
+  still supply an RX drift estimate bounded by the prior observation age
+  and 250 ms uncertainty. Two compatible VLF tick estimates on the
   same converter and frequency can refine the fractional phase without
   choosing the whole second. Source agreement cannot authenticate a signal.
   Leaving Tunnel clears its observations before switching to FT timing.

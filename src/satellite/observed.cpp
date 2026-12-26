@@ -188,8 +188,10 @@ void restore(const fs::path& dir,const std::string& name,const Predictions& data
         std::optional<Orbit> fixed_drag;
         if (bstar > Orbit::max_observed_bstar && data.elements.contains(id))
             fixed_drag.emplace(data.elements.at(id));
-        const ObservedOrbit fit{Orbit::from_observed_elements(id,epoch,m,bstar,
-            fixed_drag ? &*fixed_drag : nullptr),verified,hz,bias};
+        const auto local = fixed_drag && bstar != fixed_drag->gp().bstar
+            ? Orbit::from_published_drag(*fixed_drag,epoch,m,bstar)
+            : Orbit::from_observed_elements(id,epoch,m,bstar,fixed_drag ? &*fixed_drag : nullptr);
+        const ObservedOrbit fit{local,verified,hz,bias};
         checked.emplace(id,fit);
         if(!observed_seed_current(id,verified,utc)||!data.elements.contains(id)||record(data,id,verified,&fit)!=line)
             checked.at(id).verified=0; // Incompatible parent. Still validate both companions as a unit.

@@ -26,8 +26,25 @@ CaptureClock::Change CaptureClock::advance(tunnel::Mission& mission,Time mono,do
     const bool rebase=reset||std::abs(desired_ms-applied_ms)>75;
     // Drift at 50 ppm crosses 75 ms in only 25 minutes. Restart the DSP
     // segment without losing prior passes in the same corrected UTC frame.
-    if(rebase&&std::abs(jump+.001*(desired_ms-previous_ms))>.25)
-        mission.reset_observation_clock();
+    const bool discontinuous=rebase&&std::abs(jump+.001*(desired_ms-previous_ms))>.25;
+    bool resumed=false;
+    if(gap) {
+        const auto seconds=std::chrono::duration<double>(mono-gap->start).count();
+        if(reset||desired_ms||seconds>3600.||seconds<0.) {
+            // Match the old corrected frame conservatively. Allow the
+            // segment tolerance plus free-running drift, capped at 200 ms.
+            resumed=!reset&&seconds>=0.&&seconds<=3600.&&desired_ms&&
+                std::abs(desired_ms-gap->previous_ms)<=std::min(200.,75.+.050*seconds);
+            resumed=mission.finish_observation_gap(resumed);
+            gap.reset();
+        }
+    }
+    if(discontinuous&&!resumed) {
+        if(!reset&&!desired_ms) {
+            gap=Gap{mono,previous_ms};
+            mission.suspend_observation_clock();
+        } else mission.reset_observation_clock();
+    }
     if(rebase||new_segment)applied_ms=desired_ms;
     last_host=host;last_mono=mono;previous_ms=desired_ms;generation=token;interrupted=false;
     return {.host_step=host_step,.reset=reset,.rebase=rebase};
@@ -372,8 +389,9 @@ void run(Job job,Memory& memory,matrix_ui::SatelliteHardware hw,const Events& ev
     auto& clock=state.clock;
     struct IdleRelease {
         ClockLink& link;
-        ~IdleRelease(){link.idle=false;}
-    } release{clock};
+        tunnel::Mission& mission;
+        ~IdleRelease(){link.idle=false;mission.finish_observation_gap(false);}
+    } release{clock,mission};
     clock.idle=false;
     CaptureClock timeline(ProbeMonoClock::now(),now(),!sending&&clock.enabled?clock.receive_ms.load():0,
                           clock.generation.load());

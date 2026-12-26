@@ -67,6 +67,8 @@ void real_decoder() {
     if(!fix)throw std::runtime_error("native Legacy calendar decoder did not return the known WWV UTC: "+scan.status());
     require(fix->source==1&&fix->frequency_hz==2500000,"unexpected canonical transmitter or RF frequency");
     require(std::abs(fix->utc-1798070459.0)<1.0,"full UTC was shifted or rounded incorrectly");
+    const auto next=scan.dial(first_utc+scan.processed_seconds(),240.,colorado);
+    require(next&&*next==59000.,"WWV success did not release the receiver for nearby independent WWVB");
 
     // A capture gap invalidates the accumulated time code. The suffix alone
     // must never be promoted to a dated correction.
@@ -127,6 +129,8 @@ void lf_calendar() {
     }
     require(fix&&fix->source==2&&fix->frequency_hz==60000&&std::abs(fix->ms-1500)<25,
             "LF calendar did not recover injected clock error");
+    const auto next=scan.dial(host+scan.processed_seconds(),240.,site);
+    require(next&&*next!=59000.,"WWVB repeatedly occupied the remaining time scan");
 }
 
 void vlf_phase_only() {

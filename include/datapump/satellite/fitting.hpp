@@ -48,6 +48,13 @@ std::optional<InitialOrbit> refresh_orbit(const satellite::Orbit& parent,satelli
     std::stop_token stop={},const satellite::Orbit* seed=nullptr,
     std::optional<ReceiveCurve>* receive=nullptr,bool confirm_unchanged=false);
 
+// One packet reference with screened two-burst visits interspersed among
+// complete passes. Pairs are downweighted training only. The newest two
+// passes must be complete, with a single intercept held fixed throughout.
+std::optional<InitialOrbit> refresh_packet_orbit(const Orbit& parent,Site site,
+    double frequency,std::span<const std::pair<double,double>> samples,
+    const Orbit* seed=nullptr);
+
 // Two independent, screened RF references on the same spacecraft. Merge
 // complete histories in UTC order, retaining the absolute RF and band (0/1)
 // of each reading. A pass on both bands counts once. Each intercept must
