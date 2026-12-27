@@ -5905,12 +5905,24 @@ void matrix_console_applies_link_presets() {
               "Matrix Console preset did not apply the exact declared link configuration");
     };
     const auto& observer=matrix_console_field(F::matrix_observer_ratio);
+    const auto refreshed_airtime=[&](std::string_view previous) {
+        const auto deadline=std::chrono::steady_clock::now()+500ms;
+        const auto& value=app.field(F::matrix_operation_status).text;
+        while(value==previous&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return value;
+    };
     const auto check_observer=[&](std::string_view method,std::string_view elapsed,double ratio,bool limited=false) {
         const auto label=app.control(observer).label;
         const auto& detail=app.field(F::matrix_link_plan).text;
         check(label.starts_with("Observer/RX ≈")&&label.ends_with("×")&&
               std::abs(std::stod(label.substr(std::string_view("Observer/RX ≈").size()))/ratio-1.)<.0006&&
               detail.find(method)!=std::string::npos&&detail.find(elapsed)!=std::string::npos&&
+              detail.find("100 possible onset/grid alignments")!=std::string::npos&&
+              detail.find("one mean 10-bit DATA word")!=std::string::npos&&
+              (detail.find("assumes continued DATA")!=std::string::npos)==(ratio>1.)&&
               (detail.find("per-channel IQ interval limit")!=std::string::npos)==limited,
               (std::string("Matrix Console observer check failed for ")+std::string(method)+" at "+
                std::string(elapsed)+"; got "+label).c_str());
@@ -5957,11 +5969,11 @@ void matrix_console_applies_link_presets() {
            " · "+app.field(F::matrix_console_status).text).c_str());
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "Switching from Sub9 did not reset its absolute carrier for Acoustic");
-    check_observer("first-tone search","0.125 ms from DATA start",.000244140625,true);
+    check_observer("first-tone search","0.375 ms from DATA start",.000732421875);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
-    check_observer("first-tone search","60.79 ms from DATA start",.0607932252*1245./640.);
-    check(app.field(F::matrix_link_plan).text.find("0.7932 ms from RF onset")!=std::string::npos,
+    check_observer("first-tone search","60.88 ms from DATA start",.060875*1245./640.);
+    check(app.field(F::matrix_link_plan).text.find("0.875 ms from RF onset")!=std::string::npos,
           "Acoustic hopping did not separate the quiet guard from RF onset");
     app.select(F::matrix_fhss,"off");
     settle();
@@ -5974,7 +5986,7 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_copies).display_text=="55 (Auto)"&&
           app.field(F::matrix_console_status).text.starts_with("FSK 1.5625 Hz rate / 62.5 Hz spacing"),
           "The HF preset lost independent MFSK or conflated rate and tone spacing");
-    check_observer("wideband radiometer","850.5 s from DATA start",850.547177357/1126.4);
+    check_observer("wideband radiometer","850.6 s from DATA start",850.551177357/1126.4);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check(app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos&&
@@ -5984,24 +5996,30 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_copies).display_text=="113 (Auto)",
           "HF Fake FCC changed the MFSK symbol cadence or the resolved copy count");
     check_observer("wideband radiometer","1.708e+05 s from DATA start",170784.6024/1166.45);
+    const auto before_draft=app.field(F::matrix_operation_status).text;
+    app.edit(F::matrix_message_text,"t");
+    const auto short_draft=refreshed_airtime(before_draft);
+    check(short_draft.find("Observer bound exceeds mean draft DATA time")!=std::string::npos,
+          "HF did not distinguish a short draft from continued DATA");
     app.select(F::matrix_fhss,"off");
     settle();
+    check(refreshed_airtime(short_draft).find("Observer bound exceeds")==std::string::npos,
+          "Console retained an obsolete draft duration warning");
+    app.edit(F::matrix_message_text,"");
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
     check_automatic_mfsk("UHF",6.25,.16);
-    // The same bandwidth and signal level give the same independent
-    // wideband detection time (see the Matrix wire-vector check). Only
-    // the receiver's seconds per word differ between these two presets.
-    constexpr double wideband_seconds=25.1728798;
+    // A public grid uses fewer noise dimensions per second on the
+    // longer UHF tones, even at the same bandwidth and signal level.
     constexpr double seconds_per_copy=32.*.16;
     check(app.field(F::matrix_copies).display_text=="32 (Auto)",
           "UHF Auto lost the five-word 32-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(32*seconds_per_copy));
+    check_observer("tone grid power","10.88 s from DATA start",10.88/(32*seconds_per_copy));
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_automatic_mfsk("UHF with FCC FHSS",6.25,.16);
-    check_observer("tone power search","37.28 s from DATA start",.259);
+    check_observer("tone grid power","16.48 s from DATA start",.1144955357);
     check(app.field(F::matrix_fhss_status).text.find("40 s dwell")!=std::string::npos,
           "UHF Auto hopping did not retain its expected 40-second dwell");
     app.select(F::matrix_fhss,"off");
@@ -6025,7 +6043,7 @@ void matrix_console_applies_link_presets() {
     check_automatic_mfsk("VHF",15.625,.064);
     check(app.field(F::matrix_copies).display_text=="20 (Auto)",
           "VHF Auto lost the twenty-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(20*32*.064));
+    check_observer("tone grid power","16.51 s from DATA start",16.512/(20*32*.064));
     auto vhf_command=app.field(F::matrix_link_command).text;
     app.edit(F::matrix_link_command,vhf_command);
     app.activate(load);
@@ -6033,18 +6051,18 @@ void matrix_console_applies_link_presets() {
     check_automatic_mfsk("VHF after command reload",15.625,.064);
     app.select(F::matrix_fhss,"fake-eu");
     settle(true);
-    check_automatic_mfsk("VHF with EU FHSS",6.25,.16);
-    check_observer("tone power search","37.76 s from DATA start",1.21933);
+    check_automatic_mfsk("VHF with EU FHSS",15.625,.064);
+    check_observer("tone grid power","35.46 s from DATA start",1.059525);
     const auto vhf_eu_ratio=app.control(observer).label;
     check(app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos,
           "VHF EU hopping omitted its RF channel count");
     app.select(F::matrix_fhss,"fake-fcc");
     settle(true);
-    check_automatic_mfsk("VHF with FCC FHSS",6.25,.16);
+    check_automatic_mfsk("VHF with FCC FHSS",15.625,.064);
     check(app.control(observer).label==vhf_eu_ratio&&
           app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos,
-          "VHF Auto hopping did not use the expected 20-second dwell");
+          app.field(F::matrix_fhss_status).text.find("10 s dwell")!=std::string::npos,
+          "VHF Auto hopping did not use the expected 10-second dwell");
     app.select(F::matrix_fhss,"off");
     settle(true);
     auto uhf_settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
@@ -6082,7 +6100,7 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_link_shift_oscillator).selected=="gpsdo-xo"&&
           app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_carrier).text=="Auto",
           "EME did not use the declared baseband, independent GPSDO XO and Auto selections");
-    check(app.control(observer).label=="Observer/RX ≈0.0012×"&&
+    check(app.control(observer).label=="Observer/RX ≈0.005419×"&&
           eme_estimate.find("first-tone search")!=std::string::npos,
           "EME did not show its first-tone observer estimate");
     app.edit(F::matrix_mfsk_message_words,"9");
@@ -6117,7 +6135,7 @@ void matrix_console_applies_link_presets() {
           "EME hopping did not distinguish scheduled time from emitted signal time");
     app.select(F::matrix_fhss,"off");
     settle();
-    check(app.control(observer).label=="Observer/RX ≈0.0012×",
+    check(app.control(observer).label=="Observer/RX ≈0.005419×",
           "Disabling EME hopping did not restore the fixed-band observer estimate");
 
     constexpr auto setup=ui::Page::matrix_setup;
@@ -6177,15 +6195,6 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_link_plan).text.find("custom wide EME IF · 44.1 kHz audio with the stated passband")!=std::string::npos,
           "Matrix did not load or disclose the custom wide IF for the full 5.8 GHz IC-7100 class reference");
 
-    const auto refreshed_airtime=[&](std::string_view previous) {
-        const auto deadline=std::chrono::steady_clock::now()+500ms;
-        const auto& value=app.field(F::matrix_operation_status).text;
-        while(value==previous&&std::chrono::steady_clock::now()<deadline) {
-            app.tick();
-            std::this_thread::sleep_for(10ms);
-        }
-        return value;
-    };
     const auto no_message=app.field(F::matrix_operation_status).text;
     app.edit(F::matrix_message_bits,"0101010101");
     check(app.control(lead_in).enabled,"Matrix did not enable lead-in configuration for Wide EME");
@@ -7982,7 +7991,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             })==std::ssize(expected),"Matrix family suite replayed the wrong number of cases");
         std::size_t search_from=0;
         std::optional<Suite> suite;
-        constexpr std::string_view observer_prefix=" · Modeled LPI Observer/RX ≈";
+        constexpr std::string_view observer_prefix=" · Modeled Observer/RX ≈";
         for(auto it=expected.begin();it!=expected.end();++it) {
             const auto& test_case=*it;
             if(suite!=test_case.suite) {

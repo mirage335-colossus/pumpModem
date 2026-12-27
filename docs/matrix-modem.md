@@ -804,7 +804,7 @@ as raising the noise by 10 dB.
 
 At 9.99 dB-Hz, 4 s and 0.4 s dwells took 42.67 and 51.20 s per word.
 All three dwells decoded two words and closed on quiet at nominal strength
-(seeds 18438–40). The modeled
+(seeds 18438–40). Before the public tone grid was included, the modeled
 [Observer/RX](#observerrx-time) at Auto dwell was 14.62× with hopping off,
 14.82× with four shifts just 10 Hz apart, 54.23× with 165, 170, 175 and
 180 kHz shifts and 198.7× with the 448 shifts. Evenly spacing 15 or 200
@@ -3284,7 +3284,17 @@ The 32 positions are spaced by 62.5 Hz. Fixed-frequency UTC Auto uses
 the ten-bit words take 40.96 s and 163.84 s respectively, with reserves
 of 3.184 and 3.098 dB. Their maximum blind widths are seven and five.
 
-The earlier comparison below used a narrower layout search. Times are
+With the same fixed-frequency settings, the public tone grid gives
+sufficient observation times of 16.512 s at VHF and 10.880 s at UHF.
+The earlier wideband estimate was 25.173 s for both. With Fake FCC,
+Auto now selects 10 s dwells and 64 ms tones at VHF (33.464 s per
+word, 35.456 s observation from DATA start). UHF retains 40 s dwells
+and 160 ms tones (143.936 s per word, 16.480 s observation).
+Replan both stations with the same version or agree on explicit
+settings. Auto uses the estimated ratio when choosing a dwell.
+
+The earlier comparison below used a narrower layout search and the
+previous observer model. Times are
 mean scheduled seconds per ten-bit DATA word. The reference uses the
 15.625 Hz rolling lattice with FHSS off.
 
@@ -4539,10 +4549,28 @@ detector and one endpoint before observing any samples. The target is a
 chosen search. An observer may detect earlier. A longer bound alone cannot
 establish a privacy improvement.
 
-The estimate does not test spectral lines from repeated phase relationships.
-The [paired waveform test](validation.md#keyed-transitions-and-blind-console-pages)
-separately measures the energy on exact symbol harmonics. Keep this
-diagnostic separate from the time estimate and from field detectability.
+The denominator is a **word time**. Receiver acquisition, interleaving,
+decoding and quiet time can make delivery take much longer. If the bound
+exceeds the mean DATA time in the current draft, the Console flags that
+in its airtime estimate. For example, a 3× result for a five-word page
+is 60% of its mean scheduled DATA time. The same result for a two-word
+draft needs more DATA than that draft provides. Neither result predicts
+whether anyone will hear the message. The estimate assumes continuous
+transmission through the observation, without a final taper or outage.
+
+The link plan also shows a **100-alignment comparison**. This is a
+sensitivity check for the cost of searching multiple possible starting
+times or tuned grids. One cell must be correctly aligned. Each has its
+own full frequency bank. The false-alarm budget is divided across the
+cells, even when their statistics are correlated. This example neither
+measures local oscillator errors nor changes the Auto dwell rule.
+
+Keyed phase changes suppress persistent spectral lines. A listener can
+still combine power without maintaining phase across tone boundaries.
+The [native IQ checks](validation.md#matrix-observer-on-rendered-data)
+compare both strategies, including a common-phase control confined to
+tests. The estimate never assumes a persistent common phase or converts
+a ratio of line energies to a detectability gain.
 
 On the [FHSS calendar](#matrix-rf-hopping), a train can start at an RF
 boundary or inside a dwell. The first-tone estimate checks both the
@@ -4574,25 +4602,39 @@ for the active settings to obtain the current estimate.
 **How to read the selected detector**
 
 - **First-tone search** tests all frequency alternatives using the voltage
-  envelope. A flat channel has fixed amplitude and unknown phase. The
-  declared Matrix diffuse channel has two Gaussian paths with the selected
-  delay and Doppler correlation. A single projection stops at a tone change,
-  ramp-down or one inverse Doppler width, whichever comes first.
+  envelope. A flat channel has fixed amplitude and unknown phase. It
+  accumulates squared gains at the native per-channel IQ cadence. The
+  first sample of a shaped rise is zero. For example, the 99.29 dB-Hz
+  Acoustic preset needs three 8 kHz samples (0.375 ms) at fixed frequency.
+  The diffuse model has two Gaussian paths with the selected delay
+  and Doppler correlation. It uses a continuous-time covariance
+  integral over the voltage envelope. A single projection stops before
+  the first keyed join, ramp-down or one inverse Doppler width, whichever
+  comes first.
 - **Tone power search** adds short projections while allowing the phase to
   change. It accounts for the number of unknown tone and RF choices. Several
   observations of a single stable tone share its frequency hypothesis.
   On nonhopping rolling holds it can stop after part of the final tone,
   retaining earlier words' observations and charging the whole position
   search for each tone touched.
+- **Tone grid power** projects each short observation onto the space
+  spanned by every public tone in that channel, then adds powers across
+  observations. It charges up to one noise dimension per possible tone
+  per observation. That can cost much less than monitoring the whole
+  band for long, widely spaced tones. It also avoids trying every possible
+  sequence. The model compares covering all RF alternatives at once
+  with searching possible RF paths across physical retunes.
 - A **channel radiometer** can sum power within each possible RF band during
   the opening dwell. A **wideband radiometer** sums across the entire union
   of bands, excluding gaps and counting overlaps once. Extra bandwidth adds
   noise. It cannot create independent signal fades.
 
-The longer searches use conservative probability bounds. They only credit
-scheduled flat intervals after the delayed path arrives. Elapsed time
-includes ramps, guards and residual airtime at physical dwell edges. An
-interior opening can have a taper within its first tone.
+The longer searches use conservative probability bounds. The tone
+projections exclude the possible extent of each shaped join and wait for
+the delayed path. The radiometers can include those joins under the
+assumption that their energy stays in band. All charge the initial
+rise once and retain actual elapsed time across guards and physical
+retunes. A packed interior opening can taper across multiple tones.
 A result above 1× assumes
 continued DATA across words. Bounds can change in steps when an observation
 needs another tone or dwell, or a different detector. Auto uses the
@@ -4603,7 +4645,7 @@ repeated testing, oscillator errors, uncertain noise, actual propagation,
 interference, cover, Helper and lead-ins can change visibility. An observer
 with the public key can also run the decoder. A dash marks an unaccepted
 FHSS mode or dwell, missing plan or key, or unavailable estimate.
-[Derivation, checks and limits](../_appraisal/algorithms-matrixModem/observer-screen/README.md#observer-estimates-across-matrix-presets) ·
+[Earlier derivation, checks and limits](../_appraisal/algorithms-matrixModem/observer-screen/README.md#observer-estimates-across-matrix-presets) ·
 [Energy-detector background](lpi-estimates.md#ideal-radiometer-comparison) ·
 [Wilson and Hilferty](https://pmc.ncbi.nlm.nih.gov/articles/PMC1076144/) ·
 [Whole-band and channelized detection](../_ref/algorithms-matrixModem/fsk-fhss-interference.md#keyed-detection-can-have-an-advantage)
@@ -4871,7 +4913,7 @@ constant amplitudes within cells. Clipping, reverberation, deep fading
 and additional stations can spoil the separation.
 [Matched captures and limits](../_appraisal/algorithms-matrixModem/keyed-overlap/README.md#nearby-acoustic-recovery)
 
-Accepted cases log **Modeled LPI Observer/RX** using the same [observer
+Accepted cases log **Modeled Observer/RX** using the same [observer
 estimate as the Console](#observerrx-time). The suites use the replay's
 configured C/N₀, including Acoustic attenuation and any simulator energy cap.
 The ratio compares modeled DATA detection time with one planned DATA word's

@@ -819,8 +819,12 @@ dwell differs from the accepted one. In that case it shows a dash.
 The observer captures the whole hop set continuously. Every preset uses
 the same channel-aware estimate. Link plans and suite logs identify the
 selected search, the sufficient modeled time from DATA start and, for
-hopping, time from the first emission. Sub-interval results are marked
-at the per-channel IQ resolution limit.
+hopping, time from the first emission. A resolution flag identifies
+the earliest informative IQ interval. The plan compares the known
+onset and corrected grid with a separate 100-alignment search. Only
+the first estimate controls Auto dwell. The draft airtime flags an
+estimate longer than the draft's mean DATA time, excluding Helper,
+lead-in and quiet slots. No ratio certifies privacy or payload delivery.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
 
 **FHSS** and **FHSS dwell** follow Carrier frequency on the first Console

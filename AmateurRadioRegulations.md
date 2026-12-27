@@ -4,6 +4,28 @@ Be safe, exemplary, and nice.
 Keep in mind the very weak-signal and/or noise-like, error corrected, capability of Data Pump, is both very tolerant of others sharing a radio frequency, and inherently may share the radio frequency with others.
 
 
+# Purpose and Future
+
+Radiotelegraphy, and Amateur Radio, are not the primary purpose of Data Pump.
+
+Entire point of Data Pump is to minimize the code paths which handle potentially unsafe cohesive binary external data input.
+
+
+All of the relevant advanced functionality of Data Pump should be possible to use in compliance with Amateur Radio regulations.
+
+
+However, more than likely, dedicated programs will use the Matrix Modem FSK, Fast Modem, transmission formats and sophisticated receivers, as examples, to establish, what would be strictly prohibited for Data Pump itself: efficient, autonegotiated, bidirectional data transmission, at operator terminals which then use Data Pump to exchange files safely.
+
+
+Thus, beware Data Pump is NOT without compromises.
+
+My position nonetheless is that it should be important to allow use of Data Pump directly over Amateur Radio, precisely because complexity is the enemy of safety and reliability (ie. Integrity and Availability) - the more efficient, autonegotiated, bidirectional, data transfer networking, while far better than current internet works, may still not be provably infallible.
+
+
+Although AI scrutiny of such basic networking code as the Linux kernel is the eventual and appropriate solution, the track record for such larger surface systems thus far is such that an extreme profound abundance of caution is necessary before skipping appropriate use of a narrower surface system under strict operator supervision (ie. Data Pump).
+
+
+
 # WARNING: Files from Amateur Radio are Now UNSAFE
 
 tldr; Stop saving files from unauthenticated radio transmissions on your computer, and keep an air-gapped isolated fallback computer, radio, etc, in your post-zombies appropriate metal can.
@@ -57,7 +79,7 @@ Meantime, use good judgement.
 
 Keep a fallback computer if you can, loaded with something like Data Pump software, with WiFi/Bluetooth physically disabled, in your post-zombies appropriate metal can.
 
-Treat any computer you have used with internet connected web sites or unsigned unencrypted files, as an infected zomie on a timer.
+Treat any computer you have used with internet connected web sites or unsigned unencrypted files, as an infected zombie on a timer.
 
 Do NOT save unsigned files from radio on your computer in a format which your OS, other apps, etc, can read.
 
@@ -69,7 +91,7 @@ Repeater operators should also ensure their repeaters can continue operating aft
 # Please, be nice.
 
 
-Please let me begin, emphasizing, radio regulation is the result of enchroachment on commercial interests, and drama.
+Please let me begin, emphasizing, radio regulation is the result of encroachment on commercial interests, and drama.
 
 Please, be nice.
 
@@ -205,11 +227,29 @@ To the extent I take a position on this: radio operators should at least use ava
 
 
 
+## ASCII-7 Callsign Transmission Format
+
+Neither Olivia MFSK nor many other formats directly translate ASCII-7 to FSK tones, etc, without some very complicated encoding.
+
+ASCII-7 or a superset including at least the ASCII-7 needed for callsign transmission, is the primary allowed input and output format for Matrix Modem and Fast Modem .
+
+
+Matrix Modem in particular arguably may use layers resembling the 'scrambing' and 'interleaving' of Olivia MFSK - in the AMATEUR zeros case, using essentially public constants (ie. zeros) for those layers. Arguably, patterns of FSK tones are ultimately be chosen to represent ASCII-7 characters.
+
+Fast Modem arguably uses synchronization more similar to the synchronizer of most MFSK modems. Arguably, some synchronization dependent and permutating patterns may ultimately be chosen to represent ASCII-7 characters.
+
+
+The reason Data Pump does not more directly use ASCII-7 is safety. The primary purpose of Data Pump is NOT radiotelegraphy, much less Amateur Radio telegraphy.
+
+Complexities in the code to provide what could by default in-band receive automatically manipulated binary files, is considered contrary to the purpose of Data Pump, which is specifically and exclusively to narrow binary reception to a small surface.
+
+
+
 # Non-Communications Frequencies (eg. some ISM Bands frequencies)
 
 For some frequencies which may be available as dropdown options, deliberate communication may nevertheless be limited or not generally permitted by regulations.
 
-Such Non-Communications Frequencies may be provided as dropdown options for the experimental purpose of using Data Pump as traceable modulation for switching power supplies, induction heating, etc, so a noisy power supply, etc, can be specifically blamed after more than 200dB attentuation for analog interference to sensitive lab experiments.
+Such Non-Communications Frequencies may be provided as dropdown options for the experimental purpose of using Data Pump as traceable modulation for switching power supplies, induction heating, etc, so a noisy power supply, etc, can be specifically blamed after more than 200dB attenuation for analog interference to sensitive lab experiments.
 
 
 In the interest of not inviting more regulation... please, be nice.
@@ -227,7 +267,7 @@ By design, the Morse code features included send messages with the audible clari
 
 This is to increase the accessibility of specifically using Morse code to communicate with people who, in some situation or other, may not be able to send any other communications.
 
-Morse code remains the best, widely established, in a good way, 'dumb', signaling, requiring only the strict minimum of communicatons resources: something someone can do, and stop doing, repeatedly, that can be observed.
+Morse code remains the best, widely established, in a good way, 'dumb', signaling, requiring only the strict minimum of communications resources: something someone can do, and stop doing, repeatedly, that can be observed.
 
 That can be lifesaving, and this software is meant to make it practical for those who reasonably do not have the time to practice recognizing the tone patterns or adequate use of a keyer, etc - to help others whose only option is morse, or to begin practicing themselves.
 
@@ -298,19 +338,19 @@ Matrix Modem uses FSK as appropriate for the maximum possible weak-signal receiv
 
 Fast Modem uses FSK if necessary, or APSK/QAM for denser higher bitrate throughput if not weak-signal and not distorted
 
-Robust Modem exclusively used a combination of Amplitude and Phase modulation on a single frequency, which for weak-signal, was 20dB less sensitive to detect by amplitude than by phase, less detectable by amplitude than FSK, presumably far less detectable by phase than FSK, and also as a not insignificant consideraton, at least approaching the point of prohibitively computationally difficult to receive. This narrowband, essentially Amplitude Phase Shift Keying (APSK) with multiple symbols per transmitted bit, transmission, was basically useless.
+Robust Modem exclusively used a combination of Amplitude and Phase modulation on a single frequency, which for weak-signal, was 20dB less sensitive to detect by amplitude than by phase, less detectable by amplitude than FSK, presumably far less detectable by phase than FSK, and also as a not insignificant consideration, at least approaching the point of prohibitively computationally difficult to receive. This narrowband, essentially Amplitude Phase Shift Keying (APSK) with multiple symbols per transmitted bit, transmission, was basically useless.
 
 The thinking behind the Robust Modem transmission format was that a long pattern of amplitude shifts, well below the noise floor, would intuitively slightly change the apparent energy on a spectrum analyzer waterfall plot, such that a low-pass filter bank tapping each point in time on the history of the waterfall plot, would see a Morse code like pattern, and that phase shifts should also create a similar pattern on a waterfall plot showing the average phase of each frequency over time.
 
-That proved very wrong. The phase shifts made amplitude detection difficult, the amplitude shifts made phase detection difficult, and a single frequency is not easier to detect if spread out by both the real-world environment as well as frequency drift from the best possible oscillators, such more narrow frequency searches would be necessary than FSK tones would have been ndeeded.
+That proved very wrong. The phase shifts made amplitude detection difficult, the amplitude shifts made phase detection difficult, and a single frequency is not easier to detect if spread out by both the real-world environment as well as frequency drift from the best possible oscillators, such more narrow frequency searches would be necessary than FSK tones would have been needed.
 
 Robust Modem so useless, so rarely of any possible interest, there is no possible use case that can't wait for paperwork and approval.
 
 
 
-This document as included with the source code repository is and will be updated if needed as the authoratative answer from the software's creator as to their official position whether Data Pump is Spread-Spectrum.
+This document as included with the source code repository is and will be updated if needed as the authoritative answer from the software's creator as to their official position whether Data Pump is Spread-Spectrum.
 
-Nothing in the codebase or other documentation should be taken to suggest that anything about this software either is or is NOT Spread-Spectrum. Spread-Spectrum terminology is often used inappropraitely, wrongly, or at least in an irrelevant way (eg. chips for a receiver to detect not necessarily having anything to do with Spread Spectrum), in academic discussions regarding generic signal processing.
+Nothing in the codebase or other documentation should be taken to suggest that anything about this software either is or is NOT Spread-Spectrum. Spread-Spectrum terminology is often used inappropriately, wrongly, or at least in an irrelevant way (eg. chips for a receiver to detect not necessarily having anything to do with Spread Spectrum), in academic discussions regarding generic signal processing.
 
 Data Pump is vibe coded, so there is a lot of documentation resulting from 'thinking' in abstract terms about how FFT algorithms and such recognize an analog pattern symbol as a '0' or a '1'.
 

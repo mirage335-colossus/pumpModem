@@ -1727,16 +1727,20 @@ void check_fhss_planning() {
             "Matrix lost a shorter weak-link cadence");
     // The generated RF channels extend beyond the nominal 14 MHz dial.
     // At 130 dB their full oscillator bound moves the short-cadence
-    // qualification boundary. The nearest screened point retains the
-    // shorter cadence and qualifying observer choice.
+    // qualification boundary. Even the 2 s dwell now has a public-grid
+    // bound below one word. Auto falls back to the shortest mean word.
     const auto guarded = quote(130.), nearby = quote(129.5), short_dwell = quote(130., 4000);
+    const auto two_seconds = quote(129.5, 2000);
+    const auto grid = estimate_data_observer(two_seconds);
     const auto observer = estimate_data_observer(nearby);
     require(guarded.fits && guarded.profile.coded_mfsk && guarded.margin_db >= inputs.reserve_db &&
             guarded.declared_oscillators.shift_hz > inputs.shift_hz &&
             guarded.search.carrier_radius_hz == plan_search_for_profile(inputs, guarded.profile).carrier_radius_hz &&
             nearby.fits && nearby.profile.coded_mfsk && nearby.profile.fsk_rate_hz() == .78125 &&
-            nearby.profile.fhss.dwell_ms == 2000 && nearby.margin_db >= inputs.reserve_db &&
-            observer && observer->time_ratio > 1. &&
+            nearby.profile.fhss.dwell_ms == 40000 && nearby.margin_db >= inputs.reserve_db &&
+            observer && observer->time_ratio < 1. && two_seconds.fits && grid &&
+            grid->method == ObserverMethod::tone_grid && grid->time_ratio < 1. &&
+            nearby.word_seconds < two_seconds.word_seconds &&
             short_dwell.fits && short_dwell.profile.coded_mfsk && short_dwell.profile.fsk_rate_hz() == .78125 &&
             short_dwell.margin_db >= inputs.reserve_db && short_dwell.word_seconds < 1.1 * guarded.word_seconds,
             "Matrix lost the guarded weak-link bound or a viable shorter cadence");
@@ -1763,7 +1767,7 @@ void check_eme_observer() {
                 radiometer_data_time_ratio(plan) == estimate->time_ratio,
                 "Matrix EME observer lost the first-tone search, ramp, guard or word time");
     };
-    check_onset(off, 1.024, 0., .000654791);
+    check_onset(off, 1.024, 0., .001787314); // 2 ms internal rise on this manual grid.
     check_onset(eu, 1.28, .020, .009806933);
     check_onset(fcc, 1.28, .020, .010041309);
     check_onset(quote(FhssMode::fcc, 1000), 16./13., .060, .010041309);
@@ -1799,16 +1803,19 @@ void check_observer_presets() {
     LinkInputs acoustic{.transmit_dbm = 30., .path_loss_db = 4.21, .noise_dbm_hz = -73.5, .reserve_db = 60.,
         .shift_oscillator = "crystal", .spread = "none"};
     const auto flat = plan_link(acoustic, utc);
-    const auto limit = estimate_data_observer(flat);
+    const auto limit = estimate_data_observer(flat, 120.);
+    const auto tapered = estimate_data_observer(flat);
     const auto moderate = estimate_data_observer(flat, 35.);
-    require(limit && limit->resolution_limited && limit->seconds_from_emission == 1. / flat.profile.iq_rate_hz() &&
+    const auto uncertain = estimate_data_observer(flat, 35., 100);
+    require(limit && limit->resolution_limited && limit->seconds_from_emission == 2. / flat.profile.iq_rate_hz() &&
+            tapered && !tapered->resolution_limited && tapered->seconds_from_emission == 3./8000. &&
             moderate && !moderate->resolution_limited && moderate->method == ObserverMethod::first_tone &&
-            std::abs(10. * std::log10(moderate->seconds_from_emission) + 35. - 11.291554450) < 1.e-7,
+            moderate->seconds_from_emission == 54./8000. && uncertain && uncertain->seconds_from_emission == 69./8000.,
             "Matrix flat-channel detection lost the native cadence or noncentral power law");
     acoustic.fhss.mode = FhssMode::fcc;
     const auto gated = plan_link(acoustic, utc);
     require(gated.profile.fhss.dwell_ms == 40000 && gated.profile.groups_per_dwell() == 1245 && gated.profile.groups_per_word() == 16 &&
-            std::abs(elapsed(gated, ObserverMethod::first_tone) - .0607932252) < 1.e-8,
+            std::abs(elapsed(gated, ObserverMethod::first_tone) - .060875) < 1.e-8,
             "Matrix detected Acoustic FHSS during its quiet guard or ignored its ramp");
 
     LinkInputs vhf{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200., .noise_dbm_hz = -174.,
@@ -1821,10 +1828,9 @@ void check_observer_presets() {
         const auto hops = plan_link(vhf, utc);
         const bool uhf = rf == 450.e6;
         require(off.profile.coded_mfsk && hops.profile.coded_mfsk &&
-                std::abs(elapsed(off, ObserverMethod::wideband) - 25.1728798) < 1.e-6 &&
-                std::abs(elapsed(hops, ObserverMethod::tone_power) -
-                         (uhf ? 37.28 : 37.76)) < 1.e-6 &&
-                hops.profile.fhss.dwell_ms == (uhf ? 40000u : 20000u),
+                std::abs(elapsed(off, ObserverMethod::tone_grid) - (uhf ? 10.88 : 16.512)) < 1.e-6 &&
+                std::abs(elapsed(hops, ObserverMethod::tone_grid) - (uhf ? 16.48 : 35.456)) < 1.e-6 &&
+                hops.profile.fhss.dwell_ms == (uhf ? 40000u : 10000u),
                 "Matrix VHF/UHF observer or Auto dwell changed");
         // Keep the independent single-tone onset controls on the original
         // explicitly selected 15.625 Hz lattice with extended holds.
@@ -1852,8 +1858,8 @@ void check_observer_presets() {
     hf.fhss.mode = FhssMode::eu;
     const auto hops = plan_link(hf, utc);
     const double first = elapsed(off, ObserverMethod::tone_power), across = elapsed(hops, ObserverMethod::tone_power);
-    require(std::abs(first - .372891599) < 1.e-7 && std::abs(across - .586203297) < 1.e-7,
-            "Matrix HF search did not match independent Doppler integration on the opening tone");
+    require(std::abs(first - .372802168) < 1.e-7 && std::abs(across - .586079670) < 1.e-7,
+            "Matrix HF search lost the clipped opening or rolling retune");
     const auto single = estimate_data_observer(hops, 14.);
     const auto repeated = estimate_data_observer(hops, 10.);
     require(single && single->method == ObserverMethod::channel_power &&
@@ -1877,7 +1883,7 @@ void check_observer_presets() {
             console_eu.profile.fhss.dwell_ms == 20000 &&
             console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 113 &&
             console_fcc.profile.copies == 113 && console_off.profile.position_count() == 32 &&
-            std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
+            std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.551177357) < 1.e-6 &&
             std::abs(elapsed(console_eu, ObserverMethod::wideband) - 170784.6024) < .001 &&
             std::abs(elapsed(console_fcc, ObserverMethod::wideband) - 170784.6024) < .001,
             "Matrix HF Console preset lost its link budget or observer timing");
@@ -1914,9 +1920,9 @@ void check_observer_presets() {
     console_hf.fhss = {};
     struct VisitCase { double reserve; unsigned copies; double seconds; std::uint64_t hash; };
     for (const auto test : {VisitCase{3., 10, 850.547177357, 0x1c1f27d14e3fa6d8ULL},
-                            VisitCase{3.5, 5, 143.326683483, 0x20ce88df94b0199dULL},
-                            VisitCase{3.9, 2, 73.0873414714, 0xef57ed25cdb90f34ULL},
-                            VisitCase{4., 1, 57.5697314453, 0x763c86ed4ca76dabULL}}) {
+                            VisitCase{3.5, 5, 156.692701383, 0x20ce88df94b0199dULL},
+                            VisitCase{3.9, 2, 73.0877770182, 0xef57ed25cdb90f34ULL},
+                            VisitCase{4., 1, 57.5680449219, 0x763c86ed4ca76dabULL}}) {
         console_hf.reserve_db = test.reserve;
         const auto plan = plan_link(console_hf, utc, Waveform::mid_15_62);
         const auto& p = plan.profile;

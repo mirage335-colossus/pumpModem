@@ -156,6 +156,7 @@ std::string_view observer_method_name(datapump::matrix::ObserverMethod method) {
     switch(method) {
     case Method::first_tone:return "first-tone search";
     case Method::tone_power:return "tone power search";
+    case Method::tone_grid:return "tone grid power";
     case Method::channel_power:return "channel radiometer";
     case Method::wideband:return "wideband radiometer";
     }
@@ -2269,6 +2270,12 @@ struct Controller::Impl {
                         }
                         display<<" · ≤1% false alarm across search";
                         if(observer->resolution_limited)display<<" · per-channel IQ interval limit";
+                        display<<"\nObserver/RX uses one mean 10-bit DATA word · same site, known onset, grid and noise";
+                        if(observer->time_ratio>1.)display<<" · assumes continued DATA";
+                        if(const auto bank=datapump::matrix::estimate_data_observer(plan,{},100))
+                            display<<"\n100 possible onset/grid alignments · "
+                                   <<observer_duration(bank->time_ratio*plan.word_seconds)
+                                   <<" from DATA start · "<<observer_method_name(bank->method);
                         display<<"\n"<<std::fixed<<std::setprecision(2);
                     } else display<<"Observer · no supported 90% detection estimate\n";
                 }
@@ -2593,6 +2600,10 @@ struct Controller::Impl {
         const auto quiet_slots=this->quiet_slots();
         const auto repeats=preamble_repeats();
         const auto lead_in_slots=repeats?repeats*(datapump::matrix::acquisition_words().size()+quiet_slots):0;
+        const auto draft_observation=[&] {
+            if(!on_satellite&&!link_draft_changed&&observer_time_ratio&&*observer_time_ratio>draft_count)
+                label<<" · Observer bound exceeds mean draft DATA time";
+        };
         if(transmit_worker) {
             const auto total=transmit_total_frames.load(std::memory_order_acquire);
             const auto supplied=transmit_frames.load(std::memory_order_relaxed);
@@ -2630,6 +2641,7 @@ struct Controller::Impl {
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
+                    draft_observation();
                     if(repeats) {
                         label<<" · lead-in ";
                         write_airtime(label,static_cast<double>(lead_in_slots)*geometry.mean_word_seconds());
@@ -2649,6 +2661,7 @@ struct Controller::Impl {
                 if(std::isfinite(lead)&&std::isfinite(tail)&&lead>=0&&tail>=0) {
                     label<<"TX ~";
                     write_airtime(label,signal+lead+tail);
+                    draft_observation();
                     if(geometry.mfsk_message_words) {
                         label<<" · "<<geometry.mfsk_message_words<<"-word span";
                         if(draft_count<geometry.mfsk_message_words)
@@ -2918,13 +2931,15 @@ struct Controller::Impl {
         if(test.plan.fits&&test.replay_cn0_db_hz()!=test.plan.cn0_db_hz)
             out<<" · "<<std::fixed<<std::setprecision(2)<<test.replay_cn0_db_hz()<<" dB-Hz replay C/N₀";
         if(test.observer) {
-            out<<" · Modeled LPI Observer/RX ≈"<<std::defaultfloat<<std::setprecision(observer_ratio_digits)
+            out<<" · Modeled Observer/RX ≈"<<std::defaultfloat<<std::setprecision(observer_ratio_digits)
                 <<test.observer->time_ratio<<"×"<<std::fixed<<std::setprecision(2);
             out<<" ("<<observer_method_name(test.observer->method)<<", "
                 <<observer_duration(test.observer->time_ratio*test.plan.word_seconds)<<" from DATA start";
             if(test.plan.profile.fhss.enabled())
                 out<<", "<<observer_duration(test.observer->seconds_from_emission)<<" from RF onset";
             if(test.observer->resolution_limited)out<<", per-channel IQ interval limit";
+            out<<", per 10-bit word, known onset/grid/noise";
+            if(test.observer->time_ratio>1.)out<<", assumes continued DATA";
             out<<")";
         } else if(test.plan.fits)out<<" · Observer/RX unavailable";
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)

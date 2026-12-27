@@ -678,6 +678,13 @@ cmake --build build/dev --target test_matrix_interleave test_matrix_simulation
 ./build/dev/test_matrix_simulation --rolling-live-gpu
 ```
 
+The Matrix group includes `test_matrix_observer`. It compares public
+frequency projections on rendered keyed DATA with a test-only common
+phase control, measures false alarms and detections in Gaussian noise,
+and checks the first-tone envelope and delayed-path calculation.
+Use `test_matrix_wire_vectors` for preset and dwell choices and
+`test_gui_matrix --link-presets` for the corresponding Console displays.
+
 For the bounded CPU interruption sweep, run
 `./build/dev/test_matrix_interleave --fade-sweep`. This checks DATA and
 physical closure with known opening time. The default interleaver test

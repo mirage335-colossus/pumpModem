@@ -3,6 +3,7 @@
 #include "datapump/matrix/session.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -189,17 +190,20 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
 void configure_fhss(Profile&, const Fhss&, std::optional<double> cn0_db_hz = {},
                     std::string_view spread_id = "none");
 
-enum class ObserverMethod { first_tone, tone_power, channel_power, wideband };
+enum class ObserverMethod { first_tone, tone_power, channel_power, wideband, tone_grid };
 
 struct DataObserverEstimate {
     double time_ratio; // Scheduled elapsed time divided by one DATA word.
     double seconds_from_emission; // Excludes only the leading quiet guard.
     ObserverMethod method;
-    bool resolution_limited = false; // One per-channel IQ interval suffices.
+    bool resolution_limited = false; // The first nonzero IQ sample suffices.
 };
 
 // Same-site, known-noise reference. The optional level is for replay quotes.
-std::optional<DataObserverEstimate> estimate_data_observer(const LinkPlan&, std::optional<double> cn0_db_hz = {});
+// search_cells counts alternative onset/grid alignments, including the
+// correct one. Each cell has the entire public frequency bank. No key.
+std::optional<DataObserverEstimate> estimate_data_observer(const LinkPlan&, std::optional<double> cn0_db_hz = {},
+                                                           std::uint32_t search_cells = 1);
 // Compatibility accessor for the selected detector, including tone searches.
 std::optional<double> radiometer_data_time_ratio(const LinkPlan&, std::optional<double> cn0_db_hz = {});
 

@@ -209,6 +209,15 @@ per-channel IQ interval (31.25 µs) and marks this resolution limit.
 Selecting more RF channels cannot shorten this minimum. It is an
 observer assumption, not a physical lower limit.
 
+**27 December 2026 update.** The one-interval result above describes
+the earlier model. The [current Console estimate](../../../docs/matrix-modem.md#observerrx-time)
+integrates the squared gains of the sampled rise on a flat channel.
+The fixed-frequency Acoustic preset starts with a zero sample and
+needs three samples at 8 kHz (0.375 ms) at 99.29 dB-Hz. For longer
+observations, the [rendered IQ checks](../../../docs/validation.md#matrix-observer-on-rendered-data)
+also test a detector that sums power over the public tone grid without
+tracking phase across keyed changes.
+
 ### Integration after the first projection
 
 Use only flat pieces after both paths arrive. Trim the delay again after

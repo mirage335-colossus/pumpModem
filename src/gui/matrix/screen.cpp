@@ -546,11 +546,12 @@ const std::vector<Control>& screen() {
                     "Current keyfile, key generation status or keyfile error. The observer estimate appears above this line.");
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_observer_ratio,Command::none,Page::console,2,"",
-                    "Estimated observer detection time divided by one 10-bit DATA word in the accepted link plan. "
-                    "Models a same-site observer with known noise and start, full frequency coverage, and a 90% "
-                    "detection goal. The selected tone search or radiometer has a ≤1% false-alarm budget across "
-                    "all frequencies at one preselected time. The link plan shows the RF channel count and dwells per word. "
-                    "Later hops cannot affect detection in the first dwell. "
+                    "Modeled time to detect DATA activity divided by one mean scheduled 10-bit word. "
+                    "A same-site observer knows onset, grid and noise, but no keyed tones or phases. "
+                    "The chosen tone search or radiometer targets 90% detection and ≤1% false alarms across the bank at one "
+                    "preselected time. The link plan also compares 100 possible onset/grid alignments. "
+                    "Above 1× assumes continued DATA. Earlier detection is possible. "
+                    "This does not measure decoder latency or the probability of remaining undetected. "
                     "Both key modes use the same estimate. "
                     "An observer using the public key can also run the Matrix decoder.");
             c.slot=Slot::matrix_observer_ratio;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),

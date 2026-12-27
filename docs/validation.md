@@ -173,6 +173,102 @@ passed the wire vectors, HF census, long-page replay and oscillator
 planning checks. The 65 passing results include targeted reruns.
 All 28 shared contract tests passed on the final build.
 
+## Matrix observer on rendered DATA
+
+27 December 2026 UTC, native Linux, changes from `a52ea2fb`.
+The [Observer/RX estimate](matrix-modem.md#observerrx-time) concerns
+detection of activity at the receiver site. Its reference assumes that
+the observer knows the noise density, start and corrected frequency
+grid. The observer has no key or list of transmitted tones. The target
+is 90% detection with at most 1% false alarms at one preselected
+endpoint. The denominator is always one mean scheduled ten-bit word.
+
+The [native test](../tests/test_matrix_observer.cpp) rendered five
+interleaved Public Amateur words at 8 kHz, with four rounds per word,
+32 positions at 62.5 Hz spacing and 640 tones of 160 ms each. It repeated
+the same 102.4 s page with common phase in the test only. A single
+coherent projection onto the 32 public frequencies collected 0.1603%
+of keyed energy and 2.842% of common-phase energy. Projecting the
+central nine periods of the frequency grid inside each tone and adding
+powers collected 90.004% of either waveform. This uses a different
+aperture and set of bins from the historical
+[symbol harmonic check](#keyed-transitions-and-blind-console-pages).
+Neither energy ratio is a gain in operational interception range.
+
+Each row uses 16,384 Gaussian noise trials at known variance. The first
+two use 1.25 nominal E/N₀ per tone. The last two use 10 dB-Hz C/N₀
+and stop at the estimator's own quoted endpoint.
+
+| Preselected statistic | Seconds | False alarms | Keyed detections | Common phase detections |
+|---|---:|---:|---:|---:|
+| Whole-page coherent bins | 102.40 | 9 | 20 | 8,483 |
+| Per-tone power, nine periods | 102.40 | 14 | 15,936 | 15,936 |
+| Clipped grid, known alignment | 60.96 | 14 | 16,137 | — |
+| Clipped grid, 100 alignments | 93.92 | 18 | 16,113 | — |
+
+For the clipped grid the test builds an orthonormal basis from the
+public frequencies on the actual retained samples. It excludes 24
+samples on either side of a join and 32 at the opening. The basis
+matters because a shortened aperture makes the original sinusoids
+nonorthogonal. Projected white noise has independent complex Gaussian
+coordinates in this basis. The test uses their joint energy law, with
+the measured projected signal energy for each alternative. For the
+100-cell check it tests the maximum over independent noise cells and
+counts signal hits on the correctly aligned cell alone. The two
+modeled times are 2.9766 and 4.5859 mean words. Both fit this page.
+The counts characterize the specified synthetic experiment. They do
+not qualify an RF receiver or an unknown, drifting signal between cells.
+
+The test also renders the [TO-108 page](../_ref/satellite/Astra-6.3/measurements/to108-matrix-20261227/README.md)
+from the documented time and four words using the current transmitter.
+It has 2,048 tones of 64 ms each, with 32.768 s per word. At 1.25
+nominal E/N₀ per tone, the 32 coherent bins contained 0.04966% of keyed
+energy and 2.13615% of common-phase energy, a factor of 43.0. The
+coherent test detected 20 and 16,378 of 16,384 respectively. Power on
+the three central grid periods collected 75.003% in both cases and
+detected both in all trials. At 1.6 E/N₀ per tone (13.98 dB-Hz), the
+clipped-grid quotes were 27.392 s for known alignment and 42.304 s for
+100 alignments. They yielded 16,135 and 16,111 hits with 14 and 19
+false alarms respectively. All figures use ideal generated IQ. Neither
+original field recording confirmed relay operation. The simulation
+assumes uninterrupted DATA and makes no claim of a recovered message.
+
+The detector follows the projection principle of
+[Scharf and Friedlander, 1994](https://www.mssc.mu.edu/~daniel/mscs6960/spring2010/ScharfFriedlanderTSP94.pdf).
+For this complex, known-noise model a projector per disjoint look has
+norm one and rank at most the number of public frequencies. Its span
+contains the true tone. The [quadratic-form bounds](../_appraisal/algorithms-matrixModem/observer-screen/README.md#observer-estimates-across-matrix-presets)
+therefore use that rank for the noise cost and the true-tone projection
+as a lower bound on mean captured signal energy. No phase coherence is
+required between tones. A search across physical RF paths charges
+the possible RF choices at each retune. The alternative projector over
+all RF channels charges their combined rank. Neither increases the
+number of independent fades.
+
+Additional checks compare flat-channel onset with the squared gains
+of the emitted IQ, integrate a delayed Gaussian pair independently
+at 44 and 54 dB-Hz and check diffuse covariance across a packed VHF
+retune. The 541-tone endpoint was checked at every legal opening
+phase. A separate sweep checked 15,376 pairs of one-cell and 100-cell
+quotes, from −20 through 100 dB-Hz in 0.125 dB steps for 16 accepted
+combinations of Acoustic, EME, HF, VHF, UHF and Sub9 with hopping off,
+Fake EU or Fake FCC. Sub9 used fixed frequency only. All times were
+positive and finite, never increased with signal level, and never
+decreased when the search expanded. The sweep checks numerical
+behavior. The displayed 100 cells are an illustration of search cost.
+
+The first wire-vector run caught a changed Auto dwell. At 14 MHz
+and 129.5 dB loss, the 2 s setting now falls below one word of
+observation. The test checks that result independently of Auto's
+40 s fallback and verifies that the fallback shortens the mean word.
+The first Console draft check read the previous status before the
+refresh. It now waits for the same UI update as the airtime tests.
+
+All 66 Matrix tests and 28 shared contract tests passed. After the
+final relink, the wire vectors, expanded observer test, HF interleaving
+census and Console link presets passed again. The 2 mW, 90 dB example
+also reproduced the published times at 0.4, 4 and 40 s dwells.
+
 ## Matrix transmit energy
 
 ### Keyed transitions and blind Console pages
