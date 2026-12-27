@@ -198,6 +198,20 @@ reduction. This measures one source of spectral concentration.
 It does not measure interception probability or establish a general
 low probability of intercept.
 
+An earlier native IQ comparison on 27 December 2026, before the
+per-tone restoration in `6a27b95a`, isolated the cost of the phase
+rotation. It used four DATA words, eight randomized quarter-turn
+sequences and the same tone placements, frequency glides and join
+durations in each pair. Removing only the phase rotation from the
+joins increased energy in the intended bins by about 0.060, 0.015,
+0.006 and 0.00075 dB for 16, 64, 160 and 1,280 ms tones respectively.
+The last case used the 64-position RS-44 test geometry. Airtime was
+unchanged. These estimates exclude propagation, radio hardware and
+receiver acquisition. They isolate a different effect from the total
+transition loss above. The small gain gave no practical reason to
+accept the spectral concentration of a common phase. See the
+[waveform requirements](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving).
+
 In a separate paired test **both arms had keyed phases**. At the same
 filtered peak, the synthetic 300–2700 Hz passband with 100 Hz skirts
 gave the following mean power ratios. The control uses a 1.5 ms pulse

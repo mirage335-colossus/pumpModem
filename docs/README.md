@@ -58,8 +58,9 @@ support independent checks of the manuscript tables and figure.
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) is the current
 design contract where later decisions refine the original brief. It distinguishes
 general receiver requirements from scoped reference algorithms and prototype
-qualification, starting with
-[first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
+qualification. See the requirements for
+[keyed phases, 50-bit pages and longer Console spans](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving)
+and [first-attempt ten-bit delivery](../_appraisal/matrixModem-FSK.md#short-word-airtime).
 It also defines [independent DATA timing and optional Helper assistance](../_appraisal/matrixModem-FSK.md#independent-data-acquisition-and-helper-assistance),
 [power and noise cover](../_appraisal/matrixModem-FSK.md#transmit-power-helper-and-cover),
 and the [native detector display and replay](../_appraisal/matrixModem-FSK.md#detector-display-and-native-prototype).

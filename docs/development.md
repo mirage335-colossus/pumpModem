@@ -9,6 +9,24 @@ truth for shared stream and presentation behavior. Do not treat retired
 single-carrier or standalone triad/Helper implementations as compatibility
 requirements.
 
+## Matrix FSK waveform changes
+
+Preserve the [keyed phase and interleaving requirements](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving)
+on every affected path. A planner quote alone cannot establish what the
+radio plays or what a receiver can recover after a fade.
+
+When changing these paths, use the [Matrix checks](building.md#shared-and-matrix-checks)
+to verify the relevant behaviors.
+
+- `matrix_wire_vectors` and `matrix_interleave` check phase assignments,
+  same-frequency joins, rendered transitions and interleaved placement.
+- `matrix_hf_interleave_census` checks the HF planner. Pair it with
+  `matrix_late_page`, `matrix_long_hf_page` and `matrix_message_fades`
+  for missed openings, interruption recovery and scored quiet completion.
+- `matrix_interleave` also checks agreed spans through 1,024 words and
+  messages that cross span boundaries. Keep those cases even when a
+  five-word page is the immediate optimization target.
+
 ## Automatic receiver capacity
 
 This guidance describes the retired Robust receiver. Matrix and Fast retain

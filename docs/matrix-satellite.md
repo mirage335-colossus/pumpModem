@@ -553,7 +553,8 @@ and operator changes. A timeout, missing audio or loss of visibility alone
 cannot complete the message. A brief fade can still erase DATA, so a
 resumed message with a missing word remains incomplete.
 
-The public pass calendars keep variable-length blind acquisition.
+Satellite Matrix shares the [keyed phase and interleaving requirements](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving)
+with Console. The public pass calendars keep variable-length blind acquisition.
 The Console's manual MFSK span does not carry over to Satellite.
 Default pass-filling plans and Auto QO-100 plans prefer room for at
 least **five ten-bit DATA words** in one group. This is a search

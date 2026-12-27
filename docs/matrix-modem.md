@@ -1963,6 +1963,12 @@ power, noise, delay and Doppler history of the link. [Nonstationary diffuse limi
 
 #### Cross-word interleaving for coded MFSK
 
+**For a 50-bit page, look for a group width of at least five.** Spreading
+all five words together lets a fade that would erase one contiguous word
+remove a fraction of each word's tones instead. Auto can use wider groups,
+and Console can use a longer agreed span. Both capabilities are part of the
+[Matrix FSK design contract](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving).
+
 **Use builds that support the same coded-MFSK layout search at both ends.**
 Fixed-frequency coded MFSK stripes tones across adjacent words whenever its
 public geometry admits more than one lane. In Auto the receiver
@@ -2905,7 +2911,11 @@ without extending a symbol. No extra fields, known preamble, length,
 response or termination signal are sent. Keep both peers on the same
 planner version. The chosen timing, copies and layout can change.
 
-All radios use adaptive transitions. The frequency change starts at
+Consecutive tones may draw the same phase. A repeated frequency can
+also require a phase rotation. Preserve the [independent phase assignments](../_appraisal/matrixModem-FSK.md#keyed-phases-and-interleaving)
+in both cases, including when the receiver scores only energy.
+
+For SSB, all radios use adaptive transitions. The frequency change starts at
 1.5 ms and uses the longest applicable width below.
 
 | Tone duration | Frequency change | Width |
@@ -2949,7 +2959,7 @@ Long SSB holds retain their repeated interior cell. Only the actual
 tone boundaries need adaptive phase and frequency corrections. Never
 replay the transition on every cell of a long hold. Calibrated playback
 uses the same corrected samples for the power estimate and output.
-Sub9 changes keyed phase at each placement. One IQ sample already
+Sub9 draws a keyed phase at each placement. One IQ sample already
 spans 390.625 ms, so millisecond SSB ramps cannot be represented there.
 
 `test_matrix_audio --hf-fsk-spectrum` measures two-word bursts of

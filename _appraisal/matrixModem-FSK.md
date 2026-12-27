@@ -24,6 +24,53 @@ Use continuously varying diffuse paths to qualify nonzero spread declarations. P
 
 Automatic planning must use the declared operating model to select the waveform and receiver settings. Charge modeled oscillator motion, spread, timing, and any additional search trials before quoting the reserve. Apply the accepted search in ordinary live reception and the default declared simulation. Mark diagnostic overrides separately, and report a shortfall when the declared case requires more capacity or support than an available configuration provides. [Automatic weak-link setup](../docs/matrix-modem.md#automatic-weak-link-planning)
 
+## Keyed phases and interleaving
+
+These requirements apply to Matrix Modem FSK DATA in Console and Satellite
+Matrix. Preserve them through planning, scheduling, live playback, simulation
+and accelerated processing.
+
+**Keep independently keyed phases on every tone.** Each logical tone carries
+its own keyed quarter-turn through interleaving, even when the frequency
+repeats or the join crosses a word boundary. Two draws may agree. A held
+tone keeps its phase assignment across interior cells. Adaptive smoothing
+must reach the selected phases of the actual transmitted neighbors. Never
+substitute a common phase for a word, channel or train. An energy-only
+receiver can omit phase calculations without changing the transmitter.
+See [tone transitions](../docs/matrix-modem.md#tone-transitions-and-occupied-spectrum).
+
+**Protect a 50-bit page as a unit.** Fixed-frequency HF Console Auto must
+spread all five ten-bit words across one group whenever a coded MFSK plan
+meets the declared reserve, clock, tuning and receiver limits. A shorter
+airtime estimate alone cannot justify splitting the page. Check that a
+fade at the beginning, middle or end leaves evidence for every word
+wherever the surviving exposure permits. Test acquisition with an unknown
+missing beginning as well as interruptions after lock. Keep the five-word
+preference in
+[satellite pass planning](../docs/matrix-satellite.md#relay-gaps).
+Shorter pages send only their actual words. Honor explicit waveform,
+hopping and span choices. Show reduced protection when those choices or
+real channel, pass or receiver limits force a smaller group.
+
+**Keep longer Console spans.** Preserve blind Auto groups of up to 32
+words where feasible and operator-agreed spans of 2–1,024 words on
+compatible profiles. Allow longer messages to continue over successive
+groups and a remainder without reconfiguration. Interleaving within groups
+cannot recover a wholly erased group. Keep DATA ciphertext
+only, with no length or span fields, end marker or automatic exchange.
+Completion still requires scored physical quiet.
+[Console span rules](../docs/matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
+
+**Judge changes by practical consequences.** A negligible gain in an
+isolated benchmark cannot justify a substantial loss of interruption
+tolerance, sensitivity, low probability of intercept (LPI) or sustained
+receiver capacity. Compare matched payloads and channels, account for
+airtime, useful energy, search coverage and workspace, and check the
+complete receiver for backlog. Verify the affected paths end to end.
+The [phase comparison](../docs/validation.md#keyed-transitions-and-blind-console-pages)
+and [HF recovery tests](../docs/validation.md#matrix-hf-pages) distinguish
+measured effects from modeled limits.
+
 ## Short-word airtime
 
 **Prioritize getting the first ten-bit word through on the weakest intended links.** A word can carry enough information for the operators to arrange a faster link. When a single attempt can take hours, size it for the required first-attempt delivery probability before minimizing airtime.
@@ -147,7 +194,9 @@ The ordinary 6.25 Hz profile also supports an explicit four-visit hold of
 stations configure the hold. It uses the existing 16-checkpoint merge and UTC
 opening lattice, with continuation addresses advancing by the actual extended
 word duration. The receiver admits the longer prefix against its DSP workspace.
-Auto and the one-replay HF regression suites keep their existing hold catalogue.
+This explicit rolling hold does not extend the rolling hold catalogue for
+Auto or the one-replay HF regression suites. It is independent of the
+Console's coded MFSK interleave span.
 [Explicit deep hold](../docs/matrix-modem.md#dsp-workspace)
 
 ![All 32 coded symbols and their two copies across 32 hop groups. The middle 16 hops are erased.](algorithms-matrixModem/code-identifiability/hop-interleaving.svg)
@@ -160,7 +209,7 @@ The exact distance and span bounds for these four codebooks allow **any 26 known
 
 A daily message with only one reliable skywave hour needs recovery from **any allowed one-hour capture in its 24-hour schedule**. That leaves about **4.2%** of equal transmitted exposure before losses within the hour. Require enough surviving code information and energy from that window. Include offsets across day boundaries if the link can open there.
 
-A single long coded word can span the window within one physical block. For a message of several words, distribute copies of the entire payload or outer-code redundancy across the configured interval. That assembly needs bounded state indexed by the configured schedule and the DATA-acquired alignment and ordinals so it can retain useful observations across physical reception episodes. Each episode still closes on the selected count of one or two scored quiet blocks. A day-long delivery window, EOF or exhausted quota gives no physical completion or recovered message. The daily and multiword cases require separate qualification. [Long-message constraints and candidates](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
+A single long coded word can span the window within one physical block. For a message of several words, distribute copies of the entire payload or outer-code redundancy across the configured interval. That assembly needs bounded state indexed by the configured schedule and the DATA-acquired alignment and ordinals so it can retain useful observations across physical reception episodes. Each episode still requires the configured number of scored quiet blocks to close. A day-long delivery window, EOF or exhausted quota gives no physical completion or recovered message. The daily and multiword cases require separate qualification. [Long-message constraints and candidates](../_ref/algorithms-matrixModem/fsk-code-identifiability.md#sizing-for-burst-and-capture-windows)
 
 ### When a loss can be budgeted in dB
 
@@ -482,7 +531,7 @@ Search every word and every applicable configured timing, frequency-offset, drif
 
 ## Block decision and completion
 
-**Scored physical quiet is the only end-of-message indicator.** Both peers configure the same completion count, one or two consecutive full DATA blocks scored as absent. One is the default. After the first scored quiet observation, the Console can show a possible compact-text interpretation alongside the exact bits. This is provisional when the receiver is configured for two quiet slots. A separately enabled beacon may continue, so Helper presence or absence cannot determine DATA completion. The Matrix FSK layer recovers bits from fixed-geometry code blocks and has no packet layer, packet-length header or in-band end marker. The local profile fixes DSP geometry and resource bounds. Data Pump’s received-content restrictions serve its goal of preventing automatic malware spread. Received data stays inert and cannot select commands, file paths or network endpoints. [Matrix design requirements](matrixModem.md) · [Security boundaries](../docs/security.md)
+**Scored physical quiet is the only end-of-message indicator.** Both peers use the same count of consecutive full DATA blocks scored as absent. Console defaults to one and also supports two. [Satellite Matrix](../docs/matrix-satellite.md#relay-gaps) requires five. After the first scored quiet observation, the Console can show a possible compact-text interpretation alongside the exact bits. This is provisional when the receiver is configured for two quiet slots. A separately enabled beacon may continue, so Helper presence or absence cannot determine DATA completion. The Matrix FSK layer recovers bits from fixed-geometry code blocks and has no packet layer, packet-length header or in-band end marker. The local profile fixes DSP geometry and resource bounds. Data Pump’s received-content restrictions serve its goal of preventing automatic malware spread. Received data stays inert and cannot select commands, file paths or network endpoints. [Matrix design requirements](matrixModem.md) · [Security boundaries](../docs/security.md)
 
 The two-family reference standardizes the word scores **within each hypothesis** before comparing maxima. It gives each branch half the block's false-admission budget and calibrates a separate cutoff for its maximum over the entire configured search. Use deterministic ties and strict exceedance. Additional aided or statistical paths require a qualified joint decision rule and budget. Missing optional Helper evidence must leave the independently qualified DATA rule available. Recalibrate changes to conditioning, searched hypotheses, truncated apertures or the decision rule. The provisional ten-bit target is `10⁻⁴` false admissions per quiet block. In the tested HF fixture one of 30,000 fresh quiet blocks was admitted. Its one-sided 95% upper bound, `1.58 × 10⁻⁴`, still exceeds the target. The following table describes that two-family reference. [Quiet-block measurements](algorithms-matrixModem/block-reception/README.md#one-false-admission-per-ten-thousand-quiet-blocks)
 
