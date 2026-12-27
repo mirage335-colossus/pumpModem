@@ -178,10 +178,12 @@ void matrix_fm_envelopes() {
             check(matrix_spacecraft_state(orbit,m,t,stressed,RelayView::powered).relay,
                   "reservation included synthetic FM competition");
         }
-        check(typical_fades>0&&stress_fades>0&&busy>0&&busy<340,
-              "FM engineering scenarios lost smooth fades or single-channel occupancy");
-        if(m.norad==101101)
-            check(telemetry>0,"SO-131 lost its separately labeled synthetic telemetry interruption");
+        check(busy>0&&busy<340,"FM engineering scenarios lost single-channel occupancy");
+        if(m.norad==27607)
+            check(!typical_fades&&!stress_fades,"SO-50 duplicate fade on top of sampled antenna pattern");
+        else check(typical_fades>0&&stress_fades>0,"FM engineering scenarios lost smooth fades");
+        check((telemetry>0)==(m.norad==101101),
+              "FM telemetry interruptions should apply only to SO-131");
         check(matrix_spacecraft_covers(orbit,m,epoch+1,15,typical,RelayView::powered),
               "powered FM reservation followed the transient competition schedule");
     }

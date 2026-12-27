@@ -357,10 +357,42 @@ expected beat frequency is insufficient.
   These cutoffs approximate acquisition. They are not measured squelch
   specifications. A muted audio interval leaves RF on. A blocked relay
   removes the wanted downlink entirely. Typical and stressed cases add
-  synthetic 10-second contention intervals, SO-131 telemetry gaps and
-  receive fades reaching up to 8 and 20 dB respectively. The simulator
+  synthetic 10-second contention intervals and SO-131 telemetry gaps.
+  ISS and SO-131 retain synthetic receive fades reaching up to 8 dB
+  in Variable and 20 dB in Stressed. The simulator
   still applies the configured propagation, downlink frequency trajectory,
   receiver noise and physical quiet-slot completion.
+* **SO-50 antenna paths.** Reference retains the original 0 dBi spacecraft
+  comparison. Variable and Stressed replace its 3 dB polarization loss
+  on each leg and the generic fade with a signed field projection.
+  Each uses the two actual ground sites, SGP4 slant ranges, azimuths,
+  elevations, nominal atmospheric and low-angle losses, system noise and
+  any selected receiver building loss. Treat station gain as net broadside
+  gain of an upright omnidirectional antenna. Model the two spacecraft
+  whips on a common rotating body, with the bottom whip canted 45°.
+  Each has assumed directivity 1.5 and 1 dB feed and efficiency loss.
+  A fixed rotation axis is a tractable approximation to changing aspect.
+  These scenarios have no measured attitude history.
+* **SO-50 scenarios.** Variable uses 250 mW transmitter output, a 24 s
+  rotation and 5 TECU below the spacecraft. Stressed uses 125 mW, a
+  slower 120 s rotation that can keep a null over most of a page, and
+  20 TECU. Estimate Faraday rotation with a thin shell and an approximate
+  dipole field, separately on VHF and UHF. Treat the published −124 dBm
+  receiver sensitivity as a further necessary condition for capture.
+  The 600 s timer starts armed in these scenarios. Synthetic contention
+  removes wanted RF in 12% or 38% of ten-second slots respectively in
+  expectation. It does not synthesize a competing user's audio. Separate
+  page trials impose two- and ten-second outages to test recovery.
+* **SO-50 rendering.** At about eight samples per second, evaluate the
+  changing uplink C/N₀ and signed downlink voltage relative to the
+  forecast total RF. Interpolate before the discriminator and SSB filter,
+  with abrupt gates for unavailable service. An uplink below capture
+  removes the wanted carrier. The downlink field can cross a null and
+  reverse sign. The FIR drains through interruptions. Neither an outage nor
+  antenna attenuation changes receiver noise. At most 4097 samples cover
+  the active timer, with silence held after expiry. See the
+  [model derivation and sources](../_ref/satellite/Astra-6.3/so50-vertical-coverage.md)
+  and [page trials](validation.md#so-50-omnidirectional-page-coverage).
 * **Resource use.** The CPU renders this nonlinear, chronological relay
   once, retaining the resulting IQ for delayed paths. The workspace quote
   includes those samples and processing scratch. The source duration is

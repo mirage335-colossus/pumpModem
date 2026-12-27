@@ -246,7 +246,9 @@ SpacecraftState matrix_spacecraft_state(const Orbit& o,const Mode& m,double t,
     h.sunlight=sunlight_fraction(*position,t);
     h.dynamic=scenario!=SpacecraftScenario::reference;
     h.available=1.;
-    if(h.dynamic) {
+    // SO-50 has a two-leg antenna model at the actual sites in the
+    // sampled FM path. Do not additionally charge a generic fade here.
+    if(h.dynamic&&m.norad!=27607) {
         // This models receive-path variation and satellite orientation as a
         // broad envelope only. No entry has a measured fade curve here.
         const double phase=2.*std::numbers::pi*(t/83. + double(m.norad%97)/97.);

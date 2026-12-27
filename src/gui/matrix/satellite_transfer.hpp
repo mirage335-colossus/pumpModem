@@ -2,6 +2,7 @@
 #include "satellite_link.hpp"
 #include "datapump/satellite/passes.hpp"
 #include "datapump/satellite/courtesy.hpp"
+#include "datapump/satellite/so50.hpp"
 
 namespace datapump::gui::matrix_ui {
 // Full physical uplink allocation, expressed relative to the selected
@@ -31,6 +32,24 @@ struct SatelliteOpportunity {
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
 enum class SatelliteSchedule { simulated, conditional };
+// Offline physical channel only. Neither the scheduler nor the decoder
+// knows what the attitude or the remaining access time will be.
+struct So50Conditions {
+    std::uint64_t seed;
+    double turn_seconds; // Zero holds the attitude fixed in Earth coordinates.
+    double output_watts=satellite::so50_transmitter_watts;
+    double timer_remaining=600.;
+    double initial_turns=0.;
+    double vertical_tecu=0.; // Below-spacecraft electron column. Zero isolates the antenna pattern.
+    static So50Conditions rotating(double utc,bool stressed,std::uint64_t seed=27607);
+};
+struct FmPathSamples {
+    double interval=0;
+    std::vector<matrix::FmSample> samples{};
+};
+FmPathSamples so50_path(const satellite::Orbit&,const satellite::Mode&,
+    satellite::Site station,satellite::Site peer,SatelliteSettings,
+    double start,double duration,double reference_cn0,So50Conditions);
 struct SatelliteTransfer {
     std::size_t index;
     SatelliteLink link;
@@ -71,6 +90,7 @@ struct SatelliteTransfer {
     // Local TX preview only. The receiver must discover each group blind.
     std::size_t payload_words=0;
     double pass_target_seconds=0; // Desired total DATA time, independent of closing silence.
+    FmPathSamples fm_path{};
 };
 // Physical, local TX translation only. A fixed split gets the Doppler
 // trajectory in the audio. Otherwise track with the radio as usual and

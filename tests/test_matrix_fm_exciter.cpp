@@ -24,6 +24,51 @@ void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
 }
 
+void sampled_relay(const datapump::matrix::Profile& p,const datapump::Crypto& key) {
+    using namespace datapump::matrix;
+    const std::array<std::uint16_t,1> words{0x2a5};
+    const auto data=p.word_samples(0);
+    const auto render=[&](const FmRelay& fm) {
+        Simulation sim;
+        sim.fm_relay=fm;
+        sim.carrier_hz=0.;
+        std::vector<Sample> iq(data+120*p.iq_rate()/1000);
+        detail::render_fm_relay(iq,p,key,0,{},words,sim,{});
+        return iq;
+    };
+    FmRelay fm;
+    const auto baseline=render(fm);
+    fm.sample_seconds=.25;
+    fm.samples={{65.,1.}};
+    fm.uplink_cn0_db_hz=40.;
+    require(render(fm)==baseline,"Sampled steady uplink changed FM or used the static capture gate");
+    fm.samples={{65.,-1.}};
+    const auto inverted=render(fm);
+    require(std::equal(inverted.begin(),inverted.end(),baseline.begin(),
+        [](auto a,auto b){return a==-b;}),"A signed downlink field failed to reverse phase");
+    fm.samples={{65.,1.},{65.,0.},{65.,1.},{65.,1.},{45.,1.}};
+    const auto gated=render(fm);
+    const auto quiet=[&](unsigned a,unsigned b) {
+        return std::all_of(gated.begin()+a,gated.begin()+b,[](auto z){return z==Sample{};});
+    };
+    require(!quiet(500,1500)&&quiet(2200,3900)&&!quiet(4300,5700)&&quiet(8100,gated.size()),
+            "FM trace lost an outage, reopening, capture loss or hang cutoff");
+    fm.samples={{65.,std::numeric_limits<double>::quiet_NaN()}};
+    const auto invalid=[&] {
+        try {detail::validate_fm_samples(fm);} catch(const std::invalid_argument&) {return true;}
+        return false;
+    };
+    require(invalid(),"Nonfinite FM trace accepted");
+    fm.samples.assign(fm_sample_limit+1,{});
+    require(invalid(),"Oversized FM trace accepted");
+    fm.samples.resize(1);
+    fm.sample_seconds=0.;
+    require(invalid(),"Missing FM trace cadence accepted");
+    fm.sample_seconds=.125;
+    fm.path=FmPath::limiter;
+    require(invalid(),"FM audio trace leaked into a direct limiter");
+}
+
 std::vector<std::complex<double>> relay_sideband(
     const datapump::matrix::Profile& profile, const datapump::Crypto& key,
     std::optional<std::uint16_t> position, bool asymmetric, double ssb_half_width_hz=1100.,
@@ -110,6 +155,7 @@ int main() {
         profile.mfsk_looks = 4;
         profile.fm_compact=true;
         const auto key = datapump::Crypto::amateur();
+        sampled_relay(profile,key);
         const auto schedule = make_schedule(profile, key, 0);
         const AudioWaveform waveform(profile, schedule, 0x2a5, 1.f);
         std::vector<float> whole(waveform.size_samples());

@@ -2921,7 +2921,9 @@ std::string SatellitePanel::channel_summary(SatellitePlacement placement) {
             info<<"FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.\n"
                 <<matrix::fm::sideband_center_hz<<" Hz reference · RX dial "<<-matrix::fm::translation_hz
                 <<" Hz below carrier · "<<matrix::fm::audio_center_hz<<" Hz audio · 2.2 kHz SSB.\n";
-            if(m.norad==27607)info<<"SO-50 timer · pin SO-50 and select arm tone if needed · 74.4 Hz for 2 s opens 10 min.\n";
+            if(m.norad==27607)
+                info<<"SO-50 timer · pin SO-50 and select arm tone if needed · 74.4 Hz for 2 s opens 10 min.\n"
+                    <<"250 mW nominal TX · attitude fades and vertical antenna nulls can interrupt a pass.\n";
         } else info<<"Experimental USB-D both ways · transparent Mode 1 only, no regeneration.\n";
         if(placement.kind!=SatellitePlacementKind::invalid)
             info<<"RX tone span estimate "<<number(std::ceil(placement.high_hz-placement.low_hz))<<" Hz\n";
@@ -3689,7 +3691,8 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         if(legs.fm_repeater) {
                             s<<"Uplink "<<drive_text(quote.effective_watts)<<" · capture margin "
                              <<number(legs.fm_capture_margin_db,1)<<" dB est.\n"
-                             <<"On capture · "<<drive_text(legs.fm_downlink_eirp_watts)<<" EIRP assumed · "
+                             <<"On capture · "<<drive_text(legs.fm_downlink_eirp_watts)
+                             <<(m.norad==27607?" reference EIRP · ":" EIRP assumed · ")
                              <<number(legs.downlink_loss_db,1)<<" dB downlink loss\n"
                              <<"RX allowance "<<number(legs.fm_loss_db,1)<<" dB · useful "
                              <<number(quote.cn0_db_hz,1)<<" dB-Hz est.\n";
@@ -3866,6 +3869,20 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 if(std::abs(scheduled->residual_hz)>scheduled->link.plan.search.carrier_radius_hz)
                     s<<" · beyond RX search";
                 s<<'\n';
+                const auto& path=scheduled->fm_path;
+                if(m.norad==27607&&path.samples.size()>1) {
+                    unsigned missing=0,longest=0,run=0;
+                    for(std::size_t j=0;j+1<path.samples.size();++j) {
+                        const auto& sample=path.samples[j];
+                        if(sample.uplink_cn0_db_hz<matrix::fm::capture_cn0_db_hz||!sample.downlink_amplitude) {
+                            ++missing;
+                            longest=std::max(longest,++run);
+                        } else run=0;
+                    }
+                    s<<"Simulated whip rotation · vertical antennas\n"
+                     <<"Relay loss "<<number(missing*path.interval,1)<<" s · longest gap "
+                     <<number(longest*path.interval,1)<<" s · RX fades additional\n";
+                }
             } else if(simulate&&simulation_) {
                 s<<"Synthetic receive audio · no radio I/O\n";
                 if(m.norad==24278&&listen&&field(F::satellite_target).selected!="auto")

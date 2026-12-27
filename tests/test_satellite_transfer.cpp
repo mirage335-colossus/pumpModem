@@ -1234,6 +1234,26 @@ void fm_transfer() {
         require(found->matrix_fm_audio()?!sim.relay_cycle:
                 sim.relay_cycle&&sim.relay_cycle->period_seconds==60.&&sim.relay_cycle->on_seconds==58.,
                 "SO-131 renewal interruption missing or applied to another repeater");
+        require(sim.fm_relay->samples.empty()&&live->fm_path.samples.empty(),
+                "A synthetic antenna realization leaked into a reference or live plan");
+        if(id==27607) {
+            for(auto scenario:{SpacecraftScenario::typical,SpacecraftScenario::stressed}) {
+                auto variable=choice;
+                variable.scenario=scenario;
+                const auto dynamic=plan_transfer(orbit,op,station,station,variable,now,5,
+                    matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
+                require(dynamic&&dynamic->gains.empty()&&dynamic->fm_path.samples.size()>100,
+                        "SO-50 simulation missed the physical channel or duplicated its fades");
+                matrix::Simulation path;
+                apply_transfer(path,*dynamic);
+                require(path.fm_relay&&path.fm_relay->samples.size()==dynamic->fm_path.samples.size()&&
+                        path.fm_relay->sample_seconds>0.&&path.fm_relay->sample_seconds<=.125&&
+                        path.path_gains.empty(),"SO-50 trace did not reach the FM discriminator");
+                const auto [low,high]=std::ranges::minmax_element(path.fm_relay->samples,{},
+                    &matrix::FmSample::uplink_cn0_db_hz);
+                require(high->uplink_cn0_db_hz-low->uplink_cn0_db_hz>3.,"Missing zenith fade on the uplink");
+            }
+        }
         matrix::Simulation ordinary;
         auto non_fm=*transfer;
         non_fm.index=static_cast<std::size_t>(std::ranges::find_if(catalog(),[](const Mode& m){
@@ -1565,8 +1585,13 @@ void geo_transfer() {
 }
 }
 #include "matrix_pass_bank.hpp"
+#include "matrix_so50_coverage.hpp"
 #include "matrix_ao7_diversity.hpp"
 int main(int argc, char** argv) try {
+    if(argc==6&&std::string_view(argv[1])=="--so50-coverage"){
+        so50_coverage(argv[2],so50_argument(argv[3]),so50_argument(argv[4]),so50_argument(argv[5]));
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--pass-replay"){replay_pass(44881);replay_pass(44909);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--replay-fm-pass"){
         for(bool weak:{false,true})for(int id:{25544,27607})replay_fm_pass(id,weak);
@@ -1575,6 +1600,7 @@ int main(int argc, char** argv) try {
     if(argc==2&&std::string_view(argv[1])=="--timing-pass"){measure_pass_bank();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--timing-fm-pass"){measure_pass_bank(25544);measure_pass_bank(27607);return 0;}
     check_matrix_pass_bank();
+    check_so50_path();
     check_ao7_diversity();
     check_pass_durations();
     test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();fm_transfer();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}

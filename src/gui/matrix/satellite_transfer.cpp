@@ -133,6 +133,62 @@ std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adju
     if(!bound)return {};
     return Legs{*up,*bound};
 }
+}
+
+So50Conditions So50Conditions::rotating(double utc,bool stressed,std::uint64_t seed) {
+    // Contrasting engineering assumptions. Anchor phase in UTC so
+    // restarting a train never resets the spacecraft's orientation.
+    const double period=stressed?120.:24.;
+    return {seed,period,satellite::so50_transmitter_watts*(stressed?.5:1.),
+            600.,std::remainder(utc,period)/period,stressed?20.:5.};
+}
+
+FmPathSamples so50_path(const satellite::Orbit& orbit,const satellite::Mode& mode,
+        satellite::Site station,satellite::Site peer,SatelliteSettings settings,
+        double start,double duration,double reference_cn0,So50Conditions conditions) {
+    using namespace satellite;
+    if(orbit.norad()!=27607||mode.norad!=27607||!mode.matrix_fm_audio()||
+       !(std::isfinite(start)&&duration>0.&&duration<=7200.&&std::isfinite(reference_cn0)&&
+         std::isfinite(conditions.turn_seconds)&&(conditions.turn_seconds==0.||conditions.turn_seconds>=1.)&&
+         std::abs(conditions.initial_turns)<=1.&&conditions.vertical_tecu>=0.&&conditions.vertical_tecu<=200.&&
+         conditions.output_watts>=0.&&conditions.output_watts<=so50_transmitter_watts&&
+         conditions.timer_remaining>=0.&&conditions.timer_remaining<=600.))
+        throw std::invalid_argument("Invalid SO-50 channel");
+    // Sample the *total* RF budget. The waveform and its USB projection
+    // are rendered later, so there is no per-sample calendar search.
+    settings.minimum_word_seconds=0.;
+    settings.health={};
+    const So50Attitude body(conditions.seed);
+    // No RF can survive the access timeout. End with a held mute
+    // instead of coarsening brief fades on an unusually long train.
+    const double span=std::min(duration,600.);
+    const int steps=std::min(int(matrix::fm_sample_limit)-1,int(std::ceil(span/.125)));
+    FmPathSamples result{span/steps};
+    result.samples.reserve(steps+1);
+    for(int i=0;i<=steps;++i) {
+        const double dt=i==steps?span:i*result.interval,t=start+dt;
+        auto& sample=result.samples.emplace_back(matrix::FmSample{-100.,0.});
+        const auto actual=legs(orbit,station,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
+        if(!actual||actual->up.elevation_deg<=0||actual->down.elevation_deg<=0)continue;
+        const auto budget=satellite_budget(mode,actual->up,actual->down,settings);
+        if(!budget.fm_repeater)continue;
+        const auto fields=body.fields(station,actual->up,peer,actual->down,conditions.initial_turns+
+            (conditions.turn_seconds>0.?dt/conditions.turn_seconds:0.),conditions.vertical_tecu);
+        // Replace each lumped polarization allowance once. A weak uplink
+        // degrades the discriminator or closes squelch. It cannot change
+        // the repeater's transmitted watts once captured.
+        const double gain=polarization_allowance_db+20.*std::log10(std::max(1.e-12,std::abs(fields.uplink)));
+        sample.uplink_cn0_db_hz=std::clamp(budget.uplink_cn0_db_hz+gain,-100.,160.);
+        if(budget.spacecraft_input_dbm+gain<so50_sensitivity_dbm||dt>=conditions.timer_remaining||
+           !matrix_spacecraft_state(orbit,mode,t,settings.scenario).relay)continue;
+        const double level=budget.downlink_cn0_db_hz+polarization_allowance_db-reference_cn0;
+        sample.downlink_amplitude=fields.downlink*std::sqrt(conditions.output_watts/so50_transmitter_watts)*
+            std::pow(10.,level/20.);
+    }
+    return result;
+}
+
+namespace {
 // The forecast covers the whole disk. A simulated capture is one actual
 // receiver at the center, with its own Doppler and propagation delay.
 void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOpportunity op,
@@ -155,7 +211,14 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         settings.scenario!=SpacecraftScenario::reference;
     const bool crossing=transfer.affected&&!power_sensitive(mode);
     const auto spectrum=matrix_courtesy_spectrum(mode,op.offset,settings,transfer.link.plan.profile);
-    const int n=static_cast<int>(std::clamp(std::ceil(duration/((fades||crossing)?.5:5.)),1.,64.));
+    const bool whips=mode.norad==27607&&fades;
+    if(whips) {
+        const bool stress=settings.scenario==SpacecraftScenario::stressed;
+        const auto conditions=So50Conditions::rotating(transfer.start_utc,stress);
+        transfer.fm_path=so50_path(orbit,mode,physical,peer,settings,transfer.start_utc,duration,
+            transfer.link.cn0_db_hz+transfer.link.relay.fm_loss_db,conditions);
+    }
+    const int n=whips?0:static_cast<int>(std::clamp(std::ceil(duration/((fades||crossing)?.5:5.)),1.,64.));
     // Apply relative signal levels as amplitude changes in the
     // existing native channel. A missing line of sight is a hard dropout.
     for(int i=0;i<n;++i) {
@@ -992,7 +1055,8 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
             .uplink_error_hz=transfer.uplink_error_hz,
             // FM-D reception must work in a 2.2 kHz SSB passband. SO-131
             // uses the ordinary, untranslated USB-D waveform on both legs.
-            .ssb_half_width_hz=mode.matrix_fm_audio()?matrix::fm::ssb_half_width_hz:1600.};
+            .ssb_half_width_hz=mode.matrix_fm_audio()?matrix::fm::ssb_half_width_hz:1600.,
+            .sample_seconds=transfer.fm_path.interval,.samples=transfer.fm_path.samples};
     } else sim.fm_relay.reset();
     sim.relay_cycle.reset();
     const auto cycle=relay_cycle(mode);

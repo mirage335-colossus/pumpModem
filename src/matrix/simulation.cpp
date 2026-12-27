@@ -2347,6 +2347,7 @@ std::uint64_t fm::source_workspace_bytes(const Profile& profile,std::size_t coun
     // Two quadrature buffers and a phase buffer, including boundary
     // context. Allow for capacity growth on the second render call.
     const auto scratch=audio ? sizeof(detail::FmRepeater)+sizeof(detail::FmExciter)+sizeof(AudioWaveform)+
+        fm_sample_limit*sizeof(FmSample)+
         block*sizeof(float)+2*(block+detail::FmExciter::extra_frames)*(2*sizeof(float)+sizeof(double))+
         std::uint64_t(profile.tone_count())*sizeof(DataTone) : sizeof(std::mt19937_64);
     const auto bytes=extent*sizeof(Sample)+scratch;
@@ -2447,6 +2448,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto& endurance = settings.false_admission;
     if (settings.fm_relay) {
         const auto& r = *settings.fm_relay;
+        detail::validate_fm_samples(r);
         if ((profile.fm_compact && (r.path != FmPath::audio ||
              profile.transmit_audio_center_hz() != fm::audio_center_hz)) ||
             !profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || iq_rate != 8000 ||

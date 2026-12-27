@@ -245,6 +245,13 @@ constexpr std::size_t simulation_interval_limit = 64;
 inline constexpr double max_simulation_arrival_seconds = 60.;
 
 enum class FmPath { audio, limiter };
+// One uniformly spaced, time-varying RF condition for the sampled FM relay.
+// Amplitude is a linear voltage factor applied to the relay output.
+inline constexpr std::size_t fm_sample_limit=4097;
+struct FmSample {
+    double uplink_cn0_db_hz = 65;
+    double downlink_amplitude = 1;
+};
 struct FmRelay {
     FmPath path = FmPath::audio;
     double uplink_cn0_db_hz = 65;
@@ -260,6 +267,10 @@ struct FmRelay {
     // Ordinary SSB projection after mixing, including the residual FM
     // carrier when in band. Additional width is a simulation control.
     double ssb_half_width_hz = 1100;
+    // Optional bounded time-varying path samples. The first sample is at
+    // DATA time zero. Values are held after the last sample.
+    double sample_seconds = 0;
+    std::vector<FmSample> samples{};
 };
 
 struct Simulation {

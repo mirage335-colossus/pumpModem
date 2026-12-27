@@ -94,12 +94,32 @@ Transparent USB operation remains an unverified hypothesis.
 IC-7100 limit for these three VHF uplinks is [50 W](https://www.icomjapan.com/lineup/products/129/).
 Lower explicit ceilings
 remain in force. Manual dials use the declared wattage for planning.
-The forecast distinguishes uplink capture from the assumed fixed downlink
-EIRP of 5 W for ISS or 0.25 W for SO-50 and SO-131. Extra uplink power
+The forecast distinguishes uplink capture from the reference downlink
+EIRP of 5 W for ISS or 0.25 W for SO-50 and SO-131. SO-50's published
+250 mW is transmitter output. The reference assumes 0 dBi spacecraft gain.
+Extra uplink power
 cannot remedy downlink loss after capture in this model. The estimates do
 not establish delivered power, immunity to overload or successful access.
 Check the return signal and follow the operator's power guidance.
-See [simulation assumptions and limits](channel-models.md#matrix-satellite-fm-and-limiting-relays).
+
+**SO-50 with vertical antennas.** In Simulation, choose **Spacecraft →
+Variable** for rotating whips, changing polarization and
+single-channel interruptions. **Stressed** uses half the transmitter power
+and slower rotation. Both treat station gain as broadside gain. The
+simulated gap readout covers lost capture and interrupted service. Deep
+downlink fades can also cost a page. **Reference** isolates the flat
+antenna comparison. An omnidirectional vertical can have a deep null
+straight overhead, even on a pass with excellent slant range. The map
+ring and live schedule use the reference budget and configured reserve.
+They cannot predict individual nulls or a busy channel.
+In the [50-bit page trials](validation.md#so-50-omnidirectional-page-coverage),
+6° was marginal. Allow at least 10° throughout the page when evaluating
+clear outdoor paths. The most consistent results were at 20°–60°.
+In Stressed, no elevation met the signal availability target. These
+[simulation assumptions](channel-models.md#matrix-satellite-fm-and-limiting-relays)
+describe two outdoor verticals and an already active repeater. The live
+schedule can require a substantially higher elevation to retain the
+requested margin.
 
 ## Work on the Satellite tab
 

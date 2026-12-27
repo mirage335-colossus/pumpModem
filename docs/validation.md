@@ -1215,6 +1215,156 @@ neither a page nor a false closure. The earlier full grid lost the guarded
 receiver aperture at 1550 Hz audio. Both grids use 1650 Hz audio now.
 The TX scope test excludes the relay's subsequent hang.
 
+### SO-50 omnidirectional page coverage
+
+**Conditional planning guide.** For a 50-bit Matrix page, start evaluating
+an open outdoor path around **10° minimum elevation**. The best results
+were at intermediate elevations. **6°** was the lowest tested angle
+to complete at least 10 of 12 clear-channel pages, one more than at 5°.
+Use 10° for the less marginal starting point because of the wider
+orientation checks below. With upright verticals the stronger
+part of the pass can be on either side of culmination. A page centered
+on zenith is a separate, adverse case. There is no universal elevation
+at which a moving single-channel repeater guarantees delivery.
+
+These are simulation results from the Ryzen 5 PRO 5650U development build.
+The [antenna study](../_ref/satellite/Astra-6.3/so50-vertical-coverage.md)
+distinguishes measured specifications from the engineering assumptions.
+Two outdoor stations at the same location, 50 W on 145.850 MHz, 0 dBi
+net broadside gain at each ground vertical, nominal 250 mW conducted
+output on 436.795 MHz, Typical noise, active timer, clear channel, no
+indoor loss and known orbital motion form the baseline. Both ends move
+through the *same* 25.6 s of propagated geometry. Elevation is the lower
+endpoint of that page, not the peak of the whole pass. The main fixture
+uses an altitude of 670.17 km near the highest point of the fixed December
+2026 orbit. It changes the station position to select each angle, keeping
+the UTC page, noise seeds and body poses paired. The 12 cases cross three
+station bearings and four rotation periods (fixed, 12, 36 and 120 s).
+This comparison isolates geometric polarization, with no ionospheric
+rotation. The distributed-orbit comparison adds that effect.
+
+**Complete pages.** The test drives actual keyed FM-D audio through the
+sampled relay and 2.2 kHz SSB filter. The blind CPU receiver searches both
+public calendars with 230 ms clock error, ±62.5 Hz downlink error, 100 Hz
+uplink error, noise before and after DATA and no supplied DATA start.
+Count success only for five exact words with correct ordinals in order,
+five physical quiet slots and one completion. No timing or GPU performance
+claim follows from these trials. A practical screen of at least 10
+complete pages in 12 cases is a decision rule for this experiment. The
+small paired sample does not establish an 80% population success rate.
+
+**Larger RF comparison.** The last two columns are independent of the
+decoder decision. Each sweeps 240 poses at each integer angle from 1°
+through 80°. Count how often capture and at least 25 dB-Hz total downlink
+C/N₀ coincide for at least half of the sampled page. The 25 dB-Hz
+reference comes from the [weak blind replay](#compact-fm-d-in-a-22-khz-ssb-receiver).
+This is a screening metric. It cannot replace decoding or describe a
+particular interruption. The second sweep also distributes opening times
+through the orbit and uses 5 or 20 TECU for Faraday rotation. Neither
+compares independent field observations.
+
+| Minimum elevation | Complete pages | Near apogee RF screen | Distributed orbit RF screen |
+|---:|---:|---:|---:|
+| 1° | 7/12 | 125/240 | 140/240 |
+| 5° | 9/12 | 161/240 | 183/240 |
+| 6° | 10/12 | 169/240 | 192/240 |
+| 7° | 11/12 | 178/240 | 200/240 |
+| 10° | 11/12 | 193/240 | 215/240 |
+| 20° | 12/12 | 219/240 | 229/240 |
+| 40° | 12/12 | 230/240 | 233/240 |
+| 70° | 10/12 | 209/240 | 211/240 |
+| 80° | — | 58/240 | 68/240 |
+| Centered on zenith | 3/12 | — | — |
+
+The lowest integer meeting the 80% RF screen in **both** sweeps was 10°.
+At 9° the high-altitude comparison yielded 190/240. Both sweeps fell
+below 80% again at 73°. From 20° through 60° even the weakest angle in
+each sweep met the screen in at least 216/240 cases. At 5°, two of the
+12 blind replays never captured the uplink. One failed after partial
+capture. Additional downlink power alone cannot repair missed capture.
+The zenith replay uses the subpoint at mid-page, independently of the 80°
+screen. Only three pages survived, despite the short path. Each of the
+twelve uplinks was captured for at least some of the page.
+
+**Sensitivity checks at 10°.** Change one condition at a time from
+the near-apogee case except where explicitly stated. Place imposed gaps
+at the beginning, middle or end. They remove wanted RF without modeling
+the competing content. The distributed case changes geometry, UTC
+and polarization together.
+
+| Scenario | Complete pages |
+|---|---:|
+| Reference power, rotating antenna study | 11/12 |
+| Half transmitter output, 125 mW | 9/12 |
+| Extra 10 dB building loss at the receiver | 7/12 |
+| Two-second interruption | 11/12 |
+| Ten-second interruption | 10/12 |
+| Separate uplink site at 35° minimum, receiver at 10° | 12/12 |
+| Distributed orbital phases with 5 or 20 TECU | 11/12 |
+
+**When impairments coincide.** Two additional RF sweeps use the GUI's
+rotation, below-spacecraft electron column, output power and single-channel
+contention together. Each distributes 240 opening times across one orbit,
+varying the starting body orientation. The same cases run at each integer
+angle. These are counts meeting the half-page RF screen, separate from
+the 180 complete receiver trials above.
+
+| Minimum elevation | Variable | Stressed |
+|---:|---:|---:|
+| 5° | 159/240 | 73/240 |
+| 10° | 195/240 | 94/240 |
+| 20° | 209/240 | 121/240 |
+| 40° | 219/240 | 131/240 |
+| 60° | 216/240 | 117/240 |
+| 70° | 190/240 | 95/240 |
+| 80° | 23/240 | 11/240 |
+
+Variable met the 80% screen from 9° through 69°. Stressed never did,
+peaking at 132/240. Elevation alone cannot overcome a long antenna
+null or a busy repeater. Occupancy is a synthetic stress parameter.
+The imposed two-second gap tests are generic interruptions. AMSAT's
+[telemetry warning](https://www.amsat.org/live-fm-satellites/) is for
+SO-131, which retains its own interruption model.
+
+**Physical feasibility versus scheduling.** The laboratory fixture sends
+the public page even if the reference budget would reject a launch. For
+the distributed sweep at 0 dBi, the first angle with any passing flat
+reference checks at *both* endpoints under the default 13 dB reserve was
+62° (21/240). At 70° it was 102/240. This endpoint check omits full
+scheduling and does not grant TX permission. The live scheduler retains
+the 5° horizon, configured reserve, pass window, entire-train checks and
+operator control. The map's reference radius cannot show polarization
+nulls or predict access.
+
+**Regression checks, 27 December 2026.** The dev build passed
+`./build.sh test contract --jobs 2` (28/28) and
+`./build.sh test matrix --jobs 2` (70/70). The SO-131 telemetry
+attribution was corrected during the Matrix run. The rebuilt health and
+transfer checks passed with the correction, and the final standalone
+`test_satellite_fm` replay passed for ISS, SO-50 and SO-131. The two
+combined screens use the corrected model. The clear-channel and imposed
+gap trials use Reference, independent of synthetic telemetry. Across all
+four screens there were 76,800 RF cases. No radio was keyed.
+
+Reproduce with the native test executable. The RF screens are inexpensive.
+The other commands run the complete blind receiver and can take minutes.
+
+```sh
+cmake --build build/dev --target test_satellite_transfer
+trial=build/dev/test_satellite_transfer
+"$trial" --so50-coverage screen 240 1 80
+"$trial" --so50-coverage orbit 240 1 80
+"$trial" --so50-coverage variable 240 1 80
+"$trial" --so50-coverage stressed 240 1 80
+for el in 1 5 6 7 10 20 40 70; do
+    "$trial" --so50-coverage clear 12 "$el" "$el"
+done
+"$trial" --so50-coverage zenith 12 80 80
+for path in half gap busy indoor remote iono; do
+    "$trial" --so50-coverage "$path" 12 10 10
+done
+```
+
 ### Compact FM-D in a 2.2 kHz SSB receiver
 
 The two compact grids use the existing 128- or 256-sample looks at 8 kHz

@@ -288,7 +288,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_noise,{797,22,113,28},"RX noise",
         "Ground receive noise scenario for planning and synthetic audio. No change to radio hardware or gain.");
     setting(Kind::choice,F::satellite_health,{910,22,146,28},"Spacecraft",
-        "Simulation only. Reference keeps basic service and eclipse limits. Variable adds power, shared loading, fades and drift. Stressed tests weaker hardware. None predicts actual availability.");
+        "Simulation only. Reference keeps basic service and eclipse limits. Variable adds loading, fades and drift. SO-50 models vertical antennas, rotation and interruptions. Stressed halves its nominal 250 mW and tests slower rotation. None predicts actual availability.");
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;

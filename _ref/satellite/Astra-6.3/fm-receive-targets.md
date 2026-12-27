@@ -5,6 +5,11 @@ Research snapshot checked 20 December 2026. The dates below distinguish operator
 The receive-only scope applies to Matrix. For manually keyed repeater
 operation in Legacy see [Legacy FM voice uplink power](#legacy-fm-voice-uplink-power).
 
+**27 December 2026 update.** The original survey below covers receive-only
+targets. [Matrix FM](../../../docs/matrix-satellite.md#matrix-fm-repeater-experiment)
+now includes an explicit, opt-in remodulation experiment. See also the
+[SO-50 vertical-antenna study](so50-vertical-coverage.md).
+
 ## International Space Station
 
 The [ARISS status page](https://www.ariss.org/current-status-of-iss-stations.html), dated 18 December 2026, lists the Columbus module's NA1SS radio in voice repeater mode, 145.990 MHz FM uplink with 67 Hz CTCSS and 437.800 MHz FM downlink. The page forecasts a power interruption for an EVA from 22 December 18:30 UTC to 24 December 10:50 UTC. Times can change. The Zvezda module's RS0ISS radio is described as under troubleshooting and testing, with APRS active at 437.825 MHz. Its listed interruption is 22 December 18:35 to 24 December 10:55 UTC. Consult the status page for the actual configuration before a pass. [AMSAT's FM list](https://www.amsat.org/live-fm-satellites/) updated 17 December independently lists the 145.990/437.800 voice pairing and points to ARISS for status.
@@ -12,6 +17,12 @@ The [ARISS status page](https://www.ariss.org/current-status-of-iss-stations.htm
 The [ARISS contact guide](https://www.ariss.org/contact-the-iss.html) also lists 145.800 MHz for crew voice and SSTV downlink, regional voice uplinks, and 437.550 MHz for a described SSTV system. Radio, mode and event availability vary. SSTV, APRS and astronaut voice are distinct services. The 145.800 and 437.550 MHz values are not alternative centers for the Columbus voice repeater. The [linear-satellite list](https://www.amsat.org/live-linear-satellites/) has no ISS linear transponder. The ARISS equipment descriptions identify FM voice and packet operations. A successful ISS voice reception establishes the downlink and receive chain for that event, with no evidence of a transparent multi-frequency SSB relay.
 
 ## Saudi-OSCAR 50
+
+**Correction, 27 December 2026.** In the original survey below, the remarks
+about 200 bit/s telemetry and narrow versus wide FM were taken from the
+next row of the [AMSAT table](https://www.amsat.org/live-fm-satellites/).
+Those observations concern **SO-131**. Only the frequencies, access tone
+and timer in the SO-50 row apply here.
 
 [AMSAT's SO-50 information](https://www.amsat.org/two-way-satellites/so-50-satellite-information/) specifies 145.850 MHz FM uplink with 67.0 Hz CTCSS and 436.795 MHz FM downlink. Its on-demand timer is described as lasting ten minutes after arming with a two-second 74.4 Hz CTCSS carrier. This is a channelized voice repeater. The timer and other users affect whether anything is audible. The [AMSAT FM list](https://www.amsat.org/live-fm-satellites/) updated 17 December gives the same nominal frequencies and warns that 200 bit/s telemetry may interrupt voice. It mentions indications of narrow FM operation and reports wide FM can work. Verify the observed modulation and receiver bandwidth locally. The list establishes the published operating description, with current use needing a dated report or actual reception.
 

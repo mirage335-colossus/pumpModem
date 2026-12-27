@@ -2,6 +2,7 @@
 #include "datapump/matrix/fm.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/so50.hpp"
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/qo100_bandplan.hpp"
 #include "datapump/satellite/courtesy.hpp"
@@ -75,7 +76,10 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
         // are deliberately explicit engineering assumptions. Capture and
         // downlink are separately priced: excess uplink power cannot improve
         // received audio once the repeater has opened its limiter/squelch.
-        const double eirp_watts=mode.norad==25544?5.:.25;
+        // SO-50's flat reference assumes net 0 dBi. Only the physical
+        // simulation knows the instantaneous projected antenna fields.
+        const double eirp_watts=mode.norad==25544?5.:
+            mode.norad==27607?satellite::so50_transmitter_watts:.25;
         const double fm_loss_db=fm_projection_loss(mode,settings);
         const auto invalid=[] { return satellite::RelayBudget{}; };
         if(!settings.health.relay||!(settings.health.available>0&&settings.health.available<=1&&
@@ -105,6 +109,9 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
         result.uplink_cn0_db_hz=spacecraft_dbm-30.-10.*std::log10(spacecraft_kelvin)+
             satellite::noise_detail::inverse_boltzmann;
         result.fm_capture_margin_db=result.uplink_cn0_db_hz-matrix::fm::capture_cn0_db_hz;
+        if(mode.norad==27607)
+            result.fm_capture_margin_db=std::min(result.fm_capture_margin_db,
+                                                  spacecraft_dbm-satellite::so50_sensitivity_dbm);
         result.available_eirp_watts=eirp_watts;
         result.carrier_eirp_dbw=10.*std::log10(eirp_watts);
         result.ground_input_dbm=result.carrier_eirp_dbw+30.-result.downlink_loss_db+rx_gain;
