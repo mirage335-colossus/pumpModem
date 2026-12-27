@@ -364,6 +364,7 @@ if(NOT DATAPUMP_BUILD_WASM)
     target_include_directories(test_matrix_interleave PRIVATE src)
     add_test(NAME matrix_interleave COMMAND test_matrix_interleave)
     add_test(NAME matrix_long_interleave COMMAND test_matrix_interleave --long-fades)
+    add_test(NAME matrix_late_page COMMAND test_matrix_interleave --late-page)
     add_test(NAME matrix_message_fades COMMAND test_matrix_interleave --message-fades)
     if(DATAPUMP_TRIAD_VULKAN_ENABLED AND DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE)
       add_test(NAME matrix_interleave_vulkan COMMAND test_matrix_interleave --check-gpu)
@@ -466,6 +467,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
       # Keep the 60 s bound on each independent area. The all-in-one
       # executable is also useful for checking cross-page state in order.
       add_test(NAME satellite_panel COMMAND test_satellite_panel --radio)
+      # The scheduled full-pass replay includes all pre-capture openings.
+      # Keep its existing wall-clock checks independent of competing DSP.
+      set_tests_properties(satellite_panel PROPERTIES RUN_SERIAL TRUE)
       add_test(NAME satellite_panel_maps COMMAND test_satellite_panel --maps)
       add_test(NAME satellite_panel_application COMMAND test_satellite_panel --application)
       set_tests_properties(satellite_panel_maps satellite_panel_application PROPERTIES TIMEOUT 60)
@@ -1147,6 +1151,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     if(TARGET matrix_simulation)
       add_test(NAME matrix_simulation_replay COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_matrix_simulation_replay.py $<TARGET_FILE:matrix_simulation>)
+      set_tests_properties(matrix_simulation_replay PROPERTIES RUN_SERIAL TRUE)
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       add_test(NAME audio_entropy_helper_filter COMMAND ${Python3_EXECUTABLE}

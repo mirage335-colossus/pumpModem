@@ -19,6 +19,7 @@
 #include <numbers>
 #include <span>
 #include <stop_token>
+#include <type_traits>
 #include <vector>
 #include <variant>
 
@@ -453,10 +454,13 @@ public:
     }
 
     static std::uint64_t workspace(const Profile& p, const Search& s) {
+        // The spectral ring can exceed 4 GiB on a wide, hours-long
+        // aperture. Quote in 64 bits even when size_t is 32 bits.
+        const std::uint64_t rows = history_samples(p) / p.mfsk_projection_step() + 1;
         return sizeof(MfskBankData) +
             (use_floor(p, s) ? sizeof(SatelliteFloor) + p.mfsk_looks * bins * sizeof(float) : 0) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
-                maximum_device_looks * bins * sizeof(Sample) : 0) + (history_samples(p) / p.mfsk_projection_step() + 1) *
+                maximum_device_looks * bins * sizeof(Sample) : 0) + rows *
             (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
             s.mfsk_windows() * (look / p.mfsk_projection_step()) * sizeof(std::array<double, capacity>) +
             (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
@@ -497,6 +501,19 @@ public:
         level_ = {};
         background_ = {};
         if (satellite_floor_) satellite_floor_->reset();
+        // Leave the ring neutral for a possible partial opening. Only
+        // real projections can dirty rows. Charging the whole (possibly
+        // hours-long) missing history on every gap makes dropouts costly.
+        const auto clear_written = [&](auto& ring) {
+            const auto written = std::min<std::uint64_t>(rows_, next_ - std::min(next_, first_complete_));
+            const auto at = (next_ - written) % rows_;
+            const auto count = std::min<std::uint64_t>(written, rows_ - at);
+            using Value = typename std::remove_reference_t<decltype(ring)>::value_type;
+            std::fill_n(ring.begin() + at, count, Value{});
+            std::fill_n(ring.begin(), written - count, Value{});
+        };
+        if (windows_ == 1) clear_written(history_);
+        else clear_written(multi_);
         origin_ = first;
         next_ = first_complete_ = 0;
         std::ranges::fill(previous_, Spectrum{});
@@ -505,16 +522,14 @@ public:
         phasors_ = {};
     }
 
-    // Fresh bank only. The value-initialized rows are neutral elements
+    // Immediately after construction or reset. Zero rows are neutral elements
     // for score, variance and log MGF, including on the device. Never
     // process a synthetic IQ sample or count a missing row as quiet.
-    void omit_prefix(std::uint64_t samples) {
-        origin_ = 0;
+    void omit_prefix(std::uint64_t samples, std::uint64_t first) {
+        origin_ = first;
         next_ = (samples + hop_ - 1) / hop_;
         first_complete_ = next_ + (looks_ - 1) * phases_;
         if (first_complete_ >= rows_) throw Error("Missing prefix exceeds the MFSK history.");
-        if (windows_ == 1) std::fill_n(history_.begin(), next_, Row{});
-        else std::fill_n(multi_.begin(), next_, MultiRow{});
     }
 
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
@@ -590,9 +605,19 @@ public:
     Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         const auto scale = 1. / (1. + ppm * 1.e-6);
         const auto index = evidence_index(start, scale);
+        // Copies occupy consecutive physical rounds, even when all
+        // visits inside each round are permuted. Entire missing rounds
+        // add exactly zero. Leave a full hop for projection rounding.
+        std::size_t skip = 0;
+        const auto first = origin_ + (first_complete_ > (looks_ - 1) * phases_ ?
+            (first_complete_ - (looks_ - 1) * phases_) * hop_ : 0);
+        if (!fhss_ && start < first && first - start > hop_) {
+            const auto round = double(code.layout_width) * symbols * looks_ * look * scale;
+            skip = std::min(code.tones.size(), std::size_t((first - start - hop_) / round) * symbols);
+        }
         if (windows_ == 1)
-            return score_rows(code, cutoff, [&](const auto& tone) -> const Row& { return history_[index(tone)]; });
-        return score_windows(code, cutoff, index);
+            return score_rows(code, cutoff, [&](const auto& tone) -> const Row& { return history_[index(tone)]; }, skip);
+        return score_windows(code, cutoff, index, skip);
     }
 
 private:
@@ -612,10 +637,10 @@ private:
 
     static constexpr int word_block = 4;
     static_assert(words % word_block == 0);
-    WindowTrial window_trial(const MfskCode& code, const auto& index) const {
+    WindowTrial window_trial(const MfskCode& code, const auto& index, std::size_t skip) const {
         std::array<std::array<Lane, capacity>, symbols> sums{};
         WindowTrial trial{};
-        for (const auto& tone : code.tones) {
+        for (const auto& tone : std::span(code.tones).subspan(skip)) {
             const auto& row = multi_[index(tone)];
             auto& sum = sums[tone.symbol];
             for (unsigned i = 0; i < positions_; ++i) {
@@ -642,13 +667,13 @@ private:
 
 #if defined(DATAPUMP_MATRIX_WINDOW_AVX2)
     __attribute__((target("avx2")))
-    WindowTrial window_trial_avx2(const MfskCode& code, const auto& index) const {
+    WindowTrial window_trial_avx2(const MfskCode& code, const auto& index, std::size_t skip) const {
         // Keep the shared spectral ring packed at six floats per position.
         // Only the score scratch on this worker uses eight-wide vectors.
         static_assert(window_count == 6);
         __m256 sums[symbols][capacity]{};
         WindowTrial trial{};
-        for (const auto& tone : code.tones) {
+        for (const auto& tone : std::span(code.tones).subspan(skip)) {
             const auto& row = multi_[index(tone)];
             // Each interleaved placement may jump several pages in the ring.
             const auto future = std::size_t(&tone - code.tones.data()) + 4;
@@ -695,15 +720,15 @@ private:
     }
 #endif
 
-    Result score_windows(const MfskCode& code, float cutoff, const auto& index) const {
+    Result score_windows(const MfskCode& code, float cutoff, const auto& index, std::size_t skip) const {
 #if defined(DATAPUMP_MATRIX_WINDOW_AVX2)
         static const bool avx2 = [] {
             __builtin_cpu_init();
             return __builtin_cpu_supports("avx2") != 0;
         }();
-        const auto scores = avx2 ? window_trial_avx2(code, index) : window_trial(code, index);
+        const auto scores = avx2 ? window_trial_avx2(code, index, skip) : window_trial(code, index, skip);
 #else
-        const auto scores = window_trial(code, index);
+        const auto scores = window_trial(code, index, skip);
 #endif
         Result result{};
         for (unsigned w = 0; w < window_count; ++w) {
@@ -714,12 +739,12 @@ private:
         return result;
     }
 
-    Result score_rows(const MfskCode& code, float cutoff, const auto& get) const {
+    Result score_rows(const MfskCode& code, float cutoff, const auto& get, std::size_t skip = 0) const {
         std::array<Spectrum, symbols> sums{};
         double variance = 0.;
         // Undo each fresh permutation. The label equations are shared
         // across copies, so only 32 small symbol vectors enter the word search.
-        for (const auto& tone : code.tones) {
+        for (const auto& tone : std::span(code.tones).subspan(skip)) {
             const auto& row = get(tone);
             auto& s = sums[tone.symbol];
             for (unsigned i = 0; i < positions_; ++i)
@@ -774,17 +799,22 @@ public:
     // On a continuation miss, project every possible physical position
     // around the forecast for its dial. No current payload enters the fit.
     bool project_prediction(const Profile& profile, const MfskCode& code, std::span<const Sample> input,
-                            std::uint64_t start, float ppm, std::stop_token stop) {
+                            std::uint64_t start, float ppm, std::stop_token stop, std::size_t omitted = 0) {
         const auto scale = 1. / (1. + ppm * 1.e-6);
         const int side = frequency_->side();
         for (std::size_t slot = 0; slot < code.tones.size(); ++slot) {
             const auto& tone = code.tones[slot];
+            // As in the main scorer, a partially captured tone is absent.
+            if (omitted && std::size_t(std::llround(scale * tone.offset)) < omitted) {
+                predicted_[slot] = {};
+                continue;
+            }
             const int center = frequency_->center(fhss_ ? profile.fhss.shifts_hz[tone.fhss_channel] : 0.);
             std::array<double, capacity> power{};
             for (unsigned j = 0; j < looks_; ++j) {
                 const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
-                if (offset + look > input.size()) return false;
-                const auto fft = transform(input.subspan(offset), stop, start + offset);
+                if (offset - omitted + look > input.size()) return false;
+                const auto fft = transform(input.subspan(offset - omitted), stop, start + offset);
                 for (unsigned i = 0; i < positions_; ++i) {
                     const auto k = (i - positions_ / 2) * step_ + center;
                     for (int d = -side; d <= side; ++d)
@@ -818,7 +848,7 @@ public:
     // receipt, align spectra on the decoded sequence and report its peak.
     // This post-decode estimate never narrows the acquisition window.
     double carrier(const Profile& profile, const MfskCode& code, unsigned word, std::span<const Sample> input,
-                   std::uint64_t start, float ppm, std::stop_token stop, unsigned window = 0) {
+                   std::uint64_t start, float ppm, std::stop_token stop, unsigned window = 0, std::size_t omitted = 0) {
         constexpr int radius = Profile::mfsk_max_side_bins;
         std::array<double, 2 * radius + 1> power{};
         const auto scale = 1. / (1. + ppm * 1.e-6);
@@ -829,9 +859,10 @@ public:
             const unsigned edge = looks_ > 2 ? 1 : 0;
             for (unsigned j = edge; j + edge < looks_; ++j) {
                 const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
-                if (offset + look > input.size()) break;
+                if (offset < omitted) continue;
+                if (offset - omitted + look > input.size()) break;
                 std::optional<Transform> centered;
-                const auto raw = transform(input.subspan(offset), stop, start + offset, {},
+                const auto raw = transform(input.subspan(offset - omitted), stop, start + offset, {},
                                            window == 1 ? &centered : nullptr);
                 const auto& coefficients = centered ? *centered : raw;
                 if (frequency_)
@@ -957,7 +988,9 @@ public:
     void forget_frequency() { std::visit([](auto& d) { d.forget_frequency(); }, data_); }
     std::uint64_t origin() const { return std::visit([](const auto& d) { return d.origin(); }, data_); }
     unsigned tracking_bins() const { return std::visit([](const auto& d) { return d.tracking_bins(); }, data_); }
-    void omit_prefix(std::uint64_t samples) { std::visit([&](auto& d) { d.omit_prefix(samples); }, data_); }
+    void omit_prefix(std::uint64_t samples, std::uint64_t first = 0) {
+        std::visit([&](auto& d) { d.omit_prefix(samples, first); }, data_);
+    }
     void reset(std::uint64_t first) { std::visit([&](auto& d) { d.reset(first); }, data_); }
     std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
         return std::visit([&](const auto& d) { return d.pending_looks(first, samples); }, data_);
@@ -970,15 +1003,15 @@ public:
         return std::visit([&](const auto& d) { return d.score(code, start, ppm, cutoff); }, data_);
     }
     bool project_prediction(const Profile& p, const MfskCode& code, std::span<const Sample> input,
-                            std::uint64_t start, float ppm, std::stop_token stop) {
-        return std::visit([&](auto& d) { return d.project_prediction(p, code, input, start, ppm, stop); }, data_);
+                            std::uint64_t start, float ppm, std::stop_token stop, std::size_t omitted = 0) {
+        return std::visit([&](auto& d) { return d.project_prediction(p, code, input, start, ppm, stop, omitted); }, data_);
     }
     Result score_prediction(const MfskCode& code, float cutoff) const {
         return std::visit([&](const auto& d) { return d.score_prediction(code, cutoff); }, data_);
     }
     double carrier(const Profile& p, const MfskCode& code, unsigned word, std::span<const Sample> input,
-                   std::uint64_t start, float ppm, std::stop_token stop, unsigned window = 0) {
-        return std::visit([&](auto& d) { return d.carrier(p, code, word, input, start, ppm, stop, window); }, data_);
+                   std::uint64_t start, float ppm, std::stop_token stop, unsigned window = 0, std::size_t omitted = 0) {
+        return std::visit([&](auto& d) { return d.carrier(p, code, word, input, start, ppm, stop, window, omitted); }, data_);
     }
     std::vector<DetectorRow> detector(const Profile& p, const MfskCode& code, unsigned word,
                                      std::uint64_t start, float ppm, bool predicted, unsigned window = 0) const {

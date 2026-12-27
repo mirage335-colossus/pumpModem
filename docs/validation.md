@@ -58,6 +58,250 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix late acquisition
+
+The [interleaving review](../_ref/interleaving-matrixModem/Fable-5.2/10-the-requirement-and-the-present-structure.md)
+asks whether acquisition works if capture begins *inside* a striped group.
+The previous known-crop replay below supplies the duration of the missing
+prefix. The new tests give the receiver only dated surviving samples.
+They use the native blind UTC search and ordinary keyed DATA scores, following
+the [shared search analysis](../_ref/algorithms-matrixModem/fsk-blind-helper-acquisition.md).
+[Jakubisin and Buehrer](https://buehrer.ece.vt.edu/content/dam/buehrer_ece_vt_edu/papers/Jakubisin.TCOM2015_FrameSync.pdf)
+also use code evidence for synchronization. Their multipath receiver and
+performance figures do not establish a sensitivity bound for Matrix.
+
+### Five-word pages
+
+`test_matrix_interleave --late-page` uses a five-word payload (50 bits),
+three copies, one 128-sample look and a centered carrier. Both seven-width
+Auto and an agreed span of five acquired a page from its second half.
+They also passed with non-grid joins near 1/16 and 3/4 of the way through,
+a dated restart after a discontinuity, and a half-duration RF outage at
+the beginning, middle or end. The noise-only controls stayed closed.
+Each success requires the five exact words at the original UTC addresses,
+in order, and one completion after five observed satellite quiet slots.
+The detector and capture timeline must stay within real input.
+
+For the five-word layouts here and in the 202–210 dB sweep, the test
+also checks how much of each word *any* contiguous fade removes. At
+every tone boundary the time spent on a particular word differs from
+one fifth of elapsed time by at most 0.8 tone. Between boundaries that
+difference is linear. Subtracting two prefixes limits the imbalance for
+any interval to 1.6 tones per word. Sliding a half-page gap across all
+positions gives the tighter bound of one tone from half of each word.
+The same bound holds between positions by linear interpolation. This
+measures exposure. It cannot guarantee a decode when fades also change
+the noise, phase or frequency.
+
+`--late-margin` pairs the waveform and noise at each physical instant.
+Two seeds and two layouts give four paired trials per cell, 200 trials
+in all. These are two noise draws reused across layouts, losses and
+levels. Energy is the on-state signal energy per look divided by the
+mean noise power per complex sample. Levels from 1 to 4 are spaced by
+a quarter doubling (0.753 dB). The receiver gets no erasure mask for
+an RF outage. Each cell counts complete, correct five-word pages.
+
+| Energy | Clear | First half faded | Middle half faded | Last half faded | First half never captured |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 1.189 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 1.414 | 2/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 1.682 | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 2 | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| 2.378 | 4/4 | 0/4 | 0/4 | 0/4 | 3/4 |
+| 2.828 | 4/4 | 0/4 | 2/4 | 1/4 | 4/4 |
+| 3.364 | 4/4 | 3/4 | 3/4 | 4/4 | 4/4 |
+| 4 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 |
+| 8 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 |
+
+There were no wrong words. Relative to clear reception the first 4/4
+points moved by 3.76 dB for the opening and middle fades and 3.01 dB
+for the final fade. These three results span one test step. Starting
+capture halfway through moved the first 4/4 point by 2.26 dB. Omitted
+samples leave no noise in the statistic. Noise recorded during an RF
+fade remains in the score. The small paired samples and discrete levels
+cannot establish equal thresholds, a delivery probability or a universal
+fade cost. In particular that 2.26 dB observation does not change the
+3.01 dB loss of transmitted energy when half the signal is unavailable.
+An earlier lost group, an absent lane, uncertain capture UTC outside the
+declared bounds or too little surviving energy can still prevent delivery.
+
+`--late-pass` exercises the same 50-bit late entry with eight copies,
+six satellite frequency windows, a 100 ppm search and an on-state
+energy of 32 per look. The receiver with seven blind widths passed
+at +232 Hz and a UTC stamp 5.75 s late. The agreed span passed at
+−232 Hz and a UTC stamp 5.75 s early. Both checked the post-decode
+carrier estimate within one 31.25 Hz bin using real surviving looks.
+The pass bank separately recovered the five-word text `ab3pi 1` from
+half a transmission, then an independent five-word message on the other
+calendar after the physical quiet interval. This exercises that specific
+lowercase text encoding. Encoded length depends on characters and case.
+
+The four `--late-gpu` centered-carrier join and discontinuity cases ran
+on the local integrated Radeon (Renoir, RADV Vulkan), requiring nonzero
+GPU MFSK scoring work and no scoring audit errors. Each delivered all
+five words. They exercise the neutral rows in the shared spectral ring.
+The CPU result uses the same rows and can omit complete missing rounds.
+These are functional results, not dedicated GPU throughput measurements.
+
+### Blind service and continuity
+
+The long HF replay uses 14.074 MHz, 40 dBm transmit power, 202 dB path
+loss, the HF Best declaration, free-running baseband and IC-7100 shift.
+Auto chose five lanes with 32 copies and ten looks. Each word takes
+163.84 s and the quoted reserve is 3.026 dB. The simulated signal has
+Gaussian noise at the planned energy, a +7 Hz carrier offset and a
++73 ppm resampled clock. The receiver searches the full public layouts
+and up to nine slopes with detector and scope enabled. It gets fresh UTC
+dates at 4,096-sample pushes. The first 409.57 s of the 819.2 s train
+are absent. The decoder returned 5/5 correct words and one closure.
+It required an observed quiet slot and time to rule out a continuation.
+This tests controlled frequency and clock error. The HF Best link
+declaration prices the waveform. No stochastic ionospheric channel or
+actual over-the-air path was measured in this run.
+
+On the Ryzen 5 PRO 5650U (12 logical CPUs, 24 software workers), queue
+debt is the nonnegative running sum of the elapsed receiver call time
+less each chunk's duration, with the floor applied at each chunk.
+It excludes simulation rendering and the audio device. The first two
+CPU runs delivered all words in 159.25 and 148.35 receiver seconds for
+1,229.77 s of input. Both exposed a dangerous burst at closure with
+37.71 and 35.23 s maximum debt against a 30 s live IQ queue. The receiver
+now checks new short openings during continuation checks and skips whole
+missing copy rounds on CPU. The revised single-calendar replay used
+91.08 receiver seconds with zero peak and final debt at this chunk size.
+The early runs overlapped other work. This is a functional and queue
+regression observation, not an isolated speedup ratio or a portable
+capacity rating.
+
+The longer `--late-train` run uses the same first half cut and link,
+then continues with two more five-word groups. All 15 words arrived in
+order with one closure and no gaps. Of 2,868.05 s of captured IQ the
+receiver used 153.16 processor wall seconds. Group one took 61.07 s,
+the next two took 30.70 and 30.56 s, and closure accounted for the
+remainder. Peak and final debt both stayed zero. This includes work
+discarded when DATA continues instead of quiet. The last two groups
+each cost about 1.60 billion CPU word scores, compared with 4.77 billion
+for initial acquisition. Increasing the number of layouts, RF windows or
+clock slopes changes those costs.
+
+The single-calendar continuity check sends a fresh word on the first
+eligible UTC opening after one quiet slot, while longer previous-message
+layouts can still be undecided. Both messages must close separately.
+A pass bank still replays the retained samples across competing calendars
+at closure. Its separate queue and memory allowance still apply. The
+single-calendar debt figures do not measure this arbitration.
+
+### Pricing a whole page
+
+At the same HF settings, the old multiword history limits and the ordinary
+10% airtime preference left avoidable holes. At 203 dB loss a 49-copy
+word fit but only four widths were available. At 204 dB Auto selected
+two widths and at 205 and 206 dB it selected one. An agreed five-word
+opening fit all four cases. Merely requiring five blind widths under
+the old history rules failed all four.
+
+The revised Auto quote tries an extended history before splitting a
+five-word page. The table uses native UTC planning at each whole dB.
+Work is the complete priced search divided by the nominal fast-link
+allowance. Memory is the one-worker DSP reference without plots. Actual
+live admission also charges workers and optional displays. These are
+planner outputs. They cannot establish delivery or receiver throughput.
+The last column gives the ordinary two-reference comparison. Only the
+extended blind page (203–210 dB) may spend 1.5 times this amount.
+
+| Loss, dB | Blind widths | Relative work | Margin, dB | DSP, MiB | Ordinary ceiling, MiB |
+|---:|---:|---:|---:|---:|---:|
+| 202 | 5 | 0.644 | 3.026 | 132 | 237 |
+| 203 | 5 | 0.985 | 3.003 | 146 | 218 |
+| 204 | 5 | 0.403 | 3.044 | 138 | 218 |
+| 205 | 5 | 0.739 | 3.003 | 156 | 305 |
+| 206 | 5 | 0.406 | 3.021 | 162 | 221 |
+| 207 | 5 | 0.876 | 3.031 | 194 | 425 |
+| 208 | 5 | 0.519 | 3.009 | 218 | 317 |
+| 209 | 5 | 0.410 | 3.044 | 266 | 317 |
+| 210 | 5 | 0.848 | 3.024 | 360 | 317 |
+
+On the extended 203 dB plan, `--late-deep` used 49 copies and 13 slopes
+at width five. It recovered all five words in order with one completion
+despite missing the first 627.156 s of the 1,254.4 s train. It used
+318.74 receiver seconds for 1,882.55 s of input. Under concurrent
+build and test load, peak queue debt was 1.19 s and final debt was
+0.99 s. The run used the same noise, frequency, sample clock and
+chunk assumptions as the 202 dB replay. It does not measure sustained
+service for every weaker quote.
+
+At 205 dB the extended word takes 624.64 s instead of 558.08 s.
+At 210 dB the five-width candidate needs 360 MiB against the original
+317 MiB comparison limit. The explicit five-word minimum found this
+layout with 68 copies of 160 looks. It costs 5,570.56 s per word,
+5.4% more than the 5,283.84 s singleton. Actual admission with both
+plots, 24 workers, their stacks and one Radeon scoring adapter quoted
+2,397 MiB against a 4,341 MiB default DSP allowance. This is a workspace
+check without a multi-hour replay. The public extended-page ceiling
+now gives this candidate 476 MiB. Hardware availability affects local
+admission only. An agreed five-word opening needs 130 copies of 80
+looks and only one blind width. At 211 dB the extended search no longer
+fits. At 212 dB neither five-word quote passed. The full
+clock grid has at most 129 slopes. The 100 ppm endpoints and the
+projection spacing limit a 16 ms grid to about 30,717 s of history.
+The compact fallback can still carry DATA but a complete loss of one
+group can lose words. The quote-only large-ring regression checks the
+six-window spectral history exceeds 4 GiB without allocating it.
+
+### Regression checks
+
+The first attempt to prefer five lanes globally changed a shared
+satellite waveform and failed the existing Auto reserve check.
+Satellite calendars again follow their own declared minimum.
+An earlier Matrix group run passed 59/62. The 15 s radio-restart
+replay deadline failed with one worker (43.65 s for 146.18 s of input).
+The same correctness replay uses eight workers with its original
+deadline. The satellite panel timed out under competing load but
+passed in isolation in 50.44 s. Both tests now run serially. The GUI
+suite had three of six replays complete and three progressing at its
+30 s timeout even in isolation. It retains the stall deadline and
+checks progress with a bounded total allowance. These changes concern
+functional checks only. They do not qualify receiver speed.
+A subsequent concurrent build and stress replay overlapped the
+application panel test, which exceeded its 60 s wall deadline.
+Its deadline was unchanged for the clean verification run. That pass
+also saw the quota timing test give up a share after a slow round
+and one fresh-noise 164 dB single-word replay miss at the reserve
+boundary (8.7456 against an 8.7547 cutoff). The latter uses a fixed
+propagation seed but a new noise realization each time. In a separate
+24-trial check with propagation seeds starting at 15891 and fresh noise,
+the 164 dB replay delivered 21/24 when the simulator removed the 3 dB
+reserve. It delivered 24/24 at planned power. There were three misses
+and no wrong words. This is a short bounded-arrival, single-word check
+and is separate from the paired blind five-word trials.
+
+The next Matrix run passed 59/62, including the quota and satellite
+panel tests. The wire, GUI and simulator checks still expected the
+earlier Console presets. The 2 mW HF Worst preset now uses 54 copies
+of 40 looks for 1,105.92 s per word instead of 1,280 s. The restart
+test keeps its full ±30 Hz reversal and 10.24 s interruption. Selecting
+the first extended width that fit also pushed two independent-carrier
+tests past their 600 s deadline to 604.16 s. Comparing all qualified
+holds kept all eight cases at 296.96–552.96 s, with five blind widths,
+the original carrier coverage, reserve and work limit. The 202 dB,
+450 MHz fixed-frequency case uses 3.125 Hz at five widths and 368.64 s.
+The other guarded radio and hopping cases retained at least 6.25 Hz.
+
+The locked-clock simulator check exceeded its 30 s timeout. The new
+1,310.72 s word replaces a 4,198.4 s layout. A cold 12-worker replay
+took 38.74 s for 2,630.84 s of IQ with one correct word, its original
+opening address, one completion and zero input gaps. The functional
+test now allows 90 s for the full search, retaining the unknown opening,
+phase discontinuity and ±0.0001 ppm declaration.
+
+The rebuilt wire, GUI and late-page tests passed. One further 164 dB
+reserve replay missed at 8.6138 against 8.7547. Its limits and input
+settings were unchanged. The complete simulator replay then passed on
+fresh noise in 54.21 s, alongside the extended late-page check in 10.96 s.
+All 62 Matrix checks passed across the group run and focused retests.
+The shared contract group passed 28/28. No live RF testing was done.
+
 ## Matrix whole-message interleaving, 27 December 2026 UTC
 
 The aim is to spread a localized outage over every DATA word while keeping
@@ -233,7 +477,8 @@ filler, packet length nor a return channel.
   The projection ring starts at the first full observed look. Empty
   and partially accumulated rows contribute zero to the sum, variance
   and log moment generating function. This result requires a known
-  capture timeline. It is not blind acquisition of an unknown opening.
+  capture timeline. See the [subsequent unbounded UTC tests](#matrix-late-acquisition)
+  for acquisition when the missing duration is unknown.
 * Widening the search also lost a marginal unshifted, nine-copy
   coherent-symbol replay (seed 15891 at reserve). For blind widths
   greater than seven, reserve the former width-one trial allowance

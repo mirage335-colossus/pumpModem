@@ -563,6 +563,11 @@ five words would fit. The planner checks the smaller alternative
 against the same receiver and margin limits and shows the fallback
 in the plan. Explicit waveform and duration overrides remain distinct.
 The forecast and scheduled train show the maximum group width.
+If terrain hides the start, keep receiving. Each live striped calendar
+can [acquire an earlier opening](matrix-modem.md#cross-word-interleaving-for-coded-mfsk)
+from the surviving part of the group using the first available audio
+timestamp. A five-word page benefits if all five words occupy one group.
+The five quiet slots still require actual observations after DATA.
 Both ends recompute the public widths, including the clock and work cost
 of each candidate. Without a public duration the compact
 calendar stays fixed at a given rate and copy count, even if extra power

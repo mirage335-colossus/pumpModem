@@ -1549,6 +1549,40 @@ void interleaved_waterfall_uses_physical_tone_times() {
         check(sparse.cursor().first==epoch+visits[visits.size()-1-age]*profile.tone_samples(),
               "Matrix truncated detector round lost the physical ordering of retained visits");
     }
+
+    // A late capture starts partway through the shared interleaved group.
+    // Detector rows still refer to the original group epoch, so the waterfall
+    // must back out the unavailable prefix before mapping each physical tone.
+    auto cropped=std::make_shared<Receipt>();
+    cropped->decision=Decision::data;
+    cropped->mfsk_lane=0;
+    cropped->mfsk_depth=profile.mfsk_interleave_depth();
+    cropped->score_first_sample=0;
+    cropped->missing_prefix_samples=2*profile.block_samples();
+    cropped->clock_ppm=100.;
+    cropped->detector.resize(profile.tone_count());
+    std::uint64_t last_offset=0;
+    for(unsigned slot=0;slot<profile.tone_count();++slot)
+        last_offset=std::max<std::uint64_t>(last_offset,
+            profile.mfsk_interleaved_tone(0,slot)*profile.tone_samples());
+    Waterfall late;
+    late.configure_profile(profile);
+    late.push(cropped);
+    late.select_row(0);
+    const auto scale=1.+cropped->clock_ppm*1.e-6;
+    check(late.cursor().receipt==cropped&&
+          late.cursor().first+cropped->missing_prefix_samples==std::uint64_t(std::ceil(last_offset/scale))&&
+          late.cursor().end+cropped->missing_prefix_samples==std::uint64_t(std::ceil((last_offset+profile.tone_samples())/scale)),
+          "Matrix waterfall shifted a late interleaved detector by its missing prefix");
+    check(late.history_size() && late.history_size()<profile.tone_count() &&
+          late.decision_text().find("late capture")!=std::string::npos,
+          "Missing detector rows still visible or late capture unmarked");
+    for(std::size_t age=0;age<late.history_size();++age) {
+        late.select_row(age);
+        const auto cursor=late.cursor();
+        check(cursor.first>=cropped->score_first_sample&&cursor.end>cursor.first,
+              "Matrix waterfall exposed detector time before the first captured sample");
+    }
 }
 
 void sampled_replay_keeps_captures_for_message_seek() {
@@ -5874,11 +5908,11 @@ void matrix_console_applies_link_presets() {
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
-    check(app.field(F::matrix_hold).display_text=="0.16 s MFSK tone (Auto)"&&
-          app.field(F::matrix_copies).display_text=="250 (Auto)"&&
-          app.field(F::matrix_console_status).text.starts_with("FSK 6.25 Hz rate / 62.5 Hz spacing"),
+    check(app.field(F::matrix_hold).display_text=="0.64 s MFSK tone (Auto)"&&
+          app.field(F::matrix_copies).display_text=="54 (Auto)"&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 1.5625 Hz rate / 62.5 Hz spacing"),
           "The HF preset lost independent MFSK or conflated rate and tone spacing");
-    check_observer("wideband radiometer","850.5 s from DATA start",.6645);
+    check_observer("wideband radiometer","850.5 s from DATA start",850.547177357/1105.92);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check(app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos&&
@@ -5897,9 +5931,9 @@ void matrix_console_applies_link_presets() {
     // the receiver's seconds per word differ between these two presets.
     constexpr double wideband_seconds=25.1728798;
     constexpr double seconds_per_copy=32.*.16;
-    check(app.field(F::matrix_copies).display_text=="30 (Auto)",
-          "UHF Auto lost the 30-copy MFSK plan");
-    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(30*seconds_per_copy));
+    check(app.field(F::matrix_copies).display_text=="31 (Auto)",
+          "UHF Auto lost the five-lane 31-copy MFSK plan");
+    check_observer("wideband radiometer","25.17 s from DATA start",wideband_seconds/(31*seconds_per_copy));
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
     check_automatic_mfsk("UHF with FCC FHSS",6.25,.16);
@@ -8063,13 +8097,29 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         app.activate(action);
         check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
               "Matrix family suite did not interlock the Console and sibling suite actions");
-        // This is an end-to-end GUI correctness check for a family of real
-        // replays. Budget for the full family, including on serial hosts.
+        // Blind replays now process earlier openings throughout initial
+        // fill. Keep the original watchdog for stalls. Only actual progress
+        // through the cases earns more time, with a hard bound on the suite.
         const auto budget=std::max(15s,5s*static_cast<int>(expected.size()));
-        if(!poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;},budget))
-            throw std::runtime_error("Matrix family suite did not re-enable controls after "+
-                std::to_string(budget.count())+" seconds for "+std::to_string(expected.size())+
-                " replays. Last status "+app.field(F::matrix_suite_status).text);
+        const auto deadline=std::chrono::steady_clock::now()+budget*expected.size();
+        auto last_change=std::chrono::steady_clock::now();
+        std::string previous;
+        while(!runs_enabled(true)||app.control(cancel).enabled) {
+            app.tick();
+            const auto now=std::chrono::steady_clock::now();
+            const auto& log=app.field(F::matrix_suite_results).text;
+            std::string progress=app.field(F::matrix_suite_status).text;
+            constexpr std::string_view marker=" · Running · ";
+            for(auto i=log.find(marker);i!=std::string::npos;i=log.find(marker,i+marker.size()))
+                progress+=log.substr(i,log.find('%',i)-i);
+            if(progress!=previous) {
+                previous=std::move(progress);
+                last_change=now;
+            }
+            if(now-last_change>=budget||now>=deadline)
+                throw std::runtime_error("Matrix family suite stalled or exceeded the replay budget. Last status "+previous);
+            std::this_thread::sleep_for(10ms);
+        }
         check(app.field(F::matrix_suite_status).text.starts_with("Finished"),
               "Matrix family suite did not finish its replays");
         check_report(expected,true);

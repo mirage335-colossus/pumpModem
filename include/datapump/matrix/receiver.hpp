@@ -280,12 +280,17 @@ struct Receipt {
     std::uint64_t ordinal = 0;
     std::uint64_t first_sample = 0;
     // Exclusive fitted word boundary in capture samples, before any
-    // reacquisition overlap. Zero for observations without a tracked slot.
+    // reacquisition overlap. Zero for observations without a tracked slot
+    // and for logical lanes ending at or before capture in a late join.
     std::uint64_t word_end_sample = 0;
+    // Capture coordinates clip at zero for a late join. For an aperture
+    // beginning before capture, this many prefix samples were unavailable.
+    std::uint64_t missing_prefix_samples = 0;
     std::uint64_t score_first_sample = 0;
     std::uint64_t scored_through = 0;
     // Local observation geometry. For a transposed block the score starts
-    // at the shared physical epoch and first_sample is the logical slot.
+    // at the first retained sample of the shared physical aperture and
+    // first_sample is the logical slot.
     std::optional<unsigned> mfsk_lane;
     unsigned mfsk_depth = 1;
     double carrier_hz = 0;
@@ -536,7 +541,7 @@ private:
     friend class ReceiveBank;
     // Rebase onto retained physical IQ at an absolute capture coordinate.
     // The bank must provide a fresh UTC anchor before the first sample.
-    void restart_at(std::uint64_t sample);
+    void restart_at(std::uint64_t sample, bool after_completion = false);
     unsigned simulation_lanes() const;
     void prepare_simulation(unsigned jobs, std::stop_token, const std::function<void(std::size_t)>&);
     struct Impl;

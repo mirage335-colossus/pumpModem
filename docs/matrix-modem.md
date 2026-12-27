@@ -910,14 +910,16 @@ capacity and full-message throughput require separate checks.
 Start from the HF link budget. Set **Carrier frequency** to the desired
 absolute RF center and **RF shift** to that center minus the audio center.
 For example, 48,707,967 Hz with 1,850 Hz audio uses a 48,706,117 Hz shift.
-This ten-minute HF Worst example plans 583.68 seconds of DATA at 6.25 Hz.
+This ten-minute HF Worst example plans 552.96 seconds of DATA per word
+at 1.5625 Hz and supports all five blind widths.
 
 ```sh
 ./datapump-gui --modem matrix --tx-power 5.1dBm --path-loss-db 140 --noise-dbm-hz -146 --extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-worst --waveform auto --shift 48706117 --carrier 48707967 --fhss off --oscillator-environment auto
 ```
 
-The table gives the range of **lowest modeled mW** across 20 independent
-carriers, with FHSS off. Each column changes only the Doppler and delay
+The following sweep predates the extended five-width quote. It gives
+the historical range of **lowest modeled mW** across 20 independent
+carriers with FHSS off. Each column changes only the Doppler and delay
 model. Each trial retains 140 dB net loss, −146 dBm/Hz noise, 3 dB reserve,
 crystal baseband and the IC-7100 RF error model. Use measured values for
 the actual path and antenna pair. These frequency samples are simulation
@@ -2012,15 +2014,46 @@ large manual span. A shorter agreement is useful for urgent pages.
 All modes require scored physical quiet. Transport end, an input gap
 and the known span cannot establish completion.
 
-For a recording with a **known missing beginning**, a native UTC receiver
-using an agreed span can call `skip_input` before the first sample and
-then date the first retained sample. The opening remains searchable up to
-the point at which less than one nominal stripe remains. Unobserved tone
-apertures contribute no score or variance. No samples are inserted and
-the missing part supplies no quiet. This requires knowing the elapsed
-gap relative to the intended capture start. Starting a radio on an
-unknown transmission does not provide that information. A later break
-in capture still discards the uncommitted acquisition state.
+**Joining after an unknown beginning.** Start listening even if the
+pass or transmission is already in progress. In ordinary blind UTC
+reception, fixed-frequency coded MFSK with a striped layout searches for
+openings before the first dated sample. At each permitted width the
+earliest trial leaves one nominal stripe to observe. That is the search
+boundary. Successful identification normally needs many surviving tones
+in **each** lane. Auto needs no duration or word count. An agreed span
+still needs the same setting at both ends.
+
+For each width, the receiver advances one existing onset grid through
+the possible earlier openings as new audio arrives. It reuses the usual
+clock, frequency and UTC address trials and the same spectral history.
+This moves processing into the initial fill period. It adds no second
+steady-state sweep. A tone without a full observed aperture contributes
+zero score and variance. A fade recorded as ordinary noise keeps that
+noise in the measurement. Carrier estimation uses surviving looks.
+A physical capture break drops previous uncommitted evidence and restarts
+this search on the freshly dated side of the gap. Replaying a completed
+boundary in the satellite bank starts at the retained boundary instead.
+
+While waiting to distinguish quiet from a longer continuation, the
+receiver can already check shorter new openings in the recorded audio.
+It retains the first possible match for normal acquisition after closure.
+Only previously rejected starts on the same grid with retained UTC dates
+can be skipped. Continuing DATA discards those provisional results.
+The planner prices this work alongside the continuation checks. This
+spreads the search over the waiting time without using it to declare
+quiet early.
+
+Native callers date the **next real sample** with `set_capture_utc`.
+The waterfall marks a late capture and shows how much of the group
+appears to be missing. Its tone timeline uses the actual capture times.
+The reported capture positions clip at zero for an earlier logical slot.
+`missing_prefix_samples` gives the estimated missing extent of the shared
+scoring aperture. No elapsed prefix is needed. Use `skip_input` only for
+a known gap. Configured starts and explicitly bounded acquisition windows
+keep their specified origin. The known-gap path still works for an agreed
+span with a bounded window. None of these procedures recovers an entire
+earlier group that never reached the receiver. No absent interval counts
+toward physical quiet. See the [late-join checks](validation.md#matrix-late-acquisition).
 
 A longer agreed group increases acquisition latency, clock drift and the
 size of the spectral history. Planning charges that history, the actual
@@ -2045,14 +2078,38 @@ predicted path loss or selected transmit power. Keep both
 ends on the same profile including the displayed width. Live worker count,
 GPU availability, current load and private draft size never set this limit.
 
-The Auto search supports at most 32 widths. Below ten looks the maximum
-history is 35,840 projection rows, with at most 280 rounds. A second bound
-limits the width to 128 divided by copies, rounded down and clamped to
-7–32. Ten or more looks retain at most 128,000 rows, 1,024 s and
-200 rounds. Ten-look words with at least 25 copies cap at four.
-These are engineering limits on multiword groups. A long single word
-keeps its own history. Auto always considers width one
-and every intermediate width through the planned maximum. Above seven
+The ordinary Auto search supports at most 32 widths. Below ten looks
+the history limit is 35,840 projection rows and 280 rounds. A second
+bound limits width to 128 divided by copies, rounded down and clamped to
+7–32. Ten or more looks ordinarily allow up to 128,000 rows, 1,024 s and
+200 rounds. Ten-look words with at least 25 copies first price a
+four-lane layout, then allow a fifth within those limits. A declared
+five-word minimum prices at least five from the start. A shared satellite
+calendar retains its declared width policy.
+
+Fixed-frequency Console Auto prefers a whole 50-bit group within 10% of
+the shortest qualified coded word. If this still splits the page, UTC
+Auto separately prices **all five blind widths** with a longer history.
+It compares all supported tone durations and favors the fastest symbol
+rate within 10% of the shortest qualified five-word plan. Longer tones
+can reduce the number of clock hypotheses and shorten a word despite
+a slower symbol rate. The search can use up to 129 clock slopes per
+width. Extra trials increase the decision threshold. This alternative must fit
+the full nominal work budget, the usual reference energy checks and at
+most twice the compact airtime. It can spend up to three reference
+workspaces on the five-word history. The receiver still enforces the
+operator's actual memory limit before starting. Five lanes can then cost
+less than sending a short unprotected layout twice. Both stations must
+use the same planner version and link settings. The receiver continues
+to accept one-word messages and longer trains without a length hint.
+
+Where that search fails admission, the original narrower plan remains
+usable. Check the displayed group depth before relying on a whole-page
+fade margin. On very long links an agreed span of five can still fit
+because it searches only one opening width. It requires at least five
+words and sufficient local workspace. A long single word always keeps
+its own history. Blind Auto considers width one and every intermediate
+width through the planned maximum. Above seven
 widths the singleton keeps its previous share of the acquisition budget.
 The planner prices the remaining layouts against the rest, so widening
 the search need not sacrifice a marginal one-word signal.
@@ -2745,6 +2802,8 @@ estimate flags the missing comparison in this case.
 Estimated acquisition work must fit the nominal fast-link budget or
 stay within 15% of a more demanding viable reference. One-lane DSP
 workspace without diagnostic plots must fit twice that reference.
+The [extended five-width Console quote](#cross-word-interleaving-for-coded-mfsk)
+alone can use three times the reference to retain the longer history.
 Without a viable reference the nominal work budget applies. Live
 admission separately charges workers, source buffers, detector and
 tone scope. The coded word is bounded to 2²⁷ IQ samples. When neither
@@ -3083,7 +3142,10 @@ service or field performance.
 
 **HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, crystal
 baseband, IC-7100 at 30 MHz, HF Worst and 3 dB requested reserve,
-Auto sends 8,000 symbols per ten-bit word with hopping off. With Fake FCC
+fixed-frequency Auto now searches widths one through five. A ten-bit
+word has 54 rounds of 32 symbols at 1.5625 Hz with 62.5 Hz spacing.
+That gives 1,728 placements at 640 ms each. The previous 250 rounds
+at 160 ms fit only a singleton. With Fake FCC
 and Auto dwell, 124 symbols fit each 20 s dwell and a word uses 8,160.
 The list reaches 30.4975 MHz. At 0.4, 1 and 2 s dwells the 6.25 Hz
 candidate falls just below reserve even at 256 copies. At 4 s its search
@@ -3091,7 +3153,7 @@ exceeds the work budget. These four dwells select 3.125 Hz instead.
 
 | RF setting | Mean scheduled seconds per word | Modeled margin | Observer seconds from emission | Observer/RX |
 |---|---:|---:|---:|---:|
-| Off | 1,280.00 | 3.008 dB | 850.55 | 0.664× |
+| Off | 1,105.92 | 3.002 dB | 850.55 | 0.769× |
 | Fake FCC, 20 s | 1,316.13 | 3.008 dB | 170,785 | 129.76× |
 | Fake FCC, 0.4 s | 1,446.40 | 3.018 dB | 216,432 | 149.64× |
 
@@ -3099,16 +3161,21 @@ The [observer model](#observerrx-time) selects wideband energy here.
 Its sufficient observation time can exceed the duration of a single
 message. The retired alternating-pair waveform took 6,553.6 s and
 13.1072 J with hopping off. Its predictable pair structure gave a
-modeled 161 s observation time. The new waveform uses 2.56 J with
+modeled 161 s observation time. The five-width plan uses 2.212 J per word with
 hopping off and restores the approximately 851 s estimate of the slower
 independent-visit control. These are detector-specific comparisons.
 A public amateur key permits an observer to run the receiver as well.
 
 **VHF and UHF Console examples.** Both use 40 W, 200 dB path loss,
 −174 dBm/Hz, 3 dB reserve, crystal baseband, IC-7100 RF and HF Best.
-The 32 positions are spaced by 62.5 Hz. Times are mean scheduled seconds
-per ten-bit DATA word. The reference uses the 15.625 Hz rolling lattice
-with FHSS off.
+The 32 positions are spaced by 62.5 Hz. Fixed-frequency UTC Auto uses
+seven copies at VHF and 31 at UHF. With 160 ms tones the ten-bit words
+take 35.84 s and 158.72 s respectively, with reserves of 3.181 and
+3.054 dB. Their maximum blind widths are 18 and five.
+
+The earlier comparison below used a narrower layout search. Times are
+mean scheduled seconds per ten-bit DATA word. The reference uses the
+15.625 Hz rolling lattice with FHSS off.
 
 | Shift | Reference | Auto, FHSS off | Modeled margin | Required audio | Fake FCC or EU, Auto dwell |
 |---|---:|---:|---:|---:|---:|

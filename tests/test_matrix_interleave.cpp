@@ -5,6 +5,7 @@
 #include "datapump/matrix/workspace.hpp"
 #include "datapump/matrix/session.hpp"
 #include "matrix/coded_mfsk.hpp"
+#include "matrix/carrier_trajectory.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix_blind_timing.hpp"
@@ -724,6 +725,7 @@ void check_interleaving() {
     check_periodic_relay(key);
 }
 #include "matrix_message_fades.hpp"
+#include "matrix_late_page.hpp"
 #include "matrix_long_interleave.hpp"
 #include "matrix_interleave_large_ring.hpp"
 } // namespace
@@ -782,6 +784,32 @@ int main(int argc, char** argv) {
             check_large_ring();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-deep") {
+            late_link_check(false, true);
+            return 0;
+        }
+        if (argc == 2 && (std::string_view(argv[1]) == "--late-link" || std::string_view(argv[1]) == "--late-train")) {
+            late_link_check(std::string_view(argv[1]) == "--late-train");
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-pass") {
+            late_page_checks(false, Compute::cpu, true);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-margin") {
+            late_page_checks(true);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-gpu") {
+            late_page_checks(false, Compute::gpu);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--late-page") {
+            late_page_plans();
+            late_page_checks();
+            late_reopening_check();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--message-hours") {
             check_message_hours();
             return 0;
@@ -808,7 +836,7 @@ int main(int argc, char** argv) {
             check_pass_fades();
             return 0;
         }
-        check(argc == 1, "Expected no arguments, --check-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
+        check(argc == 1, "Expected no arguments, --check-gpu, --late-page, --late-margin, --late-pass, --late-link, --late-deep, --late-train, --late-gpu, --message-fades, --message-hours, --message-margin, --fade-sweep, --long-fades, --pass-fades, --timing, --timing-auto or --timing-gpu");
         check_lane_ambiguity();
         check_clock_work();
         check_wide_layouts();

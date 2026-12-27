@@ -624,7 +624,11 @@ float Search::energy_cutoff_for(const Profile& profile, bool acquiring, bool lay
             // The original cutoff covers one layout with its own clock
             // search. Charge for the additional clock choices as well as
             // the layout when only the long block needs multiple slopes.
-            const auto baseline = profile.mfsk_slopes(clock_trial_ppm, false);
+            const auto single = profile.mfsk_slopes(clock_trial_ppm, false);
+            // Extending the clock grid can add trials even at width
+            // one. Keep the original single-layout allowance fixed.
+            const auto baseline = profile.mfsk_page_search ?
+                std::min(single, Profile::mfsk_single_clock_trials) : single;
             const auto trials_per_window = !acquiring && !layout_known && profile.mfsk_message_words
                 ? profile.mfsk_tail_trials(clock_trial_ppm) : profile.mfsk_search_count(clock_trial_ppm);
             const auto total = mfsk_windows() * trials_per_window;
@@ -807,6 +811,16 @@ struct Receiver::Impl {
         return first;
     }
     std::uint64_t decision_floor = 0;
+
+    // Blind openings provisionally ruled out while a wider continuation
+    // is still possible. No samples, decisions or quiet time are cached.
+    struct Reopening {
+        std::uint64_t first;
+        std::array<std::uint64_t, Profile::mfsk_max_depth> cursor;
+        std::array<bool, Profile::mfsk_max_depth> crossing{};
+        float maximum = 0, cutoff = 0;
+    };
+    std::optional<Reopening> reopening;
     double group_clock_ppm = 0;
 
     std::size_t word_support(std::uint64_t address) const {
@@ -824,7 +838,46 @@ struct Receiver::Impl {
     Processing stats;
     std::size_t pending_capture_samples = 0;
 
+    // Reserve nonnegative coordinates for candidate UTC openings before
+    // capture. This is a translation, never input or elapsed quiet time.
+    std::uint64_t bias = 0;
     std::uint64_t received = 0, origin = 0, next = 0, acquisition_origin = 0, ordinal;
+
+    void start_partial_search() {
+        // Each layout sweeps the same starts per second as steady state.
+        // Its first trial needs at least one complete stripe. Never sweep
+        // the longer layouts' extra history for a shorter permutation.
+        const auto back = [&](unsigned d) {
+            return received + left_support - d * (block - profile.tone_samples());
+        };
+        mfsk->omit_prefix(bias, received - bias);
+        next = back(width);
+        if (!profile.mfsk_message_words)
+            for (unsigned d = 1; d <= profile.mfsk_interleave_depth(); ++d) cursors[d - 1] = back(d);
+    }
+
+    std::uint64_t public_sample(std::uint64_t sample) const {
+        return sample - std::min(sample, bias);
+    }
+
+    void publish(Receipt& r) const {
+        // Detector offsets are relative to the entire group. Publish the
+        // actual first observed sample and the missing extent separately,
+        // including when a capture gap occurred partway along the timeline.
+        r.score_first_sample += r.missing_prefix_samples;
+        if (!bias) return;
+        // Logical lanes can predate capture, including their entire
+        // logical slot. Their evidence still lies on the observed stripes.
+        r.first_sample = public_sample(r.first_sample);
+        r.score_first_sample = public_sample(r.score_first_sample);
+        r.word_end_sample = public_sample(r.word_end_sample);
+        r.scored_through = public_sample(r.scored_through);
+        r.scope_first_sample = public_sample(r.scope_first_sample);
+        for (auto& tone : r.scope_tones) {
+            tone.first_sample = public_sample(tone.first_sample);
+            tone.end_sample = public_sample(tone.end_sample);
+        }
+    }
     struct CaptureAnchor {
         UtcTime time;
         std::uint64_t sample;
@@ -897,6 +950,12 @@ struct Receiver::Impl {
         stats.compute = search.compute;
         if (p.coded_mfsk) {
             mfsk = std::make_unique<detail::MfskBank>(p, s);
+            if (!fixed_timing && !s.acquisition_window_samples && p.address_mode == AddressMode::utc &&
+                p.mfsk_interleave_depth() > 1) {
+                bias = p.mfsk_interleave_depth() * (block - p.tone_samples());
+                origin = received = stats.scored_through = bias;
+                start_partial_search();
+            }
             input.reserve(detail::MfskBank::input_capacity(p, s));
             stats.projection_route = s.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
             stats.route = "CPU";
@@ -4751,9 +4810,9 @@ struct Receiver::Impl {
 
     // A menu can survive a layout change or reuse individual addresses.
     // Restore offsets from logical tone indices, never from permuted offsets.
-    void set_mfsk_layout() {
+    void set_mfsk_layout(bool provisional = false) {
         if (profile.mfsk_interleave_depth() == 1) return;
-        mfsk->tracking_span(width * profile.max_word_samples() / profile.iq_rate_hz());
+        if (!provisional) mfsk->tracking_span(width * profile.max_word_samples() / profile.iq_rate_hz());
         for (auto& code : mfsk_codes) {
             const auto offset = [&](std::size_t i) {
                 return (width > 1 ? profile.mfsk_interleaved_tone(lane, i, width) : i) * profile.tone_samples();
@@ -4974,8 +5033,8 @@ struct Receiver::Impl {
     }
 
     SearchPeaks score_mfsk(std::uint64_t start, unsigned count, std::stop_token stop,
-                           std::span<SearchPeaks> groups = {}, bool checking_later_lane = false) {
-        set_mfsk_layout();
+                           std::span<SearchPeaks> groups = {}, bool checking_later_lane = false, bool provisional = false) {
+        set_mfsk_layout(provisional);
         const auto clocks = mfsk_clocks(start);
         const auto slopes = clocks.count;
         // The final singleton recheck after exhausting the tail menu
@@ -5024,15 +5083,17 @@ struct Receiver::Impl {
         // continuation timing and the strongest ordinary timing after a
         // miss. Charge all possible timing/clock selections for the retry.
         const auto bins = mfsk->tracking_bins();
-        if (start < origin || !bins || !aligned || !open || candidates.empty() || ratio(result.energy) > 1.f) return result;
+        if (!bins || !aligned || !open || candidates.empty() || ratio(result.energy) > 1.f) return result;
         const auto retry_cutoff = detail::carrier_trajectory_cutoff(
             std::max({cutoff, compact_acquisition_energy_cutoff, search.energy_cutoff_for(profile, true)}),
             candidates.size());
         const auto retry = [&](Peak peak) {
             const auto& code = mfsk_codes[peak.schedule];
             const auto projection = Clock::now();
-            const auto samples = aperture(peak.start, *ready_through() - peak.start);
-            const auto projected = mfsk->project_prediction(profile, code, samples, peak.start, peak.affine.clock_ppm, stop);
+            const auto first = std::max(peak.start, origin);
+            const auto samples = aperture(first, *ready_through() - first);
+            const auto projected = mfsk->project_prediction(profile, code, samples, peak.start,
+                                                            peak.affine.clock_ppm, stop, first - peak.start);
             record(stats.projection, projection, profile.tone_count() * profile.mfsk_looks);
             ++stats.host_projection_assignments;
             if (!projected) return;
@@ -5590,6 +5651,15 @@ struct Receiver::Impl {
         }
     }
 
+    std::uint64_t reopening_start(std::uint64_t boundary) const {
+        // Allow one additional word of sample-clock slip around the
+        // physical end of quiet. The next UTC message can start immediately.
+        const auto ppm = std::max(search.clock_trial_ppm, search.clock_tolerance_ppm);
+        const auto slip = double(block) * ppm / (1.e6 - ppm);
+        const auto steps = track_steps + std::uint64_t(std::ceil(slip / aperture_step));
+        return boundary - std::min(boundary - origin, steps * aperture_step);
+    }
+
     void commit_group(std::uint64_t start, unsigned count, const SearchPeaks& peaks,
                       std::vector<Receipt>& receipts, std::stop_token stop) {
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
@@ -5633,6 +5703,7 @@ struct Receiver::Impl {
         // observed candidate is for inspection without a public slot.
         receipt.first_sample = admitted || !aligned ? peak.start : next;
         receipt.score_first_sample = winner.start;
+        if (mfsk && winner.start < origin) receipt.missing_prefix_samples = origin - winner.start;
         receipt.mfsk_depth = width;
         if (width > 1) receipt.mfsk_lane = lane;
         receipt.scored_through = profile.packed() ?
@@ -5643,10 +5714,11 @@ struct Receiver::Impl {
         if (profile.fhss.enabled()) receipt.fhss_tracking_bins = winner.mfsk_tracking_bins;
         else receipt.satellite_tracking_bins = winner.mfsk_tracking_bins;
         if (mfsk && !admitted) mfsk->forget_frequency();
-        if (admitted && mfsk && peak.start >= origin && search.wide_offset_guard_hz > 0) {
+        if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
+            const auto first = std::max(peak.start, origin);
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
-                std::span(input).subspan(peak.start - origin), peak.start, peak.affine.clock_ppm, stop,
-                peak.mfsk_window);
+                std::span(input).subspan(first - origin), peak.start, peak.affine.clock_ppm, stop,
+                peak.mfsk_window, first - peak.start);
             peak.frequency = receipt.carrier_hz / frequency_scale;
         }
         if (winner.restart_tone) {
@@ -5682,9 +5754,10 @@ struct Receiver::Impl {
         if (!aligned && !admitted) {
             const auto& previous = stats.acquisition_observation;
             if (search.keep_detector && scored &&
-                (!previous || support_end >= previous->scored_through + profile.iq_rate_hz() / 4)) {
+                (!previous || public_sample(support_end) >= previous->scored_through + profile.iq_rate_hz() / 4)) {
                 receipt.decision = Decision::uncertain;
                 capture_detector(receipt, winner, alternate, start, count, stop);
+                publish(receipt);
                 stats.acquisition_observation = std::make_shared<Receipt>(std::move(receipt));
             }
             next += std::uint64_t(count) * aperture_step;
@@ -5694,6 +5767,7 @@ struct Receiver::Impl {
         }
         stats.acquisition_observation.reset();
         if (admitted) {
+            reopening.reset();
             if (winner.restart_tone) ++stats.carrier_restart_words;
             if (!fixed_timing) retire_prefetch();
             if (!aligned && profile.address_mode == AddressMode::utc &&
@@ -5775,17 +5849,23 @@ struct Receiver::Impl {
             singleton = false;
         }
         if (receipt.decision == Decision::complete && !fixed_timing) {
-            if ((mfsk || long_power || profile.sub9()) && profile.address_mode == AddressMode::utc) {
-                // A newly opened message can follow the physical quiet
-                // immediately. Revisit its possible onset before the
-                // nominal end, allowing one additional word of clock slip.
-                const auto ppm = std::max(search.clock_trial_ppm, search.clock_tolerance_ppm);
-                const auto clock_slip = double(block) * ppm / (1.e6 - ppm);
-                const auto steps = track_steps + std::uint64_t(std::ceil(clock_slip / aperture_step));
-                next -= std::min(next - origin, steps * aperture_step);
-            }
+            if ((mfsk || long_power || profile.sub9()) && profile.address_mode == AddressMode::utc)
+                next = reopening_start(next);
             acquisition_origin = next;
             cursors.fill(next);
+            if (reopening && reopening->first == next) {
+                // Replay the last rejected group for the detector display,
+                // and every group from the first threshold crossing onward.
+                for (unsigned d = 0; d < profile.mfsk_layout_count(); ++d)
+                    if (reopening->cursor[d] > next)
+                        cursors[d] = reopening->cursor[d] - group_starts * aperture_step;
+                next = cursors[width - 1];
+                if (reopening->maximum > stats.energy_maximum.value_or(0.f)) {
+                    stats.energy_maximum = reopening->maximum;
+                    stats.energy_maximum_cutoff = reopening->cutoff;
+                }
+            }
+            reopening.reset();
         }
         stats.scored_through = std::max(stats.scored_through, receipt.scored_through);
         receipts.push_back(std::move(receipt));
@@ -5935,6 +6015,73 @@ struct Receiver::Impl {
         return present;
     }
 
+    // Long interleavers can postpone closure by minutes. A blind search
+    // of all the short layouts in one push at closure can then overrun the
+    // audio queue even when average service is far faster than real time.
+    // Use the wait itself to score ordinary blind openings. Only cache
+    // misses dated by the retained, immutable prefix of the UTC history.
+    void search_postroll(std::stop_token stop) {
+        if (!bias || !aligned || !open || lane || singleton || widths_checked || width < 2 ||
+            profile.mfsk_message_words || long_capture_history.empty()) return;
+        const auto step = std::uint64_t(std::llround(block / (1. + tracked_clock_ppm * 1.e-6)));
+        const auto until_quiet = (search.quiet_slots - quiet) * step;
+        if (received - next < until_quiet) return;
+        const auto first = reopening_start(next + until_quiet);
+        if (received - first < block + fit_radius + clock_support) return;
+        if (!reopening || reopening->first != first) {
+            reopening.emplace();
+            reopening->first = first;
+            reopening->cursor.fill(first);
+        }
+
+        struct Restore {
+            Impl& rx;
+            unsigned width;
+            std::uint64_t next;
+            std::optional<CaptureAnchor> date;
+            ~Restore() {
+                rx.width = width;
+                rx.next = next;
+                rx.tracked_capture_anchor = date;
+                rx.aligned = rx.open = true;
+            }
+        } restore{*this, width, next, tracked_capture_anchor};
+        aligned = open = false;
+        tracked_capture_anchor.reset();
+        // prepare() selects the appropriate bank again on the next
+        // continuation. Keep the tracked frequency model untouched.
+        for (width = 1; width < restore.width; ++width) {
+            const auto i = width - 1;
+            next = reopening->cursor[i];
+            while (!reopening->crossing[i] && ready()) {
+                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                const auto count = group_starts;
+                const auto groups = ready_groups(count);
+                const auto menu = utc_menu(next, next + (count - 1) * aperture_step);
+                if (!menu.size()) {
+                    next += std::uint64_t(groups) * count * aperture_step;
+                    continue;
+                }
+                prepare(menu, stop);
+                std::array<SearchPeaks, max_mfsk_groups> scores;
+                score_mfsk(next, count, stop, std::span(scores).first(groups), false, true);
+                for (unsigned g = 0; g < groups; ++g) {
+                    const auto& peak = scores[g].energy;
+                    if (ratio(peak) > 1.f) {
+                        reopening->crossing[i] = true;
+                        break;
+                    }
+                    if (peak.score > reopening->maximum) {
+                        reopening->maximum = peak.score;
+                        reopening->cutoff = peak.cutoff;
+                    }
+                    next += std::uint64_t(count) * aperture_step;
+                }
+            }
+            reopening->cursor[i] = next;
+        }
+    }
+
     bool next_aperture() {
         if (aligned || profile.mfsk_layout_count() == 1) return ready();
         // A short acquisition need not wait for a maximum-width span.
@@ -6029,6 +6176,7 @@ struct Receiver::Impl {
                 }
             }
         }
+        search_postroll(stop);
         stats.acquisition_exhausted = !aligned && search.acquisition_window_samples && !acquisition_starts() &&
             oldest_aperture() - acquisition_origin > *search.acquisition_window_samples;
         if (stats.acquisition_exhausted) {
@@ -6039,7 +6187,7 @@ struct Receiver::Impl {
         }
     }
 
-    void gap() {
+    void gap(bool recover_opening = true) {
         // A physical discontinuity clears the sample lock. UTC reacquires
         // from newly dated input; explicit ordinal mode retains its next address.
         input.clear();
@@ -6058,9 +6206,11 @@ struct Receiver::Impl {
         next = received + left_support;
         cursors.fill(next);
         decision_floor = 0;
+        reopening.reset();
         lane = 0;
         singleton = widths_checked = false;
         width = std::max(1u, profile.mfsk_message_words);
+        if (bias && recover_opening) start_partial_search();
         aligned = false;
         fixed_timing = false;
         confirming_short_acquisition = false;
@@ -6090,7 +6240,7 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     if (!profile.mfsk_clock_grid_fits(search.clock_trial_ppm))
-        throw Error("Agreed MFSK span exceeds the supported clock grid.");
+        throw Error("MFSK span exceeds the supported clock grid.");
     search.validate(profile.iq_rate());
     if (!profile.coded_mfsk && search.spread_bins > 16)
         throw Error("Matrix spread apertures above 16 bins require coded MFSK.");
@@ -6256,6 +6406,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
         }
     }
     impl_->update_backlog();
+    for (auto& r : receipts) impl_->publish(r);
     return receipts;
 }
 
@@ -6270,14 +6421,15 @@ void Receiver::discontinuity() {
     impl_->gap();
 }
 
-void Receiver::restart_at(std::uint64_t sample) {
+void Receiver::restart_at(std::uint64_t sample, bool after_completion) {
     const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->maximum_support() -
         impl_->fit_radius - impl_->clock_support - max_mfsk_groups * max_starts * impl_->aperture_step;
-    if (sample > maximum) throw Error("Matrix input sample counter exhausted.");
-    impl_->received = sample;
+    if (sample > maximum - impl_->bias) throw Error("Matrix input sample counter exhausted.");
+    impl_->received = sample + impl_->bias;
     impl_->pending_capture_samples = 0;
-    discontinuity();
-    impl_->stats.scored_through = sample;
+    impl_->capture_utc.reset();
+    impl_->gap(!after_completion); // Replaying a completed boundary must not rediscover that message.
+    impl_->stats.scored_through = impl_->received;
     impl_->update_backlog();
 }
 
@@ -6304,12 +6456,15 @@ std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
         impl_->mfsk->omit_prefix(samples);
     }
     impl_->update_backlog();
-    return impl_->missing_observation(first);
+    auto lost = impl_->missing_observation(first);
+    impl_->publish(lost);
+    return lost;
 }
 
 Processing Receiver::processing() const {
     auto result = impl_->stats;
-    result.received = impl_->received;
+    result.received = impl_->public_sample(impl_->received);
+    result.scored_through = impl_->public_sample(result.scored_through);
     result.elapsed_seconds = seconds(impl_->started);
     if (impl_->long_power) {
         result.rolling_pending_samples = impl_->long_power->buffered_samples();

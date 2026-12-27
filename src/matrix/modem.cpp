@@ -630,6 +630,9 @@ void Profile::validate() const {
                                                   "Matrix copies must be from 1 through 64");
     if (!mfsk_blind_limit || mfsk_blind_limit > mfsk_max_depth)
         throw std::invalid_argument("Invalid Matrix MFSK blind width.");
+    if (mfsk_page_search && (!coded_mfsk || mfsk_message_words || mfsk_blind_limit < 5 ||
+        fhss.enabled() || max_word_samples() > std::numeric_limits<std::uint32_t>::max() / 5))
+        throw std::invalid_argument("Invalid five-lane Matrix MFSK page search.");
     if (mfsk_message_words && (!coded_mfsk || fhss.enabled() || mfsk_message_words < 2 ||
         mfsk_message_words > mfsk_max_message_words ||
         max_word_samples() > std::numeric_limits<std::uint32_t>::max() / mfsk_message_words))

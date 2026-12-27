@@ -1700,7 +1700,9 @@ void check_observer_presets() {
     const auto console_fcc = plan_link(console_hf, utc);
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
-            console_off.word_seconds == 1280. && console_eu.profile.fhss.dwell_ms == 20000 &&
+            console_off.word_seconds == 1105.92 && console_off.profile.mfsk_interleave_depth() == 5 &&
+            console_off.profile.mfsk_page_search && console_off.profile.copies == 54 &&
+            console_eu.profile.fhss.dwell_ms == 20000 &&
             console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 255 &&
             console_fcc.profile.copies == 255 && console_off.profile.position_count() == 32 &&
             std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
@@ -1710,8 +1712,8 @@ void check_observer_presets() {
 
     for (const auto* plan : {&console_off, &console_eu, &console_fcc}) {
         const auto& p = plan->profile;
-        require(p.coded_mfsk && p.fsk_rate_hz() == 6.25 && p.tone_spacing_hz() == 62.5 &&
-                p.tone_count() == (p.fhss.enabled() ? 8160u : 8000u) && plan->margin_db >= console_hf.reserve_db &&
+        require(p.coded_mfsk && p.fsk_rate_hz() == (p.fhss.enabled() ? 6.25 : 1.5625) &&
+                p.tone_spacing_hz() == 62.5 && p.tone_count() == (p.fhss.enabled() ? 8160u : 1728u) && plan->margin_db >= console_hf.reserve_db &&
                 plan->word_seconds <= 1322. && plan->tx_joules_per_bit <= .263 &&
                 plan->estimated_receiver_work <= 1. && plan->search.clock_trial_ppm == 100.f &&
                 plan->search.spread && plan->search.carrier_radius_hz >= 30.f,
@@ -2130,11 +2132,12 @@ void check_guarded_mfsk_aperture() {
     constexpr Profile utc{.address_mode = AddressMode::utc};
     // Independent absolute carriers, including both sides of the first
     // two guarded transitions for this oscillator pair.
-    struct Point { double carrier, dbm; unsigned side; };
-    for (const auto [carrier, dbm, side] : {
-            Point{50'000, 3.5, 1}, Point{28'719'317, 4.5, 1}, Point{31'000'000, 5.1, 1},
-            Point{31'005'000, 5.1, 2}, Point{48'707'967, 5.1, 2}, Point{50'000'000, 5.1, 2},
-            Point{62'220'000, 7., 3}, Point{62'230'000, 7., 4}}) {
+    struct Point { double carrier, dbm; unsigned side; double rate; };
+    for (const auto [carrier, dbm, side, rate] : {
+            Point{50'000, 3.5, 1, 1.5625}, Point{28'719'317, 4.5, 1, 1.5625},
+            Point{31'000'000, 5.1, 1, 3.125}, Point{31'005'000, 5.1, 2, 3.125},
+            Point{48'707'967, 5.1, 2, 1.5625}, Point{50'000'000, 5.1, 2, 1.5625},
+            Point{62'220'000, 7., 3, 3.125}, Point{62'230'000, 7., 4, 3.125}}) {
         const auto audio = side == 1 ? 1550. : 1850.;
         const LinkInputs input{.transmit_dbm = dbm, .path_loss_db = 140., .noise_dbm_hz = -146.,
             .reserve_db = 3., .shift_hz = carrier - audio, .shift_oscillator = "ic-7100",
@@ -2142,8 +2145,12 @@ void check_guarded_mfsk_aperture() {
         const auto plan = plan_link(input, utc);
         const auto& p = plan.profile;
         const auto s = plan_search_for_profile(input, p);
+        // All eight original ten-minute budgets must still pass. Longer
+        // tones buy five complete opening layouts at the same power.
         require(plan.fits && plan.margin_db >= input.reserve_db && plan.word_seconds <= 600. &&
-                p.coded_mfsk && p.fsk_rate_hz() >= 6.25 && p.nominal_carrier_hz() == carrier &&
+                p.coded_mfsk && p.mfsk_layout_count() == 5 && p.fsk_rate_hz() == rate &&
+                p.tone_spacing_hz() == 62.5 && plan.estimated_receiver_work <= 1. &&
+                p.nominal_carrier_hz() == carrier &&
                 p.receive_audio_center_hz() == audio && !p.fhss.enabled() &&
                 s.spread && s.spread_bins == side && plan.search.spread_bins == side &&
                 s.carrier_radius_hz <= side * Profile::mfsk_bin_hz,
@@ -2228,7 +2235,8 @@ void check_preferred_rates() {
     locked.shift_oscillator = "gpsdo-xo";
     const auto coherent = plan_link(locked, utc);
     require(coherent.fits && coherent.margin_db >= locked.reserve_db && coherent.search.mfsk_coherent_symbol &&
-            coherent.profile.fsk_rate_hz() == 6.25 && coherent.word_seconds <= 926.72 &&
+            coherent.profile.fsk_rate_hz() == 1.5625 && coherent.word_seconds == 450.56 &&
+            coherent.profile.mfsk_layout_count() == 5 && coherent.estimated_receiver_work <= 1. &&
             coherent.preferred_rate_note.empty(),
             "Auto lost preferred coherent symbols on the narrow HF link");
     auto marginal = hf;
@@ -2248,7 +2256,7 @@ void check_preferred_rates() {
     // Changing the same link budget via power, path loss, noise or margin
     // must select the same schedule. Cross every preferred rate in turn.
     double previous = weak.word_seconds;
-    for (const auto [gain, rate] : {std::pair{6., 6.25}, {10., 6.25}, {16., 15.625},
+    for (const auto [gain, rate] : {std::pair{6., 1.5625}, {10., 6.25}, {16., 15.625},
                                    {19., 15.625}, {22., 31.25}, {27., 31.25}, {28., 62.5}}) {
         auto loss = hf, power = hf, noise = hf, margin = hf;
         loss.path_loss_db -= gain;
@@ -2265,6 +2273,7 @@ void check_preferred_rates() {
             require(peer.fits && peer.margin_db >= equivalent.reserve_db && peer.word_seconds == plan.word_seconds &&
                     peer.profile.copies == plan.profile.copies && peer.profile.waveform == plan.profile.waveform &&
                     peer.profile.mfsk_looks == plan.profile.mfsk_looks &&
+                    peer.profile.mfsk_layout_count() == plan.profile.mfsk_layout_count() &&
                     peer.profile.coded_mfsk == plan.profile.coded_mfsk,
                     "Equivalent Console budgets produced different automatic schedules");
         }
@@ -2303,7 +2312,13 @@ void check_preferred_rates() {
     const auto guarded = [&](const LinkInputs& link) {
         const auto plan = plan_link(link, utc);
         const auto& s = plan.search;
-        require(plan.fits && plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() >= 6.25 &&
+        // The marginal 202 dB fixed-frequency case trades cadence for
+        // five blind widths. The other radio and FHSS cases keep 6.25+.
+        const bool deep = link.path_loss_db == 202. && !link.fhss.enabled();
+        require(plan.fits && plan.profile.coded_mfsk &&
+                (deep ? plan.profile.mfsk_page_search && plan.profile.mfsk_interleave_depth() == 5 &&
+                        plan.profile.fsk_rate_hz() == 3.125 && plan.word_seconds <= 368.64 :
+                        plan.profile.fsk_rate_hz() >= 6.25) &&
                 plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1. &&
                 plan.profile.transmit_audio_center_hz() == 1850. && s.carrier_slew_hz_per_second &&
                 s.spread && s.spread_bins * Profile::mfsk_bin_hz >= plan.carrier_error_hz &&

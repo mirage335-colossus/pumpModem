@@ -102,6 +102,123 @@ void check_matrix_pass_bank() {
     run(primary, 0, 20, false);
     bank.discontinuity();
     run(secondary, 1, 40, false);
+
+    // A cold receiver joins in the middle of a five-word, independently
+    // interleaved message, then sees the full five scored quiet slots and a
+    // second message continuously. The two messages use different public
+    // calendars so the bank must arbitrate twice without reusing stale state.
+    auto primary_page = primary;
+    auto secondary_page = secondary;
+    primary_page.mfsk_blind_limit = secondary_page.mfsk_blind_limit = 5;
+    auto page_search = search;
+    page_search.acquisition_window_samples.reset();
+    page_search.workspace_bytes = matrix::workspace_budget_bytes();
+    const std::array page_alternatives{matrix::ReceiveAlternative{secondary_page, page_search}};
+    matrix::ReceiveBank page_bank(primary_page, key, page_search, page_alternatives);
+    const Bytes text{'a', 'b', '3', 'p', 'i', ' ', '1'};
+    const auto first_page = matrix::encode_message(matrix::MessageKind::text, text);
+    require(first_page.size() == 5, "Expected a 50-bit callsign page");
+    std::vector<std::uint16_t> delivered;
+    constexpr std::array<std::uint16_t, 5> next_page{91, 1007, 352, 619, 208};
+    const auto first_open = matrix::utc_data_start_at_or_after(
+        matrix::UtcTime{1798078283776ms}, secondary_page);
+    const auto make_page = [&](const matrix::Profile& send, std::span<const std::uint16_t> words,
+                               matrix::UtcTime opening) {
+        matrix::detail::TransmissionWordContext source(send, key,
+            matrix::utc_transmit_word_address(send, opening, 0),
+            matrix::utc_opening_address(opening, send), words);
+        std::vector<matrix::Sample> iq(words.size() * send.block_samples());
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            const auto word = source.prepare(i);
+            matrix::modulate_into(send, word.schedule, word.payload,
+                std::span(iq).subspan(i * send.block_samples(), send.block_samples()), 1.f,
+                word.adjacent);
+        }
+        return iq;
+    };
+    const auto first_iq = make_page(secondary_page, first_page, first_open);
+    const auto quiet_samples = matrix::satellite_quiet_slots * secondary_page.block_samples();
+    const auto sample_period_ns = secondary_page.iq_sample_period_ns();
+    const auto earliest_second_open = first_open + std::chrono::nanoseconds(
+        sample_period_ns * static_cast<std::int64_t>(first_iq.size() + quiet_samples));
+    const auto second_open = matrix::utc_data_start_at_or_after(earliest_second_open, primary_page);
+    const auto second_delta_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        second_open - first_open).count();
+    require(second_delta_ns >= 0 && second_delta_ns % sample_period_ns == 0,
+            "Follow-up pass opening is not on the sample-time grid");
+    const auto second_offset_samples = static_cast<std::size_t>(second_delta_ns / sample_period_ns);
+    require(second_offset_samples >= first_iq.size() + quiet_samples,
+            "Follow-up message overlaps the required quiet period");
+    const auto second_iq = make_page(primary_page, next_page, second_open);
+    const auto late_cut = first_iq.size() / 2;
+    const auto quiet_tail = primary_page.receive_tail_slots(next_page.size(),
+        matrix::satellite_quiet_slots) * primary_page.block_samples();
+    const auto guard = 2 * (secondary_page.tone_samples() +
+        page_search.tracking_radius_steps(secondary_page) * secondary_page.acquisition_step_samples());
+    const auto observed_quiet = second_offset_samples - first_iq.size();
+    std::vector<matrix::Sample> joined(first_iq.size() - late_cut + observed_quiet +
+                                       second_iq.size() + quiet_tail + guard);
+    std::mt19937 page_rng(510177);
+    std::normal_distribution<float> page_noise(0, .001f);
+    for (auto& z : joined) z = {page_noise(page_rng), page_noise(page_rng)};
+    std::copy(first_iq.begin() + std::ptrdiff_t(late_cut), first_iq.end(), joined.begin());
+    std::copy(second_iq.begin(), second_iq.end(),
+              joined.begin() + std::ptrdiff_t(first_iq.size() - late_cut + observed_quiet));
+    page_bank.set_capture_utc(first_open + std::chrono::nanoseconds(
+        sample_period_ns * static_cast<std::int64_t>(late_cut)));
+    std::size_t page_words = 0, words_in_message = 0, quiet = 0, completions = 0;
+    std::size_t supplied = 0;
+    constexpr std::array<std::size_t, 6> page_chunks{4093, 8192, 511, 3071, 6553, 1021};
+    for (std::size_t pos = 0, chunk_index = 0; pos < joined.size(); ++chunk_index) {
+        const auto count = std::min(page_chunks[chunk_index % page_chunks.size()], joined.size() - pos);
+        const auto chunk = std::span(joined).subspan(pos, count);
+        pos += count;
+        supplied += count;
+        page_bank.push_batches(chunk, {}, 0, [&](std::vector<matrix::Receipt> batch) {
+            for (const auto& r : batch) {
+                if (r.decision == matrix::Decision::data) {
+                    const bool first_message = completions == 0;
+                    const auto local_index = words_in_message;
+                    const std::span<const std::uint16_t> expected_words = first_message ?
+                        std::span<const std::uint16_t>(first_page) : std::span<const std::uint16_t>(next_page);
+                    const auto& send = first_message ? secondary_page : primary_page;
+                    const auto expected_calendar = first_message ? 1u : 0u;
+                    require(page_bank.update_index() == expected_calendar &&
+                            page_bank.active_index() == expected_calendar,
+                            "Late-page bank arbitrated the wrong calendar");
+                    require(local_index < expected_words.size() && r.payload == expected_words[local_index] &&
+                            r.ordinal == matrix::utc_transmit_word_address(send,
+                                first_message ? first_open : second_open, local_index) &&
+                            r.mfsk_depth == send.mfsk_group(expected_words.size(), local_index).depth,
+                            "Late-page bank lost order, UTC, or layout on the follow-up message");
+                    require(r.first_sample <= supplied && r.score_first_sample <= supplied &&
+                            r.word_end_sample <= supplied && r.scored_through <= supplied,
+                            "Late-page bank published a sample coordinate beyond captured IQ");
+                    if (first_message && local_index == 0)
+                        require(r.missing_prefix_samples > 0,
+                                "Cold late-page DATA omitted its missing-prefix evidence");
+                    if (first_message) delivered.push_back(*r.payload);
+                    ++words_in_message;
+                    ++page_words;
+                } else if (r.decision == matrix::Decision::quiet && words_in_message == 5) {
+                    require(completions < 2, "Satellite bank reported quiet after message completion");
+                    ++quiet;
+                } else if (r.decision == matrix::Decision::complete) {
+                    require(words_in_message == 5 && quiet + 1 == matrix::satellite_quiet_slots &&
+                            page_bank.update_index() == (completions == 0 ? 1u : 0u),
+                            "Satellite bank closed the cold page early or used the wrong source");
+                    ++completions;
+                    words_in_message = 0;
+                    quiet = 0;
+                }
+            }
+        });
+    }
+    require(matrix::decode_message(matrix::MessageKind::text, delivered).text == text,
+            "Recovered late callsign page did not match its text");
+    require(page_words == 10 && completions == 2 && !page_bank.active_index() &&
+            !page_bank.processing().input_gaps,
+            "Cold five-word suffix did not close and admit the uninterrupted second message");
 }
 
 void check_pass_durations() {

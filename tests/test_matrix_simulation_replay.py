@@ -208,8 +208,8 @@ assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seco
 assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
 
-# Recover the automatic HF word under full carrier reversal, 64 missing
-# 160 ms symbols, the actual diffuse channel and a non-grid arrival.
+# Recover the five-width HF Auto plan under full carrier reversal,
+# 10.24 s missing (16 symbols), diffuse fading and a non-grid arrival.
 hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "--noise-dbm-hz", "-146",
          "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7",
          "--spread-preset", "hf-worst", "--seed", "15045", "--arrival", "3.17", "--arrival-window", "10.24",
@@ -218,12 +218,13 @@ hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "-
 assert hf.returncode == 0, hf
 header, trial, *_ = hf.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
-assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("250", "1", "32"), header
-assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
+assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("54", "1", "32"), header
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "1.5625", header
+assert planned["word_seconds"] == "1105.92" and float(planned["estimated_margin_db"]) >= 3., header
 assert float(fields["radio_restart_duration_seconds"]) == 10.24 and fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) == -30 and float(fields["radio_restart_rf_after_hz"]) == 30, trial
 assert fields["channel"] == "gaussian-rays" and fields["spread_hz"] == "30" and fields["delay_ms"] == "7", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906875", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906790", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # Stable unshifted link. The coherent-symbol receiver combines the ten
@@ -242,33 +243,38 @@ assert fields["admitted_data_address"] == "703125000" and fields["completion_add
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
-# and a phase reset in the middle of the transmitted word.
+# and a phase reset inside the transmitted word. The five-width UTC
+# search now tests in-progress groups on cold entry. Allow for the
+# full cold sweep in this 2,630 s functional replay.
 locked = run("--link-auto", "--tx-dbm", "0", "--path-loss-db", "178", "--noise-dbm-hz", "-174",
              "--extra-margin-db", "3", "--oscillator", "gpsdo-xo", "--rf-oscillator", "baseband-clock",
-             "--shift", "30e6", "--spread-preset", "none", "--workers", "4", "--seed", "12050",
+             "--shift", "30e6", "--spread-preset", "none", "--seed", "12050",
              "--payload", "341", "--arrival", "2.23", "--utc-clock-offset", "-5.75",
              "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--data-outage", "11:3:phase",
-             timeout=30)
+             workers=12, timeout=90)
 assert locked.returncode == 0, locked
 header, trial, summary, *_ = locked.stdout.splitlines()
 planned = fields_from(header)
 assert (planned["oscillator_environment"], planned["effective_baseband_oscillator_environment"],
         planned["effective_rf_oscillator_environment"]) == ("auto", "verified-lock", "verified-lock"), header
 assert planned["declared_clock_bound_ppm"] == planned["declared_rf_bound_ppm"] == "0.0001", header
-assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "1.5625" and planned["word_seconds"] == "4198.4", header
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "0.390625" and planned["word_seconds"] == "1310.72", header
+assert planned["copies"] == "16" and float(planned["estimated_margin_db"]) >= 3., header
 fields = fields_from(trial)
 assert fields["simulated_clock_bound_ppm"] == fields["simulated_rf_bound_ppm"] == "0.0001", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878908300", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906890", trial
 assert fields["data_words"] == fields["completion_count"] == "1", trial
 assert fields["wrong_data"] == fields["input_gaps"] == "0", trial
 assert fields_from(summary)["data_outage_phase_only"] == "1", summary
 
 # An independent RF GPSDO can return at the other edge of the locked
 # envelope after an outage; the ordinary audio clock keeps its own bound.
+# The full cold receiver now scores pre-capture openings at every width.
+# Exercise the same UTC, clock and restart trials in parallel.
 relock = run("--link-auto", "--path-loss-db", "165", "--rf-oscillator", "gpsdo-ocxo",
              "--shift", "30e6", "--spread-preset", "none", "--seed", "12050", "--payload", "341",
              "--arrival", "2.23", "--utc-clock-offset", "-5.75", "--data-utc-ns", "1800000000000000000",
-             "--quiet-slots", "1", "--radio-restart", "14.08:3.84:-.95:.95")
+             "--quiet-slots", "1", "--radio-restart", "14.08:3.84:-.95:.95", workers=8)
 assert relock.returncode == 0, relock
 header, trial, *_ = relock.stdout.splitlines()
 planned = fields_from(header)

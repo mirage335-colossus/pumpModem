@@ -1304,7 +1304,7 @@ void ReceiveBank::push_batches(std::span<const Sample> samples, std::stop_token 
             }
             bool gap = false;
             for (const auto& r : result) {
-                if (r.decision == Decision::uncertain && !r.word_end_sample) {
+                if (r.decision == Decision::uncertain && !r.word_end_sample && !r.mfsk_lane) {
                     ++b.input_gaps;
                     gap = true;
                 } else if (r.decision == Decision::data) gap = false;
@@ -1312,7 +1312,7 @@ void ReceiveBank::push_batches(std::span<const Sample> samples, std::stop_token 
             if (gap) b.active.reset();
             emit(std::move(result));
             if (!complete && !gap) continue;
-            for (auto& receiver : b.receivers) receiver->restart_at(cursor);
+            for (auto& receiver : b.receivers) receiver->restart_at(cursor, complete);
             b.first = cursor;
             replay = true;
             if (cursor == b.received) {

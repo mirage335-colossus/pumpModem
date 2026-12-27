@@ -309,10 +309,14 @@ struct Profile {
     // The declared link planner can narrow the public search to meet
     // its work, margin and memory budgets. Never infer this from live load.
     unsigned mfsk_blind_limit = mfsk_max_depth;
+    // The planner can price a longer history specifically for blind
+    // 1..5-word pages. No minimum message length or forced padding.
+    bool mfsk_page_search = false;
     static constexpr std::size_t mfsk_group_rows = 35'840;
     constexpr unsigned mfsk_interleave_depth() const {
         if (!coded_mfsk || fhss.enabled() || !copies || !max_word_samples()) return 1;
         if (mfsk_message_words) return mfsk_message_words;
+        if (mfsk_page_search) return 5;
         const auto hop = mfsk_projection_step();
         const auto budget = mfsk_looks < 10 ? mfsk_group_rows * hop :
             std::min<std::size_t>(128'000 * hop, 1024 * iq_rate());
@@ -320,7 +324,9 @@ struct Profile {
         // Bound the sum of cold layout scores, rather than capping every
         // message at seven words regardless of the cost of one word.
         const auto by_visits = (mfsk_looks < 10 ? 280u : 200u) / copies;
-        const auto by_work = mfsk_looks == 10 && copies >= 25 ? 4u :
+        // The planner still quotes the compact four-lane link first.
+        // Where work and history allow, keep a 50-bit page in one group.
+        const auto by_work = mfsk_looks == 10 && copies >= 25 ? 5u :
             std::clamp(128u / copies, 7u, mfsk_max_depth);
         return unsigned(std::max<std::size_t>(1, std::min<std::size_t>(
             {mfsk_blind_limit, by_work, by_visits, budget / max_word_samples()})));
@@ -448,13 +454,13 @@ struct Profile {
         const auto radius = max_word_samples() * depth * ppm / ((1.e6 - ppm) * mfsk_projection_step());
         if (mfsk_interleave_depth() == 1) return radius <= .125 ? 1u : mfsk_single_clock_trials;
         if (radius <= .5) return 1;
-        const unsigned limit = mfsk_message_words ? mfsk_clock_trials : 11u;
+        const unsigned limit = mfsk_message_words || mfsk_page_search ? mfsk_clock_trials : 11u;
         for (unsigned n = 3; n < limit; n += 2)
             if (radius <= 1.5 * (n - 1)) return n;
         return limit;
     }
     constexpr bool mfsk_clock_grid_fits(double ppm) const {
-        return !mfsk_message_words || mfsk_history_span() * ppm <=
+        return (!mfsk_message_words && !mfsk_page_search) || mfsk_history_span() * ppm <=
             1.5 * (mfsk_clock_trials - 1) * (1.e6 - ppm) * mfsk_projection_step();
     }
     constexpr unsigned mfsk_slopes(double ppm, bool group = true) const {

@@ -273,9 +273,10 @@ int capture_tone_position(int position, const matrix::Receipt& receipt, const ma
     if (position < 0 || receipt.section_tracked_carrier || receipt.carrier_wander_hz != 0 ||
         (profile.long_tone_energy() && receipt.drift_hz_per_second != 0)) return -1;
     const auto start = branch ? branch->first_sample : receipt.score_first_sample;
-    const auto elapsed = static_cast<double>((static_cast<long double>(sample) - start) / profile.iq_rate_hz());
-    const bool returned = !branch && receipt.carrier_restart_tone && sample >= start &&
-        sample - start >= profile.tone_offset(receipt.carrier_restart_tone,receipt.ordinal);
+    const auto age = static_cast<long double>(sample) - start + (branch ? 0 : receipt.missing_prefix_samples);
+    const auto elapsed = static_cast<double>(age / profile.iq_rate_hz());
+    const bool returned = !branch && receipt.carrier_restart_tone &&
+        age >= profile.tone_offset(receipt.carrier_restart_tone,receipt.ordinal);
     const auto carrier = branch ? branch->carrier_hz : returned ? receipt.carrier_after_restart_hz : receipt.carrier_hz;
     const auto drift = branch ? branch->drift_hz_per_second : receipt.drift_hz_per_second;
     const auto clock = branch ? branch->clock_ppm : receipt.clock_ppm;
@@ -449,7 +450,8 @@ std::size_t chronological_row(const matrix::Receipt& receipt,std::size_t count,s
 }
 
 std::pair<std::uint64_t,std::uint64_t> tone_interval(std::uint64_t first,double ppm,std::size_t rows,
-        std::size_t index,const std::optional<matrix::Profile>& profile,const matrix::Receipt& receipt) {
+        std::size_t index,const std::optional<matrix::Profile>& profile,const matrix::Receipt& receipt,
+        std::uint64_t missing_prefix_samples) {
     const auto scale=1.+ppm*1.e-6;
     if(!std::isfinite(scale)||scale<=0.)return {};
     const bool has_tones=profile&&rows<=profile->tone_count();
@@ -461,7 +463,8 @@ std::pair<std::uint64_t,std::uint64_t> tone_interval(std::uint64_t first,double 
     // Projection reads at branch_start + nominal_offset / scale. A pixel
     // depicts integer samples in that half-open physical aperture.
     const auto physical=[&](std::size_t nominal) {
-        return first+static_cast<std::uint64_t>(std::ceil(static_cast<double>(nominal)/scale));
+        const auto distance=static_cast<std::uint64_t>(std::ceil(static_cast<double>(nominal)/scale));
+        return first+(distance-std::min(distance,missing_prefix_samples));
     };
     return {physical(offset),physical(offset+samples)};
 }
@@ -497,6 +500,7 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
         for (std::size_t time = 0; time < receipt->detector.size(); ++time) {
             const auto index=chronological_row(*receipt,receipt->detector.size(),time);
             const auto [first,last]=row_interval({receipt,index});
+            if (last <= first) continue;
             auto found=std::lower_bound(live_rows_.begin(),live_rows_.end(),first,
                 [](const LiveRow& row,std::uint64_t sample) {
                     return row.capture->first_sample+row.capture->sample_count<=sample;
@@ -513,12 +517,16 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     }
     const auto capacity = observation_capacity();
     const auto append_start = receipt->detector.size() > capacity ? receipt->detector.size() - capacity : 0;
-    const auto appended = receipt->detector.size() - append_start;
+    const auto available = receipt->detector.size() - append_start;
     const auto primary = receipt;
     const auto previous_size=rows_.size();
-    rows_.reserve(std::min(capacity, rows_.size() + appended));
-    for (std::size_t index = append_start; index < receipt->detector.size(); ++index)
-        rows_.push_back({primary, chronological_row(*receipt,receipt->detector.size(),index)});
+    rows_.reserve(std::min(capacity, rows_.size() + available));
+    for (std::size_t index = append_start; index < receipt->detector.size(); ++index) {
+        RowRef ref{primary, chronological_row(*receipt,receipt->detector.size(),index)};
+        if (receipt->missing_prefix_samples && row_interval(ref).second <= receipt->score_first_sample) continue;
+        rows_.push_back(std::move(ref));
+    }
+    const auto appended = rows_.size() - previous_size;
     // Lanes are committed in logical order. Merge in capture order before
     // trimming so a late lane cannot evict the end of an earlier lane.
     if(receipt->mfsk_lane&&*receipt->mfsk_lane&&profile_) {
@@ -995,7 +1003,8 @@ void Waterfall::select_row(std::size_t newest_index) {
 
 std::pair<std::uint64_t,std::uint64_t> Waterfall::row_interval(const RowRef& row) const {
     const auto& receipt=*row.receipt;
-    auto interval=tone_interval(receipt.score_first_sample,receipt.clock_ppm,receipt.detector.size(),row.index,profile_,receipt);
+    auto interval=tone_interval(receipt.score_first_sample,receipt.clock_ppm,receipt.detector.size(),row.index,
+                                profile_,receipt,receipt.missing_prefix_samples);
     if(profile_&&receipt.detector.size()<=profile_->tone_count()) {
         const auto slot=profile_->tone_count()-receipt.detector.size()+row.index;
         const auto tone=std::ranges::lower_bound(receipt.scope_tones,slot,{},&matrix::ScopeTone::slot);
@@ -1016,7 +1025,7 @@ std::pair<std::uint64_t,std::uint64_t> Waterfall::detector_interval(const RowRef
     const auto* branch=branch_for_track(receipt,track_);
     const auto first=branch?branch->first_sample:receipt.score_first_sample;
     const auto ppm=branch?branch->clock_ppm:receipt.clock_ppm;
-    return tone_interval(first,ppm,rows.size(),reference.index,profile_,receipt);
+    return tone_interval(first,ppm,rows.size(),reference.index,profile_,receipt,branch?0:receipt.missing_prefix_samples);
 }
 
 template<class Visit>
@@ -1262,6 +1271,9 @@ std::string Waterfall::decision_text() const {
     std::ostringstream output;
     output << decision_name(receipt.decision);
     if (receipt.payload) output << " · word " << *receipt.payload;
+    if (profile_ && receipt.missing_prefix_samples)
+        output << " · late capture · first " << number(receipt.missing_prefix_samples / profile_->iq_rate_hz())
+               << " s unavailable (est.)";
     output << (receipt.address_mode == matrix::AddressMode::utc ? "\nUTC address " : "\nOrdinal ")
            << receipt.ordinal << (receipt.keyed_placement ? " · keyed placement score " :
                receipt.carrier_score_bounded ? " · evaluated score " : " · block score ")
@@ -1468,6 +1480,8 @@ BitmapSource Waterfall::phase_source(unsigned requested_width, unsigned requeste
                     // when the live capture bin straddles two fitted tones.
                     if(index==reference->index)position=1.;
                 }
+                if(receipt.missing_prefix_samples &&
+                   row_interval({reference->receipt,index}).second<=receipt.score_first_sample)position=-1.;
                 positions.push_back(position);
                 has_phase.push_back(position>=0&&!past_selection&&row.position>=0&&std::isfinite(value));
                 phase.push_back(value);
@@ -1764,7 +1778,7 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
         if(!tone.sampled_excerpt) {
             const auto origin=receipt.mfsk_lane?receipt.score_first_sample:receipt.first_sample;
             const auto offset=static_cast<double>(tone.first_sample)-static_cast<double>(origin);
-            const auto elapsed=(offset+samples/2.)/rate;
+            const auto elapsed=(offset+receipt.missing_prefix_samples+samples/2.)/rate;
             fitted_audio=audio_center+(tone_offset+receipt.scope_carrier_hz)*(1.+receipt.clock_ppm*1.e-6)+
                 receipt.drift_hz_per_second*elapsed;
         }

@@ -683,6 +683,22 @@ For the bounded CPU interruption sweep, run
 physical closure with known opening time. The default interleaver test
 separately checks blind acquisition, restart and placement bounds.
 
+The Matrix group includes `test_matrix_interleave --late-page` for
+blind UTC starts inside a five-word train, immediate reacquisition and
+the Auto planner sweep. The separate native checks below cover paired
+energy levels, six guarded satellite frequency windows with UTC error,
+the 202 dB and extended 203 dB HF links, three consecutive groups on the
+202 dB path and actual GPU scoring. Run timing checks on an idle host.
+
+```sh
+./build/dev/test_matrix_interleave --late-margin
+./build/dev/test_matrix_interleave --late-pass
+./build/dev/test_matrix_interleave --late-link
+./build/dev/test_matrix_interleave --late-deep
+./build/dev/test_matrix_interleave --late-train
+./build/dev/test_matrix_interleave --late-gpu
+```
+
 For Matrix Satellite, run the following checks separately from other
 receiver timing experiments.
 
