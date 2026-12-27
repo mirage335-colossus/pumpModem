@@ -237,12 +237,26 @@ void test_fm_power() {
         if(id==27607)
             check(std::abs(watts(840,0,40,"so50-tone")-watts(840,0,40))<1e-8,
                   "SO-50 activation tone power differs from voice");
+        const auto maintenance=radio_plan(m,p,"maintain",cw,{},40);
+        check(maintenance&&maintenance->receive_only&&!maintenance->tx_power_watts&&
+              maintenance->tx_dial_hz==0,
+              "FM satellite prediction maintenance produced an uplink");
         p.range_km=0;
         check(!radio_plan(m,p,"fm",cw,{},40,0),"invalid FM range accepted");
         p.range_km=700;
         check(!radio_plan(m,p,"fm",cw,{},40,std::numeric_limits<double>::quiet_NaN())&&
               !radio_plan(m,p,"data",cw,{},40,0),"invalid FM gain or data accepted");
     }
+    const auto& so131=mode(101101);
+    const auto monitor=radio_plan(so131,p,"fm",cw,{},40);
+    const auto maintenance=radio_plan(so131,p,"maintain",cw,{},40);
+    check(so131.fm_only&&so131.receive_only()&&so131.uplink_hz>0&&monitor&&
+          monitor->receive_only&&!monitor->tx_power_watts&&monitor->tx_dial_hz==0&&
+          monitor->profile==RigProfile::fm_voice&&maintenance&&maintenance->receive_only&&
+          !maintenance->tx_power_watts&&maintenance->tx_dial_hz==0,
+          "SO-131 catalog uplink accidentally enabled a Legacy transmit plan");
+    check(!radio_plan(so131,p,"data",cw,{},40)&&!radio_plan(so131,p,"ssb",cw,{},40),
+          "SO-131 Matrix-specific modes leaked into Legacy operation");
 }
 
 void test_dials() {
@@ -1039,6 +1053,7 @@ void test_pass_list() {
           public_ft_activity(43700).contacts_per_run=="197"&&public_ft_activity(43803).rating=="FT Med"&&
           public_ft_activity(44881).rating=="FT V Low"&&public_ft_activity(44881).contacts_per_run.empty()&&
           public_ft_activity(39444).rating=="FT Rare"&&public_ft_activity(24278).rating=="FT N/A"&&
+          public_ft_activity(101101).rating=="FT N/A"&&
           public_ft_activity(999999).rating=="FT ?","Public activity must distinguish reports, limits and missing evidence");
     for(const auto& m:catalog())check(public_ft_activity(m.norad).rating!="FT ?","Missing FT guidance");
     for(const auto& r:tunnel::relays())check(public_ft_activity(r.norad).rating=="FT N/A","Packet relay FT rating");
@@ -1225,7 +1240,8 @@ void test_pass_list() {
     panel.select(F::legacy_sat_minimum,"45");
     panel.poll(start+2,cw,false);
     for(const auto& r:list.records)if(r.enabled)
-        check((r.id.starts_with("pass-27607-")||r.id.starts_with("pass-25544-"))&&
+        check((r.id.starts_with("pass-27607-")||r.id.starts_with("pass-25544-")||
+               r.id.starts_with("pass-101101-"))&&
               std::stoi(r.cells[2].text)>=45,"Mode or elevation change left stale passes");
     pin(43700);panel.poll(start+3,cw,false);
     check(has("no-pass"),"GEO below the horizon should have no pass");

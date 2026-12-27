@@ -37,5 +37,15 @@ SpacecraftState spacecraft_state(const Orbit&,const Mode&,double utc,SpacecraftS
                                  RelayView=RelayView::instantaneous);
 bool spacecraft_covers(const Orbit&,const Mode&,double utc,double duration,SpacecraftScenario,
                        RelayView=RelayView::instantaneous);
+// Matrix-only FM relay operating-envelope model. The generic functions above
+// deliberately continue to treat FM references as receive-only, keeping
+// Legacy and shared linear-transponder callers unchanged. The FM typical and
+// stressed scenarios include deterministic synthetic busy periods and smooth
+// output-path fades. They are repeatable engineering stress cases, not claims
+// about a satellite's measured duty cycle, current mode, or availability.
+SpacecraftState matrix_spacecraft_state(const Orbit&,const Mode&,double utc,SpacecraftScenario,
+                                        RelayView=RelayView::instantaneous);
+bool matrix_spacecraft_covers(const Orbit&,const Mode&,double utc,double duration,
+                              SpacecraftScenario,RelayView=RelayView::instantaneous);
 const char* service_description(Service);
 } // namespace datapump::satellite

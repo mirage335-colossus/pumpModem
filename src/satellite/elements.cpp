@@ -47,6 +47,13 @@ std::map<int, Elements> builtin_elements() {
             "2 A1098  97.4379  67.2120 0004959 167.9663 192.1690 15.18291300 12801",
             GeneralPerturbations{101098, 1798169550.595776, 97.4379, 67.212, 0.00049587,
                 167.9663, 192.169, 15.182913, 0.00036862179, 7.495e-05, 0.0}}},
+        // Space-Track-derived OMM snapshot dated 2026-12-27. UNNE-1B is
+        // SO-131 (NORAD 101101). Companion Alpha-5 TLE preserves export
+        // compatibility; precise fields retain the source GP precision.
+        {101101, {"1 A1101U 26227CP  26360.78236648  .00006790  00000-0  31767-3 0  9992",
+            "2 A1101  97.4321  68.9458 0000017  86.4009 273.7228 15.20072452 13065",
+            GeneralPerturbations{101101, 1798310796.463872, 97.4321, 68.9458, 0.00000174,
+                86.4009, 273.7228, 15.20072452, 0.00031767, 0.0000679, 0.0}}},
     };
 }
 } // namespace datapump::satellite

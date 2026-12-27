@@ -233,7 +233,7 @@ void check_pass_durations() {
     for(const auto& mode:catalog()) {
         const auto carrier=mode.uplink_hz+matrix_channel(mode).offset_hz;
         const auto rx=pass_receive_plans(mode,carrier,distant);
-        if(mode.receive_only()||mode.geostationary()) {
+        if(mode.matrix_receive_only()||mode.geostationary()) {
             require(rx.empty()&&pass_data_target(mode)==0,"Pass extension leaked into GEO or receive-only traffic");
             continue;
         }

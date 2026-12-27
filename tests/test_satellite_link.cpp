@@ -3,6 +3,7 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
 #include "../src/matrix/playback_tuning.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/frequency_reference.hpp"
 
@@ -125,7 +126,7 @@ void acquisition() {
             return state.window(i,m.uplink_hz,base,false,291.,4.,excess,10000.+t);
         };
         const auto initial=at(0);
-        if(m.receive_only()||m.geostationary()) {
+        if(m.matrix_receive_only()||m.geostationary()) {
             check(!initial.count,"Matrix searched an RX-only row or unqualified converter");
             continue;
         }
@@ -161,7 +162,7 @@ void acquisition() {
         check(!at(0).holding&&at(0).offset_hz==0,"clock regression retained a stale lock");
         const auto cmd=satellite_dials(m,0,{},-4.2);
         check(std::abs(cmd.continuous_rx_hz-((m.downlink_hz+base)*(1.+4.2/299792.458)-
-                   satellite_audio_hz(m.uplink_hz)))<1e-5&&std::round(cmd.continuous_rx_hz)==cmd.rx_hz,
+                   (m.matrix_fm_audio()?0.:satellite_audio_hz(m.uplink_hz))))<1e-5&&std::round(cmd.continuous_rx_hz)==cmd.rx_hz,
               "PCM trajectory and physical RX dial disagree");
     }
     const auto tile=[&](double t,bool learned=false,double length=4.) {
@@ -409,7 +410,18 @@ void matrix_channels() {
     for(const auto& m:satellite::catalog()) {
         const auto channel=matrix_channel(m);
         const auto x=channel.offset_hz;
-        if(m.receive_only()) {
+        if(m.matrix_fm()) {
+            check(x==0.&&!channel.reason.empty()&&satellite_channel_in_passband(m,0.,{})&&
+                  !satellite_channel_in_passband(m,1.,{}),"FM relay moved off its single carrier");
+            const auto profile=shared_satellite_plan(m.uplink_hz,55,13,{},satellite_page_depth).profile;
+            const auto tones=satellite_placement(m,0.,{},profile);
+            const auto center=m.downlink_hz+(m.matrix_fm_audio()?satellite_audio_hz(m.uplink_hz):0.);
+            check(tones.kind==K::inside&&tones.high_hz>tones.low_hz&&
+                  tones.low_hz>center-1200&&tones.high_hz<center+1200,
+                  "FM one-sided receive projection missed its Matrix frequency");
+            continue;
+        }
+        if(m.matrix_receive_only()) {
             check(!x&&channel.reason.empty(),"receive-only target received a Matrix channel");
             continue;
         }
@@ -461,6 +473,89 @@ void matrix_channels() {
         }
     }
     check(linear==std::size(expected),"Matrix channel table lost a linear mode");
+}
+void fm_repeater_budget() {
+    const auto reference=path(1000,45);
+    SatelliteSettings default_auto;
+    default_auto.automatic_power=true;
+    check(default_auto.fm_max_watts==50.&&satellite_drive_watts(mode(25544),reference,default_auto)==50.,
+          "FM Auto default did not use the 50 W station ceiling");
+    for(const int id:{25544,27607,101101}) {
+        const auto& relay=mode(id);
+        check(relay.matrix_fm()&&relay.receive_only()&&!relay.matrix_receive_only()&&
+              relay.uplink_hz>0&&relay.downlink_hz>0&&relay.bandwidth_hz==0,
+              "FM relay lost its separate Matrix classification");
+        const auto audio=satellite_audio_hz(relay.uplink_hz);
+        check(audio==1650.&&satellite_dials(relay,0.,{},7.7).supported,
+              "FM relay audio IF or station tuning unavailable");
+        const auto d=satellite_dials(relay,0.,{},7.7);
+        const double q=1.-7.7/299792.458;
+        check(d.rx_hz==std::round(relay.downlink_hz*q-(relay.matrix_fm_audio()?0.:audio))&&
+              d.tx_hz==std::round(relay.uplink_hz/q-(relay.matrix_fm_audio()?0.:audio)),
+              "FM carrier dial did not preserve the intended relay-side audio placement");
+        SatelliteSettings s{40.,0.,13.};
+        s.fm_max_watts=50.;
+        const auto ordinary=satellite_link(relay,reference,reference,s);
+        check(ordinary.relay.fm_repeater&&ordinary.relay.fm_downlink_eirp_watts==(id==25544?5.:.25)&&
+              ordinary.relay.fm_loss_db==(relay.matrix_fm_audio()?11.:3.)&&
+              ordinary.relay.fm_capture_margin_db>=0&&std::isfinite(ordinary.cn0_db_hz)&&
+              ordinary.plan.fits&&
+              std::abs(ordinary.relay.with_rx_improvement(5.)-ordinary.cn0_db_hz-5.)<1.e-8&&
+              std::isfinite(ordinary.relay.downlink_headroom_db(30.)),
+              "captured FM estimate failed to produce a downlink plan");
+        const double uplink_loss=satellite::path_loss_db(relay.uplink_hz,reference.range_km,reference.elevation_deg)+
+            satellite::noise_detail::atmospheric_loss_db(relay.uplink_hz,reference.elevation_deg);
+        const double expected_rx_dbm=10.*std::log10(40.)-uplink_loss+30.;
+        const double expected_uplink_cn0=expected_rx_dbm-30.-
+            10.*std::log10(satellite::noise_detail::spacecraft_kelvin(relay,reference.altitude_km))+
+            satellite::noise_detail::inverse_boltzmann;
+        check(std::abs(ordinary.relay.spacecraft_input_dbm-expected_rx_dbm)<1.e-8&&
+              std::abs(ordinary.relay.uplink_cn0_db_hz-expected_uplink_cn0)<1.e-8,
+              "FM uplink C/N0 did not independently match watts, dBW/dBm and kTB units");
+        auto faded_settings=s;
+        faded_settings.health.fade_db=-12.;
+        const auto faded=satellite_link(relay,reference,reference,faded_settings);
+        check(std::abs(faded.relay.downlink_loss_db-ordinary.relay.downlink_loss_db-12.)<1.e-8&&
+              std::abs(faded.relay.downlink_cn0_db_hz-ordinary.relay.downlink_cn0_db_hz+12.)<1.e-8&&
+              faded.relay.uplink_cn0_db_hz==ordinary.relay.uplink_cn0_db_hz,
+              "FM health fade did not reduce only the downlink C/N0");
+        s.watts=.00001;
+        s.gain_db=-30.;
+        const auto below=satellite_link(relay,reference,reference,s);
+        check(below.relay.fm_repeater&&below.relay.fm_capture_margin_db<0&&
+              !std::isfinite(below.cn0_db_hz)&&!below.plan.fits&&
+              !std::isfinite(below.relay.with_rx_improvement(100.)),
+              "FM downlink bypassed the uplink capture gate");
+        s.gain_db=0.;
+        s.watts=50.;
+        const auto more=satellite_link(relay,reference,reference,s);
+        check(more.relay.fm_capture_margin_db>ordinary.relay.fm_capture_margin_db&&
+              more.cn0_db_hz==ordinary.cn0_db_hz,
+              "FM uplink excess changed fixed output after capture");
+        s.indoor_loss_db=20.;
+        const auto indoor=satellite_link(relay,reference,reference,s);
+        check(indoor.relay.uplink_cn0_db_hz==more.relay.uplink_cn0_db_hz&&
+              std::abs(indoor.relay.cn0_db_hz-more.relay.cn0_db_hz+20.)<1.e-8,
+              "FM receive-side building loss changed capture or spared the downlink");
+        s.indoor_loss_db=0.;
+        s.automatic_power=true;
+        s.watts=150.;
+        s.fm_max_watts=50.;
+        check(satellite_drive_watts(relay,reference,s)==50.,"FM Auto exceeded its selected station ceiling");
+        s.fm_max_watts=150.;
+        check(satellite_drive_watts(relay,reference,s)==150.,"FM Auto ignored its 150 W product ceiling");
+        s.watts=12.;
+        check(satellite_drive_watts(relay,reference,s)==150.,"FM Auto treated an obsolete UI watt value as a ceiling");
+        s.watts=3.;
+        check(satellite_drive_watts(relay,reference,s)==3.,"FM Auto ignored an explicit lower station ceiling");
+        s.automatic_power=false;
+        s.watts=200.;
+        check(satellite_drive_watts(relay,reference,s)==150.,"manual FM power exceeded its product ceiling");
+        check(matrix_interruption(relay,{}).gap_seconds==(relay.matrix_fm_audio()?1.:2.)&&
+              matrix_interruption(relay,0.)==matrix::Interruption{}&&matrix_interruption(relay,3.).gap_seconds==3.&&
+              pass_data_target(relay)==25.,
+              "FM fallback lost interruption protection or brief pass target");
+    }
 }
 void uplink_tracking() {
     using namespace satellite;
@@ -929,7 +1024,7 @@ void amplification() {
     const auto link=satellite_link(rs,p,p,{1});
     const auto& r=link.relay;
     const auto payload=transponder(rs);
-    for(const int id:{62391,27607,25544}) {
+    for(const int id:{62391,27607,25544,101101}) {
         auto beacon=mode(id);
         for(bool nominal_uplink:{false,true}) {
             if(nominal_uplink)beacon.uplink_hz=rs.uplink_hz;
@@ -1190,12 +1285,17 @@ void planning() {
 }
 void receive_only_targets() {
     const auto overhead=path(800,65);
-    for(const int id:{62391,27607,25544}) {
+    for(const int id:{62391,27607,25544,101101}) {
         const auto& beacon=mode(id);
         check(beacon.receive_only(),"target must be receive-only");
         const auto noise=noise_budget(beacon,65.);
         check(std::isfinite(noise.ground_system_kelvin)&&noise.ground_system_kelvin>0&&
               std::isnan(noise.spacecraft_system_kelvin),"receive-only target has only a downlink noise budget");
+        if(beacon.matrix_fm()) {
+            check(!std::isfinite(relay_budget(beacon,overhead,overhead,{},0.).cn0_db_hz),
+                  "FM target acquired a general linear relay path");
+            continue;
+        }
         for(const double offset:{0.,145900000.,-290000000.}) {
             const auto quote=satellite_link(beacon,overhead,overhead,
                 {40,20,0,satellite::NoiseEnvironment::quiet,true},offset);
@@ -1489,6 +1589,7 @@ int main() {
         microwave_chain();
         placement();
         matrix_channels();
+        fm_repeater_budget();
         uplink_tracking();
         occupied_courtesy();
         receiver_settings();

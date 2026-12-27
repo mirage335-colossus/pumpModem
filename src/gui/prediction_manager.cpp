@@ -26,10 +26,11 @@ std::string stamp(double utc) {
 
 double parent_error(const Orbit& orbit,double utc) {
     const auto age=utc-orbit.epoch_utc();
-    // Match the Tunnel page guard for the three packet spacecraft. Do not
-    // attribute a publication's uncertainty to a locally fitted orbit.
+    // Apply the conservative short-lived fallback to ISS and the packet /
+    // FM repeater spacecraft. Do not attribute a publication's uncertainty
+    // to a locally fitted orbit.
     const int id=orbit.norad();
-    if(id==25544||id==59112||id==101098) {
+    if(id==25544||id==59112||id==101098||id==101101) {
         const double days=std::abs(age)/86400.;
         return 1.+std::max(drift_curvature(id)*days*days,orbit.disagreement_km_day()*days);
     }

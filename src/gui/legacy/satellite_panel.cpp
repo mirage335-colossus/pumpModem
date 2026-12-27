@@ -99,13 +99,19 @@ bool compatible(const Mode& m,std::string_view op) {
     if(op=="beacon")return m.selected_beacon_hz()>0;
     if(op=="maintain")return !m.geostationary();
     if(m.beacon_only)return false;
-    if(m.fm_only)return op=="voice"||op=="fm";
+    // Legacy can transmit only on the two conventional FM voice repeaters.
+    // SO-131 is represented as an FM repeater in the shared catalog for
+    // Matrix's experimental path, but its non-regenerative FSK/SSB modes do
+    // not have a Legacy voice uplink plan.
+    if(m.fm_only)return (m.norad==101101||m.norad==25544||m.norad==27607)&&
+        (op=="voice"||op=="fm");
     if(op=="ft8"||op=="ft4")return satellite_ft_preset(m,op=="ft8"?Profile::ft8:Profile::ft4);
     return op=="voice"||op=="ssb"||op=="data";
 }
 std::string notes(const Mode& m) {
     if(m.norad==27607)return "SO-50 · 145.850 MHz, 67 Hz. Manual 2 s at 74.4 Hz arms the 10-minute timer. Try +5 kHz RX if the signal steps up.";
     if(m.norad==25544)return "ISS · 145.990 MHz uplink, 67 Hz. Check ARISS mode and crew operations before calling.";
+    if(m.norad==101101)return "SO-131 / UNNE-1B · Legacy monitor only; Matrix handles its experimental SSB/FSK path.";
     return std::string(m.advisory);
 }
 // The same downlink displacement drives the needle and the paired UL.
@@ -198,8 +204,16 @@ std::optional<RigPlan> radio_plan(const Mode& m,const Position& p,std::string_vi
     if(!std::isfinite(limit)||limit<=0)return {};
     if(m.fm_only) {
         // ARISS cross-band voice and SO-50. Their access tones are TX only.
+        // SO-131 is monitor-only here: its Matrix-specific SSB/FSK operation
+        // must never be inferred from the shared catalog's nonzero uplink.
+        if(op=="maintain")
+            return RigPlan{(m.downlink_hz+offset)*q,0,false,true,{},RigProfile::fm_voice};
         const double up=m.norad==25544?145990000.:m.norad==27607?145850000.:0.;
-        if(!up||std::abs(offset)>5000)return {};
+        if(std::abs(offset)>5000)return {};
+        if(!up) {
+            if(m.norad!=101101)return {};
+            return RigPlan{(m.downlink_hz+offset)*q,0,false,true,{},RigProfile::fm_voice};
+        }
         const double watts=fm_drive(p.range_km,limit,tx_gain_dbi,up/q);
         if(!(watts>0))return {};
         return RigPlan{(m.downlink_hz+offset)*q,up/q,false,false,watts,RigProfile::fm_voice,

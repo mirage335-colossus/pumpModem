@@ -243,6 +243,49 @@ void voice_monitor() {
     check(!monitor.tuned(0)&&!monitor.physical_ptt()&&radio->frequency==frequency&&
           radio->tones==tones&&radio->power==power&&!radio->key_entered,"voice handoff lost radio snapshot or keyed TX");
 }
+void matrix_fm_data_monitor() {
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    using Bytes=FakeRadio::Bytes;
+    const auto radio=std::make_shared<FakeRadio>();
+    auto monitor=std::make_shared<Monitor>([radio]{return std::make_unique<LocalRadio>(radio);});
+    const RigPlan plan{436795000,145850000,false,false,25.,RigProfile::matrix_fm_data,670,true};
+    monitor->tune(0,plan,0,true,0,"fake-local",0,now(),plan.rx_dial_hz);
+    await([&]{return monitor->tuned(0);},"Matrix FM split was not acknowledged");
+    // Controlled capture holds a short post-retune settling interval before
+    // exposing a tuning segment to DSP. Reaching tuned() confirms CI-V, not
+    // that this receiver guard has elapsed.
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    auto tuning=Monitor::matrix_tuning(monitor);
+    check(tuning(now()).has_value(),"Matrix FM receive dial was not exposed to the FSK receiver");
+    check(monitor->power_ready(0,25.)&&monitor->begin_transmit(0,25.),
+          "Matrix FM split did not pass TX preflight");
+    check(!monitor->key_transmit(TransmitKeying::manual),"Matrix FM split allowed external/manual keying");
+    check(monitor->key_transmit(TransmitKeying::civ),"Matrix FM split did not CI-V key");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->split&&radio->tones[1].encode&&
+              radio->tones[1].frequencies[0]==Bytes{0,0x06,0x70},
+              "Matrix FM uplink lost split or its 67 Hz access tone");
+    }
+    monitor->transmitting(false);
+    monitor->stop();
+
+    // This profile is transmit-capable only as the explicitly configured
+    // Matrix path. Receive-only surveys use another profile. Forcing the FM
+    // split profile read-only must fail closed before PTT.
+    auto receive_radio=std::make_shared<FakeRadio>();
+    Monitor receive([receive_radio]{return std::make_unique<LocalRadio>(receive_radio);});
+    auto receive_only=plan;
+    receive_only.receive_only=true;
+    receive.tune(0,receive_only,0,true,0,"fake-local");
+    check(!receive.tuned(0)&&!receive.power_ready(0,25.)&&
+          !receive.begin_transmit(0,25.)&&!receive.key_transmit(TransmitKeying::civ),
+          "receive-only Matrix FM plan was accepted for transmission");
+    {std::lock_guard lock(receive_radio->mutex);check(!receive_radio->key_entered,
+          "receive-only Matrix FM plan reached CI-V PTT");}
+    receive.stop(false);
+}
 void explicit_transmission() {
     using Bytes=FakeRadio::Bytes;
     const RigPlan plan{435612123,145965123,true,false,.5};
@@ -1035,6 +1078,7 @@ int main() {
         full_power_monitor();
         release_outcomes();
         voice_monitor();
+        matrix_fm_data_monitor();
         receive_only_scan();console_reconnect();
         explicit_transmission();
         ft_corrector();

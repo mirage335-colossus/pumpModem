@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <optional>
 
@@ -203,6 +204,81 @@ SpacecraftState spacecraft_state(const Orbit& o,const Mode& m,double t,Spacecraf
         }
     }
     return h;
+}
+namespace {
+// A stable, short-period occupancy pattern is a controlled simulation stressor
+// for a single-channel FM repeater. It avoids mistaking a random draw for
+// satellite knowledge, while ensuring repeated fixture runs reproduce the
+// same service interruption geometry.
+std::uint64_t fm_mix(std::uint64_t x) {
+    x+=0x9e3779b97f4a7c15ULL;
+    x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL;
+    x=(x^(x>>27))*0x94d049bb133111ebULL;
+    return x^(x>>31);
+}
+bool fm_occupied(const Mode& m,double t,SpacecraftScenario s) {
+    if(s==SpacecraftScenario::reference)return false;
+    // Ten-second slots represent other single-channel users. Occupancy shares
+    // are synthetic test controls, not measured statistics for a satellite.
+    const auto slot=static_cast<std::int64_t>(std::floor(t/10.));
+    const auto sample=fm_mix(static_cast<std::uint64_t>(slot)^(
+        static_cast<std::uint64_t>(static_cast<unsigned>(m.norad))*0x632be59bd9b4e019ULL));
+    const auto occupied=s==SpacecraftScenario::typical?12u:38u;
+    return sample%100<occupied;
+}
+bool fm_telemetry(const Mode& m,double t,SpacecraftScenario s) {
+    if(m.norad!=101101||s==SpacecraftScenario::reference)return false;
+    const auto slot=static_cast<std::int64_t>(std::floor(t/10.));
+    const auto sample=fm_mix(static_cast<std::uint64_t>(slot)^0xa0761d6478bd642fULL);
+    return sample%100<(s==SpacecraftScenario::typical?3u:12u);
+}
+}
+SpacecraftState matrix_spacecraft_state(const Orbit& o,const Mode& m,double t,
+                                        SpacecraftScenario scenario,RelayView view) {
+    if(!m.matrix_fm())return spacecraft_state(o,m,t,scenario,view);
+    SpacecraftState h;
+    if(!std::isfinite(t)||t< -2208988800.||t>=4133980800.||o.norad()!=m.norad) {
+        h.relay=false;h.beacon=false;h.service=Service::unknown;return h;
+    }
+    const auto position=o.at(t,{});
+    if(!position) {h.relay=false;h.beacon=false;h.service=Service::unknown;return h;}
+    h.beacon=false;
+    h.sunlight=sunlight_fraction(*position,t);
+    h.dynamic=scenario!=SpacecraftScenario::reference;
+    h.available=1.;
+    if(h.dynamic) {
+        // This models receive-path variation and satellite orientation as a
+        // broad envelope only. No entry has a measured fade curve here.
+        const double phase=2.*std::numbers::pi*(t/83. + double(m.norad%97)/97.);
+        const double slow=2.*std::numbers::pi*(t/337. + double(m.norad%53)/53.);
+        const double crest=.5+.5*std::sin(phase);
+        const double drift=.35+.65*(.5+.5*std::sin(slow));
+        const double maximum=scenario==SpacecraftScenario::typical?8.:20.;
+        h.fade_db=-maximum*std::pow(crest,6.)*drift;
+    }
+    h.service=Service::active;
+    if(view==RelayView::instantaneous) {
+        if(fm_telemetry(m,t,scenario)) {
+            h.relay=false;h.service=Service::telemetry;
+        } else if(fm_occupied(m,t,scenario)) {
+            h.relay=false;h.service=Service::intermittent;
+        }
+    }
+    return h;
+}
+bool matrix_spacecraft_covers(const Orbit& o,const Mode& m,double t,double duration,
+                              SpacecraftScenario scenario,RelayView view) {
+    if(!m.matrix_fm())return spacecraft_covers(o,m,t,duration,scenario,view);
+    if(!(duration>0&&duration<=day&&std::isfinite(t))||
+       !matrix_spacecraft_state(o,m,t,scenario,view).relay)return false;
+    // The synthetic occupancy and telemetry controls change only at ten-
+    // second slot boundaries. Check each transition and the final instant.
+    if(view==RelayView::powered)
+        return matrix_spacecraft_state(o,m,t+duration,scenario,RelayView::powered).relay;
+    const double end=t+duration;
+    for(double edge=(std::floor(t/10.)+1.)*10.;edge<end;edge+=10.)
+        if(!matrix_spacecraft_state(o,m,edge,scenario,view).relay)return false;
+    return matrix_spacecraft_state(o,m,end,scenario,view).relay;
 }
 bool spacecraft_covers(const Orbit& o,const Mode& m,double t,double duration,SpacecraftScenario s,RelayView view) {
     if(!(duration>0&&duration<=day&&std::isfinite(t))||!at(o,m,t,s,view).relay)return false;

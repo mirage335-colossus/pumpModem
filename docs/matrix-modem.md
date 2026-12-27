@@ -5469,7 +5469,10 @@ Suites** runs all 34 cases. Each suite can be cancelled from the same
 toolbar.
 
 While running, each row reports the fraction of its required observation
-time already searched. The initial receiver fill does not count. After five
+time already searched. The initial receiver fill does not count. For large
+fixed-tuning coded MFSK batches, the first progress check follows the
+acquisition fill plus two DATA intervals, rounded up to a rendering block.
+The receiver scores the rest of the batch in order. After five
 seconds of computation and 1% progress, the row estimates the time left at
 the average rate so far. The round percentage weights each case equally.
 A case has a **15-minute compute limit** measured from simulation setup,
@@ -5483,7 +5486,8 @@ The false-admission settings use a nominal 154 dB HF link and a 200 dB
 VHF/UHF link, reducing loss where needed for an accepted quote. Sub9, EME
 and Acoustic retain their family power, loss and noise settings. Acoustic
 uses a 60 dB reserve at nominal receive level. Each Acoustic case now
-targets 1,200 seconds (38.4 million nominal IQ samples at 32 kHz).
+targets 1,200 seconds (9.6 million nominal IQ samples at 8 kHz or
+38.4 million at 32 kHz, depending on the selected waveform).
 For a 12,800-second Sub9 word the five-interval minimum instead requires
 64,000 seconds (17 h 46 min 40 s) per case. These are regression checks.
 A clean round does not establish a daily false-admission rate. Use

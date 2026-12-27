@@ -15,6 +15,7 @@
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
 #include "matrix/fhss_loss.hpp"
+#include "matrix/fm_relay.hpp"
 #include "matrix/frequency_path.hpp"
 #include "matrix/power_envelope.hpp"
 #include "matrix/message_train.hpp"
@@ -2130,7 +2131,9 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
             rendered.carrier_quiet.emplace_back(first, end);
         }
     };
-    auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
+    auto source_bytes = settings.fm_relay ?
+        fm::source_workspace_bytes(profile,payloads.size(),settings.fm_relay->path,settings.ssb_filter) :
+        simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
         settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0, settings.ssb_filter);
     if (settings.carrier) {
         const auto quiet = std::uint64_t(std::ranges::count(payloads, quiet_transmit_slot));
@@ -2156,9 +2159,13 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
             throw std::length_error("Matrix power envelope exceeds the source workspace");
         source_bytes += payloads.size()*sizeof(PowerWord);
     }
+    // The transmitter scope ends with the page. The FM carrier can linger
+    // for another 120 ms at the relay, only on the receive side.
+    const auto hang = settings.fm_relay && settings.fm_relay->path == FmPath::audio ?
+        std::min<std::size_t>(trailing, 120 * profile.iq_rate() / 1000) : 0;
     if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
         throw std::length_error("Matrix simulation source exceeds its 512 MiB bound");
-    if (uses_streamed_source(profile)) {
+    if (uses_streamed_source(profile) && !settings.fm_relay) {
         const bool device_render = !courtesy && !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && !settings.relay_cycle && settings.impulses.empty() && !settings.radio_restart;
@@ -2171,29 +2178,35 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
                                  !settings.data_outages.empty(), observe, observe_tone, stop);
         return rendered;
     }
-    if (physical_end > source.max_size() - sinc_padding)
+    if (physical_end + hang > source.max_size() - sinc_padding)
         throw std::length_error("Matrix simulation source exceeds the platform sample range");
     check_operation_workspace(profile, search, source_bytes);
     setup_carrier();
     if (courtesy) rendered.power_words.reserve(payloads.size());
-    source.reserve(physical_end + sinc_padding);
+    source.reserve(physical_end + hang + sinc_padding);
     source.resize(data_start);
-    detail::TransmissionWordContext transmission(profile, key, first_ordinal, utc_opening, payloads);
-    for (std::size_t message = 0; message < payloads.size(); ++message) {
-        if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-        execution::checkpoint();
-        const auto word_samples = profile.word_samples(first_ordinal + message * profile.address_step());
-        if (payloads[message] == quiet_transmit_slot) {
-            source.resize(source.size() + word_samples);
-            continue;
+    if (settings.fm_relay && settings.fm_relay->path == FmPath::audio && !observe && !observe_tone) {
+        // Only the mute mask is needed. The chronological FM path consumes
+        // actual 48 kHz playback, not this transmitter display IQ.
+        source.resize(physical_end,settings.data_outages.empty() ? Sample{} : Sample{1,0});
+    } else {
+        detail::TransmissionWordContext transmission(profile, key, first_ordinal, utc_opening, payloads);
+        for (std::size_t message = 0; message < payloads.size(); ++message) {
+            if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
+            execution::checkpoint();
+            const auto word_samples = profile.word_samples(first_ordinal + message * profile.address_step());
+            if (payloads[message] == quiet_transmit_slot) {
+                source.resize(source.size() + word_samples);
+                continue;
+            }
+            const auto word = transmission.prepare(message);
+            const auto first = source.size();
+            if (courtesy) rendered.power_words.push_back({first,first+word_samples,
+                {settings.courtesy,word.schedule.tones.front().phase_quarters}});
+            source.resize(first + word_samples);
+            modulate_into(profile, word.schedule, word.payload, std::span(source).subspan(first, word_samples),
+                          1.f, word.adjacent);
         }
-        const auto word = transmission.prepare(message);
-        const auto first = source.size();
-        if (courtesy) rendered.power_words.push_back({first,first+word_samples,
-            {settings.courtesy,word.schedule.tones.front().phase_quarters}});
-        source.resize(first + word_samples);
-        modulate_into(profile, word.schedule, word.payload, std::span(source).subspan(first, word_samples),
-                      1.f, word.adjacent);
     }
     for (const auto& outage : settings.data_outages) {
         const auto word_start = data_start + profile.word_offset(first_ordinal, outage.word_index);
@@ -2217,7 +2230,12 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         mix_helper(source, profile, data_start, data_end, *settings.helper, stop);
     observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                              !settings.data_outages.empty(), observe, observe_tone, stop);
-    source.resize(physical_end + sinc_padding);
+    if (settings.fm_relay) {
+        rendered.physical_end += hang;
+        source.resize(rendered.physical_end);
+        detail::render_fm_relay(source,profile,key,first_ordinal,utc_opening,payloads,settings,stop);
+    }
+    source.resize(rendered.physical_end + sinc_padding);
     return rendered;
 }
 
@@ -2313,6 +2331,30 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
     return payload_count * block_bytes + halo_bytes + extra;
 }
 
+std::uint64_t fm::source_workspace_bytes(const Profile& profile,std::size_t count,FmPath path,SsbFilter filter) {
+    if (!profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || profile.iq_rate()!=8000 ||
+        (path!=FmPath::audio && path!=FmPath::limiter))
+        throw std::invalid_argument("Invalid Matrix FM source profile");
+    const auto word=profile.max_word_samples();
+    if (!word || count>7200ULL*profile.iq_rate()/word)
+        throw std::length_error("Matrix FM simulation exceeds two hours");
+    // Charge one schedule and interleave cache through the standard source
+    // quote. The transmitter scope releases its context before playback.
+    const auto base=simulation_source_workspace_bytes(profile,count,{},false,false,filter);
+    const bool audio=path==FmPath::audio;
+    const auto extent=count*word+detail::fractional_support_samples+(audio?120*profile.iq_rate()/1000:0);
+    constexpr auto block=detail::fm_block_frames;
+    // Two quadrature buffers and a phase buffer, including boundary
+    // context. Allow for capacity growth on the second render call.
+    const auto scratch=audio ? sizeof(detail::FmRepeater)+sizeof(detail::FmExciter)+sizeof(AudioWaveform)+
+        block*sizeof(float)+2*(block+3)*(2*sizeof(float)+sizeof(double))+
+        std::uint64_t(profile.tone_count())*sizeof(DataTone) : sizeof(std::mt19937_64);
+    const auto bytes=extent*sizeof(Sample)+scratch;
+    if (bytes>std::numeric_limits<std::uint64_t>::max()-base)
+        throw std::length_error("Matrix FM simulation workspace overflows");
+    return base+bytes;
+}
+
 std::uint64_t simulation_carrier_workspace_bytes(std::uint64_t source_bytes, std::uint64_t quiet_count,
         bool declared_oscillators, bool hopping, bool monitor_auxiliary, double carrier_radius_hz) {
     // The device staging reservation includes four words per quiet interval
@@ -2403,6 +2445,18 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto render_block_samples = simulation_chunk_samples(profile);
     const detail::FrequencyPath emitted_frequency(settings.path_frequencies);
     const auto& endurance = settings.false_admission;
+    if (settings.fm_relay) {
+        const auto& r = *settings.fm_relay;
+        if (!profile.coded_mfsk || profile.hopping || profile.fhss.enabled() || iq_rate != 8000 ||
+            settings.helper || settings.carrier || settings.cover_power_ratio || settings.wrong_key_overlap_db ||
+            settings.courtesy != AveragePower::full || endurance ||
+            (r.path != FmPath::audio && r.path != FmPath::limiter) ||
+            !(r.uplink_cn0_db_hz >= -100 && r.uplink_cn0_db_hz <= 160 &&
+              std::abs(r.uplink_error_hz) <= 1.e6 && r.deviation_scale >= 0 && r.deviation_scale <= 2 &&
+              r.loss_db >= 0 && r.loss_db <= 30 && profile.transmit_audio_center_hz() >= 1400 &&
+              profile.transmit_audio_center_hz() <= 1850))
+            throw std::invalid_argument("Invalid Matrix FM satellite relay or waveform");
+    }
     const auto streamed_source = endurance || uses_streamed_source(profile);
     if (settings.fhss_loss_percent > 99 ||
         (settings.fhss_loss_percent && (!profile.fhss.enabled() || profile.hopping || endurance ||
@@ -3390,6 +3444,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
+    } else if (!restart && settings.fm_relay) {
+        work.render_status = "CPU chronological FM relay, receiver scoring retains selected backend";
     } else if (!restart && profile.fhss.enabled() && uses_batched_channel(profile)) {
         work.render_status = "CPU renderer for gated FHSS source; receiver scoring retains selected backend";
     } else if (!restart && search.compute == Compute::automatic && use_batches && source.long_source) {
@@ -3689,13 +3745,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             // acquisition. Publish a real first input and the active
             // projection before the wider interleave search starts.
             // Keep rendering, IF state and clock anchors on their original
-            // boundaries. Tuning and endurance own their feedback cadence.
-            if (!absolute && profile.coded_mfsk && !tuner && !endurance && size > render_block_samples) {
+            // boundaries. An endurance run only credits *searched* time
+            // beyond the longest acquisition aperture. Give it two more
+            // full intervals before its first update, instead of waiting
+            // for the entire minute. Tuning owns its feedback cadence.
+            auto prefix = size;
+            if (!absolute && profile.coded_mfsk && !tuner && size > render_block_samples) {
+                if (!endurance) prefix = render_block_samples;
+                else if (fill_samples < size && profile.block_samples() <= (size - fill_samples) / 2) {
+                    const auto target = fill_samples + 2 * profile.block_samples();
+                    prefix = ((target + render_block_samples - 1) / render_block_samples) * render_block_samples;
+                }
+            }
+            if (prefix < size) {
                 next_progress = Clock::now();
-                consume(absolute, packet.first(render_block_samples), first, prepared);
-                if (stop.stop_requested()) break;
-                consume(absolute + render_block_samples, packet.subspan(render_block_samples),
-                        first + render_block_samples, prepared);
+                consume(absolute, packet.first(prefix), first, prepared);
+                if (stop.stop_requested() || endurance_done) break;
+                consume(absolute + prefix, packet.subspan(prefix), first + prefix, prepared);
             } else {
                 consume(absolute, packet, first, prepared);
             }

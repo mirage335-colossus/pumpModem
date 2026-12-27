@@ -23,6 +23,8 @@ void sweep() {
     for(unsigned id=0;id<satellite::catalog().size();++id) {
         const auto& m=satellite::catalog()[id];
         require(eligible(id,Bands::microwave)==!m.receive_only(),"Missing linear relay");
+        if(m.fm_only)require(!eligible(id,Bands::amateur)&&!probe_allowed(id,Bands::microwave),
+                             "Matrix FM opt-in leaked into Recovery FT4 probes");
         if(m.receive_only())continue;
         require(eligible(id,Bands::amateur)==!m.geostationary(),"Wrong amateur band filter");
         require(eligible(id,Bands::extended)==!m.geostationary(),"Wrong extended filter");

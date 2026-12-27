@@ -37,6 +37,15 @@ struct Mode {
     OrbitClass orbit_class = OrbitClass::leo;
     constexpr bool geostationary() const {return orbit_class==OrbitClass::geo;}
     constexpr bool receive_only() const {return beacon_only||fm_only;}
+    // Matrix has its own experimental single-user FM path. Keep the
+    // shared legacy receive_only() contract intact.
+    constexpr bool matrix_fm() const {
+        return fm_only && uplink_hz>0 && (norad==25544||norad==27607||norad==101101);
+    }
+    constexpr bool matrix_fm_audio() const {
+        return matrix_fm() && (norad==25544||norad==27607);
+    }
+    constexpr bool matrix_receive_only() const {return beacon_only||(fm_only&&!matrix_fm());}
     constexpr double selected_beacon_hz() const {return beacon_hz>0?beacon_hz:auxiliary_beacon_hz;}
 };
 

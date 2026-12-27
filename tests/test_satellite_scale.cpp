@@ -45,7 +45,7 @@ void check_points(const satellite::Mode& m,unsigned width) {
               "missing absolute downlink");
         check((hover.find("UL ")!=std::string::npos)==(p.uplink_hz!=0),"missing or spurious uplink");
         if(p.mark==ScaleMark::fm) {
-            check(m.fm_only&&p.uplink_hz==(m.norad==25544?145990000.:145850000.),"FM pairing");
+            check(m.fm_only&&p.uplink_hz==(m.norad==25544?145990000.:m.norad==101101?145925000.:145850000.),"FM pairing");
             continue;
         }
         if(p.mark==ScaleMark::beacon||p.mark==ScaleMark::auxiliary) {

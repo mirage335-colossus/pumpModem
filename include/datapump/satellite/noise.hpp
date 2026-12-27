@@ -168,16 +168,31 @@ struct RelayBudget {
     double linear_gain_db=0,compression_db=0;
     double pulling_hz=0,pulling_hz_s=0; // incremental disturbance due to this signal
     NoiseBudget noise;
+    // FM repeater estimates separate an uplink squelch/capture gate from
+    // the configured fixed downlink output. The EIRP and capture threshold
+    // are engineering assumptions, not spacecraft telemetry.
+    bool fm_repeater=false;
+    double fm_capture_margin_db=-std::numeric_limits<double>::infinity();
+    double fm_loss_db=0;
+    double fm_downlink_eirp_watts=0;
     double with_rx_improvement(double db) const {
         if(!std::isfinite(cn0_db_hz)||!std::isfinite(db))return -std::numeric_limits<double>::infinity();
+        if(fm_repeater) {
+            if(!(fm_capture_margin_db>=0&&std::isfinite(downlink_cn0_db_hz)&&std::isfinite(fm_loss_db)))
+                return -std::numeric_limits<double>::infinity();
+            return downlink_cn0_db_hz+db-fm_loss_db;
+        }
         return combine_cn0_db_hz(uplink_cn0_db_hz,downlink_cn0_db_hz+db);
     }
     // Additional loss at the destination alone before the two-leg C/N0
     // reaches the required value. A negative result is a required RX gain.
     // No ground receiver can compensate for an inadequate spacecraft input.
     double downlink_headroom_db(double required_cn0) const {
-        if(!std::isfinite(required_cn0)||!std::isfinite(downlink_cn0_db_hz)||
-           !std::isfinite(uplink_cn0_db_hz)||uplink_cn0_db_hz<=required_cn0)
+        if(!std::isfinite(required_cn0)||!std::isfinite(downlink_cn0_db_hz))
+            return -std::numeric_limits<double>::infinity();
+        if(fm_repeater)return fm_capture_margin_db>=0&&std::isfinite(fm_loss_db)?
+            downlink_cn0_db_hz-fm_loss_db-required_cn0:-std::numeric_limits<double>::infinity();
+        if(!std::isfinite(uplink_cn0_db_hz)||uplink_cn0_db_hz<=required_cn0)
             return -std::numeric_limits<double>::infinity();
         const double fraction=-std::expm1((required_cn0-uplink_cn0_db_hz)*std::numbers::ln10/10.);
         return downlink_cn0_db_hz-required_cn0+10*std::log10(fraction);

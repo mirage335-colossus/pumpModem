@@ -118,9 +118,9 @@ struct Scale {
     }
     ScalePoint point(const Mode& m,const Strip& s,double hz) const {
         if(s.kind==Mark::fm) {
-            // Only the repeater's RX can step. The voice uplink is fixed.
-            const double up=m.norad==25544?145990000.:m.norad==27607?145850000.:0.;
-            return {hz,up,Mark::fm};
+            // Only the downlink can step. The catalog pair is also shown
+            // for monitor-only modes, independently of TX eligibility.
+            return {hz,m.uplink_hz,Mark::fm};
         }
         if(s.kind!=Mark::tuning)return {hz,0,s.kind};
         return {hz,m.uplink_hz+(m.inverting?-1:1)*(hz-m.downlink_hz),Mark::tuning};

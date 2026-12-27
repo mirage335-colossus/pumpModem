@@ -1,4 +1,5 @@
 #include "satellite_link.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/orbit_error.hpp"
@@ -51,6 +52,53 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
                                   const satellite::Position& down,SatelliteSettings settings,double watts) {
     if(!(watts>0&&std::isfinite(watts)))return {};
+    if(mode.matrix_fm()) {
+        // Published descriptions give the nominal pair and operating mode,
+        // not measured relay output EIRP. These independent reference levels
+        // are deliberately explicit engineering assumptions. Capture and
+        // downlink are separately priced: excess uplink power cannot improve
+        // received audio once the repeater has opened its limiter/squelch.
+        const double eirp_watts=mode.norad==25544?5.:.25;
+        const double fm_loss_db=mode.matrix_fm_audio()?matrix::fm::sideband_loss_db:3.;
+        const auto invalid=[] { return satellite::RelayBudget{}; };
+        if(!settings.health.relay||!(settings.health.available>0&&settings.health.available<=1&&
+             std::isfinite(settings.health.fade_db))||
+             !(std::isfinite(up.range_km)&&up.range_km>0&&up.elevation_deg>0&&
+             std::isfinite(down.range_km)&&down.range_km>0&&down.elevation_deg>0&&
+             std::isfinite(settings.gain_db)&&std::isfinite(settings.indoor_loss_db)&&
+             settings.indoor_loss_db>=0&&settings.indoor_loss_db<=70))return invalid();
+        const auto& profile=satellite::noise_budget(mode,down.elevation_deg,down.altitude_km,settings.noise);
+        if(!(std::isfinite(profile.ground_system_kelvin)&&profile.ground_system_kelvin>0))return invalid();
+        satellite::RelayBudget result;
+        result.fm_repeater=true;
+        result.fm_loss_db=fm_loss_db;
+        result.fm_downlink_eirp_watts=eirp_watts;
+        result.noise=profile;
+        result.uplink_loss_db=satellite::path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)+
+            satellite::noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
+        result.downlink_loss_db=satellite::path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+
+            satellite::noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg)+
+            settings.indoor_loss_db-settings.health.fade_db;
+        const double rx_gain=settings.peer_gain_db.value_or(settings.gain_db);
+        const double eirp_dbw=10.*std::log10(watts)+settings.gain_db;
+        const double spacecraft_dbm=eirp_dbw-result.uplink_loss_db+30.;
+        const double spacecraft_kelvin=satellite::noise_detail::spacecraft_kelvin(mode,up.altitude_km);
+        if(!(std::isfinite(spacecraft_kelvin)&&spacecraft_kelvin>0&&std::isfinite(rx_gain)))return invalid();
+        result.spacecraft_input_dbm=spacecraft_dbm;
+        result.uplink_cn0_db_hz=spacecraft_dbm-30.-10.*std::log10(spacecraft_kelvin)+
+            satellite::noise_detail::inverse_boltzmann;
+        result.fm_capture_margin_db=result.uplink_cn0_db_hz-matrix::fm::capture_cn0_db_hz;
+        result.available_eirp_watts=eirp_watts;
+        result.carrier_eirp_dbw=10.*std::log10(eirp_watts);
+        result.ground_input_dbm=result.carrier_eirp_dbw+30.-result.downlink_loss_db+rx_gain;
+        result.downlink_cn0_db_hz=result.ground_input_dbm-30.-
+            10.*std::log10(profile.ground_system_kelvin)+satellite::noise_detail::inverse_boltzmann;
+        result.cn0_db_hz=result.fm_capture_margin_db>=0?
+            result.downlink_cn0_db_hz-result.fm_loss_db:
+            -std::numeric_limits<double>::infinity();
+        result.noise_demand_eirp_watts=0.;
+        return result;
+    }
     // Keep the radio setting and PEP calibration at the original drive.
     // Only the reduced mean uplink reaches the spacecraft input. Recompute
     // both noise contributions and shared limiting at this operating point.
@@ -106,6 +154,13 @@ void quote_plan(SatelliteLink& quote) {
     quote.plan.search.quiet_slots=matrix::satellite_quiet_slots;
     quote.ten_seconds=0;
     if(!quote.plan.fits)return;
+    const auto& candidate=quote.plan.profile;
+    if(quote.relay.fm_repeater&&(!candidate.coded_mfsk||candidate.hopping||candidate.fhss.enabled()||
+        candidate.iq_rate_hz()!=8000||std::abs(candidate.transmit_audio_center_hz()-matrix::fm::audio_center_hz)>.5)) {
+        quote.plan.fits=false;
+        quote.plan.limit="FM requires fixed-channel Matrix FSK in the upper sideband.";
+        return;
+    }
     // A shared plan fixes the waveform, not the actual link. The receiver
     // can listen below this threshold but TX scheduling still needs the
     // independent physical budget on every sample of the train.
@@ -143,7 +198,8 @@ MatrixChannel matrix_channel(const satellite::Mode& mode) {
     // Engineering choices for a roughly 2.2 kHz signal. See the frequency
     // pairs, operating reports and limits in matrix-channels.md under
     // _ref/satellite/Astra-6.3. The two AO-7 relays share one orbit.
-    if(mode.receive_only())return {};
+    if(mode.matrix_fm())return {0,"FM repeater · one user · downlink SSB power estimate",0};
+    if(mode.matrix_receive_only())return {};
     switch(mode.norad) {
     case 44909:return {16000,"Above 435.612 FT traffic, below center. Uplink avoids AO-7 A.",8000};
     case 43803:return {-6000,"Upper passband, away from the 145.857 FT window and center.",5000};
@@ -174,9 +230,9 @@ double satellite_audio_hz(double up) {
     // the outer look plus filter allowance costs 393.75/518.75 Hz.
     // Use the public carrier only, including where uplinks overlap.
     for(const auto& mode:satellite::catalog()) {
-        if(!mode.receive_only()&&!mode.geostationary()&&
+        if(!mode.matrix_receive_only()&&!mode.geostationary()&&
            std::abs(up-mode.uplink_hz)<=mode.bandwidth_hz*.5)
-            return up<300e6?1650.:1775.;
+            return up<300e6?matrix::fm::audio_center_hz:1775.;
     }
     return matrix::grid_center_hz;
 }
@@ -190,7 +246,12 @@ void apply_satellite_rf_reference(matrix::LinkInputs& in) {
     // HF-downlink paths. Where catalog uplinks overlap, cover every relay
     // compatible with this public channel so both endpoints agree.
     for(const auto& mode:satellite::catalog()) {
-        if(mode.receive_only()||mode.geostationary()||
+        if(mode.matrix_fm()) {
+            if(std::abs(up-mode.uplink_hz)<1.)
+                reference=std::max({reference,up-satellite_audio_hz(up),.5*(up+mode.downlink_hz)});
+            continue;
+        }
+        if(mode.matrix_receive_only()||mode.geostationary()||
            std::abs(up-mode.uplink_hz)>mode.bandwidth_hz*.5)continue;
         const double offset=up-mode.uplink_hz;
         const double down=mode.downlink_hz+(mode.inverting?-offset:offset);
@@ -200,7 +261,10 @@ void apply_satellite_rf_reference(matrix::LinkInputs& in) {
 }
 matrix::Interruption matrix_interruption(const satellite::Mode& mode,std::optional<double> gap) {
     if(gap&&!(*gap>=0.&&*gap<=86400.))throw std::invalid_argument("Invalid relay gap.");
-    if(mode.receive_only()||mode.geostationary()||gap==0.)return {};
+    if(mode.matrix_receive_only()||mode.geostationary()||gap==0.)return {};
+    // One brief squelch loss or telemetry interruption. Occupancy can
+    // invalidate the entire transmission, and is simulated independently.
+    if(mode.matrix_fm())return {gap.value_or(mode.matrix_fm_audio()?1.:matrix::fm::renewal_seconds),0,0};
     // Single-event engineering cases, not guaranteed fade durations.
     // Use the selected relay, never guess from overlapping uplinks.
     const auto cycle=satellite::relay_cycle(mode);
@@ -212,7 +276,7 @@ matrix::Interruption matrix_interruption(const satellite::Mode& mode,std::option
 }
 satellite::SpacecraftState planning_health(const satellite::Orbit& orbit,const satellite::Mode& mode,
                                           double utc,const SatelliteSettings& settings) {
-    auto health=spacecraft_state(orbit,mode,utc,settings.scenario,satellite::RelayView::powered);
+    auto health=satellite::matrix_spacecraft_state(orbit,mode,utc,settings.scenario,satellite::RelayView::powered);
     if(matrix_interruption(mode,settings.gap_seconds).gap_seconds>0)health.fade_db=0.;
     return health;
 }
@@ -237,7 +301,8 @@ matrix::LinkPlan pass_word_plan(double carrier,matrix::Interruption interruption
     return shared_satellite_plan(carrier,55.,13.,interruption,minimum_depth);
 }
 double pass_data_target(const satellite::Mode& mode) {
-    if(mode.receive_only()||mode.geostationary())return 0;
+    if(mode.matrix_fm())return 25.; // Brief experimental FM fallback, selected per spacecraft.
+    if(mode.matrix_receive_only()||mode.geostationary())return 0;
     // Half a representative pass above 5 degrees, rounded to public
     // durations. Never derive these constants from the local TLE or site.
     switch(mode.norad) {
@@ -346,16 +411,18 @@ bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
         if(bands==SatelliteBands::amateur)return satellite::amateur_rf_hz(hz);
         return bands==SatelliteBands::microwave||hz<1e9;
     };
-    return included(mode.downlink_hz)&&(mode.receive_only()||included(mode.uplink_hz));
+    return included(mode.downlink_hz)&&(mode.matrix_receive_only()||included(mode.uplink_hz));
 }
 double matrix_rx_trim_hz(const satellite::Mode& mode,const SatelliteSettings& settings) {
     const auto rx=settings.trims.get(mode).rx_hz;
     return rx.value_or(mode.norad==44909?satellite::rs44_reference_rx_trim_hz:0.);
 }
 double matrix_tx_trim_hz(const satellite::Mode& mode,const SatelliteSettings& settings) {
-    return mode.receive_only()?0.:settings.trims.get(mode).tx_hz;
+    return mode.matrix_receive_only()?0.:settings.trims.get(mode).tx_hz;
 }
 bool satellite_channel_in_passband(const satellite::Mode& mode,double offset,const SatelliteSettings& settings) {
+    if(mode.matrix_fm())return offset==0.&&matrix_tx_trim_hz(mode,settings)==0.;
+    if(mode.matrix_receive_only())return false;
     // Check the selected channel and the actual requested carrier at the relay.
     // Doppler-adjusted ground dials can legitimately be outside these bounds.
     const double actual=offset+matrix_tx_trim_hz(mode,settings);
@@ -369,7 +436,18 @@ SatelliteToneRange satellite_tone_range(const matrix::Profile& profile) {
 }
 SatellitePlacement satellite_placement(const satellite::Mode& mode,double offset,
         const SatelliteSettings& settings,const matrix::Profile& profile) {
-    if(mode.receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0)||
+    if(mode.matrix_fm()) {
+        if(!satellite_channel_in_passband(mode,offset,settings)||profile.fhss.enabled()||profile.hopping||
+           !profile.coded_mfsk||!profile.tone_samples())return {};
+        const auto tones=satellite_tone_range(profile);
+        // This is a one-sided receive projection, not an assertion about the
+        // FM transmitter's occupied RF bandwidth. The SSB listener sees the
+        // recovered Matrix audio above the FM downlink carrier. Keep the
+        // carrier and its actual audio center explicit in the plotted range.
+        const double center=mode.downlink_hz+(mode.matrix_fm_audio()?profile.transmit_audio_center_hz():0.);
+        return {SatellitePlacementKind::inside,center+tones.low_hz,center+tones.high_hz};
+    }
+    if(mode.matrix_receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0)||
        !std::isfinite(offset)||!std::isfinite(profile.transmit_audio_center_hz())||
        !std::isfinite(matrix_tx_trim_hz(mode,settings))||!profile.tone_samples())return {};
 
@@ -423,13 +501,26 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
                     (chain?chain->rx_lo_hz:0.);
     const double tx=(mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings))/q-(chain?chain->tx_lo_hz:0.);
     const auto center=satellite_audio_hz(mode.uplink_hz+offset);
-    const double rx_dial=std::round(rx-center);
-    const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*center);
+    const double rx_dial=std::round(rx-(mode.matrix_fm_audio()?0.:center));
+    const double tx_dial=mode.matrix_receive_only()?0.:
+        std::round(tx+(mode.matrix_fm_audio()?0.:(mode.inverting?1:-1)*center));
     return {rx_dial,tx_dial,q>0&&std::isfinite(q)&&satellite::civ_dial_hz(rx_dial)&&
-            (mode.receive_only()||satellite::civ_dial_hz(tx_dial)),rx-center};
+            (mode.matrix_receive_only()||satellite::civ_dial_hz(tx_dial)),rx-(mode.matrix_fm_audio()?0.:center)};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
                              const SatelliteSettings& settings,double offset,satellite::UplinkTarget target) {
+    if(mode.matrix_fm()) {
+        if(!satellite_in_bands(mode,settings.bands)||!satellite_channel_in_passband(mode,offset,settings))return 0.;
+        if(!(std::isfinite(settings.watts)&&settings.watts>0&&
+             std::isfinite(settings.fm_max_watts)&&settings.fm_max_watts>0))return 0.;
+        const double station_limit=std::min(150.,settings.fm_max_watts);
+        if(!settings.automatic_power)return std::min(settings.watts,station_limit);
+        if(settings.watts>satellite::satellite_power_limit_threshold_watts)return station_limit;
+        // FM repeaters are single-user and their output does not scale with
+        // input after capture. This is a bounded station setpoint, not a
+        // claim of greater relay output or immunity to overload.
+        return std::min(settings.watts,station_limit);
+    }
     if(!settings.automatic_power)return settings.watts;
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
     if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,settings.bands))return 0;
@@ -445,7 +536,11 @@ double satellite_drive_watts(const satellite::Mode& mode,const satellite::Positi
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
-    if(mode.receive_only())return {};
+    if(mode.matrix_fm()) {
+        const double watts=satellite_drive_watts(mode,up,settings,0.);
+        return path_budget(mode,up,down,settings,watts);
+    }
+    if(mode.matrix_receive_only())return {};
     if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
     const double watts=satellite_drive_watts(mode,up,settings);
     return path_budget(mode,up,down,settings,watts);
@@ -466,9 +561,10 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
+    if(mode.matrix_fm())settings.courtesy=matrix::AveragePower::full;
     if(settings.automatic_courtesy&&satellite::power_sensitive(mode))settings.courtesy=matrix::AveragePower::voice;
     result.courtesy=settings.courtesy;
-    if(mode.receive_only()) {
+    if(mode.matrix_receive_only()) {
         result.cn0_db_hz=result.relay.cn0_db_hz;
         result.plan.limit="Receive-only target has no Matrix relay.";
         return result;
@@ -477,7 +573,8 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     result.relay=path_budget(mode,up,down,settings,result.effective_watts);
     result.cn0_db_hz=result.relay.cn0_db_hz;
     if(!std::isfinite(result.cn0_db_hz)) {
-        result.plan.limit=result.effective_watts>0?"Both stations must have a visible satellite path.":"Transmit power is unavailable.";
+        result.plan.limit=result.relay.fm_repeater?"Uplink below the modeled FM capture threshold.":
+            result.effective_watts>0?"Both stations must have a visible satellite path.":"Transmit power is unavailable.";
         return result;
     }
     auto& in=result.inputs;
@@ -510,7 +607,10 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     // antenna affects pass scheduling, not this reference footprint.
     settings.peer_gain_db.reset();
     settings.indoor_loss_db=0;
-    if(mode.receive_only()||!satellite_in_bands(mode,settings.bands)||
+    if(mode.matrix_fm()) {
+        if(offset!=0.||!satellite_in_bands(mode,settings.bands)||
+           !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
+    } else if(mode.matrix_receive_only()||!satellite_in_bands(mode,settings.bands)||
        !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
 

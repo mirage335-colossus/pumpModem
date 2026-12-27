@@ -1179,6 +1179,105 @@ interruption and Matrix GUI reruns also passed. All 61 cases passed
 across these runs. These are development checks, without on-air testing
 or release qualification.
 
+## Matrix satellite FM replays
+
+On 27 December 2026 the native development build on a Ryzen 5 PRO 5650U
+ran the [conditional relay models](channel-models.md#matrix-satellite-fm-and-limiting-relays).
+These are generated-signal checks. No radio was keyed and no spacecraft
+return was recorded. An orbit, published service name or positive link
+estimate does not establish that the relay can reproduce the waveform.
+
+The `satellite_fm` regression schedules five 10-bit words near the subpoint
+of each built-in orbit at Unix UTC 1797742800. The transmitter and receiver
+are colocated at sea level, with exact orbit knowledge, flat propagation,
+a 50 W VHF setpoint, 0 dBi transmit gain, no indoor loss and 13 dB requested
+reserve. Each replay uses two CPU scoring workers and the ordinary keyed
+Matrix receiver with its five physical quiet slots. Every word and its
+order must match and closure must occur exactly once. Background noise is
+fresh. These are individual checks, not measured delivery probabilities.
+
+| Modeled path | RX gain | Useful forecast C/N₀ | Scheduled DATA | Result |
+|---|---:|---:|---:|---|
+| ISS FM audio | 0 dBi | 53.22 dB-Hz | 25.6 s | Complete, also with a 10 s interior blackout |
+| SO-50 FM audio | 6 dBi | 43.77 dB-Hz | 25.6 s | Complete with timer assumed active |
+| SO-131 limiting Mode 1 | 0 dBi | 46.98 dB-Hz | 25.6 s | Complete with the first 2 s erased for renewal |
+
+SO-50 at **0 dBi RX** in the same geometry did not admit the full page
+with the requested reserve. Raising uplink power once captured cannot repair
+that modeled shortfall. This is a meaningful limitation for omnidirectional
+and indoor paging. A separate fixed-waveform replay passed at the 53 dB-Hz
+uplink threshold with the quoted downlink reserve. Both transports recovered
+through a 24 dB opening fade covering one tenth of DATA. Missing access,
+52.9 dB-Hz uplink, a 3501 Hz tuning error or zero FM deviation produced
+neither a page nor a false closure. The first 1550 Hz audio-center trial
+lost the guarded receiver aperture. The 1650 Hz setting restored matching
+32-tone calendars. The TX scope test excludes the relay's subsequent hang.
+
+`matrix_fm_exciter` compares 1024 keyed projections, 32 symbol intervals at
+each of 32 tone positions, using the sampled discriminator, voice filtering,
+remodulation and upper-sideband extraction with negligible uplink noise.
+At 0.7 playback amplitude the asymmetric and symmetric mean first-sideband
+power fractions were 0.1211 and 0.1173. The average of the per-tone dB
+differences was +0.106 dB. The weakest position retained only 0.0403 of
+total power in either case. Charging 11 dB in Auto allows about 1.8 dB
+beyond the measured **mean** loss. It does not bound each edge tone.
+Using the instantaneous phase-warp coefficients at both endpoints reduced
+a keyed word's cumulative phase discrepancy from 0.713 to 0.580 rad.
+The asymmetry offers a modest advantage in this particular model. It does
+not reproduce the energy concentration of a linear SSB channel.
+
+`satellite_panel_fm`, `satellite_link`, `satellite_transfer`,
+`satellite_rig` and `satellite_monitor` cover opt-in and cancellation,
+power ceilings, separate capture and downlink loss, Doppler direction,
+manual timer isolation, split modes, tone readback and mock PTT restoration.
+The first catalog-wide checks exposed a five-digit synthetic orbit fixture,
+an incomplete tuning-bar pairing and a Legacy QO-100 selection regression.
+The corrected fixtures include the Alpha-5 identity and the shared
+frequency pairing now comes from the catalog. Legacy again admits its
+deliberately receive-only GEO plan.
+
+The Linux `satellite_live_fm` regression initially failed on SO-50.
+Excluding FM-D from the linear PEP workflow had also disabled paired
+USB routing, allowing capture on the host device. The controller now
+retains the direct IC-7100 USB claim independently of the exciter.
+With each of the three repeaters individually pinned, the test starts
+disconnected, attaches a fake CI-V radio and its PCM device, checks a
+single scheduled playback and return to paired capture, then disconnects
+again. Host capture, early keying and repeated playback fail the test.
+
+Live RF deviation, emphasis, effective
+satellite power, squelch, oscillator behavior and SO-131 phase transparency
+remain unmeasured. Use the [operating checks](matrix-satellite.md#matrix-fm-repeater-experiment)
+before considering any live attempt.
+
+### Test coverage and first search progress
+
+The initial Matrix group passed 68 of 69 checks. The remaining
+`gui_matrix` test twice reached its 15 s deadline with both Acoustic
+False Admissions cases still showing “filling receiver”. The focused GUI
+check took 14.29 s when run alone. This existing path had FM disabled.
+The first dated input could contain a minute of samples and the GUI
+received its first searched-time update only after the entire push.
+
+The simulator now divides the first large fixed-tuning coded input after
+the longest acquisition history and two further DATA intervals, rounded to
+a rendering block. It keeps the original rendering and IF processing,
+scores both portions in order and still subtracts the initial fill.
+The focused GUI check took 0.95 s here and the full `gui_matrix` rerun
+passed in 162.23 s with the original deadline. These timings describe
+progress reporting and cancellation, not a throughput gain. The native
+`test_matrix_simulation --false-admissions` check passed for both stimuli.
+Its new five-word test bounds the first scored update relative to actual
+history. A fixed ten-second bound in the initial test was inappropriate
+for the 32-word geometry, whose history alone takes 16.384 s.
+
+After the USB repair the three routing checks, 14 focused satellite
+and waveform checks, and 28 shared contract checks passed. The Linux
+FM routing case was added after the broader run started. After the
+progress change, the relinked `satellite_fm`, `matrix_fm_exciter`,
+`satellite_live_fm` and `gui_matrix_duplex` all passed again. These
+results combine the original run with focused rebuilds and reruns.
+
 ## Matrix tone interleaving and satellite fades, 26 December 2026
 
 Use matching builds for [multiword transmissions](matrix-modem.md#cross-word-interleaving-for-coded-mfsk).

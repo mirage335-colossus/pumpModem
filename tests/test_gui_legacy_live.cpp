@@ -722,6 +722,12 @@ void satellite_navigation() {
           "manual SO-50 tone did not pin the target and release GEO ownership");
     app.select(sat(F::legacy_sat_target),"auto");
     check(app.field(F::legacy_sat_operation).selected=="fm","SO-50 timer tone leaked into automatic FM");
+    app.select(sat(F::legacy_sat_target),target(101101));
+    check(app.field(F::legacy_sat_operation).selected=="fm"&&
+          app.field(F::legacy_sat_detail).text.find("Legacy monitor only")!=std::string::npos&&
+          !app.enabled(C::legacy_transmit),
+          "SO-131 was not presented as receive-only in Legacy");
+    app.select(sat(F::legacy_sat_target),"auto");
     check(app.field(F::legacy_sat_target).selected=="auto","Could not switch from a preset to automatic passes");
     app.select(sat(F::legacy_sat_minimum),"20");
     app.select(sat(F::legacy_sat_power),"0.5");

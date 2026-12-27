@@ -41,20 +41,22 @@ int main() {
         {"RS-44 V/u",44909}, {"JO-97 U/v",43803}, {"QO-100 NB",43700},
         {"AO-7 A",7530}, {"AO-7 B",7530}, {"AO-73 U/v",39444},
         {"FO-29 V/u",24278}, {"TO-108 U/v",44881}, {"LASARsat CW",62391},
-        {"SO-50 FM",27607}, {"ISS FM",25544}
+        {"SO-50 FM",27607}, {"ISS FM",25544}, {"SO-131 / UNNE-1B FM",101101}
     };
     const std::map<int, std::pair<double,double>> centers{
         {44909,{145965000,435640000}}, {43803,{435110000,145865000}},
         {43700,{2400250000.0,10489750000.0}}, {39444,{435140000,145960000}},
         {24278,{145950000,435850000}}, {44881,{435280000,145925000}}
     };
-    if (modes.size() != expected.size() || elements.size() != 12 || !elements.contains(59112) || !elements.contains(101098)) return 1;
+    if (modes.size() != expected.size() || elements.size() != 13 || !elements.contains(59112) ||
+        !elements.contains(101098) || !elements.contains(101101)) return 1;
     const std::map<std::string_view, std::pair<double,double>> widths_and_beacons{
         {"RS-44 V/u",{60000,435605000}}, {"JO-97 U/v",{20000,0}},
         {"QO-100 NB",{500000,10489500000.0}}, {"AO-7 A",{100000,29502000}},
         {"AO-7 B",{50000,145977500}}, {"AO-73 U/v",{20000,145935000}},
         {"FO-29 V/u",{100000,435795000}}, {"TO-108 U/v",{20000,145910000}},
-        {"LASARsat CW",{0,436925000}}, {"SO-50 FM",{0,0}}, {"ISS FM",{0,0}}
+        {"LASARsat CW",{0,436925000}}, {"SO-50 FM",{0,0}}, {"ISS FM",{0,0}},
+        {"SO-131 / UNNE-1B FM",{0,0}}
     };
     std::set<std::string_view> names;
     // SONATE-2 and AO-129 have only Tunnel profiles. The ISS is shared.
@@ -66,12 +68,17 @@ int main() {
             !std::isfinite(m.uplink_hz) || !std::isfinite(m.downlink_hz) ||
             !std::isfinite(m.bandwidth_hz) || m.downlink_hz <= 0 || m.advisory.empty()) return 2;
         if (m.beacon_only != (m.norad == 62391)) return 2;
-        if (m.fm_only != (m.norad==27607||m.norad==25544)) return 2;
+        if (m.fm_only != (m.norad==27607||m.norad==25544||m.norad==101101)) return 2;
         if (m.fm_only) {
-            if (m.uplink_hz || m.inverting || m.downlink_hz!=(m.norad==27607?436795000:437800000))return 2;
+            const double uplink=m.norad==27607?145850000:m.norad==25544?145990000:145925000;
+            const double downlink=m.norad==27607?436795000:m.norad==25544?437800000:436888000;
+            const bool audio=m.norad!=101101;
+            if (m.uplink_hz!=uplink || m.bandwidth_hz || m.inverting || m.downlink_hz!=downlink ||
+                !m.receive_only() || !m.matrix_fm() || m.matrix_fm_audio()!=audio ||
+                m.matrix_receive_only()) return 2;
         } else if (m.beacon_only) {
             if (m.uplink_hz != 0 || m.bandwidth_hz != 0 || m.inverting ||
-                m.downlink_hz != m.beacon_hz) return 2;
+                m.downlink_hz != m.beacon_hz || !m.matrix_receive_only()) return 2;
         } else if (m.uplink_hz <= 0 || m.bandwidth_hz <= 0) return 2;
         const auto [width, beacon] = widths_and_beacons.at(m.name);
         if (m.bandwidth_hz != width || m.beacon_hz != beacon) return 8;
@@ -88,6 +95,9 @@ int main() {
         if (m.name == "AO-7 B" &&
             (!m.inverting || m.uplink_hz != 432150000 || m.downlink_hz != 145950000)) return 5;
         if (m.name == "QO-100 NB" && m.inverting) return 6;
+        if (!m.fm_only && (m.matrix_fm() || m.matrix_fm_audio() ||
+                           (m.beacon_only != m.matrix_receive_only()))) return 15;
+        if (m.norad==101101 && m.name!="SO-131 / UNNE-1B FM") return 16;
         used.insert(m.norad);
     }
     for (const auto& [id, tle] : elements) {

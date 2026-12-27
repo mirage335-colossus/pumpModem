@@ -130,7 +130,7 @@ public:
                   double radius,double word_seconds,double excess_hz,double utc,
                   unsigned depth=1,bool completing_rx=false) {
         const auto modes=satellite::catalog();
-        if(i>=modes.size()||modes[i].geostationary()||modes[i].receive_only()||
+        if(i>=modes.size()||modes[i].geostationary()||modes[i].matrix_receive_only()||
            !std::isfinite(utc)||!std::isfinite(reference)||!std::isfinite(carrier)||
            !std::isfinite(excess_hz)||!std::isfinite(word_seconds)||word_seconds<=0||
            !std::isfinite(radius)||radius<100.||radius>1000.) {

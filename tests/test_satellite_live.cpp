@@ -451,7 +451,7 @@ void receding_live_receiver(bool shared) {
     tx_radio.reset();
 }
 
-void one_click_live_message(ClickStart start) {
+void one_click_live_message(ClickStart start,std::size_t index=0) {
     using namespace datapump;
     using namespace datapump::satellite;
     using namespace datapump::gui::matrix_ui;
@@ -465,9 +465,10 @@ void one_click_live_message(ClickStart start) {
     auto hardware=fake_hardware(moving);
     const auto utc=std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    const auto elements=builtin_elements().at(44909);
+    const auto& mode=catalog()[index];
+    const auto elements=builtin_elements().at(mode.norad);
     const auto point=Orbit(elements.line1,elements.line2).at(utc+5.,{});
-    check(point.has_value(),"No RS-44 fixture geometry");
+    check(point.has_value(),"No live fixture geometry");
     Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},{},hardware);
     controller.selected(true);
     const auto console_power=controller.field(F::matrix_radio_fsk).text;
@@ -484,8 +485,10 @@ void one_click_live_message(ClickStart start) {
     controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
     controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
     controller.activate(C::satellite_set_site);
-    controller.select(F::satellite_target,"mode-0");
-    controller.select(F::satellite_gain,"0");
+    const auto target="mode-"+std::to_string(index);
+    if(mode.matrix_fm())controller.select(F::satellite_list,target);
+    controller.select(F::satellite_target,target);
+    controller.select(F::satellite_gain,mode.matrix_fm()?"13":"0");
     controller.select(F::satellite_margin,"8");
     controller.edit(F::matrix_message_text,"e");
     const auto report=[&] {
@@ -494,6 +497,7 @@ void one_click_live_message(ClickStart start) {
     const auto require=[&](bool ok,const char* message) {
         if(!ok)throw std::runtime_error(std::string(message)+" · "+report());
     };
+    require(controller.field(F::satellite_target).selected==target,"Requested satellite is not pinned");
     require(controller.field(F::satellite_operation).selected=="track"&&!controller.transmitting()&&
             !controller.enabled(C::matrix_cancel)&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
             "Satellite did not start in receive-only Matrix tracking");
@@ -540,7 +544,6 @@ void one_click_live_message(ClickStart start) {
     // Before polling can launch the queued message, identify its public
     // one-word waveform from the duration shown to the operator. This
     // accepts a shorter calendar when a full target cannot fit.
-    const auto& mode=catalog()[0];
     const auto plans=pass_receive_plans(mode,mode.uplink_hz+matrix_channel(mode).offset_hz,
                                         SatelliteSettings{.margin_db=8,.fill_pass=true});
     const auto& banner=controller.field(F::satellite_tx_plan).text;
@@ -552,7 +555,7 @@ void one_click_live_message(ClickStart start) {
         require(!frames,"Ambiguous scheduled DATA duration");
         frames=plan.profile.audio_samples(plan.profile.block_samples());
     }
-    require(frames>0,"Scheduled DATA does not match a public RS-44 calendar");
+    require(frames>0,"Scheduled DATA does not match a public satellite calendar");
     expected_playback_frames=frames;
     controller.edit(F::matrix_message_text,"changed");
     require(draft_locked("e"),"Scheduled message accepted an edit");
@@ -564,6 +567,8 @@ void one_click_live_message(ClickStart start) {
         }
         require(!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
                 "Radio keyed before USB became available");
+        require(controller.using_device()&&controller.radio_audio()==""&&!active&&!unexpected_capture,
+                "Unpaired radio released its claim or fell back to host audio");
         fixture_usb_available=true;
     }
     if(start==ClickStart::failed_open) {
@@ -593,6 +598,19 @@ void one_click_live_message(ClickStart start) {
     },"One-click transmission did not complete");
     require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
             "One-click message did not play once and return to RX");
+    if(mode.matrix_fm()) {
+        wait_for(controller,[&]{return controller.radio_audio()=="fake-output"&&active==1&&
+            controller.listening();},"FM playback did not return to paired USB capture");
+        fixture_usb_available=false;
+        wait_for(controller,[&]{return controller.radio_audio()==""&&active==0;},
+                 "Disconnected FM radio retained the paired PCM");
+        require(controller.using_device()&&!unexpected_capture&&!keyed()&&output_attempts==initial_outputs+1,
+                "FM radio disconnect opened host audio or retried TX");
+        controller.close();
+        wait_for(controller,[&]{return controller.ready_to_close();},"FM test did not close");
+        tx_radio.reset();
+        return;
+    }
     require(controller.field(F::matrix_message_text).text.empty()&&
             !controller.field(F::satellite_queued_message).visible&&controller.field(F::satellite_queued_message).text.empty(),
             "Completed playback retained the scheduled draft");
@@ -896,7 +914,7 @@ void controlled_playback() {
     tx_radio.reset();
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
         // Avoid reading an operator's saved prediction files during the test.
         const auto root=(std::filesystem::temp_directory_path()/
@@ -915,6 +933,18 @@ int main() {
 #endif
         const auto local=datapump::satellite::prediction_directory().lexically_relative(root);
         check(!local.empty()&&*local.begin()!="..","test predictions are outside the isolated root");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if(argc==2&&std::string_view(argv[1])=="--fm") {
+            for(const auto i:{9u,10u,11u}) {
+                check(datapump::satellite::catalog()[i].matrix_fm(),"Missing FM fixture");
+                one_click_live_message(ClickStart::connecting,i);
+            }
+            std::cout<<"FM repeater USB routing and one-click playback passed\n";
+            return 0;
+        }
+#else
+        (void)argc;(void)argv;
+#endif
         datapump::gui::matrix_ui::Controller controller([]{return true;});
         controller.selected(true);
         // Manual must be selected before any satellite operation is enabled.

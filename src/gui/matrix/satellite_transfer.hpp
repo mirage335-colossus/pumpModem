@@ -41,6 +41,9 @@ struct SatelliteTransfer {
     double residual_hz=0;
     SatelliteSchedule schedule=SatelliteSchedule::simulated;
     std::vector<matrix::SimulationFrequency> frequencies{};
+    // Residual first-hop Doppler at the relay. FM audio repeaters remodulate
+    // their downlink, so this must never be folded into the ground RX path.
+    double uplink_error_hz=0;
     std::optional<satellite::CourtesyOverlap> affected{};
     std::vector<matrix::SimulationInterval> full_drive_intervals{};
     // Hard end of the forecast interval, including any live launch slack.

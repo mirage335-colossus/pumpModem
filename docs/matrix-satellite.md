@@ -1,7 +1,8 @@
 # Matrix Satellite operating guide
 
 The Satellite tab predicts passes and configures Matrix for a selected linear
-transponder. It also supports passive receive searches with one radio. The
+transponder or an explicitly enabled experimental FM-repeater path. It also
+supports passive receive searches with one radio. The
 catalog and initial orbital elements are built in. Data Pump does not contact
 an orbital-data service or launch Gpredict. Use locally supplied files or paste
 elements in **Satellite Predictions → Files**. The [research notes](../_ref/satellite/Astra-6.3/README.md)
@@ -14,6 +15,62 @@ before assessing the path. The receiver can be entirely passive.
 [One-way operation](security.md#one-way-transfers) rules out automatic
 delivery reports and retries. For an attended field test, see
 [power decisions during a pass](#power-decisions-during-a-pass).
+
+### Matrix FM repeater experiment
+
+In the LEO list, scroll to **FM repeaters** and enable each wanted row
+individually. **ISS FM**, **SO-50 FM** and **SO-131 / UNNE-1B FM** start
+off every day, including Wednesday. Only enabled FM rows appear in the
+target selector or enter Auto scheduling. Each offers one shared channel
+with no user-set frequency offset or hopping. The on-air data remains
+keyed, interleaved Matrix FSK. The automatic plan targets about 25 seconds
+of DATA, subject to complete word groups, the link reserve and the pass.
+Both ends must enable the same repeater. Five scored quiet slots close a
+satellite message.
+
+| Repeater | Uplink MHz | Downlink MHz | Setup and checks |
+|---|---:|---:|---|
+| ISS | 145.990 | 437.800 | FM-D with 67.0 Hz access, USB-D receive. Verify ARISS mode and operations. |
+| SO-50 | 145.850 | 436.795 | FM-D with 67.0 Hz access, USB-D receive. Confirm its ten-minute timer is active first. A separate two-second 74.4 Hz activation is required for a dormant timer. |
+| SO-131 / UNNE-1B | 145.925 | 436.888 | Experimental USB-D both ways, no subtone. Requires active, non-regenerative Mode 1 and a compatible transfer function. |
+
+These are spacecraft carrier frequencies. Doppler shifts the actual dials.
+For ISS and SO-50 the IC-7100 uses split USB-D receive and FM-D transmit.
+Choose **PTT → Auto** or **CI-V** for controlled Matrix messages. The radio
+generates the access tone. The asymmetric
+exciter shapes the DATA audio. The receiver looks above the FM carrier,
+centered at 1650 Hz audio. The SO-131 experiment instead offsets both USB
+dials to put the Matrix center on the nominal RF pair.
+
+**Check channel availability and operator permission before transmitting.**
+The [AMSAT FM list](https://www.amsat.org/live-fm-satellites/) and
+[ARISS station information](https://www.ariss.org/contact-the-iss.html)
+describe voice service. Neither the presence of an orbit record nor an open
+squelch establishes permission for Matrix data.
+
+For a cold SO-50 timer, enable and pin its row, then select
+**SO-50 · arm tone 74.4 Hz** during a visible pass. This sets the split for
+manual microphone PTT and blocks Matrix scheduling. If needed, hold PTT
+for two seconds, release it, then choose **Track Matrix** to restore 67 Hz
+FM-D access and USB-D reception. No arming carrier is sent automatically.
+
+The [AMSAT-EA operating overview](https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf)
+distinguishes non-regenerative FM/FSK/AFSK Mode 1 from regenerative FSK
+Mode 2. The [designation announcement](https://site.amsat-f.org/2026/11/15/unne-1b-et-hades-l-recoivent-les-designations-so-131-et-so-132-premiers-contacts-confirmes-via-le-relais-de-unne-1b/)
+identifies UNNE-1B as SO-131. The AMSAT FM list describes Wednesday FSK
+operation. Confirm the current mode and schedule.
+Transparent USB operation remains an unverified hypothesis.
+
+**Auto power** requests the station maximum up to 150 W. The controlled
+IC-7100 limit for these three VHF uplinks is [50 W](https://www.icomjapan.com/lineup/products/129/).
+Lower explicit ceilings
+remain in force. Manual dials use the declared wattage for planning.
+The forecast distinguishes uplink capture from the assumed fixed downlink
+EIRP of 5 W for ISS or 0.25 W for SO-50 and SO-131. Extra uplink power
+cannot remedy downlink loss after capture in this model. The estimates do
+not establish delivered power, immunity to overload or successful access.
+Check the return signal and follow the operator's power guidance.
+See [simulation assumptions and limits](channel-models.md#matrix-satellite-fm-and-limiting-relays).
 
 ## Work on the Satellite tab
 
@@ -209,10 +266,13 @@ and transfer checks still account for changing spacecraft conditions.
 
 Faint rings indicate disabled LEO targets in the selected range.
 A target marked **Needs converter** stays available for selection without
-an FSK range or a message duration. A receive-only target has no FSK ring.
-**Linear SSB only** is the default in both views. **All satellites**
-adds receive-only markers and tracks within the chosen orbit, including when reviewing history.
-The filter leaves listening and selection unchanged.
+an FSK range or a message duration. **FM repeaters** are a separate
+single-channel list group; an enabled FM target can show a modeled ring and
+duration. This is only a link estimate, not a guarantee that the shared
+repeater is available. **Matrix relays** is the default in both views.
+**All satellites** adds receive-reference markers and tracks within the
+chosen orbit, including when reviewing history. The filter leaves listening
+and selection unchanged.
 
 Use **Pass and radio** to check your actual link. The ring estimates the
 outer limit for comparable equipment. Even inside it, a radio power step,
@@ -221,15 +281,14 @@ in a pass can prevent a complete transfer. The [coverage calculation](../_ref/sa
 explains the reference stations and the separate checks for a real pass.
 
 In **LEO only**, the **Receive only** section stays at the bottom of the
-list with either map filter. Select **LASARsat CW** as the target to follow its 436.925 MHz
-beacon. It can help check reception and Doppler tracking. It has no Matrix
-uplink or message duration. **SO-50 FM** and **ISS FM** monitor 436.795 and
-437.800 MHz respectively. These are [FM repeaters](../_ref/satellite/Astra-6.3/fm-receive-targets.md).
-The narrow USB-D receiver can pick up a carrier or parts of the modulation
-as a tone or distorted sound. Yellow power evidence cannot identify a
-repeater. Use an FM receiver and suitable bandwidth for speech. Neither entry
-produces FT reports, orbit corrections or a Matrix path. Simulated CW and
-FM timing and strength are illustrative.
+list with either map filter. Select **LASARsat CW** as the target to follow
+its 436.925 MHz beacon. It can help check reception and Doppler tracking. It
+has no Matrix uplink or message duration. The three FM entries have their own
+**FM repeaters** group and require individual opt-in. Passive survey visits
+still use the narrow USB-D path and may show a carrier or parts of modulation;
+that is not FM voice demodulation or proof of Matrix delivery. The separate
+Matrix FM experiment is described above. Simulated beacon and FM timing and
+strength are illustrative.
 
 The view selector below the map starts at **2D map**. In **Full Map and Coordinates**
 this flat view can stretch the 2:1 map by up to 50% along either axis.
@@ -594,8 +653,10 @@ The receive decisions never trigger a reply, retry or power change.
 TO-108 also retains its cycle. The more demanding of those two cases
 determines the allowance. **Off** selects the uninterrupted planning
 baseline. Simulation still applies the physical fades and TO-108 cycle.
-GEO uses its separate converter and frequency reference settings. Neither
-FM nor beacon-only targets enter Matrix scheduling.
+GEO uses its separate converter and frequency reference settings. Beacon-only
+targets remain receive-only. The three cataloged FM targets use the explicit
+single-channel experimental path described above; unsupported FM catalog
+entries and beacon-only targets remain receive-only.
 
 The [TO-108 operating report](https://www.amsat.org/two-way-satellites/to-108/)
 describes roughly two seconds on and five off. A 56 s floor alone
@@ -1850,8 +1911,10 @@ needle stays put. An unavailable estimate leaves just the preset.
 The display clips shading at each continuous passband edge.
 
 On Matrix, select **FT4/8** for an FT receive survey or a beacon for
-reference reception. FM positions are receive-only here. In **Listen
-only**, a passband click moves the receive survey. In **Track Matrix**,
+reference reception. The FM markers describe nominal FM carrier positions;
+passive survey remains receive-only. The explicitly selected Matrix FM path
+uses its own fixed single-channel plan. In **Listen only**, a passband click
+moves the receive survey. In **Track Matrix**,
 an interior passband click can also change the paired Matrix channel for
 that target. An edge position without room for the signal returns to
 listening. Click **Matrix** to restore the standard channel and **Track

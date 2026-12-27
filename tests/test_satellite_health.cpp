@@ -152,8 +152,42 @@ void loading() {
     state.relay=false;
     check(!std::isfinite(quote().cn0_db_hz),"failed relay has usable output");
 }
+void matrix_fm_envelopes() {
+    for(const auto& m:catalog())if(m.matrix_fm()) {
+        auto orbit=elements(m.norad);
+        const auto base=matrix_spacecraft_state(orbit,m,epoch,reference,RelayView::instantaneous);
+        check(base.relay&&base.service==Service::active&&!base.beacon&&!base.dynamic&&base.fade_db==0,
+              "conditional FM reference is not available for an observed pass");
+        check(spacecraft_state(orbit,m,epoch,reference).service==Service::intermittent&&
+              !spacecraft_state(orbit,m,epoch,reference).relay,
+              "shared satellite model changed FM receive-only behavior");
+        check(matrix_spacecraft_covers(orbit,m,epoch,120,reference,RelayView::powered),
+              "conditional FM reservation rejected a visible reference pass");
+        unsigned busy=0,telemetry=0,typical_fades=0,stress_fades=0;
+        for(int i=0;i<360;++i) {
+            const double t=epoch+i*10.;
+            const auto ordinary=matrix_spacecraft_state(orbit,m,t,typical,RelayView::instantaneous);
+            const auto severe=matrix_spacecraft_state(orbit,m,t,stressed,RelayView::instantaneous);
+            check(std::isfinite(ordinary.fade_db)&&ordinary.fade_db<=0&&ordinary.fade_db>=-8&&
+                  std::isfinite(severe.fade_db)&&severe.fade_db<=0&&severe.fade_db>=-20,
+                  "FM fade left its declared stress envelope");
+            typical_fades+=ordinary.fade_db<-.01;
+            stress_fades+=severe.fade_db<ordinary.fade_db-.01;
+            busy+=!ordinary.relay;
+            telemetry+=severe.service==Service::telemetry;
+            check(matrix_spacecraft_state(orbit,m,t,stressed,RelayView::powered).relay,
+                  "reservation included synthetic FM competition");
+        }
+        check(typical_fades>0&&stress_fades>0&&busy>0&&busy<340,
+              "FM engineering scenarios lost smooth fades or single-channel occupancy");
+        if(m.norad==101101)
+            check(telemetry>0,"SO-131 lost its separately labeled synthetic telemetry interruption");
+        check(matrix_spacecraft_covers(orbit,m,epoch+1,15,typical,RelayView::powered),
+              "powered FM reservation followed the transient competition schedule");
+    }
+}
 }
 int main() try {
-    scenarios();service();contrasts();loading();
+    scenarios();service();contrasts();loading();matrix_fm_envelopes();
     std::cout<<"Satellite health checks passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

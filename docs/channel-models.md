@@ -298,6 +298,59 @@ Offline `--fm-expected` runs support generated attachments up to 5 MiB and
 muted gap through the FM fixture removes modulation for the selected interval
 while the modeled RF carrier and configured noise continue.
 
+### Matrix satellite FM and limiting relays
+
+The [Matrix FM controls](matrix-satellite.md#matrix-fm-repeater-experiment)
+are an experimental fallback. A recovered symbol must survive the selected
+physical path and the ordinary Matrix receiver. Seeing energy near the
+expected beat frequency is insufficient.
+
+* **ISS FM and SO-50.** At 48 kHz, the exciter derives instantaneous keyed
+  phase from both quadratures of the canonical Matrix DATA waveform. It
+  differentiates a phase function with a fundamental and a second harmonic.
+  The second harmonic tapers out between 1150 and 1350 Hz. Each endpoint
+  uses its own modulation indices so keyed transitions and playback buffer
+  boundaries preserve the same phase trajectory. The steady-tone design
+  uses a 2300 Hz reference limit and clamps transitions at 2500 Hz before
+  applying the same 0.7 amplitude as live playback. Actual RF deviation
+  depends on the radio, input level and filtering.
+* **Sampled relay.** The model adds 67 Hz access modulation and noisy
+  complex uplink samples, filters at IF, limits through phase detection,
+  discriminates, filters the audio at 300 and 2750 Hz and remodulates a
+  constant-envelope carrier. It extracts the upper sideband around 1650 Hz
+  with a 433-tap FIR before decimating to 8 kHz. This is a roughly 2.4 kHz
+  receive window. The FM emission itself is wider. The link quote reserves
+  11 dB for sideband selection and implementation loss. Sampled remodulation
+  starts from total output power and determines the actual retained fraction
+  once. It never normalizes individual symbols to unit received power.
+* **SO-131 / UNNE-1B.** The experimental Mode 1 model adds uplink noise and
+  limits the direct RF envelope while preserving its phase. It retains a
+  3 dB implementation allowance. A two-second gap at each UTC minute
+  boundary models uncertain squelch renewal. This delay is an engineering
+  assumption. A relay that regenerates packet bits or demodulates the
+  signal differently can fail this experiment.
+* **Access and fading.** The reference assumes the appropriate operating
+  mode and access timer are active. The sampled gate requires access, at
+  least 53 dB-Hz uplink C/N₀ and at most 3500 Hz residual uplink error.
+  These cutoffs approximate acquisition. They are not measured squelch
+  specifications. A muted audio interval leaves RF on. A blocked relay
+  removes the wanted downlink entirely. Typical and stressed cases add
+  synthetic 10-second contention intervals, SO-131 telemetry gaps and
+  receive fades reaching up to 8 and 20 dB respectively. The simulator
+  still applies the configured propagation, downlink frequency trajectory,
+  receiver noise and physical quiet-slot completion.
+* **Resource use.** The CPU renders this nonlinear, chronological relay
+  once, retaining the resulting IQ for delayed paths. The workspace quote
+  includes those samples and processing scratch. The source duration is
+  bounded at two hours. The chosen receiver scoring backend remains in
+  effect. Transmitter scope rows end with DATA even if the simulated FM
+  carrier hangs for another 120 ms.
+
+The fixture omits station-specific equalization, real squelch decoding,
+capture against a second modulated carrier, AGC history and a measured
+spacecraft transfer function. See the [native replay results](validation.md#matrix-satellite-fm-replays)
+for the geometries and interpretation limits.
+
 ### Fast FSK
 
 The shared

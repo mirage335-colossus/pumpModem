@@ -27,11 +27,24 @@ using Steady = std::chrono::steady_clock;
 double utc_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
+constexpr bool fsk_data_profile(RigProfile profile) {
+    return profile==RigProfile::data||profile==RigProfile::matrix_fm_data;
+}
+// This profile is deliberately narrow: wide USB-D reception, a 67 Hz
+// repeater access tone on the FM-D uplink, and CI-V PTT only.  In
+// particular, a receive-only survey or externally keyed split must never
+// inherit the Matrix FM playback authorization.
+bool valid_matrix_fm_data(const RigPlan& p) {
+    return p.profile==RigProfile::matrix_fm_data&&!p.receive_only&&!p.operator_ptt&&!p.tx_lsb&&
+        p.wide_rx&&p.tone_tenths_hz==670&&p.tx_power_watts&&
+        std::isfinite(*p.tx_power_watts)&&*p.tx_power_watts>0;
+}
 bool valid(RigPlan p,bool automatic) {
     // A manually tuned station may monitor the actual 10 GHz downlink.
     const auto dial=[automatic](double hz) {
         return automatic?civ_dial_hz(hz):std::isfinite(hz)&&hz>0&&hz<=1e11;
     };
+    if(p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))return false;
     return dial(p.rx_dial_hz)&&(p.receive_only||(p.profile!=RigProfile::quiet&&dial(p.tx_dial_hz)));
 }
 bool same(RigPlan a,RigPlan b) {
@@ -164,7 +177,8 @@ struct Monitor::Impl {
     }
     bool acknowledged_power(std::size_t index,double watts) const {
         return std::isfinite(watts)&&watts>0&&requested&&automatic&&ready&&
-            !radio_failed&&!detector_failed&&mode==index&&applied.profile==RigProfile::data&&
+            !radio_failed&&!detector_failed&&mode==index&&fsk_data_profile(applied.profile)&&
+            (applied.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(applied))&&
             !applied.receive_only&&!applied.operator_ptt&&usb_mod.value_or(0)&&
             applied.tx_power_watts&&*applied.tx_power_watts>0&&*applied.tx_power_watts<=watts;
     }
@@ -378,7 +392,7 @@ struct Monitor::Impl {
                         verify_done=verification;
                         if(!error.empty())tx_error=error;
                         else if(!rig->usb_mod_level().value_or(0))tx_error="IC-7100 USB MOD level is muted";
-                        else if((plan.profile==RigProfile::data||console_data(plan.profile))&&requested&&automatic&&
+                        else if((fsk_data_profile(plan.profile)||console_data(plan.profile))&&requested&&automatic&&
                            !detector_failed&&!radio_failed&&!closing&&window==this_window) {
                             matrix.reset();
                             transmitting=true;
@@ -688,7 +702,9 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
         probe!=s.center_probe;
     if((s.transmitting||s.key_actions)&&
         (console_profile(p.profile)||console_profile(s.desired.profile) ? new_window :
-            (p.profile!=RigProfile::data||p.receive_only||p.operator_ptt||p.wide_rx!=s.desired.wide_rx))) {
+            (!fsk_data_profile(p.profile)||p.receive_only||p.operator_ptt||
+             (p.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(p))||
+             p.wide_rx!=s.desired.wide_rx))) {
         s.transmitting=false;
         s.tx_error="Playback stopped for a radio profile or dial change";
     }
@@ -701,7 +717,8 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     // A Matrix model is supplied only by the current controlled tracking
     // owner. Keep its own timestamp even when the rounded CI-V dial is unchanged.
     const double now=utc_now();
-    if(matrix_dial_hz&&automatic&&p.profile==RigProfile::data&&!s.transmitting&&
+    if(matrix_dial_hz&&automatic&&fsk_data_profile(p.profile)&&
+       (p.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(p))&&!s.transmitting&&
        !s.external_ptt&&!s.key_actions&&!s.tx_fault&&!s.detector_failed&&!s.radio_failed) {
         s.matrix.model(beacon_utc,*matrix_dial_hz,dial_slope,now);
         if(s.ready&&s.radio_owned&&!s.radio_busy&&!s.matrix.has_dial()&&
@@ -738,7 +755,9 @@ audio::ReceiveTuning Monitor::matrix_tuning(std::weak_ptr<Monitor> radio) {
            !s.requested||!s.automatic||!s.ready||!s.radio_owned||s.closing||
            s.tx_fault||s.radio_failed||s.detector_failed||s.transmitting||
            s.external_ptt||s.key_actions||s.verify_request!=s.verify_done||
-           s.applied.profile!=RigProfile::data||utc<std::max(s.listen_after,s.ft_after))return {};
+           !fsk_data_profile(s.applied.profile)||
+           (s.applied.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(s.applied))||
+           utc<std::max(s.listen_after,s.ft_after))return {};
         return s.matrix.segment(utc);
     };
 }
@@ -831,7 +850,9 @@ bool Monitor::verify_transmit(std::size_t mode,std::optional<double> watts,bool 
         if(!watts)return console_data(p.profile)&&!p.tx_power_watts&&
             std::round(p.rx_dial_hz)==std::round(p.tx_dial_hz)&&
             p.tx_lsb==(p.profile==RigProfile::console_lsb);
-        return p.profile==RigProfile::data&&std::isfinite(*watts)&&*watts>0&&
+        return fsk_data_profile(p.profile)&&
+            (p.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(p))&&
+            std::isfinite(*watts)&&*watts>0&&
             p.tx_power_watts&&*p.tx_power_watts>0&&*p.tx_power_watts<=*watts;
     };
     if(!s.requested||!s.automatic||s.external_ptt||s.key_actions||!eligible(s.desired)||
@@ -856,7 +877,9 @@ bool Monitor::key_transmit(TransmitKeying keying,std::stop_token stop,std::funct
     if(stop.stop_requested()||!s.transmitting||!s.ready||!s.requested||!s.automatic||
        s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
        !s.usb_mod.value_or(0)||s.desired.profile!=s.applied.profile||
-       (s.applied.profile!=RigProfile::data&&
+       (s.applied.profile==RigProfile::matrix_fm_data&&
+        (keying!=TransmitKeying::civ||!valid_matrix_fm_data(s.applied)))||
+       (!fsk_data_profile(s.applied.profile)&&
         (!console_data(s.applied.profile)||keying!=TransmitKeying::civ||!same(s.desired,s.applied)))||
        s.key_actions||s.tx_fault||s.radio_failed||s.detector_failed||s.closing)return false;
     const auto ticket=++s.key_ticket;
@@ -894,7 +917,8 @@ bool Monitor::transmit_ready() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
     return s.transmitting&&s.ready&&s.requested&&!s.tx_fault&&!s.radio_failed&&!s.detector_failed&&!s.closing&&
-        (s.applied.profile==RigProfile::data||console_data(s.applied.profile))&&
+        (fsk_data_profile(s.applied.profile)||console_data(s.applied.profile))&&
+        (s.applied.profile!=RigProfile::matrix_fm_data||valid_matrix_fm_data(s.applied))&&
         (!s.key_actions||(!s.keyed&&Steady::now()<s.manual_deadline)||
          (s.keyed&&Steady::now()<s.lease));
 }
@@ -936,7 +960,10 @@ void Monitor::transmitting(bool active) {
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
     if(active&&(s.external_ptt||s.desired.receive_only||s.applied.receive_only||s.desired.operator_ptt||s.applied.operator_ptt||
-       (s.automatic&&s.usb_mod==0)||s.desired.profile!=RigProfile::data||s.applied.profile!=RigProfile::data))return;
+       (s.automatic&&s.usb_mod==0)||!fsk_data_profile(s.desired.profile)||
+       !fsk_data_profile(s.applied.profile)||
+       (s.desired.profile==RigProfile::matrix_fm_data&&
+        (!valid_matrix_fm_data(s.desired)||!valid_matrix_fm_data(s.applied)))))return;
     if(active&&!s.transmitting) {
         s.matrix.reset();
         s.extended_meters=false;
@@ -1033,7 +1060,8 @@ std::optional<unsigned> Monitor::usb_mod_level() const {
     const auto& s=*impl_;
     std::lock_guard lock(s.mutex);
     if(!s.ready||!s.automatic||!s.requested||s.applied.receive_only||s.radio_failed||
-       (s.applied.profile!=RigProfile::data&&!console_data(s.applied.profile)))return {};
+       (!fsk_data_profile(s.applied.profile)&&!console_data(s.applied.profile))||
+       (s.applied.profile==RigProfile::matrix_fm_data&&!valid_matrix_fm_data(s.applied)))return {};
     return s.usb_mod;
 }
 std::optional<unsigned> Monitor::rf_power_level() const {

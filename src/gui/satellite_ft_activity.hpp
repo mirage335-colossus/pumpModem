@@ -22,6 +22,7 @@ inline constexpr FtActivity public_ft_activity(int norad) {
     case 62391: // LASARsat CW
     case 27607: // SO-50 FM
     case 25544: // ISS voice/packet
+    case 101101: // SO-131 / UNNE-1B FM/FSK repeater
     case 59112: // SONATE-2 APRS
     case 101098:return {"FT N/A"}; // AO-129 CCSDS
     default:return {"FT ?"};

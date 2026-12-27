@@ -198,7 +198,12 @@ void crowded_blind_sweep() {
         if(mode.geostationary())continue;
         allowed.push_back(i);
         const int id=mode.norad;
-        const auto orbit=Orbit::from_mean_elements(id,epoch,82.,180.,.002,70.,290.,14.2);
+        // This loop covers the complete catalog, including Alpha-5 NORAD
+        // identities. from_mean_elements intentionally accepts only the
+        // five-digit temporary-ID range; this is synthetic received geometry,
+        // so use the explicit observed-elements API for every catalog ID.
+        const auto orbit=Orbit::from_observed_elements(id,epoch,
+            {82.,180.,.002,70.,290.,14.2},0.);
         s.data.elements[id]=orbit.tle(id);
         s.orbits.insert_or_assign(id,Orbit(s.data.elements.at(id)));
     }

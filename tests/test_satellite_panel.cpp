@@ -388,11 +388,29 @@ void model() {
     panel.poll(utc,true,false,false);
     auto& rows=get(F::satellite_list).records;
     const auto section=std::ranges::find(rows,"receive-only",&ui::Record::id);
-    check(rows.size()==catalog().size()&&section!=rows.end()&&!section->enabled&&
+    const auto fm=std::ranges::find(rows,"fm-repeaters",&ui::Record::id);
+    check(rows.size()==catalog().size()+1&&section!=rows.end()&&!section->enabled&&
+          fm!=rows.end()&&!fm->enabled&&fm->cells.front().text.find("single shared channel")!=std::string::npos&&
           mode_row(rows,8).cells[1].text.find("LASARsat")!=std::string::npos&&
           !panel.select(F::satellite_list,"receive-only")&&
+          !panel.select(F::satellite_list,"fm-repeaters")&&
           std::ranges::find(rows,"mode-2",&ui::Record::id)==rows.end(),
-          "LEO scope or receive-only section missing or interactive");
+          "LEO scope, receive-only section or individual FM section missing or interactive");
+    const auto& targets=get(F::satellite_target).options;
+    check(std::ranges::none_of(targets,[](const auto& o){return o.id=="mode-9"||o.id=="mode-10"||o.id=="mode-11";})&&
+          !panel.select(F::satellite_target,"mode-9")&&!panel.select(F::satellite_target,"mode-10")&&
+          !panel.select(F::satellite_target,"mode-11"),
+          "FM repeaters were preselected or target selection silently opted one in");
+    check(panel.select(F::satellite_list,"mode-9")&&
+          std::ranges::any_of(get(F::satellite_target).options,[](const auto& o){return o.id=="mode-9";})&&
+          panel.select(F::satellite_target,"mode-9")&&get(F::satellite_target).selected=="mode-9",
+          "SO-50 did not require an individual opt-in before targeting");
+    check(panel.select(F::satellite_list,"mode-10")&&panel.select(F::satellite_target,"mode-10")&&
+          panel.select(F::satellite_list,"mode-11")&&panel.select(F::satellite_target,"mode-11"),
+          "ISS / SO-131 did not expose one individually opted-in target each");
+    check(panel.select(F::satellite_list,"mode-11")&&get(F::satellite_target).selected=="auto"&&
+          std::ranges::none_of(get(F::satellite_target).options,[](const auto& o){return o.id=="mode-11";}),
+          "disabling SO-131 left a selectable or scheduled target");
     const auto beacon=builtin_elements().at(62391);
     const auto reference=Orbit(beacon.line1,beacon.line2).at(utc,{});
     const auto frame=legacy_ui::map_viewport(2400,1200);
@@ -603,6 +621,7 @@ void tuning_scale() {
     check(panel.tune_scale({145890000.,0,ScaleMark::auxiliary}),"TO-108 auxiliary reference missing");
     tick();
     check(panel.scale_hz()==145890000.&&!panel.channel(),"auxiliary reference left an uplink active");
+    check(panel.select(F::satellite_list,"mode-9"),"SO-50 could not be individually enabled for its tuning preset");
     panel.select(F::satellite_target,"mode-9");
     check(panel.tune_scale({436800000.,145850000.,ScaleMark::fm}),"SO-50 stepped receiver missing");
     tick();
@@ -1037,7 +1056,8 @@ void row_diagnostics() {
     // This simulated station has enough link margin for FO-29. Leave
     // receive-only plans enabled to check they cannot take a message.
     for(std::size_t i=0;i<catalog().size();++i)
-        if(!catalog()[i].receive_only()&&i!=6&&i!=2)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+        if(!catalog()[i].receive_only()&&!catalog()[i].matrix_fm()&&i!=6&&i!=2)
+            panel.select(F::satellite_list,"mode-"+std::to_string(i));
     check(!panel.queue_transfer(1),"simulation used an unselected or receive-only mode");
     panel.select(F::satellite_list,"mode-6");
     check(panel.queue_transfer(1)&&panel.pending()->index==6&&panel.pending()->quiet==5&&
@@ -1072,15 +1092,27 @@ void row_diagnostics() {
           get(F::satellite_status).text.find("LASARsat CW · RX only")!=std::string::npos&&
           mode_row(rows,8).cells[3].text.ends_with("RX only")&&!mode_row(rows,8).cells[2].text.starts_with("R "),
           "direct beacon offered a relay path");
-    for(unsigned i:{9u,10u}) {
-        panel.select(F::satellite_target,"mode-"+std::to_string(i));
+    for(unsigned i:{9u,10u,11u}) {
+        check(panel.select(F::satellite_list,"mode-"+std::to_string(i))&&
+              panel.select(F::satellite_target,"mode-"+std::to_string(i)),"FM target did not opt in");
         panel.poll(t+i,true,false,false);
         const auto& status=get(F::satellite_status).text;
-        check(mode_row(rows,i).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
-              mode_row(rows,i).cells[3].text.ends_with("RX only")&&
-              status.find("Narrow SSB activity")!=std::string::npos&&status.find(" TX ")==std::string::npos&&
-              !panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1),
-              "FM target exposed an uplink or wrong row "+status);
+        check(mode_row(get(F::satellite_list).records,i).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
+              mode_row(get(F::satellite_list).records,i).cells[3].text.find("FM · 10b ")!=std::string::npos&&
+              status.find("Single user · verify current mode")!=std::string::npos&&
+              status.find("FM category · one channel")!=std::string::npos,
+              "FM target lost its status or channel notes "+status);
+        if(i<11) {
+            check(status.find("FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down")!=std::string::npos,
+                  "FM-D audio channel instructions missing "+status);
+        } else {
+            check(status.find("Experimental USB-D both ways · transparent Mode 1 only")!=std::string::npos,
+                  "SO-131 Mode 1 instructions missing "+status);
+        }
+        panel.select(F::satellite_list,"mode-"+std::to_string(i));
+        check(get(F::satellite_target).selected=="auto"&&
+              std::ranges::none_of(get(F::satellite_target).options,[&](const auto& o){return o.id=="mode-"+std::to_string(i);}),
+              "disabling an FM relay left it selectable or scheduled");
     }
 }
 void accelerated_map() {
@@ -2071,6 +2103,108 @@ void scheduled_contact(bool automatic,bool reduced=false) {
           "common pass did not yield scored DATA and closure "+report());
     session.close();
 }
+
+double next_fm_peak(std::size_t index) {
+    const auto& mode=catalog()[index];
+    const auto elements=builtin_elements().at(mode.norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site site{30.5129,-97.8187,0};
+    double from=std::max(1797777780.,orbit.epoch_utc());
+    for(unsigned week=0;week<4;++week) {
+        const auto passes=predict_common_passes(orbit,site,site,from,pass_forecast_seconds,{},5.,0);
+        if(!passes.empty())return passes.front().peak_utc;
+        from+=pass_forecast_seconds;
+    }
+    throw std::runtime_error("No fixture pass for FM satellite");
+}
+
+void panel_fm_schedule() {
+    auto disable_linear=[&](SatellitePanel& panel,
+                            std::array<ui::FieldState,static_cast<std::size_t>(F::count)>& fields) {
+        const auto& rows=fields[static_cast<unsigned>(F::satellite_list)].records;
+        for(std::size_t i=0;i<catalog().size();++i) {
+            const auto& mode=catalog()[i];
+            if(mode.geostationary()||mode.matrix_fm()||mode.matrix_receive_only())continue;
+            if(mode_row(rows,i).cells[1].text.ends_with("ON"))
+                check(panel.select(F::satellite_list,"mode-"+std::to_string(i)),
+                      "Could not isolate the selected FM repeater");
+        }
+    };
+
+    // With every linear relay disabled, an FM repeater that has not been
+    // explicitly enabled cannot be targeted by name or selected by Auto.
+    {
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+        get(F::matrix_source).selected="simulation";
+        SatellitePanel panel(fields);
+        check(panel.select(F::satellite_place,"Cedar Park TX")&&
+              panel.select(F::satellite_peer,"Cedar Park TX"),"Could not set the FM fixture endpoints");
+        const double utc=next_fm_peak(9);
+        panel.poll(utc,true,false,false);
+        disable_linear(panel,fields);
+        check(get(F::satellite_target).selected=="auto"&&
+              std::ranges::none_of(get(F::satellite_target).options,[](const auto& option) {
+                  return option.id=="mode-9"||option.id=="mode-10"||option.id=="mode-11";
+              })&&!panel.select(F::satellite_target,"mode-9")&&!panel.queue_transfer(5)&&!panel.pending(),
+              "Disabled FM repeater could still be scheduled");
+    }
+
+    // Each FM repeater is enabled independently. The same 50-bit request
+    // must produce a full five-word, five-quiet-slot Matrix reservation at
+    // the station's maximum supported IC-7100 uplink setting.
+    for(const std::size_t i:{9u,10u,11u}) {
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+        get(F::matrix_source).selected="simulation";
+        SatellitePanel panel(fields);
+        check(panel.select(F::satellite_place,"Cedar Park TX")&&
+              panel.select(F::satellite_peer,"Cedar Park TX")&&
+              panel.select(F::satellite_gain,"13")&&
+              panel.select(F::satellite_margin,"0"),"Could not configure the simulated FM link");
+        const double utc=next_fm_peak(i);
+        panel.poll(utc,true,false,false);
+        disable_linear(panel,fields);
+        check(panel.select(F::satellite_list,"mode-"+std::to_string(i))&&
+              panel.select(F::satellite_target,"mode-"+std::to_string(i))&&
+              panel.select(F::satellite_operation,"track"),
+              "Could not select the individual FM repeater");
+        check(panel.select(F::satellite_orbit,"geo")&&get(F::satellite_target).selected=="auto"&&
+              panel.select(F::satellite_orbit,"leo")&&get(F::satellite_target).selected=="mode-"+std::to_string(i),
+              "Visiting GEO changed the operator's enabled LEO repeater");
+        if(catalog()[i].norad==27607) {
+            check(panel.select(F::satellite_operation,"so50-tone"),"Missing manual SO-50 timer operation");
+            panel.poll(utc,true,false,false);
+            const auto& arm=get(F::satellite_status).text;
+            check(arm.find("Manual PTT for 2 s at 74.4 Hz")!=arm.npos&&
+                  arm.find("FM TX ")!=arm.npos&&!panel.transmit_configured(50.)&&!panel.channel()&&
+                  !panel.queue_transfer(5)&&panel.select(F::satellite_operation,"track"),
+                  "SO-50 activation did not isolate manual PTT from Matrix DATA "+arm);
+        } else check(!panel.select(F::satellite_operation,"so50-tone"),"SO-50 tone leaked to another relay");
+        panel.poll(utc,true,false,false);
+        check(panel.queue_transfer(5),"FM repeater could not schedule the 50-bit Matrix message");
+        panel.poll(utc+.1,true,false,false);
+        check(panel.pending()&&panel.pending()->index==i&&panel.pending()->payload_words==5&&
+              panel.pending()->quiet==matrix::satellite_quiet_slots&&
+              panel.pending()->link.plan.profile.coded_mfsk&&
+              panel.pending()->link.plan.profile.mfsk_interleave_depth()>=satellite_page_depth&&
+              panel.pending()->link.effective_watts==50.&&
+              get(F::satellite_tx_plan).text.starts_with("Sim TX "),
+              "FM reservation lost the 50-bit waveform or full station power "+get(F::satellite_tx_plan).text+" "+get(F::satellite_status).text);
+        const auto& status=get(F::satellite_status).text;
+        check(status.find("Single user · verify current mode, permission and clear channel before TX.")!=std::string::npos&&
+              status.find("FM category · one channel · verify access and permission")!=std::string::npos&&
+              status.find("Uplink 50 W · capture margin ")!=std::string::npos,
+              "FM status omitted its single-user, access or uplink-power guidance "+status);
+        if(catalog()[i].matrix_fm_audio())
+            check(status.find("FM-D + 67.0 Hz CTCSS up · USB-D upper sideband down.")!=std::string::npos,
+                  "FM audio mode instructions missing");
+        else
+            check(status.find("Experimental USB-D both ways · transparent Mode 1 only, no regeneration.")!=std::string::npos,
+                  "SO-131 transparent Mode 1 instructions missing");
+        panel.finish_transfer();
+    }
+}
 void private_file() {
     using namespace std::chrono_literals;
     const auto root=std::filesystem::temp_directory_path()/("dp-satellite-file-"+std::to_string(
@@ -2629,7 +2763,9 @@ void application() {
         if(!r.enabled)continue;
         check(r.cells.size()==5&&r.cells.back().text.starts_with("FT "),"missing FT rating");
         const auto& text=r.cells[3].text;
-        check(text.find("High ")!=std::string::npos&&text.find(r.id=="mode-8"||r.id=="mode-9"||r.id=="mode-10"?"RX only":"10b ")!=std::string::npos,
+        const auto expected=r.id=="mode-8"?"RX only":
+            r.id=="mode-9"||r.id=="mode-10"||r.id=="mode-11"?"FM · 10b ":"10b ";
+        check(text.find("High ")!=std::string::npos&&text.find(expected)!=std::string::npos,
               "incomplete prediction row");
     }
     app.select(control(F::satellite_speed),"1000");
@@ -2855,7 +2991,7 @@ int main(int argc,char** argv) {
     try {
         const std::string_view group=argc==2?argv[1]:"";
         const bool all=argc==1;
-        if(!all&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
+        if(!all&&group!="--fm"&&group!="--radio"&&group!="--passes"&&group!="--maps"&&group!="--application")
             throw std::invalid_argument("Unknown satellite panel test group");
         if(all||group=="--radio") {
             plan_rollover();power_menu();tuning_scale();receiver_controls();courtesy();ao7_paired_schedule();scheduled_contact(false,true);console_power_handoff();
@@ -2863,6 +2999,7 @@ int main(int argc,char** argv) {
             geo_contact(true);
         }
         if(all||group=="--passes") {scheduled_contact(false);scheduled_contact(true);}
+        if(all||group=="--fm")panel_fm_schedule();
         if(all||group=="--maps") {
             moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();
             transient_map_coverage();accelerated_map();

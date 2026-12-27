@@ -1,5 +1,6 @@
 #include "satellite_transfer.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/health.hpp"
 #include "datapump/satellite/illumination.hpp"
@@ -24,7 +25,15 @@ MatrixUplink matrix_uplink(const satellite::Orbit& orbit,satellite::Site site,sa
     const double carrier=*t.link.inputs.carrier_hz;
     const double audio=p.transmit_audio_center_hz();
     const double span=t.latest_end_utc-t.start_utc;
-    if(mode.receive_only()||mode.geostationary()||mode.norad!=orbit.norad()||
+    if(mode.matrix_fm_audio()) {
+        // FM audio repeaters need RF Doppler tracking by CI-V. Keep the
+        // waveform's baseband tone fixed; no uplink shift is applied to the
+        // generated audio. Keep the FM-D split on the RF carrier.
+        if(mode.norad!=orbit.norad()||!(span>0&&span<=7200&&std::isfinite(t.start_utc))||
+           std::abs(carrier-mode.uplink_hz)>1.e-6||audio!=satellite_audio_hz(carrier))return {};
+        return {std::nullopt,0.,{0.,0.}};
+    }
+    if(mode.matrix_receive_only()||mode.geostationary()||mode.norad!=orbit.norad()||
        !(span>0&&span<=7200&&std::isfinite(t.start_utc))||
        !(std::abs(carrier-mode.uplink_hz)<=mode.bandwidth_hz/2)||
        audio!=satellite_audio_hz(carrier))return {};
@@ -80,6 +89,7 @@ double stepped_tx_dial(const MatrixUplink& path,const satellite::Orbit& orbit,sa
 
 satellite::CourtesySpectrum matrix_courtesy_spectrum(const satellite::Mode& mode,double offset,
         const SatelliteSettings& settings,const matrix::Profile& profile) {
+    if(mode.matrix_fm())return {}; // One-sided RX projection is not an uplink allocation.
     const auto placement=satellite_placement(mode,offset,settings,profile);
     if(placement.kind==SatellitePlacementKind::invalid)return {};
     const double carrier=mode.uplink_hz+offset+matrix_tx_trim_hz(mode,settings);
@@ -131,11 +141,17 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     // A moving path changes the received level, never the simulated knob.
     settings.automatic_power=false;
     settings.watts=transfer.link.effective_watts;
-    settings.courtesy=transfer.link.courtesy;
     const auto& mode=catalog()[op.index];
+    if(mode.matrix_fm()) {
+        // FM limiters set the downlink output after capture; there is no
+        // linear shared-power courtesy behavior to apply to this waveform.
+        settings.courtesy=matrix::AveragePower::full;
+        settings.automatic_courtesy=false;
+    } else settings.courtesy=transfer.link.courtesy;
     const auto physical=simulated_station(station,op.radius_miles);
     const auto duration=transfer.end_utc-transfer.start_utc;
-    const bool fades=mode.norad==44909&&settings.scenario!=SpacecraftScenario::reference;
+    const bool fades=(mode.matrix_fm()||mode.norad==44909)&&
+        settings.scenario!=SpacecraftScenario::reference;
     const bool crossing=transfer.affected&&!power_sensitive(mode);
     const auto spectrum=matrix_courtesy_spectrum(mode,op.offset,settings,transfer.link.plan.profile);
     const int n=static_cast<int>(std::clamp(std::ceil(duration/((fades||crossing)?.5:5.)),1.,64.));
@@ -169,7 +185,8 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
             const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
             // The periodic RF gate is rendered at IQ resolution. Sampling
             // its off phase here would erase an entire geometry interval.
-            settings.health=spacecraft_state(orbit,mode,t,settings.scenario,RelayView::powered);
+            settings.health=matrix_spacecraft_state(orbit,mode,t,settings.scenario,
+                mode.matrix_fm()?RelayView::instantaneous:RelayView::powered);
             if(!actual||!settings.health.relay) {db.reset();break;}
             const double level=satellite_cn0(mode,actual->up,actual->down,settings);
             if(!std::isfinite(level)) {db.reset();break;}
@@ -189,10 +206,11 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         // scenarios. Neither is an orbital adjustment or a universal LO.
         const double field=mode.norad!=44909?0.:settings.scenario==SpacecraftScenario::reference?
             rs44_reference_rx_trim_hz:-2642.;
-        const double down=(mode.downlink_hz+sign*(op.offset+tx_trim)+field)*
+        const double down=(mode.downlink_hz+(mode.matrix_fm_audio()?0.:sign*(op.offset+tx_trim))+field)*
             (actual->down.range_rate_km_s-predicted->down.range_rate_km_s);
-        const double trim_error=(field+sign*tx_trim-matrix_rx_trim_hz(mode,settings))*
+        const double trim_error=(field+(mode.matrix_fm_audio()?0.:sign*tx_trim)-matrix_rx_trim_hz(mode,settings))*
             (1-predicted->down.range_rate_km_s/299792.458);
+        if(mode.matrix_fm_audio())return trim_error-down/299792.458;
         return trim_error-(down+(mode.inverting?-up:up))/299792.458;
     };
     const auto t=(transfer.start_utc+transfer.end_utc)*.5;
@@ -202,6 +220,12 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         if(std::isfinite(seconds)&&seconds>0)transfer.propagation_seconds=seconds;
     }
     transfer.residual_hz=residual(t,actual);
+    if(mode.matrix_fm_audio()&&actual) {
+        const auto predicted=legs(orbit,station,peer,t,op.correction);
+        if(predicted)
+            transfer.uplink_error_hz=(mode.uplink_hz+op.offset+matrix_tx_trim_hz(mode,settings))*
+                (actual->up.range_rate_km_s-predicted->up.range_rate_km_s)/299792.458;
+    }
     // The midpoint supplies the common offset. A displaced station, a
     // fitted prediction or ordinary element aging can also change the
     // residual during DATA. Integrate the deviation only once.
@@ -214,7 +238,8 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         for(int i=0;i<=count;++i) {
             const double dt=duration*i/count;
             const double utc=transfer.start_utc+dt;
-            settings.health=spacecraft_state(orbit,mode,utc,settings.scenario,RelayView::powered);
+            settings.health=matrix_spacecraft_state(orbit,mode,utc,settings.scenario,
+                mode.matrix_fm()?RelayView::instantaneous:RelayView::powered);
             double hz=settings.health.frequency_hz;
             if(variable||settings.health.load_response_hz!=0) {
                 const auto path=legs(orbit,physical,peer,utc,simulated_orbit_error(orbit,utc,settings.orbit_scenario));
@@ -234,7 +259,14 @@ double interval_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
     const auto& mode=catalog()[op.index];
     // Decide the possible drive envelope before freezing RF. Otherwise
     // the later courtesy check would attenuate a self-exposed relay twice.
-    if(op.courtesy_orbits)settings.automatic_courtesy=true;
+    if(op.courtesy_orbits&&!mode.matrix_fm())settings.automatic_courtesy=true;
+    if(mode.matrix_fm()) {
+        // FM repeaters are single-user capture devices. Never apply the
+        // linear-transponder courtesy attenuation or power-target ladder.
+        settings.courtesy=matrix::AveragePower::full;
+        settings.automatic_courtesy=false;
+        target=UplinkTarget::normal;
+    }
     // Each sample applies the operator policy and actual exciter scale.
     // The nominal watts representing Auto must not cap the minimum over the pass.
     double watts=std::numeric_limits<double>::infinity();
@@ -278,7 +310,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const double slack=schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.;
     if(!std::isfinite(slack)||slack<0)return {};
     const auto& mode=catalog()[op.index];
-    if(mode.receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,settings.bands))return {};
+    if(mode.matrix_receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,settings.bands))return {};
     // A simulated carrier outside this relay cannot produce a contact.
     // Live transmission decisions remain entirely with the operator.
     if(!satellite_channel_in_passband(mode,op.offset,settings))return {};
@@ -292,7 +324,17 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const auto reference=immediate?first:peak;
     auto p=legs(orbit,station,peer,reference,op.correction,op.reception_radius_miles);
     if(!p)return {};
-    if(op.courtesy_orbits)settings.automatic_courtesy=true;
+    if(op.courtesy_orbits&&!mode.matrix_fm())settings.automatic_courtesy=true;
+    if(mode.matrix_fm()) {
+        // FM repeaters are single-user capture devices. Never apply the
+        // linear-transponder courtesy attenuation or power-target ladder.
+        settings.courtesy=matrix::AveragePower::full;
+        settings.automatic_courtesy=false;
+        target=UplinkTarget::normal;
+        settings.watts=satellite_drive_watts(mode,p->up,settings,op.offset,target);
+        if(!(settings.watts>0))return {};
+        settings.automatic_power=false;
+    }
     const auto station_policy=settings;
     if(settings.automatic_power) {
         // Start with the local constraint at the proposed contact. A later
@@ -304,8 +346,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const auto condition=[&](double at) {
         auto budget=settings;
         if(schedule!=SatelliteSchedule::simulated)budget.relay_model={};
-        budget.health=schedule==SatelliteSchedule::simulated?
-            planning_health(orbit,mode,at,settings):SpacecraftState{};
+        budget.health=schedule==SatelliteSchedule::simulated?planning_health(orbit,mode,at,settings):SpacecraftState{};
         return budget;
     };
     auto budget=condition(reference);
@@ -347,14 +388,16 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         // A recoverable cyclic gate is distinct from a bus trip, mode
         // change or command outage. The latter still invalidate a train.
         if(begin+duration+slack>last||(schedule==SatelliteSchedule::simulated&&
-            !spacecraft_covers(orbit,mode,begin,duration,settings.scenario,RelayView::powered)))return {};
+            !(mode.matrix_fm()?matrix_spacecraft_covers(orbit,mode,begin,duration+slack,
+                    settings.scenario,RelayView::powered):
+                spacecraft_covers(orbit,mode,begin,duration,settings.scenario,RelayView::powered))))return {};
         if(schedule==SatelliteSchedule::conditional&&
            !live_illumination_covers(orbit,mode,begin,begin+duration+slack,op.correction))return {};
         // Check this proposed emission interval, not a whole orbit or the
         // interval spent waiting for the pass. Replan at most once for the
         // shared 20% setting, even if several vulnerable relays are present.
-        const auto* check=op.courtesy_orbits?op.courtesy_orbits:
-                          target!=UplinkTarget::normal?op.headroom_orbits:nullptr;
+        const auto* check=mode.matrix_fm()?nullptr:(op.courtesy_orbits?op.courtesy_orbits:
+                          target!=UplinkTarget::normal?op.headroom_orbits:nullptr);
         if(check&&!affected) {
             affected=courtesy_overlap(op.index,op.offset+matrix_tx_trim_hz(mode,settings),*check,station,
                                       op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments,
@@ -430,7 +473,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         result.required_carrier_eirp_watts=std::pow(10.,required_carrier/10.);
         result.drive_headroom_db=min_cn0-required;
         result.min_carrier_eirp_watts=std::pow(10.,min_carrier/10.);
-        if(!mode.geostationary())
+        if(!mode.geostationary()&&!mode.matrix_fm())
             result.min_demand_fraction=std::pow(10.,min_demand/10.)/transponder(mode).shared_eirp_watts();
         result.affected=affected;
         result.latest_end_utc=begin+duration+slack;
@@ -644,6 +687,7 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
        !(settings.watts>satellite_power_limit_threshold_watts)||
        settings.courtesy!=matrix::AveragePower::full)return best;
     const auto& mode=catalog()[op.index];
+    if(mode.matrix_fm())return best;
     if(!routine_linear_relay(mode))return best;
     const auto immediate=[&](const SatelliteTransfer& t) {
         return op.prefer_current&&utc>=op.window.start_utc&&
@@ -694,10 +738,19 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
 
 double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
                             SatelliteSettings settings,double utc) {
-    if(op.index>=catalog().size()||catalog()[op.index].receive_only())return 0;
+    if(op.index>=catalog().size()||catalog()[op.index].matrix_receive_only())return 0;
     if(catalog()[op.index].geostationary()&&
        (!std::isfinite(utc)||utc<op.window.start_utc||utc>=op.window.end_utc))return 0;
     if(!satellite_in_bands(catalog()[op.index],settings.bands))return 0;
+    if(catalog()[op.index].matrix_fm()) {
+        const auto& mode=catalog()[op.index];
+        if(orbit.norad()!=mode.norad||!std::isfinite(utc)||
+           !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
+           op.window.end_utc-op.window.start_utc<.5)return 0;
+        const double at=std::clamp(utc,op.window.start_utc+.25,op.window.end_utc-.25);
+        const auto p=adjusted_position(orbit,at,station,op.correction);
+        return p?satellite_drive_watts(mode,*p,settings,op.offset,UplinkTarget::normal):0.;
+    }
     if(!settings.automatic_power)return settings.watts;
     if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
        !std::isfinite(utc)||!std::isfinite(op.window.start_utc)||
@@ -759,7 +812,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
     SatellitePassAssessment result;
     if(op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
-       !std::isfinite(op.window.peak_utc)||catalog()[op.index].receive_only()||
+       !std::isfinite(op.window.peak_utc)||catalog()[op.index].matrix_receive_only()||
        orbit.norad()!=catalog()[op.index].norad) {
         result.failure=SatellitePassAssessment::unsupported_or_timing;
         return result;
@@ -852,8 +905,11 @@ bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustm
     const double remaining=transfer.latest_end_utc-utc;
     const int steps=area_steps(remaining);
     for(int n=0;n<=steps;++n) {
-        const auto sample=legs(orbit,station,peer,utc+remaining*n/steps,adjustment,miles);
+        const double at=utc+remaining*n/steps;
+        const auto sample=legs(orbit,station,peer,at,adjustment,miles);
         if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return false;
+        if(mode.matrix_fm())
+            budget.health=matrix_spacecraft_state(orbit,mode,at,budget.scenario,RelayView::powered);
         const double cn0=satellite_cn0(mode,sample->up,sample->down,budget);
         if(!std::isfinite(cn0)||cn0+1e-8<transfer.link.plan.cn0_db_hz)return false;
     }
@@ -916,9 +972,29 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
         throw std::invalid_argument("Invalid satellite Doppler residual.");
     if(transfer.index>=catalog().size()||!std::isfinite(transfer.start_utc))
         throw std::invalid_argument("Invalid satellite relay or opening.");
+    const auto& mode=catalog()[transfer.index];
+    if(mode.matrix_fm()) {
+        if(!transfer.link.relay.fm_repeater||
+           !std::isfinite(transfer.link.relay.uplink_cn0_db_hz)||
+           !std::isfinite(transfer.link.relay.fm_loss_db)||
+           !std::isfinite(transfer.uplink_error_hz))
+            throw std::invalid_argument("FM relay transfer is missing its capture or remodulation budget.");
+        sim.fm_relay=matrix::FmRelay{
+            .path=mode.matrix_fm_audio()?matrix::FmPath::audio:matrix::FmPath::limiter,
+            .uplink_cn0_db_hz=transfer.link.relay.uplink_cn0_db_hz,
+            .loss_db=transfer.link.relay.fm_loss_db,
+            .uplink_error_hz=transfer.uplink_error_hz};
+    } else sim.fm_relay.reset();
     sim.relay_cycle.reset();
-    const auto cycle=relay_cycle(catalog()[transfer.index]);
-    if(cycle.period_seconds) {
+    const auto cycle=relay_cycle(mode);
+    if(mode.matrix_fm()&&!mode.matrix_fm_audio()) {
+        // SO-131 must renew squelch at the minute boundary. The exact
+        // reacquisition delay is unknown. Model a two-second erasure at
+        // the start of each minute without imposing an eight-minute word.
+        constexpr double period=60.,on=period-matrix::fm::renewal_seconds;
+        const double start=transfer.start_utc-matrix::fm::renewal_seconds;
+        sim.relay_cycle=matrix::SimulationRelayCycle{period,on,start-period*std::floor(start/period)};
+    } else if(cycle.period_seconds) {
         const auto period=cycle.period_seconds;
         const auto phase=transfer.start_utc-period*std::floor(transfer.start_utc/period);
         sim.relay_cycle=matrix::SimulationRelayCycle{period,cycle.on_seconds,phase};

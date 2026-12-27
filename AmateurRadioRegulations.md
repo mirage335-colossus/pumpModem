@@ -174,6 +174,15 @@ Recommended best practice for Amateur Radio is to use and monitor PSK31 calling 
 
 
 
+# Satellite Uplink Antenna
+The FCC traditionally states a restriction followed by its exceptions, relying on context for interpretation. Consistent with the [original rulemaking](https://www.govinfo.gov/content/pkg/FR-1981-03-04/pdf/FR-1981-03-04.pdf#page=24), and the full language of the apparent rewrite merely not to rely on context, with "no other" and "from an area specified" in the rule, it is legally consistent to interpret [§97.313(f)](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.313) accordingly, despite the reordered wording.
+
+- Up to 50 W PEP is generally permitted.
+- Outside designated geographical areas, ordinary power limits (ie. 1.5kW PEP) apply.
+- Within those areas, 435–438 MHz satellite uplinks may exceed 50 W PEP up to 1 kW EIRP if the antenna’s lower −3 dB point remains above 10° elevation.
+
+
+
 # Emergency Radio Transmissions: US and EU
 
 ## United States (FCC)

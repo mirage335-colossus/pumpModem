@@ -546,8 +546,10 @@ struct Rig::Impl {
         // distinct modulation inputs. Preserve the calibrated USB drive.
         const auto requested = plan.profile;
         const bool tunnel = requested == RigProfile::tunnel_fm_data;
+        const bool matrix_fm_data = requested == RigProfile::matrix_fm_data;
+        const bool satellite_fm_data = tunnel || matrix_fm_data;
         const bool if_output = requested == RigProfile::tunnel_if;
-        const bool data = requested == RigProfile::data || console_data(requested) || tunnel;
+        const bool data = requested == RigProfile::data || console_data(requested) || satellite_fm_data;
         const bool time = requested == RigProfile::time_usb || requested == RigProfile::time_am;
         const bool playback = !plan.receive_only && (split || console_data(requested));
         const bool ssb = (data && (!tunnel || plan.wide_rx)) ||
@@ -765,7 +767,8 @@ std::string Rig::transmit_state(bool& active,bool manual) {
 std::string Rig::key_transmit(const std::function<bool()>& authorized) {
     auto& r=*impl_;
     if(r.receive_only)return "Receive-only radio session cannot transmit";
-    const bool split=(r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data)&&
+    const bool split=(r.profile==RigProfile::data||r.profile==RigProfile::tunnel_fm_data||
+                      r.profile==RigProfile::matrix_fm_data)&&
         r.applied.split==Bytes{1}&&r.power;
     const bool simplex=console_data(r.profile)&&!r.power&&
         (r.applied.split==Bytes{0}||r.applied.split==Bytes{0x10});
@@ -859,17 +862,24 @@ std::string Rig::release(bool restore) {
 std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const bool quiet = plan.profile == RigProfile::quiet;
     const bool tunnel = plan.profile == RigProfile::tunnel_fm_data;
+    const bool matrix_fm_data = plan.profile == RigProfile::matrix_fm_data;
     const bool tunnel_if = plan.profile == RigProfile::tunnel_if;
     const bool console = console_profile(plan.profile);
     const bool simplex_data = console_data(plan.profile);
-    const bool fm = tunnel || tunnel_if || quiet || plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
+    const bool fm = tunnel || matrix_fm_data || tunnel_if || quiet ||
+        plan.profile == RigProfile::fm_voice || plan.profile == RigProfile::console_fm;
     const bool am = plan.profile == RigProfile::console_am || plan.profile == RigProfile::time_am;
     const bool rx_data = plan.profile == RigProfile::time_usb;
-    const bool data = tunnel || plan.profile == RigProfile::data || simplex_data;
+    const bool data = tunnel || matrix_fm_data || plan.profile == RigProfile::data || simplex_data;
     if (!data && !rx_data && !fm && !am && plan.profile != RigProfile::ssb_voice) return "Unknown IC-7100 profile";
     if (tunnel_if && (!plan.receive_only || plan.tx_dial_hz != 0 || plan.tx_power_watts))
         return "IC-7100 12 kHz IF is receive-only";
-    if (plan.wide_rx && plan.profile != RigProfile::data && plan.profile != RigProfile::tunnel_fm_data)
+    if (matrix_fm_data && (plan.receive_only || !plan.wide_rx || plan.tone_tenths_hz != 670 ||
+        plan.tx_lsb || plan.operator_ptt || !plan.tx_power_watts ||
+        !std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0))
+        return "Matrix FM satellite requires a split USB-D receive, FM-D transmit and access tone";
+    if (plan.wide_rx && plan.profile != RigProfile::data && plan.profile != RigProfile::tunnel_fm_data &&
+        plan.profile != RigProfile::matrix_fm_data)
         return "Wide RX requires satellite USB-D";
     if (console && (plan.tx_power_watts || plan.tone_tenths_hz ||
         (simplex_data ? plan.tx_lsb != (plan.profile == RigProfile::console_lsb) ||
@@ -968,12 +978,13 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!r.configured) {
         // Take the VFO snapshot after leaving a channel. Command 07 has
         // no memory-write payload and retains the selected A/B VFO.
-        if (!data || console || tunnel) {
+        if (!data || console || tunnel || matrix_fm_data) {
             if (!r.receiving(end, error)) return fail();
             r.uncertain = true;
             if (!r.set({0x07}, end, error)) return fail();
         }
-        if (!r.read_state(r.original, end, error, data && !console && !tunnel && reopening && !transmitting)) return fail();
+        if (!r.read_state(r.original, end, error,
+                          data && !console && !tunnel && !matrix_fm_data && reopening && !transmitting)) return fail();
         r.uncertain = false;
         r.applied = r.original;
     } else if (change_rx || change_tx || power_transition || change_power ||
@@ -1034,7 +1045,11 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
             return fail();
         }
         if (fm) {
-            if (!r.configure_tones(r.rx_tones, quiet ? plan.tone_tenths_hz : 0, quiet, end, error))
+            // Matrix FM DATA receives in SSB on VFO A. Its access tone belongs
+            // only on the FM-D uplink VFO B; do not issue FM tone commands
+            // against the selected SSB receive VFO.
+            if (!matrix_fm_data &&
+                !r.configure_tones(r.rx_tones, quiet ? plan.tone_tenths_hz : 0, quiet, end, error))
                 return fail();
             if (split && (!r.other_tones(Impl::ToneAction::configure, plan.tone_tenths_hz, end, error) ||
                           !r.audio_unchanged(end, error))) {

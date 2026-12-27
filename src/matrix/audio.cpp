@@ -2,6 +2,8 @@
 #include "datapump/matrix/auxiliary_monitor.hpp"
 
 #include "matrix/cover.hpp"
+#include "datapump/matrix/fm.hpp"
+#include "matrix/fm_exciter.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
@@ -1933,6 +1935,11 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
     audio::validate_option_values(options);
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
+    if (courtesy.fm_audio &&
+        (noise || calibrated || carrier || !profile.coded_mfsk || profile.hopping ||
+         profile.fhss.enabled() || profile.guarded_hops() || profile.transmit_audio_center_hz() != fm::audio_center_hz ||
+         (courtesy.window && !courtesy.window->audio_offsets_hz.empty())))
+        throw Error("FM-D Matrix transmit requires uncalibrated coded MFSK without Helper, carrier, FHSS, or audio tuning.");
     if (!std::isfinite(courtesy.edge_ramp_seconds) || courtesy.edge_ramp_seconds < 0 ||
         courtesy.edge_ramp_seconds > .1)
         throw Error("Matrix transmission edge ramp is outside its supported range.");
@@ -1976,6 +1983,8 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
     std::optional<PlaybackCarrier> playback_carrier;
     std::optional<detail::TransmissionWordContext> tone_context;
     std::optional<detail::PlaybackTuning> tuning;
+    std::optional<detail::FmExciter> fm_exciter;
+    if (courtesy.fm_audio) fm_exciter.emplace();
     double tuning_start=0.;
     std::array<double,1024> correction;
     if(courtesy.window&&!courtesy.window->audio_offsets_hz.empty()) {
@@ -2083,7 +2092,9 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                     phase=std::span(correction).first(n);
                     destination=destination.first(n);
                 }
-                const auto count = waveform ? waveform->render(destination, word_cursor,phase) :
+                const auto count = waveform ? (fm_exciter
+                    ? fm_exciter->render(*waveform, destination, word_cursor, amplitude)
+                    : waveform->render(destination, word_cursor, phase)) :
                     std::min(destination.size(), word_frames - word_cursor);
                 if (!waveform) std::ranges::fill(destination.first(count), 0.f);
                 if (waveform && playback_carrier) {
@@ -2102,7 +2113,11 @@ void transmit_direct(Profile profile, const Crypto& key, std::uint64_t ordinal,
                     }
                 }
                 playback.refresh();
-                if (waveform && playback.active()) {
+                // FM-D carries information in instantaneous deviation, so a
+                // Matrix RF courtesy envelope would change modulation depth,
+                // not the FM transmitter's RF output power. Leave the
+                // canonical DATA deviation intact in this mode.
+                if (waveform && playback.active() && !fm_exciter) {
                     const detail::PowerEnvelope envelope(courtesy.envelope(), phases[noise || streamed ? 0 : word_index]);
                     for (std::size_t i = 0; i < count; ++i)
                         destination[i] *= static_cast<float>(playback.mix(envelope.gain(word_cursor + i, word_frames), i));

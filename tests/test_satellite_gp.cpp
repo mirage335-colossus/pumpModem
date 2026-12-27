@@ -79,6 +79,7 @@ void published_snapshot() {
                 "Bundled TLE and locally regenerated companion disagree");
     }
     for(int id:{25544,59112,101098})require(snapshot.contains(id),"Missing Tunnel spacecraft");
+    require(snapshot.contains(101101),"Missing SO-131 / UNNE-1B catalogue orbit");
     const auto sonate=Orbit(snapshot.at(59112)).gp();
     const auto ao=Orbit(snapshot.at(101098)).gp();
     // Fingerprints of the December GP snapshot. Newer publications should
@@ -91,6 +92,10 @@ void published_snapshot() {
     if(ao.epoch_utc==1798169550.595776)
         require(ao.eccentricity==.00049587&&ao.bstar==.00036862179,
                 "AO-129 reduced to TLE precision");
+    const auto unne=Orbit(snapshot.at(101101)).gp();
+    require(std::abs(unne.epoch_utc-1798310796.463872)<1e-6&&
+            unne.bstar==.00031767&&unne.revs_per_day==15.20072452,
+            "SO-131 GP epoch, drag, or mean motion changed");
 }
 
 // Earlier SGP4 forecast against a later publication, not against independent

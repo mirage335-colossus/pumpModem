@@ -3186,6 +3186,36 @@ void false_admission_simulation() {
     }
     require(progressed && cancelled, "False-admission capture ignored cooperative cancellation");
 
+    // The dated coded receiver can ingest a full minute in one push.
+    // Require an early, cancellable update with actual scored exposure
+    // for both stimuli on a five-word page. Bound exposure relative to
+    // the actual history requirement, which can exceed 16 s at depth 32.
+    const Profile coded{.copies=1,.address_mode=AddressMode::utc,.waveform=Waveform::mid_15_62,
+                        .coded_mfsk=true,.mfsk_looks=1,.mfsk_page_search=true};
+    for (auto stimulus : {FalseAdmissionStimulus::background, FalseAdmissionStimulus::wrong_key}) {
+        auto trial = channel;
+        trial.false_admission = FalseAdmissionSimulation{stimulus, 1200.};
+        std::stop_source cancel;
+        bool observed = false;
+        try {
+            (void)simulate(coded, key, search, {}, trial, [&](SessionUpdate u) {
+                if (!u.false_admission || !u.false_admission->scored_samples) return;
+                const auto fill = u.processing.acquisition_fill_samples;
+                require(!u.false_admission->completed && fill >= coded.mfsk_history_span() &&
+                        u.input_frames_processed <= fill + 3 * coded.block_samples(),
+                        "Coded false-admission progress waited for a full slab");
+                require(u.false_admission->scored_samples + fill <= u.input_frames_processed,
+                        "Coded false-admission progress credited unsearched input");
+                observed = true;
+                cancel.request_stop();
+            }, cancel.get_token());
+            require(false, "Coded false-admission search ignored early cancellation");
+        } catch (const std::runtime_error& error) {
+            if (std::string_view(error.what()) != "Matrix simulation cancelled") throw;
+        }
+        require(observed, "Coded false-admission search never reported exposure");
+    }
+
     // Bypass the ordinary keyed opening check through the existing manual
     // Helper-assisted search, with Helper TX off and permissive DATA
     // thresholds. Noise alone must stop the trial on a real DATA receipt.

@@ -21,6 +21,10 @@ enum class RigProfile { data, ssb_voice, fm_voice, quiet,
                         // Split dials permit independent uplink/downlink
                         // Doppler updates; only explicit key_transmit keys it.
                         tunnel_fm_data,
+                        // Matrix FSK satellite uplink through an FM relay.
+                        // The radio transmits FM-D USB audio with the relay
+                        // access tone while its split downlink stays USB-D.
+                        matrix_fm_data,
                         // Receiver-only IC-7100 12 kHz USB IF output. The
                         // radio remains in wide FM receive; USB carries IF.
                         tunnel_if };

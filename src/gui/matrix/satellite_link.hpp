@@ -63,6 +63,9 @@ struct SatelliteSettings {
     std::optional<double> gap_seconds{}; // Auto, explicit zero for continuous, or single fade.
     double minimum_word_seconds=0; // Shared lower bound on useful coded DATA.
     bool fill_pass=false; // Set only for a finite scheduled LEO transfer.
+    // Operator's FM uplink ceiling. Kept last to preserve positional aggregate
+    // initializers. This is separate from modeled relay output EIRP.
+    double fm_max_watts=50;
 };
 
 struct SatelliteLink {

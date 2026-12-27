@@ -27,6 +27,7 @@
 #include "datapump/qr.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/helper_carrier.hpp"
+#include "datapump/matrix/fm.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/preview.hpp"
@@ -878,6 +879,8 @@ struct Controller::Impl {
     }
     bool direct_usb() const {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        // FM-D and SSB share the radio's paired PCM and identity checks.
+        // Only the linear PEP calibration below depends on modulation.
         return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
             fields[index(Field::satellite_operation)].selected!="preview";
 #else
@@ -890,8 +893,8 @@ struct Controller::Impl {
         return fields[index(Field::matrix_device)].selected;
     }
     bool automatic_satellite_calibration() const {
-        return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
-            fields[index(Field::satellite_operation)].selected=="track"&&
+        return on_satellite&&live_selected()&&!satellites.fm_audio()&&
+            fields[index(Field::satellite_rig)].selected=="auto"&&fields[index(Field::satellite_operation)].selected=="track"&&
             fields[index(Field::matrix_radio_mode)].selected=="calibrated";
     }
     std::optional<SatelliteCalibration> satellite_calibration_key(bool verified=false) const {
@@ -6054,6 +6057,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
     if(!impl_->selected||impl_->closing||impl_->suite_active())return;
     // Clear received may need to reopen only the input during duplex TX.
     if(impl_->transmit_worker&&!(command==Command::matrix_start&&impl_->duplex_selected()))return;
+    if(noise&&impl_->on_satellite&&impl_->satellites.fm_audio()) {
+        report_error("FM-D repeater operation requires a Matrix message.");
+        return;
+    }
     if(transmit&&impl_->automatic_satellite_calibration()&&!impl_->satellite_calibration_current()) {
         const std::string message="Radio PEP reference is unconfirmed for this satellite RF setting. Measure it at the displayed power and choose Apply + PEP, or use Manual dials or calibration Off.";
         impl_->satellites.error(message);report_error(message);
@@ -6467,7 +6474,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
             ++impl_->revision;return;
         }
     }
-    if(transmit&&source=="live"&&
+    if(transmit&&source=="live"&&!(impl_->on_satellite&&impl_->satellites.fm_audio())&&
        impl_->fields[index(Field::matrix_radio_mode)].selected=="calibrated") {
         const auto fsk=impl_->applied_fsk_watts?impl_->applied_fsk_watts:impl_->declared_fsk_watts();
         const auto cover=impl_->on_satellite?std::optional{0.}:unit_value_to_watts(impl_->fields[index(Field::matrix_radio_cover)].text,
@@ -6800,7 +6807,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,
                         inter_message_quiet_slots,observe_fhss,courtesy,channels);
                 } else {
-                    datapump::matrix::transmit(profile,*key,0,words,device,.7f,stop,
+                    datapump::matrix::transmit(profile,*key,0,words,device,
+                        courtesy.fm_audio?datapump::matrix::fm::playback_amplitude:.7f,stop,
                         observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier,courtesy,channels);
                 }
                 if(radio_power) {
@@ -6867,6 +6875,10 @@ void Controller::activate_impl(Command command,bool scheduled) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(impl_->on_satellite&&impl_->fields[index(Field::satellite_operation)].selected=="so50-tone"&&
+       (command==Command::satellite_schedule||command==Command::matrix_run_operation||
+        command==Command::matrix_transmit||command==Command::matrix_transmit_noise||
+        command==Command::matrix_start))return false;
     if(command==Command::satellite_follow)return impl_->on_satellite&&!impl_->closing;
     if((command==Command::satellite_schedule||command==Command::matrix_run_operation)&&
        impl_->satellites.placement_pending())return false;

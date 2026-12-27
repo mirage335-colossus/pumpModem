@@ -963,7 +963,7 @@ void physical_scenarios() {
         const auto windows=predict_common_passes(o,site,site,t-330,660);
         require(!windows.empty(),"missing overhead path");
         const SatelliteOpportunity op{i,windows.front(),0,{},0};
-        if(m.receive_only()) {
+        if(m.matrix_receive_only()) {
             for(const auto schedule:{SatelliteSchedule::simulated,SatelliteSchedule::conditional})
                 for(const double offset:{0.,145900000.,-290000000.}) {
                     auto beacon=op;
@@ -979,6 +979,7 @@ void physical_scenarios() {
                 }
             continue;
         }
+        if(m.matrix_fm())continue; // Dedicated capture/remodulation cases follow.
         SatelliteSettings settings{i==2?.01:.1,i==2?36.:16.,8};
         // Isolate hardware motion from the independent orbit-aging test.
         settings.orbit_scenario=OrbitScenario::exact;
@@ -1131,6 +1132,93 @@ void physical_scenarios() {
             }
             require(high-low>11.5,"long train averaged away RS-44's short null");
         }
+    }
+}
+void fm_transfer() {
+    constexpr double epoch=1797724800.;
+    const auto elements=builtin_elements();
+    for(const int id:{25544,27607,101101}) {
+        const auto found=std::ranges::find_if(catalog(),[&](const Mode& m){return m.norad==id;});
+        require(found!=catalog().end()&&found->matrix_fm()&&found->receive_only()&&
+                !found->matrix_receive_only(),"FM target did not expose a Matrix-only uplink mode");
+        const auto index=static_cast<std::size_t>(found-catalog().begin());
+        const auto& tle=elements.at(id);
+        const Orbit orbit(tle.line1,tle.line2);
+        const double now=epoch+18000.;
+        const auto subpoint=orbit.at(now,{});
+        require(subpoint.has_value(),"missing FM spacecraft geometry");
+        const Site station{subpoint->latitude_deg,subpoint->longitude_deg,0};
+        const auto passes=predict_common_passes(orbit,station,station,now-420.,1500.);
+        const auto pass=next_excellent_pass(passes,now-420.,25);
+        require(pass.has_value(),"missing FM reference pass");
+        SatelliteOpportunity op{index,*pass,0.,{}};
+        op.prefer_current=true;
+        SatelliteSettings settings;
+        settings.watts=40.;
+        settings.fm_max_watts=25.;
+        settings.gain_db=12.;
+        settings.margin_db=6.;
+        settings.automatic_power=true;
+        settings.noise=NoiseEnvironment::quiet;
+        settings.orbit_scenario=OrbitScenario::exact;
+        settings.fill_pass=true;
+        auto choice=settings;
+        choice.courtesy=matrix::AveragePower::voice;
+        std::map<int,Orbit> neighbors;
+        neighbors.emplace(id,orbit);
+        op.courtesy_orbits=&neighbors;
+        const double planned=satellite_pass_watts(orbit,op,station,settings,now);
+        require(planned<=25.000001&&planned>0.,"FM Auto exceeded its explicit radio ceiling");
+        const auto transfer=plan_transfer(orbit,op,station,station,choice,now,1,
+            matrix::satellite_quiet_slots,{},SatelliteSchedule::simulated);
+        require(transfer&&transfer->link.plan.fits&&transfer->link.effective_watts<=25.000001&&
+                transfer->link.courtesy==matrix::AveragePower::full&&!transfer->affected&&
+                transfer->full_drive_intervals.empty(),
+                "FM plan used linear demand escalation, courtesy reduction or overlap protection");
+        require(transfer->quiet==matrix::satellite_quiet_slots&&
+                transfer->pass_target_seconds==pass_data_target(*found)&&
+                transfer->pass_target_seconds>=20.&&transfer->pass_target_seconds<=30.,
+                "FM plan did not reserve its brief, published Matrix exposure window");
+        const auto live=plan_transfer(orbit,op,station,station,choice,now,1,
+            matrix::satellite_quiet_slots,{},SatelliteSchedule::conditional);
+        require(live&&live->pass_target_seconds==transfer->pass_target_seconds&&
+                live_path_fits(orbit,*live,{},station,station,0,choice,live->start_utc),
+                "FM live launch recheck lost the same public window or captured path");
+        const auto path=matrix_uplink(orbit,station,{},*live,0.);
+        if(found->matrix_fm_audio())
+            require(!path.fixed_dial_hz&&path.dial_adjustment_hz==0&&path.audio_offsets_hz==
+                    std::vector<double>{0.,0.},
+                    "FM audio Doppler was translated into baseband playback");
+        else {
+            const auto pos=orbit.at(live->start_utc,station);
+            require(pos&&!path.audio_offsets_hz.empty(),"Missing SO-131 SSB tuning trajectory");
+            const auto dial=satellite_dials(*found,0.,choice,pos->range_rate_km_s);
+            const auto actual=path.fixed_dial_hz.value_or(dial.tx_hz+path.dial_adjustment_hz)+
+                live->link.plan.profile.transmit_audio_center_hz()+path.audio_offsets_hz.front();
+            require(std::abs(actual-found->uplink_hz/(1.-pos->range_rate_km_s/299792.458))<.51,
+                    "SO-131 did not retain the direct USB/USB RF path");
+        }
+        auto hooked=*transfer;
+        hooked.uplink_error_hz=123.25;
+        matrix::Simulation sim;
+        apply_transfer(sim,hooked);
+        require(sim.fm_relay&&sim.fm_relay->path==(found->matrix_fm_audio()?
+                    matrix::FmPath::audio:matrix::FmPath::limiter)&&
+                sim.fm_relay->uplink_error_hz==123.25&&
+                sim.fm_relay->uplink_cn0_db_hz==transfer->link.relay.uplink_cn0_db_hz&&
+                sim.fm_relay->loss_db==transfer->link.relay.fm_loss_db,
+                "FM sampled relay hook lost its capture, remodulation or first-hop residual");
+        require(found->matrix_fm_audio()?!sim.relay_cycle:
+                sim.relay_cycle&&sim.relay_cycle->period_seconds==60.&&sim.relay_cycle->on_seconds==58.,
+                "SO-131 renewal interruption missing or applied to another repeater");
+        matrix::Simulation ordinary;
+        auto non_fm=*transfer;
+        non_fm.index=static_cast<std::size_t>(std::ranges::find_if(catalog(),[](const Mode& m){
+            return m.norad==44909;
+        })-catalog().begin());
+        non_fm.link.relay.fm_repeater=false;
+        apply_transfer(ordinary,non_fm);
+        require(!ordinary.fm_relay,"FM transform leaked to a linear-transponder message");
     }
 }
 void severe_residuals() {
@@ -1461,5 +1549,5 @@ int main(int argc, char** argv) try {
     check_matrix_pass_bank();
     check_ao7_diversity();
     check_pass_durations();
-    test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
+    test();reception_area();marginal_power();interval_power();shared_profile();declared_relay_reception();comparative_passes();conditional_schedule();ao7_illumination();physical_scenarios();fm_transfer();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

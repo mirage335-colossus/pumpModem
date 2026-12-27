@@ -1,12 +1,20 @@
-# Compiled linear satellite catalog
+# Compiled satellite catalog
 
-The [operating checklist](operating-requirements.md) covers all 11 radio
-plans. The primary beacon field drives automatic searches. JO-97 retains
+This note records the compiled orbit and frequency-plan provenance. The
+Matrix-specific FM exception added after the original research is summarized
+in [Matrix Satellite operation](../../../docs/matrix-satellite.md#matrix-fm-repeater-experiment).
+The older [FM receive targets study](fm-receive-targets.md) remains valid for
+its stated scope: passive USB-D survey observations are not FM voice decoding,
+nor do they establish Matrix-waveform compatibility or a working repeater.
+
+The [operating checklist](operating-requirements.md) predates the FM entries.
+The current native catalog has twelve radio-plan entries: eight linear plans,
+one CW reference, and three conditional FM plans. The primary beacon field drives automatic searches. JO-97 retains
 a zero primary and now exposes its historical 145.840 MHz BPSK channel
 as a manual diagnostic. TO-108 has two telemetry frequencies for alternating
 visits. None of these three frequencies can supply a direct CW orbit fit.
 
-The native [catalog](../../../src/satellite/catalog.cpp) provides eight linear frequency plans for seven relay candidates, plus three receive-only targets. Six spacecraft had evidence of working service in the [17 December survey](operational-ssb-satellites.md). The seventh, TO-108, has a published intermittent relay and uncertain recent service. It is included for discovery with that caveat. AO-7 A and B are different modes of the same spacecraft and cannot be assumed active simultaneously.
+The native [catalog](../../../src/satellite/catalog.cpp) provides eight linear frequency plans for seven relay candidates, one direct-CW reference and three conditional FM-repeater plans. Six spacecraft had evidence of working service in the [17 December survey](operational-ssb-satellites.md). The seventh, TO-108, has a published intermittent relay and uncertain recent service. It is included for discovery with that caveat. AO-7 A and B are different modes of the same spacecraft and cannot be assumed active simultaneously.
 
 | Mode | Catalog number | Uplink center MHz | Downlink center MHz | Width kHz | Inverting |
 |---|---:|---:|---:|---:|---|
@@ -25,7 +33,7 @@ operation reported. The [station log](ic7100-field-log.md#later-beacon-surveys-w
 illustrates why the current receiver tests each track separately.
 Neither is an absolute orbit reference in this implementation.
 
-### Separate receive-only targets
+### Separate reference and FM-repeater targets
 
 **LASARsat** (62391) adds an eighth orbit for a direct CW reference at
 436.925 MHz. The [reception study](lasarsat-live-reception.md) describes the
@@ -33,14 +41,35 @@ identification and its limits. This target contributes no additional linear
 transponder, uplink, link budget or shared Matrix path. The default map shows
 the linear plans only. **All satellites** includes this reference.
 
-**SO-50** (27607) and **ISS** (25544) add 436.795 MHz and 437.800 MHz FM
-activity checks respectively. Neither has a documented current linear SSB
-service. See the [operator reports and reception caveats](fm-receive-targets.md).
-They are deliberately excluded from the relay count and the orbit fitter.
-A narrow SSB receiver can indicate power from a moving FM signal, but its
-changing modulation is a poor single-frequency reference. The three extra
-entries bring the total to ten distinct orbits. They appear below the
-linear plans in the list even when the map is set to linear SSB only.
+**SO-50** (27607) and **ISS** (25544) are catalogued at their conventional
+145.850 / 436.795 MHz and 145.990 / 437.800 MHz pairs. Those are FM
+repeater frequencies, not linear passbands. Their `bandwidth_hz=0` records
+keep the linear-transponder passband and link model from being applied. The
+Matrix modem now has a separate experimental, manually selected path for
+these FM repeaters. This does not change the shared `receive_only()` meaning
+used by other modems or passive surveys. Their operation, timing, and access
+state can change; consult the [AMSAT FM satellite list](https://www.amsat.org/live-fm-satellites/),
+the [ARISS contact and radio information](https://www.ariss.org/contact-the-iss.html),
+and the [operator reports and reception caveats](fm-receive-targets.md).
+
+**SO-131 / UNNE-1B** (101101) has a nominal 145.925 / 436.888 MHz pair from
+the [AMSAT-EA transmission overview, version 1.04](https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf).
+It describes Mode 1 as a non-regenerative repeater for FM voice, FSK/AFSK
+and AX.25/APRS, and separately describes a regenerative FSK Mode 2. The
+catalog's Matrix FM experiment is not evidence that arbitrary Matrix FSK is
+compatible with either mode. Verify the active mode and current operator
+guidance before selecting it. The published guidance requests FSK-derived
+signals only on Wednesdays; because a catalog entry cannot establish the
+live schedule, this target is unselected by default and needs deliberate
+operator selection and review.
+
+These three entries remain excluded from the linear-relay count and from
+linear orbit fitting. A narrow SSB receiver can show moving FM energy, but
+that observation is not an FM voice decode, a reliable one-tone orbit
+reference, or proof of end-to-end Matrix reception. See the [AMSAT-F
+designation notice](https://site.amsat-f.org/2026/11/15/unne-1b-et-hades-l-recoivent-les-designations-so-131-et-so-132-premiers-contacts-confirmes-via-le-relais-de-unne-1b/).
+The old ten-orbit description above is a historical snapshot; with SO-131
+the catalog has eleven distinct orbits.
 
 ### Applying the linear plans
 
@@ -257,6 +286,30 @@ The [previous day-353 relay snapshot](../../../tests/satellite_fixture_elements.
 The preceding two-line sets were selected from the [AMSAT bare elements](https://www.amsat.org/tle/current/nasabare.txt) on 20 December 2026 around 11:07 UTC. The seven epochs are day 353 of 2026, 19 December UTC. The [AMSAT elements page](https://www.amsat.org/keplerian-elements-resources/) explains the distribution and links the current and historical bulletins. The current URL changes over time. Each included line is 69 characters with its original checksum. The snapshot includes one orbit per catalog number, including both AO-7 modes. No automatic download is needed or performed.
 
 These elements are a dated fallback. They are mean elements for SGP4, not a timeless orbit or a guarantee of accurate Doppler. A new user-supplied element set may improve tracking. Drag, maneuvers, age, station coordinates, oscillator errors and payload offsets affect different parts of the prediction. An apparent signal alone cannot establish a unique orbit. See [passive orbit estimation](passive-orbit-estimation.md) and [single-radio recovery](single-radio-recovery.md) for limits and validation methods.
+
+### SO-131 / UNNE-1B conditional FM entry
+
+The current catalog adds one orbit and a nominal frequency pair for **SO-131
+/ UNNE-1B** (NORAD 101101): 145.925 MHz uplink and 436.888 MHz downlink.
+The [AMSAT-EA transmission overview, version 1.04](https://www.amsat-ea.org/app/download/14192756/AMSAT%2BEA%2B-%2BTransmissions%2Boverview%2Bfor%2BUNNE-1B.pdf)
+is the operator source for the published mode distinction. It describes
+Mode 1 as a non-regenerative relay for FM voice, FSK/AFSK and AX.25/APRS,
+and Mode 2 as regenerative FSK. It also documents scheduled limitations,
+including FSK-derived signals only on Wednesdays. These reports do not by
+themselves establish which mode is active at a later time or whether a
+particular Matrix waveform is compatible. See the [AMSAT-F designation
+notice](https://site.amsat-f.org/2026/11/15/unne-1b-et-hades-l-recoivent-les-designations-so-131-et-so-132-premiers-contacts-confirmes-via-le-relais-de-unne-1b/).
+
+The orbit snapshot is from the [SatNOGS database entry](https://db.satnogs.org/satellite/FYNV-9729-7478-1321-6829/),
+which attributes its GP record to Space-Track. Its OMM epoch is 2026-12-26
+18:46:36 UTC, BSTAR is 0.00031767, and revolution number is 1306. The
+companion interoperable TLE carries the matching epoch, BSTAR and revolution
+fields in Alpha-5 catalog form. This is an element provenance record, not
+confirmation of current service. Frequency/mode operation and the Matrix
+single-channel experiment remain conditional. Matrix defaults this target
+to unselected; other modem code retains the shared receive-only classification
+for FM catalog entries. Details and limitations are in the [Matrix Satellite
+guide](../../../docs/matrix-satellite.md#matrix-fm-repeater-experiment).
 
 AMSAT's website identifies its material as copyrighted and states that the bare sets derive from its bulletin. The orbital values and identifiers are factual records. This is attribution and provenance, not a blanket license for the website or its articles. The elements are derived from public orbital data; review the applicable provider terms before redistributing a refreshed data collection. The project does not incorporate website prose or automate provider access.
 

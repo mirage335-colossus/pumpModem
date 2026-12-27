@@ -134,7 +134,9 @@ public:
     bool live_transfer_valid(double utc,bool force_refresh=false);
     bool paired_next() const {return second_mode_.has_value();}
     bool advance_ao7(double utc);
+    bool fm_audio() const;
     std::vector<double> tx_audio_offsets() const {
+        if(fm_audio())return {}; // RF Doppler steps, no audio translation on FM-D.
         return live_context_?live_context_->uplink.audio_offsets_hz:std::vector<double>{};
     }
     bool ready() const {return transfer_&&!live_transfer()&&simulated_utc_>=transfer_->end_utc;}
@@ -245,6 +247,7 @@ private:
     void power_options();
     std::string manual_power_;
     void target_options();
+    void access_options();
     void model_controls();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";

@@ -670,6 +670,52 @@ void voice_profiles() {
               "FM handoff overwrote an operator tone change");
     }
 }
+void matrix_fm_profile() {
+    const RigPlan plan{436795000,145850000,false,false,35.,RigProfile::matrix_fm_data,670,true};
+    auto no_tone=plan;no_tone.tone_tenths_hz=0;
+    auto narrow=plan;narrow.wide_rx=false;
+    auto receive_only=plan;receive_only.receive_only=true;receive_only.tx_power_watts.reset();
+    auto wrong_tone=plan;wrong_tone.tone_tenths_hz=744;
+    auto no_power=plan;no_power.tx_power_watts.reset();
+    auto lsb=plan;lsb.tx_lsb=true;
+    for(const auto& invalid:{no_tone,narrow,receive_only,wrong_tone,no_power,lsb}) {
+        auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
+        check(!rig.tune(invalid).empty()&&!f->opens,
+              "Matrix FM accepted a missing access tone, narrow receive or RX-only uplink");
+    }
+    auto transport=std::make_unique<FakeCiv>();auto* f=transport.get();Rig rig(std::move(transport));
+    const auto saved_freq=f->freq;
+    const auto saved_mode=f->mode;
+    const auto saved_audio=f->audio;
+    const auto saved_tones=f->tones;
+    const auto saved_power=f->power;
+    check(rig.tune(plan).empty()&&f->split==1&&f->mode[0]==Bytes({1,1,1})&&
+          f->mode[1]==Bytes({5,1,1})&&f->tones[1].enabled==0x42&&
+          f->tones[1].repeater==Bytes({0,0x06,0x70})&&f->audio[0x91]==Bytes{3}&&
+          rig.usb_mod_level()&&rig.rf_power_level()&&!f->keyed,
+          "Matrix FM did not prepare USB-D receive and toned FM-D split without keying");
+    bool active=true;
+    check(rig.transmit_state(active).empty()&&!active&&!f->keyed,
+          "Matrix FM receive monitoring keyed the radio before an explicit send");
+    const auto keys=[&] {
+        return std::count(f->commands.begin(),f->commands.end(),Bytes{0x1c,0,1});
+    };
+    const auto count=keys();
+    check(rig.key_transmit([] {return false;}).find("cancelled")!=std::string::npos&&
+          keys()==count&&!f->keyed,"Cancelled Matrix FM transmission sent PTT");
+    check(rig.tune(plan,true).empty()&&rig.key_transmit([] {return true;}).empty()&&
+          keys()==count+1&&f->keyed&&f->split==1,
+          "Authorized Matrix FM transmission did not verify and key split PTT");
+    check(rig.finish_transmit().empty()&&!f->keyed&&rig.release().empty()&&
+          f->freq==saved_freq&&f->mode==saved_mode&&f->audio==saved_audio&&
+          f->tones==saved_tones&&f->power==saved_power&&f->split==0,
+          "Matrix FM release did not restore borrowed radio state");
+
+    auto ignored_transport=std::make_unique<FakeCiv>();auto* ignored=ignored_transport.get();Rig ignored_rig(std::move(ignored_transport));
+    ignored->ignore_tones=true;
+    check(!ignored_rig.tune(plan).empty()&&!ignored->keyed,
+          "Matrix FM setup accepted unverified access-tone state");
+}
 void explicit_keying() {
     const RigPlan plan{435612123,145965123,true,false,.5};
     const auto keys=[](const FakeCiv& f) {
@@ -1075,7 +1121,7 @@ void handoff() {
 }
 int main() {
     try {
-        handoff();voice_profiles();console_profiles();
+        handoff();voice_profiles();matrix_fm_profile();console_profiles();
         blank_memory_vfo();populated_memory_vfo();data_profile();console_receive_only();time_receive_only();tunnel_if_receive_only();controlled_power();extended_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
